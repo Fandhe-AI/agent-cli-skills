@@ -165,6 +165,10 @@ else
 fi
 `
 
+// 標準入力は閉じる。標準入力がソケット（Node の既定の pipe）だと bash は BASH_ENV を評価せず、
+// 起動ファイルの混入を検査してもそもそも評価されないため素通りしてしまう。
+const STDIO = ['ignore', 'pipe', 'pipe']
+
 function runBash(script, { args = [], env = {}, cmds = ['cat', 'grep'] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'owner-label-'))
   try {
@@ -174,6 +178,7 @@ function runBash(script, { args = [], env = {}, cmds = ['cat', 'grep'] } = {}) {
     for (const c of cmds) symlinkSync(hostCmd(c), join(bin, c))
     const r = spawnSync(BASH, ['-c', script, 'bash', ...args], {
       env: { PATH: bin, HOME: dir, LOG: join(dir, 'log'), FAIL_TITLE: '', ...env },
+      stdio: STDIO,
       encoding: 'utf8',
     })
     const log = existsSync(join(dir, 'log')) ? readFileSync(join(dir, 'log'), 'utf8').split('\n').filter((l) => l.startsWith('GH')) : []
@@ -344,7 +349,17 @@ test('フェンスの実行は実物の gh と開発者の認証環境を見な�
   const dir = mkdtempSync(join(tmpdir(), 'owner-label-env-'))
   try {
     const mark = join(dir, 'bash-env-ran')
-    writeFileSync(join(dir, 'rc'), `touch ${mark}\n`)
+    // 隔離 PATH には外部コマンドが無いので、マーカーは組み込みの printf とリダイレクトだけで作る
+    writeFileSync(join(dir, 'rc'), `printf x > '${mark}'\n`)
+    // 対照: 外部コマンドを解決できない PATH でも、起動ファイルが評価されればマーカーができる
+    const control = spawnSync(BASH, ['-c', ':'], {
+      env: { PATH: join(dir, 'no-such-dir'), BASH_ENV: join(dir, 'rc') },
+      stdio: STDIO,
+      encoding: 'utf8',
+    })
+    assert.equal(control.status, 0, control.stderr)
+    assert.ok(existsSync(mark), 'マーカーが起動ファイルの評価を検出できない（検査が空振りする）')
+    rmSync(mark)
     Object.assign(process.env, { GH_TOKEN: 'x', GITHUB_TOKEN: 'x', BASH_ENV: join(dir, 'rc'), ENV: join(dir, 'rc') })
     const r = runBash(
       '[ -z "${GH_TOKEN+x}${GITHUB_TOKEN+x}${BASH_ENV+x}${ENV+x}" ] || { echo LEAK; exit 3; }\n' +
