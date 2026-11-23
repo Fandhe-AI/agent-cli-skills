@@ -8,7 +8,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs'
+import { readFileSync, mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -144,39 +144,58 @@ contract('SUB_ARGS は OWNER_LABEL を参照せず、子を持つ issue に付�
   ['子を持つ issue は空のまま', '子を持つ issue にも付ける'],
 ])
 
-// Step 5 のフェンスを実際に実行し、gh の呼び出しを観測する。
-// owner ラベルの値はシェルのソースへ埋め込まず、位置引数（spawnSync の引数）として渡す。
+// フェンスを実際に実行し、gh の呼び出しを観測する。
+// 実物の gh・開発者の認証環境に触れないよう、一時ディレクトリの bin/ に gh のスタブ（実行可能な
+// ファイル。`command gh` でも届く）と、フェンスが使うコマンドへの symlink だけを置き、それだけを
+// PATH にする。環境変数は必要最小限を明示し、GH_TOKEN・GITHUB_TOKEN・BASH_ENV・ENV を継承しない。
+const BASH = (process.env.PATH ?? '').split(':').map((d) => join(d, 'bash')).find((f) => existsSync(f))
+const hostCmd = (name) => {
+  const f = (process.env.PATH ?? '').split(':').map((d) => join(d, name)).find((x) => existsSync(x))
+  assert.ok(f, `ホストに ${name} が無い`)
+  return f
+}
+const STUB = `#!${BASH}
+{ printf 'GH'; printf ' [%s]' "$@"; printf '\\n'; } >> "$LOG"
+if [ "$1" = "issue" ]; then
+  for a in "$@"; do [ -n "$FAIL_TITLE" ] && [ "$a" = "$FAIL_TITLE" ] && exit 1; done
+  for a in "$@"; do case "$a" in *サブタスク名*) echo "https://example.invalid/o/r/issues/6"; exit 0 ;; esac; done
+  echo "https://example.invalid/o/r/issues/5"
+else
+  [ -n "$FAIL_API" ] && case "$*" in *"$FAIL_API"*) exit 1 ;; esac
+  case "$*" in *"/sub_issues?per_page=1"*) echo "$PHASE_CHILDREN"; exit 0 ;; esac
+  echo 7
+fi
+`
+
+function runBash(script, { args = [], env = {}, cmds = ['cat', 'grep'] } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'owner-label-'))
+  try {
+    const bin = join(dir, 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'gh'), STUB, { mode: 0o755 })
+    for (const c of cmds) symlinkSync(hostCmd(c), join(bin, c))
+    const r = spawnSync(BASH, ['-c', script, 'bash', ...args], {
+      env: { PATH: bin, HOME: dir, LOG: join(dir, 'log'), FAIL_TITLE: '', FAIL_API: '', PHASE_CHILDREN: '2', ...env },
+      encoding: 'utf8',
+    })
+    const log = existsSync(join(dir, 'log')) ? readFileSync(join(dir, 'log'), 'utf8').split('\n').filter((l) => l.startsWith('GH')) : []
+    return { status: r.status, log, stderr: r.stderr, stdout: r.stdout, bin }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+// owner ラベルの値はシェルのソースへ埋め込まず、位置引数として渡す。
 // 埋め込むと、コマンド置換を含む値が case に届く前に評価される。
 // failTitle は、その title の `gh issue create` だけを失敗させる（#917 の指摘 5）。
 function runStep5({ ownerLabel = '', subOwnerLabel = '', fence = step5Fence(MD), failTitle = '', failApi = '' }) {
   const body = fence
     .replace(/^OWNER_LABEL=""/m, () => 'OWNER_LABEL="$1"')
     .replace(/^SUB_OWNER_LABEL=""/m, () => 'SUB_OWNER_LABEL="$2"')
-  const dir = mkdtempSync(join(tmpdir(), 'owner-label-'))
-  try {
-    const script = `gh() {
-  { printf 'GH'; printf ' [%s]' "$@"; printf '\\n'; } >> "$LOG"
-  if [ "$1" = "issue" ]; then
-    for a in "$@"; do [ -n "$FAIL_TITLE" ] && [ "$a" = "$FAIL_TITLE" ] && return 1; done
-    for a in "$@"; do case "$a" in *サブタスク名*) echo "https://example.invalid/o/r/issues/6"; return 0 ;; esac; done
-    echo "https://example.invalid/o/r/issues/5"
-  else
-    [ -n "$FAIL_API" ] && case "$*" in *"$FAIL_API"*) return 1 ;; esac
-    echo 7
-  fi
-}
-PHASE=1; MILESTONE=""; PHASE_NUMBER=9
-${body}
-`
-    const r = spawnSync('bash', ['-c', script, 'bash', ownerLabel, subOwnerLabel], {
-      env: { ...process.env, LOG: join(dir, 'log'), FAIL_TITLE: failTitle, FAIL_API: failApi },
-      encoding: 'utf8',
-    })
-    const log = existsSync(join(dir, 'log')) ? readFileSync(join(dir, 'log'), 'utf8').split('\n').filter((l) => l.startsWith('GH')) : []
-    return { status: r.status, log, stderr: r.stderr, stdout: r.stdout }
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
+  return runBash(`PHASE=1; MILESTONE=""; PHASE_NUMBER=9\n${body}\n`, {
+    args: [ownerLabel, subOwnerLabel],
+    env: { FAIL_TITLE: failTitle, FAIL_API: failApi },
+  })
 }
 const creates = (log) => log.filter((l) => l.startsWith('GH [issue] [create]'))
 const subCreate = (log) => creates(log).find((l) => l.includes('サブタスク名'))
@@ -238,8 +257,8 @@ test('Step 5: 既存の owner:joint は固定値として受け付ける', () =>
 // ---- #917 指摘 1: 部分木が完成してから Phase 親へ紐付ける ----
 
 // Phase 親（PHASE_NUMBER=9）への紐付けの POST と、子への sub-issue 紐付け（CHILD_NUMBER=5）の POST。
-const phasePosts = (log) => log.filter((l) => l.includes('issues/9/sub_issues'))
-const subPosts = (log) => log.filter((l) => l.includes('issues/5/sub_issues'))
+const phasePosts = (log) => log.filter((l) => l.includes('issues/9/sub_issues]'))
+const subPosts = (log) => log.filter((l) => l.includes('issues/5/sub_issues]'))
 const idx = (log, l) => log.indexOf(l)
 
 test('Step 5: 成功時は sub-issue の紐付けの後に Phase 親への紐付けが来る', () => {
@@ -380,6 +399,118 @@ test('Step 5 の実行テストは複写する壊れた手順で失敗する', (
   const human = runStep5({ ownerLabel: '', subOwnerLabel: 'owner:human', fence: broken })
   assert.ok(!subCreate(human.log).includes('owner:human'), '壊れた手順では人手の sub-issue にラベルが付かない')
 })
+
+// ---- #917 指摘 3: 実物の gh・認証環境に触れない ----
+
+test('フェンスの実行は実物の gh と開発者の認証環境を見ない（command gh もスタブに届く）', () => {
+  const saved = { GH_TOKEN: process.env.GH_TOKEN, GITHUB_TOKEN: process.env.GITHUB_TOKEN, BASH_ENV: process.env.BASH_ENV, ENV: process.env.ENV }
+  const dir = mkdtempSync(join(tmpdir(), 'owner-label-env-'))
+  try {
+    const mark = join(dir, 'bash-env-ran')
+    writeFileSync(join(dir, 'rc'), `touch ${mark}\n`)
+    Object.assign(process.env, { GH_TOKEN: 'x', GITHUB_TOKEN: 'x', BASH_ENV: join(dir, 'rc'), ENV: join(dir, 'rc') })
+    const r = runBash(
+      '[ -z "${GH_TOKEN+x}${GITHUB_TOKEN+x}${BASH_ENV+x}${ENV+x}" ] || { echo LEAK; exit 3; }\n' +
+      'command gh api probe\n' +
+      'echo "gh=$(type -P gh)"\n',
+    )
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.ok(!existsSync(mark), 'BASH_ENV が評価された')
+    assert.deepEqual(r.log, ['GH [api] [probe]'], 'command gh がスタブに届かない')
+    assert.equal(r.stdout.trim().split('\n').pop(), `gh=${join(r.bin, 'gh')}`, 'PATH にスタブ以外の gh がある')
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// ---- #917 指摘 1: 新設の Phase 親は子の紐付け後にルートへ紐付ける ----
+
+// Step 5 末尾の、新設の Phase 親をルートへ紐付けるフェンス（ROOT_NUMBER=3・PHASE_NUMBER=9）。
+const rootLinkFence = (md) => {
+  const f = fences(step(md, 5)).find((x) => x.body.includes('PHASE_IS_NEW') && x.body.includes('--method'))
+  assert.ok(f, '新設の Phase 親をルートへ紐付けるフェンスが無い')
+  return f.body
+}
+const rootPosts = (log) => log.filter((l) => l.includes('issues/3/sub_issues]'))
+const runRootLink = ({ isNew = '1', children = '2', failApi = '', fence = rootLinkFence(MD), pre = 'ROOT_NUMBER=3; PHASE_NUMBER=9' } = {}) =>
+  runBash(`${pre}${isNew === null ? '' : `; PHASE_IS_NEW=${isNew}`}\n${fence}\n`, { env: { PHASE_CHILDREN: children, FAIL_API: failApi } })
+
+test('Step 4: 新設の Phase 親の作成ではルートへ紐付けず、新設か再利用かを区別する', () => {
+  const s4 = fences(step(MD, 4))
+  const find = s4.find((f) => f.body.includes('PAGE=1'))
+  const create = s4.find((f) => f.body.includes('gh issue create'))
+  assert.match(find.body, /^PHASE_IS_NEW=0$/m)
+  assert.match(create.body, /^PHASE_IS_NEW=1$/m)
+  assert.ok(!/--method|sub_issues/.test(create.body), '作成のフェンスがルートへ紐付けている')
+  // 作成のフェンスを実行しても、gh の書き込みは issue create だけ
+  const r = runBash(`ROOT_NUMBER=3; PHASE=1; MILESTONE=""\n${create.body}\necho "new=$PHASE_IS_NEW num=$PHASE_NUMBER"\n`)
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.log.length, 1)
+  assert.ok(r.log[0].startsWith('GH [issue] [create]'))
+  assert.match(r.stdout, /new=1 num=5/)
+})
+
+test('Step 5 末尾: 新設の Phase 親は子が紐付いていればルートへ POST する', () => {
+  const r = runRootLink()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.equal(rootPosts(r.log).length, 1)
+  assert.ok(idx(r.log, r.log.find((l) => l.includes('per_page=1'))) < idx(r.log, rootPosts(r.log)[0]), '子の確認が POST より後')
+})
+
+test('Step 5 末尾: 再利用の Phase 親（PHASE_IS_NEW=0）はルートへ POST しない', () => {
+  const r = runRootLink({ isNew: '0' })
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.log.length, 0)
+})
+
+test('Step 5 末尾: 子が 0 件・取得失敗・id 取得失敗・POST 失敗では止まり、子 0 件と取得失敗では POST しない', () => {
+  const zero = runRootLink({ children: '0' })
+  assert.notEqual(zero.status, 0)
+  assert.equal(rootPosts(zero.log).length, 0)
+  const empty = runRootLink({ children: '' })
+  assert.notEqual(empty.status, 0)
+  assert.equal(rootPosts(empty.log).length, 0)
+  const noCount = runRootLink({ failApi: 'per_page=1' })
+  assert.notEqual(noCount.status, 0)
+  assert.equal(rootPosts(noCount.log).length, 0)
+  const noId = runRootLink({ failApi: 'issues/9 --jq' })
+  assert.notEqual(noId.status, 0)
+  assert.equal(rootPosts(noId.log).length, 0)
+  const post = runRootLink({ failApi: 'issues/3/sub_issues' })
+  assert.notEqual(post.status, 0)
+  assert.match(post.stdout + post.stderr, /エラー:/)
+})
+
+test('Step 5 末尾: 必要な変数が未設定なら gh を呼ぶ前に止まる', () => {
+  for (const pre of ['PHASE_NUMBER=9', 'ROOT_NUMBER=3', 'ROOT_NUMBER=3; PHASE_NUMBER=9']) {
+    const r = runRootLink({ pre, isNew: pre.includes('PHASE_NUMBER') && pre.includes('ROOT_NUMBER') ? null : '1' })
+    assert.notEqual(r.status, 0, pre)
+    assert.equal(r.log.length, 0, pre)
+  }
+})
+
+test('Step 5 末尾: 子の確認を外した手順では子 0 件でもルートへ紐付く（実行テストが検査を捉える）', () => {
+  const good = rootLinkFence(MD)
+  const broken = good.replace(/\[\[ "\$\{CHILD_COUNT\}" =~[\s\S]*?exit 1; \}\n/, '')
+  assert.notEqual(broken, good)
+  const r = runRootLink({ children: '0', fence: broken })
+  assert.equal(rootPosts(r.log).length, 1)
+})
+
+// ---- #917 指摘 2: 最後の POST が失敗したときの状態 ----
+
+contract('止まった場合は、再実行の前に実際の紐付け状態を確認する（ツリー外と断定しない）', (md) => {
+  const s5 = step(md, 5)
+  assert.match(s5, /GitHub が保存した後に応答が途切れると、`gh api` は失敗を返しても紐付いていることがある/)
+  assert.match(s5, /親（Phase 親・ルート）の sub-issues を取得し/)
+  assert.match(s5, /未紐付けの新設 Phase 親が残っていれば、再利用するか close するかを判断する/)
+  assert.doesNotMatch(s5, /ツリーの外に残る/)
+}, [
+  ['応答が途切れると、`gh api` は失敗を返しても紐付いていることがある', '応答が途切れると、`gh api` は失敗を返す'],
+  ['再利用するか close するかを判断する', '無視する'],
+  ['再実行の前に実際の紐付け状態を確認する。', 'ツリーの外に残る。'],
+])
 
 // ---- ヘルパー自体の確認 ----
 
