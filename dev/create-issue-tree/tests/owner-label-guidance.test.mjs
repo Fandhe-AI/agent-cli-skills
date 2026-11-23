@@ -95,7 +95,7 @@ contract('完了レポートの次のアクションに skipLabels の案内が�
   const next = report.slice(report.indexOf('### 次のアクション'))
   assert.match(next, /skipLabels/)
 }, [
-  ['実際に使ったラベルだけを `skipLabels` に入れる', '実際に使ったラベルだけを入れる'],
+  ['open issue に実際に付いているラベルだけを `skipLabels` に入れる', '実際に使ったラベルだけを入れる'],
 ])
 
 // ---- #902: 判定基準 ----
@@ -130,7 +130,15 @@ contract('Step 1 が人の決定をまとめて確認し ## 決定事項 へ記�
   assert.match(s1, /決定だけの issue を作らず/)
   assert.match(s1, /`## 決定事項` 節/)
   assert.match(s1, /元に戻せる技術判断は確認に載せず、エージェントが既定案と根拠を `## 決定事項` へ書いて進める/)
-  assert.match(s1, /取り消せない決定で回答を得られない場合（非対話実行を含む）は、推測で進めず `owner:human` の issue として起票する/)
+  assert.match(s1, /取り消せない決定で回答を得られない場合（非対話実行を含む）は、推測で進めない/)
+  // 決定の回答と起票の承認は別（#917 の指摘 2）。承認が無ければ書き込まず止める
+  assert.match(s1, /決定の回答と起票の承認は別で/)
+  assert.match(s1, /その issue の追加を含む構成が下の確認で承認済みの場合か、起動時の指示で確認の省略が明示されている場合だけ行う/)
+  assert.match(s1, /どちらでもなければ書き込まず、確認事項を報告して止める/)
+  // 未回答の決定の issue は使う側より先に起票し、使う側の ## 前提 に番号を書く（指摘 3）
+  assert.match(s1, /決定の issue を先に起票し、それを使うすべての issue の `## 前提` に決定の issue の番号を書く/)
+  // 判定基準の文面は update-issue-tree と同期する約束を本文に持たない（指摘 7）
+  assert.doesNotMatch(md, /update-issue-tree と同じ文面を保つ/)
   // tool-neutral の定型文（起動の依頼は承認にならない・非対話では止める）
   assert.match(s1, /このスキルを起動する依頼そのものは、この確認の承認にならない/)
   assert.match(s1, /非対話/)
@@ -139,7 +147,11 @@ contract('Step 1 が人の決定をまとめて確認し ## 決定事項 へ記�
   ['決定だけの issue を作らず', '決定ごとに issue を作り'],
   ['`## 決定事項` 節', '本文'],
   ['元に戻せる技術判断は確認に載せず', '元に戻せる技術判断も確認に載せ'],
-  ['推測で進めず `owner:human` の issue として起票する', '既定案で進める'],
+  ['推測で進めない。', '既定案で進める。'],
+  ['決定の回答と起票の承認は別で', '決定の回答があれば'],
+  ['どちらでもなければ書き込まず、確認事項を報告して止める', 'どちらでもなくても起票する'],
+  ['決定の issue を先に起票し、それを使うすべての issue の `## 前提` に決定の issue の番号を書く', '決定の issue を起票する'],
+  ['基準は次のとおり。', '基準は次のとおり（update-issue-tree と同じ文面を保つ）。'],
   ['このスキルを起動する依頼そのものは、この確認の承認にならない', ''],
 ])
 
@@ -163,24 +175,30 @@ contract('SUB_ARGS は OWNER_LABEL を参照せず、子を持つ issue に付�
 ])
 
 // Step 5 のフェンスを実際に実行し、gh の呼び出しを観測する。
-function runStep5({ ownerLabel = '', subOwnerLabel = '', fence = step5Fence(MD) }) {
+// owner ラベルの値はシェルのソースへ埋め込まず、位置引数（spawnSync の引数）として渡す。
+// 埋め込むと、コマンド置換を含む値が case に届く前に評価される。
+// failTitle は、その title の `gh issue create` だけを失敗させる（#917 の指摘 5）。
+function runStep5({ ownerLabel = '', subOwnerLabel = '', fence = step5Fence(MD), failTitle = '' }) {
   const body = fence
-    .replace(/^OWNER_LABEL=""/m, `OWNER_LABEL="${ownerLabel}"`)
-    .replace(/^SUB_OWNER_LABEL=""/m, `SUB_OWNER_LABEL="${subOwnerLabel}"`)
+    .replace(/^OWNER_LABEL=""/m, () => 'OWNER_LABEL="$1"')
+    .replace(/^SUB_OWNER_LABEL=""/m, () => 'SUB_OWNER_LABEL="$2"')
   const dir = mkdtempSync(join(tmpdir(), 'owner-label-'))
   try {
     const script = `gh() {
   { printf 'GH'; printf ' [%s]' "$@"; printf '\\n'; } >> "$LOG"
-  if [ "$1" = "issue" ]; then echo "https://example.invalid/o/r/issues/5"; else echo 7; fi
+  if [ "$1" = "issue" ]; then
+    for a in "$@"; do [ -n "$FAIL_TITLE" ] && [ "$a" = "$FAIL_TITLE" ] && return 1; done
+    echo "https://example.invalid/o/r/issues/5"
+  else echo 7; fi
 }
 PHASE=1; MILESTONE=""; PHASE_NUMBER=9
 ${body}
 `
-    const r = spawnSync('bash', ['-c', script], {
-      env: { ...process.env, LOG: join(dir, 'log') },
+    const r = spawnSync('bash', ['-c', script, 'bash', ownerLabel, subOwnerLabel], {
+      env: { ...process.env, LOG: join(dir, 'log'), FAIL_TITLE: failTitle },
       encoding: 'utf8',
     })
-    const log = existsSync(join(dir, 'log')) ? readFileSync(join(dir, 'log'), 'utf8').split('\n').filter(Boolean) : []
+    const log = existsSync(join(dir, 'log')) ? readFileSync(join(dir, 'log'), 'utf8').split('\n').filter((l) => l.startsWith('GH')) : []
     return { status: r.status, log, stderr: r.stderr, stdout: r.stdout }
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -222,6 +240,48 @@ test('Step 5: 固定値か空以外の owner ラベルは gh を呼ぶ前に拒�
   }
 })
 
+test('Step 5: コマンド置換を含む owner ラベルは評価されず、拒否される', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'owner-label-inj-'))
+  try {
+    const mark = join(dir, 'pwned')
+    for (const key of ['ownerLabel', 'subOwnerLabel']) {
+      const r = runStep5({ [key]: `$(touch ${mark})` })
+      assert.notEqual(r.status, 0)
+      assert.equal(r.log.length, 0)
+      assert.ok(!existsSync(mark), `${key} のコマンド置換が評価された`)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// ---- #917 指摘 5: gh issue create の失敗で止まる ----
+
+test('Step 5: 子 issue の作成失敗で番号抽出にも後続の書き込みにも進まない', () => {
+  const r = runStep5({ failTitle: 'feat: タスク名' })
+  assert.notEqual(r.status, 0)
+  assert.equal(r.log.length, 1, `失敗後に gh が呼ばれた: ${r.log.join(' / ')}`)
+  assert.ok(r.log[0].startsWith('GH [issue] [create]'))
+})
+
+test('Step 5: sub-issue の作成失敗で後続の書き込みに進まない', () => {
+  const r = runStep5({ failTitle: 'feat: サブタスク名' })
+  assert.notEqual(r.status, 0)
+  const last = r.log[r.log.length - 1]
+  assert.ok(last.includes('サブタスク名'), `失敗した create が最後の呼び出しではない: ${last}`)
+  assert.equal(r.log.filter((l) => l.includes('サブタスク名')).length, 1)
+})
+
+test('Step 5: 失敗検査の無い手順では失敗後も書き込みが続く（実行テストが検査を捉える）', () => {
+  const good = step5Fence(MD)
+  const broken = good.replace(/ \|\| \{ echo "エラー: [^"]*"; exit 1; \}/g, '')
+  assert.notEqual(broken, good)
+  const c = runStep5({ failTitle: 'feat: タスク名', fence: broken })
+  assert.ok(c.log.length > 1, '壊れた手順では失敗後も gh が呼ばれる')
+  const s = runStep5({ failTitle: 'feat: サブタスク名', fence: broken })
+  assert.ok(!s.log[s.log.length - 1].includes('サブタスク名'))
+})
+
 test('Step 5 の実行テストは複写する壊れた手順で失敗する', () => {
   // 親の値を複写する旧手順（#888 の形）へ、SUB_ARGS 組み立て部だけを戻す
   const good = step5Fence(MD)
@@ -249,6 +309,9 @@ contract('混在タスクを 3 段に分け、人の作業の雛形に 4 節が�
   }
   assert.match(tpl.body, /close/)
   assert.doesNotMatch(tpl.body, /自動で進む/, 'close で自動で進むと断定しない')
+  // 秘密情報の転載を禁じる（#917 の指摘 1）
+  assert.match(tpl.body, /コメントに残すのは実施の有無・日時・成否などの非機密情報に限り、秘密情報・支払い情報・認証情報/)
+  assert.match(tpl.body, /転載しない/)
   assert.match(tpl.body, /実行中の `implement-issue-tree` のランが close を検知すれば後続の issue へ進み、検知しなければ再実行したときに後続の issue へ着手する/)
   // 雛形の先頭は前提の節（準備の issue への依存）
   assert.match(tpl.body, /^## 前提\n\n- #準備の issue 番号\n\n## 人がやること\n/)
@@ -264,6 +327,8 @@ contract('混在タスクを 3 段に分け、人の作業の雛形に 4 節が�
   ['後段の `## 前提` に前段を書いて繋ぐ', '繋ぐ'],
   ['準備、人の作業、反映の順に起票する', '人手 issue を先に起票する'],
   ['## 結果の残し方', '## 結果'],
+  ['非機密情報に限り、', ''],
+  ['は転載しない', 'も転載する'],
 ])
 
 contract('新規起票では owner:joint を発行せず、既存の owner:joint を待たせる案内が残る', (md) => {
@@ -299,21 +364,29 @@ contract('完了レポートに人手 issue の表・0 件文言・数え方・d
   const s7 = step(md, 7)
   const report = fences(s7)[0].body
   assert.match(report, /### 先に片付ける人手 issue/)
-  assert.match(report, /\| issue \| やること \| close すると進む issue 数 \|/)
+  assert.match(report, /\| issue \| やること \| 依存する後続 issue 数 \|/)
+  assert.doesNotMatch(report, /close すると進む/)
+  assert.match(s7, /close した数だけ着手可能になるとは限らない/)
+  // 0 件判定とラベル選定は、既存 Phase を含む対象ツリー全体の open issue が基準（指摘 4）
+  assert.match(report, /既存 Phase を含む対象ツリー全体の open issue を基準にする。今回起票した分だけで数えない/)
+  assert.match(section(md, /^## よくある失敗/), /対象ツリー全体（既存 Phase を含む）の open issue に実際に付いているラベル/)
   assert.match(report, /人の作業なし。そのまま実行できる/)
   assert.match(s7, /`## 前提` を辿った推移的な後続/)
   assert.match(s7, /重複なし/)
   const next = report.slice(report.indexOf('### 次のアクション'))
   assert.match(next, /`dryRun: true` を渡し/)
-  assert.match(next, /実際に使ったラベルだけを `skipLabels` に入れる/)
+  assert.match(next, /open issue に実際に付いているラベルだけを `skipLabels` に入れる/)
   assert.match(next, /`notifyBlocked: true`/)
   assert.ok(next.indexOf('dryRun') < next.indexOf('skipLabels'), 'dryRun で確かめてから実行する順にする')
 }, [
-  ['| issue | やること | close すると進む issue 数 |', '| issue | やること |'],
+  ['| issue | やること | 依存する後続 issue 数 |', '| issue | やること |'],
+  ['close した数だけ着手可能になるとは限らない', 'close した数だけ着手可能になる'],
+  ['今回起票した分だけで数えない', ''],
+  ['対象ツリー全体（既存 Phase を含む）の open issue に実際に付いているラベル（', '実際に使ったラベル（'],
   ['人の作業なし。そのまま実行できる', '人手なし'],
   ['`## 前提` を辿った推移的な後続', '直接の後続'],
   ['`dryRun: true` を渡し', '`dryRun` を渡し'],
-  ['実際に使ったラベルだけを `skipLabels` に入れる', '`skipLabels` に入れる'],
+  ['open issue に実際に付いているラベルだけを `skipLabels` に入れる', '`skipLabels` に入れる'],
   ['`notifyBlocked: true` も付ける', '通知も付ける'],
 ])
 
@@ -324,7 +397,7 @@ contract('見積りの行に skipLabels があり、本実行は同じ引数か�
   const run = next.split('\n').find((l) => l.startsWith('- 実装消化:'))
   assert.ok(est && run, '見積り・実装消化の行が無い')
   assert.match(est, /`dryRun: true` を渡し/)
-  assert.match(est, /実際に使ったラベルだけを `skipLabels` に入れる/)
+  assert.match(est, /open issue に実際に付いているラベルだけを `skipLabels` に入れる/)
   assert.match(est, /`--root` で継ぎ足した既存ツリーの `owner:joint`/)
   assert.doesNotMatch(run, /skipLabels/, '本実行の行で初めて skipLabels を案内してはならない')
   assert.match(run, /見積りと同じ引数から `dryRun` だけを外して実行する/)
@@ -332,7 +405,7 @@ contract('見積りの行に skipLabels があり、本実行は同じ引数か�
   assert.doesNotMatch(est, /notifyBlocked/, 'notifyBlocked は本実行側に置く')
 }, [
   ['見積りと同じ引数から `dryRun` だけを外して実行する', '同じ引数から `dryRun` を外して実行する'],
-  ['実際に使ったラベルだけを `skipLabels` に入れる（例: `["owner:human"]`。`--root`', '実際に使ったラベルだけを入れる（例: `["owner:human"]`。`--root`'],
+  ['open issue に実際に付いているラベルだけを `skipLabels` に入れる（例: `["owner:human"]`。`--root`', '実際に使ったラベルだけを入れる（例: `["owner:human"]`。`--root`'],
   ['`--root` で継ぎ足した既存ツリーの `owner:joint`', '既存ツリーの `owner:joint`'],
   ['実装消化: 見積りと同じ引数から', '実装消化: `skipLabels` を付けて見積りと同じ引数から'],
   ['- 実装消化:', '- 実行:'],
