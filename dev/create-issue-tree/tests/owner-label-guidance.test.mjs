@@ -161,8 +161,6 @@ if [ "$1" = "issue" ]; then
   for a in "$@"; do case "$a" in *サブタスク名*) echo "https://example.invalid/o/r/issues/6"; exit 0 ;; esac; done
   echo "https://example.invalid/o/r/issues/5"
 else
-  [ -n "$FAIL_API" ] && case "$*" in *"$FAIL_API"*) exit 1 ;; esac
-  case "$*" in *"/sub_issues?per_page=1"*) echo "$PHASE_CHILDREN"; exit 0 ;; esac
   echo 7
 fi
 `
@@ -175,7 +173,7 @@ function runBash(script, { args = [], env = {}, cmds = ['cat', 'grep'] } = {}) {
     writeFileSync(join(bin, 'gh'), STUB, { mode: 0o755 })
     for (const c of cmds) symlinkSync(hostCmd(c), join(bin, c))
     const r = spawnSync(BASH, ['-c', script, 'bash', ...args], {
-      env: { PATH: bin, HOME: dir, LOG: join(dir, 'log'), FAIL_TITLE: '', FAIL_API: '', PHASE_CHILDREN: '2', ...env },
+      env: { PATH: bin, HOME: dir, LOG: join(dir, 'log'), FAIL_TITLE: '', ...env },
       encoding: 'utf8',
     })
     const log = existsSync(join(dir, 'log')) ? readFileSync(join(dir, 'log'), 'utf8').split('\n').filter((l) => l.startsWith('GH')) : []
@@ -188,13 +186,13 @@ function runBash(script, { args = [], env = {}, cmds = ['cat', 'grep'] } = {}) {
 // owner ラベルの値はシェルのソースへ埋め込まず、位置引数として渡す。
 // 埋め込むと、コマンド置換を含む値が case に届く前に評価される。
 // failTitle は、その title の `gh issue create` だけを失敗させる（#917 の指摘 5）。
-function runStep5({ ownerLabel = '', subOwnerLabel = '', fence = step5Fence(MD), failTitle = '', failApi = '' }) {
+function runStep5({ ownerLabel = '', subOwnerLabel = '', fence = step5Fence(MD), failTitle = '' }) {
   const body = fence
     .replace(/^OWNER_LABEL=""/m, () => 'OWNER_LABEL="$1"')
     .replace(/^SUB_OWNER_LABEL=""/m, () => 'SUB_OWNER_LABEL="$2"')
   return runBash(`PHASE=1; MILESTONE=""; PHASE_NUMBER=9\n${body}\n`, {
     args: [ownerLabel, subOwnerLabel],
-    env: { FAIL_TITLE: failTitle, FAIL_API: failApi },
+    env: { FAIL_TITLE: failTitle },
   })
 }
 const creates = (log) => log.filter((l) => l.startsWith('GH [issue] [create]'))
@@ -208,10 +206,10 @@ test('Step 5 のフェンスは bash -n を通る', () => {
   assert.notEqual(bad.status, 0)
 })
 
-// 子を持たない末端の子 issue だけを作る形（sub-issue の作成と紐付けの節を除く。Phase 親への紐付けは残る）。
+// 子を持たない末端の子 issue だけを作る形（sub-issue の作成より前でフェンスを切る）。
 const leafOnlyFence = (md) => {
   const f = step5Fence(md)
-  return f.slice(0, f.indexOf('# 粒度基準')) + f.slice(f.indexOf('# 部分木が完成してから'))
+  return f.slice(0, f.indexOf('# 粒度基準'))
 }
 
 test('Step 5: 子を持たない末端の子 issue だけが owner:human を持ち、sub-issue は作られない', () => {
@@ -252,67 +250,6 @@ test('Step 5: 既存の owner:joint は固定値として受け付ける', () =>
   const r = runStep5({ ownerLabel: 'owner:joint', fence: leafOnlyFence(MD) })
   assert.equal(r.status, 0, r.stderr)
   assert.ok(childCreate(r.log).includes('[--label] [owner:joint]'))
-})
-
-// ---- #917 指摘 1: 部分木が完成してから Phase 親へ紐付ける ----
-
-// Phase 親（PHASE_NUMBER=9）への紐付けの POST と、子への sub-issue 紐付け（CHILD_NUMBER=5）の POST。
-const phasePosts = (log) => log.filter((l) => l.includes('issues/9/sub_issues]'))
-const subPosts = (log) => log.filter((l) => l.includes('issues/5/sub_issues]'))
-const idx = (log, l) => log.indexOf(l)
-
-test('Step 5: 成功時は sub-issue の紐付けの後に Phase 親への紐付けが来る', () => {
-  const r = runStep5({ subOwnerLabel: 'owner:human' })
-  assert.equal(r.status, 0, r.stderr)
-  assert.equal(subPosts(r.log).length, 1)
-  assert.equal(phasePosts(r.log).length, 1)
-  assert.ok(idx(r.log, subPosts(r.log)[0]) < idx(r.log, phasePosts(r.log)[0]), 'Phase への紐付けが sub-issue の紐付けより先')
-})
-
-test('Step 5: sub-issue を持たない末端の子も Phase 親へ紐付く', () => {
-  const r = runStep5({ ownerLabel: 'owner:human', fence: leafOnlyFence(MD) })
-  assert.equal(r.status, 0, r.stderr)
-  assert.equal(subCreate(r.log), undefined)
-  assert.equal(phasePosts(r.log).length, 1)
-})
-
-for (const [name, opts] of [
-  ['sub-issue の作成失敗', { failTitle: 'feat: サブタスク名' }],
-  ['sub-issue の id 取得失敗', { failApi: 'issues/6 --jq' }],
-  ['sub-issue の紐付け失敗', { failApi: 'issues/5/sub_issues' }],
-]) {
-  test(`Step 5: ${name}では Phase 親への POST が 0 回で止まる`, () => {
-    const r = runStep5(opts)
-    assert.notEqual(r.status, 0)
-    assert.equal(phasePosts(r.log).length, 0, `親が Phase へ紐付いた: ${r.log.join(' / ')}`)
-  })
-}
-
-test('Step 5: 子の id 取得失敗・Phase 親への紐付け失敗でも非ゼロで止まる', () => {
-  for (const failApi of ['issues/5 --jq', 'issues/9/sub_issues']) {
-    const r = runStep5({ failApi })
-    assert.notEqual(r.status, 0, `${failApi} で止まらなかった`)
-    assert.match(r.stdout + r.stderr, /エラー:/)
-  }
-})
-
-test('Step 5: 失敗検査の無い手順では sub-issue の失敗後も Phase 親へ紐付く（実行テストが検査を捉える）', () => {
-  const broken = step5Fence(MD).replace(/ \|\| \{ echo "エラー: [^"]*"; exit 1; \}/g, '')
-  assert.notEqual(broken, step5Fence(MD))
-  for (const opts of [{ failTitle: 'feat: サブタスク名' }, { failApi: 'issues/6 --jq' }, { failApi: 'issues/5/sub_issues' }]) {
-    const r = runStep5({ ...opts, fence: broken })
-    assert.ok(phasePosts(r.log).length > 0, `壊れた手順では Phase へ紐付く: ${JSON.stringify(opts)}`)
-  }
-})
-
-test('Step 5: Phase 紐付けを sub-issue より先に戻した手順では順序の検査が失敗する', () => {
-  const good = step5Fence(MD)
-  const a = good.indexOf('# 粒度基準')
-  const b = good.indexOf('# 部分木が完成してから')
-  const reordered = good.slice(0, a) + good.slice(b) + '\n' + good.slice(a, b)
-  assert.notEqual(reordered, good)
-  const r = runStep5({ fence: reordered })
-  assert.ok(idx(r.log, phasePosts(r.log)[0]) < idx(r.log, subPosts(r.log)[0]), '壊れた手順では Phase が先になる')
 })
 
 // ---- #917 指摘 2: 実施者不明の暫定判定は確認に含める ----
@@ -423,94 +360,6 @@ test('フェンスの実行は実物の gh と開発者の認証環境を見な�
     rmSync(dir, { recursive: true, force: true })
   }
 })
-
-// ---- #917 指摘 1: 新設の Phase 親は子の紐付け後にルートへ紐付ける ----
-
-// Step 5 末尾の、新設の Phase 親をルートへ紐付けるフェンス（ROOT_NUMBER=3・PHASE_NUMBER=9）。
-const rootLinkFence = (md) => {
-  const f = fences(step(md, 5)).find((x) => x.body.includes('PHASE_IS_NEW') && x.body.includes('--method'))
-  assert.ok(f, '新設の Phase 親をルートへ紐付けるフェンスが無い')
-  return f.body
-}
-const rootPosts = (log) => log.filter((l) => l.includes('issues/3/sub_issues]'))
-const runRootLink = ({ isNew = '1', children = '2', failApi = '', fence = rootLinkFence(MD), pre = 'ROOT_NUMBER=3; PHASE_NUMBER=9' } = {}) =>
-  runBash(`${pre}${isNew === null ? '' : `; PHASE_IS_NEW=${isNew}`}\n${fence}\n`, { env: { PHASE_CHILDREN: children, FAIL_API: failApi } })
-
-test('Step 4: 新設の Phase 親の作成ではルートへ紐付けず、新設か再利用かを区別する', () => {
-  const s4 = fences(step(MD, 4))
-  const find = s4.find((f) => f.body.includes('PAGE=1'))
-  const create = s4.find((f) => f.body.includes('gh issue create'))
-  assert.match(find.body, /^PHASE_IS_NEW=0$/m)
-  assert.match(create.body, /^PHASE_IS_NEW=1$/m)
-  assert.ok(!/--method|sub_issues/.test(create.body), '作成のフェンスがルートへ紐付けている')
-  // 作成のフェンスを実行しても、gh の書き込みは issue create だけ
-  const r = runBash(`ROOT_NUMBER=3; PHASE=1; MILESTONE=""\n${create.body}\necho "new=$PHASE_IS_NEW num=$PHASE_NUMBER"\n`)
-  assert.equal(r.status, 0, r.stderr)
-  assert.equal(r.log.length, 1)
-  assert.ok(r.log[0].startsWith('GH [issue] [create]'))
-  assert.match(r.stdout, /new=1 num=5/)
-})
-
-test('Step 5 末尾: 新設の Phase 親は子が紐付いていればルートへ POST する', () => {
-  const r = runRootLink()
-  assert.equal(r.status, 0, r.stdout + r.stderr)
-  assert.equal(rootPosts(r.log).length, 1)
-  assert.ok(idx(r.log, r.log.find((l) => l.includes('per_page=1'))) < idx(r.log, rootPosts(r.log)[0]), '子の確認が POST より後')
-})
-
-test('Step 5 末尾: 再利用の Phase 親（PHASE_IS_NEW=0）はルートへ POST しない', () => {
-  const r = runRootLink({ isNew: '0' })
-  assert.equal(r.status, 0, r.stderr)
-  assert.equal(r.log.length, 0)
-})
-
-test('Step 5 末尾: 子が 0 件・取得失敗・id 取得失敗・POST 失敗では止まり、子 0 件と取得失敗では POST しない', () => {
-  const zero = runRootLink({ children: '0' })
-  assert.notEqual(zero.status, 0)
-  assert.equal(rootPosts(zero.log).length, 0)
-  const empty = runRootLink({ children: '' })
-  assert.notEqual(empty.status, 0)
-  assert.equal(rootPosts(empty.log).length, 0)
-  const noCount = runRootLink({ failApi: 'per_page=1' })
-  assert.notEqual(noCount.status, 0)
-  assert.equal(rootPosts(noCount.log).length, 0)
-  const noId = runRootLink({ failApi: 'issues/9 --jq' })
-  assert.notEqual(noId.status, 0)
-  assert.equal(rootPosts(noId.log).length, 0)
-  const post = runRootLink({ failApi: 'issues/3/sub_issues' })
-  assert.notEqual(post.status, 0)
-  assert.match(post.stdout + post.stderr, /エラー:/)
-})
-
-test('Step 5 末尾: 必要な変数が未設定なら gh を呼ぶ前に止まる', () => {
-  for (const pre of ['PHASE_NUMBER=9', 'ROOT_NUMBER=3', 'ROOT_NUMBER=3; PHASE_NUMBER=9']) {
-    const r = runRootLink({ pre, isNew: pre.includes('PHASE_NUMBER') && pre.includes('ROOT_NUMBER') ? null : '1' })
-    assert.notEqual(r.status, 0, pre)
-    assert.equal(r.log.length, 0, pre)
-  }
-})
-
-test('Step 5 末尾: 子の確認を外した手順では子 0 件でもルートへ紐付く（実行テストが検査を捉える）', () => {
-  const good = rootLinkFence(MD)
-  const broken = good.replace(/\[\[ "\$\{CHILD_COUNT\}" =~[\s\S]*?exit 1; \}\n/, '')
-  assert.notEqual(broken, good)
-  const r = runRootLink({ children: '0', fence: broken })
-  assert.equal(rootPosts(r.log).length, 1)
-})
-
-// ---- #917 指摘 2: 最後の POST が失敗したときの状態 ----
-
-contract('止まった場合は、再実行の前に実際の紐付け状態を確認する（ツリー外と断定しない）', (md) => {
-  const s5 = step(md, 5)
-  assert.match(s5, /GitHub が保存した後に応答が途切れると、`gh api` は失敗を返しても紐付いていることがある/)
-  assert.match(s5, /親（Phase 親・ルート）の sub-issues を取得し/)
-  assert.match(s5, /未紐付けの新設 Phase 親が残っていれば、再利用するか close するかを判断する/)
-  assert.doesNotMatch(s5, /ツリーの外に残る/)
-}, [
-  ['応答が途切れると、`gh api` は失敗を返しても紐付いていることがある', '応答が途切れると、`gh api` は失敗を返す'],
-  ['再利用するか close するかを判断する', '無視する'],
-  ['再実行の前に実際の紐付け状態を確認する。', 'ツリーの外に残る。'],
-])
 
 // ---- ヘルパー自体の確認 ----
 

@@ -269,7 +269,7 @@ echo "ルート issue: ${ROOT_NUMBER}"
 
 ### Step 4: Phase 親 issue を作成して紐付ける
 
-Phase ごとに親 issue を作成する。新設した Phase 親のルートへの紐付けは、配下の子の紐付けが済んだ後（Step 5 の末尾）に行う。子が無い Phase 親をルート配下に残さないためである。
+Phase ごとに親 issue を作成し、sub_issues API でルートへ紐付ける。
 以下のスニペットは `PHASE` 変数で Phase 番号を切り替える。`--phase` 指定時はその番号を、
 全 Phase 起票時は処理中の Phase 番号を設定する（タイトル・ラベルとも `PHASE` に追従させる）。
 
@@ -298,8 +298,6 @@ done
 # phase ラベルだけでは同ラベルの一般 issue がルート直下に混在した場合に誤マッチするため、
 # Phase 親のタイトル規約（feat(phase-N): 接頭辞）でも絞り込む。
 # 直下が 100 件を超える場合に備えてページングで全件走査する
-# 再利用する既存の親は 0、新設した親は 1（新設分だけ Step 5 の末尾でルートへ紐付ける）
-PHASE_IS_NEW=0
 PHASE_NUMBER=""
 PAGE=1
 while true; do
@@ -325,7 +323,7 @@ fi
 タイトル規約が `feat(phase-N):` と異なるツリーでは上記の自動判定に頼らず、候補をユーザーに
 提示して再利用すべき Phase 親を確認する（起動時の指示に指定が無ければ対話なら聞き、非対話では書き込まずに報告して止める）。
 
-`PHASE_NUMBER` が空（既存の Phase 親がない）場合のみ、以下で新規作成する。ここではルートへ紐付けない（Step 5 の末尾で紐付ける）。
+`PHASE_NUMBER` が空（既存の Phase 親がない）場合のみ、以下で新規作成してルートへ紐付ける。
 
 ```bash
 # MILESTONE が空でなければ --milestone を付与する（Step 2.5 で決定済み）
@@ -349,12 +347,18 @@ PHASE_URL=$(gh issue create "${PHASE_ARGS[@]}" \
 EOF
 )")
 PHASE_NUMBER=$(printf '%s' "${PHASE_URL}" | grep -oE '([0-9]+$)')
-PHASE_IS_NEW=1
+
+# ルートへ紐付け。sub_issue_id は issue 番号ではなく database id を渡す（GitHub sub-issues API 仕様）
+PHASE_ID=$(gh api "repos/{owner}/{repo}/issues/${PHASE_NUMBER}" --jq '.id')
+gh api \
+  --method POST \
+  "repos/{owner}/{repo}/issues/${ROOT_NUMBER}/sub_issues" \
+  -F "sub_issue_id=${PHASE_ID}"
 ```
 
 ### Step 5: 子 issue・sub-issue を作成して紐付ける
 
-各タスクを issue として作成し、sub-issue を含む部分木が完成してから Phase 親へ紐付ける。全部の子を紐付けた後、新設した Phase 親をルートへ紐付ける（末尾のフェンス）。粒度基準（既定 2h・`--granularity`）超のタスクはさらに sub-issue に分解する。
+各タスクを issue として作成し、Phase 親へ紐付ける。粒度基準（既定 2h・`--granularity`）超のタスクはさらに sub-issue に分解する。
 
 ```bash
 # MILESTONE が空でなければ --milestone を付与する（Step 2.5 で決定済み）
@@ -393,8 +397,14 @@ EOF
 )") || { echo "エラー: 子 issue の作成に失敗しました。中止します。"; exit 1; }
 CHILD_NUMBER=$(printf '%s' "${CHILD_URL}" | grep -oE '([0-9]+$)')
 
+# Phase 親へ紐付け（sub_issue_id は database id）
+CHILD_ID=$(gh api "repos/{owner}/{repo}/issues/${CHILD_NUMBER}" --jq '.id')
+gh api \
+  --method POST \
+  "repos/{owner}/{repo}/issues/${PHASE_NUMBER}/sub_issues" \
+  -F "sub_issue_id=${CHILD_ID}"
+
 # 粒度基準（既定 2h・--granularity）超の場合は sub-issue を作成して子 issue へ紐付け（同じく MILESTONE を付与）
-# 子を Phase 親へ紐付けるのは、sub-issue の作成と紐付けがすべて成功した後（次の節）。ここで止まった場合の確認は、このフェンスの後の「途中で止まった場合」に従う
 SUB_ARGS=(--title "feat: サブタスク名" --label "phase:${PHASE}")
 if [[ -n "${MILESTONE}" ]]; then
   SUB_ARGS+=(--milestone "${MILESTONE}")
@@ -407,22 +417,11 @@ SUB_URL=$(gh issue create "${SUB_ARGS[@]}" --body "...") \
   || { echo "エラー: sub-issue の作成に失敗しました。中止します。"; exit 1; }
 SUB_NUMBER=$(printf '%s' "${SUB_URL}" | grep -oE '([0-9]+$)')
 
-SUB_ID=$(gh api "repos/{owner}/{repo}/issues/${SUB_NUMBER}" --jq '.id') \
-  || { echo "エラー: sub-issue の id を取得できません。中止します。"; exit 1; }
+SUB_ID=$(gh api "repos/{owner}/{repo}/issues/${SUB_NUMBER}" --jq '.id')
 gh api \
   --method POST \
   "repos/{owner}/{repo}/issues/${CHILD_NUMBER}/sub_issues" \
-  -F "sub_issue_id=${SUB_ID}" \
-  || { echo "エラー: sub-issue の紐付けに失敗しました。中止します。"; exit 1; }
-
-# 部分木が完成してから子を Phase 親へ紐付け（sub_issue_id は database id）。sub-issue を持たない末端の子もここで紐付く
-CHILD_ID=$(gh api "repos/{owner}/{repo}/issues/${CHILD_NUMBER}" --jq '.id') \
-  || { echo "エラー: 子 issue の id を取得できません。中止します。"; exit 1; }
-gh api \
-  --method POST \
-  "repos/{owner}/{repo}/issues/${PHASE_NUMBER}/sub_issues" \
-  -F "sub_issue_id=${CHILD_ID}" \
-  || { echo "エラー: 子 issue の Phase 親への紐付けに失敗しました。中止します。"; exit 1; }
+  -F "sub_issue_id=${SUB_ID}"
 ```
 
 **人手タスクに依存する実装タスク**は、本文に `## 前提` 節を置き、行頭に `- #N`（人手 issue の番号）を書く。
@@ -433,28 +432,6 @@ gh api \
 ## 前提
 
 - #123
-```
-
-途中で止まった場合、再実行の前に実際の紐付け状態を確認する。GitHub が保存した後に応答が途切れると、`gh api` は失敗を返しても紐付いていることがある。作成済みの issue と、親（Phase 親・ルート）の sub-issues を取得し、重複して作らない。未紐付けの新設 Phase 親が残っていれば、再利用するか close するかを判断する。
-
-全部の子（Phase 親ごと）の紐付けが済んだら、新設した Phase 親だけをルートへ紐付ける。再利用した親（`PHASE_IS_NEW=0`）は紐付け済みなので何もしない。子が 1 件も紐付いていない親は紐付けず止める。各フェンスは独立したシェルで実行され得るため、必要な変数が未設定なら止まる。
-
-```bash
-: "${ROOT_NUMBER:?}" "${PHASE_NUMBER:?}" "${PHASE_IS_NEW:?}"
-if [[ "${PHASE_IS_NEW}" == "1" ]]; then
-  CHILD_COUNT=$(gh api "repos/{owner}/{repo}/issues/${PHASE_NUMBER}/sub_issues?per_page=1" --jq 'length') \
-    || { echo "エラー: Phase 親の子を取得できません。中止します。"; exit 1; }
-  [[ "${CHILD_COUNT}" =~ ^[0-9]+$ && "${CHILD_COUNT}" -ge 1 ]] \
-    || { echo "エラー: Phase 親に子が紐付いていません。ルートへ紐付けず中止します。"; exit 1; }
-  # sub_issue_id は issue 番号ではなく database id
-  PHASE_ID=$(gh api "repos/{owner}/{repo}/issues/${PHASE_NUMBER}" --jq '.id') \
-    || { echo "エラー: Phase 親の id を取得できません。中止します。"; exit 1; }
-  gh api \
-    --method POST \
-    "repos/{owner}/{repo}/issues/${ROOT_NUMBER}/sub_issues" \
-    -F "sub_issue_id=${PHASE_ID}" \
-    || { echo "エラー: Phase 親のルートへの紐付けに失敗しました。実際の紐付けを確認してください。"; exit 1; }
-fi
 ```
 
 人手 issue を同じツリーに置くのは、`implement-issue-tree` を `skipLabels` 付きで回す前提である。付けずに回すと人手 issue も自動実装の対象になる。
@@ -476,7 +453,7 @@ done
 
 ### Step 6: ルート issue 本文を Phase 別表で更新する
 
-Step 5 末尾の Phase 親の紐付けまで完了したら、ルート issue 本文の Phase 別表を実際の issue 番号・件数で更新する。
+全 issue の作成が完了したら、ルート issue 本文の Phase 別表を実際の issue 番号・件数で更新する。
 
 **`--root` での部分起票では本文を全置換しない。** 既存ルートの本文には先行 Phase の表が
 含まれるため、現在の本文を取得し、今回起票した Phase の行・セクションのみを追記・更新した
