@@ -359,7 +359,11 @@ contract('Step 7 は分解元が owner:human のとき sub-issue ごとに判定
   const f = fenceOf(s7)
   assert.match(f, /""\|owner:human\) ;;/)
   assert.match(f, /SUB_ARGS\+=\(--label "\$\{SUB_OWNER_LABEL\}"\)/)
-  assert.ok(f.includes('SUB_URL=$(gh issue create "${SUB_ARGS[@]}" --body "...") || {'), '作成の失敗で中止する')
+  assert.ok(f.includes('SUB_URL=$(gh issue create "${SUB_ARGS[@]}") || {'), '作成の失敗で中止する')
+  // 題名と本文は単一引用符のヒアドキュメントで渡す（シェルに展開させない）
+  assert.ok(f.includes("<<'SUB_TITLE_EOF'") && f.includes("<<'SUB_BODY_EOF'"))
+  assert.ok(f.includes('--body-file "${SUB_BODY_FILE}"') && !f.includes('--body "'))
+  assert.ok(f.includes('[[ "${SUB_NUMBER}" =~ ^[1-9][0-9]*$ ]] ||'), '番号を検証して中止する')
 }, [
   ['各 sub-issue を Step 2 の判定基準で 1 件ずつ判定する', '各 sub-issue を判定する'],
   ['受け入れ条件から実施者を読み取れないものにも付ける', ''],
@@ -368,6 +372,8 @@ contract('Step 7 は分解元が owner:human のとき sub-issue ごとに判定
   ['ラベル無しで作らず中止する', 'ラベル無しで作る'],
   ['この分解元の判定は省かない', 'この判定も省く'],
   ['SUB_ARGS+=(--label "${SUB_OWNER_LABEL}")', ':'],
+  ["<<'SUB_BODY_EOF'", '<<SUB_BODY_EOF'],
+  ['[[ "${SUB_NUMBER}" =~ ^[1-9][0-9]*$ ]] ||', 'true ||'],
 ])
 
 test('Step 7 フェンス: ラベル付きで作れなければラベル無しで作り直さず、gh issue create は 1 回だけ', () => {
@@ -391,6 +397,51 @@ test('Step 7 フェンス: ラベル付きで作れなければラベル無し�
   const rb = spawnSync('bash', ['bad.sh'], { cwd: dir, encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH ?? ''}` } })
   assert.equal(rb.status, 1)
   assert.equal(readFileSync(join(dir, 'calls.log'), 'utf8').split('\n').filter((l) => l.startsWith('issue create')).length, 1, '不正値で追加の作成が起きた')
+})
+
+// issue 由来の題名・本文はシェルに展開されず、作成した番号が正整数でなければ紐付けへ進まない。
+function runStep7(create, { title, body } = {}) {
+  const dir = trackTmp(mkdtempSync(join(tmpdir(), 'owner-relabel-step7b-')))
+  const bin = join(dir, 'bin')
+  mkdirSync(bin)
+  writeFileSync(
+    join(bin, 'gh'),
+    `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${dir}/calls.log"\nif [[ "$1 $2" == "issue create" ]]; then\n  while [[ $# -gt 0 ]]; do\n    case "$1" in --title) printf '%s' "$2" > "${dir}/title.txt" ;; --body-file) cp "$2" "${dir}/body.txt"; printf '%s' "$2" > "${dir}/bodyfile.txt" ;; esac\n    shift\n  done\n  echo '${create}'\n  exit 0\nfi\nif [[ "$1" == api ]]; then echo 4242; fi\nexit 0\n`,
+    { mode: 0o755 },
+  )
+  let fence = fenceOf(step(MD, 7))
+  if (title !== undefined) fence = fence.replace('feat: サブタスク名', title)
+  if (body !== undefined) fence = fence.replace(/^本文（.*$/m, body)
+  writeFileSync(join(dir, 'block.sh'), fence)
+  const r = spawnSync('bash', ['block.sh'], { cwd: dir, encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH ?? ''}` } })
+  const log = existsSync(join(dir, 'calls.log')) ? readFileSync(join(dir, 'calls.log'), 'utf8').split('\n').filter(Boolean) : []
+  return { r, dir, log }
+}
+
+test('Step 7 フェンス: 題名と本文の $(...)・バッククォート・引用符は展開されず、そのまま gh に渡る', () => {
+  const dir0 = trackTmp(mkdtempSync(join(tmpdir(), 'owner-relabel-step7c-')))
+  const marker = join(dir0, 'pwned')
+  const title = `feat: $(touch ${marker}) \`touch ${marker}\` "q" 's'`
+  const body = `$(touch ${marker})\n\`touch ${marker}\`\n"q" 's' ; touch ${marker}`
+  const { r, dir, log } = runStep7('https://github.com/o/r/issues/77', { title, body })
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(!existsSync(marker), '題名・本文の中のコマンドが実行された')
+  assert.equal(readFileSync(join(dir, 'title.txt'), 'utf8'), title)
+  assert.equal(readFileSync(join(dir, 'body.txt'), 'utf8'), `${body}\n`)
+  assert.ok(log.some((l) => /^api repos\/\{owner\}\/\{repo\}\/issues\/77 /.test(l)), '正しい番号で紐付けへ進む')
+  assert.ok(!existsSync(readFileSync(join(dir, 'bodyfile.txt'), 'utf8')), '本文の一時ファイルを消す')
+})
+
+test('Step 7 フェンス: 作成した番号が正整数でなければ紐付けへ進まず中止する', () => {
+  for (const out of ['https://github.com/o/r/issues/abc', 'https://github.com/o/r/issues/0', 'https://github.com/o/r/issues/007', 'no url']) {
+    const { r, log } = runStep7(out)
+    assert.equal(r.status, 1, `${out}: ${r.stderr}`)
+    assert.ok(!log.some((l) => l.startsWith('api ')), `${out}: 紐付けへ進んだ`)
+  }
+  // 陽性対照: 正整数なら紐付けへ進む
+  const ok = runStep7('https://github.com/o/r/issues/12')
+  assert.equal(ok.r.status, 0, ok.r.stderr)
+  assert.ok(ok.log.some((l) => l.startsWith('api ')))
 })
 
 contract('Step 7.5 は、このスクリプトの承認は実行側で止められないと書き、承認時のハッシュで本文を束縛する', (md) => {

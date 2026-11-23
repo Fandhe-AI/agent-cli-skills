@@ -465,13 +465,36 @@ test('読み直した本文が書いた本文と一致しない（他の変更�
   assert.deepEqual(r.labels, ['owner:human'])
 })
 
-test('読み直しは末尾の改行の差だけを許す（前提は宣言済みのまま）', () => {
+// 書いた本文との照合は、同じ API を読み直す update-root-body.sh の正規化（CR の除去と末尾 LF の除去）に揃える。
+// 承認時のハッシュの照合（編集なしの経路）と、API 読み取り同士の並行編集の検知は厳密一致のまま。
+test('読み直しは CRLF の正規化と末尾の改行の差だけを許す（前提は宣言済みのまま）', () => {
+  const before = '## 概要\n\n手順書\n'
   const written = '## 概要\n\n手順書\n\n## 前提\n\n- #20\n'
-  const r = run(ARGS, { body: '## 概要\n\n手順書\n' }, (s) => s.set('readback.body', written.slice(0, -1)))
-  assert.equal(r.status, 0, r.stderr)
-  const extra = run(ARGS, { body: '## 概要\n\n手順書\n' }, (s) => s.set('readback.body', `${written}\n\n`))
-  assert.equal(extra.status, 7, '改行 2 個以上の差は許さない')
-  assert.equal(count(extra.log, REMOVE), 0)
+  const readback = (text) => run(ARGS, { body: before }, (s) => s.set('readback.body', text))
+  for (const [name, text] of [
+    ['末尾の改行なし', written.slice(0, -1)],
+    ['末尾の改行が 2 個', `${written}\n`],
+    ['末尾の改行が 3 個', `${written}\n\n`],
+    ['CRLF', written.replaceAll('\n', '\r\n')],
+    ['CRLF で末尾の改行なし', written.replaceAll('\n', '\r\n').slice(0, -2)],
+  ]) {
+    const r = readback(text)
+    assert.equal(r.status, 0, `${name}: ${r.stderr}`)
+    assert.equal(count(r.log, REMOVE), 1, name)
+  }
+  // それ以外の差は exit 7 でラベルを外さない（陽性対照は上の 5 件）
+  for (const [name, text] of [
+    ['先頭の改行', `\n${written}`],
+    ['本文の文字の差', written.replace('手順書', '手順')],
+    ['末尾の空白', `${written.trimEnd()} \n`],
+    ['内部の空行の差', written.replace('\n\n## 前提', '\n## 前提')],
+    ['末尾の追記', `${written}追記\n`],
+  ]) {
+    const r = readback(text)
+    assert.equal(r.status, 7, name)
+    assert.equal(count(r.log, REMOVE), 0, name)
+    assert.deepEqual(r.labels, ['owner:human'], name)
+  }
 })
 
 test('編集なしの経路でも、読み直した本文が承認時から変わっていれば exit 5 でラベルは外さない', () => {

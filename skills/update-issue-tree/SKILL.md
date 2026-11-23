@@ -154,7 +154,7 @@ Step 3 / Step 4 の exit 6・7・11 の後に再実行する際も再確認す�
 `owner:human` を付けるもの:
 
 - 実機、物理機材、エージェントが触れない環境での操作（本文が人の担当と明記している実機を含む）
-- 外部の人や組織（法務、取引先、利用者）とのやり取り
+- 外部の人や組織（法務、取引先、利用者）とのやり取り（依頼の送付と返答の受け取りを含む）
 - 取り消せない操作、公開範囲、法務、費用に関わる決定
 - 秘密情報や支払い情報の入力、本人の認証
 
@@ -585,14 +585,27 @@ case "${SUB_OWNER_LABEL}" in
   ""|owner:human) ;;
   *) echo "エラー: owner ラベルは owner:human か空だけ受け付ける。中止する" >&2; exit 1 ;;
 esac
-SUB_ARGS=(--title "feat: サブタスク名" --label "phase:N")
+# 題名と本文は issue 由来の非信頼文字列。単一引用符のヒアドキュメントで渡し、シェルに展開させない
+# （区切り語は題名・本文のどの行とも一致しないものを選ぶ。一致する行があるとそこで切れて残りが実行される）。
+IFS= read -r -d '' SUB_TITLE <<'SUB_TITLE_EOF' || true
+feat: サブタスク名
+SUB_TITLE_EOF
+SUB_TITLE=${SUB_TITLE%$'\n'}
+SUB_BODY_FILE=$(mktemp) || { echo "エラー: 本文の一時ファイルを作成できない。中止する" >&2; exit 1; }
+cat > "${SUB_BODY_FILE}" <<'SUB_BODY_EOF'
+本文（人の結果を使う sub-issue は `## 前提` と `- #N` を含める）
+SUB_BODY_EOF
+SUB_ARGS=(--title "${SUB_TITLE}" --label "phase:N" --body-file "${SUB_BODY_FILE}")
 if [[ -n "${SUB_OWNER_LABEL}" ]]; then
   SUB_ARGS+=(--label "${SUB_OWNER_LABEL}")
 fi
 
 # sub-issue を作成（URL 末尾から番号を抽出）。失敗したらラベル無しで作り直さず中止する
-SUB_URL=$(gh issue create "${SUB_ARGS[@]}" --body "...") || { echo "エラー: sub-issue を作成できない（ラベル付きで作れないときはラベル無しで作らない）。中止する" >&2; exit 1; }
-SUB_NUMBER=$(printf '%s' "${SUB_URL}" | grep -oE '([0-9]+$)')
+SUB_URL=$(gh issue create "${SUB_ARGS[@]}") || { rm -f "${SUB_BODY_FILE}"; echo "エラー: sub-issue を作成できない（ラベル付きで作れないときはラベル無しで作らない）。中止する" >&2; exit 1; }
+rm -f "${SUB_BODY_FILE}"
+SUB_NUMBER=$(printf '%s' "${SUB_URL}" | grep -oE '([0-9]+$)') || true
+# 番号が正整数でなければ、紐付けに進まず中止する
+[[ "${SUB_NUMBER}" =~ ^[1-9][0-9]*$ ]] || { echo "エラー: 作成した sub-issue の番号を取得できない。紐付けに進まず中止する" >&2; exit 1; }
 
 # 親 issue へ紐付け（sub_issue_id は database id）
 SUB_ID=$(gh api "repos/{owner}/{repo}/issues/${SUB_NUMBER}" --jq '.id')

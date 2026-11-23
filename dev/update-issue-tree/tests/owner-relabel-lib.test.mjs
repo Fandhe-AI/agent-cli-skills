@@ -163,27 +163,58 @@ for (const bash of BASH) {
 for (const bash of BASH) {
   const t = (name, fn) => test(`[${bash}] ${name}`, () => fn(bash))
 
-  t('複数行の HTML コメント内の見出しと宣言を数えない', (b) => {
-    const body = '<!--\n## 前提\n\n- #12\n-->\n## 概要\n'
+  t('複数行の HTML コメント内の宣言を数えない', (b) => {
+    const body = '<!--\n- #12\n-->\n## 概要\n'
     assert.equal(call('declared', body, '12', b).rc, 1)
     assert.equal(call('add', body, '12', b).out, `${body}\n## 前提\n\n- #12\n`)
-    // コメント内の `## 前提` は重複見出しにも数えない
-    const two = '<!--\n## 前提\n-->\n## 前提\n\n- #12\n'
-    assert.equal(call('declared', two, '12', b).rc, 0)
-    // 節の途中のコメント内の見出しで節を打ち切らず、コメント内の宣言は数えない
-    const mid = '## 前提\n\n<!--\n## 例\n- #99\n-->\n- #12\n'
+    // 節の途中のコメント内の宣言は数えず、コメントの外の宣言は数える
+    const mid = '## 前提\n\n<!--\n- #99\n-->\n- #12\n'
     assert.equal(call('declared', mid, '12', b).rc, 0)
     assert.equal(call('declared', mid, '99', b).rc, 1)
   })
 
-  t('閉じていない <!-- は戻り値 4（何も出さない）。フェンス内の <!-- は数えない', (b) => {
-    for (const fn of ['declared', 'missing', 'add']) {
-      const r = call(fn, '## 前提\n\n- #12\n<!-- 閉じ忘れ\n', '12', b)
-      assert.equal(r.rc, 4, fn)
-      assert.equal(r.out, '', fn)
+  // declared-deps.sh はコメントを知らず、コメント内の見出しで節を閉じ、コメント内のフェンスで以降を隠す。
+  // コメントとして読み飛ばすと節の範囲が食い違うので、複数行コメントの中に見出しかフェンス開始があれば止める。
+  t('複数行コメントの中の見出し・フェンス開始は戻り値 4（何も出さない。add も書かない）', (b) => {
+    const bodies = [
+      '## 前提\n<!--\n## x\n-->\n- #5\n',
+      '<!--\n## 前提\n-->\n## 前提\n\n- #5\n',
+      '## 前提\n## 実装 <!--\n-->\n- #5\n', // コメントを開く行そのものが見出し
+      '## 前提\n<!--\n```\n-->\n- #5\n',
+      '## 前提\n<!--\n~~~\n-->\n- #5\n',
+      '<!--\n```\n-->\n## 前提\n- #5\n', // 節より前のコメント
+      '<!--\n~~~\n-->\n## 前提\n- #5\n',
+      '## 前提\n<!--\n   ```ts\n-->\n- #5\n',
+      '## 前提\n<!--\nx\n--> <!--\n## y\n-->\n- #5\n', // `-->` の後の再開
+      '## 前提\n<!--\nx\n--> <!--\n```\n-->\n- #5\n',
+      '## 前提\r\n<!--\r\n## x\r\n-->\r\n- #5\r\n',
+    ]
+    for (const body of bodies) {
+      for (const fn of ['declared', 'missing', 'add']) {
+        const r = call(fn, body, '5', b)
+        assert.equal(r.rc, 4, `${fn} ${JSON.stringify(body)}`)
+        assert.equal(r.out, '', `${fn} ${JSON.stringify(body)}`)
+      }
     }
-    assert.equal(call('declared', '```\n<!--\n```\n## 前提\n\n- #12\n', '12', b).rc, 0, 'フェンス内の <!-- はコメントでない')
-    assert.equal(call('declared', '<!--\n```\n-->\n## 前提\n\n- #12\n', '12', b).rc, 0, 'コメント内の ``` はフェンスでない')
+    // 陽性対照: 見出しもフェンスも含まないコメントは、複数行でも止まらない
+    assert.equal(call('declared', '## 前提\n<!--\nメモ\n-->\n- #5\n', '5', b).rc, 0)
+  })
+
+  t('`-->` の後ろの `<!--` を次のコメントの開始として読む', (b) => {
+    // 再開したコメントの中の宣言は数えない（再開を見落とすとコメントの外として 0 になる）
+    assert.equal(call('declared', '## 前提\n<!--\nx\n--> <!--\n- #5\n-->\n', '5', b).rc, 1)
+    assert.equal(call('declared', '## 前提\n<!--\nx\n--> <!-- y -->\n- #5\n', '5', b).rc, 0)
+    // 再開したまま閉じなければ閉じ忘れ
+    assert.equal(call('declared', '## 前提\n- #5\n<!--\nx\n--> <!--\ny\n', '5', b).rc, 4)
+  })
+
+  t('情報文字列にバッククォートを含む ``` もフェンスの開始（declared-deps.sh の fenceof と同じ）', (b) => {
+    // 開始を見落とすと、フェンス内の `- #5` を宣言として数えてしまう。閉じていなければ止める
+    assert.equal(call('declared', '## 前提\n```a`b\n- #5\n', '5', b).rc, 4)
+    assert.equal(call('declared', '## 前提\n``` `x`\n- #5\n```\n', '5', b).rc, 1)
+    assert.equal(call('declared', '## 前提\n``` `x`\n```\n- #5\n', '5', b).rc, 0)
+    // 閉じは、同じ字で長さが足り、残りが ` ~ と空白だけ
+    assert.equal(call('declared', '```\n```~\n- #5\n## 前提\n- #5\n', '5', b).rc, 0)
   })
 
   t('同じ行で閉じるコメントは通常の本文として扱う', (b) => {

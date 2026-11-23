@@ -12,7 +12,7 @@
 #         1. 対象の本文を取得し、承認時のハッシュと照合し、前提の宣言が無い番号を確認する
 #         2. 編集の直前に本文を再取得し、取得時と一致しなければ止める（並行編集の検知）
 #         3. `## 前提` 節へ追記して本文を書く（既存の行は 1 行も削らない・宣言済みの番号は足さない）
-#         4. 本文を読み直し、書いた本文（末尾の改行の差を除く）と一致し全前提が宣言されていることを確認する
+#         4. 本文を読み直し、書いた本文（CR の有無と末尾の改行の差を除く）と一致し全前提が宣言されていることを確認する
 #         5. 確認できた場合にだけ owner:human を外し、外れたことを読み直して確認する
 #       2〜4 のどれかが失敗したときは 5 へ進まず非ゼロで止める。前提が宣言済みなら本文は書かない。
 #   --no-prereq-needed    受け入れ条件に人の行為が無く、人の作業の結果も入力に使わない issue。本文は
@@ -236,12 +236,13 @@ label_present() {
   return 0
 }
 
-# same_ignoring_final_lf <a> <b>。末尾の改行 1 個の差だけを許してバイト列の一致を見る（NUL を含んでも安全）。
-same_ignoring_final_lf() {
-  cmp -s "$1" "$2" && return 0
-  { cat -- "$1" && printf '\n'; } | cmp -s - "$2" && return 0
-  { cat -- "$2" && printf '\n'; } | cmp -s - "$1" && return 0
-  return 1
+# same_normalized <a> <b>。書いた本文と読み直した本文の照合に使う。同じ API を読み直す update-root-body.sh の
+# norm_to（nocr）と同じ正規化（CR をすべて除き、末尾の LF の連なりを除く）で比べ、GitHub 側の改行の正規化だけを許す。
+# 承認時のハッシュの照合と、API 読み取り同士の並行編集の検知（cmp）は、この正規化を使わず厳密に一致を見る。
+same_normalized() {
+  jq -Rj -s 'gsub("\r"; "") | sub("\n+\\z"; "")' "$1" > "${WORK}/norm_a.txt" 2> /dev/null || return 1
+  jq -Rj -s 'gsub("\r"; "") | sub("\n+\\z"; "")' "$2" > "${WORK}/norm_b.txt" 2> /dev/null || return 1
+  cmp -s "${WORK}/norm_a.txt" "${WORK}/norm_b.txt"
 }
 
 BODY_SHA=""
@@ -363,7 +364,7 @@ orl_declared "${BODY3}" "${PREREQS}" || rc=$?
 [[ "${rc}" -eq 0 ]] || die 7 "読み直した本文で前提 (${PREREQS_CSV}) を確認できない（exit ${rc}）。ラベルは外していない"
 if [[ "${NEED_EDIT}" -eq 1 ]]; then
   # 前提が宣言されているだけでなく、書いた本文そのものであること（他の変更が混ざっていない）
-  same_ignoring_final_lf "${OUT_FILE}" "${BODY3}" || die 7 "読み直した本文が書いた本文と一致しない。ラベルは外していない。本文の実状態を確認する"
+  same_normalized "${OUT_FILE}" "${BODY3}" || die 7 "読み直した本文が書いた本文と一致しない。ラベルは外していない。本文の実状態を確認する"
 else
   # 書いていないので、本文は承認時のままであること
   READ_SHA=$(sha256_of "${BODY3}") || die 7 "読み直した本文のハッシュを計算できない。ラベルは外していない"
