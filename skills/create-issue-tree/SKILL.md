@@ -51,7 +51,7 @@ create-issue-tree requirements.md --granularity 4h
 入力テキストまたはファイルから要件を読み込み、以下の観点でタスクを分解する。
 
 - **粒度基準: 1 issue は実装 `${GRANULARITY}`（既定 2h・`--granularity` で変更可）程度に収める。** 超えると判断した場合は sub-issue に再分解する
-- **人手タスクの判定:** `owner:human` は、人の行為でしか受け入れ条件を満たせない**末端** issue だけに付ける。判定は sub-issue ごとに行い、子を持つ issue には付けない（Step 5）。基準は次のとおり。
+- **人手タスクの判定:** `owner:human` は、人の行為でしか受け入れ条件を満たせない**末端** issue だけに付ける。判定は sub-issue ごとに行い、子を持つ issue には付けない（Step 5）。判定が曖昧なものは下の確認提示でユーザーに聞く。基準は次のとおり。
 
 <!-- owner-criteria:start -->
 `owner:human` を付けるもの:
@@ -361,6 +361,16 @@ gh api \
 各タスクを issue として作成し、Phase 親へ紐付ける。粒度基準（既定 2h・`--granularity`）超のタスクはさらに sub-issue に分解する。
 
 ```bash
+# Step 4 の PHASE・PHASE_NUMBER を引き継ぐ。最初の書き込みの前に検査する
+: "${PHASE:?PHASE 未設定}" "${PHASE_NUMBER:?PHASE_NUMBER 未設定}"
+# 子 issue を sub-issue に分解するか。0 = 末端の子（既定。sub-issue を作らない）/ 1 = 分解する
+# 分解する子は、下の sub-issue のブロックを sub-issue ごとに繰り返す
+HAS_SUB_ISSUES=0
+case "${HAS_SUB_ISSUES}" in
+  0|1) ;;
+  *) echo "エラー: HAS_SUB_ISSUES は 0 か 1 だけ受け付けます。中止します。"; exit 1 ;;
+esac
+
 # MILESTONE が空でなければ --milestone を付与する（Step 2.5 で決定済み）
 CHILD_ARGS=(--title "feat: タスク名" --label "phase:${PHASE}")
 # owner ラベルは末端 issue ごとに判定する。子を持つ issue は空のまま（ラベルを付けない）。
@@ -381,8 +391,7 @@ if [[ -n "${OWNER_LABEL}" ]]; then
   CHILD_ARGS+=(--label "${OWNER_LABEL}")
 fi
 
-# 子 issue を作成（URL 末尾から番号を抽出）。PHASE は Step 4 で設定した番号を引き継ぐ
-# gh issue create が失敗したら番号抽出にも次の書き込みにも進まず停止する
+# 子 issue を作成（URL 末尾から番号を抽出）。失敗したら次の書き込みに進まず停止する
 CHILD_URL=$(gh issue create "${CHILD_ARGS[@]}" \
   --body "$(cat <<'EOF'
 ## 概要
@@ -396,33 +405,46 @@ CHILD_URL=$(gh issue create "${CHILD_ARGS[@]}" \
 EOF
 )") || { echo "エラー: 子 issue の作成に失敗しました。中止します。"; exit 1; }
 CHILD_NUMBER=$(printf '%s' "${CHILD_URL}" | grep -oE '([0-9]+$)')
+[[ "${CHILD_NUMBER}" =~ ^[1-9][0-9]*$ ]] || { echo "エラー: 子 issue の番号を取得できません。中止します。"; exit 1; }
 
-# Phase 親へ紐付け（sub_issue_id は database id）
-CHILD_ID=$(gh api "repos/{owner}/{repo}/issues/${CHILD_NUMBER}" --jq '.id')
+# 粒度基準（既定 2h・--granularity）超で分解する場合だけ、sub-issue を作成して子 issue へ紐付ける（同じく MILESTONE を付与）。
+# HAS_SUB_ISSUES=0 の末端の子は sub-issue を一切作らない
+if [[ "${HAS_SUB_ISSUES}" == "1" ]]; then
+  SUB_ARGS=(--title "feat: サブタスク名" --label "phase:${PHASE}")
+  if [[ -n "${MILESTONE}" ]]; then
+    SUB_ARGS+=(--milestone "${MILESTONE}")
+  fi
+  # sub-issue ごとの判定結果だけを付ける（親の OWNER_LABEL は参照しない。ラベルは子孫へ継承されない）
+  if [[ -n "${SUB_OWNER_LABEL}" ]]; then
+    SUB_ARGS+=(--label "${SUB_OWNER_LABEL}")
+  fi
+  SUB_URL=$(gh issue create "${SUB_ARGS[@]}" --body "...") \
+    || { echo "エラー: sub-issue の作成に失敗しました。中止します。"; exit 1; }
+  SUB_NUMBER=$(printf '%s' "${SUB_URL}" | grep -oE '([0-9]+$)')
+  [[ "${SUB_NUMBER}" =~ ^[1-9][0-9]*$ ]] || { echo "エラー: sub-issue の番号を取得できません。中止します。"; exit 1; }
+
+  SUB_ID=$(gh api "repos/{owner}/{repo}/issues/${SUB_NUMBER}" --jq '.id') \
+    || { echo "エラー: sub-issue の id を取得できません。中止します。"; exit 1; }
+  gh api \
+    --method POST \
+    "repos/{owner}/{repo}/issues/${CHILD_NUMBER}/sub_issues" \
+    -F "sub_issue_id=${SUB_ID}" \
+    || { echo "エラー: sub-issue の紐付けに失敗しました。中止します。"; exit 1; }
+fi
+
+# 最後に子 issue を Phase 親へ紐付ける（sub_issue_id は database id）
+CHILD_ID=$(gh api "repos/{owner}/{repo}/issues/${CHILD_NUMBER}" --jq '.id') \
+  || { echo "エラー: 子 issue の id を取得できません。中止します。"; exit 1; }
 gh api \
   --method POST \
   "repos/{owner}/{repo}/issues/${PHASE_NUMBER}/sub_issues" \
-  -F "sub_issue_id=${CHILD_ID}"
-
-# 粒度基準（既定 2h・--granularity）超の場合は sub-issue を作成して子 issue へ紐付け（同じく MILESTONE を付与）
-SUB_ARGS=(--title "feat: サブタスク名" --label "phase:${PHASE}")
-if [[ -n "${MILESTONE}" ]]; then
-  SUB_ARGS+=(--milestone "${MILESTONE}")
-fi
-# sub-issue ごとの判定結果だけを付ける（親の OWNER_LABEL は参照しない。ラベルは子孫へ継承されない）
-if [[ -n "${SUB_OWNER_LABEL}" ]]; then
-  SUB_ARGS+=(--label "${SUB_OWNER_LABEL}")
-fi
-SUB_URL=$(gh issue create "${SUB_ARGS[@]}" --body "...") \
-  || { echo "エラー: sub-issue の作成に失敗しました。中止します。"; exit 1; }
-SUB_NUMBER=$(printf '%s' "${SUB_URL}" | grep -oE '([0-9]+$)')
-
-SUB_ID=$(gh api "repos/{owner}/{repo}/issues/${SUB_NUMBER}" --jq '.id')
-gh api \
-  --method POST \
-  "repos/{owner}/{repo}/issues/${CHILD_NUMBER}/sub_issues" \
-  -F "sub_issue_id=${SUB_ID}"
+  -F "sub_issue_id=${CHILD_ID}" \
+  || { echo "エラー: 子 issue の Phase 親への紐付けに失敗しました。中止します。"; exit 1; }
 ```
+
+子は配下の紐付けが済んでから Phase 親へ紐付くので、途中で止まっても未完成の親は自動実装の対象にならない。
+
+途中で止まったら、再実行の前に作成済みの issue と Phase 親の sub-issues を取得して実際の紐付け状態を確かめ、作成済みの issue を再利用する（最後の POST は GitHub に保存された後で応答だけ失敗することがある）。
 
 **人手タスクに依存する実装タスク**は、本文に `## 前提` 節を置き、行頭に `- #N`（人手 issue の番号）を書く。
 書式は `implement-issue-tree` の依存宣言（見出し節の行頭の `#N`）に合わせる。「関連」「参考」を含む行は依存から除外される。
