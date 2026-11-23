@@ -14,6 +14,7 @@
 //   edit.fail / label.fail / label.stuck / fetch_<n>.fail / get_<k>.fail  各失敗の再現（label.stuck は除去が成功扱いで実は消えない）
 //   get_<k>.labelsbad  対象の k 回目の取得だけ labels が配列でない応答（jq の異常終了の再現）
 //   edit_body.mutate   --body-file の書き込みで、書いた本文に "<!-- x -->\n" を足して保存する（読み直しの不一致の再現）
+//   label.addfail / label.addstuck  --add-label の失敗と、成功扱いで実は付かない状況の再現（除去後の本文の不一致で付け直す経路）
 //   repo.name / repo.fail  `gh repo view` の応答（既定は o/r）と失敗
 import { mkdtempSync, writeFileSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -36,7 +37,7 @@ case "$1" in
     exit 0
     ;;
   issue)
-    # gh issue edit <n> [--repo R] (--body-file F | --remove-label L)
+    # gh issue edit <n> [--repo R] (--body-file F | --remove-label L | --add-label L)
     n="$3"
     shift 3
     while [[ $# -gt 0 ]]; do
@@ -46,6 +47,13 @@ case "$1" in
           [[ -f "\${D}/edit.fail" ]] && exit 1
           cp "$2" "\${D}/edited.body"
           [[ -f "\${D}/edit_body.mutate" ]] && printf '<!-- x -->\\n' >> "\${D}/edited.body"
+          shift 2
+          ;;
+        --add-label)
+          [[ -f "\${D}/label.addfail" ]] && exit 1
+          if [[ ! -f "\${D}/label.addstuck" ]]; then
+            grep -qxF "$2" "\${D}/labels" || echo "$2" >> "\${D}/labels"
+          fi
           shift 2
           ;;
         --remove-label)

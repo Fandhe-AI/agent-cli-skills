@@ -179,7 +179,7 @@ Step 3 / Step 4 の exit 6・7・11 の後に再実行する際も再確認す�
 
 `implement-issue-tree` を `skipLabels: ["owner:human","owner:joint"]` 付きで呼ぶと、ラベル付きの issue は自動実装の対象外になる。除去は自動実装の対象へ戻すことなので、人の結果を使う issue は前提を書かずに外さない。
 
-「除去」「除去 + 前提追記」の各 issue は、対象の提示前に Step 7.5 のスクリプトを `--dry-run`（書き込まない）で実行し、最終行の `body_sha256=` を得て提示に含める。承認はこの本文に対するもので、Step 7.5 はこのハッシュで本文が変わっていないことを確かめてから書く。
+「除去」「除去 + 前提追記」の各 issue は、対象の提示前に Step 7.5 のスクリプトを `--dry-run`（書き込まない）で実行し、最終行の `body_sha256=` を得て提示に含める。対象リポジトリ（`owner/repo`）は `gh repo view --json nameWithOwner --jq .nameWithOwner` で 1 度だけ求め（終了コードで成否を判定する）、提示にも含める。`--dry-run` にも Step 7.5 の適用にも、この同じ値を `--repo` で渡す（`apply-owner-relabel.sh --issue <n> (--prereq <n,…> | --no-prereq-needed) --dry-run --repo <owner/repo>`。カレントの解決に任せない）。承認はこのリポジトリのこの本文に対するもので、Step 7.5 はこのハッシュで本文が変わっていないことを確かめてから書く。
 
 **承認された対象を Step 3 / Step 4 が読む 2 つの計画配列へ落とす。** 配列は必ず宣言する
 （対象 0 件でも空配列として宣言する）。未宣言のまま Step 3 / Step 4 へ進むと
@@ -573,7 +573,7 @@ gh issue edit "${ISSUE_NUMBER}" --remove-label "phase:0"
 （この POST も `reassign-sub-issue.sh` を使わない。理由は Step 5 と同じ: 新規作成した
 親なし issue への単発 POST）
 
-分解元が `owner:human` の issue は、各 sub-issue を Step 2 の判定基準で 1 件ずつ判定する。人の行為に当たるものにだけ `owner:human` を付けて作成し、受け入れ条件から実施者を読み取れないものにも付ける。親のラベルは複写しない（ラベルは子孫へ継承されない）。人の結果を使う sub-issue は本文に `## 前提` と `- #N` を書く。`owner:human` を付けて作成できないときは、ラベル無しで作らず中止する。分解の確認を起動時の「確認なしで」で省いても、この分解元の判定は省かない。
+分解元のラベルの有無にかかわらず、各 sub-issue を Step 2 の判定基準で 1 件ずつ判定する（分解元に `owner:human` が無くても、人の行為に当たる子は出る）。人の行為に当たるものにだけ `owner:human` を付けて作成し、受け入れ条件から実施者を読み取れないものにも付ける。親のラベルは複写しない（ラベルは子孫へ継承されない）。人の結果を使う sub-issue は本文に `## 前提` と `- #N` を書く（これも分解元のラベルの有無によらない）。`owner:human` を付けて作成できないときは、ラベル無しで作らず中止する。分解の確認を起動時の「確認なしで」で省いても、この sub-issue ごとの判定は省かない。
 
 ```bash
 # phase ラベルが存在しない場合に備えて事前作成する（作成済みなら no-op）
@@ -621,7 +621,7 @@ Step 2 で「除去」または「除去 + 前提追記」と判定し、この�
 
 「除去」は `--no-prereq-needed`、「除去 + 前提追記」は `--prereq` で呼ぶ（どちらか一方が必須）。`--no-prereq-needed` は本文を編集せず、`owner:human` を除去して外れたことを読み直して確認するだけで、ラベルが既に無ければ何もしない。
 
-どちらも `--expect-body-sha256 <対象提示時の body_sha256>` を渡す。実行時の本文のハッシュが違えば、何も変更せず止まる（承認した本文と別の本文へ書かない）。`--prereq` のスクリプトは issue 1 件ごとに、`## 前提` へ `- #N` を追記 → 本文を読み直して確認 → `owner:human` を除去、の順を 1 プロセスで固定して行う。追記に失敗した、または読み直しで前提を確認できないときは、ラベルを外さず非ゼロで終了する。既存の本文は保持し、`## 前提` 節があればそこへ追記し、無ければ節を足す（コードフェンス内の見出しは節とみなさない）。同じ `- #N` があれば重ねない。本文を取得してから書くまでに本文が変わっていれば、上書きせず止まる。再実行が同じ結果になるのは本文が変わっていないときだけで、本文を編集した後の失敗（exit 8 等）の再実行は、`--dry-run` で新しいハッシュを得て提案と承認からやり直す。外すラベルは `owner:human` だけで、`owner:joint` には触れない。
+どちらも `--expect-body-sha256 <対象提示時の body_sha256>` を渡す。実行時の本文のハッシュが違えば、何も変更せず止まる（承認した本文と別の本文へ書かない）。`--prereq` のスクリプトは issue 1 件ごとに、`## 前提` へ `- #N` を追記 → 本文を読み直して確認 → `owner:human` を除去、の順を 1 プロセスで固定して行う。追記に失敗した、または読み直しで前提を確認できないときは、ラベルを外さず非ゼロで終了する。除去のあとにもう一度読み直し、ラベルが外れたことと、本文が確認済みの本文（`--no-prereq-needed` は承認時の本文）のままであることを確かめる。本文が違えば `owner:human` を付け直し、付いたことを読み直して確かめてから exit 5 で止まる（成功扱いにしない）。付け直せない、または付いたことを確認できないときは exit 10 で、ラベルが外れたままなので最優先で Step 9 の要確認事項に載せ、ユーザーに報告して付け直してもらう。既存の本文は保持し、`## 前提` 節があればそこへ追記し、無ければ節を足す（コードフェンス内の見出しは節とみなさない）。同じ `- #N` があれば重ねない。本文を取得してから書くまでに本文が変わっていれば、上書きせず止まる（API に条件付き更新が無いため、この照合と書き込みの間の第三者の編集は検知できない。残余リスクは `scripts/apply-owner-relabel.sh` の冒頭コメントに書いてある）。再実行が同じ結果になるのは本文が変わっていないときだけで、本文を編集した後の失敗（exit 8 等）の再実行は、`--dry-run` で新しいハッシュを得て提案と承認からやり直す。外すラベルは `owner:human` だけで、`owner:joint` には触れない。
 
 ```bash
 # apply-owner-relabel.sh を 3 レイアウトから解決する（存在確認は -f のみ。vendoring で実行ビットが落ちても見つける）
@@ -640,15 +640,16 @@ if [[ -z "${OWNER_RELABEL}" ]]; then
   exit 1
 fi
 
-# 承認された対象。要素は '<issue> <前提にする issue>[,<前提にする issue>…] <body-sha256>' か '<issue> none <body-sha256>'
-# （番号は正整数、none は「除去」判定で前提を足さない、末尾は対象提示時に --dry-run で得た 64 桁の小文字 16 進）。
-# 承認された一覧をそのまま写す（承認後に番号・前提・ハッシュを変えない）。
+# 承認された対象。要素は '<owner/repo> <issue> <前提にする issue>[,<前提にする issue>…] <body-sha256>' か
+# '<owner/repo> <issue> none <body-sha256>'（owner/repo は対象提示に含めたリポジトリ、番号は正整数、none は「除去」判定で
+# 前提を足さない、末尾は対象提示時に --dry-run で得た 64 桁の小文字 16 進）。
+# 承認された一覧をそのまま写す（承認後にリポジトリ・番号・前提・ハッシュを変えない）。
 # 実行時にエージェントが承認された分だけを単一引用符で書く（二重引用符だと $(...) が代入時に展開される）。
-# 形式（^[1-9][0-9]*( ([1-9][0-9]*(,[1-9][0-9]*)*|none) [0-9a-f]{64})$）に合わない値は、エージェント側で先に確かめ、
-# 合わなければこのフェンスを実行しない。0 件なら何も実行しない
+# 形式（^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+ [1-9][0-9]* ([1-9][0-9]*(,[1-9][0-9]*)*|none) [0-9a-f]{64}$。リポジトリの各要素は
+# . と .. だけにできない）に合わない値は、エージェント側で先に確かめ、合わなければこのフェンスを実行しない。0 件なら何も実行しない
 OWNER_PLAN=(
-  # '123 45,46 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
-  # '124 none 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+  # 'owner/repo 123 45,46 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+  # 'owner/repo 124 none 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
 )
 if (( ${#OWNER_PLAN[@]} == 0 )); then
   echo "承認された対象なし。何も実行しない"
@@ -656,25 +657,28 @@ if (( ${#OWNER_PLAN[@]} == 0 )); then
 fi
 
 for ENTRY in "${OWNER_PLAN[@]}"; do
-  IFS=' ' read -r ISSUE_NUMBER PREREQS BODY_SHA <<< "${ENTRY}"
-  if [[ ! "${ISSUE_NUMBER}" =~ ^[1-9][0-9]*$ ]] || [[ ! "${PREREQS}" =~ ^([1-9][0-9]*(,[1-9][0-9]*)*|none)$ ]] || [[ ! "${BODY_SHA}" =~ ^[0-9a-f]{64}$ ]]; then
-    echo "エラー: 計画の要素が不正（issue 番号と前提の番号は正整数、前提なしは none、末尾は 64 桁の小文字 16 進）。中断する" >&2
+  IFS=' ' read -r REPO_SLUG ISSUE_NUMBER PREREQS BODY_SHA EXTRA <<< "${ENTRY}"
+  REPO_OWNER="${REPO_SLUG%%/*}"
+  REPO_NAME="${REPO_SLUG#*/}"
+  if [[ ! "${REPO_SLUG}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || [[ "${REPO_OWNER}" == "." || "${REPO_OWNER}" == ".." || "${REPO_NAME}" == "." || "${REPO_NAME}" == ".." ]] \
+    || [[ ! "${ISSUE_NUMBER}" =~ ^[1-9][0-9]*$ ]] || [[ ! "${PREREQS}" =~ ^([1-9][0-9]*(,[1-9][0-9]*)*|none)$ ]] || [[ ! "${BODY_SHA}" =~ ^[0-9a-f]{64}$ ]] || [[ -n "${EXTRA}" ]]; then
+    echo "エラー: 計画の要素が不正（owner/repo、issue 番号と前提の番号は正整数、前提なしは none、末尾は 64 桁の小文字 16 進）。中断する" >&2
     exit 1
   fi
   status=0
   if [[ "${PREREQS}" == "none" ]]; then
-    bash "${OWNER_RELABEL}" --issue "${ISSUE_NUMBER}" --no-prereq-needed --expect-body-sha256 "${BODY_SHA}" || status=$?
+    bash "${OWNER_RELABEL}" --issue "${ISSUE_NUMBER}" --no-prereq-needed --expect-body-sha256 "${BODY_SHA}" --repo "${REPO_SLUG}" || status=$?
   else
-    bash "${OWNER_RELABEL}" --issue "${ISSUE_NUMBER}" --prereq "${PREREQS}" --expect-body-sha256 "${BODY_SHA}" || status=$?
+    bash "${OWNER_RELABEL}" --issue "${ISSUE_NUMBER}" --prereq "${PREREQS}" --expect-body-sha256 "${BODY_SHA}" --repo "${REPO_SLUG}" || status=$?
   fi
   if (( status != 0 )); then
-    echo "エラー: #${ISSUE_NUMBER} の owner ラベル再判定が exit ${status} で失敗した。中断する" >&2
+    echo "エラー: ${REPO_SLUG}#${ISSUE_NUMBER} の owner ラベル再判定が exit ${status} で失敗した。中断する" >&2
     exit "${status}"
   fi
 done
 ```
 
-**出力と終了コード。** 終了コードの意味は `scripts/apply-owner-relabel.sh` の冒頭コメントが正本で、ここへ写さない。stdout の `result=` 行は `result=<applied|unchanged|dry-run> issue=<n> prereqs=<a,b|none> body=<…> label=<…>` で、`--dry-run` では最終行に `body_sha256=<hex>` が続く。非ゼロ終了はその issue で停止し、Step 9 の要確認事項へ転記する。このスクリプトの承認は実行側では止められない（承認の有無を検査する仕組みが無い）ので、上の実行条件を必ず守る。
+**出力と終了コード。** 終了コードの意味は `scripts/apply-owner-relabel.sh` の冒頭コメントが正本で、ここへ写さない。stdout の `result=` 行は `result=<applied|unchanged|dry-run> issue=<n> prereqs=<a,b|none> body=<…> label=<…>` で、`--dry-run` では最終行に `body_sha256=<hex>` が続く。非ゼロ終了はその issue で停止し、Step 9 の要確認事項へ転記する（exit 5 は除去後の再確認で付け直した場合を含む）。このスクリプトの承認は実行側では止められない（承認の有無を検査する仕組みが無い）ので、上の実行条件を必ず守る。
 
 ### Step 8: ルート issue 本文の管理ブロックを更新する（既存本文は保持）
 
@@ -816,7 +820,7 @@ fi
 
 ### 人手の待ち行列
 
-先に片付けると自動実装が進む人手 issue を、close すると進む issue 数の多い順に並べる（同数は issue 番号の昇順）。
+先に片付けると自動実装が進む人手 issue を、close すると進む issue 数の多い順に並べる（同数は issue 番号の昇順）。Step 7 と Step 7.5 を適用した後のツリーと本文から作る。未適用の変更は次の「再判定の提案の効果」に分け、この表へ混ぜない。
 
 #### いま着手できる
 
@@ -834,7 +838,7 @@ fi
 
 ### 再判定の提案の効果
 
-- 適用すると自動実装の対象に戻る issue: N 件（うち前提なしで戻るもの N 件・前提がまだ open で待つもの N 件）
+- 適用すると自動実装の対象に戻る issue: N 件（うち着手できる状態で戻るもの N 件・前提がまだ open で待つもの N 件）
 
 （再判定の提案が 0 件のときは省く）
 
@@ -845,7 +849,7 @@ fi
 ```
 
 「close すると進む issue 数」は、ツリー内の各 issue の `## 前提` を辿った推移的な後続（直接・間接にその人手 issue へ依存する issue）の重複なしの数とする。
-数える対象は Step 1 のツリーマップの open の issue で、各 issue の `## 前提` は sub_issues 応答の `body` から読む（コードフェンス内の行は前提に数えない）。「いま着手できる」は `## 前提` に挙げた issue がすべて closed（または前提なし）の人手 issue、「待っている」は open の前提が残る人手 issue。「自動実装の対象に戻る issue」は「除去」または「除去 + 前提追記」と判定した issue（適用済みを含む）で、「除去」は前提なしで戻るものに、前提に open の issue が残るものは「待つもの」に数える。
+数える対象は Step 1 のツリーマップの open の issue に、Step 7 で作った sub-issue を加えたもので、各 issue の `## 前提` は sub_issues 応答の `body` から読む（コードフェンス内の行は前提に数えない。Step 7.5 で追記した issue は読み直した本文を使い、承認されなかった除去は人手 issue のまま数える）。「いま着手できる」は `## 前提` に挙げた issue がすべて closed（または前提なし）の人手 issue、「待っている」は open の前提が残る人手 issue。「自動実装の対象に戻る issue」は「除去」または「除去 + 前提追記」と判定した issue（適用済みを含む）で、「除去」も含めて既存の `## 前提` と追記予定の前提を合わせて見る。open の前提が 1 件でも残れば「待つもの」、すべて closed または前提が無ければ「着手できる状態で戻るもの」に数える。
 
 「closed 親下の残置 issue 付け替え」「孤児 issue の再配置」の件数は、Step 3 / Step 4 で
 `reassign-sub-issue.sh` を呼んだ回数分の `result=` 行（`reassigned` / `posted-only`）から集計する。
@@ -865,7 +869,7 @@ Step 4 のループ自体が fatal 扱いせず継続する**ため（終了コ�
   （補償復旧成功）で要確認事項へ記録された issue は、承認範囲内の逆操作として旧親（closed）
   配下へ意図的に復帰しているため、この確認の例外として扱う。** 単独では「残置」に見えるので、
   Step 9 の要確認事項の記録と突き合わせて exit 10 由来であることを確認する
-- owner ラベルを適用した場合は、issue ごとに `scripts/apply-owner-relabel.sh` の終了コードと `result=` 行を確認し、`gh issue view "${N}" --json body,labels` で`owner:human` が外れていること（前提追記ありは本文に `## 前提` の `- #N` があること、前提追記なしは本文が変わっていないこと）を確かめる。ラベルが残る issue は前提を確認できなかったものだけで、Step 9 の要確認事項に載っていること
+- owner ラベルを適用した場合は、issue ごとに `scripts/apply-owner-relabel.sh` の終了コードと `result=` 行を確認し、`gh issue view "${N}" --json body,labels` で`owner:human` が外れていること（前提追記ありは本文に `## 前提` の `- #N` があること、前提追記なしは本文が変わっていないこと）を確かめる。ラベルが残る issue は、前提を確認できなかったもの、または除去後の再確認で本文の不一致を検知して付け直したもの（exit 5）だけで、Step 9 の要確認事項に載っていること。exit 10 は付け直せずラベルが外れたままなので、`owner:human` が付いているかを確かめ、外れていればユーザーに報告して付け直してもらう
 - Step 3 / Step 4 で呼んだ `reassign-sub-issue.sh` の各回について、`echo "exit=${status}"`
   の値と `result=` 行を確認する。非ゼロ終了があれば Step 9 の要確認事項へ反映されているか確認する。
   加えて、**exit 1〜8（9・10・11 を除く）**の fatal 系はコードブロック自体の終了ステータスが

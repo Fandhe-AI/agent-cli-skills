@@ -593,3 +593,155 @@ test('bash 3.2 でも、ハッシュ不一致・読み直しの不一致・jq �
   assert.equal(run(NOPRE, { body: 'x\n' }, (s) => s.flag('get_2.labelsbad'), { bash }).status, 9)
   assert.equal(run(NOPRE, { body: 'x\n' }, undefined, { bash }).status, 0)
 })
+
+// ---- 除去後に本文も再確認し、違えば owner:human を付け直す ----
+// 対象の取得の番号（スタブの get_<k>）は経路で違う。除去後の確認は、編集ありの --prereq が 4 回目、宣言済みの --prereq が 3 回目、
+// --no-prereq-needed が 2 回目。付け直し後の確認はその次の取得。本文は stderr・stdout に出さない。
+const ADD = /^issue edit 5 --repo o\/r --add-label owner:human$/
+const SECRET = 'SECRET_BODY_MARKER'
+const WRITTEN = (before) => `${before}\n## 前提\n\n- #20\n`
+
+// changed は、除去後の取得が返す「確認済みの本文の先頭に別の行が混ざった」本文（前提の宣言には影響しない位置。宣言の判定
+// だけでは見逃すので、確認済みの本文との照合が働いていることの検査になる）
+const AFTER = [
+  { name: '--prereq（編集あり）', args: ARGS, body: '手順書\n', k: 4, changed: `${SECRET}\n${WRITTEN('手順書\n')}` },
+  { name: '--prereq（宣言済み）', args: ARGS, body: '## 前提\n\n- #20\n', k: 3, changed: `${SECRET}\n## 前提\n\n- #20\n` },
+  { name: '--no-prereq-needed', args: NOPRE, body: '手順書\n', k: 2, changed: `${SECRET}\n手順書\n` },
+]
+
+test('除去後の再確認の陽性対照: 本文が確認済みのままなら付け直さず exit 0（3 経路）', () => {
+  for (const { name, args, body } of AFTER) {
+    const r = run(args, { body })
+    assert.equal(r.status, 0, `${name}: ${r.stderr}`)
+    assert.equal(count(r.log, REMOVE), 1, name)
+    assert.equal(count(r.log, ADD), 0, name)
+    assert.deepEqual(r.labels, [], name)
+  }
+})
+
+test('除去後に本文が変わっていたら owner:human を付け直し、付いたことを確認して exit 5（3 経路・本文は出さない）', () => {
+  for (const { name, args, body, k, changed } of AFTER) {
+    const r = run(args, { body }, (s) => s.set(`get_${k}.body`, changed))
+    assert.equal(r.status, 5, `${name}: ${r.stderr}`)
+    assert.equal(count(r.log, REMOVE), 1, `${name}: 除去は済んでいる`)
+    assert.equal(count(r.log, ADD), 1, `${name}: 付け直した`)
+    assert.ok(idx(r.log, ADD) > idx(r.log, REMOVE), `${name}: 付け直しは除去より後`)
+    assert.deepEqual(r.labels, ['owner:human'], `${name}: ラベルは元の状態`)
+    assert.match(r.stderr, /付け直し/, name)
+    assert.ok(!r.stderr.includes(SECRET) && !r.stdout.includes(SECRET), `${name}: 本文を出力しない`)
+    assert.ok(!/result=applied/.test(r.stdout), `${name}: 成功扱いにしない`)
+    // 付け直した後の確認の取得がある（除去後の取得の次）
+    const gets = r.log.map((l, i) => [l, i]).filter(([l]) => /^api .*\/issues\/5$/.test(l))
+    assert.ok(gets[gets.length - 1][1] > idx(r.log, ADD), `${name}: 付け直し後に読み直す`)
+  }
+})
+
+test('除去後の本文の不一致: --prereq で前提の宣言が消えていれば付け直す。CR・末尾の改行の差だけなら付け直さない', () => {
+  const before = '手順書\n'
+  const written = WRITTEN(before)
+  const lost = run(ARGS, { body: before }, (s) => s.set('get_4.body', before))
+  assert.equal(lost.status, 5)
+  assert.equal(count(lost.log, ADD), 1)
+  for (const text of [written.slice(0, -1), `${written}\n`, written.replaceAll('\n', '\r\n')]) {
+    const ok = run(ARGS, { body: before }, (s) => s.set('get_4.body', text))
+    assert.equal(ok.status, 0, ok.stderr)
+    assert.equal(count(ok.log, ADD), 0)
+  }
+  // 宣言が残っていても、本文が確認済みの本文と違えば付け直す（他の変更が混ざった）
+  const extra = run(ARGS, { body: before }, (s) => s.set('get_4.body', `別の追記\n${written}`))
+  assert.equal(extra.status, 5)
+  assert.equal(count(extra.log, ADD), 1)
+  // 宣言の項目の続きに行が混ざった場合も付け直す（継続行を伴う項目は宣言に数えない）
+  const cont = run(ARGS, { body: before }, (s) => s.set('get_4.body', `${written}別の追記\n`))
+  assert.equal(cont.status, 5)
+  assert.equal(count(cont.log, ADD), 1)
+})
+
+test('除去後の本文に LF を伴わない CR が混ざると、CR を落とす照合は一致しても前提を確認できず、付け直す（--prereq）', () => {
+  // same_normalized は CR を全部落とすので一致する。前提の宣言の確認（orl_declared）だけが exit 4 で止める
+  const before = '手順書\n'
+  const r = run(ARGS, { body: before }, (s) => s.set('get_4.body', `${WRITTEN(before).slice(0, -1)}\r\r\n`))
+  assert.equal(r.status, 5, r.stderr)
+  assert.equal(count(r.log, ADD), 1)
+  assert.deepEqual(r.labels, ['owner:human'])
+})
+
+test('--no-prereq-needed の除去後の本文は、末尾の改行 1 つの差も承認時のハッシュと違えば付け直す（厳密一致）', () => {
+  const r = run(NOPRE, { body: 'x\n' }, (s) => s.set('get_2.body', 'x'))
+  assert.equal(r.status, 5)
+  assert.equal(count(r.log, ADD), 1)
+  assert.deepEqual(r.labels, ['owner:human'])
+})
+
+test('付け直しに失敗 → exit 10（ラベルが外れたまま）、メッセージにそのことを書き、本文を出さない（3 経路）', () => {
+  for (const { name, args, body, k, changed } of AFTER) {
+    const r = run(args, { body }, (s) => {
+      s.set(`get_${k}.body`, changed)
+      s.flag('label.addfail')
+    })
+    assert.equal(r.status, 10, `${name}: ${r.stderr}`)
+    assert.equal(count(r.log, ADD), 1, name)
+    assert.deepEqual(r.labels, [], `${name}: ラベルは外れたまま`)
+    assert.match(r.stderr, /ラベルが外れたまま/, name)
+    assert.ok(!r.stderr.includes(SECRET) && !r.stdout.includes(SECRET), `${name}: 本文を出力しない`)
+  }
+})
+
+test('付け直しが成功扱いなのに付いていない・付け直し後の確認を取得できない・判定できない → exit 10', () => {
+  const stuck = run(NOPRE, { body: 'x\n' }, (s) => {
+    s.set('get_2.body', 'y\n')
+    s.flag('label.addstuck')
+  })
+  assert.equal(stuck.status, 10)
+  assert.match(stuck.stderr, /ラベルが外れたまま/)
+  // 付け直し後の取得は --no-prereq-needed で 3 回目
+  const fetchFail = run(NOPRE, { body: 'x\n' }, (s) => {
+    s.set('get_2.body', 'y\n')
+    s.flag('get_3.fail')
+  })
+  assert.equal(fetchFail.status, 10)
+  assert.match(fetchFail.stderr, /ラベルが外れたまま/)
+  const bad = run(NOPRE, { body: 'x\n' }, (s) => {
+    s.set('get_2.body', 'y\n')
+    s.flag('get_3.labelsbad')
+  })
+  assert.equal(bad.status, 10)
+  // 編集ありの --prereq は付け直し後の取得が 5 回目
+  const edited = run(ARGS, { body: 'x\n' }, (s) => {
+    s.set('get_4.body', 'z\n')
+    s.flag('get_5.fail')
+  })
+  assert.equal(edited.status, 10)
+})
+
+test('除去後の取得の失敗・ラベル残りは従来どおり exit 9（付け直しは試みない）', () => {
+  for (const [args, flag] of [[ARGS, 'get_4.fail'], [NOPRE, 'get_2.fail']]) {
+    const r = run(args, { body: 'x\n' }, (s) => s.flag(flag))
+    assert.equal(r.status, 9, flag)
+    assert.equal(count(r.log, ADD), 0, flag)
+    assert.match(r.stderr, /本文も確認できていない/, flag)
+  }
+  assert.equal(count(run(NOPRE, { body: 'x\n' }, (s) => s.flag('label.stuck')).log, ADD), 0)
+})
+
+test('ラベルが既に無い経路（unchanged）は除去しないので付け直さない', () => {
+  const r = run(ARGS, { body: '## 前提\n\n- #20\n', labels: [] })
+  assert.equal(r.status, 0)
+  assert.equal(count(r.log, ADD), 0)
+})
+
+test('bash 3.2 でも、除去後の本文の不一致は付け直して exit 5、付け直しの失敗は exit 10', () => {
+  const bash = '/bin/bash'
+  assert.equal(run(NOPRE, { body: 'x\n' }, (s) => s.set('get_2.body', 'y\n'), { bash }).status, 5)
+  assert.equal(run(NOPRE, { body: 'x\n' }, (s) => { s.set('get_2.body', 'y\n'); s.flag('label.addfail') }, { bash }).status, 10)
+})
+
+test('冒頭コメントに終了コード 10・除去後の再確認・条件付き更新が無い残余リスクを書く', () => {
+  const header = readFileSync(SCRIPT, 'utf8').split('\nset -euo')[0]
+  assert.match(header, /^# {2}10 除去後の再確認で本文の不一致を検知したが、owner:human を付け直せなかった/m)
+  assert.match(header, /ラベルが外れたまま/)
+  assert.match(header, /残余リスク（実装では防げない）/)
+  assert.match(header, /条件付き更新（ETag・If-Match 等）が無いため/)
+  assert.match(header, /上書き後の本文は 4 の読み直しでも書いた本文と一致する/)
+  assert.match(header, /除去後の再確認（上の 5・6）が/)
+})

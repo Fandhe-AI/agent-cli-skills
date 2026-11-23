@@ -277,6 +277,65 @@ for (const bash of BASH) {
   })
 }
 
+// ---- 継続行・コードスパン・case folding の項目を宣言に数えない ----
+// 依存抽出（declared-deps.sh のフィルタ）は、項目の継続行を結合してコードスパンを取り除いてから除外語を判定し、jq の (?i) は
+// Unicode の case folding を使う。lib は「宣言済みとした番号は必ず依存になる」側にだけずれるので、結合・除去・畳み込みの
+// 影響を受けうる項目は宣言に数えない。数えないだけなので、不足は独立した `- #N` の追記で補い、読み直しで確認できる。
+for (const bash of BASH) {
+  const t = (name, fn) => test(`[${bash}] ${name}`, () => fn(bash))
+  const H = '## 前提\n'
+
+  t('継続行（字下げ・lazy・除外語・複数行）を伴う項目は宣言に数えない', (b) => {
+    for (const text of [
+      '- #5\n  続きの説明',
+      '- #5\n続きの説明',
+      '- #5\n    続き',
+      '- #5\n\t続き',
+      '- #5\n  続き 1\n  続き 2\n続き 3',
+      '- #5\n  参考資料は別紙',
+      '- #5\nsee also x',
+      '- #5\n<!-- メモ -->',
+      '- #6\n  続き\n- #5\n  続き',
+    ]) {
+      assert.equal(call('declared', `${H}${text}\n`, '5', b).rc, 1, text)
+    }
+  })
+
+  t('継続行ではない行（空行・次の項目・引用・見出し・フェンス・節の末尾）が続く項目は宣言に数える', (b) => {
+    for (const text of ['- #5', '- #5\n\n  続き', '- #5\n- #6', '- #5\n> 引用', '- #5\n## 次', '- #5\n```\nx\n```', '- #6\n  続き\n- #5']) {
+      assert.equal(call('declared', `${H}${text}\n`, '5', b).rc, 0, text)
+    }
+    assert.equal(call('declared', '## 前提\r\n- #5\r\n\r\n  続き\r\n', '5', b).rc, 0, 'CRLF の空行も継続を閉じる')
+    assert.equal(call('declared', '## 前提\r\n- #5\r\n  続き\r\n', '5', b).rc, 1, 'CRLF の継続行')
+  })
+
+  t('継続行を伴う項目へ追記すると、独立した項目が足され、読み直しで宣言済みになる（既存の行は変えない）', (b) => {
+    const body = `${H}- #5\n  参考資料は別紙\n`
+    const r = call('add', body, '5', b)
+    assert.equal(r.rc, 0)
+    assert.equal(r.out, `${body}\n- #5\n`)
+    assert.equal(call('declared', r.out, '5', b).rc, 0)
+    const lazy = call('add', `${H}- #5\n続き\n\n## 次\n`, '5 6', b)
+    assert.equal(lazy.out, `${H}- #5\n続き\n\n- #5\n- #6\n\n## 次\n`)
+    assert.equal(call('declared', lazy.out, '5 6', b).rc, 0)
+  })
+
+  t('バッククォートを含む項目の行は宣言に数えない（コードスパンを除いた結果が除外語になる形を拾えないため）', (b) => {
+    for (const line of ['- #5 no`x`t', '- #5 関`x`連', '- #5 `x` を待つ', '- #5 `', '- #5 se`x`e also']) {
+      assert.equal(call('declared', `${H}${line}\n`, '5', b).rc, 1, line)
+    }
+    assert.equal(call('add', `${H}- #5 no\`x\`t\n`, '5', b).out, `${H}- #5 no\`x\`t\n- #5\n`)
+  })
+
+  t('case folding で ASCII の字になる字を含む行は宣言に数えない（jq の (?i) が除外語として扱う）', (b) => {
+    for (const line of ['- #5 ſee also', '- #5 unneceßary', '- #5 unneceẞary', '- #5 ﬆ', '- #5 \u212a', '- #5 ﬁ', '- #5 ﬃ']) {
+      assert.equal(call('declared', `${H}${line}\n`, '5', b).rc, 1, line)
+    }
+    // 日本語や他の非 ASCII を含むだけの行は、これまでどおり宣言に数える
+    assert.equal(call('declared', `${H}- #5 日本語の説明 é\n`, '5', b).rc, 0)
+  })
+}
+
 // ---- 実際の依存抽出（implement-issue-tree の declared-deps.sh のフィルタ）との一致 ----
 // 読み直しの「前提を確認できた」が、実装側が依存として解釈する結果と食い違うと、ラベルを外したのに
 // 依存が効かない issue ができる。追記した本文を本物のフィルタに通し、追記した番号が deps に出ることを確かめる。
@@ -300,6 +359,10 @@ test('追記した前提は declared-deps.sh のフィルタが依存として�
     '## 前提\n\n- #7\n\n## 次\nx\n',
     '## 前提\n\n先に人の作業が要る。\n',
     '## 概要\n\n```md\n## 前提\n- #99\n```\n',
+    // 継続行・コードスパン・畳み込みの字を持つ項目の後ろへ足した前提も、独立した項目として依存に出る
+    '## 前提\n\n- #20\n  参考資料は別紙\n',
+    '## 前提\n\n- #20\n続き\n- #21 ſee also\n',
+    '## 前提\n\n- #20 no`x`t\n- #21 `a\n  b`\n',
   ]) {
     const out = call('add', body, '20 21').out
     const deps = depsOf(out)
