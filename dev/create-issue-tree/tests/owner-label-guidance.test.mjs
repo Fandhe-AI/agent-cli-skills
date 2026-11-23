@@ -168,15 +168,29 @@ const hostCmd = (name) => {
   assert.ok(f, `ホストに ${name} が無い`)
   return f
 }
+// issue の作成ごとに番号が 1 つずつ増える（最初は 5）。カウンタは一時ディレクトリのファイル $CNT に置く
+// （gh は呼び出しごとに別プロセスで、隔離 PATH には cat と grep しか無いので read と printf だけで読み書きする）。
+// id の取得は issue 番号から決まる値（番号 + 1000）を返す。作成・id・紐付けが sub-issue ごとに
+// 食い違えば、紐付けの引数（sub_issue_id）で観測できる。
 const STUB = `#!${BASH}
 { printf 'GH'; printf ' [%s]' "$@"; printf '\\n'; } >> "$LOG"
 if [ "$1" = "issue" ]; then
   for a in "$@"; do [ -n "$FAIL_TITLE" ] && [ "$a" = "$FAIL_TITLE" ] && exit 1; done
-  for a in "$@"; do case "$a" in *サブタスク名*) echo "https://example.invalid/o/r/issues/6"; exit 0 ;; esac; done
-  echo "https://example.invalid/o/r/issues/5"
+  n=4
+  [ -f "$CNT" ] && read -r n < "$CNT"
+  n=$((n + 1))
+  printf '%s\\n' "$n" > "$CNT"
+  echo "https://example.invalid/o/r/issues/$n"
 else
   [ -n "$FAIL_API" ] && case "$*" in *"$FAIL_API"*) exit 1 ;; esac
-  echo 7
+  case "$*" in
+    *"--method POST"*) echo 7 ;;
+    *)
+      for a in "$@"; do
+        case "$a" in */issues/[0-9]*) echo $((\${a##*/} + 1000)); exit 0 ;; esac
+      done
+      echo 7 ;;
+  esac
 fi
 `
 
@@ -192,7 +206,7 @@ function runBash(script, { args = [], env = {}, cmds = ['cat', 'grep'] } = {}) {
     writeFileSync(join(bin, 'gh'), STUB, { mode: 0o755 })
     for (const c of cmds) symlinkSync(hostCmd(c), join(bin, c))
     const r = spawnSync(BASH, ['-c', script, 'bash', ...args], {
-      env: { PATH: bin, HOME: dir, LOG: join(dir, 'log'), FAIL_TITLE: '', FAIL_API: '', ...env },
+      env: { PATH: bin, HOME: dir, LOG: join(dir, 'log'), CNT: join(dir, 'count'), FAIL_TITLE: '', FAIL_API: '', ...env },
       stdio: STDIO,
       encoding: 'utf8',
     })
@@ -293,6 +307,8 @@ test('Step 5: sub-issue のブロックを繰り返すと、それぞれ自分�
   assert.equal(subs.length, 2)
   assert.ok(!subs[0].includes('owner:'), `1 件目に前後のラベルが付いた: ${subs[0]}`)
   assert.ok(subs[1].includes('[--label] [owner:human]'), `2 件目に自分のラベルが付かない: ${subs[1]}`)
+  // 作成・id 取得・紐付けが sub-issue ごとに独立している（2 件目の紐付けの抜け・1 件目の id の使い回しを検出する）
+  assertLinkOrder(r.log, 2)
   // 逆順（人手が先）でも、後ろの自動の sub-issue にラベルが漏れない
   const fence2 = good.slice(0, start) + human + '\n' + block + good.slice(end)
   const r2 = runStep5({ fence: fence2, hasSub: '1' })
@@ -300,6 +316,7 @@ test('Step 5: sub-issue のブロックを繰り返すと、それぞれ自分�
   const subs2 = creates(r2.log).filter((l) => l.includes('サブタスク名'))
   assert.ok(subs2[0].includes('owner:human'))
   assert.ok(!subs2[1].includes('owner:'), `前の sub-issue のラベルが漏れた: ${subs2[1]}`)
+  assertLinkOrder(r2.log, 2)
 })
 
 test('Step 5: 既存の owner:joint は固定値として受け付ける', () => {
@@ -366,6 +383,21 @@ test('Step 5: コマンド置換を含む owner ラベルは評価されず、�
 
 const phasePosts = (log) => log.filter((l) => l.includes('[repos/{owner}/{repo}/issues/9/sub_issues]'))
 const linkPosts = (log) => log.filter((l) => l.includes('[--method] [POST]'))
+const linkedId = (l) => /\[sub_issue_id=(\d+)\]/.exec(l)?.[1]
+
+// 子 issue（番号 5）に sub-issue を n 件紐付けるとき、スタブの番号と id は次のとおり決まる。
+// sub-issue は 6, 7, ... で id は番号 + 1000、子の id は 1005。
+// 各 sub-issue が自分の id で 1 回ずつ子へ紐付き、子は最後に Phase 親へ 1 回だけ紐付くことを確かめる。
+function assertLinkOrder(log, n) {
+  const posts = linkPosts(log)
+  assert.equal(posts.length, n + 1, posts.join(' / '))
+  const subIds = Array.from({ length: n }, (_, i) => String(1006 + i))
+  assert.deepEqual(posts.slice(0, n).map((l) => (l.includes('issues/5/sub_issues') ? linkedId(l) : l)), subIds, `sub-issue の紐付けが 1 件ずつ・作成順でない: ${posts.join(' / ')}`)
+  const phase = posts.filter((l) => l.includes('issues/9/sub_issues'))
+  assert.equal(phase.length, 1, 'Phase 親への POST が 1 回でない')
+  assert.equal(linkedId(phase[0]), '1005', '子 issue の id で紐付いていない')
+  assert.equal(posts.indexOf(phase[0]), n, 'Phase 親への POST が、すべての sub-issue の紐付けより後ではない')
+}
 
 test('Step 5: 分解ありの成功時、Phase 親への POST は sub-issue の紐付けより後に 1 回だけ', () => {
   const r = runStep5({ hasSub: '1' })
@@ -375,6 +407,7 @@ test('Step 5: 分解ありの成功時、Phase 親への POST は sub-issue の�
   assert.ok(posts[0].includes('issues/5/sub_issues'), `最初の POST が sub-issue の紐付けではない: ${posts[0]}`)
   assert.equal(phasePosts(r.log).length, 1)
   assert.ok(posts[1].includes('issues/9/sub_issues'), `最後の POST が Phase 親ではない: ${posts[1]}`)
+  assertLinkOrder(r.log, 1)
 })
 
 test('Step 5: sub-issue の作成失敗・紐付け失敗はどちらも非ゼロで止まり、Phase 親へ POST しない', () => {
