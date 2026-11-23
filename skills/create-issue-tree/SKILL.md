@@ -51,7 +51,27 @@ create-issue-tree requirements.md --granularity 4h
 入力テキストまたはファイルから要件を読み込み、以下の観点でタスクを分解する。
 
 - **粒度基準: 1 issue は実装 `${GRANULARITY}`（既定 2h・`--granularity` で変更可）程度に収める。** 超えると判断した場合は sub-issue に再分解する
-- **人手タスクの判定:** 依頼者の回答・レビュー、対象者の聞き取り、実機・スクリーンリーダー操作、承認など自動実装できないものは `owner:human`（人手のみ）、人とエージェントの協働は `owner:joint` とする。判定が曖昧なものは下の確認提示でユーザーに聞く。ラベルは付けた issue 本人にだけ効き、子孫へは継承されないため、人手タスクを sub-issue に分解した場合は各 sub-issue にも同じラベルを付ける。`implement-issue-tree` の `skipLabels` で自動実装の対象外にできる（Step 5 の案内と次のアクション参照）
+- **人手タスクの判定:** `owner:human` は、人の行為でしか受け入れ条件を満たせない**末端** issue だけに付ける。判定は sub-issue ごとに行い、子を持つ issue には付けない（Step 5）。基準は次のとおり（update-issue-tree と同じ文面を保つ）。
+
+<!-- owner-criteria:start -->
+`owner:human` を付けるもの:
+
+- 実機、物理機材、エージェントが触れない環境での操作（本文が人の担当と明記している実機を含む）
+- 外部の人や組織（法務、取引先、利用者）とのやり取り
+- 取り消せない操作、公開範囲、法務、費用に関わる決定
+- 秘密情報や支払い情報の入力、本人の認証
+
+`owner:human` を付けないもの:
+
+- 手順書、記録票、比較材料の作成
+- 調査、測定の自動実行、結果の整理、文書や spec への反映（人の作業の結果を使うなら、その issue を `## 前提` に書く。本文に人の段と書かれていても同じ）
+- 元に戻せる技術判断（既定案と根拠を本文へ記録して進める）
+
+判定に迷う場合は、受け入れ条件を「人の行為」と「それ以外」に分けられるかを先に確かめる。分けられるなら分割する（最後の判定だけが人の行為なら、その判定を別 issue に切り出す）。受け入れ条件から実施者を読み取れない場合は `owner:human` として扱う。
+<!-- owner-criteria:end -->
+
+- **人の決定の扱い:** 利用者が決めて記録する型の事項は、決定だけの issue を作らず、下の確認で起票前にまとめて聞く。回答は、その決定を使う issue の本文の `## 決定事項` 節へ「- 事項: 決定内容（根拠）」の形で書く。元に戻せる技術判断は確認に載せず、エージェントが既定案と根拠を `## 決定事項` へ書いて進める。取り消せない決定で回答を得られない場合（非対話実行を含む）は、推測で進めず `owner:human` の issue として起票する
+- **混在タスクの分割:** 人とエージェントの作業が混ざるタスクは `owner:joint` にせず、準備（エージェント: 手順・記録票・判断材料の作成）→ 人の作業（`owner:human`）→ 反映（エージェント）の 3 段に分け、後段の `## 前提` に前段を書いて繋ぐ（Step 5）。`implement-issue-tree` の `skipLabels` で人手を自動実装の対象外にできる（次のアクション参照）
 
 `--granularity` の値は代入前にエージェント側でも同じ正規表現（`^[1-9][0-9]*h$`）で検証し、
 不一致なら**このフェンスを実行せず**ユーザーに再指定を求める（未信頼値を生成済みシェルへ
@@ -104,10 +124,10 @@ echo "粒度基準: ${GRANULARITY}（由来: ${GRANULARITY_SOURCE}）"
 
 以降の Step は Step 1 で出力された `GRANULARITY` の値を使う（既定 2h と読み替えない）。
 
-- 各タスクの依存関係・実行順を把握する。人手タスクに依存する実装タスクは、本文に `## 前提` 節を置いて行頭に `- #N` を書く（Step 5 参照）。そのため人手 issue を先に起票する
+- 各タスクの依存関係・実行順を把握する。人手タスクに依存する issue は、本文に `## 前提` 節を置いて行頭に `- #N` を書く（Step 5 参照）。番号が要るため、準備、人の作業、反映の順に起票する
 - タスク数を集計し、Phase 分割の要否を判断する（目安: 10 件超で Phase 分割を検討）
 
-分解結果をユーザーに提示し、Phase 構成・issue 数について確認する。明示的な返答を待つ。「Issue ツリーを作って」等、このスキルを起動する依頼そのものは、この確認の承認にならない。起動時の指示にこの確認を省くことの明示（例: 「確認なしで進めてよい」）が含まれている場合に限り、確認を省いて続行してよい。承認が無く対話もできない環境では、書き込みをせず確認事項を報告して止める。起動時の指示に Phase 構成・issue 数を了承する旨（例: 「この構成で起票して」）があれば、この確認と上記の曖昧な人手タスクの確認だけを承認済みとみなす。milestone の変更・指定や Phase 親の再利用などの以降の確認は、それぞれの箇所の定めに従う（了承は引き継がない）。  
+分解結果と「人に決めてもらう事項」の一覧（各事項に選択肢と推奨案を付ける。無ければ「なし」）をユーザーに提示し、Phase 構成・issue 数・人手タスクの判定について確認する。明示的な返答を待つ。選択肢は番号付きで示す。「Issue ツリーを作って」等、このスキルを起動する依頼そのものは、この確認の承認にならない。起動時の指示にこの確認を省くことの明示（例: 「確認なしで進めてよい」）が含まれている場合に限り、確認を省いて続行してよい。承認が無く対話もできない環境では、書き込みをせず確認事項を報告して止める。起動時の指示に Phase 構成・issue 数を了承する旨（例: 「この構成で起票して」）があれば、この確認と人手タスクの判定の確認だけを承認済みとみなす（人に決めてもらう事項は、回答か推奨案を採る旨の指示がある場合だけ決定済みとする）。milestone の変更・指定や Phase 親の再利用などの以降の確認は、それぞれの箇所の定めに従う（了承は引き継がない）。  
 `--phase` オプションが指定されている場合は該当 Phase のタスクのみ対象とする。
 
 ### Step 2: Phase 構成を設計する
@@ -262,13 +282,12 @@ PHASE=1
 # （作成済みの場合は失敗を無視して続行する）
 gh label create "phase:${PHASE}" --color "0075ca" 2>/dev/null || true
 
-# 人手タスク用の owner ラベル。このツリーで実際に使うラベルだけを OWNER_LABELS に並べる
-# （該当タスクが無ければ空配列のままにし、何も作成しない）
-OWNER_LABELS=()  # 例: ("owner:human" "owner:joint")
+# 人手タスク用の owner ラベル。新規に発行するのは owner:human だけ（owner:joint は発行しない）
+# 該当タスクが無ければ空配列のままにし、何も作成しない
+OWNER_LABELS=()  # 例: ("owner:human")
 for OWNER in ${OWNER_LABELS[@]+"${OWNER_LABELS[@]}"}; do
   case "${OWNER}" in
     owner:human) COLOR="d93f0b" ;;
-    owner:joint) COLOR="fbca04" ;;
     *) continue ;;
   esac
   gh label create "${OWNER}" --color "${COLOR}" 2>/dev/null || true
@@ -344,11 +363,20 @@ gh api \
 ```bash
 # MILESTONE が空でなければ --milestone を付与する（Step 2.5 で決定済み）
 CHILD_ARGS=(--title "feat: タスク名" --label "phase:${PHASE}")
-OWNER_LABEL=""  # 人手タスクなら "owner:human" または "owner:joint" に置き換える
+# owner ラベルは末端 issue ごとに判定する。子を持つ issue は空のまま（ラベルを付けない）。
+# 人の作業に当たる末端だけ "owner:human" に置き換える（固定値か空だけ。下の検証が他を拒否する）
+OWNER_LABEL=""
+# sub-issue 用。親の OWNER_LABEL を複写しない。人の作業に当たる sub-issue には必ず "owner:human" を設定する
+SUB_OWNER_LABEL=""
+for LABEL_VALUE in "${OWNER_LABEL}" "${SUB_OWNER_LABEL}"; do
+  case "${LABEL_VALUE}" in
+    ""|owner:human) ;;
+    *) echo "エラー: owner ラベルは owner:human か空だけ受け付けます。中止します。"; exit 1 ;;
+  esac
+done
 if [[ -n "${MILESTONE}" ]]; then
   CHILD_ARGS+=(--milestone "${MILESTONE}")
 fi
-# 人手タスクだけ owner ラベルを追加する（OWNER_LABEL は owner:human / owner:joint の固定値のみ。それ以外は空）
 if [[ -n "${OWNER_LABEL}" ]]; then
   CHILD_ARGS+=(--label "${OWNER_LABEL}")
 fi
@@ -380,9 +408,9 @@ SUB_ARGS=(--title "feat: サブタスク名" --label "phase:${PHASE}")
 if [[ -n "${MILESTONE}" ]]; then
   SUB_ARGS+=(--milestone "${MILESTONE}")
 fi
-# 親の子 issue と同じ OWNER_LABEL を sub-issue にも付ける（ラベルは子孫へ継承されないため）
-if [[ -n "${OWNER_LABEL}" ]]; then
-  SUB_ARGS+=(--label "${OWNER_LABEL}")
+# sub-issue ごとの判定結果だけを付ける（親の OWNER_LABEL は参照しない。ラベルは子孫へ継承されない）
+if [[ -n "${SUB_OWNER_LABEL}" ]]; then
+  SUB_ARGS+=(--label "${SUB_OWNER_LABEL}")
 fi
 SUB_URL=$(gh issue create "${SUB_ARGS[@]}" --body "...")
 SUB_NUMBER=$(printf '%s' "${SUB_URL}" | grep -oE '([0-9]+$)')
@@ -394,9 +422,9 @@ gh api \
   -F "sub_issue_id=${SUB_ID}"
 ```
 
-**人手タスクに依存する実装タスク**は、本文に `## 前提` 節を置き、行頭に `- #N`（人手 issue の番号）を書く。
+**人手タスクに依存する issue**（人の作業に依存する反映、準備に依存する人の作業を含む）は、本文に `## 前提` 節を置き、行頭に `- #N`（前段の issue の番号）を書く。
 書式は `implement-issue-tree` の依存宣言（見出し節の行頭の `#N`）に合わせる。「関連」「参考」を含む行は依存から除外される。
-番号が要るため、人手 issue を実装 issue より先に起票する。
+番号が要るため、準備、人の作業、反映の順に起票する。3 段は同じ親の兄弟として起票する。親を別に立てて本文に番号を書く場合は、番号が確定してから本文を編集する。
 
 ```markdown
 ## 前提
@@ -404,7 +432,31 @@ gh api \
 - #123
 ```
 
-人手 issue を同じツリーに置くのは、`implement-issue-tree` を `skipLabels` 付きで回す前提である。付けずに回すと人手 issue も自動実装の対象になる。
+人の作業の issue（`owner:human`）の本文は次の雛形にする。準備の issue が作った資料を渡し、人は資料に沿って作業するだけにする。
+
+```markdown
+## 前提
+
+- #準備の issue 番号
+
+## 人がやること
+
+（人にしかできない行為だけを具体的に書く。受け入れ条件には実施者を書く。例: 人が〜を実施した記録がある）
+
+## 使うもの
+
+（準備の issue が作った手順・記録票・判断材料へのリンク）
+
+## 結果の残し方
+
+（結果をどこへ・どの形式で残すか）
+
+## 完了の仕方
+
+結果をこの issue のコメントに残して close する。close した後、実行中の `implement-issue-tree` のランが close を検知すれば後続の issue へ進み、検知しなければ再実行したときに後続の issue へ着手する（待っているランは終わるので、再実行が要ることが多い）。
+```
+
+人手 issue を同じツリーに置くのは、`implement-issue-tree` を `skipLabels` 付きで回す前提である。付けずに回すと人手 issue も自動実装の対象になる。既存ツリーに残る `owner:joint` も同じ `skipLabels` で待たせられる（新規には発行しない）。
 
 issue 数が多い場合（50 件超が目安）は `per_page=100` パラメータを使用し、ページネーションで全件確認する。
 
@@ -547,10 +599,20 @@ fi
 - #N: タイトル（Phase 1 / 親: #M）
 ...
 
+### 先に片付ける人手 issue
+| issue | やること | close すると進む issue 数 |
+|-------|---------|--------------------------|
+| #N | （人がやること） | N 件 |
+
+（人手 issue が 0 件のときは表の代わりに「人の作業なし。そのまま実行できる」と出す）
+
 ### 次のアクション
-- 実装消化: implement-issue-tree スキルに ルート issue 番号を渡す。`owner:human` / `owner:joint` を使った場合は `skipLabels: ["owner:human","owner:joint"]`（待ち一覧をルートへ通知するなら `notifyBlocked: true` も）を付ける
+- 見積り: implement-issue-tree スキルに ルート issue 番号と `dryRun: true` を渡し、着手できる件数と blocked になる件数を確かめてから実行する
+- 実装消化: 同じ引数から `dryRun` を外して実行する。人手 issue があれば、実際に使ったラベルだけを `skipLabels` に入れる（例: `["owner:human"]`。既存ツリーの `owner:joint` があればそれも）。待ち一覧をルートへ通知するなら `notifyBlocked: true` も付ける
 - ツリー更新: update-issue-tree スキルでトラッキング issue を棚卸しする
 ```
+
+「close すると進む issue 数」は、ツリー内の各 issue の `## 前提` を辿った推移的な後続（直接・間接にその人手 issue へ依存する issue）の重複なしの数とする。
 
 ## 検証
 
@@ -587,7 +649,7 @@ gh api "repos/{owner}/{repo}/issues/${PHASE_NUMBER}/sub_issues?per_page=100" \
 | closed 親の下に open issue が残置される | Phase 親を close する前に全子 issue の close を確認する |
 | Step 6 の本文を手書きのプレースホルダーのまま `gh issue edit` してルート本文が雛形で上書きされる | 実ツリーから表を生成する `scripts/create-root-body.sh`（新規作成）・`scripts/merge-root-body.sh`（`--root`）を使う。検査ガードに引っかかったら本文を送らず中止される |
 | Step 6 到達前に中断し、雛形のままのルートが残った | `--root <ルート番号>` を付けて再実行する。プレースホルダー行は今回の Phase 行へ置き換わる |
-| 人手 issue（`owner:*`）を置いたツリーを `skipLabels` なしで `implement-issue-tree` に渡し、人手 issue まで自動実装の対象になる | `skipLabels: ["owner:human","owner:joint"]` を付けて実行する。ラベルは本人だけに効き子孫へ継承されない |
+| 人手 issue（`owner:*`）を置いたツリーを `skipLabels` なしで `implement-issue-tree` に渡し、人手 issue まで自動実装の対象になる | 実際に使ったラベル（既存ツリーに `owner:joint` があればそれも）を `skipLabels` に付けて実行する。ラベルは本人だけに効き子孫へ継承されない |
 | `--granularity` に `2 h`・`2`・`0h` 等を渡して中断される | 正整数+h 形式（`^[1-9][0-9]*h$`。例: `2h`・`4h`）で指定する |
 
 ## 注意事項
@@ -600,7 +662,8 @@ gh api "repos/{owner}/{repo}/issues/${PHASE_NUMBER}/sub_issues?per_page=100" \
 - シェルコマンドの変数は必ず `"${var}"` でクォートする（コマンドインジェクション対策）
 - **`gh issue create` は `--json` 非対応**。issue URL を stdout に出力するため、`| grep -oE '([0-9]+$)'` で末尾の番号を抽出して変数に保持する
 - **sub_issues API の `sub_issue_id` は issue 番号ではなく database id**（GitHub 仕様）。`gh api "repos/{owner}/{repo}/issues/<number>" --jq '.id'` で id を取得してから POST する。番号をそのまま渡すと誤った issue を紐付ける／404 になる
-- 人手タスクは `owner:human` / `owner:joint` ラベルで区別し、依存する実装 issue には `## 前提` 節で `- #N` を書く。`implement-issue-tree` は `skipLabels` 付きで呼ぶ（Step 1・Step 5 参照）
+- `owner:human` を付けて作成できないときは、ラベル無しで作らず中止する（ラベル無しで作ると人の作業が自動実装の対象になる）
+- 人手タスクは末端 issue だけに `owner:human` を付け、依存する issue には `## 前提` 節で `- #N` を書く。`implement-issue-tree` は `skipLabels` 付きで呼ぶ（Step 1・Step 5 参照）
 - phase ラベルは Step 4 冒頭の `gh label create "phase:${PHASE}" --color "0075ca"` で issue 作成より前に必ず作成する（作成済みリポジトリでは no-op）
 
 ## sandbox 環境での実行

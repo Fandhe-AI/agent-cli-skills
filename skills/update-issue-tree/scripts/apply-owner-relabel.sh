@@ -1,0 +1,399 @@
+#!/usr/bin/env bash
+# apply-owner-relabel.sh — owner:human の除去を適用する（1 issue 1 回の呼び出し。前提を追記する経路と、追記しない経路）
+#
+# 呼び出し元: skills/update-issue-tree/SKILL.md Step 7.5。ユーザーが対象を提示された後に明示の返答で
+#            承認した issue だけを渡す（承認の取得は SKILL.md の責務で、このスクリプトは承認を判断しない。
+#            実行側では承認の有無を検査できない）。承認の対象と実行時の本文が同じであることだけを、
+#            本文のハッシュ（--expect-body-sha256）で束縛する。
+# 役割: 誤って付いた owner:human を外す。経路は排他の 2 つで、ちょうど一方を指定する。
+#   --prereq <n>[,<n>…]   人の作業の結果を入力に使う issue。人の結果が出る前にエージェントが実装して
+#                         しまわないよう、前提（人手 issue への依存）を本文へ書いてからラベルを外す。
+#                         順序は 1 プロセスの中で固定する:
+#         1. 対象の本文を取得し、承認時のハッシュと照合し、前提の宣言が無い番号を確認する
+#         2. 編集の直前に本文を再取得し、取得時と一致しなければ止める（並行編集の検知）
+#         3. `## 前提` 節へ追記して本文を書く（既存の行は 1 行も削らない・宣言済みの番号は足さない）
+#         4. 本文を読み直し、書いた本文（末尾の改行の差を除く）と一致し全前提が宣言されていることを確認する
+#         5. 確認できた場合にだけ owner:human を外し、外れたことを読み直して確認する
+#       2〜4 のどれかが失敗したときは 5 へ進まず非ゼロで止める。前提が宣言済みなら本文は書かない。
+#   --no-prereq-needed    受け入れ条件に人の行為が無く、人の作業の結果も入力に使わない issue。本文は
+#                         編集せず（ハッシュの照合のためにだけ取得する）、open の issue であること・PR でないこと・
+#                         owner:human があることを確かめてラベルだけを外し、外れたことを読み直して確認する。
+#                         ラベルが既に無ければ何も書かず unchanged（owner:joint だけなら exit 2）。
+#                         使ってよいかの判定（入力に人の結果が無いか）は SKILL.md Step 2 の責務で、
+#                         このスクリプトは判定しない。迷う場合は維持へ倒す。
+#
+# 承認の束縛（--expect-body-sha256）:
+#   --dry-run は stdout の最終行に body_sha256=<64 桁の小文字 16 進> を出す（取得した本文を `jq -j` で
+#   取り出した逐語のバイト列の SHA-256）。--dry-run 以外では --expect-body-sha256 が必須で、書き込みや
+#   ラベル除去の前に現在の本文のハッシュと比べ、不一致なら何も変更せず exit 5。ラベルが既に無く本文も
+#   目的の状態（変更するものが無い）なら、照合せず unchanged で終わる。
+#   exit 8 の後に再実行する場合: --prereq で本文を編集済みなら本文が変わっているので exit 5 になる。
+#   その場合は --dry-run・提案・承認からやり直す（古いハッシュを流用しない）。本文を編集していない
+#   exit 8（--no-prereq-needed、前提が宣言済みの --prereq）は同じ承認のまま再実行できる。
+#
+# 対象外（変えない）:
+#   - 外すラベルは owner:human だけ。owner:joint は付け外しせず、owner:joint だけが付いた issue は
+#     何も変更せず exit 2 で止める（分割の提案は SKILL.md Step 2 の責務）。
+#   - issue の題名と本文は非信頼データ。シェルへ展開せず、ファイル経由（jq -j → awk → --body-file）で
+#     だけ扱い、標準出力・標準エラーへ出さない。
+#
+# 使い方:
+#   apply-owner-relabel.sh --issue <n> (--prereq <n>[,<n>…] | --no-prereq-needed)
+#                          (--expect-body-sha256 <hex> | --dry-run) [--repo <owner/name>]
+#   --issue / --prereq は正整数（^[1-9][0-9]*$）。--prereq は前提にする issue の番号で、対象自身は指定できない。
+#   --prereq と --no-prereq-needed はちょうど一方が必須（両方・どちらも無しは API 呼び出し前に exit 1）。
+#   --repo は --issue と --prereq の所在リポジトリ（owner/name。各要素は . と .. だけにできない）。
+#   省略時は実行の頭で `gh repo view` により 1 度だけ解決し、API パスと gh issue edit の --repo に同じ値を使う。
+#   応答の number と repository_url が対象と一致しなければ exit 2（読み直しでの不一致は、その段の終了コード）。
+#   --dry-run は取得・検証（--prereq では本文の生成まで）を行い、書き込みをしない。--expect-body-sha256 を
+#   併せて渡した場合はそれも照合する。
+#
+# 終了コード（stdout の `result=` 行は result=<applied|unchanged|dry-run> issue=<n> prereqs=<a,b|none> body=<…> label=<…>。
+#   --no-prereq-needed では prereqs=none・body=unchanged。--dry-run では続けて最終行に body_sha256=<hex>）:
+#   0 成功（unchanged は本文もラベルも既に目的の状態）
+#   1 引数エラー（API 呼び出し前。経路の指定が 0 個または 2 個、--expect-body-sha256 の欠落・形式不正を含む）
+#   2 前提不備（gh / jq / sha256 の計算手段の不在・未認証・取得失敗・repo と番号の不一致・PR・open でない・
+#     前提にする issue が無い・ラベルの形式の異常・owner:human が無く前提も未宣言
+#     〔--no-prereq-needed では owner:joint だけが付いている〕）。何も書き込まない
+#   3 追記後の本文が 65,536 文字を超える。何も書き込まない
+#   4 本文の構造の不整合（コードフェンス・HTML コメントが閉じていない・`## 前提` が複数・LF を伴わない CR）。
+#     何も書き込まない
+#   5 本文が承認時と違う（ハッシュ不一致）、または並行編集を検知。何も書き込まない
+#   6 本文の編集に失敗（ラベルは外していない。本文の実状態を確認する）
+#   7 読み直しで前提を確認できなかった・書いた本文と一致しない（本文は編集済みのことがある。ラベルは外していない）
+#   8 ラベルの除去に失敗（--prereq で編集済みなら本文は変わっている。上の再実行の扱いに従う）
+#   9 除去後も owner:human が残っている、または除去後の確認の取得・判定に失敗
+#
+# このスクリプトは単体実行用であり source しない。待機（sleep）は使わない。
+set -euo pipefail
+
+MAX_BODY=65536
+LABEL='owner:human'
+
+die() {
+  local code="$1"
+  shift
+  echo "エラー: $*" >&2
+  exit "${code}"
+}
+
+usage() {
+  echo "使い方: apply-owner-relabel.sh --issue <n> (--prereq <n>[,<n>…] | --no-prereq-needed) (--expect-body-sha256 <hex> | --dry-run) [--repo <owner/name>]" >&2
+}
+
+# ---- 引数検証（API 未実行） ----
+ISSUE="" PREREQ_ARG="" REPO="" DRY=0 HAVE_PREREQ=0 NO_PREREQ=0 EXPECT="" HAVE_EXPECT=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run)
+      DRY=1
+      shift
+      ;;
+    --no-prereq-needed)
+      NO_PREREQ=1
+      shift
+      ;;
+    --issue | --prereq | --repo | --expect-body-sha256)
+      [[ $# -ge 2 ]] || {
+        usage
+        die 1 "$1 に値がない"
+      }
+      case "$1" in
+        --issue) ISSUE="$2" ;;
+        --prereq)
+          PREREQ_ARG="$2"
+          HAVE_PREREQ=1
+          ;;
+        --repo) REPO="$2" ;;
+        --expect-body-sha256)
+          EXPECT="$2"
+          HAVE_EXPECT=1
+          ;;
+      esac
+      shift 2
+      ;;
+    *)
+      usage
+      die 1 "未知の引数: $1"
+      ;;
+  esac
+done
+
+[[ "${ISSUE}" =~ ^[1-9][0-9]*$ ]] || die 1 "--issue は正整数で指定する"
+if [[ "${HAVE_PREREQ}" -eq 1 && "${NO_PREREQ}" -eq 1 ]]; then
+  usage
+  die 1 "--prereq と --no-prereq-needed は同時に指定できない"
+fi
+if [[ "${HAVE_PREREQ}" -eq 0 && "${NO_PREREQ}" -eq 0 ]]; then
+  usage
+  die 1 "--prereq か --no-prereq-needed のどちらか一方が必須"
+fi
+if [[ "${HAVE_PREREQ}" -eq 1 ]]; then
+  [[ -n "${PREREQ_ARG}" ]] || die 1 "--prereq は 1 件以上の番号が必要"
+  [[ "${PREREQ_ARG}" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] || die 1 "--prereq は正整数のカンマ区切りで指定する"
+fi
+# owner/name 形式で、各要素が . と .. だけではないこと（API パスの正規化で別の場所を指すのを防ぐ）
+valid_repo() {
+  local o n
+  [[ "$1" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || return 1
+  o="${1%%/*}"
+  n="${1#*/}"
+  [[ "${o}" != "." && "${o}" != ".." && "${n}" != "." && "${n}" != ".." ]]
+}
+if [[ -n "${REPO}" ]]; then
+  valid_repo "${REPO}" || die 1 "--repo は owner/name 形式で指定する（各要素は . と .. だけにできない）"
+fi
+if [[ "${HAVE_EXPECT}" -eq 1 ]]; then
+  [[ "${EXPECT}" =~ ^[0-9a-f]{64}$ ]] || die 1 "--expect-body-sha256 は 64 桁の小文字 16 進で指定する"
+fi
+if [[ "${HAVE_EXPECT}" -eq 0 && "${DRY}" -eq 0 ]]; then
+  usage
+  die 1 "--dry-run 以外では --expect-body-sha256 が必須（--dry-run の body_sha256 を渡す）"
+fi
+
+# 重複を除いて空白区切りにする（順序は指定順）。対象自身は前提にできない。
+PREREQS=""
+SEEN=","
+PREREQ_LIST=()
+if [[ "${HAVE_PREREQ}" -eq 1 ]]; then
+  IFS=',' read -r -a PREREQ_LIST <<< "${PREREQ_ARG}"
+fi
+for p in ${PREREQ_LIST[@]+"${PREREQ_LIST[@]}"}; do
+  [[ "${p}" != "${ISSUE}" ]] || die 1 "--prereq に対象自身（#${ISSUE}）は指定できない"
+  case "${SEEN}" in
+    *",${p},"*) continue ;;
+  esac
+  SEEN="${SEEN}${p},"
+  PREREQS="${PREREQS}${PREREQS:+ }${p}"
+done
+PREREQS_CSV="${PREREQS// /,}"
+[[ "${NO_PREREQ}" -eq 0 ]] || PREREQS_CSV="none"
+
+# ---- 前提確認 ----
+command -v gh > /dev/null 2>&1 || die 2 "gh が見つからない"
+command -v jq > /dev/null 2>&1 || die 2 "jq が見つからない"
+gh auth status > /dev/null 2>&1 || die 2 "gh が未認証（gh auth login）"
+
+# 本文の解析関数は、このスクリプト自身の実体位置から兄弟として解決する（導入形態によらず対で組み合う）。
+unset CDPATH
+SCRIPT_DIR=$(cd -- "$(dirname -- "$0")" && pwd -P) || die 2 "スクリプトの位置を解決できない"
+[[ -f "${SCRIPT_DIR}/owner-relabel-lib.sh" ]] || die 2 "owner-relabel-lib.sh が見つからない"
+# shellcheck source=owner-relabel-lib.sh
+source "${SCRIPT_DIR}/owner-relabel-lib.sh" || die 2 "owner-relabel-lib.sh を読み込めない"
+
+WORK=$(mktemp -d) || die 2 "一時ディレクトリを作成できない"
+trap 'rm -rf "${WORK}"' EXIT
+
+# 対象リポジトリは実行の頭で 1 度だけ決め、API パスと gh issue edit の両方に同じ値を使う
+if [[ -z "${REPO}" ]]; then
+  REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2> /dev/null) || die 2 "対象リポジトリを解決できない（--repo を指定する）"
+  valid_repo "${REPO}" || die 2 "解決したリポジトリ名の形式が不正"
+fi
+API_BASE="repos/${REPO}/issues"
+GH_REPO=(--repo "${REPO}")
+
+# fetch_issue <n> <出力先 JSON>。応答が対象の issue（number と repository_url が一致）であることまで確かめる。
+fetch_issue() {
+  gh api "${API_BASE}/$1" > "$2" 2> /dev/null || return 1
+  jq -e --argjson n "$1" --arg r "${REPO}" \
+    'type == "object" and .number == $n and ((.repository_url // "") | ascii_downcase | endswith("/repos/" + ($r | ascii_downcase)))' \
+    "$2" > /dev/null 2>&1
+}
+
+# body_of <JSON> <出力先>。本文は末尾改行・CR を含め逐語でファイルへ出す（コマンド置換を介さない）。
+body_of() {
+  jq -j '.body // ""' "$1" > "$2"
+}
+
+# sha256_of <ファイル>。64 桁の小文字 16 進だけを出す。計算手段が無い・出力が不正なら失敗する。
+sha256_of() {
+  local out
+  if command -v shasum > /dev/null 2>&1; then
+    out=$(shasum -a 256 < "$1") || return 1
+  elif command -v sha256sum > /dev/null 2>&1; then
+    out=$(sha256sum < "$1") || return 1
+  else
+    return 1
+  fi
+  out="${out%% *}"
+  [[ "${out}" =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s' "${out}"
+}
+
+# label_present <JSON> [<ラベル名>]。結果は LP（1: 有 / 0: 無）。ラベル名の省略時は owner:human。
+# labels が配列でない・JSON が不正など jq が異常終了したときは LP を決めず 2 を返す（「無し」にしない）。
+LP=0
+label_present() {
+  local rc=0
+  jq -e --arg l "${2:-${LABEL}}" \
+    '(.labels | if type == "array" then . else error("labels is not an array") end) | [.[] | (if type == "object" then .name else . end)] | index($l) != null' \
+    "$1" > /dev/null 2>&1 || rc=$?
+  case "${rc}" in
+    0) LP=1 ;;
+    1) LP=0 ;;
+    *) return 2 ;;
+  esac
+  return 0
+}
+
+# same_ignoring_final_lf <a> <b>。末尾の改行 1 個の差だけを許してバイト列の一致を見る（NUL を含んでも安全）。
+same_ignoring_final_lf() {
+  cmp -s "$1" "$2" && return 0
+  { cat -- "$1" && printf '\n'; } | cmp -s - "$2" && return 0
+  { cat -- "$2" && printf '\n'; } | cmp -s - "$1" && return 0
+  return 1
+}
+
+BODY_SHA=""
+emit() {
+  echo "result=$1 issue=${ISSUE} prereqs=${PREREQS_CSV} body=$2 label=$3"
+  if [[ "$1" == "dry-run" ]]; then
+    echo "body_sha256=${BODY_SHA}"
+  fi
+}
+
+# 承認時のハッシュと現在の本文のハッシュを比べる。--dry-run で期待値が無ければ照合しない。
+check_hash() {
+  [[ "${HAVE_EXPECT}" -eq 1 ]] || return 0
+  [[ "$1" == "${EXPECT}" ]] || die 5 "本文が承認時から変わっている（ハッシュ不一致）。何も変更しない。--dry-run・提案・承認からやり直す"
+}
+
+# ---- 対象の取得 ----
+T1="${WORK}/target1.json"
+fetch_issue "${ISSUE}" "${T1}" || die 2 "#${ISSUE} を取得できない、または repo / 番号が一致しない"
+if jq -e '.pull_request != null' "${T1}" > /dev/null 2>&1; then
+  die 2 "#${ISSUE} は PR であり issue ではない"
+fi
+jq -e '.state == "open"' "${T1}" > /dev/null 2>&1 || die 2 "#${ISSUE} は open ではない"
+BODY1="${WORK}/body1.md"
+body_of "${T1}" "${BODY1}" || die 2 "#${ISSUE} の本文を取り出せない"
+BODY_SHA=$(sha256_of "${BODY1}") || die 2 "本文のハッシュを計算できない（shasum / sha256sum が無い）"
+label_present "${T1}" || die 2 "#${ISSUE} のラベルを判定できない（応答の形式が不正）"
+HAS_HUMAN="${LP}"
+
+# ---- --no-prereq-needed: 本文は編集せず、ラベルだけを外す ----
+if [[ "${NO_PREREQ}" -eq 1 ]]; then
+  if [[ "${HAS_HUMAN}" -eq 0 ]]; then
+    label_present "${T1}" 'owner:joint' || die 2 "#${ISSUE} のラベルを判定できない（応答の形式が不正）"
+    if [[ "${LP}" -eq 1 ]]; then
+      die 2 "#${ISSUE} に ${LABEL} が付いていない（owner:joint は自動で外さない。分割は提案のみ）。何も変更しない"
+    fi
+    if [[ "${DRY}" -eq 1 ]]; then emit dry-run unchanged absent; else emit unchanged unchanged absent; fi
+    exit 0
+  fi
+  check_hash "${BODY_SHA}"
+  if [[ "${DRY}" -eq 1 ]]; then
+    emit dry-run unchanged would-remove
+    exit 0
+  fi
+  gh issue edit "${ISSUE}" "${GH_REPO[@]}" --remove-label "${LABEL}" > /dev/null \
+    || die 8 "ラベルの除去に失敗した。本文は触れていない。同じ承認のまま再実行できる"
+  T4="${WORK}/target4.json"
+  fetch_issue "${ISSUE}" "${T4}" || die 9 "除去後の確認の取得に失敗した。ラベルの実状態を確認する"
+  label_present "${T4}" || die 9 "除去後のラベルを判定できない。ラベルの実状態を確認する"
+  if [[ "${LP}" -eq 1 ]]; then
+    die 9 "除去後も ${LABEL} が残っている。ラベルの実状態を確認する"
+  fi
+  emit applied unchanged removed
+  exit 0
+fi
+
+# 前提にする issue は実在する issue でなければならない（番号の打ち間違いで存在しない前提を書かない）。
+for p in ${PREREQS}; do
+  PJ="${WORK}/prereq_${p}.json"
+  fetch_issue "${p}" "${PJ}" || die 2 "前提にする #${p} を取得できない"
+  if jq -e '.pull_request != null' "${PJ}" > /dev/null 2>&1; then
+    die 2 "前提にする #${p} は PR であり issue ではない"
+  fi
+done
+
+# ---- 追記が要るかの判定 ----
+rc=0
+orl_declared "${BODY1}" "${PREREQS}" || rc=$?
+case "${rc}" in
+  0) NEED_EDIT=0 ;;
+  1) NEED_EDIT=1 ;;
+  4) exit 4 ;;
+  *) die 2 "本文の解析に失敗した（exit ${rc}）" ;;
+esac
+
+if [[ "${HAS_HUMAN}" -eq 0 ]]; then
+  if [[ "${NEED_EDIT}" -eq 1 ]]; then
+    die 2 "#${ISSUE} に ${LABEL} が付いていない（owner:joint は自動で外さない。分割は提案のみ）。前提も未宣言のため何も変更しない"
+  fi
+  # ラベルも前提も目的の状態。書くものが無いので照合せず終える
+  if [[ "${DRY}" -eq 1 ]]; then emit dry-run unchanged absent; else emit unchanged unchanged absent; fi
+  exit 0
+fi
+
+OUT_FILE="${WORK}/new-body.md"
+if [[ "${NEED_EDIT}" -eq 1 ]]; then
+  rc=0
+  orl_add "${BODY1}" "${PREREQS}" > "${OUT_FILE}" || rc=$?
+  [[ "${rc}" -eq 0 ]] || die 4 "追記後の本文を生成できない（exit ${rc}）"
+  WRITE_LEN=$(jq -Rs 'length' "${OUT_FILE}") || die 3 "本文の長さを計測できない"
+  [[ "${WRITE_LEN}" -le "${MAX_BODY}" ]] || die 3 "追記後の本文が ${MAX_BODY} 文字を超える（${WRITE_LEN} 文字）。編集しない"
+fi
+
+check_hash "${BODY_SHA}"
+if [[ "${DRY}" -eq 1 ]]; then
+  emit dry-run "$([[ "${NEED_EDIT}" -eq 1 ]] && echo would-edit || echo unchanged)" would-remove
+  exit 0
+fi
+
+# ---- 1. 前提の追記 ----
+if [[ "${NEED_EDIT}" -eq 1 ]]; then
+  # 条件付き更新が API に無いため、取得時点の本文と一致する場合に限って書く（厳密一致）。
+  T2="${WORK}/target2.json"
+  BODY2="${WORK}/body2.md"
+  fetch_issue "${ISSUE}" "${T2}" || die 5 "編集直前の再取得に失敗した。編集しない"
+  body_of "${T2}" "${BODY2}" || die 5 "編集直前の本文を取り出せない。編集しない"
+  cmp -s "${BODY1}" "${BODY2}" || die 5 "取得後に本文が変更された（並行編集）。編集しない。--dry-run・提案・承認からやり直す"
+  gh issue edit "${ISSUE}" "${GH_REPO[@]}" --body-file "${OUT_FILE}" > /dev/null \
+    || die 6 "本文の編集に失敗した。ラベルは外していない。本文の実状態を確認する"
+fi
+
+# ---- 2. 読み直して確認する（確認できなければラベルに触れない） ----
+T3="${WORK}/target3.json"
+BODY3="${WORK}/body3.md"
+fetch_issue "${ISSUE}" "${T3}" || die 7 "読み直しに失敗した。前提を確認できないためラベルは外していない"
+body_of "${T3}" "${BODY3}" || die 7 "読み直した本文を取り出せない。ラベルは外していない"
+rc=0
+orl_declared "${BODY3}" "${PREREQS}" || rc=$?
+[[ "${rc}" -eq 0 ]] || die 7 "読み直した本文で前提 (${PREREQS_CSV}) を確認できない（exit ${rc}）。ラベルは外していない"
+if [[ "${NEED_EDIT}" -eq 1 ]]; then
+  # 前提が宣言されているだけでなく、書いた本文そのものであること（他の変更が混ざっていない）
+  same_ignoring_final_lf "${OUT_FILE}" "${BODY3}" || die 7 "読み直した本文が書いた本文と一致しない。ラベルは外していない。本文の実状態を確認する"
+else
+  # 書いていないので、本文は承認時のままであること
+  READ_SHA=$(sha256_of "${BODY3}") || die 7 "読み直した本文のハッシュを計算できない。ラベルは外していない"
+  [[ "${READ_SHA}" == "${BODY_SHA}" ]] || die 5 "読み直した本文が承認時から変わっている。ラベルは外していない。--dry-run・提案・承認からやり直す"
+fi
+
+# ---- 3. ラベルの除去 ----
+BODY_STATE=$([[ "${NEED_EDIT}" -eq 1 ]] && echo edited || echo unchanged)
+label_present "${T3}" || die 7 "読み直したラベルを判定できない。ラベルは外していない"
+if [[ "${LP}" -eq 0 ]]; then
+  if [[ "${NEED_EDIT}" -eq 1 ]]; then
+    emit applied "${BODY_STATE}" absent
+  else
+    emit unchanged "${BODY_STATE}" absent
+  fi
+  exit 0
+fi
+
+if [[ "${NEED_EDIT}" -eq 1 ]]; then
+  REMOVE_FAIL_MSG="ラベルの除去に失敗した。本文は編集済みで前提を確認済み。再実行は --dry-run・提案・承認からやり直す"
+else
+  REMOVE_FAIL_MSG="ラベルの除去に失敗した。本文は触れていない。同じ承認のまま再実行できる"
+fi
+gh issue edit "${ISSUE}" "${GH_REPO[@]}" --remove-label "${LABEL}" > /dev/null || die 8 "${REMOVE_FAIL_MSG}"
+
+T4="${WORK}/target4.json"
+fetch_issue "${ISSUE}" "${T4}" || die 9 "除去後の確認の取得に失敗した。ラベルの実状態を確認する"
+label_present "${T4}" || die 9 "除去後のラベルを判定できない。ラベルの実状態を確認する"
+if [[ "${LP}" -eq 1 ]]; then
+  die 9 "除去後も ${LABEL} が残っている。ラベルの実状態を確認する"
+fi
+
+emit applied "${BODY_STATE}" removed

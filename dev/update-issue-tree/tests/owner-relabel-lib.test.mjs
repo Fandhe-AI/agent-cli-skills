@@ -1,0 +1,280 @@
+// owner-relabel-lib.test.mjs — Issue #907。`## 前提` 節の判定と追記の純粋関数（owner-relabel-lib.sh）の表の単体検査。
+//
+// gh も時刻も使わない関数なので、bash で source して本文ファイルを渡し、戻り値と出力を直接見る。
+// 追記は「既存の行を 1 行も失わない」ことを、出力から追記した行を除いた結果が入力と一致するかで確かめる。
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { trackTmp } from './lib/tmp-track.mjs'
+
+const LIB = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'update-issue-tree', 'scripts', 'owner-relabel-lib.sh')
+const dir = trackTmp(mkdtempSync(join(tmpdir(), 'owner-relabel-lib-')))
+let seq = 0
+
+// fn: declared | missing | add。bash は PATH 上のもの（5.x）と /bin/bash（3.2）の両方で同じ結果になる。
+function call(fn, body, nums, bash = 'bash') {
+  const f = join(dir, `body${seq++}.md`)
+  writeFileSync(f, body)
+  const r = spawnSync(bash, ['-c', 'source "$1" && "orl_$2" "$3" "$4"', '_', LIB, fn, f, nums], { encoding: 'utf8' })
+  return { rc: r.status, out: r.stdout, err: r.stderr }
+}
+
+const BASH = ['bash', '/bin/bash']
+
+for (const bash of BASH) {
+  const t = (name, fn) => test(`[${bash}] ${name}`, () => fn(bash))
+
+  t('節が無ければ末尾へ節ごと足し、既存の行は変えない', (b) => {
+    const body = '## 概要\n\n本文\n'
+    assert.equal(call('declared', body, '12', b).rc, 1)
+    const r = call('add', body, '12 34', b)
+    assert.equal(r.rc, 0)
+    assert.equal(r.out, '## 概要\n\n本文\n\n## 前提\n\n- #12\n- #34\n')
+  })
+
+  t('空の本文には節だけを作る', (b) => {
+    assert.equal(call('add', '', '5', b).out, '## 前提\n\n- #5\n')
+  })
+
+  t('節があればその節の最後の項目の直後へ足し、後続の節を動かさない', (b) => {
+    const body = '## 前提\n\n- #1\n\n## 変更内容\n\n- x\n'
+    const r = call('add', body, '2', b)
+    assert.equal(r.out, '## 前提\n\n- #1\n- #2\n\n## 変更内容\n\n- x\n')
+  })
+
+  t('節が空なら見出しの後ろへ空行を挟んで足す', (b) => {
+    const r = call('add', '## 前提\n\n## 次\n', '9', b)
+    assert.equal(r.out, '## 前提\n\n- #9\n\n## 次\n')
+  })
+
+  t('節の末尾が地の文なら空行を挟んで足す', (b) => {
+    const r = call('add', '## 前提\n\n先に人の作業が要る。\n', '9', b)
+    assert.equal(r.out, '## 前提\n\n先に人の作業が要る。\n\n- #9\n')
+  })
+
+  t('宣言済みの番号は足さず、未宣言の番号だけを足す（重複させない）', (b) => {
+    const body = '## 前提\n\n- #12\n'
+    assert.equal(call('declared', body, '12', b).rc, 0)
+    assert.equal(call('missing', body, '12 34', b).out.trim(), '34')
+    const r = call('add', body, '12 34', b)
+    assert.equal(r.out, '## 前提\n\n- #12\n- #34\n')
+    assert.equal(call('add', body, '12', b).out, body)
+  })
+
+  t('#12 は #123 と区別する（前方一致で宣言済みと誤判定しない）', (b) => {
+    const body = '## 前提\n\n- #123\n'
+    assert.equal(call('declared', body, '12', b).rc, 1)
+    assert.equal(call('add', body, '12', b).out, '## 前提\n\n- #123\n- #12\n')
+  })
+
+  t('「関連」「参考」「任意」を含む行は前提の宣言に数えない（実装側が依存から外すため）', (b) => {
+    for (const line of ['- #12 （関連）', '- #12 参考', '- #12 optional', '- #12 see also']) {
+      assert.equal(call('declared', `## 前提\n\n${line}\n`, '12', b).rc, 1, line)
+    }
+    assert.equal(call('declared', '## 前提\n\n- #12 note about x\n', '12', b).rc, 0, 'note は not の部分一致で除外しない')
+  })
+
+  t('行頭の箇条書きだけを宣言とみなす（地の文中の #N は数えない）', (b) => {
+    assert.equal(call('declared', '## 前提\n\n#12 を先に片付ける\n', '12', b).rc, 1)
+    assert.equal(call('declared', '## 前提\n\n- 先に #12\n', '12', b).rc, 1)
+    assert.equal(call('declared', '## 前提\n\n* #12\n', '12', b).rc, 0)
+  })
+
+  t('`## 前提条件` は別の節で、前提の節とみなさない', (b) => {
+    const body = '## 前提条件\n\n- #12\n'
+    assert.equal(call('declared', body, '12', b).rc, 1)
+    assert.equal(call('add', body, '12', b).out, '## 前提条件\n\n- #12\n\n## 前提\n\n- #12\n')
+  })
+
+  t('別の節に書かれた #N は前提に数えない', (b) => {
+    assert.equal(call('declared', '## 前提\n\n- #1\n\n## 変更内容\n\n- #12\n', '12', b).rc, 1)
+  })
+
+  t('コードフェンス内の見出しを節と誤認しない（節が無いものとして末尾へ足す）', (b) => {
+    const body = '## 概要\n\n```md\n## 前提\n\n- #12\n```\n'
+    assert.equal(call('declared', body, '12', b).rc, 1)
+    const r = call('add', body, '12', b)
+    assert.equal(r.out, `${body}\n## 前提\n\n- #12\n`)
+  })
+
+  t('コードフェンス内の `- #N` は宣言に数えない', (b) => {
+    const body = '## 前提\n\n```\n- #12\n```\n'
+    assert.equal(call('declared', body, '12', b).rc, 1)
+  })
+
+  t('節の途中のフェンス内の見出しで節を打ち切らない', (b) => {
+    const body = '## 前提\n\n- #1\n\n```\n## 例\n```\n\n- #2\n\n## 次\n'
+    assert.equal(call('declared', body, '2', b).rc, 0)
+    assert.equal(call('add', body, '3', b).out, '## 前提\n\n- #1\n\n```\n## 例\n```\n\n- #2\n- #3\n\n## 次\n')
+  })
+
+  t('~~~ のフェンスも同じに扱う', (b) => {
+    assert.equal(call('declared', '## 前提\n\n~~~\n- #12\n~~~\n', '12', b).rc, 1)
+  })
+
+  t('閉じていないフェンスは何も出さず戻り値 4', (b) => {
+    for (const fn of ['declared', 'missing', 'add']) {
+      const r = call(fn, '## 前提\n\n```\n- #12\n', '12', b)
+      assert.equal(r.rc, 4, fn)
+      assert.equal(r.out, '', fn)
+    }
+  })
+
+  t('`## 前提` が複数あれば戻り値 4（書き込み先を決められない）', (b) => {
+    for (const fn of ['declared', 'add']) {
+      const r = call(fn, '## 前提\n\n- #1\n\n## 前提\n\n- #2\n', '3', b)
+      assert.equal(r.rc, 4, fn)
+      assert.equal(r.out, '', fn)
+    }
+  })
+
+  t('CRLF の本文では追記行も CRLF にし、既存の行の CR を保つ', (b) => {
+    const body = '## 前提\r\n\r\n- #1\r\n\r\n## 次\r\n'
+    assert.equal(call('declared', body, '1', b).rc, 0)
+    assert.equal(call('add', body, '2', b).out, '## 前提\r\n\r\n- #1\r\n- #2\r\n\r\n## 次\r\n')
+  })
+
+  t('追記しても既存の行は 1 行も失われない（追記行を除くと入力と一致する）', (b) => {
+    const body = '前置き\n\n# 見出し\n## 前提\n\n- #7\n文\n### 小見出し\n- x\n\n## 末尾\n- y'
+    const r = call('add', body, '8 9', b)
+    assert.equal(r.rc, 0)
+    const kept = r.out.split('\n').filter((l) => !(l === '- #8' || l === '- #9'))
+    // 追記時に足される空行は最大 1 つ。入力の行は順序を保って全部含まれる
+    let j = 0
+    for (const l of body.split('\n')) {
+      while (j < kept.length && kept[j] !== l) j++
+      assert.ok(j < kept.length, `行が失われた: ${JSON.stringify(l)}`)
+      j++
+    }
+  })
+
+  t('題名や本文のシェル特殊文字を含む行をそのまま保つ（展開しない）', (b) => {
+    const body = '## 概要\n\n$(touch pwned) `id` "q" \'s\' ; rm -rf x\n'
+    const r = call('add', body, '3', b)
+    assert.ok(r.out.includes('$(touch pwned) `id` "q" \'s\' ; rm -rf x\n'))
+  })
+}
+
+// ---- Issue #897 レビュー指摘: HTML コメント・宣言の形・CR・空の入力 ----
+for (const bash of BASH) {
+  const t = (name, fn) => test(`[${bash}] ${name}`, () => fn(bash))
+
+  t('複数行の HTML コメント内の見出しと宣言を数えない', (b) => {
+    const body = '<!--\n## 前提\n\n- #12\n-->\n## 概要\n'
+    assert.equal(call('declared', body, '12', b).rc, 1)
+    assert.equal(call('add', body, '12', b).out, `${body}\n## 前提\n\n- #12\n`)
+    // コメント内の `## 前提` は重複見出しにも数えない
+    const two = '<!--\n## 前提\n-->\n## 前提\n\n- #12\n'
+    assert.equal(call('declared', two, '12', b).rc, 0)
+    // 節の途中のコメント内の見出しで節を打ち切らず、コメント内の宣言は数えない
+    const mid = '## 前提\n\n<!--\n## 例\n- #99\n-->\n- #12\n'
+    assert.equal(call('declared', mid, '12', b).rc, 0)
+    assert.equal(call('declared', mid, '99', b).rc, 1)
+  })
+
+  t('閉じていない <!-- は戻り値 4（何も出さない）。フェンス内の <!-- は数えない', (b) => {
+    for (const fn of ['declared', 'missing', 'add']) {
+      const r = call(fn, '## 前提\n\n- #12\n<!-- 閉じ忘れ\n', '12', b)
+      assert.equal(r.rc, 4, fn)
+      assert.equal(r.out, '', fn)
+    }
+    assert.equal(call('declared', '```\n<!--\n```\n## 前提\n\n- #12\n', '12', b).rc, 0, 'フェンス内の <!-- はコメントでない')
+    assert.equal(call('declared', '<!--\n```\n-->\n## 前提\n\n- #12\n', '12', b).rc, 0, 'コメント内の ``` はフェンスでない')
+  })
+
+  t('同じ行で閉じるコメントは通常の本文として扱う', (b) => {
+    assert.equal(call('declared', '<!-- メモ -->\n## 前提\n\n- #12 <!-- 手順書 -->\n', '12', b).rc, 0)
+    assert.equal(call('declared', '## 前提\n\n<!-- a --> <!-- b -->\n- #12\n', '12', b).rc, 0)
+  })
+
+  t('宣言の行頭インデントは 3 字以内（4 字・タブは宣言でない）', (b) => {
+    assert.equal(call('declared', '## 前提\n\n   - #12\n', '12', b).rc, 0)
+    assert.equal(call('declared', '## 前提\n\n    - #12\n', '12', b).rc, 1)
+    assert.equal(call('declared', '## 前提\n\n\t- #12\n', '12', b).rc, 1)
+    // 追記は宣言として数えられる位置・形に出る
+    assert.equal(call('declared', call('add', '## 前提\n\n    - #12\n', '12', b).out, '12', b).rc, 0)
+  })
+
+  t('番号の直後は空白・行末・`)`・`,` のどれか（`- #5abc`・`- #5.1` は宣言でない）', (b) => {
+    for (const line of ['- #5', '- #5 後', '- #5)', '- #5,', '- #5\t後']) {
+      assert.equal(call('declared', `## 前提\n\n${line}\n`, '5', b).rc, 0, line)
+    }
+    for (const line of ['- #5abc', '- #5.1', '- #5.', '- #5-x', '- #5_']) {
+      assert.equal(call('declared', `## 前提\n\n${line}\n`, '5', b).rc, 1, line)
+    }
+    // 宣言でない行しか無い本文へは、番号を新しい行として足す
+    assert.equal(call('add', '## 前提\n\n- #5abc\n', '5', b).out, '## 前提\n\n- #5abc\n- #5\n')
+  })
+
+  t('LF を伴わない CR を含む本文は戻り値 4（CRLF は許す）', (b) => {
+    for (const fn of ['declared', 'missing', 'add']) {
+      for (const body of ['## 前提\r\r- #12\r', '## 前提\n\n- #1\rx\n- #12\n', '## 前提\r\n\r\n- #1\rx\r\n']) {
+        const r = call(fn, body, '12', b)
+        assert.equal(r.rc, 4, `${fn} ${JSON.stringify(body)}`)
+        assert.equal(r.out, '', fn)
+      }
+    }
+    assert.equal(call('declared', '## 前提\r\n\r\n- #12\r\n', '12', b).rc, 0)
+  })
+
+  t('番号の並びが空（空白だけを含む）なら宣言済みとせず戻り値 2・何も出さない', (b) => {
+    for (const nums of ['', ' ', '  ']) {
+      for (const fn of ['declared', 'missing', 'add']) {
+        const r = call(fn, '## 前提\n\n- #12\n', nums, b)
+        assert.equal(r.rc, 2, `${fn} ${JSON.stringify(nums)}`)
+        assert.equal(r.out, '', fn)
+      }
+    }
+    // 陽性対照: 番号があれば宣言済み
+    assert.equal(call('declared', '## 前提\n\n- #12\n', '12', b).rc, 0)
+  })
+
+  t('awk 本体（ORL_AWK）が空なら失敗にする', (b) => {
+    const f = join(dir, `body${seq++}.md`)
+    writeFileSync(f, '## 前提\n\n- #12\n')
+    for (const fn of ['declared', 'missing', 'add']) {
+      const r = spawnSync(b, ['-c', 'source "$1" && ORL_AWK="" && "orl_$2" "$3" "$4"', '_', LIB, fn, f, '12'], { encoding: 'utf8' })
+      assert.equal(r.status, 2, fn)
+      assert.equal(r.stdout, '', fn)
+    }
+    const unset = spawnSync(b, ['-c', 'set -u; source "$1" && unset ORL_AWK && orl_declared "$2" 12', '_', LIB, f], { encoding: 'utf8' })
+    assert.equal(unset.status, 2)
+  })
+}
+
+// ---- 実際の依存抽出（implement-issue-tree の declared-deps.sh のフィルタ）との一致 ----
+// 読み直しの「前提を確認できた」が、実装側が依存として解釈する結果と食い違うと、ラベルを外したのに
+// 依存が効かない issue ができる。追記した本文を本物のフィルタに通し、追記した番号が deps に出ることを確かめる。
+// implement-issue-tree が同梱されていない配置（スキルを単体で導入した環境）では skip する。
+const DEPS = join(dirname(LIB), '..', '..', 'implement-issue-tree', 'scripts', 'declared-deps.sh')
+const jqOk = spawnSync('jq', ['--version']).status === 0
+
+test('追記した前提は declared-deps.sh のフィルタが依存として抽出する', { skip: (!existsSync(DEPS) || !jqOk) && 'declared-deps.sh または jq が無い配置' }, () => {
+  const filter = spawnSync('bash', [DEPS, '--print-filter'], { encoding: 'utf8' })
+  assert.equal(filter.status, 0)
+  const filterFile = join(dir, 'deps.jq')
+  writeFileSync(filterFile, filter.stdout)
+  const depsOf = (body) => {
+    const r = spawnSync('jq', ['-c', '-f', filterFile], { input: JSON.stringify({ number: 5, body }), encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    return JSON.parse(r.stdout).deps
+  }
+  for (const body of [
+    '',
+    '## 概要\n\n手順書\n',
+    '## 前提\n\n- #7\n\n## 次\nx\n',
+    '## 前提\n\n先に人の作業が要る。\n',
+    '## 概要\n\n```md\n## 前提\n- #99\n```\n',
+  ]) {
+    const out = call('add', body, '20 21').out
+    const deps = depsOf(out)
+    assert.ok(deps.includes(20) && deps.includes(21), `追記した番号が依存に出ない: ${JSON.stringify(body)} → ${deps}`)
+    assert.equal(call('declared', out, '20 21').rc, 0, '追記後の本文は宣言済みと判定される')
+  }
+  // コードフェンス内の番号は依存にならない（宣言済みとも数えない）
+  assert.ok(!depsOf('## 概要\n\n```md\n## 前提\n- #99\n```\n').includes(99))
+})
