@@ -215,19 +215,34 @@ test('Step 5 のフェンスは bash -n を通る', () => {
   assert.notEqual(bad.status, 0)
 })
 
-test('Step 5: 親が人手でも sub-issue へ複写せず、sub-issue ごとの値だけを付ける', () => {
-  const copied = runStep5({ ownerLabel: 'owner:human', subOwnerLabel: '' })
-  assert.equal(copied.status, 0, copied.stderr)
-  assert.ok(childCreate(copied.log).includes('[owner:human]'))
-  assert.ok(!subCreate(copied.log).includes('owner:'), '親のラベルが sub-issue へ複写された')
+// 子を持たない末端の子 issue だけを作る形（sub-issue の作成より前でフェンスを切る）。
+const leafOnlyFence = (md) => {
+  const f = step5Fence(md)
+  return f.slice(0, f.indexOf('# 粒度基準'))
+}
 
+test('Step 5: 子を持たない末端の子 issue だけが owner:human を持ち、sub-issue は作られない', () => {
+  const leaf = runStep5({ ownerLabel: 'owner:human', fence: leafOnlyFence(MD) })
+  assert.equal(leaf.status, 0, leaf.stderr)
+  assert.ok(childCreate(leaf.log).includes('[--label] [owner:human]'))
+  assert.equal(subCreate(leaf.log), undefined, '末端の検証で sub-issue が作られた')
+})
+
+test('Step 5: 子を持つ親にはラベルを付けず、人手の末端 sub-issue にだけ付く', () => {
   const human = runStep5({ ownerLabel: '', subOwnerLabel: 'owner:human' })
   assert.equal(human.status, 0, human.stderr)
   assert.ok(subCreate(human.log).includes('[--label] [owner:human]'), '人の作業の sub-issue にラベルが付かない（#888 の再発）')
-  assert.ok(!childCreate(human.log).includes('owner:'))
+  assert.ok(!childCreate(human.log).includes('owner:'), '子を持つ親にラベルが付いた')
 
   const none = runStep5({})
   assert.ok(!creates(none.log).some((l) => l.includes('owner:')))
+})
+
+test('Step 5 の実行テストは親（子を持つ issue）へラベルを付ける壊れた手順で失敗する', () => {
+  const broken = step5Fence(MD).replace('SUB_OWNER_LABEL=""', 'SUB_OWNER_LABEL=""\nOWNER_LABEL="owner:human"')
+  assert.notEqual(broken, step5Fence(MD))
+  const r = runStep5({ subOwnerLabel: 'owner:human', fence: broken })
+  assert.ok(childCreate(r.log).includes('owner:human'), '壊れた手順では親へのラベルが観測できる')
 })
 
 test('Step 5: 固定値か空以外の owner ラベルは gh を呼ぶ前に拒否する', () => {
@@ -283,7 +298,8 @@ test('Step 5: 失敗検査の無い手順では失敗後も書き込みが続く
 })
 
 test('Step 5 の実行テストは複写する壊れた手順で失敗する', () => {
-  // 親の値を複写する旧手順（#888 の形）へ、SUB_ARGS 組み立て部だけを戻す
+  // 親の値を複写する旧手順（#888 の形）へ、SUB_ARGS 組み立て部だけを戻す。
+  // 親に値を入れた入力は、壊れた手順の複写を観測するための診断用で、有効なツリーの成功条件ではない
   const good = step5Fence(MD)
   const a = good.indexOf('SUB_ARGS=(')
   const b = good.indexOf('SUB_URL=')
@@ -314,11 +330,21 @@ contract('混在タスクを 3 段に分け、人の作業の雛形に 4 節が�
   assert.match(tpl.body, /転載しない/)
   assert.match(tpl.body, /実行中の `implement-issue-tree` のランが close を検知すれば後続の issue へ進み、検知しなければ再実行したときに後続の issue へ着手する/)
   // 雛形の先頭は前提の節（準備の issue への依存）
-  assert.match(tpl.body, /^## 前提\n\n- #準備の issue 番号\n\n## 人がやること\n/)
+  assert.match(tpl.body, /^## 前提\n\n- #先行 issue の番号\n\n## 人がやること\n/)
+  // 先行 issue・資料が実在するときだけ書き、無ければ節ごと省く（#917 2 巡目の指摘 2）
+  const s5 = step(md, 5)
+  assert.match(s5, /`## 前提` は、実際に先行する issue（準備や未回答の決定の issue）がある場合にだけ書き、無ければ節ごと省く/)
+  assert.match(s5, /`## 使うもの` も実際に利用できる資料だけを書き、無ければ節ごと省く/)
+  assert.match(s5, /番号や資料が無いときにプレースホルダーを残さない/)
+  assert.doesNotMatch(tpl.body, /準備の issue が作った/)
   assert.match(step(md, 5), /3 段は同じ親の兄弟として起票する。親を別に立てて本文に番号を書く場合は、番号が確定してから本文を編集する/)
   assert.match(section(md, /^## 注意事項/), /`owner:human` を付けて作成できないときは、ラベル無しで作らず中止する/)
 }, [
-  ['## 前提\n\n- #準備の issue 番号\n\n## 人がやること', '## 人がやること'],
+  ['## 前提\n\n- #先行 issue の番号\n\n## 人がやること', '## 人がやること'],
+  ['がある場合にだけ書き、無ければ節ごと省く。`## 使うもの`', 'がある場合に書く。`## 使うもの`'],
+  ['も実際に利用できる資料だけを書き、無ければ節ごと省く', 'も書く'],
+  ['番号や資料が無いときにプレースホルダーを残さない', ''],
+  ['（実際に利用できる手順・記録票・判断材料へのリンク）', '（準備の issue が作った手順・記録票・判断材料へのリンク）'],
   ['3 段は同じ親の兄弟として起票する。', ''],
   ['番号が確定してから本文を編集する', '先に編集する'],
   ['ラベル無しで作らず中止する（', 'ラベル無しで作る（'],
@@ -370,6 +396,7 @@ contract('完了レポートに人手 issue の表・0 件文言・数え方・d
   // 0 件判定とラベル選定は、既存 Phase を含む対象ツリー全体の open issue が基準（指摘 4）
   assert.match(report, /既存 Phase を含む対象ツリー全体の open issue を基準にする。今回起票した分だけで数えない/)
   assert.match(section(md, /^## よくある失敗/), /対象ツリー全体（既存 Phase を含む）の open issue に実際に付いているラベル/)
+  assert.match(section(md, /^## よくある失敗/), /人手用の `owner:human` と既存の `owner:joint` だけを `skipLabels` に付けて実行する。`phase:N` など実装 issue にも付くラベルは入れない/)
   assert.match(report, /人の作業なし。そのまま実行できる/)
   assert.match(s7, /`## 前提` を辿った推移的な後続/)
   assert.match(s7, /重複なし/)
@@ -384,6 +411,7 @@ contract('完了レポートに人手 issue の表・0 件文言・数え方・d
   ['今回起票した分だけで数えない', ''],
   ['対象ツリー全体（既存 Phase を含む）の open issue に実際に付いているラベル（', '実際に使ったラベル（'],
   ['人の作業なし。そのまま実行できる', '人手なし'],
+  ['人手用の `owner:human` と既存の `owner:joint` だけを `skipLabels` に付けて実行する。`phase:N` など実装 issue にも付くラベルは入れない', '`skipLabels` に付けて実行する'],
   ['`## 前提` を辿った推移的な後続', '直接の後続'],
   ['`dryRun: true` を渡し', '`dryRun` を渡し'],
   ['open issue に実際に付いているラベルだけを `skipLabels` に入れる', '`skipLabels` に入れる'],
@@ -399,6 +427,7 @@ contract('見積りの行に skipLabels があり、本実行は同じ引数か�
   assert.match(est, /`dryRun: true` を渡し/)
   assert.match(est, /open issue に実際に付いているラベルだけを `skipLabels` に入れる/)
   assert.match(est, /`--root` で継ぎ足した既存ツリーの `owner:joint`/)
+  assert.match(est, /選ぶのは人手用の `owner:human` と既存の `owner:joint` だけで、`phase:N` など実装 issue にも付くラベルは入れない/)
   assert.doesNotMatch(run, /skipLabels/, '本実行の行で初めて skipLabels を案内してはならない')
   assert.match(run, /見積りと同じ引数から `dryRun` だけを外して実行する/)
   assert.match(run, /`notifyBlocked: true` も付ける/)
@@ -407,6 +436,7 @@ contract('見積りの行に skipLabels があり、本実行は同じ引数か�
   ['見積りと同じ引数から `dryRun` だけを外して実行する', '同じ引数から `dryRun` を外して実行する'],
   ['open issue に実際に付いているラベルだけを `skipLabels` に入れる（例: `["owner:human"]`。`--root`', '実際に使ったラベルだけを入れる（例: `["owner:human"]`。`--root`'],
   ['`--root` で継ぎ足した既存ツリーの `owner:joint`', '既存ツリーの `owner:joint`'],
+  ['選ぶのは人手用の `owner:human` と既存の `owner:joint` だけで、`phase:N` など実装 issue にも付くラベルは入れない', ''],
   ['実装消化: 見積りと同じ引数から', '実装消化: `skipLabels` を付けて見積りと同じ引数から'],
   ['- 実装消化:', '- 実行:'],
 ])

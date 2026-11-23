@@ -434,12 +434,12 @@ gh api \
 - #123
 ```
 
-人の作業の issue（`owner:human`）の本文は次の雛形にする。準備の issue が作った資料を渡し、人は資料に沿って作業するだけにする。
+人の作業の issue（`owner:human`）の本文は次の雛形にする。資料があれば渡し、人は資料に沿って作業するだけにする。`## 前提` は、実際に先行する issue（準備や未回答の決定の issue）がある場合にだけ書き、無ければ節ごと省く。`## 使うもの` も実際に利用できる資料だけを書き、無ければ節ごと省く。番号や資料が無いときにプレースホルダーを残さない。
 
 ```markdown
 ## 前提
 
-- #準備の issue 番号
+- #先行 issue の番号
 
 ## 人がやること
 
@@ -447,7 +447,7 @@ gh api \
 
 ## 使うもの
 
-（準備の issue が作った手順・記録票・判断材料へのリンク）
+（実際に利用できる手順・記録票・判断材料へのリンク）
 
 ## 結果の残し方
 
@@ -609,7 +609,7 @@ fi
 （表と 0 件の判定は、`--root` で継ぎ足した場合も既存 Phase を含む対象ツリー全体の open issue を基準にする。今回起票した分だけで数えない。open の人手 issue が全体で 0 件のときは表の代わりに「人の作業なし。そのまま実行できる」と出す）
 
 ### 次のアクション
-- 見積り: implement-issue-tree スキルにルート issue 番号と `dryRun: true` を渡し、着手できる件数と blocked になる件数を確かめてから実行する。対象ツリー全体（既存 Phase を含む）の open issue に実際に付いているラベルだけを `skipLabels` に入れる（例: `["owner:human"]`。`--root` で継ぎ足した既存ツリーの `owner:joint` があればそれも）。入れないと人手 issue が着手可能に数えられ、blocked の件数が本実行とずれる
+- 見積り: implement-issue-tree スキルにルート issue 番号と `dryRun: true` を渡し、着手できる件数と blocked になる件数を確かめてから実行する。対象ツリー全体（既存 Phase を含む）の open issue に実際に付いているラベルだけを `skipLabels` に入れる（例: `["owner:human"]`。`--root` で継ぎ足した既存ツリーの `owner:joint` があればそれも）。選ぶのは人手用の `owner:human` と既存の `owner:joint` だけで、`phase:N` など実装 issue にも付くラベルは入れない（入れると実装 issue まで対象外になる）。入れないと人手 issue が着手可能に数えられ、blocked の件数が本実行とずれる
 - 実装消化: 見積りと同じ引数から `dryRun` だけを外して実行する。待ち一覧をルートへ通知するなら `notifyBlocked: true` も付ける
 - ツリー更新: update-issue-tree スキルでトラッキング issue を棚卸しする
 ```
@@ -651,7 +651,7 @@ gh api "repos/{owner}/{repo}/issues/${PHASE_NUMBER}/sub_issues?per_page=100" \
 | closed 親の下に open issue が残置される | Phase 親を close する前に全子 issue の close を確認する |
 | Step 6 の本文を手書きのプレースホルダーのまま `gh issue edit` してルート本文が雛形で上書きされる | 実ツリーから表を生成する `scripts/create-root-body.sh`（新規作成）・`scripts/merge-root-body.sh`（`--root`）を使う。検査ガードに引っかかったら本文を送らず中止される |
 | Step 6 到達前に中断し、雛形のままのルートが残った | `--root <ルート番号>` を付けて再実行する。プレースホルダー行は今回の Phase 行へ置き換わる |
-| 人手 issue（`owner:*`）を置いたツリーを `skipLabels` なしで `implement-issue-tree` に渡し、人手 issue まで自動実装の対象になる | 対象ツリー全体（既存 Phase を含む）の open issue に実際に付いているラベル（`owner:joint` があればそれも）を `skipLabels` に付けて実行する。ラベルは本人だけに効き子孫へ継承されない |
+| 人手 issue（`owner:*`）を置いたツリーを `skipLabels` なしで `implement-issue-tree` に渡し、人手 issue まで自動実装の対象になる | 対象ツリー全体（既存 Phase を含む）の open issue に実際に付いているラベル（`owner:joint` があればそれも）のうち、人手用の `owner:human` と既存の `owner:joint` だけを `skipLabels` に付けて実行する。`phase:N` など実装 issue にも付くラベルは入れない。ラベルは本人だけに効き子孫へ継承されない |
 | `--granularity` に `2 h`・`2`・`0h` 等を渡して中断される | 正整数+h 形式（`^[1-9][0-9]*h$`。例: `2h`・`4h`）で指定する |
 
 ## 注意事項
