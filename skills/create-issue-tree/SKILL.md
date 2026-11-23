@@ -60,12 +60,13 @@ create-issue-tree requirements.md --granularity 4h
 - 外部の人や組織（法務、取引先、利用者）とのやり取り（依頼の送付と返答の受け取りを含む）
 - 取り消せない操作、公開範囲、法務、費用に関わる決定
 - 秘密情報や支払い情報の入力、本人の認証
+- 依頼者が受け入れ条件に明示した人の承認（元に戻せる判断でも）
 
 `owner:human` を付けないもの:
 
 - 手順書、記録票、比較材料の作成
 - 調査、測定の自動実行、結果の整理、文書や spec への反映（人の作業の結果を使うなら、その issue を `## 前提` に書く。本文に人の段と書かれていても同じ）
-- 元に戻せる技術判断（既定案と根拠を本文へ記録して進める）
+- 元に戻せる技術判断（既定案と根拠を本文へ記録して進める。人の承認が明示されたものは、判断材料の作成と承認を別 issue に分ける）
 
 判定に迷う場合は、受け入れ条件を「人の行為」と「それ以外」に分けられるかを先に確かめる。分けられるなら分割する（最後の判定だけが人の行為なら、その判定を別 issue に切り出す）。受け入れ条件から実施者を読み取れない場合は `owner:human` として扱う。
 <!-- owner-criteria:end -->
@@ -376,14 +377,14 @@ CHILD_ARGS=(--title "feat: タスク名" --label "phase:${PHASE}")
 # owner ラベルは末端 issue ごとに判定する。子を持つ issue は空のまま（ラベルを付けない）。
 # 人の作業に当たる末端だけ "owner:human"、協働の末端だけ "owner:joint" に置き換える（固定値か空だけ。下の検証が他を拒否する）
 OWNER_LABEL=""
-# sub-issue 用。親の OWNER_LABEL を複写しない。人手の sub-issue には必ず "owner:human" か "owner:joint" を設定する
-SUB_OWNER_LABEL=""
-for LABEL_VALUE in "${OWNER_LABEL}" "${SUB_OWNER_LABEL}"; do
-  case "${LABEL_VALUE}" in
-    ""|owner:human|owner:joint) ;;
-    *) echo "エラー: owner ラベルは owner:human / owner:joint か空だけ受け付けます。中止します。"; exit 1 ;;
-  esac
-done
+case "${OWNER_LABEL}" in
+  ""|owner:human|owner:joint) ;;
+  *) echo "エラー: owner ラベルは owner:human / owner:joint か空だけ受け付けます。中止します。"; exit 1 ;;
+esac
+# 子を持つ issue にはラベルを付けない。最初の書き込みの前に止める
+if [[ "${HAS_SUB_ISSUES}" == "1" && -n "${OWNER_LABEL}" ]]; then
+  echo "エラー: 子を持つ issue には owner ラベルを付けません。OWNER_LABEL は空にして、sub-issue ごとに SUB_OWNER_LABEL を設定します。中止します。"; exit 1
+fi
 if [[ -n "${MILESTONE}" ]]; then
   CHILD_ARGS+=(--milestone "${MILESTONE}")
 fi
@@ -410,6 +411,12 @@ CHILD_NUMBER=$(printf '%s' "${CHILD_URL}" | grep -oE '([0-9]+$)')
 # 粒度基準（既定 2h・--granularity）超で分解する場合だけ、sub-issue を作成して子 issue へ紐付ける（同じく MILESTONE を付与）。
 # HAS_SUB_ISSUES=0 の末端の子は sub-issue を一切作らない
 if [[ "${HAS_SUB_ISSUES}" == "1" ]]; then
+  # sub-issue ごとにこの値を設定し直す。親の OWNER_LABEL も前の sub-issue の値も複写しない。人手の sub-issue には "owner:human" か "owner:joint"、それ以外は空
+  SUB_OWNER_LABEL=""
+  case "${SUB_OWNER_LABEL}" in
+    ""|owner:human|owner:joint) ;;
+    *) echo "エラー: sub-issue の owner ラベルは owner:human / owner:joint か空だけ受け付けます。中止します。"; exit 1 ;;
+  esac
   SUB_ARGS=(--title "feat: サブタスク名" --label "phase:${PHASE}")
   if [[ -n "${MILESTONE}" ]]; then
     SUB_ARGS+=(--milestone "${MILESTONE}")
