@@ -95,7 +95,7 @@ contract('完了レポートの次のアクションに skipLabels の案内が�
   const next = report.slice(report.indexOf('### 次のアクション'))
   assert.match(next, /skipLabels/)
 }, [
-  ['open issue に実際に付いているラベルだけを `skipLabels` に入れる', '実際に使ったラベルだけを入れる'],
+  ['常に `skipLabels: ["owner:human","owner:joint"]` を渡す', '実際に使ったラベルだけを入れる'],
 ])
 
 // ---- #902: 判定基準 ----
@@ -130,6 +130,7 @@ contract('Step 1 が人の決定をまとめて確認し ## 決定事項 へ記�
   assert.match(s1, /決定だけの issue を作らず/)
   assert.match(s1, /`## 決定事項` 節/)
   assert.match(s1, /元に戻せる技術判断は確認に載せず、エージェントが既定案と根拠を `## 決定事項` へ書いて進める/)
+  assert.match(s1, /`## 決定事項` に書くのは対象リポジトリの閲覧者に共有してよい要約だけにし、秘密情報、支払い情報、個人情報、非公開の契約や取引条件は転載しない。機密の根拠はアクセス制御された場所で扱い、issue には「根拠は非公開」とだけ書く/)
   assert.match(s1, /取り消せない決定で回答を得られない場合（非対話実行を含む）は、推測で進めない/)
   // 決定の回答と起票の承認は別（#917 の指摘 2）。承認が無ければ書き込まず止める
   assert.match(s1, /決定の回答と起票の承認は別で/)
@@ -148,6 +149,8 @@ contract('Step 1 が人の決定をまとめて確認し ## 決定事項 へ記�
   ['`## 決定事項` 節', '本文'],
   ['元に戻せる技術判断は確認に載せず', '元に戻せる技術判断も確認に載せ'],
   ['推測で進めない。', '既定案で進める。'],
+  ['issue には「根拠は非公開」とだけ書く', 'issue に根拠を書く'],
+  ['非公開の契約や取引条件は転載しない', ''],
   ['決定の回答と起票の承認は別で', '決定の回答があれば'],
   ['どちらでもなければ書き込まず、確認事項を報告して止める', 'どちらでもなくても起票する'],
   ['決定の issue を先に起票し、それを使うすべての issue の `## 前提` に決定の issue の番号を書く', '決定の issue を起票する'],
@@ -364,10 +367,11 @@ contract('新規起票では owner:joint を発行せず、既存の owner:joint
     assert.doesNotMatch(stripComments(f.body), /owner:joint/, 'フェンスに owner:joint が残っている')
   }
   assert.match(s4, /owner:joint は発行しない/)
-  assert.match(s5, /既存ツリーに残る `owner:joint` も同じ `skipLabels` で待たせられる（新規には発行しない）/)
+  assert.match(s5, /既存ツリーに残る `owner:joint` も同じ `skipLabels` で待たせられる（新規には発行しない）。リポジトリに無いラベルは警告だけで実行は止まらない/)
 }, [
   ['owner:joint は発行しない', 'owner:joint も発行する'],
   ['既存ツリーに残る `owner:joint` も同じ `skipLabels` で待たせられる（新規には発行しない）', ''],
+  ['リポジトリに無いラベルは警告だけで実行は止まらない', ''],
   ['owner:human) COLOR="d93f0b" ;;', 'owner:human) COLOR="d93f0b" ;;\n    owner:joint) COLOR="fbca04" ;;'],
 ])
 
@@ -395,26 +399,27 @@ contract('完了レポートに人手 issue の表・0 件文言・数え方・d
   assert.match(s7, /close した数だけ着手可能になるとは限らない/)
   // 0 件判定とラベル選定は、既存 Phase を含む対象ツリー全体の open issue が基準（指摘 4）
   assert.match(report, /既存 Phase を含む対象ツリー全体の open issue を基準にする。今回起票した分だけで数えない/)
-  assert.match(section(md, /^## よくある失敗/), /対象ツリー全体（既存 Phase を含む）の open issue に実際に付いているラベル/)
-  assert.match(section(md, /^## よくある失敗/), /人手用の `owner:human` と既存の `owner:joint` だけを `skipLabels` に付けて実行する。`phase:N` など実装 issue にも付くラベルは入れない/)
+  assert.match(section(md, /^## よくある失敗/), /常に `skipLabels: \["owner:human","owner:joint"\]` を付けて実行する（無いラベルは警告だけで止まらない）/)
   assert.match(report, /人の作業なし。そのまま実行できる/)
-  assert.match(s7, /`## 前提` を辿った推移的な後続/)
+  assert.match(s7, /ツリー内の open issue の `## 前提` を辿った推移的な後続（直接・間接にその人手 issue へ依存する open issue）の重複なしの数とする。closed issue は数えず、経由もしない。/)
   assert.match(s7, /重複なし/)
   const next = report.slice(report.indexOf('### 次のアクション'))
   assert.match(next, /`dryRun: true` を渡し/)
-  assert.match(next, /open issue に実際に付いているラベルだけを `skipLabels` に入れる/)
+  assert.match(next, /常に `skipLabels: \["owner:human","owner:joint"\]` を渡す/)
+  assert.doesNotMatch(md, /実際に使った|実際に付いている/)
   assert.match(next, /`notifyBlocked: true`/)
   assert.ok(next.indexOf('dryRun') < next.indexOf('skipLabels'), 'dryRun で確かめてから実行する順にする')
 }, [
   ['| issue | やること | 依存する後続 issue 数 |', '| issue | やること |'],
   ['close した数だけ着手可能になるとは限らない', 'close した数だけ着手可能になる'],
   ['今回起票した分だけで数えない', ''],
-  ['対象ツリー全体（既存 Phase を含む）の open issue に実際に付いているラベル（', '実際に使ったラベル（'],
+  ['常に `skipLabels: ["owner:human","owner:joint"]` を付けて実行する（無いラベルは警告だけで止まらない）', '実際に付いているラベルだけを `skipLabels` に付けて実行する'],
   ['人の作業なし。そのまま実行できる', '人手なし'],
-  ['人手用の `owner:human` と既存の `owner:joint` だけを `skipLabels` に付けて実行する。`phase:N` など実装 issue にも付くラベルは入れない', '`skipLabels` に付けて実行する'],
-  ['`## 前提` を辿った推移的な後続', '直接の後続'],
+  ['ツリー内の open issue の `## 前提` を辿った推移的な後続', '直接の後続'],
+  ['closed issue は数えず、経由もしない。', ''],
+  ['（直接・間接にその人手 issue へ依存する open issue）', '（直接・間接にその人手 issue へ依存する issue）'],
   ['`dryRun: true` を渡し', '`dryRun` を渡し'],
-  ['open issue に実際に付いているラベルだけを `skipLabels` に入れる', '`skipLabels` に入れる'],
+  ['常に `skipLabels: ["owner:human","owner:joint"]` を渡す', '`skipLabels` に入れる'],
   ['`notifyBlocked: true` も付ける', '通知も付ける'],
 ])
 
@@ -425,18 +430,16 @@ contract('見積りの行に skipLabels があり、本実行は同じ引数か�
   const run = next.split('\n').find((l) => l.startsWith('- 実装消化:'))
   assert.ok(est && run, '見積り・実装消化の行が無い')
   assert.match(est, /`dryRun: true` を渡し/)
-  assert.match(est, /open issue に実際に付いているラベルだけを `skipLabels` に入れる/)
-  assert.match(est, /`--root` で継ぎ足した既存ツリーの `owner:joint`/)
-  assert.match(est, /選ぶのは人手用の `owner:human` と既存の `owner:joint` だけで、`phase:N` など実装 issue にも付くラベルは入れない/)
+  assert.match(est, /常に `skipLabels: \["owner:human","owner:joint"\]` を渡す（リポジトリに無いラベルは警告だけで実行に影響しない）/)
+  assert.doesNotMatch(est, /phase:N/, '固定の 2 ラベルなので phase:N の注意は要らない')
   assert.doesNotMatch(run, /skipLabels/, '本実行の行で初めて skipLabels を案内してはならない')
   assert.match(run, /見積りと同じ引数から `dryRun` だけを外して実行する/)
   assert.match(run, /`notifyBlocked: true` も付ける/)
   assert.doesNotMatch(est, /notifyBlocked/, 'notifyBlocked は本実行側に置く')
 }, [
   ['見積りと同じ引数から `dryRun` だけを外して実行する', '同じ引数から `dryRun` を外して実行する'],
-  ['open issue に実際に付いているラベルだけを `skipLabels` に入れる（例: `["owner:human"]`。`--root`', '実際に使ったラベルだけを入れる（例: `["owner:human"]`。`--root`'],
-  ['`--root` で継ぎ足した既存ツリーの `owner:joint`', '既存ツリーの `owner:joint`'],
-  ['選ぶのは人手用の `owner:human` と既存の `owner:joint` だけで、`phase:N` など実装 issue にも付くラベルは入れない', ''],
+  ['常に `skipLabels: ["owner:human","owner:joint"]` を渡す（', '実際に使ったラベルだけを入れる（'],
+  ['リポジトリに無いラベルは警告だけで実行に影響しない', 'phase:N は入れない'],
   ['実装消化: 見積りと同じ引数から', '実装消化: `skipLabels` を付けて見積りと同じ引数から'],
   ['- 実装消化:', '- 実行:'],
 ])
