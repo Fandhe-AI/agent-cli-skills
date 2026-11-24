@@ -122,7 +122,10 @@ contract('人手タスクに依存する issue は ## 前提 節の行頭 - #N �
   for (let i = at + 1; i < lines.length; i++) if (/^#{1,2} /.test(lines[i])) { end = i; break }
   assert.match(lines.slice(at, end).join('\n'), /^- #\d+$/m, '## 前提 の節内に行頭 - #N が無い')
   assert.match(s5, /行頭に `- #N`（依存先の番号）を\n?依存の数だけ書く/)
-  assert.match(s5, /`depends_on` \/ `depends_on_issues` に依存先を書く/)
+  assert.match(s5, /`depends_on` \/ `depends_on_children` \/ `depends_on_issues`\n?に依存先を書く/)
+  // #918: sub-issue を持つ child の依存は sub-issue へ継承されない（implement-issue-tree は sub-issue だけを実装する）
+  assert.match(s5, /\*\*親の依存は子へ継承されない。\*\*/)
+  assert.match(s5, /依存は sub-issue の `depends_on_children` に書く/)
   // スクリプトは番号を重複を除いた昇順で書く（unique）。例も同じ並びにする（create-phase-issues.test.mjs の (d) が実物の並びを検査する）
   assert.match(s5, /番号の昇順で並ぶ/)
   const nums = lines.slice(at, end).filter((l) => /^- #\d+$/.test(l)).map((l) => Number(l.slice(3)))
@@ -134,6 +137,8 @@ contract('人手タスクに依存する issue は ## 前提 節の行頭 - #N �
   ['番号の昇順で並ぶ', '依存の順に並ぶ'],
   ['行頭に `- #N`（依存先の番号）を', '末尾に `#N`（依存先の番号）を'],
   ['依存の数だけ書く', '1 件だけ書く'],
+  ['**親の依存は子へ継承されない。**', '**親の依存は子にも効く。**'],
+  ['依存は sub-issue の `depends_on_children` に書く', '依存は親 child に書く'],
   // 番号行を後続の見出しの下へ移す
   ['## 前提\n\n- #123', '## 前提\n\n## 補足\n\n- #123'],
 ])
@@ -285,7 +290,8 @@ contract('協働タスクの箇条は、人の行為とそれ以外を別の子 
   assert.match(bullet, /子孫へは継承されない/)
   assert.match(bullet, /同じ親の sub-issue にせず別の子 issue として起票し、issue ごとに上の基準で判定する/)
   // #918: 依存は spec に書き、`## 前提` はスクリプトが組み立てる（本文に依存の見出しを持つ spec はスクリプトが拒否する）
-  assert.match(bullet, /人手の作業の結果を使う issue は、spec の `depends_on` \/ `depends_on_issues` に人手 issue を書く（スクリプトが `## 前提` を組み立てる）/)
+  assert.match(bullet, /人手の作業の結果を使う issue は、spec の `depends_on` \/ `depends_on_children` \/ `depends_on_issues` に人手 issue を書く（スクリプトが `## 前提` を組み立てる）/)
+  assert.match(bullet, /sub-issue を持つ child の依存は sub-issue へ継承されないので、sub-issue 自身に `depends_on_children` で書く/)
   assert.doesNotMatch(bullet, /`## 前提` に人手 issue を書く/)
   assert.doesNotMatch(bullet, /`## 前提` で依存を結ぶ/)
   // #904: 親のラベルを sub-issue へ複写しない。sub-issue を持つ issue には付けない
@@ -304,8 +310,9 @@ contract('協働タスクの箇条は、人の行為とそれ以外を別の子 
   ['Step 5 のスクリプトは sub-issue を持つ子に owner を指定した spec を拒否する', 'Step 5 のスクリプトは owner を受け付ける'],
   ['判定が異なる作業は同じ親の sub-issue にせず、Phase 親の直下に別の子 issue として並べ、spec の `depends_on` で依存を結ぶ', '判定が異なる作業も sub-issue にしてよい'],
   ['spec の `depends_on` で依存を結ぶ', '`## 前提` で依存を結ぶ'],
-  ['人手の作業の結果を使う issue は、spec の `depends_on` / `depends_on_issues` に人手 issue を書く（スクリプトが `## 前提` を組み立てる）。', ''],
-  ['spec の `depends_on` / `depends_on_issues` に人手 issue を書く（スクリプトが `## 前提` を組み立てる）', '`## 前提` に人手 issue を書く'],
+  ['人手の作業の結果を使う issue は、spec の `depends_on` / `depends_on_children` / `depends_on_issues` に人手 issue を書く（スクリプトが `## 前提` を組み立てる）。', ''],
+  ['spec の `depends_on` / `depends_on_children` / `depends_on_issues` に人手 issue を書く（スクリプトが `## 前提` を組み立てる）', '`## 前提` に人手 issue を書く'],
+  ['sub-issue を持つ child の依存は sub-issue へ継承されないので、sub-issue 自身に `depends_on_children` で書く。', '親の依存は sub-issue にも効く。'],
   ['を組み立てる）。', 'を組み立てる）。人手タスクを sub-issue に分解した場合は各 sub-issue にも同じラベルを付ける。'],
 ])
 

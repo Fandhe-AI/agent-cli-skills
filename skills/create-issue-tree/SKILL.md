@@ -71,7 +71,7 @@ create-issue-tree requirements.md --granularity 4h
 判定に迷う場合は、受け入れ条件を「人の行為」と「それ以外」に分けられるかを先に確かめる。分けられるなら分割する（最後の判定だけが人の行為なら、その判定を別 issue に切り出す）。受け入れ条件から実施者を読み取れない場合は `owner:human` として扱う。
 <!-- owner-criteria:end -->
 
-- **協働タスク:** 人とエージェントの協働は `owner:joint` とする。判定が曖昧なものは下の確認提示でユーザーに聞く。ラベルは付けた issue 本人にだけ効き、子孫へは継承されない。人の行為とそれ以外に分けた作業は、同じ親の sub-issue にせず別の子 issue として起票し、issue ごとに上の基準で判定する。人手の作業の結果を使う issue は、spec の `depends_on` / `depends_on_issues` に人手 issue を書く（スクリプトが `## 前提` を組み立てる）。owner ラベルは sub-issue ごとに上の基準で判定して付け、sub-issue を持つ issue には付けない（親の値を sub-issue へ複写しない。Step 5 のスクリプトは sub-issue を持つ子に owner を指定した spec を拒否する）。判定が異なる作業は同じ親の sub-issue にせず、Phase 親の直下に別の子 issue として並べ、spec の `depends_on` で依存を結ぶ。`implement-issue-tree` の `skipLabels` で自動実装の対象外にできる（Step 4 の案内と次のアクション参照）
+- **協働タスク:** 人とエージェントの協働は `owner:joint` とする。判定が曖昧なものは下の確認提示でユーザーに聞く。ラベルは付けた issue 本人にだけ効き、子孫へは継承されない。人の行為とそれ以外に分けた作業は、同じ親の sub-issue にせず別の子 issue として起票し、issue ごとに上の基準で判定する。人手の作業の結果を使う issue は、spec の `depends_on` / `depends_on_children` / `depends_on_issues` に人手 issue を書く（スクリプトが `## 前提` を組み立てる）。sub-issue を持つ child の依存は sub-issue へ継承されないので、sub-issue 自身に `depends_on_children` で書く。owner ラベルは sub-issue ごとに上の基準で判定して付け、sub-issue を持つ issue には付けない（親の値を sub-issue へ複写しない。Step 5 のスクリプトは sub-issue を持つ子に owner を指定した spec を拒否する）。判定が異なる作業は同じ親の sub-issue にせず、Phase 親の直下に別の子 issue として並べ、spec の `depends_on` で依存を結ぶ。`implement-issue-tree` の `skipLabels` で自動実装の対象外にできる（Step 4 の案内と次のアクション参照）
 - **人の決定の扱い:** 利用者が決めて記録する型の事項は、決定だけの issue を作らず、下の確認で起票前にまとめて聞く。確認に載せるのは、取り消せない決定、公開範囲・法務・費用に関わる決定（元に戻せる形でも聞く）、依頼者が受け入れ条件に明示した人の承認のうち、起票の時点で方針や選択肢として回答できるものである。人の承認が明示された判断は、元に戻せる技術判断であっても確認に載せる（下の技術判断の例外より優先する）。確認で聞くのは起票前に回答できる決定（方針・選択肢の選択）で、回答は、その決定を使う issue の本文の `## 決定事項` 節へ「- 事項: 決定内容（根拠）」の形で書く。`## 決定事項` に書くのは対象リポジトリの閲覧者に共有してよい要約だけにし、秘密情報、支払い情報、個人情報、非公開の契約や取引条件は転載しない。機密の根拠はアクセス制御された場所で扱い、issue には「根拠は非公開」とだけ書く。成果物や判断材料を見てから行う承認は、上の判定基準のとおり、判断材料の作成と承認を別 issue に分け、承認の issue を `owner:human` にし、判断材料の issue を承認の issue の spec の `depends_on` / `depends_on_issues` に書く（承認の対象と分け方は確認の一覧に示してよいが、承認そのものの回答は起票の条件にしない）。公開範囲・法務・費用のいずれにも関係せず、依頼者が人の承認を求めていない、元に戻せる技術判断は確認に載せず、エージェントが既定案と根拠を `## 決定事項` へ書いて進める。人に聞くと定めた決定（上に挙げたすべて）で回答を得られない場合（非対話実行を含む）は、推測で進めず、書き込まずに確認事項を報告して止める。止める対象は起票の時点で回答できる決定だけで、成果物や判断材料を見てから行う承認の回答は含めない
 
 `--granularity` の値は代入前にエージェント側でも同じ正規表現（`^[1-9][0-9]*h$`）で検証し、
@@ -125,7 +125,7 @@ echo "粒度基準: ${GRANULARITY}（由来: ${GRANULARITY_SOURCE}）"
 
 以降の Step は Step 1 で出力された `GRANULARITY` の値を使う（既定 2h と読み替えない）。
 
-- 各タスクの依存関係・実行順を把握する。人手タスクに依存する実装タスクは、spec の `depends_on` / `depends_on_issues` に人手 issue を書き、本文の `## 前提` 節の行頭 `- #N` はスクリプトが足す（Step 4 参照）。依存される issue は担当ラベル（`owner:*` の有無）にかかわらず先に起票する。そのため依存される issue を spec の前の位置に置く（既存の issue なら `depends_on_issues` に番号を書く）。判断材料の作成と人の承認を分けた場合は、判断材料 → 承認（`owner:human`）→ 承認結果を使う作業の順に置く
+- 各タスクの依存関係・実行順を把握する。人手タスクに依存する実装タスクは、spec の `depends_on` / `depends_on_children` / `depends_on_issues` に人手 issue を書き、本文の `## 前提` 節の行頭 `- #N` はスクリプトが足す（Step 4 参照）。依存される issue は担当ラベル（`owner:*` の有無）にかかわらず先に起票する。そのため依存される issue を spec の前の位置に置く（既存の issue なら `depends_on_issues` に番号を書く）。判断材料の作成と人の承認を分けた場合は、判断材料 → 承認（`owner:human`）→ 承認結果を使う作業の順に置く
 - タスク数を集計し、Phase 分割の要否を判断する（目安: 10 件超で Phase 分割を検討）
 
 `--phase` オプションが指定されている場合は、確認事項を作る前に対象 Phase を確定し、該当 Phase のタスクのみを対象とする。人に決めてもらう事項は、その Phase で起票する issue が使う決定だけを聞き、起票の条件にする（範囲外の Phase だけが使う決定が未回答でも止めない）。
@@ -299,10 +299,9 @@ Phase ごとに、起票する Phase 親・子 issue・sub-issue を JSON の sp
       "title": "feat: 認証 API を実装する",
       "body": "## 概要\n\nログインとトークン検証の API を実装する。\n",
       "owner": "",
-      "depends_on": [0],
       "subs": [
-        { "title": "feat: トークン検証を実装する", "body": "## 受け入れ条件\n\n- [ ] 期限切れを拒否する\n", "owner": "" },
-        { "title": "feat: ログイン API を実装する", "body": "## 受け入れ条件\n\n- [ ] 成功時にトークンを返す\n", "owner": "", "depends_on": [0] }
+        { "title": "feat: トークン検証を実装する", "body": "## 受け入れ条件\n\n- [ ] 期限切れを拒否する\n", "owner": "", "depends_on_children": [0] },
+        { "title": "feat: ログイン API を実装する", "body": "## 受け入れ条件\n\n- [ ] 成功時にトークンを返す\n", "owner": "", "depends_on": [0], "depends_on_children": [0] }
       ]
     },
     {
@@ -323,18 +322,40 @@ Phase ごとに、起票する Phase 親・子 issue・sub-issue を JSON の sp
 | `title` / `body` | 題名（空・改行・256 文字超は不可）と本文（空・60000 文字超は不可） |
 | `owner` | `""`（省略と同じ）/ `"owner:human"` / `"owner:joint"` のどれか |
 | `depends_on` | 依存する先行要素の添字。child では先行する child、sub では同じ親の先行する sub（自分以降の添字は不可） |
+| `depends_on_children` | sub だけに書く。依存する child の添字（その sub の親 child より前の child に限る。例は人手の child への依存） |
 | `depends_on_issues` | 依存する既存 issue の番号（ツリー外の issue や、先に起票した別 Phase の issue） |
+
+`depends_on` / `depends_on_children` / `depends_on_issues` と `subs` は、省略したときだけ空の配列とみなす。
+書くときは配列にする（`null`・`false`・`0`・`""`・`{}` は拒否する）。
 | `subs` | 粒度基準（既定 2h・`--granularity`）を超える child の sub-issue。sub の下にはさらに分解しない |
 
 **owner の決め方:** Step 1 の基準で issue ごとに判定する。**sub-issue を持つ child の `owner` は `""` にし**、
 sub-issue ごとにそれぞれの判定を書く（親の値を複写しない。ラベルは付けた issue 本人にだけ効く）。
 sub-issue を持つ child に owner を書いた spec はスクリプトが拒否する。
 
-**依存の書き方:** 人手タスクに依存する実装タスク等は、`depends_on` / `depends_on_issues` に依存先を書く。
-スクリプトが作成時に得た番号から、本文の末尾に `## 前提` 節を足し、行頭に `- #N`（依存先の番号）を
+**依存の書き方:** 人手タスクに依存する実装タスク等は、`depends_on` / `depends_on_children` / `depends_on_issues`
+に依存先を書く。スクリプトが作成時に得た番号から、本文の末尾に `## 前提` 節を足し、行頭に `- #N`（依存先の番号）を
 依存の数だけ書く。書式は `implement-issue-tree` の依存宣言（見出し節の行頭の `#N`）に合わせてある。
-番号が要るため、依存される issue を担当ラベルにかかわらず先に起票する（Step 1 参照）。spec では `children` の前の位置に置く。本文に自分で
-`## 前提`・`## 依存`・`## Depends on` 等の依存の見出しを書かない（スクリプトが拒否する）。
+番号が要るため、依存される issue を担当ラベルにかかわらず先に起票する（Step 1 参照）。spec では `children` の前の位置に置く。
+
+**親の依存は子へ継承されない。** `implement-issue-tree` は sub-issue を持つ child を実装せず、sub-issue だけを
+実装する。sub-issue を持つ child に書いた依存は、その sub-issue の着手を待たせない。先行する child（人手の
+作業等）の結果を使うのは sub-issue なので、依存は sub-issue の `depends_on_children` に書く（上の例では
+API キーの登録〔`children[0]`〕を、2 つの sub-issue がそれぞれ `depends_on_children: [0]` で持つ）。
+
+本文には依存を書かない。`implement-issue-tree` は本文の次の表現（コード・引用の外）も依存として読むため、
+スクリプトはこれらを含む本文を拒否する。言い換えるか、依存として spec の配列に書く。
+
+- 依存の見出し（`## 前提`・`## 依存`・`## 依存関係`・`## Depends on`・`## Dependencies`・`## Blocked by`）
+- `Depends on #N`・`blocked by #N`（否定の `not depends on #N` 等は除く）
+- タスク ID（`A-1` のような英大文字と数字の ID）に続く「の完了後」「を踏まえ」「が完了して」等と、ID の前に置く
+  `after A-1`・`requires A-1`・`builds on A-1`
+- 「前の工程」「前工程」（「前の工程（A-1）」のように括弧で ID を続ける形を含む）
+
+タスク ID と「前の工程」の表現は、「関連」「参考」「任意」「not」等の否定・参照の語を含む行では
+`implement-issue-tree` と同じく読まれない（`Depends on #N` はその行でも読まれる）。タスク ID の判定は
+実際の兄弟の ID ではなく ID の形で行うので、実物の抽出より広く拒否する（`UTF-8 を前提`・`SHA-256 の後`・
+`requires TLS-1.3` 等も拒否される。「UTF-8 で扱う」のように語順を変えるか、ID をコードの `` ` `` で囲む）。
 番号は spec に書いた順ではなく、重複を除いた番号の昇順で並ぶ。添字と番号は `0`・`5` のような整数の表記で書く
 （`0.0`・`5.0` 等の表記は使わない）。`depends_on: [0, 1]`（作成時の番号が #201・#202）と
 `depends_on_issues: [123]` を持つ子の本文の末尾は次のようになる。
@@ -357,7 +378,7 @@ sub-issue を持つ child に owner を書いた spec はスクリプトが拒�
 ### Step 5: スクリプトで起票して紐付ける
 
 このスキルの `scripts/create-phase-issues.sh` に Step 4 の spec を渡して実行する。スクリプトは最初の書き込みの
-前に spec の全件（型・題名・owner の値・依存の添字・コードフェンス・依存の見出し）を検証し、1 つでも不正なら
+前に spec の全件（型・題名・owner の値・依存の添字・コードフェンス・本文の依存の表現）を検証し、1 つでも不正なら
 gh を 1 回も呼ばずに止まる。通ったら `phase:N` ラベルと spec が使う owner ラベルを確保し、下から順に
 起票・紐付けする（child を作る → その sub-issue を作って child へ紐付ける → child を Phase 親へ紐付ける →
 全 child が済んでから、新設した Phase 親をルートへ紐付ける）。途中で止まっても、子の揃っていない Phase 親や
@@ -424,9 +445,9 @@ fi
 | exit | 意味 | GitHub への書き込み |
 |------|------|-------------------|
 | 0 | 全件を起票・紐付けし、Phase 親がルートに紐付いた | あり |
-| 1 | 引数・spec・状態ファイルの不正（不正の一覧を stderr に出す）、状態ファイルが spec・引数と食い違う、`PHASE_NUMBER_ARG` がルート直下の open な issue でない、Phase 親が無いのに spec に `phase` が無い | なし |
-| 2 | 前提不備（`gh`・`jq` が無い、`tree-lib.sh` を読み込めない） | なし |
-| 3 | GitHub 操作の失敗（読み取り・ラベルの確保・issue 作成・番号の抽出・紐付け・状態ファイルへの追記） | 途中まであり得る |
+| 1 | 引数・spec・状態ファイルの不正（不正の一覧を stderr に出す）、状態ファイルが spec・引数と食い違う、状態ファイルのロックが既にある、状態ファイルのリポジトリが今回の対象リポジトリと違う、`PHASE_NUMBER_ARG` がルート直下の open な issue でない、状態ファイルの Phase 親が閉じられた・ルートから外された、Phase 親が無いのに spec に `phase` が無い | なし |
+| 2 | 前提不備（`gh`・`jq` が無い） | なし |
+| 3 | GitHub 操作の失敗（対象リポジトリの確定・読み取り・ラベルの確保・issue 作成・番号の抽出・紐付け・状態ファイルへの追記） | 途中まであり得る |
 
 **途中で止まったら、原因を直して同じ spec と同じ状態ファイルで再実行する。** 状態ファイルには作成した issue の
 番号が 1 件ずつ記録されており、記録済みの issue は作り直さず、紐付け済みの組は POST しない。spec の作成済みの
@@ -435,6 +456,17 @@ sub-issue を足すことを含む）、milestone を変えたりすると、食
 未作成の要素の修正と、`children` の末尾への child の追加、未作成の child への sub-issue の追加だけ。別の起票（同じ Phase への後日の継ぎ足し等）では新しい状態ファイルを使う。exit 3 で stderr に
 「番号を取り出せない」「状態ファイルへ追記できない」と出た場合は、その issue がどこにも紐付かずに残るので、
 再実行の後に閉じる。
+
+スクリプトは最初の gh 呼び出しで `gh repo view` から対象リポジトリ（ホスト・owner・リポジトリ名）を 1 回だけ決め、
+以降の gh 呼び出しすべてで明示する。決めたリポジトリは状態ファイルの 1 行目に記録し、再実行で別のリポジトリ
+（別の checkout・`GH_REPO` の変更等）になっていれば、書き込まずに exit 1 で止まる。再実行は最初と同じ
+リポジトリの checkout で行う。再実行では、状態ファイルの Phase 親も今回の読み取りで確かめ直す。閉じられた親、
+ルートから外された親（再利用した既存の親）、閉じられた新設の親の下へは起票せず、exit 1 で止まる。
+
+実行中は状態ファイルの隣に `<状態ファイル>.lock` のディレクトリを作り、同じ状態ファイルでの並行実行を拒否する
+（後から起動した方は gh を呼ばずに exit 1）。ロックは成否によらず終了時に消える。強制終了等でロックが残ると
+「別の実行中か、異常終了の残り」と出て止まるので、中の `owner` に書かれた pid の実行が動いていないことを
+確かめてから、そのロックのディレクトリを消して再実行する。
 
 このフェンスで代入した値は Step 6 のフェンスへ引き継がれないことがある。Step 6 のプレースホルダには、`PHASE` に
 今回の Phase 番号、`PHASE_NUMBER`（Phase 親 issue 番号）にスクリプトの最終行の `phase_number=` の値を入れる。
@@ -651,8 +683,8 @@ done
 - Step 6 の本文生成は新規作成が `scripts/create-root-body.sh`、`--root` マージが `scripts/merge-root-body.sh`。本文生成ロジックを SKILL.md へ書き戻さない（肥大とヘルパー重複の再発防止）
 - シェルコマンドの変数は必ず `"${var}"` でクォートする（コマンドインジェクション対策）
 - Step 4・Step 5 の起票と紐付けは `scripts/create-phase-issues.sh`。題名・本文は spec のファイルにだけ書き、シェルのフェンスへ書き戻さない。`phase:N`・owner ラベルの事前作成、`gh issue create` の URL からの番号抽出（`--json` 非対応）、sub_issues API へ渡す database id（issue 番号ではない）の取得はスクリプトが行う
-- 人手タスクは `owner:human` / `owner:joint` ラベルで区別し、sub-issue を持つ issue には付けない。依存する実装 issue は spec の `depends_on` / `depends_on_issues` に書き、`## 前提` 節の行頭 `- #N` はスクリプトが足す。`implement-issue-tree` は `skipLabels` 付きで呼ぶ（Step 1・Step 4 参照）
+- 人手タスクは `owner:human` / `owner:joint` ラベルで区別し、sub-issue を持つ issue には付けない。依存する実装 issue は spec の `depends_on` / `depends_on_children` / `depends_on_issues` に書き（sub-issue の依存は sub-issue 自身に書く）、`## 前提` 節の行頭 `- #N` はスクリプトが足す。`implement-issue-tree` は `skipLabels` 付きで呼ぶ（Step 1・Step 4 参照）
 
 ## sandbox 環境での実行
 
-このスキルはネットワーク越しの GitHub 操作（`gh issue create` / `gh label create` / `gh api .../sub_issues`）を必須とする。該当コマンドはコマンド単位で sandbox 無効にして実行する。ネットワーク遮断を解除できない環境では実行できない。`.git`・`.agents`・`.codex` へ書く手順は無い。Step 4 の spec と Step 5 の状態ファイルは OS の一時ディレクトリ等のリポジトリ外に置く（ワークスペース外への書き込み。状態ファイルは再実行に使うため残す）。Step 5・Step 6 のスクリプトは一時ファイルを `mktemp` で作り（OS の一時ディレクトリ＝ワークスペース外への書き込み）、成否によらず削除する。`codex exec` では昇格要求が出ないため、ネットワークを使えずコマンドを実行できなかったときは、書き込みをせず、できなかった旨を報告して止める。
+このスキルはネットワーク越しの GitHub 操作（`gh repo view` / `gh issue create` / `gh label create` / `gh api .../sub_issues`）を必須とする。該当コマンドはコマンド単位で sandbox 無効にして実行する。ネットワーク遮断を解除できない環境では実行できない。`.git`・`.agents`・`.codex` へ書く手順は無い。Step 4 の spec と Step 5 の状態ファイルは OS の一時ディレクトリ等のリポジトリ外に置く（ワークスペース外への書き込み。状態ファイルは再実行に使うため残す）。Step 5 のスクリプトは状態ファイルの隣にロックのディレクトリ（`<状態ファイル>.lock`）を作り、終了時に消す。Step 5・Step 6 のスクリプトは一時ファイルを `mktemp` で作り（OS の一時ディレクトリ＝ワークスペース外への書き込み）、成否によらず削除する。`codex exec` では昇格要求が出ないため、ネットワークを使えずコマンドを実行できなかったときは、書き込みをせず、できなかった旨を報告して止める。

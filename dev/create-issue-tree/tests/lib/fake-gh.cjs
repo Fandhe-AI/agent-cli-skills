@@ -3,14 +3,19 @@
 // 状態は FAKE_DB（JSON）に持ち、呼び出しは分岐の前に 1 件ずつ FAKE_LOG（JSON Lines）へ記録する。
 // 「gh を 1 回も呼ばない」はこのログが空であることで判定する。未知の呼び出しは非ゼロで終える。
 //
-// 扱う呼び出し（create-phase-issues.sh と tree-lib.sh が使う形だけ）:
-//   gh label create <name> --color <c>               既存なら "already exists" で exit 1（実物と同じ）
-//   gh api repos/{owner}/{repo}/labels/<enc>          ラベルの実在確認
-//   gh api repos/{owner}/{repo}/issues/<n>/sub_issues?per_page=100&page=<p>   GET（100 件ずつ）
-//   gh api --method POST repos/{owner}/{repo}/issues/<n>/sub_issues -F sub_issue_id=<id>
-//   gh api repos/{owner}/{repo}/issues/<n>            issue（id = 番号 + 1000000）
-//   gh issue create --title <t> --body-file <f> [--label <l>]... [--milestone <m>]
-//   gh issue edit <n> --milestone <m>
+// 対象リポジトリは db.repo（{host, slug}。既定は github.com の o/r）。gh repo view 以外の呼び出しは、
+// リポジトリを明示していなければ失敗させる（api は --hostname <host> と repos/<slug>/…、label・issue は
+// --repo <host>/<slug>）。カレントディレクトリや GH_REPO による解決（{owner}/{repo}・--repo なし）には頼らせない。
+//
+// 扱う呼び出し（create-phase-issues.sh が使う形だけ）:
+//   gh repo view --json nameWithOwner,url              db.repo から {nameWithOwner, url} を返す（db.repoView があればそれを返す）
+//   gh label create <name> --color <c> --repo <r>      既存なら "already exists" で exit 1（実物と同じ）
+//   gh api --hostname <h> repos/<slug>/labels/<enc>    ラベルの実在確認
+//   gh api --hostname <h> repos/<slug>/issues/<n>/sub_issues?per_page=100&page=<p>   GET（100 件ずつ）
+//   gh api --hostname <h> --method POST repos/<slug>/issues/<n>/sub_issues -F sub_issue_id=<id>
+//   gh api --hostname <h> repos/<slug>/issues/<n>      issue（id = 番号 + 1000000）
+//   gh issue create --repo <r> --title <t> --body-file <f> [--label <l>]... [--milestone <m>]
+//   gh issue edit <n> --milestone <m> --repo <r>
 //
 // 失敗の注入（db.fail。数は呼び出しの通し番号で 1 始まり）:
 //   create: [k]          k 回目の issue create を作らずに失敗させる
@@ -18,6 +23,8 @@
 //   link: [k]            k 回目の POST を紐付けずに失敗させる
 //   linkAfterSave: [k]   k 回目の POST は紐付けたうえで失敗を返す（保存後に応答が途切れた場合）
 //   labelCreate: [name]  そのラベルの作成を失敗させる（実在確認も 404 になる）
+//   repoView: true       gh repo view を失敗させる
+// db.delayMs があれば gh repo view の応答前にその時間だけ待つ（並行実行のテスト用）。
 'use strict'
 const fs = require('node:fs')
 
@@ -29,6 +36,7 @@ fs.appendFileSync(logPath, JSON.stringify(argv) + '\n')
 const db = JSON.parse(fs.readFileSync(dbPath, 'utf8'))
 db.fail = db.fail || {}
 db.count = db.count || { create: 0, link: 0 }
+const repo = db.repo || { host: 'github.com', slug: 'o/r' }
 const save = () => fs.writeFileSync(dbPath, JSON.stringify(db))
 const fail = (msg, code = 1) => {
   save()
@@ -47,7 +55,22 @@ function opt(args, name) {
   return out
 }
 
+// label・issue の書き込みは --repo <host>/<slug> を 1 つだけ要求する
+function requireRepoFlag(args) {
+  const r = opt(args, '--repo')
+  if (r.length !== 1 || r[0] !== `${repo.host}/${repo.slug}`) fail(`--repo ${repo.host}/${repo.slug} が無い・違う: ${JSON.stringify(r)}`)
+}
+
+if (argv[0] === 'repo' && argv[1] === 'view') {
+  if (argv.includes('--repo') || argv.length !== 4 || argv[2] !== '--json' || argv[3] !== 'nameWithOwner,url') fail(`unexpected repo view: ${argv.join(' ')}`)
+  if (db.delayMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, db.delayMs)
+  if (db.fail.repoView) fail('HTTP 502: injected repo view failure')
+  process.stdout.write(db.repoView ?? JSON.stringify({ nameWithOwner: repo.slug, url: `https://${repo.host}/${repo.slug}` }))
+  process.exit(0)
+}
+
 if (argv[0] === 'label' && argv[1] === 'create') {
+  requireRepoFlag(argv.slice(3))
   const name = argv[2]
   if (has(db.fail.labelCreate, name)) fail(`label create failed: ${name}`)
   if (db.labels.some((l) => l.toLowerCase() === name.toLowerCase())) fail(`label "${name}" already exists`)
@@ -60,9 +83,12 @@ if (argv[0] === 'api') {
   const rest = argv.slice(1)
   const method = (opt(rest, '--method')[0] || 'GET').toUpperCase()
   const fields = opt(rest, '-F')
-  const path = rest.find((a, i) => !a.startsWith('-') && !['--method', '-F'].includes(rest[i - 1]))
-  if (!path || !path.startsWith('repos/{owner}/{repo}/')) fail(`unexpected api path: ${path}`)
-  const p = path.slice('repos/{owner}/{repo}/'.length)
+  const host = opt(rest, '--hostname')
+  if (host.length !== 1 || host[0] !== repo.host) fail(`--hostname ${repo.host} が無い・違う: ${JSON.stringify(host)}`)
+  const path = rest.find((a, i) => !a.startsWith('-') && !['--method', '-F', '--hostname'].includes(rest[i - 1]))
+  const prefix = `repos/${repo.slug}/`
+  if (!path || !path.startsWith(prefix)) fail(`unexpected api path: ${path}`)
+  const p = path.slice(prefix.length)
   let m
   if ((m = /^labels\/(.+)$/.exec(p)) && method === 'GET') {
     const name = decodeURIComponent(m[1])
@@ -107,6 +133,7 @@ if (argv[0] === 'api') {
 
 if (argv[0] === 'issue' && argv[1] === 'create') {
   const rest = argv.slice(2)
+  requireRepoFlag(rest)
   db.count.create++
   const k = db.count.create
   if (has(db.fail.create, k)) fail(`injected create failure #${k}`)
@@ -127,12 +154,13 @@ if (argv[0] === 'issue' && argv[1] === 'create') {
     process.stdout.write('Creating issue in o/r\n\n')
     process.exit(0)
   }
-  process.stdout.write(`\nCreating issue in o/r\n\nhttps://github.com/o/r/issues/${number}\n`)
+  process.stdout.write(`\nCreating issue in ${repo.slug}\n\nhttps://${repo.host}/${repo.slug}/issues/${number}\n`)
   process.exit(0)
 }
 
 if (argv[0] === 'issue' && argv[1] === 'edit') {
   const n = argv[2]
+  requireRepoFlag(argv.slice(3))
   const ms = opt(argv.slice(3), '--milestone')
   if (!db.issues[n] || ms.length !== 1) fail('unexpected issue edit')
   db.issues[n].milestone = ms[0]

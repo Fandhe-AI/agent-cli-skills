@@ -7,7 +7,7 @@
 // （BASH_ENV・ENV）を渡さない。中核のテストは PATH の bash と /bin/bash（macOS 標準の 3.2）の両方で回す。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, readdirSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -92,6 +92,8 @@ function reachable(d, from = ROOT) {
   return seen
 }
 
+// GitHub へ書き込む呼び出し（ラベル作成・issue 作成と編集・POST）。読み取り（repo view・GET）は含めない
+const writes = (ctx) => ghCalls(ctx).filter((a) => (a[0] === 'label' && a[1] === 'create') || (a[0] === 'issue' && ['create', 'edit'].includes(a[1])) || (a[0] === 'api' && a.includes('POST')))
 const byTitle = (d, title) => Object.values(d.issues).find((i) => i.title === title)
 const ops = (d) => d.ops.map((o) => (o.op === 'create' ? `create:${o.title}` : o.op === 'link' ? `link:${d.issues[o.child].title}>${d.issues[o.parent].title}` : `edit:${o.number}`))
 
@@ -131,6 +133,8 @@ for (const bash of BASHES) {
       const calls = ghCalls(ctx).map((a) => a.slice(0, 2).join(' '))
       assert.ok(calls.indexOf('label create') < calls.indexOf('issue create'))
       assert.deepEqual(r.leftovers, [], '一時ファイルが残っていない')
+      assert.ok(!existsSync(`${ctx.state}.lock`), 'ロックが残っている')
+      assert.equal(JSON.parse(readFileSync(ctx.state, 'utf8').split('\n')[0]).repo, 'github.com/o/r', 'ヘッダに対象リポジトリが無い')
     } finally { cleanup(ctx) }
   })
 
@@ -664,7 +668,7 @@ test('(k2) --phase-number で明示した Phase 親を使う。ルート直下�
     const base = ['--root', String(ROOT), '--phase', '1', '--spec', ctx.spec, '--state', ctx.state]
     const ng = run(ctx, { spec: LEAF_SPEC(), args: [...base, '--phase-number', '1003'] })
     assert.equal(ng.status, 1, ng.stderr)
-    assert.ok(ghCalls(ctx).every((a) => a[0] === 'api' && !a.includes('POST')), '読み取り以外を呼んだ')
+    assert.deepEqual(writes(ctx), [], '読み取り以外を呼んだ')
     assert.equal(db(ctx).ops.length, 0)
     const ok = run(ctx, { args: [...base, '--phase-number', '1005'] })
     assert.equal(ok.status, 0, ok.stderr)
@@ -738,13 +742,12 @@ test('(l3) 一時ファイルは TMPDIR に作られ、残存検査は trap を�
   // macOS の mktemp は引数無しだと TMPDIR を無視して /var/folders に作るため、雛形で場所を明示していないと
   // 他のテストの「TMPDIR に残っていない」は常に通ってしまう。trap を外した複製で、残存を実際に検出できることを確かめる
   const src = readFileSync(SCRIPT, 'utf8')
-  const trapLine = `trap 'rm -f "\${SPEC_SNAP}" "\${BODY_FILE}"' EXIT\n`
+  const trapLine = 'trap cleanup EXIT\n'
   assert.ok(src.includes(trapLine), 'trap の行が見つからない')
   const mdir = mkdtempSync(join(tmpdir(), 'cpi-mut-'))
   try {
     const mutant = join(mdir, 'create-phase-issues.sh')
     writeFileSync(mutant, src.replace(trapLine, ''))
-    symlinkSync(join(dirname(SCRIPT), 'tree-lib.sh'), join(mdir, 'tree-lib.sh'))
     for (const [script, label] of [[SCRIPT, '実物'], [mutant, 'trap を外した変異']]) {
       for (const [name, spec, code] of [['成功', LEAF_SPEC(), 0], ['不正な spec', { children: [] }, 1]]) {
         const ctx = setup()
@@ -828,6 +831,12 @@ test('(n) SKILL.md の Step 4・Step 5 に題名・本文をシェルへ埋め�
     const api = byTitle(d, 'feat: 認証 API を実装する').number
     assert.ok(api > 123, '前提: 採番')
     assert.ok(byTitle(d, 'docs: 認証の使い方を書く').body.endsWith(`\n## 前提\n\n- #123\n- #${api}\n`))
+    // 人手の API キー登録への依存は、実装を行う sub が depends_on_children で持つ（親に付けた依存は子へ継承されない）
+    const key = byTitle(d, 'chore: 本番環境の API キーを発行して登録する').number
+    assert.ok(!byTitle(d, 'feat: 認証 API を実装する').body.includes('## 前提'), 'sub を持つ親に依存を書いている')
+    assert.ok(byTitle(d, 'feat: トークン検証を実装する').body.endsWith(`\n## 前提\n\n- #${key}\n`))
+    const token = byTitle(d, 'feat: トークン検証を実装する').number
+    assert.ok(byTitle(d, 'feat: ログイン API を実装する').body.endsWith(`\n## 前提\n\n- #${key}\n- #${token}\n`))
   } finally { cleanup(ctx) }
 })
 
@@ -871,5 +880,383 @@ test('(o) 呼び出しフェンスは 3 レイアウトを解決して引数を�
     const r = runFence({ ...VALUES, [k]: v }, 'skills')
     assert.notEqual(r.status, 0, `${k}=${v}`)
     assert.ok(!r.stdout.includes('ARGS'), `${k}=${v} で起動した`)
+  }
+})
+
+// ---- 型: キーがある場合は配列だけを受け付ける（`// []` で false・null を空配列にしない）----
+
+test('(r) depends_on・depends_on_issues・depends_on_children・subs の null・false・0・""・{} は gh を呼ばずに exit 1', () => {
+  const where = [
+    ['child', 'subs', (s, v) => { s.children[1].subs = v }],
+    ['child', 'depends_on', (s, v) => { s.children[1].depends_on = v }],
+    ['child', 'depends_on_issues', (s, v) => { s.children[1].depends_on_issues = v }],
+    ['sub', 'depends_on', (s, v) => { s.children[1].subs = [node('feat: s0'), node('feat: s1', { depends_on: v })] }],
+    ['sub', 'depends_on_issues', (s, v) => { s.children[1].subs = [node('feat: s0', { depends_on_issues: v })] }],
+    ['sub', 'depends_on_children', (s, v) => { s.children[1].subs = [node('feat: s0', { depends_on_children: v })] }],
+  ]
+  for (const [pos, key, put] of where) {
+    for (const v of [null, false, 0, '', {}]) {
+      const name = `${pos} の ${key}: ${JSON.stringify(v)}`
+      const ctx = setup()
+      try {
+        const spec = LEAF_SPEC()
+        put(spec, v)
+        const r = run(ctx, { spec })
+        assert.equal(r.status, 1, `${name}: ${r.stderr}`)
+        assert.match(r.stderr, new RegExp(`${key}: 配列ではない`), name)
+        assert.deepEqual(ghCalls(ctx), [], `${name}: gh を呼んだ`)
+      } finally { cleanup(ctx) }
+    }
+  }
+  // 対照: 空配列は受け付ける
+  const ctx = setup()
+  try {
+    const spec = LEAF_SPEC()
+    spec.children[1] = node('feat: B', { depends_on: [], depends_on_issues: [], subs: [node('feat: s0', { depends_on: [], depends_on_issues: [], depends_on_children: [] })] })
+    assert.equal(run(ctx, { spec }).status, 0)
+  } finally { cleanup(ctx) }
+})
+
+// ---- sub から先行する child への依存（depends_on_children）----
+
+const KEY_SPEC = () => ({
+  phase: { ...PHASE },
+  children: [
+    node('chore: 鍵を登録する', { owner: 'owner:human' }),
+    node('feat: 認証', { subs: [node('feat: 検証', { depends_on_children: [0] }), node('feat: ログイン', { depends_on: [0], depends_on_children: [0], depends_on_issues: [42] })] }),
+  ],
+})
+
+test('(q) sub の depends_on_children は先行する child の作成時の番号で ## 前提 に出る。親には依存を書かない', () => {
+  for (const bash of BASHES) {
+    const ctx = setup()
+    try {
+      const r = run(ctx, { spec: KEY_SPEC(), bash })
+      assert.equal(r.status, 0, r.stderr)
+      const d = db(ctx)
+      const key = byTitle(d, 'chore: 鍵を登録する').number
+      const check = byTitle(d, 'feat: 検証').number
+      assert.equal(byTitle(d, 'feat: 検証').body, `${node('feat: 検証').body}\n## 前提\n\n- #${key}\n`)
+      assert.equal(byTitle(d, 'feat: ログイン').body, `${node('feat: ログイン').body}\n## 前提\n\n- #42\n- #${key}\n- #${check}\n`)
+      assert.equal(byTitle(d, 'feat: 認証').body, node('feat: 認証').body, '親に依存を足した')
+      if (existsSync(DECLARED_DEPS)) {
+        assert.deepEqual(depsOf(byTitle(d, 'feat: 検証').body), [key])
+        assert.deepEqual(depsOf(byTitle(d, 'feat: ログイン').body), [42, key, check])
+      }
+    } finally { cleanup(ctx) }
+  }
+})
+
+test('(q2) depends_on_children の不正（child に書く・親 child 以降・負・小数・文字列）は gh を呼ばずに exit 1', () => {
+  const cases = [
+    ['child に depends_on_children', (s) => { s.children[1].depends_on_children = [0] }],
+    ['親 child 自身', (s) => { s.children[1].subs[0].depends_on_children = [1] }],
+    ['後ろの child', (s) => { s.children.push(node('feat: C')); s.children[1].subs[0].depends_on_children = [2] }],
+    ['先頭 child の sub は参照先が無い', (s) => { s.children[0] = node('feat: X', { subs: [node('feat: x0', { depends_on_children: [0] })] }) }],
+    ['負の添字', (s) => { s.children[1].subs[0].depends_on_children = [-1] }],
+    ['小数の添字', (s) => { s.children[1].subs[0].depends_on_children = [0.5] }],
+    ['文字列の添字', (s) => { s.children[1].subs[0].depends_on_children = ['0'] }],
+  ]
+  for (const [name, mutate] of cases) {
+    const ctx = setup()
+    try {
+      const spec = KEY_SPEC()
+      mutate(spec)
+      const r = run(ctx, { spec })
+      assert.equal(r.status, 1, `${name}: ${r.stderr}`)
+      assert.match(r.stderr, /depends_on_children/, name)
+      assert.deepEqual(ghCalls(ctx), [], `${name}: gh を呼んだ`)
+    } finally { cleanup(ctx) }
+  }
+  // 作成済みの sub の depends_on_children を変えた再実行は食い違いとして止める
+  const ctx = setup()
+  try {
+    assert.equal(run(ctx, { spec: KEY_SPEC() }).status, 0)
+    const changed = KEY_SPEC()
+    changed.children[1].subs[0].depends_on_children = []
+    writeFileSync(ctx.logPath, '')
+    const r = run(ctx, { spec: changed })
+    assert.equal(r.status, 1, r.stderr)
+    assert.match(r.stderr, /c1\.s0/)
+    assert.deepEqual(ghCalls(ctx), [])
+  } finally { cleanup(ctx) }
+})
+
+// ---- 本文から依存として読まれる表現（implement-issue-tree の抽出規則）----
+
+// implement-issue-tree の titleTaskId（dev/implement-issue-tree/scripts/implement-issue-tree.src.js の TITLE_TASK_ID_RE）と同じ判定
+const WS = '[ \\t\\n\\r\\f\\v\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]'
+const TITLE_TASK_ID_RE = new RegExp(`^${WS}*(?:[a-z]+(?:\\([^()\\n]{0,64}\\))?!?:${WS}*)?[[【]?([A-Z][A-Z0-9]{0,19}(?:-[0-9]{1,6}){1,4})(?=$|${WS.slice(0, -1)}\\]】:：])`, 'u')
+const taskId = (title) => TITLE_TASK_ID_RE.exec(title)?.[1] ?? ''
+
+// implement-issue-tree の buildSiblingTaskTable / siblingTaskTableFor と同じ形の、number 1 件分の兄弟の表（無ければ空の表）
+function siblingTable(d, number) {
+  const parent = Object.keys(d.links).find((p) => d.links[p].includes(number))
+  if (!parent) return { f: {}, n: {} }
+  const ids = new Map()
+  for (const k of d.links[parent]) {
+    const id = taskId(d.issues[k].title)
+    if (id) ids.set(id, ids.has(id) ? 0 : k)
+  }
+  const entries = [...ids].filter(([, n]) => n > 0)
+  if (entries.length === 0) return { f: {}, n: {} }
+  const m = /^([A-Z][A-Z0-9]*(?:-[0-9]+)+)-([0-9]+)$/.exec(taskId(d.issues[number].title))
+  const step = m ? Number(m[2]) : 0
+  const idMap = new Map(entries)
+  const prevStep = String(step - 1)
+  const padded = m ? idMap.get(`${m[1]}-${prevStep.padStart(m[2].length, '0')}`) ?? 0 : 0
+  const prev = step >= 2 ? padded || (idMap.get(`${m[1]}-${prevStep}`) ?? 0) : 0
+  return { f: { [parent]: entries }, n: { [String(number)]: [parent, prev === number ? 0 : prev] } }
+}
+
+// 実物の declared-deps.sh（--print-filter --table）で本文から抽出した依存
+function depsWithTable(body, number, table) {
+  const filter = spawnSync('bash', [DECLARED_DEPS, '--print-filter', '--table', JSON.stringify(table)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  assert.equal(filter.status, 0, filter.stderr)
+  const r = spawnSync('jq', ['-c', filter.stdout], { input: JSON.stringify({ number, body }), encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  return JSON.parse(r.stdout).deps
+}
+
+const HAS_DD = existsSync(DECLARED_DEPS)
+
+// 兄弟 T-1（#501）と自分 T-2（#502）の表。前の工程は T-1
+const T_TABLE = { f: { [ROOT]: [['T-1', 501], ['T-2', 502]] }, n: { 502: [String(ROOT), 501] } }
+
+const DEP_BODIES = [
+  ['Depends on #5', '## 概要\n\nこの作業は Depends on #5 とする。\n'],
+  ['blocked by: #5 #6', '## 概要\n\nblocked by: #5 #6\n'],
+  ['見出し行の depends on', '## 概要 depends on #5\n\n本文。\n'],
+  ['リスト項目の Blocked by', '## 概要\n\n- Blocked by #5\n'],
+  ['兄弟のタスク ID の完了後', '## 概要\n\nT-1 の完了後に着手する。\n'],
+  ['after タスク ID', '## 概要\n\nStart after T-1 is merged.\n'],
+  ['タスク ID を前提', '## 概要\n\nT-1 を前提とする。\n'],
+  ['前の工程（タスク ID）', '## 概要\n\n前の工程（T-1）の結果を使う。\n'],
+  ['前の工程', '## 概要\n\n前の工程の成果物を使う。\n'],
+  ['requires タスク ID', '## 概要\n\n- requires T-1\n'],
+]
+
+test('(p) 本文に依存として読まれる表現（Depends on #N・タスク ID の完了後・前の工程 等）があれば gh を呼ばずに exit 1', () => {
+  for (const [name, body] of DEP_BODIES) {
+    // 陽性の対照: 実物の抽出はこの本文から依存を拾う（拒否しなければ spec に無い依存が足される）
+    if (HAS_DD) assert.notDeepEqual(depsWithTable(body, 502, T_TABLE), [], `${name}: 対照で依存が抽出されない`)
+    for (const put of [(s) => { s.children[1].body = body }, (s) => { s.children[1].subs = [node('feat: s0', { body })] }, (s) => { s.phase.body = body }]) {
+      const ctx = setup()
+      try {
+        const spec = LEAF_SPEC()
+        put(spec)
+        const r = run(ctx, { spec })
+        assert.equal(r.status, 1, `${name}: ${r.stderr}`)
+        assert.match(r.stderr, /依存として読まれる/, name)
+        assert.deepEqual(ghCalls(ctx), [], `${name}: gh を呼んだ`)
+      } finally { cleanup(ctx) }
+    }
+  }
+})
+
+test('(p2) 受け付けた本文は、実物の抽出（兄弟の表つき）で spec の依存と同じ番号だけを返す', { skip: !HAS_DD && 'implement-issue-tree の declared-deps.sh が無い配置' }, () => {
+  // 抽出されない形の対照（コード・引用・フェンス・否定・言及だけ・段落をまたぐコードスパン・参考の行）
+  const spec = {
+    phase: { ...PHASE },
+    children: [
+      { title: 'feat: T-1 準備', body: '## 概要\n\n`Depends on #5` はコード。\n\n> Depends on #5 は引用。\n\n~~~\nblocked by #6\n~~~\n' },
+      { title: 'feat: T-2 本体', body: '## 概要\n\nThis is not blocked by #5.\n\n#5 に触れるだけ。\n\n前置き `x\nDepends on #6` 後ろ。\n', depends_on: [0] },
+      {
+        title: 'feat: T-3 仕上げ',
+        body: '関連: T-1 の完了後に見直す。\n\n## 前提条件\n\n- #7\n',
+        subs: [
+          { title: 'feat: S-1 a', body: 'S-1 の説明。参考: S-2 の後\n' },
+          { title: 'feat: S-2 b', body: 'API を実装する。\n', depends_on: [0], depends_on_children: [1], depends_on_issues: [42] },
+        ],
+      },
+    ],
+  }
+  const ctx = setup()
+  try {
+    const r = run(ctx, { spec })
+    assert.equal(r.status, 0, r.stderr)
+    const d = db(ctx)
+    const n = (t) => byTitle(d, t).number
+    const want = {
+      [PHASE.title]: [],
+      'feat: T-1 準備': [],
+      'feat: T-2 本体': [n('feat: T-1 準備')],
+      'feat: T-3 仕上げ': [],
+      'feat: S-1 a': [],
+      'feat: S-2 b': [42, n('feat: S-1 a'), n('feat: T-2 本体')].sort((a, b) => a - b),
+    }
+    for (const [title, deps] of Object.entries(want)) {
+      const i = byTitle(d, title)
+      const table = siblingTable(d, i.number)
+      assert.deepEqual(depsWithTable(i.body, i.number, table), deps, `${title}: 本文由来の依存が spec と違う（表 ${JSON.stringify(table)}）`)
+    }
+    assert.ok(Object.keys(siblingTable(d, n('feat: T-2 本体')).f).length === 1, '前提: 兄弟の表が作られている')
+  } finally { cleanup(ctx) }
+})
+
+// ---- 同時実行の排他 ----
+
+function runAsync(ctx, { spec, bash = BASH_IN_PATH } = {}) {
+  if (spec !== undefined) writeFileSync(ctx.spec, JSON.stringify(spec))
+  const argv = ['--root', String(ROOT), '--phase', '1', '--spec', ctx.spec, '--state', ctx.state]
+  return new Promise((resolve) => {
+    const c = spawn(bash, [SCRIPT, ...argv], { cwd: ctx.dir, stdio: ['ignore', 'pipe', 'pipe'], env: baseEnv(ctx, `${ctx.bin}:${process.env.PATH}`) })
+    let stdout = ''
+    let stderr = ''
+    c.stdout.on('data', (b) => { stdout += b })
+    c.stderr.on('data', (b) => { stderr += b })
+    c.on('close', (status) => resolve({ status, stdout, stderr }))
+  })
+}
+
+test('(s) 状態ファイルのロックが既にあれば gh を呼ばず状態ファイルも読まずに exit 1 で止まり、他人のロックは消さない', () => {
+  for (const bash of BASHES) {
+    const ctx = setup()
+    try {
+      const lock = `${ctx.state}.lock`
+      mkdirSync(lock)
+      const r = run(ctx, { spec: LEAF_SPEC(), bash })
+      assert.equal(r.status, 1, r.stderr)
+      assert.match(r.stderr, /ロック/)
+      assert.match(r.stderr, /別の実行中か、異常終了の残り/)
+      assert.deepEqual(ghCalls(ctx), [])
+      assert.ok(existsSync(lock), '他人のロックを消した')
+      assert.ok(!existsSync(ctx.state), '状態ファイルを作った')
+      // ロックを消せば実行できる。失敗（exit 3）・食い違い（exit 1）でも自分のロックは消す
+      rmSync(lock, { recursive: true })
+      patchDb(ctx, (d) => { d.fail = { create: [2] } })
+      assert.equal(run(ctx, { bash }).status, 3)
+      assert.ok(!existsSync(lock), 'exit 3 でロックが残った')
+      // 1 回目の作成（Phase 親）は済み、2 回目（c0）で失敗している。作成済みの Phase 親を書き換えて食い違わせる
+      const other = LEAF_SPEC()
+      other.phase.body = '別の本文'
+      const r2 = run(ctx, { spec: other, bash })
+      assert.equal(r2.status, 1, r2.stderr)
+      assert.match(r2.stderr, /Phase 親 #\d+ の内容が spec の phase と違う/)
+      assert.ok(!existsSync(lock), 'exit 1 でロックが残った')
+    } finally { cleanup(ctx) }
+  }
+})
+
+test('(s2) 同じ状態ファイルで並行に起動すると、後から来た方は exit 1 で止まり二重に作らない', async () => {
+  const ctx = setup(newDb({ delayMs: 1500 }))
+  try {
+    const first = runAsync(ctx, { spec: LEAF_SPEC() })
+    const lock = `${ctx.state}.lock`
+    const until = Date.now() + 10000
+    while (!existsSync(lock) && Date.now() < until) await new Promise((r) => setTimeout(r, 20))
+    assert.ok(existsSync(lock), '1 本目がロックを取っていない')
+    const second = run(ctx)
+    assert.equal(second.status, 1, second.stderr)
+    assert.match(second.stderr, /ロック/)
+    const a = await first
+    assert.equal(a.status, 0, a.stderr)
+    assert.ok(!existsSync(lock), '1 本目がロックを消していない')
+    const d = db(ctx)
+    assert.equal(Object.keys(d.issues).length, 4, '二重に作った')
+    assert.equal(ghCalls(ctx).filter((x) => x[0] === 'repo').length, 1, '2 本目が gh を呼んだ')
+  } finally { cleanup(ctx) }
+})
+
+// ---- 対象リポジトリの確定と状態ファイルへの結び付け ----
+
+test('(t) 対象リポジトリは開始時に 1 回だけ決め、全呼び出しへ明示する（GHES のホストでも）', () => {
+  for (const bash of BASHES) {
+    const ctx = setup(newDb({ repo: { host: 'ghe.example.com', slug: 'acme/app' } }))
+    try {
+      const r = run(ctx, { spec: SUBS_SPEC(), bash })
+      assert.equal(r.status, 0, r.stderr)
+      const calls = ghCalls(ctx)
+      assert.equal(calls.filter((a) => a[0] === 'repo').length, 1)
+      assert.deepEqual(calls[0].slice(0, 2), ['repo', 'view'], '最初の gh 呼び出しが repo view でない')
+      assert.ok(calls.filter((a) => a[0] === 'api').every((a) => a.includes('--hostname') && a.includes('ghe.example.com')))
+      assert.equal(JSON.parse(readFileSync(ctx.state, 'utf8').split('\n')[0]).repo, 'ghe.example.com/acme/app')
+    } finally { cleanup(ctx) }
+  }
+  // Enterprise Managed Users の owner（login に _ を含む）も受け付ける
+  const ctx = setup(newDb({ repo: { host: 'github.com', slug: 'dev_acme/app.x' } }))
+  try {
+    const r = run(ctx, { spec: LEAF_SPEC() })
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(JSON.parse(readFileSync(ctx.state, 'utf8').split('\n')[0]).repo, 'github.com/dev_acme/app.x')
+  } finally { cleanup(ctx) }
+})
+
+test('(t2) 状態ファイルのリポジトリと今回の対象が違えば書き込まずに exit 1。repo view の失敗・不正な応答は書き込まずに exit 3', () => {
+  const ctx = setup(newDb({ fail: { create: [3] } }))
+  try {
+    assert.equal(run(ctx, { spec: LEAF_SPEC() }).status, 3)
+    const before = readFileSync(ctx.state, 'utf8')
+    for (const repo of [{ host: 'github.com', slug: 'o/other' }, { host: 'ghe.example.com', slug: 'o/r' }]) {
+      patchDb(ctx, (d) => { d.fail = {}; d.repo = repo })
+      writeFileSync(ctx.logPath, '')
+      const r = run(ctx)
+      assert.equal(r.status, 1, r.stderr)
+      assert.match(r.stderr, /リポジトリ/)
+      assert.deepEqual(writes(ctx), [], `${JSON.stringify(repo)}: 書き込んだ`)
+      assert.equal(readFileSync(ctx.state, 'utf8'), before, '状態ファイルを変えた')
+    }
+    // 元のリポジトリへ戻せば再開できる
+    patchDb(ctx, (d) => { delete d.repo })
+    assert.equal(run(ctx).status, 0)
+  } finally { cleanup(ctx) }
+
+  const bad = [
+    ['失敗', { fail: { repoView: true } }],
+    ['slug に記号', { repoView: JSON.stringify({ nameWithOwner: 'o/r;id', url: 'https://github.com/o/r;id' }) }],
+    ['url と slug の食い違い', { repoView: JSON.stringify({ nameWithOwner: 'o/r', url: 'https://github.com/x/y' }) }],
+    ['https でない', { repoView: JSON.stringify({ nameWithOwner: 'o/r', url: 'http://github.com/o/r' }) }],
+    ['ホストに空白', { repoView: JSON.stringify({ nameWithOwner: 'o/r', url: 'https://git hub.com/o/r' }) }],
+    ['JSON でない', { repoView: 'not json' }],
+  ]
+  for (const [name, extra] of bad) {
+    const c = setup(newDb(extra))
+    try {
+      const r = run(c, { spec: LEAF_SPEC() })
+      assert.equal(r.status, 3, `${name}: ${r.stderr}`)
+      assert.deepEqual(writes(c), [], `${name}: 書き込んだ`)
+      assert.ok(!existsSync(c.state), `${name}: 状態ファイルを作った`)
+    } finally { cleanup(c) }
+  }
+})
+
+// ---- 再開時の Phase 親の再確認 ----
+
+test('(u) 再開時、状態ファイルの Phase 親が閉じられた・ルートから外された場合は書き込まずに exit 1', () => {
+  // 再利用した既存の Phase 親（#1002）。作成: 1 A, 2 B（2 で止める）
+  const reused = [
+    ['閉じられた', (d) => { d.issues[1002].state = 'closed' }],
+    ['ルートから外された', (d) => { d.links[ROOT] = d.links[ROOT].filter((n) => n !== 1002) }],
+  ]
+  for (const [name, change] of reused) {
+    for (const bash of BASHES) {
+      const ctx = setup({ ...treeWithPhases(5, 2), fail: { create: [2] } })
+      try {
+        assert.equal(run(ctx, { spec: LEAF_SPEC(), bash }).status, 3)
+        patchDb(ctx, (d) => { d.fail = {}; change(d) })
+        writeFileSync(ctx.logPath, '')
+        const r = run(ctx, { bash })
+        assert.equal(r.status, 1, `再利用した親が${name}: ${r.stderr}`)
+        assert.match(r.stderr, /Phase 親 #1002/)
+        assert.deepEqual(writes(ctx), [], `再利用した親が${name}: 書き込んだ`)
+      } finally { cleanup(ctx) }
+    }
+  }
+  // 新設した Phase 親。ルートへ紐付く前（作成: 1 phase, 2 A, 3 B の 3 で止める）と、完了後に閉じられた場合
+  for (const [name, fail] of [['紐付け前', { create: [3] }], ['完了後', {}]]) {
+    const ctx = setup(newDb({ fail }))
+    try {
+      run(ctx, { spec: LEAF_SPEC() })
+      const p = byTitle(db(ctx), PHASE.title).number
+      patchDb(ctx, (d) => { d.fail = {}; d.issues[p].state = 'closed' })
+      writeFileSync(ctx.logPath, '')
+      const r = run(ctx)
+      assert.equal(r.status, 1, `${name}: ${r.stderr}`)
+      assert.match(r.stderr, new RegExp(`Phase 親 #${p}`))
+      assert.deepEqual(writes(ctx), [], `${name}: 書き込んだ`)
+      // 対照: open に戻せば再開できる
+      patchDb(ctx, (d) => { d.issues[p].state = 'open' })
+      assert.equal(run(ctx).status, 0, name)
+    } finally { cleanup(ctx) }
   }
 })
