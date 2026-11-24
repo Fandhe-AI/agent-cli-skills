@@ -71,7 +71,7 @@ create-issue-tree requirements.md --granularity 4h
 判定に迷う場合は、受け入れ条件を「人の行為」と「それ以外」に分けられるかを先に確かめる。分けられるなら分割する（最後の判定だけが人の行為なら、その判定を別 issue に切り出す）。受け入れ条件から実施者を読み取れない場合は `owner:human` として扱う。
 <!-- owner-criteria:end -->
 
-- **協働タスク:** 人とエージェントの協働は `owner:joint` とする。判定が曖昧なものは下の確認提示でユーザーに聞く。ラベルは付けた issue 本人にだけ効き、子孫へは継承されない。人の行為とそれ以外に分けた作業は、同じ親の sub-issue にせず別の子 issue として起票し、issue ごとに上の基準で判定する。人手の作業の結果を使う issue は `## 前提` に人手 issue を書く。owner ラベルを付けた issue を sub-issue に分解してよいのは、Step 5 が親と同じラベルを各 sub-issue にも付けるので、すべての sub-issue が親と同じ判定（同じ owner ラベル）になる場合だけとする。判定が異なる作業は sub-issue にせず、Phase 親の直下に別の子 issue として並べ、`## 前提` で依存を結ぶ。`implement-issue-tree` の `skipLabels` で自動実装の対象外にできる（Step 5 の案内と次のアクション参照）
+- **協働タスク:** 人とエージェントの協働は `owner:joint` とする。判定が曖昧なものは下の確認提示でユーザーに聞く。ラベルは付けた issue 本人にだけ効き、子孫へは継承されない。人の行為とそれ以外に分けた作業は、同じ親の sub-issue にせず別の子 issue として起票し、issue ごとに上の基準で判定する。人手の作業の結果を使う issue は、spec の `depends_on` / `depends_on_issues` に人手 issue を書く（スクリプトが `## 前提` を組み立てる）。owner ラベルは sub-issue ごとに上の基準で判定して付け、sub-issue を持つ issue には付けない（親の値を sub-issue へ複写しない。Step 5 のスクリプトは sub-issue を持つ子に owner を指定した spec を拒否する）。判定が異なる作業は同じ親の sub-issue にせず、Phase 親の直下に別の子 issue として並べ、spec の `depends_on` で依存を結ぶ。`implement-issue-tree` の `skipLabels` で自動実装の対象外にできる（Step 4 の案内と次のアクション参照）
 
 `--granularity` の値は代入前にエージェント側でも同じ正規表現（`^[1-9][0-9]*h$`）で検証し、
 不一致なら**このフェンスを実行せず**ユーザーに再指定を求める（未信頼値を生成済みシェルへ
@@ -124,7 +124,7 @@ echo "粒度基準: ${GRANULARITY}（由来: ${GRANULARITY_SOURCE}）"
 
 以降の Step は Step 1 で出力された `GRANULARITY` の値を使う（既定 2h と読み替えない）。
 
-- 各タスクの依存関係・実行順を把握する。人手タスクに依存する実装タスクは、本文に `## 前提` 節を置いて行頭に `- #N` を書く（Step 5 参照）。そのため人手 issue を先に起票する
+- 各タスクの依存関係・実行順を把握する。人手タスクに依存する実装タスクは、spec の `depends_on` / `depends_on_issues` に人手 issue を書き、本文の `## 前提` 節の行頭 `- #N` はスクリプトが足す（Step 4 参照）。そのため人手 issue を spec の前の位置に置いて先に起票する
 - タスク数を集計し、Phase 分割の要否を判断する（目安: 10 件超で Phase 分割を検討）
 
 分解結果をユーザーに提示し、Phase 構成・issue 数について確認する。明示的な返答を待つ。「Issue ツリーを作って」等、このスキルを起動する依頼そのものは、この確認の承認にならない。起動時の指示にこの確認を省くことの明示（例: 「確認なしで進めてよい」）が含まれている場合に限り、確認を省いて続行してよい。承認が無く対話もできない環境では、書き込みをせず確認事項を報告して止める。起動時の指示に Phase 構成・issue 数を了承する旨（例: 「この構成で起票して」）があれば、この確認と上記の曖昧な人手タスクの確認だけを承認済みとみなす。ただし、受け入れ条件から実施者を読み取れず `owner:human` にした判定は暫定であり、起動時の指示に確認を省くことの明示が無ければ、該当 issue とラベル案を起票前のこの確認に含める（了承の旨だけでは省かない。確認も省略の明示も無い非対話実行では、上記のとおり書き込まず報告して止める）。milestone の変更・指定や Phase 親の再利用などの以降の確認は、それぞれの箇所の定めに従う（了承は引き継がない）。  
@@ -268,178 +268,174 @@ ROOT_NUMBER=$(printf '%s' "${ROOT_URL}" | grep -oE '([0-9]+$)')
 echo "ルート issue: ${ROOT_NUMBER}"
 ```
 
-### Step 4: Phase 親 issue を作成して紐付ける
+### Step 4: Phase 親・子 issue・sub-issue の spec を書く
 
-Phase ごとに親 issue を作成し、sub_issues API でルートへ紐付ける。
-以下のスニペットは `PHASE` 変数で Phase 番号を切り替える。`--phase` 指定時はその番号を、
-全 Phase 起票時は処理中の Phase 番号を設定する（タイトル・ラベルとも `PHASE` に追従させる）。
+Phase ごとに、起票する Phase 親・子 issue・sub-issue を JSON の spec にまとめる。起票と紐付けは Step 5 で
+このスキルの `scripts/create-phase-issues.sh`（SKILL.md と同じディレクトリ）が spec を読んで行う。
 
-```bash
-# 処理対象の Phase 番号（--phase 指定時はその番号、全 Phase 起票時はループ中の番号）
-PHASE=1
+**spec はファイル作成（ファイルを書く操作）で書き、シェルを通さない。** 題名・本文をシェルのフェンスへ
+書き込まない（二重引用符では `$(...)` が評価され、引用符付き heredoc でも本文に終端と同じ行があれば
+後ろがコマンドとして実行される）。spec と Step 5 の状態ファイルは、リポジトリにコミットしない場所
+（OS の一時ディレクトリ等）に、英数字と `._/-` だけのパスで置く。パスはルート番号・Phase 番号と作成時刻を
+含めて 1 回だけ決め、途中で止まったときの再実行でも同じパスを使う
+（例: `/tmp/create-issue-tree-123-phase-1-20261124T1030.spec.json` と同名の `.state.jsonl`）。
 
-# phase ラベルが存在しないリポジトリでは issue 作成が失敗するため、必ず事前作成する
-# （作成済みの場合は失敗を無視して続行する）
-gh label create "phase:${PHASE}" --color "0075ca" 2>/dev/null || true
-
-# 人手タスク用の owner ラベル。このツリーで実際に使うラベルだけを OWNER_LABELS に並べる
-# （該当タスクが無ければ空配列のままにし、何も作成しない）
-OWNER_LABELS=()  # 例: ("owner:human" "owner:joint")
-for OWNER in ${OWNER_LABELS[@]+"${OWNER_LABELS[@]}"}; do
-  case "${OWNER}" in
-    owner:human) COLOR="d93f0b" ;;
-    owner:joint) COLOR="fbca04" ;;
-    *) continue ;;
-  esac
-  gh label create "${OWNER}" --color "${COLOR}" 2>/dev/null || true
-done
-
-# --root 再実行時の重複防止: ルート直下に同じ Phase の open な親が既にあれば再利用する
-# closed な親は再利用しない（closed 親の下に open issue を残置しない運用ルールと整合させる）。
-# phase ラベルだけでは同ラベルの一般 issue がルート直下に混在した場合に誤マッチするため、
-# Phase 親のタイトル規約（feat(phase-N): 接頭辞）でも絞り込む。
-# 直下が 100 件を超える場合に備えてページングで全件走査する
-PHASE_NUMBER=""
-PAGE=1
-while true; do
-  RESULT=$(gh api \
-    "repos/{owner}/{repo}/issues/${ROOT_NUMBER}/sub_issues?per_page=100&page=${PAGE}")
-  PHASE_NUMBER=$(echo "${RESULT}" | jq -r \
-    "[.[] | select(.state == \"open\"
-      and (.title | startswith(\"feat(phase-${PHASE}):\"))
-      and any(.labels[]?; .name == \"phase:${PHASE}\"))][0].number // empty")
-  COUNT=$(echo "${RESULT}" | jq 'length')
-  if [[ -n "${PHASE_NUMBER}" || "${COUNT}" -lt 100 ]]; then break; fi
-  PAGE=$((PAGE + 1))
-done
-[[ -n "${PHASE_NUMBER}" ]] && echo "既存の Phase 親 issue を再利用: #${PHASE_NUMBER}"
-
-# 再利用する Phase 親が milestone 未設定の場合はここで揃える（milestone 導入前に
-# 作られたツリーへの追記で、新規の子だけに milestone が付く不整合を防ぐ。冪等）
-if [[ -n "${PHASE_NUMBER}" && -n "${MILESTONE}" ]]; then
-  gh issue edit "${PHASE_NUMBER}" --milestone "${MILESTONE}"
-fi
+```json
+{
+  "milestone": "v2.0",
+  "phase": {
+    "title": "feat(phase-1): Phase 1 基盤整備",
+    "body": "## 概要\n\nこの Phase の実装タスクをまとめる親 issue。\n"
+  },
+  "children": [
+    {
+      "title": "chore: 本番環境の API キーを発行して登録する",
+      "body": "## 概要\n\n管理画面で API キーを発行し、本番の secret に登録する。\n\n## 受け入れ条件\n\n- [ ] 本番の secret に登録されている\n",
+      "owner": "owner:human"
+    },
+    {
+      "title": "feat: 認証 API を実装する",
+      "body": "## 概要\n\nログインとトークン検証の API を実装する。\n",
+      "owner": "",
+      "depends_on": [0],
+      "subs": [
+        { "title": "feat: トークン検証を実装する", "body": "## 受け入れ条件\n\n- [ ] 期限切れを拒否する\n", "owner": "" },
+        { "title": "feat: ログイン API を実装する", "body": "## 受け入れ条件\n\n- [ ] 成功時にトークンを返す\n", "owner": "", "depends_on": [0] }
+      ]
+    },
+    {
+      "title": "docs: 認証の使い方を書く",
+      "body": "## 概要\n\n認証 API の使い方を README に書く。\n",
+      "depends_on": [1],
+      "depends_on_issues": [123]
+    }
+  ]
+}
 ```
 
-タイトル規約が `feat(phase-N):` と異なるツリーでは上記の自動判定に頼らず、候補をユーザーに
-提示して再利用すべき Phase 親を確認する（起動時の指示に指定が無ければ対話なら聞き、非対話では書き込まずに報告して止める）。
+| キー | 内容 |
+|------|------|
+| `milestone` | Step 2.5 で決めた `MILESTONE`（割り当てないなら `""` か省略）。Phase 親・子・sub-issue の全件に付く |
+| `phase` | Phase 親を新設するときの題名と本文。題名は `feat(phase-N):` で始める（再実行・棚卸しで Phase 親として見つけるため）。ルート直下に同じ Phase の open な親があれば再利用し、`phase` は使わない |
+| `children` | Phase 親の直下に並べる子 issue（1 件以上・並べた順に起票し、sub-issues リストもこの順になる） |
+| `title` / `body` | 題名（空・改行・256 文字超は不可）と本文（空・60000 文字超は不可） |
+| `owner` | `""`（省略と同じ）/ `"owner:human"` / `"owner:joint"` のどれか |
+| `depends_on` | 依存する先行要素の添字。child では先行する child、sub では同じ親の先行する sub（自分以降の添字は不可） |
+| `depends_on_issues` | 依存する既存 issue の番号（ツリー外の issue や、先に起票した別 Phase の issue） |
+| `subs` | 粒度基準（既定 2h・`--granularity`）を超える child の sub-issue。sub の下にはさらに分解しない |
 
-`PHASE_NUMBER` が空（既存の Phase 親がない）場合のみ、以下で新規作成してルートへ紐付ける。
+**owner の決め方:** Step 1 の基準で issue ごとに判定する。**sub-issue を持つ child の `owner` は `""` にし**、
+sub-issue ごとにそれぞれの判定を書く（親の値を複写しない。ラベルは付けた issue 本人にだけ効く）。
+sub-issue を持つ child に owner を書いた spec はスクリプトが拒否する。
 
-```bash
-# MILESTONE が空でなければ --milestone を付与する（Step 2.5 で決定済み）
-PHASE_ARGS=(--title "feat(phase-${PHASE}): Phase ${PHASE} 基盤整備" --label "phase:${PHASE}")
-if [[ -n "${MILESTONE}" ]]; then
-  PHASE_ARGS+=(--milestone "${MILESTONE}")
-fi
-
-# Phase 親 issue を作成（URL 末尾から番号を抽出）
-PHASE_URL=$(gh issue create "${PHASE_ARGS[@]}" \
-  --body "$(cat <<'EOF'
-## 概要
-
-この Phase の実装タスクをまとめる親 issue。
-
-## タスク一覧
-
-| Issue | タイトル | 分解 |
-|-------|---------|------|
-| (子 issue 作成後に更新) | | |
-EOF
-)")
-PHASE_NUMBER=$(printf '%s' "${PHASE_URL}" | grep -oE '([0-9]+$)')
-
-# ルートへ紐付け。sub_issue_id は issue 番号ではなく database id を渡す（GitHub sub-issues API 仕様）
-PHASE_ID=$(gh api "repos/{owner}/{repo}/issues/${PHASE_NUMBER}" --jq '.id')
-gh api \
-  --method POST \
-  "repos/{owner}/{repo}/issues/${ROOT_NUMBER}/sub_issues" \
-  -F "sub_issue_id=${PHASE_ID}"
-```
-
-### Step 5: 子 issue・sub-issue を作成して紐付ける
-
-各タスクを issue として作成し、Phase 親へ紐付ける。粒度基準（既定 2h・`--granularity`）超のタスクはさらに sub-issue に分解する。
-
-```bash
-# MILESTONE が空でなければ --milestone を付与する（Step 2.5 で決定済み）
-CHILD_ARGS=(--title "feat: タスク名" --label "phase:${PHASE}")
-OWNER_LABEL=""  # 人手タスクなら "owner:human" または "owner:joint" に置き換える
-if [[ -n "${MILESTONE}" ]]; then
-  CHILD_ARGS+=(--milestone "${MILESTONE}")
-fi
-# 人手タスクだけ owner ラベルを追加する（OWNER_LABEL は owner:human / owner:joint の固定値のみ。それ以外は空）
-if [[ -n "${OWNER_LABEL}" ]]; then
-  CHILD_ARGS+=(--label "${OWNER_LABEL}")
-fi
-
-# 子 issue を作成（URL 末尾から番号を抽出）。PHASE は Step 4 で設定した番号を引き継ぐ
-CHILD_URL=$(gh issue create "${CHILD_ARGS[@]}" \
-  --body "$(cat <<'EOF'
-## 概要
-
-...
-
-## 受け入れ条件
-
-- [ ] 条件1
-- [ ] 条件2
-EOF
-)")
-CHILD_NUMBER=$(printf '%s' "${CHILD_URL}" | grep -oE '([0-9]+$)')
-
-# Phase 親へ紐付け（sub_issue_id は database id）
-CHILD_ID=$(gh api "repos/{owner}/{repo}/issues/${CHILD_NUMBER}" --jq '.id')
-gh api \
-  --method POST \
-  "repos/{owner}/{repo}/issues/${PHASE_NUMBER}/sub_issues" \
-  -F "sub_issue_id=${CHILD_ID}"
-
-# 粒度基準（既定 2h・--granularity）超の場合は sub-issue を作成して子 issue へ紐付け（同じく MILESTONE を付与）
-SUB_ARGS=(--title "feat: サブタスク名" --label "phase:${PHASE}")
-if [[ -n "${MILESTONE}" ]]; then
-  SUB_ARGS+=(--milestone "${MILESTONE}")
-fi
-# 親の子 issue と同じ OWNER_LABEL を sub-issue にも付ける（ラベルは子孫へ継承されないため）
-if [[ -n "${OWNER_LABEL}" ]]; then
-  SUB_ARGS+=(--label "${OWNER_LABEL}")
-fi
-SUB_URL=$(gh issue create "${SUB_ARGS[@]}" --body "...")
-SUB_NUMBER=$(printf '%s' "${SUB_URL}" | grep -oE '([0-9]+$)')
-
-SUB_ID=$(gh api "repos/{owner}/{repo}/issues/${SUB_NUMBER}" --jq '.id')
-gh api \
-  --method POST \
-  "repos/{owner}/{repo}/issues/${CHILD_NUMBER}/sub_issues" \
-  -F "sub_issue_id=${SUB_ID}"
-```
-
-**人手タスクに依存する実装タスク**は、本文に `## 前提` 節を置き、行頭に `- #N`（人手 issue の番号）を書く。
-書式は `implement-issue-tree` の依存宣言（見出し節の行頭の `#N`）に合わせる。「関連」「参考」を含む行は依存から除外される。
-番号が要るため、人手 issue を実装 issue より先に起票する。
+**依存の書き方:** 人手タスクに依存する実装タスク等は、`depends_on` / `depends_on_issues` に依存先を書く。
+スクリプトが作成時に得た番号から、本文の末尾に `## 前提` 節を足し、行頭に `- #N`（依存先の番号）を
+依存の数だけ書く。書式は `implement-issue-tree` の依存宣言（見出し節の行頭の `#N`）に合わせてある。
+番号が要るため、依存される issue（人手 issue 等）を `children` の前の位置に置く。本文に自分で
+`## 前提`・`## 依存`・`## Depends on` 等の依存の見出しを書かない（スクリプトが拒否する）。
+番号は spec に書いた順ではなく、重複を除いた番号の昇順で並ぶ。添字と番号は `0`・`5` のような整数の表記で書く
+（`0.0`・`5.0` 等の表記は使わない）。`depends_on: [0, 1]`（作成時の番号が #201・#202）と
+`depends_on_issues: [123]` を持つ子の本文の末尾は次のようになる。
 
 ```markdown
 ## 前提
 
 - #123
+- #201
+- #202
 ```
+
+**本文の注意:** コードフェンス（```` ``` ```` / `~~~`）は閉じる。閉じていないと末尾の `## 前提` がフェンスの中に
+入り、依存として読まれないため、スクリプトが拒否する。
 
 人手 issue を同じツリーに置くのは、`implement-issue-tree` を `skipLabels` 付きで回す前提である。付けずに回すと人手 issue も自動実装の対象になる。
 
-issue 数が多い場合（50 件超が目安）は `per_page=100` パラメータを使用し、ページネーションで全件確認する。
+全 Phase を起票する場合は Phase ごとに spec と状態ファイルを分け、Step 5 を Phase の数だけ実行する。
+
+### Step 5: スクリプトで起票して紐付ける
+
+このスキルの `scripts/create-phase-issues.sh` に Step 4 の spec を渡して実行する。スクリプトは最初の書き込みの
+前に spec の全件（型・題名・owner の値・依存の添字・コードフェンス・依存の見出し）を検証し、1 つでも不正なら
+gh を 1 回も呼ばずに止まる。通ったら `phase:N` ラベルと spec が使う owner ラベルを確保し、下から順に
+起票・紐付けする（child を作る → その sub-issue を作って child へ紐付ける → child を Phase 親へ紐付ける →
+全 child が済んでから、新設した Phase 親をルートへ紐付ける）。途中で止まっても、子の揃っていない Phase 親や
+child はルートから辿れる位置に出ない。
+
+Phase 親は、ルート直下の open で、題名が `feat(phase-N):` で始まり `phase:N` ラベルを持つ issue があれば
+再利用する（closed な親は再利用しない）。タイトル規約が `feat(phase-N):` と異なるツリーでは自動判定に頼らず、
+候補をユーザーに提示して再利用すべき Phase 親を確認し、その番号を `PHASE_NUMBER_ARG` に入れる
+（起動時の指示に指定が無ければ対話なら聞き、非対話では書き込まずに報告して止める）。再利用する Phase 親に
+milestone が無ければ、スクリプトが spec の `milestone` を設定する（別の milestone が付いていれば変えずに知らせる）。
+
+各コードフェンスは独立したシェルで実行され得るため、値は単一引用符のプレースホルダで示し、フェンスの中で
+形式を検証する。エージェントは置き換える前にも同じ形式（番号は `^[1-9][0-9]*$`、Phase は `^[0-9]+$`、
+パスは `^[A-Za-z0-9._/-]+$`）を確かめ、合わなければこのフェンスを実行せず引数の誤りとして報告して止める。
 
 ```bash
-# ページネーション例（全 sub-issues を取得）
-PAGE=1
-while true; do
-  RESULT=$(gh api \
-    "repos/{owner}/{repo}/issues/${PHASE_NUMBER}/sub_issues?per_page=100&page=${PAGE}")
-  COUNT=$(echo "${RESULT}" | jq 'length')
-  echo "${RESULT}"
-  if [ "${COUNT}" -lt 100 ]; then break; fi
-  PAGE=$((PAGE + 1))
+# 実行時にエージェントが単一引用符の中を実際の値へ置き換える（二重引用符にしない）
+ROOT_NUMBER='<ルート issue 番号>'
+PHASE='<Phase 番号 N>'
+SPEC_FILE='<Step 4 で書いた spec のパス>'
+STATE_FILE='<状態ファイルのパス（再実行でも同じパス）>'
+PHASE_NUMBER_ARG='<再利用する Phase 親の番号（自動判定に任せるなら空文字）>'
+
+[[ "${ROOT_NUMBER}" =~ ^[1-9][0-9]*$ ]] || { echo "エラー: ROOT_NUMBER は正整数にする" >&2; exit 1; }
+[[ "${PHASE}" =~ ^[0-9]+$ ]] || { echo "エラー: PHASE は数字にする" >&2; exit 1; }
+[[ -z "${PHASE_NUMBER_ARG}" || "${PHASE_NUMBER_ARG}" =~ ^[1-9][0-9]*$ ]] \
+  || { echo "エラー: PHASE_NUMBER_ARG は正整数か空文字にする" >&2; exit 1; }
+for P in "${SPEC_FILE}" "${STATE_FILE}"; do
+  [[ "${P}" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "エラー: パスは英数字と ._/- だけにする: ${P}" >&2; exit 1; }
 done
+
+CREATE_PHASE_ISSUES=""
+for CANDIDATE in \
+  "skills/create-issue-tree/scripts/create-phase-issues.sh" \
+  ".agents/skills/create-issue-tree/scripts/create-phase-issues.sh" \
+  ".claude/skills/create-issue-tree/scripts/create-phase-issues.sh"; do
+  # 存在確認は -f のみ（vendoring で実行ビットが落ちても bash 経由で起動できる）
+  if [[ -f "${CANDIDATE}" ]]; then
+    CREATE_PHASE_ISSUES="${CANDIDATE}"
+    break
+  fi
+done
+if [[ -z "${CREATE_PHASE_ISSUES}" ]]; then
+  echo "エラー: create-phase-issues.sh が見つからない（3 レイアウトいずれにも存在しない）" >&2
+  exit 1
+fi
+
+ARGS=(--root "${ROOT_NUMBER}" --phase "${PHASE}" --spec "${SPEC_FILE}" --state "${STATE_FILE}")
+if [[ -n "${PHASE_NUMBER_ARG}" ]]; then
+  ARGS+=(--phase-number "${PHASE_NUMBER_ARG}")
+fi
+
+# echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする
+status=0
+bash "${CREATE_PHASE_ISSUES}" "${ARGS[@]}" || status=$?
+if (( status != 0 )); then
+  echo "exit=${status}" >&2
+  exit "${status}"
+fi
 ```
+
+**終了コード**（成功時の stdout 最終行は `result=created root=<n> phase=<N> phase_number=<n> children=<k>`。エラーメッセージは stderr）
+
+| exit | 意味 | GitHub への書き込み |
+|------|------|-------------------|
+| 0 | 全件を起票・紐付けし、Phase 親がルートに紐付いた | あり |
+| 1 | 引数・spec・状態ファイルの不正（不正の一覧を stderr に出す）、状態ファイルが spec・引数と食い違う、`PHASE_NUMBER_ARG` がルート直下の open な issue でない、Phase 親が無いのに spec に `phase` が無い | なし |
+| 2 | 前提不備（`gh`・`jq` が無い、`tree-lib.sh` を読み込めない） | なし |
+| 3 | GitHub 操作の失敗（読み取り・ラベルの確保・issue 作成・番号の抽出・紐付け・状態ファイルへの追記） | 途中まであり得る |
+
+**途中で止まったら、原因を直して同じ spec と同じ状態ファイルで再実行する。** 状態ファイルには作成した issue の
+番号が 1 件ずつ記録されており、記録済みの issue は作り直さず、紐付け済みの組は POST しない。spec の作成済みの
+要素を書き換えたり、要素を減らしたり、作成済みの child の sub-issue の件数を変えたり（葉で作った child に
+sub-issue を足すことを含む）、milestone を変えたりすると、食い違いとして exit 1 で止まる。再実行で変えてよいのは
+未作成の要素の修正と、`children` の末尾への child の追加、未作成の child への sub-issue の追加だけ。別の起票（同じ Phase への後日の継ぎ足し等）では新しい状態ファイルを使う。exit 3 で stderr に
+「番号を取り出せない」「状態ファイルへ追記できない」と出た場合は、その issue がどこにも紐付かずに残るので、
+再実行の後に閉じる。
+
+このフェンスで代入した値は Step 6 のフェンスへ引き継がれないことがある。Step 6 のプレースホルダには、`PHASE` に
+今回の Phase 番号、`PHASE_NUMBER`（Phase 親 issue 番号）にスクリプトの最終行の `phase_number=` の値を入れる。
 
 ### Step 6: ルート issue 本文を Phase 別表で更新する
 
@@ -454,11 +450,24 @@ Step 3 の雛形のままのルート（Step 6 到達前に中断した起票の
 
 `--root` 指定時は `scripts/merge-root-body.sh` が既存本文を取得し、今回の Phase 行・セクションを
 実ツリーから生成してマージする（Issue #556）。各コードフェンスは独立したシェルで実行され得るため、
-このフェンスは Step 3 / Step 4 と同形にスクリプトを 3 レイアウトから自己完結的に解決する。
-ROOT_NUMBER（ルート issue 番号）・GRANULARITY（Step 1 で確定した粒度）・PHASE（Step 4 で確定した
-Phase 番号 N）・PHASE_NUMBER（その Phase 親 issue 番号）が未設定なら起動前に停止する。
+このフェンスは Step 5 と同形にスクリプトを 3 レイアウトから自己完結的に解決する。前のフェンスで代入した値は
+残っていないことがあるため、ROOT_NUMBER（ルート issue 番号）・GRANULARITY（Step 1 で確定した粒度）・
+PHASE（Step 5 で起票した Phase 番号 N）・PHASE_NUMBER（その Phase 親 issue 番号。Step 5 の最終行の
+`phase_number=` の値）は単一引用符のプレースホルダで示し、フェンスの中で形式を検証する。エージェントは
+置き換える前にも同じ形式（番号は `^[1-9][0-9]*$`、Phase は `^[0-9]+$`、粒度は `^[1-9][0-9]*h$`）を確かめ、
+合わなければこのフェンスを実行せず引数の誤りとして報告して止める。
 
 ```bash
+# 実行時にエージェントが単一引用符の中を実際の値へ置き換える（二重引用符にしない）
+ROOT_NUMBER='<ルート issue 番号>'
+GRANULARITY='<Step 1 で確定した粒度（例: 2h）>'
+PHASE='<Step 5 で起票した Phase 番号 N>'
+PHASE_NUMBER='<Step 5 の最終行 phase_number= の値>'
+
+[[ "${ROOT_NUMBER}" =~ ^[1-9][0-9]*$ ]] || { echo "エラー: ROOT_NUMBER は正整数にする" >&2; exit 1; }
+[[ "${GRANULARITY}" =~ ^[1-9][0-9]*h$ ]] || { echo "エラー: GRANULARITY は正整数+h にする（例: 2h）" >&2; exit 1; }
+[[ "${PHASE}" =~ ^[0-9]+$ ]] || { echo "エラー: PHASE は数字にする" >&2; exit 1; }
+[[ "${PHASE_NUMBER}" =~ ^[1-9][0-9]*$ ]] || { echo "エラー: PHASE_NUMBER は正整数にする" >&2; exit 1; }
 : "${ROOT_NUMBER:?ROOT_NUMBER 未設定}" "${GRANULARITY:?GRANULARITY 未設定}" \
   "${PHASE:?PHASE 未設定}" "${PHASE_NUMBER:?PHASE_NUMBER 未設定}"
 
@@ -506,9 +515,16 @@ GRANULARITY で書き直す / update-issue-tree の管理マーカー区間が�
 `--root` 未指定（新規作成）の場合は `scripts/create-root-body.sh` が実ツリーから本文を生成して更新する
 （Issue #555）。ヘルパー（`list_subs` 等）は両経路とも `scripts/tree-lib.sh` を共用する。
 
-同じ形式で、ROOT_NUMBER と GRANULARITY が未設定なら起動前に停止する。
+同じ形式で、ROOT_NUMBER と GRANULARITY を単一引用符のプレースホルダで示し、フェンスの中で形式を検証する
+（置き換える前にエージェントも同じ形式を確かめる）。
 
 ```bash
+# 実行時にエージェントが単一引用符の中を実際の値へ置き換える（二重引用符にしない）
+ROOT_NUMBER='<ルート issue 番号>'
+GRANULARITY='<Step 1 で確定した粒度（例: 2h）>'
+
+[[ "${ROOT_NUMBER}" =~ ^[1-9][0-9]*$ ]] || { echo "エラー: ROOT_NUMBER は正整数にする" >&2; exit 1; }
+[[ "${GRANULARITY}" =~ ^[1-9][0-9]*h$ ]] || { echo "エラー: GRANULARITY は正整数+h にする（例: 2h）" >&2; exit 1; }
 : "${ROOT_NUMBER:?ROOT_NUMBER 未設定}" "${GRANULARITY:?GRANULARITY 未設定}"
 
 CREATE_ROOT_BODY=""
@@ -582,7 +598,7 @@ fi
   でルート・Phase 親・子いずれも `${MILESTONE}` と一致することを確認する
 
 ```bash
-# sub-issues は 1 ページ最大 100 件。100 件超のツリーは Step 5 のページネーション
+# sub-issues は 1 ページ最大 100 件。100 件超のツリーは末尾のページネーション
 # ループで全件確認する（以下は per_page=100 で先頭ページのみ。件数が 100 未満なら全件）
 
 # ルート直下の sub-issues を確認
@@ -594,15 +610,29 @@ gh api "repos/{owner}/{repo}/issues/${PHASE_NUMBER}/sub_issues?per_page=100" --j
 # phase ラベルの同期確認（Phase 親・子 issue にラベルが付いているか確認）
 gh api "repos/{owner}/{repo}/issues/${PHASE_NUMBER}/sub_issues?per_page=100" \
   --jq '.[] | {number: .number, labels: [.labels[].name]}'
+
+# ページネーション例（全 sub-issues を取得）
+PAGE=1
+while true; do
+  RESULT=$(gh api \
+    "repos/{owner}/{repo}/issues/${PHASE_NUMBER}/sub_issues?per_page=100&page=${PAGE}")
+  COUNT=$(echo "${RESULT}" | jq 'length')
+  echo "${RESULT}"
+  if [ "${COUNT}" -lt 100 ]; then break; fi
+  PAGE=$((PAGE + 1))
+done
 ```
+
+- sub-issue を持つ子に owner ラベルが付いていないこと、owner ラベルが spec で指定した issue にだけ付いていることを、上の labels の出力で確認する
 
 ## よくある失敗
 
 | 問題 | 回避策 |
 |------|--------|
 | `--root` を指定せず 2 回目の部分起票でルート issue が重複作成される | 2 回目以降は必ず `--root <既存ルートissue番号>` を渡す |
-| `sub_issue_id` に issue 番号をそのまま渡す | `gh api .../issues/<number> --jq '.id'` で database id を取得してから POST する |
-| phase ラベルが存在しないリポジトリで issue 作成が失敗する | Step 4 冒頭の `gh label create "phase:${PHASE}"` を必ず先に実行する |
+| 題名・本文をシェルのフェンスへ書き、`$(...)` やバッククォート・heredoc の終端と同じ行が実行される | 題名・本文は Step 4 の spec にファイル作成で書き、Step 5 のスクリプトに渡す |
+| 起票が途中で止まり、やり直しで issue が二重にできる | 原因を直して同じ spec と同じ状態ファイルで Step 5 を再実行する（作成済みは再利用され、紐付け済みは POST されない） |
+| sub-issue を持つ子に `owner:human` を書いて spec が拒否される | 子の `owner` は `""` にし、sub-issue ごとに判定して書く |
 | `--root` 追記時に既存ルートの milestone が未設定なのに気づかず milestone なしで起票してしまう | リポジトリに milestone が存在する場合、Step 2.5 は継承結果が空ならユーザー確認フローへ自動的に合流する（確認で milestone を選ぶとルート issue にも反映される）。milestone が 1 件もない非運用リポジトリでは非運用ガードによる milestone なし起票が正常動作 |
 | closed 親の下に open issue が残置される | Phase 親を close する前に全子 issue の close を確認する |
 | Step 6 の本文を手書きのプレースホルダーのまま `gh issue edit` してルート本文が雛形で上書きされる | 実ツリーから表を生成する `scripts/create-root-body.sh`（新規作成）・`scripts/merge-root-body.sh`（`--root`）を使う。検査ガードに引っかかったら本文を送らず中止される |
@@ -618,11 +648,9 @@ gh api "repos/{owner}/{repo}/issues/${PHASE_NUMBER}/sub_issues?per_page=100" \
 - ページネーション: sub-issues が 100 件を超える場合は `per_page=100&page=N` でページングして全件取得する
 - Step 6 の本文生成は新規作成が `scripts/create-root-body.sh`、`--root` マージが `scripts/merge-root-body.sh`。本文生成ロジックを SKILL.md へ書き戻さない（肥大とヘルパー重複の再発防止）
 - シェルコマンドの変数は必ず `"${var}"` でクォートする（コマンドインジェクション対策）
-- **`gh issue create` は `--json` 非対応**。issue URL を stdout に出力するため、`| grep -oE '([0-9]+$)'` で末尾の番号を抽出して変数に保持する
-- **sub_issues API の `sub_issue_id` は issue 番号ではなく database id**（GitHub 仕様）。`gh api "repos/{owner}/{repo}/issues/<number>" --jq '.id'` で id を取得してから POST する。番号をそのまま渡すと誤った issue を紐付ける／404 になる
-- 人手タスクは `owner:human` / `owner:joint` ラベルで区別し、依存する実装 issue には `## 前提` 節で `- #N` を書く。`implement-issue-tree` は `skipLabels` 付きで呼ぶ（Step 1・Step 5 参照）
-- phase ラベルは Step 4 冒頭の `gh label create "phase:${PHASE}" --color "0075ca"` で issue 作成より前に必ず作成する（作成済みリポジトリでは no-op）
+- Step 4・Step 5 の起票と紐付けは `scripts/create-phase-issues.sh`。題名・本文は spec のファイルにだけ書き、シェルのフェンスへ書き戻さない。`phase:N`・owner ラベルの事前作成、`gh issue create` の URL からの番号抽出（`--json` 非対応）、sub_issues API へ渡す database id（issue 番号ではない）の取得はスクリプトが行う
+- 人手タスクは `owner:human` / `owner:joint` ラベルで区別し、sub-issue を持つ issue には付けない。依存する実装 issue は spec の `depends_on` / `depends_on_issues` に書き、`## 前提` 節の行頭 `- #N` はスクリプトが足す。`implement-issue-tree` は `skipLabels` 付きで呼ぶ（Step 1・Step 4 参照）
 
 ## sandbox 環境での実行
 
-このスキルはネットワーク越しの GitHub 操作（`gh issue create` / `gh label create` / `gh api .../sub_issues`）を必須とする。該当コマンドはコマンド単位で sandbox 無効にして実行する。ネットワーク遮断を解除できない環境では実行できない。`.git`・`.agents`・`.codex` へ書く手順は無い。Step 6 のスクリプトは本文生成のために一時ファイルを `mktemp` で作り（OS の一時ディレクトリ＝ワークスペース外への書き込み）、成否によらず削除する。`codex exec` では昇格要求が出ないため、ネットワークを使えずコマンドを実行できなかったときは、書き込みをせず、できなかった旨を報告して止める。
+このスキルはネットワーク越しの GitHub 操作（`gh issue create` / `gh label create` / `gh api .../sub_issues`）を必須とする。該当コマンドはコマンド単位で sandbox 無効にして実行する。ネットワーク遮断を解除できない環境では実行できない。`.git`・`.agents`・`.codex` へ書く手順は無い。Step 4 の spec と Step 5 の状態ファイルは OS の一時ディレクトリ等のリポジトリ外に置く（ワークスペース外への書き込み。状態ファイルは再実行に使うため残す）。Step 5・Step 6 のスクリプトは一時ファイルを `mktemp` で作り（OS の一時ディレクトリ＝ワークスペース外への書き込み）、成否によらず削除する。`codex exec` では昇格要求が出ないため、ネットワークを使えずコマンドを実行できなかったときは、書き込みをせず、できなかった旨を報告して止める。

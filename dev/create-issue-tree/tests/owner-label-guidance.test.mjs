@@ -12,6 +12,10 @@ import { fileURLToPath } from 'node:url'
 
 const SKILL_MD = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'create-issue-tree', 'SKILL.md')
 const MD = readFileSync(SKILL_MD, 'utf8')
+// Step 4・Step 5 の起票は scripts/create-phase-issues.sh へ移した（Issue #918）。owner の許容値と色・`## 前提` の書式は
+// スクリプトの文面も検査する
+const SCRIPT = join(dirname(SKILL_MD), 'scripts', 'create-phase-issues.sh')
+const SH = readFileSync(SCRIPT, 'utf8')
 
 // 見出し単位で節を切り出す。コードフェンス内の `## 概要` 等は見出しとみなさない。
 // 次の同位以上の見出しの手前までを返す。
@@ -62,24 +66,53 @@ function contract(name, check, mutations) {
   })
 }
 
-// ---- #901: 変えない契約（main の Step 4・Step 5 の文面を静的に検査する。フェンスは実行しない） ----
+// ---- #901: 変えない契約（Step 4 の spec の説明とスクリプトの文面を静的に検査する。挙動は create-phase-issues.test.mjs） ----
 
-contract('付与できる owner ラベルは固定値だけで、Step 4 の case と Step 5 の説明が他の値を持たない', (md) => {
+contract('付与できる owner ラベルは固定値だけで、Step 4 の spec の説明が他の値を持たない', (md) => {
   for (const m of md.matchAll(/owner:[A-Za-z0-9_-]+/g)) {
     assert.ok(['owner:human', 'owner:joint'].includes(m[0]), `未知の owner ラベル: ${m[0]}`)
   }
-  const s4 = fences(step(md, 4)).map((f) => f.body).join('\n')
-  assert.match(s4, /owner:human\) COLOR="[0-9a-f]{6}" ;;/)
-  assert.match(s4, /owner:joint\) COLOR="[0-9a-f]{6}" ;;/)
-  const s5 = fences(step(md, 5))[0].body
-  assert.match(s5, /OWNER_LABEL は owner:human \/ owner:joint の固定値のみ。それ以外は空/)
+  const s4 = step(md, 4)
+  const row = s4.split('\n').find((l) => l.startsWith('| `owner` |'))
+  assert.ok(row, 'spec の表に owner の行が無い')
+  assert.match(row, /`""`（省略と同じ）\/ `"owner:human"` \/ `"owner:joint"` のどれか/)
+  // sub-issue を持つ子には付けず、sub ごとに判定する（#904）
+  assert.match(s4, /\*\*sub-issue を持つ child の `owner` は `""` にし\*\*/)
+  assert.match(s4, /親の値を複写しない/)
+  assert.match(s4, /sub-issue を持つ child に owner を書いた spec はスクリプトが拒否する/)
 }, [
-  ['owner:joint) COLOR=', 'owner:evil) COLOR='],
-  ['OWNER_LABEL は owner:human / owner:joint の固定値のみ。それ以外は空', 'OWNER_LABEL は任意の値'],
+  ['/ `"owner:joint"` のどれか', '/ `"owner:evil"` のどれか'],
+  ['/ `"owner:joint"` のどれか', '/ `"owner:joint"` / 任意の値のどれか'],
+  ['**sub-issue を持つ child の `owner` は `""` にし**', '**sub-issue を持つ child の `owner` は親と同じにし**'],
+  ['（親の値を複写しない。', '（親の値を複写する。'],
+  ['sub-issue を持つ child に owner を書いた spec はスクリプトが拒否する。', ''],
 ])
 
+// スクリプトの文面: 許容値の一覧と色の case に固定値以外が無い。崩し方は SH に対して当てる
+test('create-phase-issues.sh の owner の許容値と色の case は固定値だけで、それ以外を拒否する', () => {
+  const check = (sh) => {
+    for (const m of sh.matchAll(/owner:[A-Za-z0-9_-]+/g)) {
+      assert.ok(['owner:human', 'owner:joint'].includes(m[0]), `未知の owner ラベル: ${m[0]}`)
+    }
+    assert.match(sh, /any\(\("", "owner:human", "owner:joint"\); \. == \$o\)/)
+    assert.match(sh, /^ {4}owner:human\) COLOR="[0-9a-f]{6}" ;;$/m)
+    assert.match(sh, /^ {4}owner:joint\) COLOR="[0-9a-f]{6}" ;;$/m)
+    assert.match(sh, /^ {4}\*\) die 1 "未知の owner ラベル/m)
+    assert.match(sh, /sub-issue を持つ子には owner を付けない/)
+  }
+  check(SH)
+  for (const [from, to] of [
+    ['owner:joint) COLOR=', 'owner:evil) COLOR='],
+    ['"owner:human", "owner:joint"); . == $o', '"owner:human", "owner:joint", "owner:x"); . == $o'],
+    ['    *) die 1 "未知の owner ラベル', '    *) continue ;; # "未知の owner ラベル'],
+  ]) {
+    assert.ok(SH.includes(from), `崩し方の対象が実物に無い: ${from}`)
+    assert.throws(() => check(SH.split(from).join(to)), undefined, `崩しても通った: ${from}`)
+  }
+})
+
 contract('人手タスクに依存する issue は ## 前提 節の行頭 - #N で宣言する', (md) => {
-  const s5 = step(md, 5)
+  const s5 = step(md, 4)
   const md5 = fences(s5).find((f) => f.lang === 'markdown' && /^## 前提$/m.test(f.body))
   assert.ok(md5, '## 前提 の例が無い')
   // `## 前提` の行から次の同位以上の見出し（## か #）またはフェンス末尾までに、行頭 - #N がある
@@ -88,13 +121,34 @@ contract('人手タスクに依存する issue は ## 前提 節の行頭 - #N �
   let end = lines.length
   for (let i = at + 1; i < lines.length; i++) if (/^#{1,2} /.test(lines[i])) { end = i; break }
   assert.match(lines.slice(at, end).join('\n'), /^- #\d+$/m, '## 前提 の節内に行頭 - #N が無い')
-  assert.match(s5, /行頭に `- #N`/)
+  assert.match(s5, /行頭に `- #N`（依存先の番号）を\n?依存の数だけ書く/)
+  assert.match(s5, /`depends_on` \/ `depends_on_issues` に依存先を書く/)
+  // スクリプトは番号を重複を除いた昇順で書く（unique）。例も同じ並びにする（create-phase-issues.test.mjs の (d) が実物の並びを検査する）
+  assert.match(s5, /番号の昇順で並ぶ/)
+  const nums = lines.slice(at, end).filter((l) => /^- #\d+$/.test(l)).map((l) => Number(l.slice(3)))
+  assert.ok(nums.length >= 2, '## 前提 の例に番号が 2 件以上無い')
+  assert.deepEqual(nums, [...new Set(nums)].sort((x, y) => x - y), `## 前提 の例が昇順でない: ${nums}`)
 }, [
-  ['- #123', '#123'],
-  ['行頭に `- #N`（人手 issue の番号）', '末尾に `#N`（人手 issue の番号）'],
+  ['- #123\n- #201\n- #202', '#123 #201 #202'],
+  ['- #123\n- #201\n- #202', '- #201\n- #202\n- #123'],
+  ['番号の昇順で並ぶ', '依存の順に並ぶ'],
+  ['行頭に `- #N`（依存先の番号）を', '末尾に `#N`（依存先の番号）を'],
+  ['依存の数だけ書く', '1 件だけ書く'],
   // 番号行を後続の見出しの下へ移す
-  ['## 前提\n\n- #123\n```', '## 前提\n\n## 補足\n\n- #123\n```'],
+  ['## 前提\n\n- #123', '## 前提\n\n## 補足\n\n- #123'],
 ])
+
+test('create-phase-issues.sh は依存を本文末尾の ## 前提 節に行頭 - #N で全件書く', () => {
+  const check = (sh) => {
+    assert.match(sh, /"## 前提\\n\\n" \+ \(\$deps \| map\("- #\\\(\.\)"\) \| join\("\\n"\)\)/)
+    assert.match(sh, /elem\(\$k\)\.body as \$b\n {4}\| \$b \+ /)
+  }
+  check(SH)
+  for (const [from, to] of [['map("- #\\(.)")', 'map("#\\(.)")'], ['join("\\n")) + "\\n" end', 'first) + "\\n" end'], ['| $b + (if', '| (if']]) {
+    assert.ok(SH.includes(from), `崩し方の対象が実物に無い: ${from}`)
+    assert.throws(() => check(SH.split(from).join(to)), undefined, `崩しても通った: ${from}`)
+  }
+})
 
 contract('完了レポートの次のアクションに skipLabels の案内がある', (md) => {
   const report = fences(step(md, 7))[0].body
@@ -217,7 +271,7 @@ contract('実機・物理機材は人の操作が要る場合だけ付与側に�
   ['調査、測定の自動実行、結果の整理', '調査、結果の整理'],
 ])
 
-contract('協働タスクの箇条は、人の行為とそれ以外を別の子 issue に起票し、owner ラベル付き issue の sub-issue は全件が親と同じ判定の場合だけに限る', (md) => {
+contract('協働タスクの箇条は、人の行為とそれ以外を別の子 issue に起票し、owner ラベルは sub-issue ごとに判定して sub-issue を持つ issue には付けない', (md) => {
   const s1 = step(md, 1)
   const a = s1.indexOf('<!-- owner-criteria:start -->')
   const b = s1.indexOf('<!-- owner-criteria:end -->')
@@ -228,25 +282,35 @@ contract('協働タスクの箇条は、人の行為とそれ以外を別の子 
   assert.ok(bullet.includes('判定が曖昧なものは下の確認提示でユーザーに聞く。'))
   assert.match(bullet, /子孫へは継承されない/)
   assert.match(bullet, /同じ親の sub-issue にせず別の子 issue として起票し、issue ごとに上の基準で判定する/)
-  assert.match(bullet, /`## 前提` に人手 issue を書く/)
-  assert.match(bullet, /Step 5 が親と同じラベルを各 sub-issue にも付ける/)
+  // #918: 依存は spec に書き、`## 前提` はスクリプトが組み立てる（本文に依存の見出しを持つ spec はスクリプトが拒否する）
+  assert.match(bullet, /人手の作業の結果を使う issue は、spec の `depends_on` \/ `depends_on_issues` に人手 issue を書く（スクリプトが `## 前提` を組み立てる）/)
+  assert.doesNotMatch(bullet, /`## 前提` に人手 issue を書く/)
+  assert.doesNotMatch(bullet, /`## 前提` で依存を結ぶ/)
+  // #904: 親のラベルを sub-issue へ複写しない。sub-issue を持つ issue には付けない
+  assert.match(bullet, /owner ラベルは sub-issue ごとに上の基準で判定して付け、sub-issue を持つ issue には付けない/)
+  assert.match(bullet, /親の値を sub-issue へ複写しない/)
+  assert.match(bullet, /Step 5 のスクリプトは sub-issue を持つ子に owner を指定した spec を拒否する/)
+  assert.doesNotMatch(bullet, /親と同じラベルを各 sub-issue にも付ける/)
   assert.doesNotMatch(bullet, /その下には人の行為だけを置く/)
-  assert.match(bullet, /sub-issue に分解してよいのは、.*すべての sub-issue が親と同じ判定（同じ owner ラベル）になる場合だけ/)
-  assert.match(bullet, /判定が異なる作業は sub-issue にせず、Phase 親の直下に別の子 issue として並べ、`## 前提` で依存を結ぶ/)
+  assert.match(bullet, /判定が異なる作業は同じ親の sub-issue にせず、Phase 親の直下に別の子 issue として並べ、spec の `depends_on` で依存を結ぶ/)
   assert.match(bullet, /`skipLabels`/)
   assert.doesNotMatch(bullet, /各 sub-issue にも同じラベルを付ける/)
 }, [
   ['同じ親の sub-issue にせず別の子 issue として起票し、', '同じ親の sub-issue に分け、'],
-  ['すべての sub-issue が親と同じ判定（同じ owner ラベル）になる場合だけとする', 'その下には人の行為だけを置く'],
-  ['判定が異なる作業は sub-issue にせず、Phase 親の直下に別の子 issue として並べ、`## 前提` で依存を結ぶ', '判定が異なる作業も sub-issue にしてよい'],
-  ['人手の作業の結果を使う issue は `## 前提` に人手 issue を書く。', ''],
-  ['人手 issue を書く。', '人手 issue を書く。人手タスクを sub-issue に分解した場合は各 sub-issue にも同じラベルを付ける。'],
+  ['owner ラベルは sub-issue ごとに上の基準で判定して付け、sub-issue を持つ issue には付けない', 'owner ラベルを付けた issue を sub-issue に分解したら親と同じラベルを各 sub-issue にも付ける'],
+  ['（親の値を sub-issue へ複写しない。', '（'],
+  ['Step 5 のスクリプトは sub-issue を持つ子に owner を指定した spec を拒否する', 'Step 5 のスクリプトは owner を受け付ける'],
+  ['判定が異なる作業は同じ親の sub-issue にせず、Phase 親の直下に別の子 issue として並べ、spec の `depends_on` で依存を結ぶ', '判定が異なる作業も sub-issue にしてよい'],
+  ['spec の `depends_on` で依存を結ぶ', '`## 前提` で依存を結ぶ'],
+  ['人手の作業の結果を使う issue は、spec の `depends_on` / `depends_on_issues` に人手 issue を書く（スクリプトが `## 前提` を組み立てる）。', ''],
+  ['spec の `depends_on` / `depends_on_issues` に人手 issue を書く（スクリプトが `## 前提` を組み立てる）', '`## 前提` に人手 issue を書く'],
+  ['を組み立てる）。', 'を組み立てる）。人手タスクを sub-issue に分解した場合は各 sub-issue にも同じラベルを付ける。'],
 ])
 
 // ---- ヘルパー自体の確認 ----
 
 test('section はコードフェンス内の見出しを無視し、fences は節ごとに取り出す', () => {
-  assert.ok(step(MD, 5).includes('## 概要'), 'フェンス内の ## を見出しとして切ってしまった')
-  assert.ok(!step(MD, 5).includes('### Step 6'))
+  assert.ok(step(MD, 4).includes('## 前提\n\n- #123'), 'フェンス内の ## を見出しとして切ってしまった')
+  assert.ok(!step(MD, 4).includes('### Step 5'))
   assert.throws(() => section(MD, /^### Step 99:/))
 })

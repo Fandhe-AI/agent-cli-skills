@@ -581,7 +581,26 @@ test('(w) Step 6 の bash フェンスは 2 つの呼び出し用だけで、本
 
 // ---- 探索フェンスの単体実行（スタブスクリプトで引数と終了コードの伝播を確認）----
 
-function runInvoke(script, layout, { env = {}, stubExit = '0' } = {}) {
+// 呼び出しフェンスが単一引用符のプレースホルダで受ける変数。各フェンスは独立したシェルで実行され得るため、
+// 前のフェンスで代入した値や環境変数には頼らない（Issue #918: Step 5 の PHASE_NUMBER が Step 6 へ渡らなかった）
+const FENCE_VARS = {
+  'create-root-body.sh': ['ROOT_NUMBER', 'GRANULARITY'],
+  'merge-root-body.sh': ['ROOT_NUMBER', 'GRANULARITY', 'PHASE', 'PHASE_NUMBER'],
+}
+
+// values にある変数のプレースホルダを置き換える。values に無い変数はプレースホルダのまま残す（置き換え忘れ）
+function fillFence(script, values) {
+  let src = invokeFence(script)
+  assert.ok(!/^[A-Z_]+="</m.test(src), `${script}: プレースホルダを二重引用符で書いている`)
+  const placeholders = [...src.matchAll(/^([A-Z_]+)='<[^'\n]*>'$/gm)].map((m) => m[1])
+  assert.deepEqual(placeholders, FENCE_VARS[script], `${script}: プレースホルダの変数`)
+  for (const name of FENCE_VARS[script]) {
+    if (name in values) src = src.replace(new RegExp(`^${name}='<[^'\n]*>'$`, 'm'), `${name}='${values[name]}'`)
+  }
+  return src
+}
+
+function runInvoke(script, layout, { values = {}, stubExit = '0' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'step6inv-'))
   try {
     if (layout) {
@@ -589,47 +608,60 @@ function runInvoke(script, layout, { env = {}, stubExit = '0' } = {}) {
       mkdirSync(sd, { recursive: true })
       writeFileSync(join(sd, script), '#!/usr/bin/env bash\necho "ARGS $*"\nexit "${STUB_EXIT:-0}"\n')
     }
-    return spawnSync('bash', ['-c', invokeFence(script)], {
+    // 値は環境変数では渡さない（フェンスが自分のプレースホルダだけで動くことを確かめる）
+    return spawnSync('bash', ['-c', fillFence(script, values)], {
       cwd: dir,
       encoding: 'utf8',
-      env: { PATH: process.env.PATH, HOME: process.env.HOME, STUB_EXIT: stubExit, ...env },
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, STUB_EXIT: stubExit },
     })
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 }
 
-const INV_ENV = { ROOT_NUMBER: '100', GRANULARITY: '2h', PHASE: '3', PHASE_NUMBER: '103' }
+const INV_VALUES = { ROOT_NUMBER: '100', GRANULARITY: '2h', PHASE: '3', PHASE_NUMBER: '103' }
 const INV_ARGS = {
   'create-root-body.sh': /ARGS --root 100 --granularity 2h$/m,
   'merge-root-body.sh': /ARGS --root 100 --granularity 2h --phase 3 --phase-number 103$/m,
 }
 
-test('(x) 探索フェンスは 3 レイアウトを解決し、引数を渡す', () => {
+test('(x) 探索フェンスは 3 レイアウトを解決し、プレースホルダの値を引数に渡す', () => {
   for (const script of SCRIPTS) {
     for (const layout of ['skills', '.agents/skills', '.claude/skills']) {
-      const r = runInvoke(script, layout, { env: INV_ENV })
+      const r = runInvoke(script, layout, { values: INV_VALUES })
       assert.equal(r.status, 0, `${script} ${layout}: ${r.stderr}`)
       assert.match(r.stdout, INV_ARGS[script])
     }
   }
+  // PHASE_NUMBER の値の出どころ（Step 5 の最終行）をプレースホルダに書いてある
+  assert.match(invokeFence('merge-root-body.sh'), /^PHASE_NUMBER='<[^'\n]*phase_number=[^'\n]*>'$/m)
 })
 
-test('(y) 探索フェンスはスクリプトの非ゼロ終了を伝播し、未設定・不在では起動前に止まる', () => {
+test('(y) 探索フェンスはスクリプトの非ゼロ終了を伝播し、置き換え忘れ・空・不正な形式・不在では起動前に止まる', () => {
+  const BAD_VALUES = {
+    ROOT_NUMBER: ['', '0', '1 2', '1;id', '$(id)'],
+    GRANULARITY: ['', '2', '0h', '2 h', '2h;id'],
+    PHASE: ['', 'x', '1;id', '-1'],
+    PHASE_NUMBER: ['', '0', 'abc', '1 2'],
+  }
   for (const script of SCRIPTS) {
-    const ng = runInvoke(script, 'skills', { env: INV_ENV, stubExit: '7' })
+    const ng = runInvoke(script, 'skills', { values: INV_VALUES, stubExit: '7' })
     assert.equal(ng.status, 7, `${script}: ${ng.stderr}`)
-    for (const missing of Object.keys(INV_ENV)) {
-      const { [missing]: _drop, ...env } = INV_ENV
-      const unset = runInvoke(script, 'skills', { env })
-      // 呼び出しフェンスが要求しない変数（create 側の PHASE 等）は未設定でも起動してよい
-      const required = script === 'merge-root-body.sh' || ['ROOT_NUMBER', 'GRANULARITY'].includes(missing)
-      if (required) {
-        assert.notEqual(unset.status, 0, `${script}: ${missing} 未設定で止まる`)
-        assert.ok(!unset.stdout.includes('ARGS'), `${script}: ${missing} 未設定ならスクリプトを起動しない`)
+    for (const name of Object.keys(INV_VALUES)) {
+      const { [name]: _drop, ...rest } = INV_VALUES
+      if (!FENCE_VARS[script].includes(name)) {
+        // 呼び出しフェンスが受けない変数（create 側の PHASE 等）は無くても起動する
+        assert.equal(runInvoke(script, 'skills', { values: rest }).status, 0, `${script}: ${name} 不要`)
+        continue
+      }
+      const cases = [['置き換え忘れ', rest], ...BAD_VALUES[name].map((v) => [`${JSON.stringify(v)}`, { ...rest, [name]: v }])]
+      for (const [label, values] of cases) {
+        const r = runInvoke(script, 'skills', { values })
+        assert.notEqual(r.status, 0, `${script}: ${name} ${label} で止まる`)
+        assert.ok(!r.stdout.includes('ARGS'), `${script}: ${name} ${label} でスクリプトを起動した`)
       }
     }
-    const none = runInvoke(script, null, { env: INV_ENV })
+    const none = runInvoke(script, null, { values: INV_VALUES })
     assert.equal(none.status, 1)
   }
 })
