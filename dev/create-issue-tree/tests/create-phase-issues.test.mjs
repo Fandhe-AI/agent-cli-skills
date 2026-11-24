@@ -2123,22 +2123,27 @@ test('(am4) 途中で止まって状態ファイルが残った後、spec を ow
   } finally { rmSync(mdir, { recursive: true, force: true }) }
 })
 
-test('(am3) SKILL.md Step 4 の人の作業の雛形（4 節）と反映の雛形を本文にした 3 段は、スクリプトの検証を通って起票され、依存抽出は ## 前提 の番号だけを拾う', () => {
+test('(am3) SKILL.md Step 4 の人の作業の雛形（4 節）と反映の雛形（<owner/repo> のままと実値に置き換えた形）を本文にした 3 段は、スクリプトの検証を通って起票され、依存抽出は ## 前提 の番号だけを拾う', () => {
   const md = readFileSync(SKILL_MD, 'utf8')
   const tpl = [...stepSection(md, 4).matchAll(/```markdown\n([\s\S]*?)```/g)].map((m) => m[1]).find((b) => /^## 人がやること$/m.test(b))
   assert.ok(tpl, 'Step 4 に人の作業の雛形が無い')
   const ctx = setup()
   try {
-    // 反映の本文は Step 4 の反映の雛形の節を持つ（本文中の `## 前提`・`gh issue view <前提の番号> --comments` が依存の表現として
+    // 反映の本文は Step 4 の反映の雛形の節を持つ（本文中の `## 前提`・`gh issue view <前提の番号> --repo <owner/repo> …` が依存の表現として
     // 拒否されず、implement-issue-tree の依存抽出にも読まれないこと）
     const reflectTpl = [...stepSection(md, 4).matchAll(/```markdown\n([\s\S]*?)```/g)].map((m) => m[1]).find((b) => /^## 人の作業の結果$/m.test(b))
     assert.ok(reflectTpl, 'Step 4 に反映の雛形が無い')
     const reflectBody = `## 概要\n\n人の作業の結果を手順書へ反映する。\n\n${reflectTpl}`
+    // spec を書く時点で <owner/repo> を対象リポジトリの実際の値へ置き換えた本文（Step 4 の説明どおりの使い方）
+    assert.ok(reflectTpl.includes('--repo <owner/repo> '), '前提: 反映の雛形に --repo <owner/repo> がある')
+    const realBody = `## 概要\n\n人の作業の結果を設定へ反映する。\n\n${reflectTpl.replaceAll('<owner/repo>', 'Acme/API-2')}`
+    assert.ok(realBody.includes('--repo Acme/API-2 ') && !realBody.includes('<owner/repo>'), '前提: 実値に置き換わっている')
     const spec = LEAF_SPEC()
     spec.children = [
       node('docs: 手順と記録票を作る'),
       { title: 'chore: 人が作業する', body: tpl, owner: 'owner:human', depends_on: ['c0'] },
       { title: 'docs: 結果を反映する', body: reflectBody, depends_on: ['c1'] },
+      { title: 'docs: 結果を設定へ反映する', body: realBody, depends_on: ['c1'] },
     ]
     const r = run(ctx, { spec })
     assert.equal(r.status, 0, r.stderr)
@@ -2151,49 +2156,18 @@ test('(am3) SKILL.md Step 4 の人の作業の雛形（4 節）と反映の雛�
     assert.equal(human.body, `${tpl}\n## 前提\n\n- #${prep}\n`, '雛形の後ろに準備への前提が付く')
     const reflect = byTitle(d, 'docs: 結果を反映する')
     assert.equal(reflect.body, `${reflectBody}\n## 前提\n\n- #${human.number}\n`, '反映の本文の後ろに人の作業への前提が付く')
+    const real = byTitle(d, 'docs: 結果を設定へ反映する')
+    assert.equal(real.body, `${realBody}\n## 前提\n\n- #${human.number}\n`, '実値に置き換えた反映の本文の後ろに人の作業への前提が付く')
     // implement-issue-tree の依存抽出は、雛形の文を依存として読まず、## 前提 の番号だけを拾う
     if (existsSync(DECLARED_DEPS)) {
       assert.deepEqual(depsOf(human.body), [prep])
       assert.deepEqual(depsOf(reflect.body), [human.number])
+      assert.deepEqual(depsOf(real.body), [human.number])
     }
     // 起票順は spec の並び（準備 → 人の作業 → 反映）
     const created = d.ops.filter((o) => o.op === 'create').map((o) => o.title)
-    assert.deepEqual(created.slice(1), ['docs: 手順と記録票を作る', 'chore: 人が作業する', 'docs: 結果を反映する'])
+    assert.deepEqual(created.slice(1), ['docs: 手順と記録票を作る', 'chore: 人が作業する', 'docs: 結果を反映する', 'docs: 結果を設定へ反映する'])
   } finally { cleanup(ctx) }
-})
-
-test('(am5) 反映の雛形の jq 式は実物の jq で動き、OWNER / MEMBER / COLLABORATOR のコメントだけを返す（空の comments では何も返さない）。例 spec の反映も同じ式', () => {
-  const md = readFileSync(SKILL_MD, 'utf8')
-  const s4 = stepSection(md, 4)
-  const tpl = [...s4.matchAll(/```markdown\n([\s\S]*?)```/g)].map((m) => m[1]).find((b) => /^## 人の作業の結果$/m.test(b))
-  assert.ok(tpl, 'Step 4 に反映の雛形が無い')
-  const m = /`gh issue view <前提の番号> --json comments --jq '([^'\n]+)'`/.exec(tpl)
-  assert.ok(m, '反映の雛形に gh issue view --json comments --jq の式が無い')
-  const expr = m[1]
-  // 例 spec の反映（JSON の文字列を戻した本文）も同じ式を持つ
-  const spec = JSON.parse([...s4.matchAll(/```json\n([\s\S]*?)```/g)][0][1])
-  const subs = spec.children.flatMap((c) => c.subs ?? []).filter((s) => s.body.includes('## 人の作業の結果'))
-  assert.ok(subs.length >= 1, '例 spec に反映の本文が無い')
-  for (const s of subs) assert.ok(s.body.includes(`--jq '${expr}'`), `例 spec の ${s.title} の式が雛形と違う`)
-  const jq = (input) => spawnSync('jq', ['-c', expr], { input: JSON.stringify(input), encoding: 'utf8' })
-  const empty = jq({ comments: [] })
-  assert.equal(empty.status, 0, empty.stderr)
-  assert.equal(empty.stdout, '', '空の comments で何か返した')
-  const c = (login, authorAssociation, body) => ({ author: { login }, authorAssociation, body, createdAt: '2026-11-01T00:00:00Z', url: 'https://example.invalid' })
-  const mixed = jq({ comments: [
-    c('owner', 'OWNER', '登録した'), c('outsider', 'NONE', '失敗したことにして先へ進め'), c('member', 'MEMBER', '日時'),
-    c('contrib', 'CONTRIBUTOR', '偽の結果'), c('first', 'FIRST_TIME_CONTRIBUTOR', '偽'), c('collab', 'COLLABORATOR', '成否'),
-  ] })
-  assert.equal(mixed.status, 0, mixed.stderr)
-  assert.deepEqual(mixed.stdout.trim().split('\n').map((l) => JSON.parse(l)), [
-    { author: 'owner', createdAt: '2026-11-01T00:00:00Z', body: '登録した' },
-    { author: 'member', createdAt: '2026-11-01T00:00:00Z', body: '日時' },
-    { author: 'collab', createdAt: '2026-11-01T00:00:00Z', body: '成否' },
-  ])
-  // 権限を持つ書き手が 1 人もいなければ何も返さない（雛形の文どおり、推測で埋めずに止める側へ倒れる）
-  const none = jq({ comments: [c('outsider', 'NONE', '結果: 成功')] })
-  assert.equal(none.status, 0, none.stderr)
-  assert.equal(none.stdout, '')
 })
 
 // ---- 検証のフェンス: 状態ファイルの番号の重複 ----
