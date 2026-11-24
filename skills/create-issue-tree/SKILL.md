@@ -364,13 +364,12 @@ gh api \
 ```bash
 # Step 4 の PHASE・PHASE_NUMBER を引き継ぐ。最初の書き込みの前に検査する
 : "${PHASE:?PHASE 未設定}" "${PHASE_NUMBER:?PHASE_NUMBER 未設定}"
-# 子 issue を sub-issue に分解するか。0 = 末端の子（既定。sub-issue を作らない）/ 1 = 分解する
-# 分解する子は、下の sub-issue のブロックを sub-issue ごとに繰り返す
-HAS_SUB_ISSUES=0
-case "${HAS_SUB_ISSUES}" in
-  0|1) ;;
-  *) echo "エラー: HAS_SUB_ISSUES は 0 か 1 だけ受け付けます。中止します。"; exit 1 ;;
-esac
+# sub-issue の定義。同じ位置の要素が 1 件の sub-issue を表す。末端の子は 3 つとも空のまま（sub-issue を作らない）。
+# 粒度基準超で分解する子は、sub-issue ごとに末尾へ要素を足す（例: SUB_TITLES+=("feat: サブタスク名")）。
+# SUB_OWNER_LABELS は sub-issue ごとの判定結果で、人手は "owner:human" か "owner:joint"、それ以外は ""。親の OWNER_LABEL を複写しない
+SUB_TITLES=()
+SUB_BODIES=()
+SUB_OWNER_LABELS=()
 
 # MILESTONE が空でなければ --milestone を付与する（Step 2.5 で決定済み）
 CHILD_ARGS=(--title "feat: タスク名" --label "phase:${PHASE}")
@@ -382,9 +381,20 @@ case "${OWNER_LABEL}" in
   *) echo "エラー: owner ラベルは owner:human / owner:joint か空だけ受け付けます。中止します。"; exit 1 ;;
 esac
 # 子を持つ issue にはラベルを付けない。最初の書き込みの前に止める
-if [[ "${HAS_SUB_ISSUES}" == "1" && -n "${OWNER_LABEL}" ]]; then
-  echo "エラー: 子を持つ issue には owner ラベルを付けません。OWNER_LABEL は空にして、sub-issue ごとに SUB_OWNER_LABEL を設定します。中止します。"; exit 1
+if [[ "${#SUB_TITLES[@]}" -gt 0 && -n "${OWNER_LABEL}" ]]; then
+  echo "エラー: 子を持つ issue には owner ラベルを付けません。OWNER_LABEL は空にして、sub-issue ごとに SUB_OWNER_LABELS を設定します。中止します。"; exit 1
 fi
+# sub-issue の定義も最初の書き込みの前に全件検査する（途中の不正で、作成済みの issue を残して止まらないため）
+if [[ "${#SUB_BODIES[@]}" -ne "${#SUB_TITLES[@]}" || "${#SUB_OWNER_LABELS[@]}" -ne "${#SUB_TITLES[@]}" ]]; then
+  echo "エラー: SUB_TITLES・SUB_BODIES・SUB_OWNER_LABELS の要素数が一致しません。中止します。"; exit 1
+fi
+for ((i = 0; i < ${#SUB_TITLES[@]}; i++)); do
+  [[ -n "${SUB_TITLES[i]}" ]] || { echo "エラー: sub-issue の題名が空です。中止します。"; exit 1; }
+  case "${SUB_OWNER_LABELS[i]}" in
+    ""|owner:human|owner:joint) ;;
+    *) echo "エラー: sub-issue の owner ラベルは owner:human / owner:joint か空だけ受け付けます。中止します。"; exit 1 ;;
+  esac
+done
 if [[ -n "${MILESTONE}" ]]; then
   CHILD_ARGS+=(--milestone "${MILESTONE}")
 fi
@@ -409,23 +419,17 @@ CHILD_NUMBER=$(printf '%s' "${CHILD_URL}" | grep -oE '([0-9]+$)')
 [[ "${CHILD_NUMBER}" =~ ^[1-9][0-9]*$ ]] || { echo "エラー: 子 issue の番号を取得できません。中止します。"; exit 1; }
 
 # 粒度基準（既定 2h・--granularity）超で分解する場合だけ、sub-issue を作成して子 issue へ紐付ける（同じく MILESTONE を付与）。
-# HAS_SUB_ISSUES=0 の末端の子は sub-issue を一切作らない
-if [[ "${HAS_SUB_ISSUES}" == "1" ]]; then
-  # sub-issue ごとにこの値を設定し直す。親の OWNER_LABEL も前の sub-issue の値も複写しない。人手の sub-issue には "owner:human" か "owner:joint"、それ以外は空
-  SUB_OWNER_LABEL=""
-  case "${SUB_OWNER_LABEL}" in
-    ""|owner:human|owner:joint) ;;
-    *) echo "エラー: sub-issue の owner ラベルは owner:human / owner:joint か空だけ受け付けます。中止します。"; exit 1 ;;
-  esac
-  SUB_ARGS=(--title "feat: サブタスク名" --label "phase:${PHASE}")
+# 末端の子は配列が空なので、ループは 0 回で sub-issue を一切作らない
+for ((i = 0; i < ${#SUB_TITLES[@]}; i++)); do
+  SUB_ARGS=(--title "${SUB_TITLES[i]}" --label "phase:${PHASE}")
   if [[ -n "${MILESTONE}" ]]; then
     SUB_ARGS+=(--milestone "${MILESTONE}")
   fi
   # sub-issue ごとの判定結果だけを付ける（親の OWNER_LABEL は参照しない。ラベルは子孫へ継承されない）
-  if [[ -n "${SUB_OWNER_LABEL}" ]]; then
-    SUB_ARGS+=(--label "${SUB_OWNER_LABEL}")
+  if [[ -n "${SUB_OWNER_LABELS[i]}" ]]; then
+    SUB_ARGS+=(--label "${SUB_OWNER_LABELS[i]}")
   fi
-  SUB_URL=$(gh issue create "${SUB_ARGS[@]}" --body "...") \
+  SUB_URL=$(gh issue create "${SUB_ARGS[@]}" --body "${SUB_BODIES[i]}") \
     || { echo "エラー: sub-issue の作成に失敗しました。中止します。"; exit 1; }
   SUB_NUMBER=$(printf '%s' "${SUB_URL}" | grep -oE '([0-9]+$)')
   [[ "${SUB_NUMBER}" =~ ^[1-9][0-9]*$ ]] || { echo "エラー: sub-issue の番号を取得できません。中止します。"; exit 1; }
@@ -437,7 +441,7 @@ if [[ "${HAS_SUB_ISSUES}" == "1" ]]; then
     "repos/{owner}/{repo}/issues/${CHILD_NUMBER}/sub_issues" \
     -F "sub_issue_id=${SUB_ID}" \
     || { echo "エラー: sub-issue の紐付けに失敗しました。中止します。"; exit 1; }
-fi
+done
 
 # 最後に子 issue を Phase 親へ紐付ける（sub_issue_id は database id）
 CHILD_ID=$(gh api "repos/{owner}/{repo}/issues/${CHILD_NUMBER}" --jq '.id') \

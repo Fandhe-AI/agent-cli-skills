@@ -75,17 +75,17 @@ contract('付与できる owner ラベルは固定値だけで、Step 5 が他�
   const fence = fences(step(md, 5))[0].body
   const caseRe = (v) => new RegExp(`case "\\$\\{${v}\\}" in\\n\\s*""\\|owner:human\\|owner:joint\\) ;;\\n\\s*\\*\\) .*exit 1 ;;`)
   assert.match(fence, caseRe('OWNER_LABEL'))
-  // sub-issue の検証は、ブロックの内側で gh issue create の前にある
-  const blockStart = fence.indexOf('if [[ "${HAS_SUB_ISSUES}" == "1" ]]; then')
-  const block = fence.slice(blockStart)
-  assert.ok(blockStart >= 0)
-  const subCase = block.search(caseRe('SUB_OWNER_LABEL'))
-  assert.ok(subCase >= 0, 'ブロック内に SUB_OWNER_LABEL の case 検証が無い')
-  assert.ok(subCase < block.indexOf('gh issue create'), 'case 検証が gh issue create より後')
+  // sub-issue の検証は、最初の gh issue create より前（親も作らない）にある
+  const firstCreate = fence.indexOf('gh issue create')
+  const subCase = fence.search(caseRe('SUB_OWNER_LABELS\\[i\\]'))
+  assert.ok(subCase >= 0, 'SUB_OWNER_LABELS[i] の case 検証が無い')
+  assert.ok(subCase < firstCreate, 'sub-issue の case 検証が最初の gh issue create より後')
+  assert.ok(fence.search(caseRe('OWNER_LABEL')) < firstCreate)
+  assert.doesNotMatch(md, /HAS_SUB_ISSUES/)
 }, [
   ['""|owner:human|owner:joint) ;;', '""|owner:human|owner:joint|owner:evil) ;;'],
   ['中止します。"; exit 1 ;;', '中止します。" ;;'],
-  ['case "${SUB_OWNER_LABEL}" in', 'case "${OWNER_LABEL}" in'],
+  ['case "${SUB_OWNER_LABELS[i]}" in', 'case "${OWNER_LABEL}" in'],
 ])
 
 contract('人手タスクに依存する issue は ## 前提 節の行頭 - #N で宣言する', (md) => {
@@ -153,7 +153,7 @@ contract('SUB_ARGS は OWNER_LABEL を参照せず、子を持つ issue に付�
   assert.match(step5Fence(md), /子を持つ issue は空のまま/)
   assert.doesNotMatch(md, /各 sub-issue にも同じラベルを付ける/)
 }, [
-  ['SUB_ARGS+=(--label "${SUB_OWNER_LABEL}")', 'SUB_ARGS+=(--label "${OWNER_LABEL}")'],
+  ['SUB_ARGS+=(--label "${SUB_OWNER_LABELS[i]}")', 'SUB_ARGS+=(--label "${OWNER_LABEL}")'],
   ['子を持つ issue には付けない', '子を持つ issue にも付ける'],
   ['子を持つ issue は空のまま', '子を持つ issue にも付ける'],
 ])
@@ -217,21 +217,30 @@ function runBash(script, { args = [], env = {}, cmds = ['cat', 'grep'] } = {}) {
   }
 }
 
-// owner ラベルの値はシェルのソースへ埋め込まず、位置引数として渡す。
+// owner ラベルと sub-issue の定義はシェルのソースへ埋め込まず、位置引数として渡す。
 // 埋め込むと、コマンド置換を含む値が case に届く前に評価される。
+// 引数は ownerLabel・題名の件数・本文の件数・ラベルの件数・題名…・本文…・ラベル… の順。
+// subs は { title, body, label } の配列。raw は 3 つの配列を個別に渡す（長さの不一致を作る用）。
 // failTitle は、その title の `gh issue create` だけを失敗させる（#917 の指摘 5）。
 // failApi は、引数にその文字列を含む `gh api` を失敗させる。
-// hasSub は HAS_SUB_ISSUES の値（既定 0 = 末端の子）。phaseNumber が空なら PHASE_NUMBER を空にする。
-function runStep5({ ownerLabel = '', subOwnerLabel = '', fence = step5Fence(MD), failTitle = '', failApi = '', hasSub = '0', phaseNumber = '9' }) {
+// phaseNumber が空なら PHASE_NUMBER を空にする。
+function runStep5({ ownerLabel = '', subs = [], raw = null, fence = step5Fence(MD), failTitle = '', failApi = '', phaseNumber = '9' }) {
+  const t = raw?.titles ?? subs.map((x) => x.title)
+  const b = raw?.bodies ?? subs.map((x) => x.body)
+  const l = raw?.labels ?? subs.map((x) => x.label)
   const body = fence
     .replace(/^OWNER_LABEL=""/m, () => 'OWNER_LABEL="$1"')
-    .replace(/^([ \t]*)SUB_OWNER_LABEL=""/m, (_, indent) => `${indent}SUB_OWNER_LABEL="$2"`)
-    .replace(/^HAS_SUB_ISSUES=0/m, () => 'HAS_SUB_ISSUES="$3"')
-  return runBash(`PHASE=1; MILESTONE=""; PHASE_NUMBER=${phaseNumber}\n${body}\n`, {
-    args: [ownerLabel, subOwnerLabel, hasSub],
+    .replace(/^SUB_TITLES=\(\)/m, () => 'SUB_TITLES=("${T_IN[@]}")')
+    .replace(/^SUB_BODIES=\(\)/m, () => 'SUB_BODIES=("${B_IN[@]}")')
+    .replace(/^SUB_OWNER_LABELS=\(\)/m, () => 'SUB_OWNER_LABELS=("${L_IN[@]}")')
+  const pre = 'T_IN=("${@:5:$2}"); B_IN=("${@:$((5+$2)):$3}"); L_IN=("${@:$((5+$2+$3)):$4}")\n'
+  return runBash(`PHASE=1; MILESTONE=""; PHASE_NUMBER=${phaseNumber}\n${pre}${body}\n`, {
+    args: [ownerLabel, String(t.length), String(b.length), String(l.length), ...t, ...b, ...l],
     env: { FAIL_TITLE: failTitle, FAIL_API: failApi },
   })
 }
+const SUB_T = 'feat: サブタスク名'
+const sub = (label = '', title = SUB_T) => ({ title, body: 'sub body', label })
 const creates = (log) => log.filter((l) => l.startsWith('GH [issue] [create]'))
 const subCreate = (log) => creates(log).find((l) => l.includes('サブタスク名'))
 const childCreate = (log) => creates(log).find((l) => l.includes('タスク名]') && !l.includes('サブタスク名'))
@@ -251,12 +260,12 @@ test('Step 5: 子を持たない末端の子 issue だけが owner:human を持�
 })
 
 test('Step 5: 子を持つ親にはラベルを付けず、人手の末端 sub-issue にだけ付く', () => {
-  const human = runStep5({ ownerLabel: '', subOwnerLabel: 'owner:human', hasSub: '1' })
+  const human = runStep5({ subs: [sub('owner:human')] })
   assert.equal(human.status, 0, human.stderr)
   assert.ok(subCreate(human.log).includes('[--label] [owner:human]'), '人の作業の sub-issue にラベルが付かない（#888 の再発）')
   assert.ok(!childCreate(human.log).includes('owner:'), '子を持つ親にラベルが付いた')
 
-  const none = runStep5({ hasSub: '1' })
+  const none = runStep5({ subs: [sub()] })
   assert.ok(!creates(none.log).some((l) => l.includes('owner:')))
 })
 
@@ -264,7 +273,7 @@ test('Step 5 の実行テストは親（子を持つ issue）へラベルを付�
   // 親の値は拒否（最初の書き込みの前）を通り抜けた後、CHILD_ARGS へ付ける直前で入れる
   const broken = step5Fence(MD).replace('if [[ -n "${OWNER_LABEL}" ]]; then', 'OWNER_LABEL="owner:human"\nif [[ -n "${OWNER_LABEL}" ]]; then')
   assert.notEqual(broken, step5Fence(MD))
-  const r = runStep5({ subOwnerLabel: 'owner:human', fence: broken, hasSub: '1' })
+  const r = runStep5({ subs: [sub('owner:human')], fence: broken })
   assert.ok(childCreate(r.log).includes('owner:human'), '壊れた手順では親へのラベルが観測できる')
 })
 
@@ -273,48 +282,35 @@ test('Step 5: 固定値か空以外の owner ラベルは gh を呼ぶ前に拒�
     const r = runStep5({ ownerLabel: bad })
     assert.notEqual(r.status, 0, `ownerLabel=${bad} が通った`)
     assert.equal(r.log.length, 0, `ownerLabel=${bad} で gh が呼ばれた`)
-    // sub-issue の値は sub-issue ごとの検証が、その sub-issue の作成前に止める
-    const s = runStep5({ subOwnerLabel: bad, hasSub: '1' })
-    assert.notEqual(s.status, 0, `subOwnerLabel=${bad} が通った`)
-    assert.equal(subCreate(s.log), undefined, `subOwnerLabel=${bad} で sub-issue が作られた`)
-    assert.equal(phasePosts(s.log).length, 0, `subOwnerLabel=${bad} で Phase 親へ POST した`)
+    // sub-issue の値は、最初の書き込みの前（親も作らない）に止める
+    const s = runStep5({ subs: [sub(), sub(bad)] })
+    assert.notEqual(s.status, 0, `sub のラベル=${bad} が通った`)
+    assert.equal(s.log.length, 0, `sub のラベル=${bad} で gh が呼ばれた: ${s.log.join(' / ')}`)
   }
 })
 
 test('Step 5: 子を持つ issue への owner ラベル指定は、書き込み 0 回で止まる', () => {
   for (const ownerLabel of ['owner:human', 'owner:joint']) {
-    const r = runStep5({ ownerLabel, hasSub: '1' })
+    const r = runStep5({ ownerLabel, subs: [sub()] })
     assert.notEqual(r.status, 0, `ownerLabel=${ownerLabel} が通った`)
     assert.equal(r.log.length, 0, `gh が呼ばれた: ${r.log.join(' / ')}`)
   }
 })
 
-test('Step 5: sub-issue のブロックを繰り返すと、それぞれ自分のラベルだけが付く', () => {
-  const good = step5Fence(MD)
-  const open = 'if [[ "${HAS_SUB_ISSUES}" == "1" ]]; then'
-  const start = good.indexOf(open)
-  const end = good.indexOf('\n# 最後に子 issue')
-  assert.ok(start >= 0 && end > start)
-  const block = good.slice(start, end)
-  const assign = '  SUB_OWNER_LABEL=""'
-  assert.ok(block.includes(assign))
-  const human = block.replace(assign, '  SUB_OWNER_LABEL="owner:human"')
-  const fence = good.slice(0, end) + '\n' + human + good.slice(end)
-  // 先頭のブロックは空のまま、2 件目の複製が人手
-  const r = runStep5({ fence, hasSub: '1' })
+test('Step 5: 複数の sub-issue には、それぞれ自分のラベルだけが付く', () => {
+  // 自動 → 人手、人手 → 自動の両順で、前後のラベルが漏れない
+  const r = runStep5({ subs: [sub('', 'feat: サブタスク名1'), sub('owner:human', 'feat: サブタスク名2')] })
   assert.equal(r.status, 0, r.stderr)
   const subs = creates(r.log).filter((l) => l.includes('サブタスク名'))
   assert.equal(subs.length, 2)
-  assert.ok(!subs[0].includes('owner:'), `1 件目に前後のラベルが付いた: ${subs[0]}`)
-  assert.ok(subs[1].includes('[--label] [owner:human]'), `2 件目に自分のラベルが付かない: ${subs[1]}`)
+  assert.ok(subs[0].includes('[feat: サブタスク名1]') && !subs[0].includes('owner:'), `1 件目に前後のラベルが付いた: ${subs[0]}`)
+  assert.ok(subs[1].includes('[feat: サブタスク名2]') && subs[1].includes('[--label] [owner:human]'), `2 件目に自分のラベルが付かない: ${subs[1]}`)
   // 作成・id 取得・紐付けが sub-issue ごとに独立している（2 件目の紐付けの抜け・1 件目の id の使い回しを検出する）
   assertLinkOrder(r.log, 2)
-  // 逆順（人手が先）でも、後ろの自動の sub-issue にラベルが漏れない
-  const fence2 = good.slice(0, start) + human + '\n' + block + good.slice(end)
-  const r2 = runStep5({ fence: fence2, hasSub: '1' })
+  const r2 = runStep5({ subs: [sub('owner:joint', 'feat: サブタスク名1'), sub('', 'feat: サブタスク名2')] })
   assert.equal(r2.status, 0, r2.stderr)
   const subs2 = creates(r2.log).filter((l) => l.includes('サブタスク名'))
-  assert.ok(subs2[0].includes('owner:human'))
+  assert.ok(subs2[0].includes('[--label] [owner:joint]'))
   assert.ok(!subs2[1].includes('owner:'), `前の sub-issue のラベルが漏れた: ${subs2[1]}`)
   assertLinkOrder(r2.log, 2)
 })
@@ -370,9 +366,9 @@ test('Step 5: コマンド置換を含む owner ラベルは評価されず、�
     assert.notEqual(o.status, 0)
     assert.equal(o.log.length, 0)
     assert.ok(!existsSync(mark), 'ownerLabel のコマンド置換が評価された')
-    const s = runStep5({ subOwnerLabel: payload, hasSub: '1' })
+    const s = runStep5({ subs: [sub(payload)] })
     assert.notEqual(s.status, 0)
-    assert.equal(subCreate(s.log), undefined)
+    assert.equal(s.log.length, 0)
     assert.ok(!existsSync(mark), 'subOwnerLabel のコマンド置換が評価された')
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -400,7 +396,7 @@ function assertLinkOrder(log, n) {
 }
 
 test('Step 5: 分解ありの成功時、Phase 親への POST は sub-issue の紐付けより後に 1 回だけ', () => {
-  const r = runStep5({ hasSub: '1' })
+  const r = runStep5({ subs: [sub()] })
   assert.equal(r.status, 0, r.stderr)
   const posts = linkPosts(r.log)
   assert.equal(posts.length, 2, posts.join(' / '))
@@ -411,8 +407,8 @@ test('Step 5: 分解ありの成功時、Phase 親への POST は sub-issue の�
 })
 
 test('Step 5: sub-issue の作成失敗・紐付け失敗はどちらも非ゼロで止まり、Phase 親へ POST しない', () => {
-  for (const opt of [{ failTitle: 'feat: サブタスク名' }, { failApi: 'issues/5/sub_issues' }]) {
-    const r = runStep5({ hasSub: '1', ...opt })
+  for (const opt of [{ failTitle: SUB_T }, { failApi: 'issues/5/sub_issues' }]) {
+    const r = runStep5({ subs: [sub()], ...opt })
     assert.notEqual(r.status, 0, JSON.stringify(opt))
     assert.equal(phasePosts(r.log).length, 0, `${JSON.stringify(opt)}: Phase 親へ POST した`)
   }
@@ -425,22 +421,34 @@ test('Step 5: Phase 親への POST の失敗で非ゼロになる', () => {
 })
 
 test('Step 5: 末端の子は sub-issue を作らず、Phase 親への POST が 1 回', () => {
-  const r = runStep5({ hasSub: '0' })
+  const r = runStep5({})
   assert.equal(r.status, 0, r.stderr)
   assert.equal(subCreate(r.log), undefined)
   assert.equal(linkPosts(r.log).length, 1)
   assert.equal(phasePosts(r.log).length, 1)
 })
 
-test('Step 5: HAS_SUB_ISSUES が不正、または PHASE_NUMBER が空なら書き込み 0 回で止まる', () => {
-  for (const hasSub of ['', '2', 'yes', '1; true']) {
-    const r = runStep5({ hasSub })
-    assert.notEqual(r.status, 0, `hasSub=${hasSub} が通った`)
-    assert.equal(r.log.length, 0, `hasSub=${hasSub} で gh が呼ばれた`)
-  }
+test('Step 5: PHASE_NUMBER が空なら書き込み 0 回で止まる', () => {
   const r = runStep5({ phaseNumber: '' })
   assert.notEqual(r.status, 0)
   assert.equal(r.log.length, 0)
+})
+
+test('Step 5: sub-issue の定義が不正なら、親も作らず gh を 0 回呼んで止まる', () => {
+  const cases = {
+    '2 件目のラベルが不正': { subs: [sub(), sub('owner:evil')] },
+    '配列の長さが違う（本文が足りない）': { raw: { titles: [SUB_T, SUB_T], bodies: ['b'], labels: ['', ''] } },
+    '配列の長さが違う（ラベルが多い）': { raw: { titles: [SUB_T], bodies: ['b'], labels: ['', ''] } },
+    '配列の長さが違う（題名だけ空）': { raw: { titles: [], bodies: ['b'], labels: [''] } },
+    '題名が空': { subs: [sub('', '')] },
+    '2 件目の題名が空': { subs: [sub(), sub('', '')] },
+  }
+  for (const [name, input] of Object.entries(cases)) {
+    const r = runStep5(input)
+    assert.notEqual(r.status, 0, `${name} が通った`)
+    assert.equal(r.log.length, 0, `${name}: gh が呼ばれた: ${r.log.join(' / ')}`)
+    assert.match(r.stdout, /エラー: .*中止します。/, name)
+  }
 })
 
 test('Step 5: 子 issue・sub-issue の番号が数字でなければ書き込みに進まない', () => {
@@ -448,15 +456,15 @@ test('Step 5: 子 issue・sub-issue の番号が数字でなければ書き込�
   // URL の末尾から番号を取れない形（番号が空になる）にして、検査が止めることを確かめる
   const noNum = good.replaceAll("grep -oE '([0-9]+$)'", "grep -oE '([a-z]+$)'")
   assert.notEqual(noNum, good)
-  for (const hasSub of ['0', '1']) {
-    const r = runStep5({ fence: noNum, hasSub })
-    assert.notEqual(r.status, 0, `hasSub=${hasSub}`)
+  for (const subs of [[], [sub()]]) {
+    const r = runStep5({ fence: noNum, subs })
+    assert.notEqual(r.status, 0, `subs=${subs.length}`)
     assert.equal(linkPosts(r.log).length, 0)
   }
   // sub-issue だけ番号が取れない形: 子の番号は通り、sub-issue の検査で止まる
   const subOnly = good.replace("SUB_NUMBER=$(printf '%s' \"${SUB_URL}\" | grep -oE '([0-9]+$)'", "SUB_NUMBER=$(printf '%s' \"${SUB_URL}\" | grep -oE '([a-z]+$)'")
   assert.notEqual(subOnly, good)
-  const r = runStep5({ fence: subOnly, hasSub: '1' })
+  const r = runStep5({ fence: subOnly, subs: [sub()] })
   assert.notEqual(r.status, 0)
   assert.equal(linkPosts(r.log).length, 0)
 })
@@ -490,7 +498,7 @@ test('Step 5: 子 issue の作成失敗で番号抽出にも後続の書き込�
 })
 
 test('Step 5: sub-issue の作成失敗で後続の書き込みに進まない', () => {
-  const r = runStep5({ failTitle: 'feat: サブタスク名', hasSub: '1' })
+  const r = runStep5({ failTitle: SUB_T, subs: [sub()] })
   assert.notEqual(r.status, 0)
   const last = r.log[r.log.length - 1]
   assert.ok(last.includes('サブタスク名'), `失敗した create が最後の呼び出しではない: ${last}`)
@@ -503,7 +511,7 @@ test('Step 5: 失敗検査の無い手順では失敗後も書き込みが続く
   assert.notEqual(broken, good)
   const c = runStep5({ failTitle: 'feat: タスク名', fence: broken })
   assert.ok(c.log.length > 1, '壊れた手順では失敗後も gh が呼ばれる')
-  const s = runStep5({ failTitle: 'feat: サブタスク名', fence: broken, hasSub: '1' })
+  const s = runStep5({ failTitle: SUB_T, fence: broken, subs: [sub()] })
   assert.ok(!s.log[s.log.length - 1].includes('サブタスク名'))
 })
 
@@ -513,16 +521,16 @@ test('Step 5 の実行テストは複写する壊れた手順で失敗する', (
   const good = step5Fence(MD)
   const a = good.indexOf('SUB_ARGS=(')
   const b = good.indexOf('SUB_URL=')
-  const copied0 = good.slice(0, a) + good.slice(a, b).replaceAll('SUB_OWNER_LABEL', 'OWNER_LABEL') + good.slice(b)
+  const copied0 = good.slice(0, a) + good.slice(a, b).replaceAll('SUB_OWNER_LABELS[i]', 'OWNER_LABEL') + good.slice(b)
   // 複写を観測できるよう、親の値と分解の組み合わせを拒否する部分も外す
-  const guard = /if \[\[ "\$\{HAS_SUB_ISSUES\}" == "1" && -n "\$\{OWNER_LABEL\}" \]\]; then\n[^\n]*\nfi\n/
+  const guard = /if \[\[ "\$\{#SUB_TITLES\[@\]\}" -gt 0 && -n "\$\{OWNER_LABEL\}" \]\]; then\n[^\n]*\nfi\n/
   assert.match(copied0, guard)
   const broken = copied0.replace(guard, '')
   assert.notEqual(broken, copied0)
   assert.notEqual(broken, step5Fence(MD))
-  const copied = runStep5({ ownerLabel: 'owner:human', subOwnerLabel: '', fence: broken, hasSub: '1' })
+  const copied = runStep5({ ownerLabel: 'owner:human', subs: [sub()], fence: broken })
   assert.ok(subCreate(copied.log).includes('owner:human'), '壊れた手順では複写が観測できる')
-  const human = runStep5({ ownerLabel: '', subOwnerLabel: 'owner:human', fence: broken, hasSub: '1' })
+  const human = runStep5({ subs: [sub('owner:human')], fence: broken })
   assert.ok(!subCreate(human.log).includes('owner:human'), '壊れた手順では人手の sub-issue にラベルが付かない')
 })
 
