@@ -10,10 +10,12 @@
 # 使い方: create-phase-issues.sh --root <n> --phase <N> --spec <spec.json> --state <状態ファイル>
 #                                [--phase-number <n>] [--milestone <名前>]
 #   --root          ルート issue 番号（正整数）
-#   --phase         Phase 番号 N（数字。phase:N ラベル・feat(phase-N): 題名に使う）
+#   --phase         Phase 番号 N（正整数・先頭 0 なし。phase:N ラベル・feat(phase-N): 題名に使う。01 と 1 を別の Phase に
+#                   しないため先頭 0 は拒否する）
 #   --spec          spec のパス（下記）。開始時に 1 回だけ読み、以降は複製を使う
-#   --state         状態ファイルのパス（無ければ作る）。途中で止まったら同じ spec と同じ状態ファイルで再実行する。
-#                   実行中は隣に <状態ファイル>.lock（ディレクトリ）を作り、同じ状態ファイルでの並行実行を拒否する
+#   --state         状態ファイルのパス（無ければ作る。シンボリックリンクは不可）。途中で止まったら同じ spec と同じ
+#                   状態ファイルで再実行する。実行中は隣に <状態ファイル>.lock（ディレクトリ）を作り、同じ状態ファイルでの
+#                   並行実行を拒否する
 #   --phase-number  再利用する Phase 親の番号（任意）。ルート直下の open な issue でなければ拒否する。省略時は
 #                   ルート直下の open で、題名が feat(phase-N): で始まり phase:N ラベルを持つ最初の issue を再利用する
 #   --milestone     付ける milestone 名（任意）。spec の milestone と両方あって値が違えば拒否する。
@@ -22,27 +24,36 @@
 # spec（JSON。未知のキーは拒否）:
 #   {"milestone": "<名前・任意>",
 #    "phase": {"title": "feat(phase-N): …", "body": "…"},      … Phase 親を新設するときだけ使う
-#    "children": [{"title", "body", "owner", "depends_on": [先行する child の添字], "depends_on_issues": [既存 issue 番号],
-#                  "subs": [{"title", "body", "owner", "depends_on": [同じ親の先行 sub の添字],
-#                            "depends_on_children": [親 child より前の child の添字], "depends_on_issues": […]}]}]}
+#    "children": [{"title", "body", "owner", "depends_on": [要素のパス], "depends_on_issues": [既存 issue 番号],
+#                  "subs": [{"title", "body", "owner", "depends_on": [要素のパス], "depends_on_issues": […]}]}]}
 #   owner は "" / "owner:human" / "owner:joint" のどれか（省略は ""）。sub を持つ child の owner は "" でなければ拒否する
 #   （Issue #904。子を持つ issue に owner ラベルを付けず、sub の owner は sub ごとの値だけを使う。親から複写しない）。
-#   depends_on 等の配列のキーは、省略だけを空配列とみなす（null・false 等は配列ではないとして拒否する）。
-#   implement-issue-tree は親の依存を子へ継承しないため、先行する child（人手の作業等）に依存する sub は
-#   depends_on_children で sub 自身に依存を持たせる。
+#   depends_on は spec 内の要素を状態ファイルと同じパス（children[i] は "c<i>"、children[i].subs[j] は "c<i>.s<j>"）で
+#   指す。指せるのは作成順（下記）で自分より先に作られる要素だけで、sub から自分の親 child（祖先）は指せない。別の親の
+#   sub・先行する child・同じ親の先行する sub をどれも同じ書き方で指す。spec の外の issue は depends_on_issues に番号で書く。
+#   配列のキーは、省略だけを空配列とみなす（null・false 等は配列ではないとして拒否する）。
+#   implement-issue-tree は親の依存を子へ継承しないため、先行する要素（人手の作業等）に依存する sub は、sub 自身の
+#   depends_on に書く。
 #
-# 処理順: 引数 → gh・jq → spec の全件検証 → ロック → 状態ファイルの照合 → 対象リポジトリの確定（最初の gh 呼び出し）と
-#         状態ファイルのリポジトリとの照合 → 読み取り（ルート直下・Phase 親の探索と再確認）→ ラベルの確保 → 起票と紐付け。
-#         spec か状態ファイルが 1 つでも不正なら gh を 1 回も呼ばずに止める。
+# 処理順: 引数 → gh・jq → spec の全件検証（owner の値を含む）→ ロック → 状態ファイルの照合（番号の重複を含む）→
+#         対象リポジトリの確定（最初の gh 呼び出し）と状態ファイルのリポジトリとの照合 → 読み取り（ルート・ルート直下・
+#         Phase 親の探索と再確認・状態ファイルの番号の実物との照合・milestone の実在）→ 状態ファイルのヘッダ・ラベルの確保
+#         （最初の書き込み）→ 起票と紐付け。spec か状態ファイルが 1 つでも不正なら gh を 1 回も呼ばずに止め、読み取りで
+#         分かる不備（下の終了コード 1）では書き込まずに止める。
 #         起票と紐付けは下から: child を作る → その sub を spec 順に作って child へ紐付ける → child を Phase 親へ紐付ける
 #         → 全 child が済んでから Phase 親をルートへ紐付ける（新設した Phase 親が子の無いまま実装候補にならないように）。
 #
 # 状態ファイル（JSON Lines。1 行目はヘッダ
-#   {"v":2,"root":n,"phase":"N","milestone":"<確定した milestone。無ければ空>","repo":"<host>/<owner>/<repo>"}、
+#   {"v":3,"root":n,"phase":"N","milestone":"<確定した milestone。無ければ空>","repo":"<host>/<owner>/<repo>"}、
 #   以降は作成・採用した issue を 1 件ずつ追記）:
 #   {"key": "phase" | "c<i>" | "c<i>.s<j>", "number": n, "created": true|false, "spec": <作成に使った要素>,
 #    "subs": <作成時の sub の件数。c<i> だけ>}
-#   再実行時は記録済みの番号を再利用して作り直さない。root・phase・milestone・repo の違い、spec に無いキー（要素数が減った等）、
+#   再実行時は記録済みの番号を再利用して作り直さない。ただし番号は人が足した行（"number":0 の置き換え）のことがあるので
+#   信用しない: 別のキーと同じ番号・ルートと同じ番号は gh を呼ぶ前に止め、記録済みの番号は最初の書き込みの前に実物を読んで、
+#   対象リポジトリの open な issue（PR ではない）で、題名が spec の要素と一致する（前後の空白は除いて比べる。GitHub が
+#   題名の前後の空白を落とすため）ことを確かめる（再利用した既存の Phase 親は題名が spec に無いので、ルート直下の open な
+#   issue であることだけを確かめる）。
+#   root・phase・milestone・repo の違い、spec に無いキー（要素数が減った等）、
 #   作成済み要素の内容の変更（並べ替えを含む）、作成済みの子の sub の件数の変更（葉の子に sub を足す・sub を足す・
 #   減らす）は食い違いとして止める（葉で作った子は Phase 親へ紐付け済みのことがあり、後から sub を足すと sub の
 #   揃わない子がルートから辿れてしまうため）。許すのは未作成の要素の変更と、children の末尾への子の追加、
@@ -53,28 +64,47 @@
 #   - 対象リポジトリは開始時に gh repo view で 1 回だけ決め、以降の gh 呼び出しはすべて --repo <host>/<owner>/<repo>
 #     か `gh api --hostname <host> repos/<owner>/<repo>/…` で明示する（{owner}/{repo} の解決に頼らない）。
 #   - 題名・本文はシェルで再評価しない（jq から一時ファイルへ直接書き、gh へは引数 1 つ / --body-file で渡す）。
-#   - 依存は `## 前提` 節を本文の末尾に足して行頭 `- #N` で全件書く。番号は作成時に得た検証済みの番号と
-#     depends_on_issues だけから組み立てる。本文のコードフェンスが閉じていない spec と、implement-issue-tree が本文から
+#   - 依存は `## 前提` 節を本文の末尾に足して行頭 `- #N` で全件書く。番号は状態ファイルに記録した検証済みの番号
+#     （depends_on のパスで引く）と depends_on_issues だけから組み立てる。本文のコードフェンスが閉じていない spec と、implement-issue-tree が本文から
 #     依存として拾う表現（依存の見出し・`Depends on #N`・兄弟のタスク ID の完了後・前の工程 等）を持つ spec は拒否する。
 #     抽出規則は implement-issue-tree の scripts/lib/declared-deps-lib.sh の写しを下の jq に持つ（同居しない配置が
 #     あるので source しない。規則を変えたら両方を直す。dev/create-issue-tree/tests が実物と突き合わせる）。
 #   - 再開時は状態ファイルの Phase 親を今回の読み取りで確かめ直す（閉じられた・ルートから外された親へは起票しない）。
 #   - 紐付けの前に親の sub_issues（全ページ）を読み、紐付いていれば POST しない。POST が失敗しても直後に読み直して
-#     紐付いていれば成功とみなす（保存後に応答が途切れた場合）。
+#     紐付いていれば成功とみなす（保存後に応答が途切れた場合）。sub_issues の要素は repository_url の末尾が
+#     /repos/<owner>/<repo>（大小を区別しない）のものだけを対象リポジトリの issue とする（別リポジトリの sub-issue は
+#     番号が同じでも別物。紐付けの確認・Phase 親の判定から除く。repository_url の無い要素も除く）。
+#   - ラベル名は GitHub と同じく大小を区別せずに比べる（既存の Phase:1 を phase:1 として確保・判定する）。
 #   - ラベル（phase:N と spec が使う owner ラベル）は最初の issue 作成より前に確保する。確保できなければ issue を作らない。
+#   - milestone を付ける場合は、open な milestone に同じ題名（完全一致）があることを最初の書き込みの前に確かめる。
 #   - 再利用する Phase 親の milestone は未設定のときだけ spec の値を設定し、別の値が付いていれば上書きしない。
 #   - 一時ファイルと自分が取ったロックは成否によらず削除する（trap は mktemp・ロックより先に登録）。
+#   - ルートは対象リポジトリの確定直後、最初の書き込みより前に読み、open な issue（PR ではない）でなければ止める
+#     （SKILL.md Step 2.5 の確認を経ずに Step 5 だけを再実行しても、閉じたルートや PR の下へ起票しない）。
+#   - 状態ファイル・ロック・一時ファイルは利用者専用にする（umask 077。既存の状態ファイルはグループ・他者の権限を外す）。
+#     状態ファイルは spec の題名・本文を写して持つため、共有の一時ディレクトリでも他の利用者に読ませない。
 #
 # 終了コード: 0 完了 / 1 引数・spec・状態ファイルの不正、ロックが既にある、状態ファイルと対象リポジトリの食い違い、
-#            Phase 親が不適（指定した親・状態ファイルの親が閉じている・ルート直下に無い）（この実行では GitHub へ
-#            書き込んでいない）/ 2 前提不備（gh・jq が使えない）/
+#            ルートが open な issue でない（closed・PR）、Phase 親が不適（指定した親・状態ファイルの親が閉じている・
+#            ルート直下に無い）、状態ファイルの番号が実物と合わない（題名の違い・closed・PR・別リポジトリ）、milestone が
+#            open で実在しない（この実行では GitHub へ書き込んでいない）/ 2 前提不備（gh・jq が使えない）/
 #            3 GitHub 操作の失敗（対象リポジトリの確定・読み取り・ラベル・作成・番号の抽出・紐付け・状態ファイルへの追記。
-#              途中まで作成済みのことがあるので、同じ spec と状態ファイルで再実行する）。
+#              途中まで作成済みのことがあるので、同じ spec と状態ファイルで再実行する。作成と記録の間の失敗は下記）/
+#            129・130・143 HUP・INT・TERM で中断（途中まで作成済みのことがある。issue の作成中だった場合は下記）。
 # 成功時の stdout 最終行: result=created root=<n> phase=<N> phase_number=<n> children=<k>。エラーは stderr へ出す。
 #
-# 既知の限界: issue の作成が成功してから状態ファイルへ追記するまでの間に落ちた場合と、作成の応答から番号を
-#   取り出せなかった場合は、再実行で同じ要素をもう一度作る。先に作られた issue はどこにも紐付かないまま残る
-#   （ルートから辿れないので implement-issue-tree の対象にはならない。stderr に出した URL を見て閉じる）。
+# 作成と記録の間の失敗（exit 3。stderr に状態ファイルへ記録する 1 行の JSON を出す）:
+#   - 番号が分かる追記の失敗: 作った issue の番号入りの行を出す。書けない原因を直し、状態ファイルの末尾の書きかけの行
+#     （最後の改行より後ろ）を消してからその行を足し、再実行する。
+#   - 番号が分からない失敗（作成の失敗・番号の抽出の失敗）: "number":0 の行を出す。実物を確かめ、作られていれば 0 を
+#     その番号に置き換えて足し、作られていなければ何も足さずに再実行する（0 のまま足すと解析できない行として止まる。
+#     別の要素の番号・無関係な issue の番号を書くと、再実行が上の照合で止まる）。
+# issue の作成中の HUP・INT・TERM（exit 129・130・143）: bash は gh の終了を待ってから trap を動かすので、gh が URL を
+#   出していれば番号を取り出して状態ファイルへ記録し、記録したことを stderr に書いて終える（記録できなければ番号入りの行を
+#   出す）。gh も止められて番号が分からなければ、上と同じ "number":0 の行と案内を出す。
+# 既知の限界: 記録せずに再実行すると同じ要素をもう一度作り、先に作られた issue はどこにも紐付かないまま残る
+#   （ルートから辿れないので implement-issue-tree の対象にはならない。見つけたら閉じる）。issue の作成が成功してから
+#   追記するまでの間にプロセスが trap を通らずに落ちた場合（SIGKILL 等）は stderr の行が出ないので、同じく実物を確かめて記録する。
 #   SIGKILL 等で trap が動かずに終わるとロックが残る（次の実行が exit 1 で知らせるので、実行中でないことを確かめて消す）。
 #   兄弟のタスク ID の規則は、実際の兄弟の ID（既存の子・別 Phase の親を含む）ではなく ID の形全般で判定するので、
 #   実物の抽出より広く拒否する（拒否された表現は言い換える）。
@@ -82,6 +112,8 @@
 # set -e は使わない。各所の `|| die ...` で失敗を明示処理する。単体実行用であり source しない。
 # bash 3.2（macOS 標準）で動くよう、連想配列・mapfile・${var,,}・flock を使わない。
 set -uo pipefail
+# 作るファイル・ディレクトリ（状態ファイル・ロック・一時ファイル）を利用者専用にする（呼び出し元の umask に依らない）
+umask 077
 
 die() {
   local code="$1"
@@ -120,15 +152,22 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ "${ROOT_NUMBER}" =~ ^[1-9][0-9]*$ ]] || die 1 "--root は正整数で指定してください。${USAGE}"
-[[ "${PHASE}" =~ ^[0-9]+$ ]] || die 1 "--phase は数字で指定してください。${USAGE}"
+[[ "${PHASE}" =~ ^[1-9][0-9]*$ ]] || die 1 "--phase は先頭 0 の無い正整数で指定してください（01・0 は不可）。${USAGE}"
 [[ -z "${PHASE_NUMBER_ARG}" || "${PHASE_NUMBER_ARG}" =~ ^[1-9][0-9]*$ ]] \
   || die 1 "--phase-number は正整数で指定してください。"
 [[ -n "${SPEC}" ]] || die 1 "--spec がありません。${USAGE}"
 [[ -n "${STATE}" ]] || die 1 "--state がありません。${USAGE}"
 [[ -f "${SPEC}" && -r "${SPEC}" ]] || die 1 "spec を読めません: ${SPEC}"
-if [[ -e "${STATE}" ]]; then
-  [[ -f "${STATE}" && -r "${STATE}" && -w "${STATE}" ]] || die 1 "状態ファイルが読み書きできる通常のファイルではありません: ${STATE}"
+# 状態ファイルはシンボリックリンクを辿らない（共有の一時ディレクトリで、他人が置いたリンク先へ書き込まないように）
+if [[ -L "${STATE}" ]]; then
+  die 1 "状態ファイルにシンボリックリンクは使えません: ${STATE}"
+elif [[ -e "${STATE}" ]]; then
+  [[ -f "${STATE}" ]] || die 1 "状態ファイルが通常のファイルではありません: ${STATE}"
   [[ "${SPEC}" -ef "${STATE}" ]] && die 1 "spec と状態ファイルに同じファイルは使えません。"
+  # 前回の実行や利用者が作った既存のファイルは umask の対象外なので、グループ・他者の権限を外してから使う
+  # （空のファイルも。ヘッダを > で書いてもモードは変わらない）。所有者が違う等で外せなければ使わない
+  chmod go-rwx "${STATE}" 2>/dev/null || die 1 "状態ファイルのグループ・他者の権限を外せません（所有者が違う等）: ${STATE}"
+  [[ -r "${STATE}" && -w "${STATE}" ]] || die 1 "状態ファイルを読み書きできません: ${STATE}"
 else
   STATE_DIR=$(dirname "${STATE}")
   [[ -d "${STATE_DIR}" && -w "${STATE_DIR}" ]] || die 1 "状態ファイルを作るディレクトリに書けません: ${STATE_DIR}"
@@ -140,26 +179,61 @@ command -v jq >/dev/null 2>&1 || die 2 "jq が見つかりません。"
 
 # trap を mktemp・ロックより先に登録する（2 回目の mktemp 失敗でも作成済みファイルを削除するため）。
 # ロックは自分が作った場合（LOCK_HELD=1）だけ消す（拒否された 2 本目が 1 本目のロックを消さないように）。
-# INT・TERM・HUP は exit へ置き換え、EXIT の trap を通す。
+# INT・TERM・HUP は on_signal で作成中の issue の記録を済ませてから exit し、EXIT の trap を通す。
 # 一時ファイルの場所は雛形で明示する（macOS の mktemp は引数無しだと TMPDIR を無視して /var/folders に作り、テストが
 # TMPDIR を見ても残存を検出できない）
 SPEC_SNAP=''
 BODY_FILE=''
+OUT_FILE=''
 LOCK_DIR="${STATE}.lock"
 LOCK_HELD=0
+# 作成中の要素のキー（gh issue create を呼ぶ直前に入れ、状態ファイルへ記録したら空にする）と、取り出した番号
+CUR_KEY=''
+CUR_NUMBER=''
 cleanup() {
-  rm -f "${SPEC_SNAP}" "${BODY_FILE}"
+  rm -f "${SPEC_SNAP}" "${BODY_FILE}" "${OUT_FILE}"
   if [[ "${LOCK_HELD}" == 1 ]]; then
     rm -f "${LOCK_DIR}/owner"
     rmdir "${LOCK_DIR}" 2>/dev/null
   fi
 }
+# HUP・INT・TERM の処理。作成中の要素（CUR_KEY）があれば、gh の出力（OUT_FILE）から番号を取り出して状態ファイルへ記録し、
+# 記録できたかを stderr に書く。番号が分からなければ "number":0 の記録用の行と案内を出す。state_add・die は使わない
+# （それらの exit 3 でシグナルの終了コードを置き換えないため）。ここで使う関数（state_num 等）は後で定義するが、
+# CUR_KEY が入るのはそれらの定義の後なので、空のときは呼ばない
+on_signal() {
+  local code="$1" name="$2" key="${CUR_KEY}" n="${CUR_NUMBER}" line=''
+  trap '' HUP INT TERM
+  CUR_KEY=''
+  if [[ -z "${key}" ]]; then
+    echo "中断: ${name} を受けた（issue の作成中ではない）。同じ spec と状態ファイルで再実行する。" >&2
+    exit "${code}"
+  fi
+  [[ -n "${n}" ]] || n=$(number_from_out) || n=''
+  if [[ -n "$(state_num "${key}" 2>/dev/null)" ]]; then
+    echo "中断: ${name} を受けた。作成中だった ${key} は状態ファイルに記録済み。同じ spec と状態ファイルで再実行する。" >&2
+  elif [[ -n "${n}" ]]; then
+    if line=$(state_line "${key}" "${n}" true) && printf '%s\n' "${line}" >>"${STATE}"; then
+      echo "中断: ${name} を受けた。作成中だった ${key} → #${n} を状態ファイル ${STATE} へ記録した。同じ spec と状態ファイルで再実行する。" >&2
+    else
+      {
+        echo "中断: ${name} を受けた。${key} → #${n} は作成済みで、状態ファイル ${STATE} へ記録できなかった（このまま再実行すると二重に作る）。"
+        echo "復旧: 書けない原因を直し、状態ファイルの末尾に書きかけの行（最後の改行より後ろ）があれば消してから、次の 1 行を末尾に足して同じ spec と状態ファイルで再実行する（題名・本文を含むので、シェルへ埋め込まずファイルの編集で足す）:"
+        if [[ -n "${line}" ]]; then printf '%s\n' "${line}"; else echo "  （記録する行を組み立てられなかった。#${n} を閉じてから再実行する）"; fi
+      } >&2
+    fi
+  else
+    report_unknown_number "${key}" "中断: ${name} を受けた。${key} の issue 作成の途中で、作られたかは分からない。"
+  fi
+  exit "${code}"
+}
 trap cleanup EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'on_signal 129 HUP' HUP
+trap 'on_signal 130 INT' INT
+trap 'on_signal 143 TERM' TERM
 SPEC_SNAP=$(mktemp "${TMPDIR:-/tmp}/cpi.XXXXXX") || die 1 "一時ファイルを作成できません。中止します。"
 BODY_FILE=$(mktemp "${TMPDIR:-/tmp}/cpi.XXXXXX") || die 1 "一時ファイルを作成できません。中止します。"
+OUT_FILE=$(mktemp "${TMPDIR:-/tmp}/cpi.XXXXXX") || die 1 "一時ファイルを作成できません。中止します。"
 
 # spec は開始時に 1 回だけ読み、以降は複製を使う（実行中にファイルが書き換わっても検証済みの内容で起票する）
 jq . "${SPEC}" >"${SPEC_SNAP}" 2>/dev/null || die 1 "spec を JSON として解析できません: ${SPEC}"
@@ -217,7 +291,12 @@ def ctrl: explode | any(.[]; . < 32 or . == 127);
 def ownerof: if has("owner") then .owner else "" end;
 # 配列のキーは省略だけを空配列にする（`// []` は false・null も置き換えてしまう。値の型は spec の検証で配列に限る）
 def arr($k): if has($k) then .[$k] else [] end;
-def norm: {title, body, owner: ownerof, depends_on: arr("depends_on"), depends_on_children: arr("depends_on_children"), depends_on_issues: arr("depends_on_issues")};
+def norm: {title, body, owner: ownerof, depends_on: arr("depends_on"), depends_on_issues: arr("depends_on_issues")};
+# 要素のパス（"c<i>" / "c<i>.s<j>"。状態ファイルのキーと同じ）を作成順の位置 [i, j] にする（child の j は -1）。
+# 作成順は phase → c0 → c0.s0 → c0.s1 → … → c1 → … なので、位置の辞書順の大小がそのまま作成の前後になる。形式が違えば null
+def refpos: if type != "string" then null
+  else (capture("^c(?<i>0|[1-9][0-9]{0,5})(\\.s(?<j>0|[1-9][0-9]{0,5}))?$") // null)
+    | if . == null then null else [(.i | tonumber), (if .j == null then -1 else (.j | tonumber) end)] end end;
 def elem($k):
   if $k == "phase" then (.phase | {title, body})
   else ($k | capture("^c(?<i>[0-9]+)(\\.s(?<j>[0-9]+))?$")) as $c
@@ -230,7 +309,8 @@ JQ
 
 # ---- spec の全件検証（gh を呼ぶ前に、エラーをすべて列挙して止める）----
 IFS= read -r -d '' JQ_VALIDATE <<'JQ' || true
-def keyerr($p; $allowed): [keys[] | select(. as $k | any($allowed[]; . == $k) | not) | "\($p).\(.): 未知のキー"];
+def keyerr($p; $allowed): [keys[] | select(. as $k | any($allowed[]; . == $k) | not)
+  | "\($p).\(.): 未知のキー" + (if . == "depends_on_children" then "（廃止。依存は depends_on に要素のパス \"c<i>\" / \"c<i>.s<j>\" で書く）" else "" end)];
 def chk_title($p):
   if type != "string" then ["\($p).title: 文字列ではない"]
   elif test("\\A\\s*\\z") then ["\($p).title: 空"]
@@ -244,41 +324,53 @@ def chk_body($p):
   elif length > 60000 then ["\($p).body: 60000 文字を超える"]
   else scanbody as $r
     | (if $r.fence != null then ["\($p).body: コードフェンス（\($r.fence)）が閉じていない"] else [] end)
-    + (if $r.dep then ["\($p).body: 依存の見出し（前提・依存・Depends on 等）を本文に書かない。依存は depends_on / depends_on_children / depends_on_issues に書く"] else [] end)
-    + (if ($r.deps | length) > 0 then ["\($p).body: implement-issue-tree に依存として読まれる表現がある（Depends on #N・blocked by #N・タスク ID〔A-1 等〕の完了後・after A-1・前の工程 等。コード・引用の外）。言い換え、依存は depends_on / depends_on_children / depends_on_issues に書く"] else [] end)
+    + (if $r.dep then ["\($p).body: 依存の見出し（前提・依存・Depends on 等）を本文に書かない。依存は depends_on / depends_on_issues に書く"] else [] end)
+    + (if ($r.deps | length) > 0 then ["\($p).body: implement-issue-tree に依存として読まれる表現がある（Depends on #N・blocked by #N・タスク ID〔A-1 等〕の完了後・after A-1・前の工程 等。コード・引用の外）。言い換え、依存は depends_on / depends_on_issues に書く"] else [] end)
   end;
 def chk_owner($p):
   ownerof as $o
   | if ($o | type) != "string" or (any(("", "owner:human", "owner:joint"); . == $o) | not)
     then ["\($p).owner: \"\" / \"owner:human\" / \"owner:joint\" のどれかにする"] else [] end;
-# 添字の配列。数値は表記でも検査する。jq 1.7 は入力の表記を保つため、`0.0`・`1e1` は `. == floor` を通るのに tostring が
-# "0.0"・"1E+1" のままで、状態ファイルのキー（c0.0）や本文（- #5.0）に表記ごと出てしまう
+# depends_on: 要素のパスの配列。$self は自分の位置（refpos と同じ形）、$root は spec 全体。
+# 指せるのは作成順で自分より先に作られる要素（同じ親の先行 sub・先行する child とその sub）だけ。sub から自分の親 child は
+# 作成順では先だが祖先なので拒否する（implement-issue-tree は sub を持つ child を実装せず、sub が親を待つと進まない）
+# 参照先の child の sub-issue の数。参照先そのものが不正（オブジェクトでない・subs が配列でない）なら 0 とみなし、
+# jq を止めずに「spec に無い要素」として一覧へ出す（参照先の不正は参照先の位置でも別に報告される）
+def nsub_safe: if type == "object" and ((.subs // []) | type) == "array" then (.subs // [] | length) else 0 end;
+def chk_deps($p; $self; $root):
+  if (has("depends_on") | not) then []
+  elif (.depends_on | type) != "array" then ["\($p).depends_on: 配列ではない"]
+  else [.depends_on[] as $r | ($r | refpos) as $q
+    | if $q == null then "\($p).depends_on: \($r | tojson) は要素のパス（\"c<i>\" / \"c<i>.s<j>\"。例 \"c0\"・\"c1.s0\"）ではない（整数の添字は使えない）"
+      elif $q[0] >= ($root.children | length) or ($q[1] >= 0 and $q[1] >= ($root.children[$q[0]] | nsub_safe))
+      then "\($p).depends_on: \($r | tojson) は spec に無い要素"
+      elif $q[0] == $self[0] and $q[1] == -1 and $self[1] >= 0 then "\($p).depends_on: \($r | tojson) は自分の親 child（祖先）は指せない"
+      elif ($q < $self | not) then "\($p).depends_on: \($r | tojson) は自分か、作成順で自分より後に作られる要素（自己参照・前方参照・自分の sub）"
+      else empty end]
+  end;
+# issue 番号の配列。数値は表記でも検査する。jq 1.7 は入力の表記を保つため、`5.0`・`1e1` は `. == floor` を通るのに tostring が
+# "5.0"・"1E+1" のままで、本文（- #5.0）に表記ごと出てしまう
 # （`1e0` のように整数へ正規化される表記と、表記を保たない jq 1.6 では整数として通り、出力も整数になる）
-def chk_idx($p; $k; $lim; $what):
-  if (has($k) | not) then []
-  elif (.[$k] | type) != "array" then ["\($p).\($k): 配列ではない"]
-  else [.[$k][] | select((type != "number") or ((tostring | test("^[0-9]+$")) | not) or (. >= $lim))
-    | "\($p).\($k): \(tojson) は\($what)の添字ではない（整数表記でない・範囲外）"] end;
 def chk_issues($p):
   if (has("depends_on_issues") | not) then []
   elif (.depends_on_issues | type) != "array" then ["\($p).depends_on_issues: 配列ではない"]
   else [.depends_on_issues[] | select((type != "number") or ((tostring | test("^[1-9][0-9]*$")) | not) or (. > 9007199254740991))
     | "\($p).depends_on_issues: \(tojson) は正整数の整数表記ではない"] end;
-# $i は自分の添字、$ci は sub の親 child の添字（child では使わない）
-def chk_node($p; $i; $child; $ci):
+# $self は自分の位置（child は [i, -1]、sub は [i, j]）、$root は spec 全体
+def chk_node($p; $self; $child; $root):
   if type != "object" then ["\($p): オブジェクトではない"]
-  else keyerr($p; ["title", "body", "owner", "depends_on", "depends_on_issues"] + (if $child then ["subs"] else ["depends_on_children"] end))
+  else keyerr($p; ["title", "body", "owner", "depends_on", "depends_on_issues"] + (if $child then ["subs"] else [] end))
     + (.title | chk_title($p)) + (.body | chk_body($p))
-    + chk_owner($p) + chk_idx($p; "depends_on"; $i; "自分より前の要素（自己参照・前方参照は不可）") + chk_issues($p)
-    + (if $child then [] else chk_idx($p; "depends_on_children"; $ci; "親 child より前の child") end)
+    + chk_owner($p) + chk_deps($p; $self; $root) + chk_issues($p)
     + (if $child and has("subs") then
       (if (.subs | type) != "array" then ["\($p).subs: 配列ではない"]
       else (if (.subs | length) > 0 and ownerof != "" then ["\($p).owner: sub-issue を持つ子には owner を付けない（\"\" にし、sub ごとに付ける）"] else [] end)
-        + ([.subs | to_entries[] | .key as $j | .value | chk_node("\($p).subs[\($j)]"; $j; false; $i)] | add // [])
+        + ([.subs | to_entries[] | .key as $j | .value | chk_node("\($p).subs[\($j)]"; [$self[0], $j]; false; $root)] | add // [])
       end)
     else [] end)
   end;
-if type != "object" then ["spec: オブジェクトではない"]
+. as $root
+| if type != "object" then ["spec: オブジェクトではない"]
 else keyerr("spec"; ["milestone", "phase", "children"])
   + (if has("milestone") then
     (.milestone | if type != "string" then ["milestone: 文字列ではない"]
@@ -294,7 +386,7 @@ else keyerr("spec"; ["milestone", "phase", "children"])
       end)
   else [] end)
   + (if (.children | type) != "array" or (.children | length) == 0 then ["children: 1 件以上の配列にする"]
-  else ([.children | to_entries[] | .key as $i | .value | chk_node("children[\($i)]"; $i; true; null)] | add // []) end)
+  else ([.children | to_entries[] | .key as $i | .value | chk_node("children[\($i)]"; [$i, -1]; true; $root)] | add // []) end)
 end
 JQ
 
@@ -305,6 +397,19 @@ if [[ -n "${ERRORS}" ]]; then
   printf '%s\n' "${ERRORS}" | sed 's/^/spec: /' >&2
   die 1 "spec が不正です（上の一覧）。gh は呼んでいません。"
 fi
+
+# spec が使う owner ラベルを集め、値を確かめる（spec の検証でも拒否しているが、ラベルの確保は書き込みなので、
+# 色を決められない値はロック・gh より前に止める）
+OWNER_LIST=()
+OWNERS=$(jq -r '[.children[] | (if has("owner") then .owner else "" end), ((if has("subs") then .subs else [] end)[] | (if has("owner") then .owner else "" end))]
+  | map(select(. != "")) | unique | .[]' "${SPEC_SNAP}") || die 1 "spec の owner を読めません。gh は呼んでいません。"
+while IFS= read -r OWNER; do
+  [[ -n "${OWNER}" ]] || continue
+  case "${OWNER}" in
+    owner:human | owner:joint) OWNER_LIST+=("${OWNER}") ;;
+    *) die 1 "未知の owner ラベル: ${OWNER}。gh は呼んでいません。" ;;
+  esac
+done <<<"${OWNERS}"
 
 MILESTONE=$(jq -r --arg ms "${MILESTONE_ARG}" --arg has_ms "${HAVE_MILESTONE_ARG}" \
   'if $has_ms == "1" then $ms else (.milestone // "") end' "${SPEC_SNAP}") \
@@ -327,9 +432,9 @@ fi
 IFS= read -r -d '' JQ_STATE <<'JQ' || true
 $sp[0] as $s
 | if ($st | length) == 0 then []
-  else ($st[0] | if type == "object" and .v == 2 and .root == $root and .phase == $phase and (.repo | type) == "string"
+  else ($st[0] | if type == "object" and .v == 3 and .root == $root and .phase == $phase and (.repo | type) == "string"
       and (keys == ["milestone", "phase", "repo", "root", "v"]) then []
-    else ["ヘッダが今回の --root \($root) / --phase \($phase) と一致しない、または形式（v2）が違う（別のツリー・Phase の状態ファイル）"] end)
+    else ["ヘッダが今回の --root \($root) / --phase \($phase) と一致しない、または形式（v3）が違う（別のツリー・Phase の状態ファイル、依存を添字で書いていた旧形式）"] end)
     + ($st[0] | if type == "object" and has("milestone") and .milestone != $milestone
       then ["ヘッダの milestone \(.milestone | tojson) が今回の milestone \($milestone | tojson) と違う（作成済みの issue と milestone が混在する）"] else [] end)
     + ([$st[1:][] | select(type != "object" or (.key | type) != "string"
@@ -338,6 +443,10 @@ $sp[0] as $s
         or ((.created | type) != "boolean"))
       | "解析できない行: \(tojson)"])
     + ([$st[1:][] | select(type == "object") | .key] | group_by(.) | map(select(length > 1) | "同じキーが複数ある: \(.[0])"))
+    + ([$st[1:][] | select(type == "object" and (.key | type) == "string" and (.number | type) == "number")]
+      | group_by(.number) | map(select((map(.key) | unique | length) > 1)
+        | "別の要素に同じ番号 #\(.[0].number) が記録されている: \(map(.key) | unique | join("・"))（番号の打ち間違い。1 つの issue は 1 つの要素にだけ記録する）"))
+    + ([$st[1:][] | select(type == "object" and .number == $root) | "\(.key) の番号 #\(.number) はルートと同じ"])
     + ([$st[1:][] | select(type == "object" and (.key | type) == "string" and (.key | test("^c[0-9]+(\\.s[0-9]+)?$")))
       | . as $e | ($e.key | capture("^c(?<i>[0-9]+)(\\.s(?<j>[0-9]+))?$")) as $c
       | if ($c.i | tonumber) >= ($s.children | length)
@@ -379,7 +488,7 @@ REPO=$(printf '%s' "${REPO_JSON}" | jq -r '
   | if ($s | type) == "string" and ($s | test("^[A-Za-z0-9]([A-Za-z0-9_-]{0,62}[A-Za-z0-9])?/[A-Za-z0-9._-]{1,100}$"))
       and ($s | test("/\\.{1,2}$") | not) and $c != null and (($c.s | ascii_downcase) == ($s | ascii_downcase))
     then "\($c.h)/\($s)" else "" end' 2>/dev/null) || REPO=''
-[[ "${REPO}" =~ ^[A-Za-z0-9.:-]+/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
+[[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
   || die 3 "gh repo view の応答から対象リポジトリ（host/owner/repo）を読めません。書き込みは行っていません。"
 REPO_HOST="${REPO%%/*}"
 REPO_SLUG="${REPO#*/}"
@@ -397,15 +506,66 @@ state_num() {
   jq -rs --arg k "$1" '[.[1:][] | select(.key == $k) | .number][0] // empty' "${STATE}"
 }
 
-# 作成・採用した issue を状態ファイルへ 1 件追記する。失敗すると再実行で二重に作るので exit 3 で止める
-state_add() {
+# key の記録の行（1 行の JSON）を出す。番号が分からない失敗の案内では number に 0 を入れる
+# （状態ファイルの照合が正整数でない番号を拒否するので、置き換え忘れのまま足しても再実行が止まる）
+state_line() {
   local key="$1" number="$2" created="$3"
   jq -c --arg k "${key}" --argjson n "${number}" --argjson c "${created}" \
     "${JQ_DEFS} {key: \$k, number: \$n, created: \$c} + (if \$c then {spec: elem(\$k)} else {} end)
       + (if \$c and (\$k | test(\"^c[0-9]+\$\")) then {subs: nsubs(\$k)} else {} end)" \
-    "${SPEC_SNAP}" >>"${STATE}" \
-    || die 3 "状態ファイルへ ${key} → #${number} を追記できません。#${number} を記録してから再実行する（そのままでは二重に作る）。"
+    "${SPEC_SNAP}"
+}
+
+# 作成・採用した issue を状態ファイルへ 1 件追記する。行を先に組み立ててから書く（組み立ての失敗と書き込みの失敗を
+# 分け、書き込みに失敗しても足すべき行を出せるように）。作った issue が記録されないまま再実行すると二重に作るので、
+# 失敗は exit 3 で止め、状態ファイルの直し方と足す行を stderr に出す
+state_add() {
+  local key="$1" number="$2" created="$3" line
+  line=$(state_line "${key}" "${number}" "${created}") \
+    || die 3 "状態ファイルへ記録する ${key} → #${number} の行を組み立てられません（jq の異常終了。状態ファイルは変えていない）。$([[ "${created}" == true ]] && echo "作成済みの #${number} は記録されていないので、閉じてから再実行する（再実行で作り直す）。")"
+  if ! printf '%s\n' "${line}" >>"${STATE}"; then
+    # ここから先は自分で記録の行を出すので、中断の trap に同じ行をもう一度出させない
+    CUR_KEY=''
+    if [[ "${created}" == true ]]; then
+      {
+        echo "エラー: 状態ファイル ${STATE} へ ${key} → #${number} を追記できません。#${number} は作成済みで記録されていない（このまま再実行すると二重に作る）。"
+        echo "復旧: 書けない原因（権限・空き容量等）を直し、状態ファイルの末尾に書きかけの行（最後の改行より後ろ）があれば消してから、次の 1 行を末尾に足して同じ spec と状態ファイルで再実行する（題名・本文を含むので、シェルへ埋め込まずファイルの編集で足す）:"
+        printf '%s\n' "${line}"
+      } >&2
+      exit 3
+    fi
+    die 3 "状態ファイル ${STATE} へ ${key} → #${number}（既存の issue の採用）を追記できません。書けない原因を直し、末尾に書きかけの行（最後の改行より後ろ）があれば消してから再実行する（既存の issue なので作り直されない）。"
+  fi
   STATE_EXISTS=1
+}
+
+# 番号が分からない失敗（作成の失敗・作成の応答から番号を取り出せない・作成中の中断）の報告。作られていることがあるので、
+# 実物を確かめて記録する手順と、記録する行（番号は 0）を stderr に出す。$2 は 1 行目（エラー・中断の内容）
+report_unknown_number() {
+  local key="$1" why="$2" line
+  line=$(state_line "${key}" 0 true) || line=''
+  {
+    echo "${why}"
+    echo "復旧: ${REPO} で ${key} の issue が作られたかを確かめる（直近に作られた issue を一覧し、題名を spec の ${key} と目で比べる。どこにも紐付いていない）。"
+    echo "  作られていれば、状態ファイル ${STATE} の末尾に次の 1 行を足し、\"number\":0 をその issue の番号に置き換えてから、同じ spec と状態ファイルで再実行する（題名・本文を含むので、シェルへ埋め込まずファイルの編集で足す）。"
+    echo "  作られていなければ、何も足さずに再実行する（0 のまま足すと、再実行が解析できない行として止まる）:"
+    if [[ -n "${line}" ]]; then printf '%s\n' "${line}"; else echo "  （記録する行を組み立てられなかった。作られていれば閉じてから再実行する）"; fi
+  } >&2
+}
+
+die_unknown_number() {
+  CUR_KEY=''
+  report_unknown_number "$1" "エラー: $2"
+  exit 3
+}
+
+# gh issue create の出力（OUT_FILE）の最後の issue URL の末尾から番号を取り出す（--json 非対応のため）。無ければ非ゼロ
+number_from_out() {
+  local n
+  [[ -n "${OUT_FILE}" && -s "${OUT_FILE}" ]] || return 1
+  n=$(grep -E '/issues/[0-9]+[[:space:]]*$' "${OUT_FILE}" | tail -n 1 | grep -oE '[0-9]+[[:space:]]*$' | tr -d '[:space:]')
+  [[ "${n}" =~ ^[1-9][0-9]*$ ]] || return 1
+  printf '%s' "${n}"
 }
 
 # 対象リポジトリの issue を読む（$1 = 番号）
@@ -413,14 +573,18 @@ get_issue() {
   gh api --hostname "${REPO_HOST}" "repos/${REPO_SLUG}/issues/$1"
 }
 
-# 指定 issue の sub-issues 全件（JSON 配列）をページングで取得する。失敗時は非ゼロ。
-# tree-lib.sh の list_subs と同じ処理で、リポジトリを {owner}/{repo} の解決ではなく確定した値で明示する
+# 指定 issue の sub-issues のうち、対象リポジトリの issue（JSON 配列）を全ページ取得する。失敗時は非ゼロ。
+# tree-lib.sh の list_subs と同じ処理で、リポジトリを {owner}/{repo} の解決ではなく確定した値で明示する。
+# sub-issue は別リポジトリの issue でもよく、番号はリポジトリごとなので、repository_url の末尾が /repos/<owner>/<repo>
+# （大小を区別しない）の要素だけを残す（API の URL は github.com と GHES〔/api/v3〕で前が違うので末尾で比べる）。
+# ページの終わりの判定は絞り込む前の件数で行う
 list_subs_in_repo() {
   local n="$1" page=1 res all='[]'
   while true; do
     res=$(gh api --hostname "${REPO_HOST}" "repos/${REPO_SLUG}/issues/${n}/sub_issues?per_page=100&page=${page}") || return 1
     # 本文を含む全 JSON を --argjson の引数に載せると ARG_MAX を超え得るため、printf（組み込み）経由の stdin で jq へ渡す
-    all=$({ printf '%s' "${all}"; printf '%s' "${res}"; } | jq -s '.[0] + .[1]') || return 1
+    all=$({ printf '%s' "${all}"; printf '%s' "${res}"; } | jq -s --arg slug "${REPO_SLUG}" '
+      .[0] + [.[1][] | select((.repository_url // "") | ascii_downcase | endswith("/repos/" + ($slug | ascii_downcase)))]') || return 1
     [ "$(printf '%s' "${res}" | jq 'length')" -lt 100 ] && break
     page=$((page + 1))
   done
@@ -431,6 +595,20 @@ list_subs_in_repo() {
 has_sub() {
   printf '%s' "$1" | jq -e --argjson n "$2" 'any(.[]; .number == $n)' >/dev/null
 }
+
+# ---- ルートの確認（最初の書き込みより前）----
+# SKILL.md Step 2.5 も確かめるが、Step 5 だけを直接（再）実行した場合に備えてここでも確かめる。issues API は PR も返すので
+# pull_request の有無で区別する（PR を親にした sub-issue のツリーは implement-issue-tree が辿らない）
+ROOT_JSON=$(get_issue "${ROOT_NUMBER}") \
+  || die 3 "ルート #${ROOT_NUMBER} を読めません。書き込みは行っていません。"
+ROOT_KIND=$(printf '%s' "${ROOT_JSON}" | jq -r 'if type != "object" then "" elif has("pull_request") then "pr" else (.state // "" | strings) end' 2>/dev/null) \
+  || ROOT_KIND=''
+case "${ROOT_KIND}" in
+  open) ;;
+  pr) die 1 "ルート #${ROOT_NUMBER} は PR です（issue ではない）。書き込みは行っていません。--root にトラッキング issue の番号を渡す。" ;;
+  '') die 3 "ルート #${ROOT_NUMBER} の状態を読めません。書き込みは行っていません。" ;;
+  *) die 1 "ルート #${ROOT_NUMBER} が open ではありません（${ROOT_KIND}）。書き込みは行っていません。ルートを開き直すか、open なルートで起票し直す。" ;;
+esac
 
 # ---- 読み取り: ルート直下と Phase 親の決定 ----
 ROOT_SUBS=$(list_subs_in_repo "${ROOT_NUMBER}") \
@@ -473,7 +651,7 @@ else
   # 一般 issue に誤マッチするため、Phase 親の題名規約（feat(phase-N): 接頭辞）でも絞り込む
   PHASE_NUMBER=$(printf '%s' "${ROOT_SUBS}" | jq -r --arg p "${PHASE}" \
     '[.[] | select(.state == "open" and ((.title // "") | startswith("feat(phase-" + $p + "):"))
-      and any(.labels[]?; .name == "phase:" + $p))][0].number // empty') \
+      and any(.labels[]?; (.name // "" | ascii_downcase) == "phase:" + $p))][0].number // empty') \
     || die 3 "ルート直下の Phase 親を判定できません。書き込みは行っていません。"
   if [[ -n "${PHASE_NUMBER}" ]]; then
     echo "既存の Phase 親を再利用: #${PHASE_NUMBER}"
@@ -500,10 +678,56 @@ if [[ -n "${PHASE_NUMBER}" && "${PHASE_CREATED}" == 0 && -n "${MILESTONE}" ]]; t
   fi
 fi
 
+# ---- 状態ファイルの番号の実物との照合（最初の書き込みより前）----
+# 状態ファイルの番号は人が足した行（"number":0 の置き換え）のことがあり、打ち間違えると無関係な issue をツリーへ紐付け、
+# 依存の番号にも使ってしまう。spec の要素として作った記録（c<i>・c<i>.s<j>・新設した Phase 親）は、実物が対象リポジトリの
+# open な issue（PR ではない）で、題名が spec と同じ（前後の空白は除いて比べる。GitHub が題名の前後の空白を落とすため）で
+# あることを確かめる。再利用した既存の Phase 親は題名が spec に無いので、上の Phase 親の確認（ルート直下の open）に任せる
+if [[ "${STATE_EXISTS}" == 1 ]]; then
+  RECORDS=$(jq -rs '.[1:][] | select(.key != "phase" or .created == true) | "\(.key) \(.number)"' "${STATE}") \
+    || die 1 "状態ファイルの記録を読めません: ${STATE}"
+  while read -r R_KEY R_NUM; do
+    [[ -n "${R_KEY}" ]] || continue
+    R_JSON=$(get_issue "${R_NUM}") \
+      || die 3 "状態ファイルの ${R_KEY} → #${R_NUM} を読めません。書き込みは行っていません。"
+    R_WHY=$({ printf '%s' "${R_JSON}"; } | jq -r --arg k "${R_KEY}" --arg slug "${REPO_SLUG}" --slurpfile sp "${SPEC_SNAP}" "${JQ_DEFS}"'
+      def trim: sub("^[ \t\r\n]+"; "") | sub("[ \t\r\n]+$"; "");
+      ($sp[0] | elem($k).title) as $want
+      | if type != "object" then "issue として読めない"
+        elif has("pull_request") then "PR である"
+        elif ((.repository_url // "") | ascii_downcase | endswith("/repos/" + ($slug | ascii_downcase)) | not)
+        then "対象リポジトリの issue ではない（\(.repository_url // "repository_url が無い")）"
+        elif .state != "open" then "open ではない（\(.state // "不明")）"
+        elif ((.title // "") | trim) != ($want | trim) then "題名が spec と違う（実物: \((.title // "") | tojson)・spec: \($want | tojson)）"
+        else "" end' 2>/dev/null) \
+      || die 3 "状態ファイルの ${R_KEY} → #${R_NUM} の内容を読めません。書き込みは行っていません。"
+    [[ -z "${R_WHY}" ]] \
+      || die 1 "状態ファイルの ${R_KEY} → #${R_NUM} が実物と合いません: ${R_WHY}。書き込みは行っていません。番号の打ち間違いなら状態ファイルの行を正しい番号に直し、作られていなかったならその行を消して再実行する。"
+  done <<<"${RECORDS}"
+fi
+
+# milestone を付ける場合は、open な milestone に同じ題名があることを書き込みの前に確かめる（無ければ issue の作成が
+# 途中で失敗し、作成済みの要素だけが残る。closed な milestone には付けない）
+if [[ -n "${MILESTONE}" ]]; then
+  MS_FOUND=0
+  MS_PAGE=1
+  while true; do
+    MS_RES=$(gh api --hostname "${REPO_HOST}" "repos/${REPO_SLUG}/milestones?state=open&per_page=100&page=${MS_PAGE}") \
+      || die 3 "milestone の一覧を取得できません。書き込みは行っていません。"
+    MS_HIT=$(printf '%s' "${MS_RES}" | jq -r --arg m "${MILESTONE}" 'if type != "array" then error("not array") else (any(.[]; .title == $m) | tostring) + " " + (length | tostring) end') \
+      || die 3 "milestone の一覧を読めません。書き込みは行っていません。"
+    if [[ "${MS_HIT%% *}" == true ]]; then MS_FOUND=1; break; fi
+    [[ "${MS_HIT#* }" -lt 100 ]] && break
+    MS_PAGE=$((MS_PAGE + 1))
+  done
+  [[ "${MS_FOUND}" == 1 ]] \
+    || die 1 "milestone「${MILESTONE}」が ${REPO} の open な milestone にありません（無い・closed）。書き込みは行っていません。milestone を作る・開き直すか、spec・--milestone の値を直す。"
+fi
+
 # ---- 書き込みの開始: 状態ファイルのヘッダ・ラベル ----
 if [[ "${STATE_EXISTS}" == 0 ]]; then
   jq -cn --argjson root "${ROOT_NUMBER}" --arg phase "${PHASE}" --arg milestone "${MILESTONE}" --arg repo "${REPO}" \
-    '{v: 2, root: $root, phase: $phase, milestone: $milestone, repo: $repo}' >"${STATE}" \
+    '{v: 3, root: $root, phase: $phase, milestone: $milestone, repo: $repo}' >"${STATE}" \
     || die 1 "状態ファイルを作れません: ${STATE}"
   STATE_EXISTS=1
 fi
@@ -531,9 +755,9 @@ ensure_label() {
 
 ensure_label "phase:${PHASE}" "0075ca" \
   || die 3 "ラベル phase:${PHASE} を確保できません。issue は作っていません。"
-OWNERS=$(jq -r '[.children[] | (if has("owner") then .owner else "" end), ((if has("subs") then .subs else [] end)[] | (if has("owner") then .owner else "" end))]
-  | map(select(. != "")) | unique | .[]' "${SPEC_SNAP}") || die 1 "spec の owner を読めません。"
-for OWNER in ${OWNERS}; do
+# OWNER_LIST は spec の検証の直後に値を確かめてある（owner:human / owner:joint だけ）。ここの未知の値の拒否は、
+# 上の検査が崩れたときの二重の防御。bash 3.2 の set -u は空の配列の "${a[@]}" を未定義として止めるので、${a[@]+...} で展開する
+for OWNER in ${OWNER_LIST[@]+"${OWNER_LIST[@]}"}; do
   case "${OWNER}" in
     owner:human) COLOR="d93f0b" ;;
     owner:joint) COLOR="fbca04" ;;
@@ -563,16 +787,12 @@ create_node() {
     return 0
   fi
   title=$(jq -r --arg k "${key}" "${JQ_DEFS} elem(\$k).title" "${SPEC_SNAP}") || die 3 "${key} の題名を読めません。"
-  # 依存の番号は状態ファイルに記録した作成済みの番号と depends_on_issues だけから組み立てる。
-  # child の depends_on は先行する child（c<n>）、sub の depends_on は同じ親の先行 sub（c<i>.s<n>）、
-  # sub の depends_on_children は親より前の child（c<n>）。どれも作成順で先に作られている
+  # 依存の番号は状態ファイルに記録した作成済みの番号と depends_on_issues だけから組み立てる。depends_on のパスは
+  # 状態ファイルのキーと同じ形で、検証で作成順の先行要素に限ってあるので、再開時も前回の記録から引ける
   deps=$(jq -c --arg k "${key}" --slurpfile st "${STATE}" "${JQ_DEFS}"'
     ([$st[1:][] | {(.key): .number}] | add // {}) as $m
     | elem($k) as $e
-    | if $k == "phase" then []
-      elif ($k | test("^c[0-9]+$")) then [$e.depends_on[] | $m["c" + tostring]] + $e.depends_on_issues
-      else ($k | sub("[0-9]+$"; "")) as $pre
-        | [$e.depends_on[] | $m[$pre + tostring]] + [$e.depends_on_children[] | $m["c" + tostring]] + $e.depends_on_issues end
+    | if $k == "phase" then [] else [$e.depends_on[] | $m[.]] + $e.depends_on_issues end
     | if any(.[]; type != "number") then error("依存先の番号が状態ファイルに無い") else unique end' "${SPEC_SNAP}") \
     || die 3 "${key} の依存先の番号を組み立てられません。"
   jq -j --arg k "${key}" --argjson deps "${deps}" "${JQ_DEFS}"'
@@ -584,20 +804,28 @@ create_node() {
   local -a args=(--repo "${REPO}" --title "${title}" --body-file "${BODY_FILE}" --label "phase:${PHASE}")
   [[ -n "${owner}" ]] && args+=(--label "${owner}")
   [[ -n "${MILESTONE}" ]] && args+=(--milestone "${MILESTONE}")
+  # 出力はコマンド置換ではなくファイルへ受ける。bash は前景の子（gh）の終了を待ってから trap を動かすので、作成中に
+  # HUP・INT・TERM を受けても、on_signal が gh の出した URL から番号を取り出して記録できる
+  : >"${OUT_FILE}" || die 3 "一時ファイルを空にできません。issue は作っていません。"
+  CUR_NUMBER=''
+  CUR_KEY="${key}"
   rc=0
-  out=$(gh issue create "${args[@]}") || rc=$?
+  gh issue create "${args[@]}" >"${OUT_FILE}" || rc=$?
+  out=$(cat "${OUT_FILE}") || out=''
   if [[ "${rc}" != 0 ]]; then
-    printf '%s\n' "${out}" >&2
-    die 3 "${key} の issue 作成が失敗しました（exit ${rc}）。作られている場合は紐付いていないので確認する。"
+    printf 'gh の出力: %s\n' "${out}" >&2
+    die_unknown_number "${key}" "${key} の issue 作成が失敗しました（exit ${rc}）。失敗の応答でも作られていることがある。"
   fi
   # gh issue create は --json 非対応。最後の issue URL の末尾から番号を取る
-  NODE_NUMBER=$(printf '%s\n' "${out}" | grep -E '/issues/[0-9]+[[:space:]]*$' | tail -n 1 | grep -oE '[0-9]+[[:space:]]*$' | tr -d '[:space:]')
-  if [[ ! "${NODE_NUMBER}" =~ ^[1-9][0-9]*$ ]]; then
+  NODE_NUMBER=$(number_from_out) || NODE_NUMBER=''
+  if [[ -z "${NODE_NUMBER}" ]]; then
     printf 'gh の出力: %s\n' "${out}" >&2
-    die 3 "${key} の issue 番号を取り出せません。作られた issue はどこにも紐付いていない。"
+    die_unknown_number "${key}" "${key} の issue 番号を作成の応答から取り出せません。"
   fi
-  local created=true
-  state_add "${key}" "${NODE_NUMBER}" "${created}"
+  CUR_NUMBER="${NODE_NUMBER}"
+  state_add "${key}" "${NODE_NUMBER}" true
+  CUR_KEY=''
+  CUR_NUMBER=''
   echo "作成: ${key} → #${NODE_NUMBER}"
 }
 

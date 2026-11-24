@@ -14,6 +14,7 @@
 //   gh api --hostname <h> repos/<slug>/issues/<n>/sub_issues?per_page=100&page=<p>   GET（100 件ずつ）
 //   gh api --hostname <h> --method POST repos/<slug>/issues/<n>/sub_issues -F sub_issue_id=<id>
 //   gh api --hostname <h> repos/<slug>/issues/<n>      issue（id = 番号 + 1000000）
+//   gh api --hostname <h> repos/<slug>/milestones?state=open&per_page=100&page=<p>   open な milestone（db.milestones）
 //   gh issue create --repo <r> --title <t> --body-file <f> [--label <l>]... [--milestone <m>]
 //   gh issue edit <n> --milestone <m> --repo <r>
 //
@@ -24,7 +25,19 @@
 //   linkAfterSave: [k]   k 回目の POST は紐付けたうえで失敗を返す（保存後に応答が途切れた場合）
 //   labelCreate: [name]  そのラベルの作成を失敗させる（実在確認も 404 になる）
 //   repoView: true       gh repo view を失敗させる
+//   milestones: true     milestone の一覧の取得を失敗させる
+//   readonlyAfterCreate: {k, path}   k 回目の issue create の成功後に path（状態ファイル）を 0400 にする（追記の失敗の再現）
+// issue に pr: true があれば、issues/<n> の応答に pull_request を付ける（実物は PR も issues API で返す）。
 // db.delayMs があれば gh repo view の応答前にその時間だけ待つ（並行実行のテスト用）。
+// db.createDelay = {k, ms, when: 'before' | 'after'} があれば、k 回目の issue create で、作る前（before）か、作って保存した
+// 後・URL を出す前（after）にその時間だけ待つ（作成の最中にシグナルを送るテスト用）。
+//
+// 実物に合わせる点:
+//   - issue と sub_issues の要素は repository_url（github.com は https://api.github.com/repos/<slug>、GHES は
+//     https://<host>/api/v3/repos/<slug>）を持つ。db.foreignSubs[<n>] = [{number, title, state, labels, slug}] は、
+//     その issue の sub_issues の先頭に別リポジトリ（同じホストの slug）の要素として返す
+//   - issue create の --label は既存ラベルの名前（大小は既存のまま）で付く
+//   - issue create・edit の --milestone は db.milestones の open なものだけ受け付ける（[{title, state}]）
 'use strict'
 const fs = require('node:fs')
 
@@ -38,6 +51,10 @@ db.fail = db.fail || {}
 db.count = db.count || { create: 0, link: 0 }
 const repo = db.repo || { host: 'github.com', slug: 'o/r' }
 const save = () => fs.writeFileSync(dbPath, JSON.stringify(db))
+const apiBase = repo.host === 'github.com' ? 'https://api.github.com' : `https://${repo.host}/api/v3`
+const repoUrl = (slug) => `${apiBase}/repos/${slug}`
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+const openMilestone = (t) => (db.milestones || []).some((m) => m.title === t && m.state === 'open')
 const fail = (msg, code = 1) => {
   save()
   process.stderr.write(`fake-gh: ${msg}\n`)
@@ -46,7 +63,9 @@ const fail = (msg, code = 1) => {
 const has = (list, v) => Array.isArray(list) && list.includes(v)
 const view = (n) => {
   const i = db.issues[String(n)]
-  return { number: i.number, id: i.number + 1000000, title: i.title, state: i.state, labels: i.labels.map((name) => ({ name })), milestone: i.milestone ? { title: i.milestone } : null }
+  const v = { number: i.number, id: i.number + 1000000, title: i.title, state: i.state, labels: i.labels.map((name) => ({ name })), milestone: i.milestone ? { title: i.milestone } : null, repository_url: repoUrl(repo.slug) }
+  if (i.pr) v.pull_request = { url: `https://api.${repo.host}/repos/${repo.slug}/pulls/${i.number}` }
+  return v
 }
 
 function opt(args, name) {
@@ -63,7 +82,7 @@ function requireRepoFlag(args) {
 
 if (argv[0] === 'repo' && argv[1] === 'view') {
   if (argv.includes('--repo') || argv.length !== 4 || argv[2] !== '--json' || argv[3] !== 'nameWithOwner,url') fail(`unexpected repo view: ${argv.join(' ')}`)
-  if (db.delayMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, db.delayMs)
+  if (db.delayMs) sleep(db.delayMs)
   if (db.fail.repoView) fail('HTTP 502: injected repo view failure')
   process.stdout.write(db.repoView ?? JSON.stringify({ nameWithOwner: repo.slug, url: `https://${repo.host}/${repo.slug}` }))
   process.exit(0)
@@ -101,7 +120,8 @@ if (argv[0] === 'api') {
     const n = m[1]
     if (!db.issues[n]) fail('HTTP 404: Not Found')
     const page = Number(m[2])
-    const list = (db.links[n] || []).slice((page - 1) * 100, page * 100).map(view)
+    const foreign = ((db.foreignSubs || {})[n] || []).map((f) => ({ number: f.number, id: 9000000 + f.number, title: f.title, state: f.state, labels: (f.labels || []).map((name) => ({ name })), milestone: null, repository_url: repoUrl(f.slug) }))
+    const list = [...foreign, ...(db.links[n] || []).map(view)].slice((page - 1) * 100, page * 100)
     process.stdout.write(JSON.stringify(list))
     process.exit(0)
   }
@@ -123,6 +143,13 @@ if (argv[0] === 'api') {
     process.stdout.write(JSON.stringify(view(parent)))
     process.exit(0)
   }
+  if ((m = /^milestones\?state=open&per_page=100&page=(\d+)$/.exec(p)) && method === 'GET') {
+    if (db.fail.milestones) fail('HTTP 502: injected milestones failure')
+    const page = Number(m[1])
+    const list = (db.milestones || []).filter((x) => x.state === 'open').slice((page - 1) * 100, page * 100)
+    process.stdout.write(JSON.stringify(list.map((x, i) => ({ number: i + 1, title: x.title, state: x.state }))))
+    process.exit(0)
+  }
   if ((m = /^issues\/(\d+)$/.exec(p)) && method === 'GET') {
     if (!db.issues[m[1]]) fail('HTTP 404: Not Found')
     process.stdout.write(JSON.stringify(view(m[1])))
@@ -141,15 +168,20 @@ if (argv[0] === 'issue' && argv[1] === 'create') {
   const bodyFile = opt(rest, '--body-file')
   if (title.length !== 1 || bodyFile.length !== 1) fail('issue create needs exactly one --title and --body-file')
   if (rest.includes('--body')) fail('issue create must not use --body')
-  const labels = opt(rest, '--label')
-  for (const l of labels) if (!db.labels.some((x) => x.toLowerCase() === l.toLowerCase())) fail(`could not add label: '${l}' not found`)
+  const labels = opt(rest, '--label').map((l) => db.labels.find((x) => x.toLowerCase() === l.toLowerCase()) ?? fail(`could not add label: '${l}' not found`))
   const milestone = opt(rest, '--milestone')
+  if (milestone.length > 0 && !openMilestone(milestone[0])) fail(`could not add to milestone '${milestone[0]}': not found`)
+  const delay = db.createDelay && db.createDelay.k === k ? db.createDelay : null
+  if (delay && delay.when === 'before') sleep(delay.ms)
   const number = db.next++
   db.issues[String(number)] = {
     number, title: title[0], body: fs.readFileSync(bodyFile[0], 'utf8'), labels, milestone: milestone[0] ?? null, state: 'open',
   }
   db.ops.push({ op: 'create', number, title: title[0] })
   save()
+  if (delay && delay.when === 'after') sleep(delay.ms)
+  const ro = db.fail.readonlyAfterCreate
+  if (ro && ro.k === k) fs.chmodSync(ro.path, 0o400)
   if (has(db.fail.createNoUrl, k)) {
     process.stdout.write('Creating issue in o/r\n\n')
     process.exit(0)
@@ -163,6 +195,7 @@ if (argv[0] === 'issue' && argv[1] === 'edit') {
   requireRepoFlag(argv.slice(3))
   const ms = opt(argv.slice(3), '--milestone')
   if (!db.issues[n] || ms.length !== 1) fail('unexpected issue edit')
+  if (!openMilestone(ms[0])) fail(`could not add to milestone '${ms[0]}': not found`)
   db.issues[n].milestone = ms[0]
   db.ops.push({ op: 'edit', number: Number(n), milestone: ms[0] })
   save()
