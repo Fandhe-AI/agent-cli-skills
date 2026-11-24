@@ -403,6 +403,68 @@ contract('確認の段落: 確認を省くことの明示で省けるのは列�
   ['（非対話実行では確認事項を報告して止める）', ''],
 ])
 
+// ---- 起票順と部分起票の範囲（Step 1 の該当箇条・段落だけを見る） ----
+
+const orderBullet = (md) => {
+  const lines = step(md, 1).split('\n').filter((l) => l.startsWith('- 各タスクの依存関係・実行順を把握する。'))
+  assert.equal(lines.length, 1, '依存関係・実行順の箇条が 1 つではない')
+  return lines[0]
+}
+const phasePara = (md) => {
+  const lines = step(md, 1).split('\n').filter((l) => l.startsWith('`--phase` オプションが指定されている場合は'))
+  assert.equal(lines.length, 1, '--phase の段落が 1 つではない')
+  return lines[0]
+}
+
+contract('起票順: 依存される issue を担当ラベルによらず先に起票し、判断材料 → 承認 → 承認結果を使う作業の順にする', (md) => {
+  const b = orderBullet(md)
+  assert.match(b, /依存される issue は担当ラベル（`owner:\*` の有無）にかかわらず先に起票し、後続の issue の `## 前提` に採番済みの番号を書く/)
+  assert.match(b, /判断材料の作成と人の承認を分けた場合は、判断材料 → 承認（`owner:human`）→ 承認結果を使う作業の順に起票する/)
+  // 人手だけを先に起票する旧い言い方を残さない
+  assert.doesNotMatch(step(md, 1), /人手 issue を先に起票/)
+  assert.doesNotMatch(b, /人手 issue を先に/)
+  // Step 5 の散文（フェンスの外）も同じ原則で、人手だけを先に起票する言い方を残さない
+  const prose5 = step(md, 5).split('\n').reduce((acc, l) => {
+    if (/^\s*```/.test(l)) acc.fence = !acc.fence
+    else if (!acc.fence) acc.lines.push(l)
+    return acc
+  }, { fence: false, lines: [] }).lines.join('\n')
+  assert.match(prose5, /番号が要るため、依存される issue を担当ラベルにかかわらず先に起票する（Step 1 参照）。/)
+  assert.doesNotMatch(prose5, /人手 issue を[^。\n]*先に起票/)
+  assert.doesNotMatch(step(md, 1), /人手 issue を[^。\n]*より先に起票/)
+}, [
+  ['依存される issue は担当ラベル（`owner:*` の有無）にかかわらず先に起票し、後続の issue の `## 前提` に採番済みの番号を書く', 'そのため人手 issue を先に起票する'],
+  ['判断材料 → 承認（`owner:human`）→ 承認結果を使う作業の順', '承認結果を使う作業 → 承認（`owner:human`）→ 判断材料の順'],
+  ['判断材料 → 承認（`owner:human`）→ 承認結果を使う作業の順', '承認（`owner:human`）→ 判断材料 → 承認結果を使う作業の順'],
+  ['依存される issue は担当ラベル（`owner:*` の有無）にかかわらず先に起票し', '人手 issue を先に起票し'],
+  // Step 5 の散文を旧文言へ戻す
+  ['番号が要るため、依存される issue を担当ラベルにかかわらず先に起票する（Step 1 参照）。', '番号が要るため、人手 issue を実装 issue より先に起票する。'],
+])
+
+contract('部分起票: --phase 指定時は確認事項より前に対象 Phase を確定し、その Phase の issue が使う決定だけを聞いて起票の条件にする', (md) => {
+  const p = phasePara(md)
+  assert.match(p, /確認事項を作る前に対象 Phase を確定し、該当 Phase のタスクのみを対象とする/)
+  assert.match(p, /人に決めてもらう事項は、その Phase で起票する issue が使う決定だけを聞き、起票の条件にする（範囲外の Phase だけが使う決定が未回答でも止めない）/)
+  // --phase の段落は確認の段落より前にある
+  const s1 = step(md, 1)
+  assert.ok(s1.indexOf(p) < s1.indexOf(confirmPara(md)), '--phase の段落が確認の段落より後にある')
+}, [
+  ['確認事項を作る前に対象 Phase を確定し、', ''],
+  ['その Phase で起票する issue が使う決定だけを聞き、起票の条件にする', '全 Phase の決定を聞き、起票の条件にする'],
+  ['（範囲外の Phase だけが使う決定が未回答でも止めない）', ''],
+  ['人に決めてもらう事項は、その Phase で起票する issue が使う決定だけを聞き、起票の条件にする（範囲外の Phase だけが使う決定が未回答でも止めない）。', ''],
+])
+
+test('部分起票: --phase の段落を確認の段落の後ろへ戻すと順序の検査が失敗する', () => {
+  const p = phasePara(MD)
+  const moved = MD.replace(`${p}\n\n`, '').replace(confirmPara(MD), `${confirmPara(MD)}\n${p}`)
+  assert.notEqual(moved, MD)
+  assert.throws(() => {
+    const s1 = step(moved, 1)
+    assert.ok(s1.indexOf(phasePara(moved)) < s1.indexOf(confirmPara(moved)))
+  })
+})
+
 // ---- ヘルパー自体の確認 ----
 
 test('section はコードフェンス内の見出しを無視し、fences は節ごとに取り出す', () => {
