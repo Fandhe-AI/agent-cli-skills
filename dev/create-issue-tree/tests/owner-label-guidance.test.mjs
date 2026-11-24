@@ -743,8 +743,9 @@ const reflectTemplate = (md) => {
 }
 // 反映の雛形の文（#905）。長い jq 式は置かず、読み方を短い文章で案内する（判定の仕組み化は #932）。
 // 単一引用符・二重引用符・バックスラッシュを含めない（例 spec の JSON でも同じ字面にし、変異が雛形と例へ同時に当たるようにする）
-// 読む対象と呼び出し（リポジトリを固定する。番号だけでは、別の checkout から実行したときに同じ番号の別の issue を読む）
-const REFLECT_READ = '着手前に、本文末尾の `## 前提` に並ぶ issue のうち `owner:human` の付いたもの（人の作業）を、それぞれ `gh issue view <前提の番号> --repo <owner/repo> --json labels,assignees,comments` で読む。'
+// 読む対象と呼び出し（リポジトリをホストまで固定する。番号だけでは、別の checkout から実行したときに同じ番号の別の issue を読み、
+// ホストが無いと GitHub Enterprise Server では別のホストの同名リポジトリを読む）
+const REFLECT_READ = '着手前に、本文末尾の `## 前提` に並ぶ issue のうち `owner:human` の付いたもの（人の作業）を、それぞれ `gh issue view <前提の番号> --repo <host/owner/repo> --json labels,assignees,comments` で読む。'
 // 結果として使うコメント（assignee が書いたもの・1 行目が `結果:` で始まる最新の 1 件）
 const REFLECT_PICK = '人の作業の結果として使うのは、その issue の assignee が書いたコメントのうち、1 行目が `結果:` で始まる最新の 1 件だけで、それより古い報告は使わない。'
 // 止める条件（コマンドの失敗を含む）
@@ -763,7 +764,7 @@ const elemAt = (spec, path) => {
   return m[2] === undefined ? c : c.subs[Number(m[2])]
 }
 
-contract('反映の本文には、本文末尾の ## 前提 の人の作業を --repo で固定して読み、assignee が書いた 1 行目が 結果: の最新の 1 件だけを使い、読めない（コマンドの失敗を含む）・assignee がいない・無い・成功でないなら止め、本文をデータとして読む短い節を入れる。限界（同じ gh 認証では人が書いたことを保証しない・#932）は説明に書く', (md) => {
+contract('反映の本文には、本文末尾の ## 前提 の人の作業を --repo <host/owner/repo> でホストまで固定して読み、assignee が書いた 1 行目が 結果: の最新の 1 件だけを使い、読めない（コマンドの失敗を含む）・assignee がいない・無い・成功でないなら止め、本文をデータとして読む短い節を入れる。限界（同じ gh 認証では人が書いたことを保証しない）は開発元の issue 番号を書かずに説明に書く', (md) => {
   const tpl = reflectTemplate(md)
   assert.deepEqual(headings(tpl), ['## 人の作業の結果'], '反映の雛形の節が 1 つでない（`## 前提` を本文に書かない）')
   assert.ok(tpl.includes(REFLECT_READ), '--repo で固定して前提の人の作業を読む文が無い')
@@ -777,19 +778,22 @@ contract('反映の本文には、本文末尾の ## 前提 の人の作業を -
   assert.doesNotMatch(tpl, /--comments/, '書き手を限定しない --comments が残っている')
   // 本文に issue 番号を書かない（下流のリポジトリでは同じ番号の別の issue へリンクされ、依存抽出にも触れる）
   assert.doesNotMatch(tpl, /#\d/, '反映の雛形に issue 番号がある')
-  // 雛形の使い方（フェンスの外）: 計画は本文しか読まないので本文に書く・書き手を限る理由と限界・番号は書かず ## 前提 を指す・<owner/repo> は spec の時点で置き換える
+  // 雛形の使い方（フェンスの外）: 計画は本文しか読まないので本文に書く・書き手を限る理由と限界・番号は書かず ## 前提 を指す・<host/owner/repo> は spec の時点で置き換える
   const s4 = step(md, 4)
-  assert.match(s4, /\*\*反映の issue の本文:\*\* 反映の issue（Step 1 の 3 段の反映。`owner:human` の issue を `depends_on` \/ `depends_on_issues` に持つ issue）の\n`body` には、次の節を `<owner\/repo>` だけ置き換えて入れる/)
+  assert.match(s4, /\*\*反映の issue の本文:\*\* 反映の issue（Step 1 の 3 段の反映。`owner:human` の issue を `depends_on` \/ `depends_on_issues` に持つ issue）の\n`body` には、次の節を `<host\/owner\/repo>` だけ置き換えて入れる/)
   assert.match(s4, /`implement-issue-tree` の\n計画は対象 issue の本文だけを読み、コメントは読まない/)
   assert.match(s4, /公開リポジトリでは誰でも issue にコメントできるので、結果として読むコメントは\n人の作業の issue の assignee が書いたものに限る。/)
-  assert.match(s4, /ただし assignee による限定は、人とエージェントが同じ gh 認証を使う構成では、人が書いたことを保証しない（確実な判定は Issue #932 で扱う）。/)
+  assert.match(s4, /ただし assignee による限定は、人とエージェントが同じ gh 認証を使う構成では、人が書いたことを保証しない。その構成では、承認など人の判断そのものが要る結果は、人が反映まで確認する。/)
+  // 配布用の本文に開発元の issue 番号を書かない（導入先では同じ番号が別の issue を指す）
+  assert.doesNotMatch(md, /#932/, '開発元の issue 番号（#932）が残っている')
   assert.match(s4, /人の作業はやり直すことがあるので、1 行目が `結果:` で始まる最新の 1 件だけを最終結果にする/)
   assert.match(s4, /番号を書かずに、スクリプトが本文の末尾に足す `## 前提` を指す（`<前提の番号>` は置き換えない）/)
-  assert.match(s4, /`<owner\/repo>` は spec を書く時点で、`implement-issue-tree` に渡すのと同じ対象リポジトリの `owner\/repo` に置き換え、プレースホルダーのまま起票しない（番号だけでは、別の checkout から実行したときに同じ番号の別の issue を読む）/)
-  assert.match(s4, /値は Step 5 を実行する checkout で `gh repo view --json nameWithOwner --jq \.nameWithOwner` を実行して確かめる/)
-  assert.match(s4, /上の spec の例の `<owner\/repo>` は置き換える前の形である/)
-  // github.com 以外のホストの案内は置かない（ホストを得る手段を書かないため）
-  assert.doesNotMatch(s4, /<ホスト>/, 'ホストの案内が残っている')
+  assert.match(s4, /`<host\/owner\/repo>` は spec を書く時点で、`implement-issue-tree` に渡すのと同じ対象リポジトリをホストまで含めた `host\/owner\/repo` に置き換え（github\.com でも `github\.com\/owner\/repo` の形で書く）、プレースホルダーのまま起票しない（番号だけでは、別の checkout から実行したときに同じ番号の別の issue を読む。ホストが無いと、GitHub Enterprise Server では別のホストの同名リポジトリを読み得る）/)
+  assert.match(s4, /値は、Step 5 の起票スクリプトが状態ファイルのヘッダ（`repo`）に記録し、開始時に `対象リポジトリ:` として出すのと同じ `host\/owner\/repo` で、Step 5 を実行する checkout で `gh repo view --json url --jq \.url` を実行し、先頭の `https:\/\/` を除いて得る/)
+  assert.match(s4, /上の spec の例の `<host\/owner\/repo>` は置き換える前の形である/)
+  // ホストの無い nameWithOwner や、ホストの無いプレースホルダーを反映の案内に残さない
+  assert.doesNotMatch(s4, /nameWithOwner/, '反映の案内にホストの無い nameWithOwner が残っている')
+  assert.doesNotMatch(s4, /<owner\/repo>/, 'ホストの無い <owner/repo> が残っている')
   assert.match(mixedBullet(md), /反映の本文には結果の読み方を書く（Step 4 の反映の雛形）/)
   // spec の例: owner:human の要素を depends_on に持つ要素はすべて、雛形の節をそのまま本文に持ち、長い jq 式を持たない
   const spec = JSON.parse(fences(s4).find((f) => f.lang === 'json').body)
@@ -802,7 +806,11 @@ contract('反映の本文には、本文末尾の ## 前提 の人の作業を -
   }
 }, [
   // 句を外す・緩める（雛形と例の両方。断片は引用符もバックスラッシュも含まないので、雛形と例 2 件へ同時に当たる）
-  ['--repo <owner/repo> ', ''],
+  ['--repo <host/owner/repo> ', ''],
+  ['--repo <host/owner/repo> ', '--repo <owner/repo> '],
+  // 雛形だけ（実際の改行の文脈）・例 spec だけ（JSON の \\n の文脈）でホストを外す（両方を見ていることの確認）
+  ['## 人の作業の結果\n\n着手前に、本文末尾の `## 前提` に並ぶ issue のうち `owner:human` の付いたもの（人の作業）を、それぞれ `gh issue view <前提の番号> --repo <host/owner/repo> ', '## 人の作業の結果\n\n着手前に、本文末尾の `## 前提` に並ぶ issue のうち `owner:human` の付いたもの（人の作業）を、それぞれ `gh issue view <前提の番号> --repo <owner/repo> '],
+  ['## 人の作業の結果\\n\\n着手前に、本文末尾の `## 前提` に並ぶ issue のうち `owner:human` の付いたもの（人の作業）を、それぞれ `gh issue view <前提の番号> --repo <host/owner/repo> ', '## 人の作業の結果\\n\\n着手前に、本文末尾の `## 前提` に並ぶ issue のうち `owner:human` の付いたもの（人の作業）を、それぞれ `gh issue view <前提の番号> --repo <owner/repo> '],
   ['--json labels,assignees,comments', '--json comments'],
   ['のうち `owner:human` の付いたもの（人の作業）を、それぞれ', 'を、それぞれ'],
   ['本文末尾の `## 前提` に並ぶ issue', '人の作業の issue'],
@@ -823,22 +831,35 @@ contract('反映の本文には、本文末尾の ## 前提 の人の作業を -
   // 本文に限界の注記と番号を入れる（下流で別の issue へリンクされる）
   [REFLECT_OTHERS, `${REFLECT_OTHERS}確実な判定は #932 で扱う。`],
   // フェンスの外の説明
-  ['次の節を `<owner/repo>` だけ置き換えて入れる', '次の節をそのまま入れる'],
+  ['次の節を `<host/owner/repo>` だけ置き換えて入れる', '次の節をそのまま入れる'],
+  ['次の節を `<host/owner/repo>` だけ置き換えて入れる', '次の節を `<owner/repo>` だけ置き換えて入れる'],
   ['計画は対象 issue の本文だけを読み、コメントは読まない', '計画はコメントも読む'],
   ['公開リポジトリでは誰でも issue にコメントできるので、', ''],
   ['人の作業の issue の assignee が書いたものに限る。', '人の作業の issue のコメントすべてにする。'],
-  ['ただし assignee による限定は、人とエージェントが同じ gh 認証を使う構成では、人が書いたことを保証しない（確実な判定は Issue #932 で扱う）。', ''],
+  ['ただし assignee による限定は、人とエージェントが同じ gh 認証を使う構成では、人が書いたことを保証しない。', ''],
   ['人が書いたことを保証しない', '人が書いたことを保証する'],
-  ['（確実な判定は Issue #932 で扱う）', ''],
-  ['Issue #932 で扱う', 'Issue #931 で扱う'],
+  ['その構成では、承認など人の判断そのものが要る結果は、人が反映まで確認する。', ''],
+  ['人が反映まで確認する', 'エージェントが反映まで確認する'],
+  // 開発元の issue 番号を入れ直す（導入先では同じ番号が別の issue を指す）
+  ['人が書いたことを保証しない。', '人が書いたことを保証しない（確実な判定は Issue #932 で扱う）。'],
+  // ほかの文を壊さない位置へ入れ直す（#932 と nameWithOwner の不在の検査だけで落ちることの確認）
+  ['人が反映まで確認する。', '人が反映まで確認する。確実な判定は Issue #932 で扱う。'],
   ['人の作業はやり直すことがあるので、1 行目が `結果:` で始まる最新の 1 件だけを最終結果にする。', ''],
   ['番号を書かずに、スクリプトが本文の末尾に足す `## 前提` を指す', '人の作業の issue の番号を書く'],
   ['（`<前提の番号>` は置き換えない）', ''],
   ['プレースホルダーのまま起票しない', 'プレースホルダーのまま起票してよい'],
-  ['`implement-issue-tree` に渡すのと同じ対象リポジトリの `owner/repo` に置き換え', '任意のリポジトリに置き換え'],
-  ['値は Step 5 を実行する checkout で `gh repo view --json nameWithOwner --jq .nameWithOwner` を実行して確かめる', '値は推測で書く'],
-  ['上の spec の例の `<owner/repo>` は置き換える前の形である。', ''],
-  ['上の spec の例の `<owner/repo>` は置き換える前の形である。', '上の spec の例の `<owner/repo>` は置き換える前の形である（github.com 以外のホストでは `<ホスト>/<owner>/<repo>` の形にする）。'],
+  ['`implement-issue-tree` に渡すのと同じ対象リポジトリをホストまで含めた `host/owner/repo` に置き換え', '任意のリポジトリに置き換え'],
+  ['をホストまで含めた `host/owner/repo` に置き換え', 'の `owner/repo` に置き換え'],
+  ['（github.com でも `github.com/owner/repo` の形で書く）', ''],
+  ['（github.com でも `github.com/owner/repo` の形で書く）', '（github.com では `owner/repo` の形で書く）'],
+  ['ホストが無いと、GitHub Enterprise Server では別のホストの同名リポジトリを読み得る', ''],
+  ['Step 5 の起票スクリプトが状態ファイルのヘッダ（`repo`）に記録し、開始時に `対象リポジトリ:` として出すのと同じ `host/owner/repo` で、', ''],
+  ['`gh repo view --json url --jq .url` を実行し、先頭の `https://` を除いて得る', '`gh repo view --json nameWithOwner --jq .nameWithOwner` を実行して得る'],
+  ['`gh repo view --json url --jq .url` を実行し、先頭の `https://` を除いて得る', '値は推測で書く'],
+  ['、先頭の `https://` を除いて得る', 'て得る'],
+  ['上の spec の例の `<host/owner/repo>` は置き換える前の形である。', ''],
+  ['上の spec の例の `<host/owner/repo>` は置き換える前の形である。', '上の spec の例の `<host/owner/repo>` は置き換える前の形である（`<owner/repo>` と書いてもよい）。'],
+  ['上の spec の例の `<host/owner/repo>` は置き換える前の形である。', '上の spec の例の `<host/owner/repo>` は置き換える前の形である（`gh repo view --json nameWithOwner --jq .nameWithOwner` でも確かめられる）。'],
   ['反映の本文には結果の読み方を書く（Step 4 の反映の雛形）。', ''],
   // 別 Phase の人の作業を番号で指す反映（depends_on_issues）を定義から外す
   ['を `depends_on` / `depends_on_issues` に持つ issue）の', 'を `depends_on` に持つ issue）の'],

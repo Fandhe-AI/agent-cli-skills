@@ -2123,21 +2123,22 @@ test('(am4) 途中で止まって状態ファイルが残った後、spec を ow
   } finally { rmSync(mdir, { recursive: true, force: true }) }
 })
 
-test('(am3) SKILL.md Step 4 の人の作業の雛形（4 節）と反映の雛形（<owner/repo> のままと実値に置き換えた形）を本文にした 3 段は、スクリプトの検証を通って起票され、依存抽出は ## 前提 の番号だけを拾う', () => {
+test('(am3) SKILL.md Step 4 の人の作業の雛形（4 節）と反映の雛形（<host/owner/repo> のままと実値に置き換えた形）を本文にした 3 段は、スクリプトの検証を通って起票され、依存抽出は ## 前提 の番号だけを拾う', () => {
   const md = readFileSync(SKILL_MD, 'utf8')
   const tpl = [...stepSection(md, 4).matchAll(/```markdown\n([\s\S]*?)```/g)].map((m) => m[1]).find((b) => /^## 人がやること$/m.test(b))
   assert.ok(tpl, 'Step 4 に人の作業の雛形が無い')
   const ctx = setup()
   try {
-    // 反映の本文は Step 4 の反映の雛形の節を持つ（本文中の `## 前提`・`gh issue view <前提の番号> --repo <owner/repo> …` が依存の表現として
+    // 反映の本文は Step 4 の反映の雛形の節を持つ（本文中の `## 前提`・`gh issue view <前提の番号> --repo <host/owner/repo> …` が依存の表現として
     // 拒否されず、implement-issue-tree の依存抽出にも読まれないこと）
     const reflectTpl = [...stepSection(md, 4).matchAll(/```markdown\n([\s\S]*?)```/g)].map((m) => m[1]).find((b) => /^## 人の作業の結果$/m.test(b))
     assert.ok(reflectTpl, 'Step 4 に反映の雛形が無い')
     const reflectBody = `## 概要\n\n人の作業の結果を手順書へ反映する。\n\n${reflectTpl}`
-    // spec を書く時点で <owner/repo> を対象リポジトリの実際の値へ置き換えた本文（Step 4 の説明どおりの使い方）
-    assert.ok(reflectTpl.includes('--repo <owner/repo> '), '前提: 反映の雛形に --repo <owner/repo> がある')
-    const realBody = `## 概要\n\n人の作業の結果を設定へ反映する。\n\n${reflectTpl.replaceAll('<owner/repo>', 'Acme/API-2')}`
-    assert.ok(realBody.includes('--repo Acme/API-2 ') && !realBody.includes('<owner/repo>'), '前提: 実値に置き換わっている')
+    // spec を書く時点で <host/owner/repo> を対象リポジトリの実際の値（ホストを含む。github.com でも省かない）へ置き換えた本文
+    // （Step 4 の説明どおりの使い方）
+    assert.ok(reflectTpl.includes('--repo <host/owner/repo> '), '前提: 反映の雛形に --repo <host/owner/repo> がある')
+    const realBody = `## 概要\n\n人の作業の結果を設定へ反映する。\n\n${reflectTpl.replaceAll('<host/owner/repo>', 'github.com/Acme/API-2')}`
+    assert.ok(realBody.includes('--repo github.com/Acme/API-2 ') && !realBody.includes('<host/owner/repo>'), '前提: 実値に置き換わっている')
     const spec = LEAF_SPEC()
     spec.children = [
       node('docs: 手順と記録票を作る'),
