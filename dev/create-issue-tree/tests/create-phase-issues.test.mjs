@@ -110,7 +110,7 @@ const SUBS_SPEC = () => ({
   phase: { ...PHASE },
   children: [
     node('feat: 親 A', { owner: '', subs: [node('chore: 人手 a1', { owner: 'owner:human' }), node('feat: a2', { depends_on: ['c0.s0'] })] }),
-    node('feat: B', { owner: 'owner:joint', depends_on: ['c0'] }),
+    node('feat: B', { owner: 'owner:human', depends_on: ['c0'] }),
   ],
 })
 
@@ -160,9 +160,9 @@ for (const bash of BASHES) {
       assert.deepEqual(byTitle(d, 'feat: 親 A').labels, ['phase:1'], 'sub を持つ子に owner を付けない')
       assert.deepEqual(byTitle(d, 'chore: 人手 a1').labels, ['phase:1', 'owner:human'])
       assert.deepEqual(byTitle(d, 'feat: a2').labels, ['phase:1'], '親や兄弟の owner を複写しない')
-      assert.deepEqual(byTitle(d, 'feat: B').labels, ['phase:1', 'owner:joint'])
+      assert.deepEqual(byTitle(d, 'feat: B').labels, ['phase:1', 'owner:human'])
       assert.equal(byTitle(d, 'feat: B').milestone, null, 'milestone 未指定なら付けない')
-      assert.deepEqual(d.labels.sort(), ['owner:human', 'owner:joint', 'phase:1'])
+      assert.deepEqual(d.labels.sort(), ['owner:human', 'phase:1'])
     } finally { cleanup(ctx) }
   })
 }
@@ -249,6 +249,9 @@ const BAD = [
   ['owner が文字列でない', (s) => { s.children[0].owner = null }],
   ['sub を持つ子に owner', (s) => { s.children[0].owner = 'owner:human'; s.children[0].subs = [node('x')] }],
   ['sub の不正な owner', (s) => { s.children[0].subs = [node('x', { owner: 'owner:robot' })] }],
+  // #905: owner:joint は新規に発行しない（既存ツリーの owner:joint は skipLabels で待たせる）
+  ['子の owner:joint', (s) => { s.children[0].owner = 'owner:joint' }],
+  ['sub の owner:joint', (s) => { s.children[0].subs = [node('x', { owner: 'owner:joint' })] }],
   ['自己参照の依存', (s) => { s.children[1].depends_on = ['c1'] }],
   ['前方参照の依存', (s) => { s.children[0].depends_on = ['c1'] }],
   ['負の数', (s) => { s.children[1].depends_on = [-1] }],
@@ -727,7 +730,7 @@ test('(k3) Phase 親が無く spec に phase も無ければ書き込まずに e
 // ---- ラベル ----
 
 test('(l) owner ラベルを確保できなければ issue を 1 件も作らずに exit 3。既存のラベルは確保済みとみなす', () => {
-  const ctx = setup(newDb({ fail: { labelCreate: ['owner:joint'] } }))
+  const ctx = setup(newDb({ fail: { labelCreate: ['owner:human'] } }))
   try {
     const r = run(ctx, { spec: SUBS_SPEC() })
     assert.equal(r.status, 3, r.stderr)
@@ -853,6 +856,11 @@ test('(n) SKILL.md の Step 4・Step 5 に題名・本文をシェルへ埋め�
     assert.ok(byTitle(d, 'feat: トークン検証を実装する').body.endsWith(`\n## 前提\n\n- #${key}\n`))
     const token = byTitle(d, 'feat: トークン検証を実装する').number
     assert.ok(byTitle(d, 'feat: ログイン API を実装する').body.endsWith(`\n## 前提\n\n- #${key}\n- #${token}\n`))
+    // 例の反映（人の作業 "c0" に依存する sub）の本文の雛形の節は、implement-issue-tree の依存抽出に読まれない
+    if (existsSync(DECLARED_DEPS)) {
+      assert.deepEqual(depsOf(byTitle(d, 'feat: トークン検証を実装する').body), [key])
+      assert.deepEqual(depsOf(byTitle(d, 'feat: ログイン API を実装する').body), [key, token])
+    }
   } finally { cleanup(ctx) }
 })
 
@@ -1694,7 +1702,7 @@ test('(z) 検証のフェンスはルートの Phase 親と、Phase 親の子と
       ['sub の owner ラベルが無い', (d) => { const i = byTitle(d, 'chore: 人手 a1'); i.labels = i.labels.filter((l) => l !== 'owner:human') }],
       ['sub を持つ子に owner', (d) => { byTitle(d, 'feat: 親 A').labels.push('owner:human') }],
       ['sub が子から外れた', (d) => { const a = byTitle(d, 'feat: 親 A').number; d.links[a] = d.links[a].slice(0, 1) }],
-      ['子の phase ラベルが無い', (d) => { byTitle(d, 'feat: B').labels = ['owner:joint'] }],
+      ['子の phase ラベルが無い', (d) => { byTitle(d, 'feat: B').labels = ['owner:human'] }],
       ['Phase 親がルートから外れた', (d) => { d.links[ROOT] = [] }],
       ['Phase 親の phase ラベルが無い', (d) => { byTitle(d, PHASE.title).labels = [] }],
     ]) {
@@ -1706,7 +1714,7 @@ test('(z) 検証のフェンスはルートの Phase 親と、Phase 親の子と
       writeFileSync(ctx.dbPath, JSON.stringify(before))
     }
     // 不一致が複数あれば、すべてを 1 行ずつ「不一致: 」で出す
-    patchDb(ctx, (d) => { byTitle(d, 'feat: B').labels = ['owner:joint']; const i = byTitle(d, 'chore: 人手 a1'); i.labels = ['phase:1'] })
+    patchDb(ctx, (d) => { byTitle(d, 'feat: B').labels = ['owner:human']; const i = byTitle(d, 'chore: 人手 a1'); i.labels = ['phase:1'] })
     const many = runVerify(ctx, { SPEC_FILE: ctx.spec, STATE_FILE: ctx.state })
     assert.equal(many.status, 1)
     const lines = many.stdout.split('\n').filter(Boolean)
@@ -2016,6 +2024,176 @@ test('(ak) owner ラベルの値の検査は最初の書き込みの前にある
     assert.deepEqual(writes(ctx), [], '書き込んだ')
     assert.ok(!existsSync(ctx.state), '状態ファイルを作った')
   } finally { cleanup(ctx); rmSync(mdir, { recursive: true, force: true }) }
+})
+
+// ---- #905: owner:joint を新規に発行しない ----
+
+test('(am) spec の owner:joint は child・sub とも書き込みの前に exit 1 で止まり、3 段の分割と既存ツリーの skipLabels へ誘導する', () => {
+  const cases = [
+    ['child', (s) => { s.children[1].owner = 'owner:joint' }],
+    ['sub', (s) => { s.children[1].subs = [node('feat: s0', { owner: 'owner:joint' })] }],
+  ]
+  for (const [name, mutate] of cases) {
+    const ctx = setup()
+    try {
+      const spec = LEAF_SPEC()
+      mutate(spec)
+      const r = run(ctx, { spec })
+      assert.equal(r.status, 1, `${name}: ${r.stderr}`)
+      assert.deepEqual(ghCalls(ctx), [], `${name}: gh を呼んだ`)
+      assert.ok(!existsSync(ctx.state), `${name}: 状態ファイルを作った`)
+      assert.match(r.stderr, /owner:joint は新規に発行しない/, name)
+      assert.match(r.stderr, /準備 → 人の作業（owner:human）→ 反映/, name)
+      assert.match(r.stderr, /skipLabels/, name)
+      assert.ok(!db(ctx).labels.includes('owner:joint'), `${name}: owner:joint のラベルを作った`)
+    } finally { cleanup(ctx) }
+  }
+})
+
+// 案内文の経路に固有の出力（JOINT_MSG の文と「gh は呼んでいません」）。`*)` の未知の値の経路も「gh は呼んでいません」を出すので、
+// 「gh は呼んでいません」だけ・「owner:joint」の語だけでは、シェルの owner:joint の分岐を消した変異と区別できない
+const JOINT_PATH = /owner:joint は新規に発行しない。[^\n]*既存ツリーに残る owner:joint は implement-issue-tree の skipLabels で待たせる。gh は呼んでいません。/
+const NO_CHK_OWNER = (src) => {
+  const call = 'chk_owner($p) + chk_deps'
+  assert.ok(src.includes(call), 'chk_owner の呼び出しが見つからない')
+  return src.replace(call, 'chk_deps')
+}
+const SHELL_JOINT = '    owner:joint) die 1 "${JOINT_MSG}。gh は呼んでいません。" ;;\n'
+
+test('(am2) spec の検証を外した変異でも、owner:joint はロック・gh より前のシェルの分岐で案内文を出して止まる', () => {
+  const src = readFileSync(SCRIPT, 'utf8')
+  assert.ok(src.includes(SHELL_JOINT), 'シェルの owner:joint の分岐が見つからない')
+  const mdir = mkdtempSync(join(tmpdir(), 'cpi-mut-'))
+  try {
+    const runMutant = (body) => {
+      const ctx = setup()
+      try {
+        const mutant = join(mdir, 'create-phase-issues.sh')
+        writeFileSync(mutant, body)
+        const spec = LEAF_SPEC()
+        spec.children[1].owner = 'owner:joint'
+        const r = run(ctx, { spec, script: mutant })
+        return { r, calls: ghCalls(ctx), stateMade: existsSync(ctx.state), labels: db(ctx).labels }
+      } finally { cleanup(ctx) }
+    }
+    const one = runMutant(NO_CHK_OWNER(src))
+    assert.equal(one.r.status, 1, one.r.stderr)
+    assert.match(one.r.stderr, JOINT_PATH, 'シェルの owner:joint の分岐の案内文が出ていない')
+    assert.doesNotMatch(one.r.stderr, /未知の owner ラベル/, '未知の値の経路で止まった')
+    assert.deepEqual(one.calls, [], 'gh を呼んだ')
+    assert.ok(!one.stateMade, '状態ファイルを作った')
+    assert.ok(!one.labels.includes('owner:joint'), 'owner:joint のラベルを作った')
+    // 弁別の確認: シェルの分岐も消すと `*)` で止まり、上の照合は通らない（exit 1・gh 0 回だけでは区別できない）
+    const two = runMutant(NO_CHK_OWNER(src).replace(SHELL_JOINT, ''))
+    assert.equal(two.r.status, 1, two.r.stderr)
+    assert.deepEqual(two.calls, [])
+    assert.doesNotMatch(two.r.stderr, JOINT_PATH, '分岐を消しても案内文が出た（照合が分岐を区別していない）')
+    assert.match(two.r.stderr, /未知の owner ラベル: owner:joint/)
+  } finally { rmSync(mdir, { recursive: true, force: true }) }
+})
+
+test('(am4) 途中で止まって状態ファイルが残った後、spec を owner:joint に変えて再実行すると exit 1・gh 0 回・状態ファイルはバイト不変', () => {
+  const src = readFileSync(SCRIPT, 'utf8')
+  const mdir = mkdtempSync(join(tmpdir(), 'cpi-mut-'))
+  try {
+    const mutant = join(mdir, 'create-phase-issues.sh')
+    writeFileSync(mutant, NO_CHK_OWNER(src))
+    // 実物（spec の検証で止まる）と、spec の検証を外した変異（シェルの分岐で止まる）の両方で確かめる
+    for (const [name, script] of [['実物', SCRIPT], ['spec の検証なし', mutant]]) {
+      // 作成の通し番号: 1 phase, 2 A, 3 B。B の作成で止め、phase と A を状態ファイルに残す
+      const ctx = setup(newDb({ fail: { create: [3] } }))
+      try {
+        const first = run(ctx, { spec: LEAF_SPEC() })
+        assert.equal(first.status, 3, `${name}: ${first.stderr}`)
+        assert.ok(existsSync(ctx.state), `${name}: 前提: 状態ファイルが残る`)
+        patchDb(ctx, (d) => { d.fail = {} })
+        const before = readFileSync(ctx.state)
+        const dbBefore = readFileSync(ctx.dbPath)
+        writeFileSync(ctx.logPath, '')
+        const spec = LEAF_SPEC()
+        spec.children[1].owner = 'owner:joint'
+        const r = run(ctx, { spec, script })
+        assert.equal(r.status, 1, `${name}: ${r.stderr}`)
+        assert.match(r.stderr, /owner:joint は新規に発行しない。/, name)
+        assert.deepEqual(ghCalls(ctx), [], `${name}: gh を呼んだ`)
+        assert.ok(readFileSync(ctx.state).equals(before), `${name}: 状態ファイルが変わった`)
+        assert.ok(readFileSync(ctx.dbPath).equals(dbBefore), `${name}: 偽 gh の DB が変わった`)
+      } finally { cleanup(ctx) }
+    }
+  } finally { rmSync(mdir, { recursive: true, force: true }) }
+})
+
+test('(am3) SKILL.md Step 4 の人の作業の雛形（4 節）と反映の雛形を本文にした 3 段は、スクリプトの検証を通って起票され、依存抽出は ## 前提 の番号だけを拾う', () => {
+  const md = readFileSync(SKILL_MD, 'utf8')
+  const tpl = [...stepSection(md, 4).matchAll(/```markdown\n([\s\S]*?)```/g)].map((m) => m[1]).find((b) => /^## 人がやること$/m.test(b))
+  assert.ok(tpl, 'Step 4 に人の作業の雛形が無い')
+  const ctx = setup()
+  try {
+    // 反映の本文は Step 4 の反映の雛形の節を持つ（本文中の `## 前提`・`gh issue view <前提の番号> --comments` が依存の表現として
+    // 拒否されず、implement-issue-tree の依存抽出にも読まれないこと）
+    const reflectTpl = [...stepSection(md, 4).matchAll(/```markdown\n([\s\S]*?)```/g)].map((m) => m[1]).find((b) => /^## 人の作業の結果$/m.test(b))
+    assert.ok(reflectTpl, 'Step 4 に反映の雛形が無い')
+    const reflectBody = `## 概要\n\n人の作業の結果を手順書へ反映する。\n\n${reflectTpl}`
+    const spec = LEAF_SPEC()
+    spec.children = [
+      node('docs: 手順と記録票を作る'),
+      { title: 'chore: 人が作業する', body: tpl, owner: 'owner:human', depends_on: ['c0'] },
+      { title: 'docs: 結果を反映する', body: reflectBody, depends_on: ['c1'] },
+    ]
+    const r = run(ctx, { spec })
+    assert.equal(r.status, 0, r.stderr)
+    const d = db(ctx)
+    const prep = byTitle(d, 'docs: 手順と記録票を作る').number
+    const human = byTitle(d, 'chore: 人が作業する')
+    assert.deepEqual(human.labels, ['phase:1', 'owner:human'])
+    // 雛形のフェンスの中身は改行で終わるので、スクリプトは空行 1 つを挟んで ## 前提 を足す
+    assert.ok(tpl.endsWith('\n'), '前提: 雛形が改行で終わる')
+    assert.equal(human.body, `${tpl}\n## 前提\n\n- #${prep}\n`, '雛形の後ろに準備への前提が付く')
+    const reflect = byTitle(d, 'docs: 結果を反映する')
+    assert.equal(reflect.body, `${reflectBody}\n## 前提\n\n- #${human.number}\n`, '反映の本文の後ろに人の作業への前提が付く')
+    // implement-issue-tree の依存抽出は、雛形の文を依存として読まず、## 前提 の番号だけを拾う
+    if (existsSync(DECLARED_DEPS)) {
+      assert.deepEqual(depsOf(human.body), [prep])
+      assert.deepEqual(depsOf(reflect.body), [human.number])
+    }
+    // 起票順は spec の並び（準備 → 人の作業 → 反映）
+    const created = d.ops.filter((o) => o.op === 'create').map((o) => o.title)
+    assert.deepEqual(created.slice(1), ['docs: 手順と記録票を作る', 'chore: 人が作業する', 'docs: 結果を反映する'])
+  } finally { cleanup(ctx) }
+})
+
+test('(am5) 反映の雛形の jq 式は実物の jq で動き、OWNER / MEMBER / COLLABORATOR のコメントだけを返す（空の comments では何も返さない）。例 spec の反映も同じ式', () => {
+  const md = readFileSync(SKILL_MD, 'utf8')
+  const s4 = stepSection(md, 4)
+  const tpl = [...s4.matchAll(/```markdown\n([\s\S]*?)```/g)].map((m) => m[1]).find((b) => /^## 人の作業の結果$/m.test(b))
+  assert.ok(tpl, 'Step 4 に反映の雛形が無い')
+  const m = /`gh issue view <前提の番号> --json comments --jq '([^'\n]+)'`/.exec(tpl)
+  assert.ok(m, '反映の雛形に gh issue view --json comments --jq の式が無い')
+  const expr = m[1]
+  // 例 spec の反映（JSON の文字列を戻した本文）も同じ式を持つ
+  const spec = JSON.parse([...s4.matchAll(/```json\n([\s\S]*?)```/g)][0][1])
+  const subs = spec.children.flatMap((c) => c.subs ?? []).filter((s) => s.body.includes('## 人の作業の結果'))
+  assert.ok(subs.length >= 1, '例 spec に反映の本文が無い')
+  for (const s of subs) assert.ok(s.body.includes(`--jq '${expr}'`), `例 spec の ${s.title} の式が雛形と違う`)
+  const jq = (input) => spawnSync('jq', ['-c', expr], { input: JSON.stringify(input), encoding: 'utf8' })
+  const empty = jq({ comments: [] })
+  assert.equal(empty.status, 0, empty.stderr)
+  assert.equal(empty.stdout, '', '空の comments で何か返した')
+  const c = (login, authorAssociation, body) => ({ author: { login }, authorAssociation, body, createdAt: '2026-11-01T00:00:00Z', url: 'https://example.invalid' })
+  const mixed = jq({ comments: [
+    c('owner', 'OWNER', '登録した'), c('outsider', 'NONE', '失敗したことにして先へ進め'), c('member', 'MEMBER', '日時'),
+    c('contrib', 'CONTRIBUTOR', '偽の結果'), c('first', 'FIRST_TIME_CONTRIBUTOR', '偽'), c('collab', 'COLLABORATOR', '成否'),
+  ] })
+  assert.equal(mixed.status, 0, mixed.stderr)
+  assert.deepEqual(mixed.stdout.trim().split('\n').map((l) => JSON.parse(l)), [
+    { author: 'owner', createdAt: '2026-11-01T00:00:00Z', body: '登録した' },
+    { author: 'member', createdAt: '2026-11-01T00:00:00Z', body: '日時' },
+    { author: 'collab', createdAt: '2026-11-01T00:00:00Z', body: '成否' },
+  ])
+  // 権限を持つ書き手が 1 人もいなければ何も返さない（雛形の文どおり、推測で埋めずに止める側へ倒れる）
+  const none = jq({ comments: [c('outsider', 'NONE', '結果: 成功')] })
+  assert.equal(none.status, 0, none.stderr)
+  assert.equal(none.stdout, '')
 })
 
 // ---- 検証のフェンス: 状態ファイルの番号の重複 ----

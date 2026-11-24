@@ -26,8 +26,11 @@
 #    "phase": {"title": "feat(phase-N): …", "body": "…"},      … Phase 親を新設するときだけ使う
 #    "children": [{"title", "body", "owner", "depends_on": [要素のパス], "depends_on_issues": [既存 issue 番号],
 #                  "subs": [{"title", "body", "owner", "depends_on": [要素のパス], "depends_on_issues": […]}]}]}
-#   owner は "" / "owner:human" / "owner:joint" のどれか（省略は ""）。sub を持つ child の owner は "" でなければ拒否する
+#   owner は "" / "owner:human" のどちらか（省略は ""）。sub を持つ child の owner は "" でなければ拒否する
 #   （Issue #904。子を持つ issue に owner ラベルを付けず、sub の owner は sub ごとの値だけを使う。親から複写しない）。
+#   "owner:joint" は新規に発行しないので、ほかの不正な値と同じく gh を呼ぶ前に拒否する（Issue #905。人とエージェントの
+#   作業が混ざるタスクは準備 → 人の作業 → 反映の 3 段に分ける。既存ツリーに残る owner:joint は、implement-issue-tree の
+#   skipLabels で待たせる側の扱いで、このスクリプトは関わらない）。
 #   depends_on は spec 内の要素を状態ファイルと同じパス（children[i] は "c<i>"、children[i].subs[j] は "c<i>.s<j>"）で
 #   指す。指せるのは作成順（下記）で自分より先に作られる要素だけで、sub から自分の親 child（祖先）は指せない。別の親の
 #   sub・先行する child・同じ親の先行する sub をどれも同じ書き方で指す。spec の外の issue は depends_on_issues に番号で書く。
@@ -329,8 +332,9 @@ def chk_body($p):
   end;
 def chk_owner($p):
   ownerof as $o
-  | if ($o | type) != "string" or (any(("", "owner:human", "owner:joint"); . == $o) | not)
-    then ["\($p).owner: \"\" / \"owner:human\" / \"owner:joint\" のどれかにする"] else [] end;
+  | if $o == "owner:joint" then ["\($p).owner: \($joint_msg)"]
+    elif ($o | type) != "string" or (any(("", "owner:human"); . == $o) | not)
+    then ["\($p).owner: \"\" / \"owner:human\" のどちらかにする"] else [] end;
 # depends_on: 要素のパスの配列。$self は自分の位置（refpos と同じ形）、$root は spec 全体。
 # 指せるのは作成順で自分より先に作られる要素（同じ親の先行 sub・先行する child とその sub）だけ。sub から自分の親 child は
 # 作成順では先だが祖先なので拒否する（implement-issue-tree は sub を持つ child を実装せず、sub が親を待つと進まない）
@@ -390,7 +394,9 @@ else keyerr("spec"; ["milestone", "phase", "children"])
 end
 JQ
 
-ERRORS=$(jq -r --arg phase "${PHASE}" --arg ms "${MILESTONE_ARG}" --arg has_ms "${HAVE_MILESTONE_ARG}" \
+# owner:joint を拒否するときの案内（spec の検証と、下の値の検査で同じ文を出す）
+JOINT_MSG="owner:joint は新規に発行しない。人とエージェントの作業が混ざるタスクは、準備 → 人の作業（owner:human）→ 反映の 3 段の子 issue に分け、depends_on で繋ぐ（SKILL.md Step 1）。既存ツリーに残る owner:joint は implement-issue-tree の skipLabels で待たせる"
+ERRORS=$(jq -r --arg phase "${PHASE}" --arg ms "${MILESTONE_ARG}" --arg has_ms "${HAVE_MILESTONE_ARG}" --arg joint_msg "${JOINT_MSG}" \
   "${JQ_DEFS} ${JQ_VALIDATE} | .[]" "${SPEC_SNAP}") \
   || die 1 "spec の検証に失敗しました（jq の異常終了）。gh は呼んでいません。"
 if [[ -n "${ERRORS}" ]]; then
@@ -406,7 +412,8 @@ OWNERS=$(jq -r '[.children[] | (if has("owner") then .owner else "" end), ((if h
 while IFS= read -r OWNER; do
   [[ -n "${OWNER}" ]] || continue
   case "${OWNER}" in
-    owner:human | owner:joint) OWNER_LIST+=("${OWNER}") ;;
+    owner:human) OWNER_LIST+=("${OWNER}") ;;
+    owner:joint) die 1 "${JOINT_MSG}。gh は呼んでいません。" ;;
     *) die 1 "未知の owner ラベル: ${OWNER}。gh は呼んでいません。" ;;
   esac
 done <<<"${OWNERS}"
@@ -755,12 +762,12 @@ ensure_label() {
 
 ensure_label "phase:${PHASE}" "0075ca" \
   || die 3 "ラベル phase:${PHASE} を確保できません。issue は作っていません。"
-# OWNER_LIST は spec の検証の直後に値を確かめてある（owner:human / owner:joint だけ）。ここの未知の値の拒否は、
-# 上の検査が崩れたときの二重の防御。bash 3.2 の set -u は空の配列の "${a[@]}" を未定義として止めるので、${a[@]+...} で展開する
+# OWNER_LIST は spec の検証の直後に値を確かめてある（owner:human だけ）。ここの未知の値の拒否は、
+# 上の検査が崩れたときの二重の防御。owner:joint は新規に発行しないので、ここに色を持たない（#905）。
+# bash 3.2 の set -u は空の配列の "${a[@]}" を未定義として止めるので、${a[@]+...} で展開する
 for OWNER in ${OWNER_LIST[@]+"${OWNER_LIST[@]}"}; do
   case "${OWNER}" in
     owner:human) COLOR="d93f0b" ;;
-    owner:joint) COLOR="fbca04" ;;
     *) die 1 "未知の owner ラベル: ${OWNER}" ;;
   esac
   # owner ラベル無しで作ると人の作業が自動実装に回るため、確保できなければ issue を作らずに止める
