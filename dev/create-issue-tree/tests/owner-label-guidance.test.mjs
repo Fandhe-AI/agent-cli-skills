@@ -92,9 +92,17 @@ contract('人手タスクに依存する issue は ## 前提 節の行頭 - #N �
 contract('完了レポートの次のアクションに skipLabels の案内がある', (md) => {
   const report = fences(step(md, 7))[0].body
   const next = report.slice(report.indexOf('### 次のアクション'))
-  assert.match(next, /skipLabels/)
+  assert.ok(report.includes('### 次のアクション'), '次のアクション見出しが無い')
+  const line = next.split('\n').find((l) => l.includes('skipLabels'))
+  assert.ok(line, 'skipLabels の案内が無い')
+  assert.ok(line.includes('owner:human'), 'skipLabels の案内に owner:human が無い')
+  assert.ok(line.includes('owner:joint'), 'skipLabels の案内に owner:joint が無い')
+  assert.match(line, /skipLabels: \["owner:human","owner:joint"\]/)
 }, [
   ['を使った場合は `skipLabels: ["owner:human","owner:joint"]`', 'を使った場合は `labels`'],
+  ['skipLabels: ["owner:human","owner:joint"]`（待ち', 'skipLabels: ["owner:joint"]`（待ち'],
+  ['skipLabels: ["owner:human","owner:joint"]`（待ち', 'skipLabels: ["owner:human"]`（待ち'],
+  ['### 次のアクション', '### 次の案内'],
 ])
 
 // ---- #902: 判定基準 ----
@@ -169,6 +177,47 @@ contract('判定が曖昧なものは確認提示でユーザーに聞く一般�
 }, [
   ['判定が曖昧なものは下の確認提示でユーザーに聞く。基準は', '基準は'],
   ['この確認と上記の曖昧な人手タスクの確認だけ', 'この確認だけ'],
+])
+
+// ---- #917 レビュー指摘: 実機の付与条件と、人の行為とそれ以外の分け方 ----
+
+contract('実機・物理機材は人の操作が要る場合だけ付与側にあり、エージェントが操作できる機材での測定の自動実行は付けない側に残る', (md) => {
+  const s1 = step(md, 1)
+  const a = s1.indexOf('<!-- owner-criteria:start -->')
+  const b = s1.indexOf('<!-- owner-criteria:end -->')
+  const block = s1.slice(a, b)
+  const human = block.slice(block.indexOf('`owner:human` を付けるもの:'), block.indexOf('`owner:human` を付けないもの:'))
+  const none = block.slice(block.indexOf('`owner:human` を付けないもの:'))
+  assert.ok(human.includes('- 人の操作が要る実機や物理機材での作業、エージェントが触れない環境での操作（本文が人の担当と明記しているものを含む。エージェントが操作できる機材での測定の自動実行は付けない側）\n'), '実機の付与条件が人の操作に限られていない')
+  assert.doesNotMatch(human, /^- 実機、物理機材、/m)
+  assert.match(none, /測定の自動実行/)
+}, [
+  ['- 人の操作が要る実機や物理機材での作業、', '- 実機、物理機材、'],
+  ['エージェントが操作できる機材での測定の自動実行は付けない側', '測定は付けない側'],
+  ['調査、測定の自動実行、結果の整理', '調査、結果の整理'],
+])
+
+contract('協働タスクの箇条は、人の行為とそれ以外を別の子 issue に起票し、owner ラベル付き issue の sub-issue には人の行為だけを置く', (md) => {
+  const s1 = step(md, 1)
+  const a = s1.indexOf('<!-- owner-criteria:start -->')
+  const b = s1.indexOf('<!-- owner-criteria:end -->')
+  const outside = s1.slice(0, a) + s1.slice(b)
+  const bullet = outside.split('\n').find((l) => l.startsWith('- **協働タスク:**'))
+  assert.ok(bullet, '協働タスクの箇条が無い')
+  assert.match(bullet, /`owner:joint`/)
+  assert.ok(bullet.includes('判定が曖昧なものは下の確認提示でユーザーに聞く。'))
+  assert.match(bullet, /子孫へは継承されない/)
+  assert.match(bullet, /同じ親の sub-issue にせず別の子 issue として起票し、issue ごとに上の基準で判定する/)
+  assert.match(bullet, /`## 前提` に人手 issue を書く/)
+  assert.match(bullet, /Step 5 が親と同じラベルを各 sub-issue にも付ける/)
+  assert.match(bullet, /その下には人の行為だけを置く/)
+  assert.match(bullet, /`skipLabels`/)
+  assert.doesNotMatch(bullet, /各 sub-issue にも同じラベルを付ける/)
+}, [
+  ['同じ親の sub-issue にせず別の子 issue として起票し、', '同じ親の sub-issue に分け、'],
+  ['その下には人の行為だけを置く', 'その下にも何を置いてもよい'],
+  ['人手の作業の結果を使う issue は `## 前提` に人手 issue を書く。', ''],
+  ['人手 issue を書く。', '人手 issue を書く。人手タスクを sub-issue に分解した場合は各 sub-issue にも同じラベルを付ける。'],
 ])
 
 // ---- ヘルパー自体の確認 ----
