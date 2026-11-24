@@ -82,11 +82,18 @@ contract('人手タスクに依存する issue は ## 前提 節の行頭 - #N �
   const s5 = step(md, 5)
   const md5 = fences(s5).find((f) => f.lang === 'markdown' && /^## 前提$/m.test(f.body))
   assert.ok(md5, '## 前提 の例が無い')
-  assert.match(md5.body, /^- #\d+$/m)
+  // `## 前提` の行から次の同位以上の見出し（## か #）またはフェンス末尾までに、行頭 - #N がある
+  const lines = md5.body.split('\n')
+  const at = lines.findIndex((l) => l === '## 前提')
+  let end = lines.length
+  for (let i = at + 1; i < lines.length; i++) if (/^#{1,2} /.test(lines[i])) { end = i; break }
+  assert.match(lines.slice(at, end).join('\n'), /^- #\d+$/m, '## 前提 の節内に行頭 - #N が無い')
   assert.match(s5, /行頭に `- #N`/)
 }, [
   ['- #123', '#123'],
   ['行頭に `- #N`（人手 issue の番号）', '末尾に `#N`（人手 issue の番号）'],
+  // 番号行を後続の見出しの下へ移す
+  ['## 前提\n\n- #123\n```', '## 前提\n\n## 補足\n\n- #123\n```'],
 ])
 
 contract('完了レポートの次のアクションに skipLabels の案内がある', (md) => {
@@ -117,13 +124,21 @@ contract('Step 1 の判定基準がマーカーで囲まれ、付けるもの・
   const block = s1.slice(a, b)
   assert.match(block, /`owner:human` を付けるもの:/)
   assert.match(block, /`owner:human` を付けないもの:/)
-  assert.match(block, /取り消せない操作、公開範囲、法務、費用に関わる決定/)
-  assert.match(block, /手順書、記録票、比較材料の作成/)
-  assert.match(block, /元に戻せる技術判断/)
   assert.match(block, /「人の行為」と「それ以外」に分けられるか/)
-  const human = block.slice(block.indexOf('`owner:human` を付けるもの:'), block.indexOf('`owner:human` を付けないもの:'))
+  // 区間を 2 つの一覧に切り出し、各項目を対応する一覧の中で検証する
+  const hi = block.indexOf('`owner:human` を付けるもの:')
+  const ni = block.indexOf('`owner:human` を付けないもの:')
+  assert.ok(hi >= 0 && ni > hi, '一覧の見出しの順序が崩れている')
+  const human = block.slice(hi, ni)
+  const none = block.slice(ni)
+  assert.ok(human.includes('- 取り消せない操作、公開範囲、法務、費用に関わる決定\n'), '取り消せない操作等が「付けるもの」に無い')
+  assert.ok(none.includes('- 手順書、記録票、比較材料の作成\n'), '手順書等が「付けないもの」に無い')
+  assert.ok(none.includes('- 元に戻せる技術判断'), '元に戻せる技術判断が「付けないもの」に無い')
+  assert.ok(!human.includes('手順書、記録票、比較材料の作成'), '手順書等が「付けるもの」に入っている')
+  assert.ok(!human.includes('- 元に戻せる技術判断'), '元に戻せる技術判断が「付けるもの」に入っている')
+  assert.ok(!none.includes('取り消せない操作、公開範囲、法務、費用に関わる決定'), '取り消せない操作等が「付けないもの」に入っている')
   assert.ok(human.includes('- 依頼者が受け入れ条件に明示した人の承認（元に戻せる判断でも）\n'), '明示された人の承認が「付けるもの」に無い')
-  assert.ok(block.includes('- 元に戻せる技術判断（既定案と根拠を本文へ記録して進める。人の承認が明示されたものは、判断材料の作成と承認を別 issue に分ける）\n'), '承認を別 issue に分ける注記が無い')
+  assert.ok(none.includes('- 元に戻せる技術判断（既定案と根拠を本文へ記録して進める。人の承認が明示されたものは、判断材料の作成と承認を別 issue に分ける）\n'), '承認を別 issue に分ける注記が「付けないもの」に無い')
   assert.doesNotMatch(s1, /自動実装できないものは `owner:human`/)
   // 判定基準の文面は update-issue-tree と同期する約束を本文に持たない
   assert.doesNotMatch(md, /update-issue-tree と同じ文面を保つ/)
@@ -135,6 +150,11 @@ contract('Step 1 の判定基準がマーカーで囲まれ、付けるもの・
   ['- 依頼者が受け入れ条件に明示した人の承認（元に戻せる判断でも）\n', ''],
   ['。人の承認が明示されたものは、判断材料の作成と承認を別 issue に分ける）', '）'],
   ['`owner:human` を付けないもの:', '付けないもの:'],
+  // 付けない側の 1 項目を付与側の末尾へ移す
+  ['（元に戻せる判断でも）\n\n`owner:human` を付けないもの:\n\n- 手順書、記録票、比較材料の作成\n', '（元に戻せる判断でも）\n- 手順書、記録票、比較材料の作成\n\n`owner:human` を付けないもの:\n\n'],
+  // 付与側の 1 項目を付けない側へ移す
+  ['- 取り消せない操作、公開範囲、法務、費用に関わる決定\n', ''],
+  ['`owner:human` を付けないもの:\n\n', '`owner:human` を付けないもの:\n\n- 取り消せない操作、公開範囲、法務、費用に関わる決定\n'],
 ])
 
 // ---- #917 指摘 2: 実施者不明の暫定判定は確認に含める ----
@@ -197,7 +217,7 @@ contract('実機・物理機材は人の操作が要る場合だけ付与側に�
   ['調査、測定の自動実行、結果の整理', '調査、結果の整理'],
 ])
 
-contract('協働タスクの箇条は、人の行為とそれ以外を別の子 issue に起票し、owner ラベル付き issue の sub-issue には人の行為だけを置く', (md) => {
+contract('協働タスクの箇条は、人の行為とそれ以外を別の子 issue に起票し、owner ラベル付き issue の sub-issue は全件が親と同じ判定の場合だけに限る', (md) => {
   const s1 = step(md, 1)
   const a = s1.indexOf('<!-- owner-criteria:start -->')
   const b = s1.indexOf('<!-- owner-criteria:end -->')
@@ -210,12 +230,15 @@ contract('協働タスクの箇条は、人の行為とそれ以外を別の子 
   assert.match(bullet, /同じ親の sub-issue にせず別の子 issue として起票し、issue ごとに上の基準で判定する/)
   assert.match(bullet, /`## 前提` に人手 issue を書く/)
   assert.match(bullet, /Step 5 が親と同じラベルを各 sub-issue にも付ける/)
-  assert.match(bullet, /その下には人の行為だけを置く/)
+  assert.doesNotMatch(bullet, /その下には人の行為だけを置く/)
+  assert.match(bullet, /sub-issue に分解してよいのは、.*すべての sub-issue が親と同じ判定（同じ owner ラベル）になる場合だけ/)
+  assert.match(bullet, /判定が異なる作業は sub-issue にせず、Phase 親の直下に別の子 issue として並べ、`## 前提` で依存を結ぶ/)
   assert.match(bullet, /`skipLabels`/)
   assert.doesNotMatch(bullet, /各 sub-issue にも同じラベルを付ける/)
 }, [
   ['同じ親の sub-issue にせず別の子 issue として起票し、', '同じ親の sub-issue に分け、'],
-  ['その下には人の行為だけを置く', 'その下にも何を置いてもよい'],
+  ['すべての sub-issue が親と同じ判定（同じ owner ラベル）になる場合だけとする', 'その下には人の行為だけを置く'],
+  ['判定が異なる作業は sub-issue にせず、Phase 親の直下に別の子 issue として並べ、`## 前提` で依存を結ぶ', '判定が異なる作業も sub-issue にしてよい'],
   ['人手の作業の結果を使う issue は `## 前提` に人手 issue を書く。', ''],
   ['人手 issue を書く。', '人手 issue を書く。人手タスクを sub-issue に分解した場合は各 sub-issue にも同じラベルを付ける。'],
 ])
