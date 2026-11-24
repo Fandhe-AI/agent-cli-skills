@@ -51,7 +51,7 @@ create-issue-tree requirements.md --granularity 4h
 入力テキストまたはファイルから要件を読み込み、以下の観点でタスクを分解する。
 
 - **粒度基準: 1 issue は実装 `${GRANULARITY}`（既定 2h・`--granularity` で変更可）程度に収める。** 超えると判断した場合は sub-issue に再分解する
-- **人手タスクの判定:** `owner:human` は、人の行為でしか受け入れ条件を満たせない**末端** issue だけに付ける。判定は sub-issue ごとに行い、子を持つ issue には付けない（Step 5）。判定が曖昧なものは下の確認提示でユーザーに聞く。基準は次のとおり。
+- **人手タスクの判定:** `owner:human` は、人の行為でしか受け入れ条件を満たせない issue だけに付ける。判定が曖昧なものは下の確認提示でユーザーに聞く。基準は次のとおり。
 
 <!-- owner-criteria:start -->
 `owner:human` を付けるもの:
@@ -71,7 +71,7 @@ create-issue-tree requirements.md --granularity 4h
 判定に迷う場合は、受け入れ条件を「人の行為」と「それ以外」に分けられるかを先に確かめる。分けられるなら分割する（最後の判定だけが人の行為なら、その判定を別 issue に切り出す）。受け入れ条件から実施者を読み取れない場合は `owner:human` として扱う。
 <!-- owner-criteria:end -->
 
-- **協働タスク:** 人とエージェントの協働は `owner:joint` とする（従来どおり）。子を持つ issue には付けず、sub-issue ごとに判定する。判定が曖昧なものは下の確認提示でユーザーに聞く。ラベルは付けた issue 本人にだけ効き、子孫へは継承されない。`implement-issue-tree` の `skipLabels` で自動実装の対象外にできる（次のアクション参照）
+- **協働タスク:** 人とエージェントの協働は `owner:joint` とする。判定が曖昧なものは下の確認提示でユーザーに聞く。ラベルは付けた issue 本人にだけ効き、子孫へは継承されないため、人手タスクを sub-issue に分解した場合は各 sub-issue にも同じラベルを付ける。`implement-issue-tree` の `skipLabels` で自動実装の対象外にできる（Step 5 の案内と次のアクション参照）
 
 `--granularity` の値は代入前にエージェント側でも同じ正規表現（`^[1-9][0-9]*h$`）で検証し、
 不一致なら**このフェンスを実行せず**ユーザーに再指定を求める（未信頼値を生成済みシェルへ
@@ -362,61 +362,19 @@ gh api \
 各タスクを issue として作成し、Phase 親へ紐付ける。粒度基準（既定 2h・`--granularity`）超のタスクはさらに sub-issue に分解する。
 
 ```bash
-# Step 4 の PHASE・PHASE_NUMBER を引き継ぐ。最初の書き込みの前に検査する
-: "${PHASE:?PHASE 未設定}" "${PHASE_NUMBER:?PHASE_NUMBER 未設定}"
-# sub-issue の定義。同じ位置の要素が 1 件の sub-issue を表す。末端の子は 2 つとも空のまま（sub-issue を作らない）。
-# 粒度基準超で分解する子は、sub-issue ごとに末尾へ要素を足す（例: SUB_OWNER_LABELS+=("owner:human")）。
-# SUB_OWNER_LABELS は sub-issue ごとの判定結果で、人手は "owner:human" か "owner:joint"、それ以外は ""。親の OWNER_LABEL を複写しない。
-# SUB_DEPENDS_ON は先行する sub-issue への依存で、"" か、自分より前の sub-issue の添字（0 始まり）。
-# 2 つの配列には固定の語か数字だけを入れる。題名と本文は要件の文字列を含むので、下の引用符付き heredoc に書く
-SUB_OWNER_LABELS=()
-SUB_DEPENDS_ON=()
-
-# 子 issue の題名。要件の文字列を含むので、二重引用符へ入れず引用符付き heredoc で受ける
-CHILD_TITLE=$(cat <<'EOF'
-feat: タスク名
-EOF
-)
-
 # MILESTONE が空でなければ --milestone を付与する（Step 2.5 で決定済み）
-CHILD_ARGS=(--label "phase:${PHASE}")
-# owner ラベルは末端 issue ごとに判定する。子を持つ issue は空のまま（ラベルを付けない）。
-# 人の作業に当たる末端だけ "owner:human"、協働の末端だけ "owner:joint" に置き換える（固定値か空だけ。下の検証が他を拒否する）
-OWNER_LABEL=""
-case "${OWNER_LABEL}" in
-  ""|owner:human|owner:joint) ;;
-  *) echo "エラー: owner ラベルは owner:human / owner:joint か空だけ受け付けます。中止します。"; exit 1 ;;
-esac
-# 子の題名が空なら、最初の書き込みの前に止める
-[[ -n "${CHILD_TITLE}" ]] || { echo "エラー: 子 issue の題名が空です。中止します。"; exit 1; }
-# 子を持つ issue にはラベルを付けない。最初の書き込みの前に止める
-if [[ "${#SUB_OWNER_LABELS[@]}" -gt 0 && -n "${OWNER_LABEL}" ]]; then
-  echo "エラー: 子を持つ issue には owner ラベルを付けません。OWNER_LABEL は空にして、sub-issue ごとに SUB_OWNER_LABELS を設定します。中止します。"; exit 1
-fi
-# sub-issue の定義も最初の書き込みの前に全件検査する（途中の不正で、作成済みの issue を残して止まらないため）
-if [[ "${#SUB_DEPENDS_ON[@]}" -ne "${#SUB_OWNER_LABELS[@]}" ]]; then
-  echo "エラー: SUB_OWNER_LABELS と SUB_DEPENDS_ON の要素数が一致しません。中止します。"; exit 1
-fi
-for ((i = 0; i < ${#SUB_OWNER_LABELS[@]}; i++)); do
-  case "${SUB_OWNER_LABELS[i]}" in
-    ""|owner:human|owner:joint) ;;
-    *) echo "エラー: sub-issue の owner ラベルは owner:human / owner:joint か空だけ受け付けます。中止します。"; exit 1 ;;
-  esac
-  dep="${SUB_DEPENDS_ON[i]}"
-  if [[ -n "${dep}" ]]; then
-    [[ "${dep}" =~ ^(0|[1-9][0-9]*)$ && "${#dep}" -le 6 ]] && (( dep < i )) \
-      || { echo "エラー: sub-issue の依存は、自分より前の sub-issue の添字（数字）だけ受け付けます。中止します。"; exit 1; }
-  fi
-done
+CHILD_ARGS=(--title "feat: タスク名" --label "phase:${PHASE}")
+OWNER_LABEL=""  # 人手タスクなら "owner:human" または "owner:joint" に置き換える
 if [[ -n "${MILESTONE}" ]]; then
   CHILD_ARGS+=(--milestone "${MILESTONE}")
 fi
+# 人手タスクだけ owner ラベルを追加する（OWNER_LABEL は owner:human / owner:joint の固定値のみ。それ以外は空）
 if [[ -n "${OWNER_LABEL}" ]]; then
   CHILD_ARGS+=(--label "${OWNER_LABEL}")
 fi
 
-# 子 issue を作成（URL 末尾から番号を抽出）。失敗したら次の書き込みに進まず停止する
-CHILD_URL=$(gh issue create --title "${CHILD_TITLE}" "${CHILD_ARGS[@]}" \
+# 子 issue を作成（URL 末尾から番号を抽出）。PHASE は Step 4 で設定した番号を引き継ぐ
+CHILD_URL=$(gh issue create "${CHILD_ARGS[@]}" \
   --body "$(cat <<'EOF'
 ## 概要
 
@@ -427,79 +385,34 @@ CHILD_URL=$(gh issue create --title "${CHILD_TITLE}" "${CHILD_ARGS[@]}" \
 - [ ] 条件1
 - [ ] 条件2
 EOF
-)") || { echo "エラー: 子 issue の作成に失敗しました。中止します。"; exit 1; }
+)")
 CHILD_NUMBER=$(printf '%s' "${CHILD_URL}" | grep -oE '([0-9]+$)')
-[[ "${CHILD_NUMBER}" =~ ^[1-9][0-9]*$ ]] || { echo "エラー: 子 issue の番号を取得できません。中止します。"; exit 1; }
 
-# 粒度基準（既定 2h・--granularity）超で分解する場合だけ、sub-issue を作成して子 issue へ紐付ける（同じく MILESTONE を付与）。
-# 題名と本文はブロックごとに書くので、ループにせず、下のブロックを SUB_OWNER_LABELS の要素数だけ同じフェンスの中で繰り返す。
-# 末端の子は配列が空なので、ブロックを 1 つも書かず、sub-issue を一切作らない
-i=0
-SUB_NUMBERS=()
-# --- sub-issue ブロック（ここから）---
-# 要素数を超えたブロックは、書き込みの前に止める
-[[ "${i}" -lt "${#SUB_OWNER_LABELS[@]}" ]] || { echo "エラー: sub-issue のブロックが SUB_OWNER_LABELS の要素数を超えています。中止します。"; exit 1; }
-SUB_TITLE=$(cat <<'EOF'
-feat: サブタスク名
-EOF
-)
-SUB_BODY=$(cat <<'EOF'
-## 概要
-
-...
-EOF
-)
-[[ -n "${SUB_TITLE}" ]] || { echo "エラー: sub-issue の題名が空です。中止します。"; exit 1; }
-# 先行する sub-issue に依存するときだけ、その番号（作成時に数字と検査済み）を本文末尾の ## 前提 節へ足す。要件の文字列はシェルへ入れない
-SUB_DEP="${SUB_DEPENDS_ON[i]}"
-if [[ -n "${SUB_DEP}" ]]; then
-  DEP_NUMBER="${SUB_NUMBERS[SUB_DEP]}"
-  [[ "${DEP_NUMBER}" =~ ^[1-9][0-9]*$ ]] || { echo "エラー: 依存先の sub-issue の番号を取得できません。中止します。"; exit 1; }
-  SUB_BODY="${SUB_BODY}$(printf '\n\n## 前提\n\n- #%s\n' "${DEP_NUMBER}")"
-fi
-SUB_ARGS=(--title "${SUB_TITLE}" --label "phase:${PHASE}")
-if [[ -n "${MILESTONE}" ]]; then
-  SUB_ARGS+=(--milestone "${MILESTONE}")
-fi
-# sub-issue ごとの判定結果だけを付ける（親の値は参照しない。ラベルは子孫へ継承されない）
-if [[ -n "${SUB_OWNER_LABELS[i]}" ]]; then
-  SUB_ARGS+=(--label "${SUB_OWNER_LABELS[i]}")
-fi
-SUB_URL=$(gh issue create "${SUB_ARGS[@]}" --body "${SUB_BODY}") \
-  || { echo "エラー: sub-issue の作成に失敗しました。中止します。"; exit 1; }
-SUB_NUMBER=$(printf '%s' "${SUB_URL}" | grep -oE '([0-9]+$)')
-[[ "${SUB_NUMBER}" =~ ^[1-9][0-9]*$ ]] || { echo "エラー: sub-issue の番号を取得できません。中止します。"; exit 1; }
-SUB_NUMBERS+=("${SUB_NUMBER}")
-
-SUB_ID=$(gh api "repos/{owner}/{repo}/issues/${SUB_NUMBER}" --jq '.id') \
-  || { echo "エラー: sub-issue の id を取得できません。中止します。"; exit 1; }
-gh api \
-  --method POST \
-  "repos/{owner}/{repo}/issues/${CHILD_NUMBER}/sub_issues" \
-  -F "sub_issue_id=${SUB_ID}" \
-  || { echo "エラー: sub-issue の紐付けに失敗しました。中止します。"; exit 1; }
-i=$((i + 1))
-# --- sub-issue ブロック（ここまで）---
-
-# ブロックを書いた数が要素数と一致しなければ、Phase 親へ紐付けずに止める（ブロックの写し忘れを検出する）
-[[ "${i}" -eq "${#SUB_OWNER_LABELS[@]}" ]] || { echo "エラー: sub-issue のブロック数が SUB_OWNER_LABELS の要素数と一致しません。中止します。"; exit 1; }
-
-# 最後に子 issue を Phase 親へ紐付ける（sub_issue_id は database id）
-CHILD_ID=$(gh api "repos/{owner}/{repo}/issues/${CHILD_NUMBER}" --jq '.id') \
-  || { echo "エラー: 子 issue の id を取得できません。中止します。"; exit 1; }
+# Phase 親へ紐付け（sub_issue_id は database id）
+CHILD_ID=$(gh api "repos/{owner}/{repo}/issues/${CHILD_NUMBER}" --jq '.id')
 gh api \
   --method POST \
   "repos/{owner}/{repo}/issues/${PHASE_NUMBER}/sub_issues" \
-  -F "sub_issue_id=${CHILD_ID}" \
-  || { echo "エラー: 子 issue の Phase 親への紐付けに失敗しました。中止します。"; exit 1; }
+  -F "sub_issue_id=${CHILD_ID}"
+
+# 粒度基準（既定 2h・--granularity）超の場合は sub-issue を作成して子 issue へ紐付け（同じく MILESTONE を付与）
+SUB_ARGS=(--title "feat: サブタスク名" --label "phase:${PHASE}")
+if [[ -n "${MILESTONE}" ]]; then
+  SUB_ARGS+=(--milestone "${MILESTONE}")
+fi
+# 親の子 issue と同じ OWNER_LABEL を sub-issue にも付ける（ラベルは子孫へ継承されないため）
+if [[ -n "${OWNER_LABEL}" ]]; then
+  SUB_ARGS+=(--label "${OWNER_LABEL}")
+fi
+SUB_URL=$(gh issue create "${SUB_ARGS[@]}" --body "...")
+SUB_NUMBER=$(printf '%s' "${SUB_URL}" | grep -oE '([0-9]+$)')
+
+SUB_ID=$(gh api "repos/{owner}/{repo}/issues/${SUB_NUMBER}" --jq '.id')
+gh api \
+  --method POST \
+  "repos/{owner}/{repo}/issues/${CHILD_NUMBER}/sub_issues" \
+  -F "sub_issue_id=${SUB_ID}"
 ```
-
-題名と本文は引用符付きの heredoc に書き、二重引用符の中へ入れない（要件の文字列に含まれる `$(...)` を実行させないため）。
-先行する sub-issue に依存するものは、`SUB_DEPENDS_ON` にその添字（0 始まり）を書く。起票した番号が本文末尾の `## 前提` 節へ入る。
-
-子は配下の紐付けが済んでから Phase 親へ紐付くので、途中で止まっても未完成の親は自動実装の対象にならない。
-
-途中で止まったら、再実行の前に作成済みの issue と Phase 親の sub-issues を取得して実際の紐付け状態を確かめ、作成済みの issue を再利用する（最後の POST は GitHub に保存された後で応答だけ失敗することがある）。
 
 **人手タスクに依存する実装タスク**は、本文に `## 前提` 節を置き、行頭に `- #N`（人手 issue の番号）を書く。
 書式は `implement-issue-tree` の依存宣言（見出し節の行頭の `#N`）に合わせる。「関連」「参考」を含む行は依存から除外される。
@@ -707,8 +620,7 @@ gh api "repos/{owner}/{repo}/issues/${PHASE_NUMBER}/sub_issues?per_page=100" \
 - シェルコマンドの変数は必ず `"${var}"` でクォートする（コマンドインジェクション対策）
 - **`gh issue create` は `--json` 非対応**。issue URL を stdout に出力するため、`| grep -oE '([0-9]+$)'` で末尾の番号を抽出して変数に保持する
 - **sub_issues API の `sub_issue_id` は issue 番号ではなく database id**（GitHub 仕様）。`gh api "repos/{owner}/{repo}/issues/<number>" --jq '.id'` で id を取得してから POST する。番号をそのまま渡すと誤った issue を紐付ける／404 になる
-- `owner:human` を付けて作成できないときは、ラベル無しで作らず中止する（ラベル無しで作ると人の作業が自動実装の対象になる）
-- 人手タスクは `owner:human` / `owner:joint` ラベルで区別し、子を持つ issue には付けない。依存する実装 issue には `## 前提` 節で `- #N` を書く。`implement-issue-tree` は `skipLabels` 付きで呼ぶ（Step 1・Step 5 参照）
+- 人手タスクは `owner:human` / `owner:joint` ラベルで区別し、依存する実装 issue には `## 前提` 節で `- #N` を書く。`implement-issue-tree` は `skipLabels` 付きで呼ぶ（Step 1・Step 5 参照）
 - phase ラベルは Step 4 冒頭の `gh label create "phase:${PHASE}" --color "0075ca"` で issue 作成より前に必ず作成する（作成済みリポジトリでは no-op）
 
 ## sandbox 環境での実行
