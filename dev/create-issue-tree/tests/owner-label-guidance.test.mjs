@@ -211,36 +211,54 @@ function runBash(script, { args = [], env = {}, cmds = ['cat', 'grep'] } = {}) {
       encoding: 'utf8',
     })
     const log = existsSync(join(dir, 'log')) ? readFileSync(join(dir, 'log'), 'utf8').split('\n').filter((l) => l.startsWith('GH')) : []
-    return { status: r.status, log, stderr: r.stderr, stdout: r.stdout, bin }
+    const logText = existsSync(join(dir, 'log')) ? readFileSync(join(dir, 'log'), 'utf8') : ''
+    return { status: r.status, log, logText, stderr: r.stderr, stdout: r.stdout, bin }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 }
 
-// owner ラベルと sub-issue の定義はシェルのソースへ埋め込まず、位置引数として渡す。
+// owner ラベルと依存の添字はシェルのソースへ埋め込まず、位置引数として渡す。
 // 埋め込むと、コマンド置換を含む値が case に届く前に評価される。
-// 引数は ownerLabel・題名の件数・本文の件数・ラベルの件数・題名…・本文…・ラベル… の順。
-// subs は { title, body, label } の配列。raw は 3 つの配列を個別に渡す（長さの不一致を作る用）。
+// 引数は ownerLabel・ラベルの件数・依存の件数・ラベル…・依存… の順。
+// 題名と本文は SKILL.md では引用符付き heredoc に書く「ソースの文字列」なので、ブロックの heredoc へ直接書く
+// （注入の検査は、ここへ hostile な文字列を書いて行う）。
+// subs は { title, body, label, dep } の配列。raw はラベルと依存を個別に渡す（長さの不一致を作る用）。
+// blocks は sub-issue ブロックを書く数（既定は subs の件数。写し忘れ・写しすぎを作る用）。
+// childTitle・childBody は子 issue の heredoc の中身を置き換える。
 // failTitle は、その title の `gh issue create` だけを失敗させる（#917 の指摘 5）。
 // failApi は、引数にその文字列を含む `gh api` を失敗させる。
 // phaseNumber が空なら PHASE_NUMBER を空にする。
-function runStep5({ ownerLabel = '', subs = [], raw = null, fence = step5Fence(MD), failTitle = '', failApi = '', phaseNumber = '9' }) {
-  const t = raw?.titles ?? subs.map((x) => x.title)
-  const b = raw?.bodies ?? subs.map((x) => x.body)
+const BLOCK_RE = /^# --- sub-issue ブロック（ここから）---$[\s\S]*?^# --- sub-issue ブロック（ここまで）---$/m
+const SUB_TITLE_RE = /SUB_TITLE=\$\(cat <<'EOF'\n[\s\S]*?\nEOF\n\)/
+const SUB_BODY_RE = /SUB_BODY=\$\(cat <<'EOF'\n[\s\S]*?\nEOF\n\)/
+const CHILD_TITLE_RE = /CHILD_TITLE=\$\(cat <<'EOF'\n[\s\S]*?\nEOF\n\)/
+const CHILD_BODY_RE = /(--body "\$\(cat <<'EOF'\n)[\s\S]*?(\nEOF\n\)"\))/
+function runStep5({ ownerLabel = '', subs = [], raw = null, blocks = null, childTitle = null, childBody = null, fence = step5Fence(MD), failTitle = '', failApi = '', phaseNumber = '9' }) {
   const l = raw?.labels ?? subs.map((x) => x.label)
-  const body = fence
+  const d = raw?.deps ?? subs.map((x) => x.dep ?? '')
+  const block = BLOCK_RE.exec(fence)?.[0]
+  assert.ok(block, 'sub-issue ブロックの範囲が見つからない')
+  const render = (x) => block
+    .replace(SUB_TITLE_RE, () => `SUB_TITLE=$(cat <<'EOF'\n${x.title}\nEOF\n)`)
+    .replace(SUB_BODY_RE, () => `SUB_BODY=$(cat <<'EOF'\n${x.body}\nEOF\n)`)
+  const n = blocks ?? subs.length
+  const rendered = Array.from({ length: n }, (_, k) => render(subs[k] ?? subs[subs.length - 1] ?? sub())).join('\n')
+  let body = fence
+    .replace(BLOCK_RE, () => rendered)
     .replace(/^OWNER_LABEL=""/m, () => 'OWNER_LABEL="$1"')
-    .replace(/^SUB_TITLES=\(\)/m, () => 'SUB_TITLES=("${T_IN[@]}")')
-    .replace(/^SUB_BODIES=\(\)/m, () => 'SUB_BODIES=("${B_IN[@]}")')
     .replace(/^SUB_OWNER_LABELS=\(\)/m, () => 'SUB_OWNER_LABELS=("${L_IN[@]}")')
-  const pre = 'T_IN=("${@:5:$2}"); B_IN=("${@:$((5+$2)):$3}"); L_IN=("${@:$((5+$2+$3)):$4}")\n'
+    .replace(/^SUB_DEPENDS_ON=\(\)/m, () => 'SUB_DEPENDS_ON=("${D_IN[@]}")')
+  if (childTitle !== null) body = body.replace(CHILD_TITLE_RE, () => `CHILD_TITLE=$(cat <<'EOF'\n${childTitle}\nEOF\n)`)
+  if (childBody !== null) body = body.replace(CHILD_BODY_RE, (_, h, t) => `${h}${childBody}${t}`)
+  const pre = 'L_IN=("${@:4:$2}"); D_IN=("${@:$((4+$2)):$3}")\n'
   return runBash(`PHASE=1; MILESTONE=""; PHASE_NUMBER=${phaseNumber}\n${pre}${body}\n`, {
-    args: [ownerLabel, String(t.length), String(b.length), String(l.length), ...t, ...b, ...l],
+    args: [ownerLabel, String(l.length), String(d.length), ...l, ...d],
     env: { FAIL_TITLE: failTitle, FAIL_API: failApi },
   })
 }
 const SUB_T = 'feat: サブタスク名'
-const sub = (label = '', title = SUB_T) => ({ title, body: 'sub body', label })
+const sub = (label = '', title = SUB_T, dep = '', body = 'sub body') => ({ title, body, label, dep })
 const creates = (log) => log.filter((l) => l.startsWith('GH [issue] [create]'))
 const subCreate = (log) => creates(log).find((l) => l.includes('サブタスク名'))
 const childCreate = (log) => creates(log).find((l) => l.includes('タスク名]') && !l.includes('サブタスク名'))
@@ -437,11 +455,18 @@ test('Step 5: PHASE_NUMBER が空なら書き込み 0 回で止まる', () => {
 test('Step 5: sub-issue の定義が不正なら、親も作らず gh を 0 回呼んで止まる', () => {
   const cases = {
     '2 件目のラベルが不正': { subs: [sub(), sub('owner:evil')] },
-    '配列の長さが違う（本文が足りない）': { raw: { titles: [SUB_T, SUB_T], bodies: ['b'], labels: ['', ''] } },
-    '配列の長さが違う（ラベルが多い）': { raw: { titles: [SUB_T], bodies: ['b'], labels: ['', ''] } },
-    '配列の長さが違う（題名だけ空）': { raw: { titles: [], bodies: ['b'], labels: [''] } },
-    '題名が空': { subs: [sub('', '')] },
-    '2 件目の題名が空': { subs: [sub(), sub('', '')] },
+    '配列の長さが違う（依存が足りない）': { raw: { labels: ['', ''], deps: [''] } },
+    '配列の長さが違う（依存が多い）': { raw: { labels: [''], deps: ['', ''] } },
+    '配列の長さが違う（ラベルだけ空）': { raw: { labels: [], deps: [''] } },
+    '依存が自分自身': { subs: [sub(), sub('', SUB_T, '1')] },
+    '依存が自分より後（1 件目が 1 を指す）': { subs: [sub('', SUB_T, '1'), sub()] },
+    '依存が範囲外': { subs: [sub(), sub('', SUB_T, '5')] },
+    '依存が 1 件目の自分自身（0）': { subs: [sub('', SUB_T, '0')] },
+    '依存が数字でない': { subs: [sub(), sub('', SUB_T, 'x')] },
+    '依存が先頭 0 つき': { subs: [sub(), sub('', SUB_T, '00')] },
+    '依存が負': { subs: [sub(), sub('', SUB_T, '-1')] },
+    '依存が桁あふれ': { subs: [sub(), sub('', SUB_T, '99999999999999999999')] },
+    '依存がコマンド置換': { subs: [sub(), sub('', SUB_T, '$(exit 0)')] },
   }
   for (const [name, input] of Object.entries(cases)) {
     const r = runStep5(input)
@@ -449,6 +474,93 @@ test('Step 5: sub-issue の定義が不正なら、親も作らず gh を 0 回�
     assert.equal(r.log.length, 0, `${name}: gh が呼ばれた: ${r.log.join(' / ')}`)
     assert.match(r.stdout, /エラー: .*中止します。/, name)
   }
+})
+
+test('Step 5: 子 issue の題名が空なら、gh を 0 回呼んで止まる', () => {
+  const r = runStep5({ childTitle: '' })
+  assert.notEqual(r.status, 0)
+  assert.equal(r.log.length, 0, `gh が呼ばれた: ${r.log.join(' / ')}`)
+  assert.match(r.stdout, /子 issue の題名が空/)
+})
+
+test('Step 5: sub-issue の題名が空なら、その sub-issue を作らず Phase 親へも紐付けない', () => {
+  const r = runStep5({ subs: [sub('', '')] })
+  assert.notEqual(r.status, 0)
+  assert.equal(subCreate(r.log), undefined)
+  assert.equal(creates(r.log).length, 1, '子の作成だけが行われる')
+  assert.equal(phasePosts(r.log).length, 0)
+})
+
+// ---- 依存: 先行する sub-issue の番号を ## 前提 節へ足す ----
+
+test('Step 5: 依存する sub-issue の本文は、先行する sub-issue の番号の ## 前提 節で終わる', () => {
+  const r = runStep5({ subs: [sub('owner:human', 'feat: サブタスク名1', '', 'sub body 1'), sub('', 'feat: サブタスク名2', '0', 'sub body 2')] })
+  assert.equal(r.status, 0, r.stderr)
+  // 子は 5、sub-issue は 6・7。本文は複数行なので、素のログ全体から見る
+  assert.ok(r.logText.includes('[--body] [sub body 2\n\n## 前提\n\n- #6]'), `2 件目の本文が前提節で終わらない: ${r.logText}`)
+  assert.ok(r.logText.includes('[--body] [sub body 1]'), '依存の無い 1 件目の本文に前提節が付いた')
+  assertLinkOrder(r.log, 2)
+  // 3 件目が 2 件目（添字 1）に依存すれば #7 になる
+  const r3 = runStep5({ subs: [sub(), sub(), sub('', 'feat: サブタスク名3', '1', 'sub body 3')] })
+  assert.equal(r3.status, 0, r3.stderr)
+  assert.ok(r3.logText.includes('[--body] [sub body 3\n\n## 前提\n\n- #7]'), r3.logText)
+})
+
+// ---- ブロック数と配列の長さの照合 ----
+
+test('Step 5: ブロックが要素数より少ないと、Phase 親へ紐付けずに止まる', () => {
+  const r = runStep5({ subs: [sub('', 'feat: サブタスク名1'), sub('', 'feat: サブタスク名2')], blocks: 1 })
+  assert.notEqual(r.status, 0)
+  assert.equal(phasePosts(r.log).length, 0, 'Phase 親へ POST した')
+  assert.match(r.stdout, /ブロック数が SUB_OWNER_LABELS の要素数と一致しません/)
+})
+
+test('Step 5: ブロックが要素数より多いと、余分な sub-issue を作らずに止まる', () => {
+  const r = runStep5({ subs: [sub('', 'feat: サブタスク名1')], blocks: 2 })
+  assert.notEqual(r.status, 0)
+  assert.equal(creates(r.log).filter((l) => l.includes('サブタスク名')).length, 1, '余分な sub-issue を作った')
+  assert.equal(phasePosts(r.log).length, 0)
+  assert.match(r.stdout, /ブロックが SUB_OWNER_LABELS の要素数を超えています/)
+})
+
+// ---- 注入: 題名と本文の heredoc は評価されない ----
+
+test('Step 5: 題名と本文の heredoc 中のコマンド置換とバッククォートは評価されず、gh の引数へそのまま渡る', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'owner-label-heredoc-'))
+  try {
+    // 隔離 PATH には touch が無いので、マーカーは組み込みの printf とリダイレクトだけで作る
+    const mk = (name) => join(dir, name)
+    const cmd = (name) => `$(printf x > '${mk(name)}')`
+    const bq = (name) => `\`printf x > '${mk(name)}'\``
+    const strings = {
+      childTitle: `feat: 子 ${cmd('m1')} ${bq('m2')}`,
+      childBody: `子の本文 ${cmd('m3')} ${bq('m4')}`,
+      subTitle: `feat: サブタスク名 ${cmd('m5')} ${bq('m6')}`,
+      subBody: `sub の本文 ${cmd('m7')} ${bq('m8')}`,
+    }
+    const r = runStep5({
+      childTitle: strings.childTitle,
+      childBody: strings.childBody,
+      subs: [{ title: strings.subTitle, body: strings.subBody, label: '', dep: '' }],
+    })
+    assert.equal(r.status, 0, r.stderr + r.stdout)
+    for (const f of ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8']) assert.ok(!existsSync(mk(f)), `${f}: heredoc の中身が評価された`)
+    for (const [k, v] of Object.entries(strings)) assert.ok(r.logText.includes(`[${v}]`), `${k} が gh の引数にそのまま渡っていない: ${r.logText}`)
+    // 対照: 同じ文字列を二重引用符で代入すると評価され、マーカーができる（検査が空振りしていない）
+    const c = runBash(`T="feat: x ${cmd('m1')}"; U="y ${bq('m2')}"`)
+    assert.equal(c.status, 0, c.stderr)
+    assert.ok(existsSync(mk('m1')) && existsSync(mk('m2')), '対照でマーカーができない（検査が空振りする）')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('Step 5: 要件の文字列を入れる二重引用符の代入が手順に残っていない', () => {
+  const f = step5Fence(MD)
+  assert.doesNotMatch(f, /SUB_TITLES|SUB_BODIES/)
+  assert.doesNotMatch(f, /--title "feat:/)
+  assert.doesNotMatch(f, /--body "[^$]/)
+  assert.doesNotMatch(f, /(TITLE|BODY)="[^$]/)
 })
 
 test('Step 5: 子 issue・sub-issue の番号が数字でなければ書き込みに進まない', () => {
@@ -523,7 +635,7 @@ test('Step 5 の実行テストは複写する壊れた手順で失敗する', (
   const b = good.indexOf('SUB_URL=')
   const copied0 = good.slice(0, a) + good.slice(a, b).replaceAll('SUB_OWNER_LABELS[i]', 'OWNER_LABEL') + good.slice(b)
   // 複写を観測できるよう、親の値と分解の組み合わせを拒否する部分も外す
-  const guard = /if \[\[ "\$\{#SUB_TITLES\[@\]\}" -gt 0 && -n "\$\{OWNER_LABEL\}" \]\]; then\n[^\n]*\nfi\n/
+  const guard = /if \[\[ "\$\{#SUB_OWNER_LABELS\[@\]\}" -gt 0 && -n "\$\{OWNER_LABEL\}" \]\]; then\n[^\n]*\nfi\n/
   assert.match(copied0, guard)
   const broken = copied0.replace(guard, '')
   assert.notEqual(broken, copied0)
