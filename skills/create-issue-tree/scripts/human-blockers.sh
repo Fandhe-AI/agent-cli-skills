@@ -32,6 +32,8 @@
 #                        implement-issue-tree は state を読めないツリー外の前提を open として待つ側に倒して実行を続けるが、
 #                        このスクリプトは止める（表の前提の列を、確かめていない値で埋めないため）。削除された issue・
 #                        番号の書き違いで読めないときに直す先は、その前提を書いた人手 issue の本文の ## 前提
+#                        前提の番号が PR（issues/<n> が pull_request を返す）のときも exit 3 で止め、書いた人手 issue と PR の
+#                        番号を stderr に示す（PR を issue の完了待ちとして表に出さない）
 #   表の並びは実行時の着手の可否とは条件が違う。open なルート自身・ツリー内の自分の祖先（Phase 親など）・ルートの祖先を前提に書いた
 #   人手 issue は表では完了待ちに並ぶ（自分の祖先は waiting_on、ルート自身とルートの祖先は waiting_outside に出る）が、implement-issue-tree は
 #   その前提を待たない。
@@ -87,6 +89,9 @@
 #         ascii_downcase など）。jq は HOME を存在しない場所にして呼ぶ関数で包み、tree-lib.sh の list_subs の jq にも効かせる
 # 単体実行用であり source しない。
 unset -f gh jq cat dirname readlink pwd cd command printf echo declare source set exit shift local
+# 制御に使う組み込み（true・false・:・[・break・continue・return・export）も同じく消す。true を非ゼロにする関数があると
+# ループが 1 回も回らずに空の結果で成功する
+unset -f true false : '[' break continue return export
 set +x
 unset CDPATH GH_FORCE_TTY CLICOLOR_FORCE GH_DEBUG DEBUG
 export NO_COLOR=1
@@ -245,13 +250,27 @@ OUTSIDE_NUMS=$({ printf '%s\n' "${NODES}"; printf '%s' "${DEPS}"; } | jq -r -s "
 OUTSIDE=''
 for N in ${OUTSIDE_NUMS}; do
   [[ "${N}" =~ ^[1-9][0-9]*$ ]] || die 3 "ツリー外の前提の番号が正整数ではありません。"
-  OUT=$(gh api --hostname "${HOST}" "repos/${SLUG}/issues/${N}" --jq '{number, state}') \
+  # issues/<n> は PR も返す。PR は state だけを読むと「ツリー外の open な issue の完了待ち」として表に出るので、pull_request の
+  # 有無も同じ呼び出しで読み、PR なら止める（読み取りは番号ごとに 1 回のまま）
+  OUT=$(gh api --hostname "${HOST}" "repos/${SLUG}/issues/${N}" --jq '{number, state, pr: (.pull_request != null)}') \
     || die 3 "ツリー外の前提 #${N} の state を取得できません。前提なしとして続けません。"
   LINE=$(printf '%s\n' "${OUT}" | jq -c -s --argjson n "${N}" '
       if length == 1 and (.[0] | type) == "object" and .[0].number == $n and (.[0].state == "open" or .[0].state == "closed")
-      then {number: .[0].number, state: .[0].state}
+        and (.[0].pr == true or .[0].pr == false)
+      then {number: .[0].number, state: .[0].state, pr: .[0].pr}
       else error("ツリー外の前提の応答の形が想定外") end') \
     || die 3 "ツリー外の前提 #${N} の応答が想定の形ではありません。前提なしとして続けません。"
+  if [[ "$(printf '%s' "${LINE}" | jq '.pr')" == "true" ]]; then
+    # この前提を書いた人手 issue の番号だけを示す（題名・本文は出さない）
+    # shellcheck disable=SC2016  # jq の $ 変数
+    WRITERS=$({ printf '%s\n' "${NODES}"; printf '%s' "${DEPS}"; } | jq -r -s --argjson n "${N}" "${HUMAN_DEF}"'
+        .[0] as $nodes | .[1:] as $deps
+        | [$nodes[] | select(human) | .number] as $humans
+        | [$deps[] | .number as $x | select(any($humans[]; . == $x)) | select(any(.deps[]; . == $n)) | $x]
+        | unique | map("#\(.)") | join("、")') || WRITERS='（特定できません）'
+    die 3 "人手 issue ${WRITERS} の前提 #${N} は PR です。前提には issue の番号を書きます。その人手 issue の本文の \`## 前提\` を直してください。前提なしとして続けません。"
+  fi
+  LINE=$(printf '%s' "${LINE}" | jq -c '{number, state}') || die 3 "ツリー外の前提の集約に失敗しました。"
   OUTSIDE="${OUTSIDE}${LINE}"$'\n'
 done
 OUTSIDE_JSON=$(printf '%s' "${OUTSIDE}" | jq -c -s '.') || die 3 "ツリー外の前提の集約に失敗しました。"

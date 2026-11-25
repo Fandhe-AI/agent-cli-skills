@@ -87,7 +87,7 @@ function run(ctx, { args = ['--root', String(ROOT), '--repo', 'github.com/o/r'],
   // 偽 gh を指していることを確かめてから動かす（実物の gh を呼ばない）
   const which = spawnSync('bash', ['-c', 'command -v gh'], { encoding: 'utf8', env: e }).stdout.trim()
   assert.equal(which, join(ctx.bin, 'gh'), `gh が偽 gh を指していない: ${which}`)
-  const r = spawnSync(bash, [script, ...args], { cwd, encoding: 'utf8', env: { ...e, ...scriptEnv } })
+  const r = spawnSync(bash, [script, ...args], { cwd, encoding: 'utf8', env: { ...e, ...scriptEnv }, timeout: 30000 })
   const lines = r.stdout.split('\n').filter(Boolean)
   const last = lines[lines.length - 1] ?? ''
   const rows = lines.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l))
@@ -641,7 +641,7 @@ test('(x2) ツリー外の前提が 300 件でも数え、すべてを waiting_o
       `  "repos/o/r/issues/${H}") [ "$5" = --jq ] || exit 91; exec jq -c "$6" '${body}' ;;`,
       "  repos/o/r/issues/*/sub_issues\\?per_page=100\\&page=1) printf '[]' ;;",
       '  repos/o/r/issues/*/*) exit 92 ;;',
-      '  repos/o/r/issues/*) [ "$5" = --jq ] || exit 93; printf \'{"number":%s,"state":"open"}\\n\' "${4##*/}" ;;',
+      '  repos/o/r/issues/*) [ "$5" = --jq ] || exit 93; printf \'{"number":%s,"state":"open","pr":false}\\n\' "${4##*/}" ;;',
       '  *) exit 94 ;;',
       'esac',
       '',
@@ -815,7 +815,7 @@ function layout(ctx, { cit, decoys = [], links = [] }) {
 const filterArgs = (ctx) => ghCalls(ctx)
   .filter((a) => /^repos\/[^/]+\/[^/]+\/issues\/[0-9]+$/.test(a.find((x) => x.startsWith('repos/')) ?? '') && a.includes('--jq'))
   .map((a) => a[a.indexOf('--jq') + 1])
-  .filter((j) => j !== '{number, state}')
+  .filter((j) => !j.startsWith('{number, state'))
 const parse = (stdout) => {
   const lines = stdout.split('\n').filter(Boolean)
   return { last: lines[lines.length - 1] ?? '', rows: lines.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)) }
@@ -1413,3 +1413,101 @@ test('(I) Step 7 の exit 3 の行は、ツリー外の前提の扱いを書く'
   const sh = readFileSync(SCRIPT, 'utf8')
   assert.match(sh, /^# +implement-issue-tree は state を読めないツリー外の前提を open として待つ側に倒して実行を続けるが、$/m)
 })
+
+// ツリー外の前提が PR のとき、issues/<n> は PR も返す（pull_request が付く）。state だけを読むと「ツリー外の open な issue の
+// 完了待ち」として表に出てしまうので、PR なら exit 3 で止め、どの人手 issue のどの番号かだけを stderr に示す
+for (const state of ['open', 'closed']) {
+  test(`(J) ツリー外の前提が ${state} の PR なら、人手 issue と PR の番号だけを示して exit 3 で止まり、行を出さない`, () => {
+    const ctx = setup(treeDb([
+      issue(901, { title: 'chore: 秘密の題名 A', labels: ['owner:human'], body: needs(990) }),
+      issue(902, { title: 'chore: 人 b', labels: ['owner:human'], body: needs(990, 991) }),
+      issue(903, { title: 'chore: 人 c', labels: ['owner:human'] }),
+    ], { extra: [issue(990, { title: 'feat: 秘密の PR の題名', state, body: '秘密の PR の本文' }), issue(991, { state: 'open' })] }))
+    const db = JSON.parse(readFileSync(ctx.dbPath, 'utf8'))
+    db.issues[990].pr = true
+    writeFileSync(ctx.dbPath, JSON.stringify(db))
+    try {
+      const r = run(ctx)
+      assert.equal(r.status, 3, r.stderr)
+      assert.equal(r.stdout, '')
+      assert.match(r.stderr, /エラー: /)
+      assert.match(r.stderr, /#901/)
+      assert.match(r.stderr, /#902/)
+      assert.match(r.stderr, /#990/)
+      assert.doesNotMatch(r.stderr, /#903/, '前提に書いていない人手 issue を挙げた')
+      assert.match(r.stderr, /## 前提/)
+      assert.doesNotMatch(r.stderr, /秘密/, '題名・本文を出した')
+    } finally { cleanup(ctx) }
+  })
+}
+
+test('(J2) ツリー外の前提が PR でない issue なら従来どおり数える（pull_request の無い応答は PR 扱いにしない）', () => {
+  const ctx = setup(treeDb([issue(911, { title: 'chore: 人', labels: ['owner:human'], body: needs(995) })], { extra: [issue(995)] }))
+  try {
+    const r = run(ctx)
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.rows, [{ number: 911, title: 'chore: 人', advances: 0, waiting_on: [], waiting_outside: [995] }])
+  } finally { cleanup(ctx) }
+})
+
+// 呼び出し元の関数で、スクリプトが使う組み込みを差し替えられない。印を書く関数を export して起動し、呼ばれないことと数が
+// 変わらないことを見る。関数が bash に取り込まれることは probe で確かめる。通る経路を作れる名前だけを対象にする
+// （true は list_subs のループ条件・export は冒頭・continue は同じ子が 2 か所にあるツリー・return は sub_issues の取得の失敗）
+const HIJACKED_BUILTINS = [
+  ['true', () => THREE_STAGE(), 0],
+  ['export', () => THREE_STAGE(), 0],
+  ['continue', () => { const d = THREE_STAGE(); d.links[202] = [201]; return d }, 0],
+  ['return', () => { const d = THREE_STAGE(); d.fail = { subsGet: [PHASE] }; return d }, 3],
+]
+for (const bash of BASHES) {
+  for (const [name, db, want] of HIJACKED_BUILTINS) {
+    test(`(F2) export された組み込み ${name} の関数は呼ばれない [${bash}]`, () => {
+      const ctx = setup(db())
+      try {
+        const mark = join(ctx.dir, `mark-bi-${name}`)
+        const fn = { [`BASH_FUNC_${name}%%`]: `() { printf x > '${mark}'; builtin ${name} "$@"; }` }
+        const probe = spawnSync(bash, ['-c', `declare -F ${name} >/dev/null`], { env: { ...env(ctx), ...fn } })
+        assert.equal(probe.status, 0, `export した ${name} の関数が bash に取り込まれていない`)
+        const r = run(ctx, { bash, scriptEnv: fn })
+        assert.equal(r.status, want, r.stderr)
+        assert.ok(!existsSync(mark), `export された ${name} の関数を呼んだ`)
+        if (want === 0) assert.match(r.last, /^result=ok root=100 open=\d+ humans=2 /)
+      } finally { cleanup(ctx) }
+    })
+  }
+}
+
+// true を非ゼロにする関数があると、修正前は list_subs のループが 1 回も回らず、API を呼ばずに空の結果で成功した
+for (const bash of BASHES) {
+  test(`(F2b) true を非ゼロにする関数が export されていても、API を読んで正しく数える [${bash}]`, () => {
+    const ctx = setup(THREE_STAGE())
+    try {
+      const fn = { 'BASH_FUNC_true%%': '() { return 1; }' }
+      const probe = spawnSync(bash, ['-c', 'declare -F true >/dev/null'], { env: { ...env(ctx), ...fn } })
+      assert.equal(probe.status, 0, 'export した true の関数が bash に取り込まれていない')
+      const r = run(ctx, { bash, scriptEnv: fn })
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(brief(r.rows), THREE_BRIEF)
+      assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
+    } finally { cleanup(ctx) }
+  })
+}
+
+// tree-lib.sh は create-root-body.sh・merge-root-body.sh などからも読まれる。読み込み側のシェルに true・[・break の関数が
+// あっても、list_subs は止まらず全ページを読んで同じ結果を返す（[ は bash 3.2 では関数にできないので skip）
+for (const bash of BASHES) {
+  for (const [name, body] of [['true', 'return 1'], ['[', 'return 0'], ['break', 'return 0']]) {
+    const skip = spawnSync(bash, ['-c', `${name}() { ${body}; }; declare -F '${name}' >/dev/null`]).status !== 0 && `${bash} は ${name} を関数にできない`
+    test(`(F3) tree-lib.sh の list_subs は ${name} の関数が定義された環境でも全ページを読む [${bash}]`, { skip }, () => {
+      const ctx = setup(treeDb(Array.from({ length: 150 }, (_, i) => issue(1300 + i))))
+      try {
+        const e = env(ctx)
+        const r = spawnSync(bash, ['-c', `${name}() { ${body}; }; source '${join(SCRIPTS, 'tree-lib.sh')}'; out=$(list_subs ${PHASE} github.com o/r) || exit 7; printf '%s' "$out" | jq length`],
+          { env: e, encoding: 'utf8', timeout: 20000 })
+        assert.equal(r.status, 0, r.stderr)
+        assert.equal(r.stdout.trim(), '150')
+        assert.equal(ghCalls(ctx).filter((a) => a.some((x) => String(x).startsWith(`repos/o/r/issues/${PHASE}/sub_issues`))).length, 2)
+      } finally { cleanup(ctx) }
+    })
+  }
+}
