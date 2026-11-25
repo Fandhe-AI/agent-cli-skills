@@ -393,7 +393,7 @@ contract('次のアクションは dryRun: true で着手件数を確かめて�
   const run = next.findIndex((l) => l.startsWith('- 実装消化: '))
   assert.ok(est >= 0 && run > est, '見積り（dryRun）の行が実装消化の行より前に無い')
   const e = next[est]
-  assert.match(e, /^- 見積り: implement-issue-tree スキルにルート issue 番号と `dryRun: true` を渡し、着手の見込み（`startable`。`startable\.readyNow` が今すぐ着手できる件数、`startable\.count` は着手したものがすべて成功する前提の実行全体の着手見込みで、先の着手が済んでから着手できるようになる下流を含む）と blocked になる件数（`blocked`。対象外ラベルで待つ `skippedLabel` を含む）を確かめる。`skippedLabel` は `skipLabels` を渡したときだけ返り、件数の `count` と先頭最大 5 件の番号の `first` だけを持つ（全件の一覧ではない。人手ラベル付きの open issue が 0 件なら `count` は 0）。/)
+  assert.match(e, /^- 見積り: implement-issue-tree スキルにルート issue 番号と `dryRun: true` を渡し、着手の見込み（`startable`。`startable\.readyNow` が今すぐ着手できる件数、`startable\.count` は着手したものがすべて成功する前提の実行全体の着手見込みで、先の着手が済んでから着手できるようになる下流を含む）と blocked になる件数（`blocked`。対象外ラベルで待つ `skippedLabel` を含む）を確かめる。`skippedLabel` は `skipLabels` を渡したときだけ返り、件数の `count` と先頭最大 5 件の番号の `first` だけを持つ（全件の一覧ではない。ルート自身を含むツリーに対象外ラベル付きの open issue が無く、`skippedLabels\.unknown` も空なら `count` は 0）。/)
   // 数える範囲が表と違い得る（実行キューはルート自身を含み、表はルート自身を載せない）ので、照合させない。全番号は matched で見る
   assert.match(e, /数える範囲も人の作業の表と違い得る（ルート自身に対象外ラベルがあれば `skippedLabel` は数えるが、人の作業の表はルート自身を載せない）ので、表の行と 1 件ずつ照合しない。対象外ラベルで待つ issue の全番号が要るときは、返り値の `skippedLabels\.matched`（先頭 5 件に切らない全番号）を見る。/)
   assert.doesNotMatch(e, /表の issue が入る/)
@@ -430,7 +430,8 @@ contract('次のアクションは dryRun: true で着手件数を確かめて�
   ['`startable.readyNow` が今すぐ着手できる件数、', '`startable.count` が今すぐ着手できる件数、'],
   ['、先の着手が済んでから着手できるようになる下流を含む）', '）'],
   ['`skippedLabel` は `skipLabels` を渡したときだけ返り、', '`skippedLabel` は常に返り、'],
-  ['人手ラベル付きの open issue が 0 件なら `count` は 0）', '人手ラベル付きの open issue が 0 件でも数が出る）'],
+  ['ルート自身を含むツリーに対象外ラベル付きの open issue が無く、', '人手ラベル付きの open issue が 0 件で、'],
+  ['、`skippedLabels.unknown` も空なら `count` は 0）', 'ければ `count` は 0）'],
   ['見積りの `startable.readyNow` を確かめてから（人手ラベル付きの open issue が 0 件でも省かない）、', ''],
   ['（人手ラベル付きの open issue が 0 件でも省かない）', '（人手ラベル付きの open issue が 0 件なら省いてよい）'],
   ['（ラベルで外す issue が無いだけで、実行の対象は変わらない）', '（待たせる issue が無いので、そのまま実行できる）'],
