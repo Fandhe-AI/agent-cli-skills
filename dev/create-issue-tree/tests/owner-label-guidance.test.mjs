@@ -445,6 +445,44 @@ contract('次のアクションは dryRun: true で着手件数を確かめて�
   ['`skipLabels` は付けたままでよい', '`skipLabels` を外す'],
 ])
 
+// 一覧を取れなかったラベルがあると、implement-issue-tree は open ノードをすべて待たせて skippedLabel に数える。人手の待ちと取り違えない
+contract('次のアクションは、skippedLabels.unknown が空でない待機を人の作業待ちと区別し、先に確かめると案内する', (md) => {
+  const next = report7(md).slice(report7(md).indexOf('### 次のアクション')).split('\n')
+  const e = next.find((l) => l.startsWith('- 見積り: '))
+  assert.match(e, /`count` は 0）。ただし、返り値の `skippedLabels\.unknown`（一覧を取れなかった対象外ラベルの名前）が空でなければ、それはラベルを観測できなかった待機で、人の作業待ちではない（ラベルの有無によらず open な issue がすべて `skippedLabel` に数えられ、`startable\.readyNow` は 0 になる）。先にそれを確かめ、見積りを再実行して取り直す。/)
+  const none = next.find((l) => l.startsWith('- 着手できる issue が無いとき: '))
+  assert.match(none, /`skippedLabels\.unknown` が空でなければ、片付けるより先に上の見積りを再実行してラベルの一覧を取り直す$/)
+  // 案内する欄の名前は implement-issue-tree の dryRun の返り値にある（上流のリポジトリでだけ照らす）
+  const src = join(dirname(SKILL_MD), '..', '..', 'dev', 'implement-issue-tree', 'scripts', 'implement-issue-tree.src.js')
+  if (existsSync(src)) {
+    const t = readFileSync(src, 'utf8')
+    const dry = t.slice(t.indexOf('    dryRun: true,\n'))
+    const ret = dry.slice(0, dry.indexOf('\n  }\n'))
+    assert.match(ret, /\bskippedLabel: \{ count: /, 'dryRun の返り値の blocked に skippedLabel.count が無い')
+    assert.match(ret, /\{ skippedLabels \}/, 'dryRun の返り値に skippedLabels が無い')
+    assert.match(t, /const skippedLabels = \{[^}]*\bunknown: \[\]/, 'skippedLabels に unknown が無い')
+  }
+}, [
+  ['で、人の作業待ちではない（', '（'],
+  ['（一覧を取れなかった対象外ラベルの名前）', '（待機中の issue の番号）'],
+  ['先にそれを確かめ、見積りを再実行して取り直す。', ''],
+  ['、`startable.readyNow` は 0 になる）', '）'],
+  ['。`skippedLabels.unknown` が空でなければ、片付けるより先に上の見積りを再実行してラベルの一覧を取り直す', ''],
+])
+
+contract('表の並びは実行時の着手の可否とは条件が違い、ルートの祖先の前提を implement-issue-tree は待たないと、Step 7 とスクリプトの冒頭コメントに書く', (md) => {
+  const sentence = /表の並びは実行時の着手の可否とは条件が違う。ルートの祖先を前提に書いた issue は表では完了待ちに並ぶが、implement-issue-tree は\n(?:# {3})?その前提を待たない（祖先の連なりを確かめられなければ、祖先も待つ側に倒す）。/
+  assert.match(prose7(md), sentence)
+  const sh = readFileSync(join(dirname(SKILL_MD), 'scripts', 'human-blockers.sh'), 'utf8')
+  const head = sh.slice(0, sh.indexOf('\nunset -f '))
+  assert.match(head, sentence)
+}, [
+  ['表の並びは実行時の着手の可否とは条件が違う。', ''],
+  ['は表では完了待ちに並ぶが、', 'は表に出ないが、'],
+  ['その前提を待たない（祖先の', 'その前提を待つ（祖先の'],
+  ['（祖先の連なりを確かめられなければ、祖先も待つ側に倒す）', ''],
+])
+
 contract('sandbox 節は Step 7 のスクリプトが読み取りだけで、書き込みもファイルの作成もしないと書く', (md) => {
   const s = section(md, /^## sandbox 環境での実行/)
   assert.match(s, /Step 7 の `scripts\/human-blockers\.sh` は `gh api \.\.\.\/sub_issues` と `gh api \.\.\.\/issues\/<N>` を読むだけで、書き込みもファイルの作成もしない/)

@@ -327,6 +327,71 @@ for (const [name, pages, args, want, asked] of [
   })
 }
 
+// 1 ページの応答が単一の JSON 配列でなければ、件数を取れない（jq 'length' が複数行・0 行になり、整数の比較が失敗して
+// ページングが終わらない）。不完全な集計のまま成功させず、取得を繰り返さず、最初のページで失敗にする。
+// スタブは 5 ページを超える要求を exit 94 で断る（回帰で取得を繰り返しても必ず終わり、打ち切りで子シェルを残さない）。
+// timeout は gh を呼ばずに止まらなくなった場合の控え
+const ONE = JSON.stringify([own(1)])
+const FULL = JSON.stringify(range(1, 100, own))
+for (const [name, body] of [
+  ['配列の後ろにオブジェクトが続く', `${ONE}\n{}`],
+  ['配列の後ろに配列が続く', `${ONE}${JSON.stringify([own(2)])}`],
+  ['100 件の配列の後ろに別の値が続く', `${FULL}\n{"message":"x"}`],
+  ['配列の後ろが JSON として壊れている', `${ONE}\n{"message":`],
+  ['空', ''],
+  ['null', 'null'],
+  ['空のオブジェクト', '{}'],
+]) {
+  for (const [route, args] of [['リポジトリを明示する経路', '5 github.com o/r'], ['従来の経路', '5']]) {
+    // later: 2 ページ目から先の応答。同じ異常が続く場合（取得を繰り返す）と、正常な空のページに戻る場合（欠けたまま成功する）
+    for (const [kind, later] of [['どのページも同じ', body], ['2 ページ目は空の配列', '[]']]) {
+      test(`(h3) tree-lib.sh の list_subs は 1 ページの応答が単一の JSON 配列でなければ失敗し、次のページを読まない: 応答が${name}・${kind} [${route}]`, () => {
+        const ctx = setup(THREE_STAGE())
+        try {
+          const pageLog = join(ctx.dir, 'pages.log')
+          writeFileSync(join(ctx.dir, 'page-1.json'), body)
+          writeFileSync(join(ctx.dir, 'page-later.json'), later)
+          writeFileSync(join(ctx.bin, 'gh'), [
+            '#!/bin/sh',
+            'for a in "$@"; do last="$a"; done',
+            'p="${last##*&page=}"',
+            `printf '%s\\n' "$p" >> '${pageLog}'`,
+            '[ "$p" -le 5 ] || exit 94',
+            `[ "$p" = 1 ] && exec cat '${ctx.dir}'/page-1.json`,
+            `exec cat '${ctx.dir}'/page-later.json`,
+            '',
+          ].join('\n'), { mode: 0o755 })
+          const r = runFence(ctx, `source '${join(SCRIPTS, 'tree-lib.sh')}'; out=$(list_subs ${args}) || exit 7; printf '%s' "$out" | jq -c '[.[].number]'`, { timeout: 8000 })
+          const asked = readFileSync(pageLog, 'utf8').split('\n').filter(Boolean).map(Number)
+          assert.equal(r.signal, null, `8 秒で終わらない（${asked.length} ページ読んだ）`)
+          assert.deepEqual(asked, [1], '次のページを読んだ')
+          assert.equal(r.status, 7, `失敗にならない（stdout: ${r.stdout.trim().slice(0, 80)}）`)
+          assert.equal(r.stdout, '')
+        } finally { cleanup(ctx) }
+      })
+    }
+  }
+}
+
+test('(h4) sub_issues の応答が配列の後ろに別の値を持つと、human-blockers.sh は不完全な集計で終えず exit 3 で止まり、行を出さない', () => {
+  const ctx = setup(THREE_STAGE())
+  try {
+    // 1 ページ目だけ配列の後ろに別の値が続く（2 ページ目から先は空の配列なので、件数の判定が止めなければ成功してしまう）
+    writeFileSync(join(ctx.bin, 'gh'), [
+      '#!/bin/sh',
+      'for a in "$@"; do last="$a"; done',
+      'p="${last##*&page=}"',
+      `if [ "$p" = 1 ]; then printf '[]\\n{}\\n'; else printf '[]'; fi`,
+      '',
+    ].join('\n'), { mode: 0o755 })
+    const r = runFence(ctx, `bash '${SCRIPT}' --root ${ROOT} --repo github.com/o/r`, { timeout: 8000 })
+    assert.equal(r.signal, null, '8 秒で終わらない')
+    assert.equal(r.status, 3, `exit ${r.status}: ${r.stdout}${r.stderr}`)
+    assert.equal(r.stdout, '', '失敗したのに出力した')
+    assert.match(r.stderr, /エラー: /)
+  } finally { cleanup(ctx) }
+})
+
 for (const bash of BASHES) {
   test(`(h2) 2 ページ目の人手と後続を数える（1 ページ目は別リポジトリの sub-issue 100 件で埋める） [${bash}]`, () => {
     const ctx = setup(treeDb([
@@ -648,11 +713,12 @@ const HEADER = JSON.stringify({ repo: 'github.com/o/r', root: ROOT, phase: 1 })
 const STUB = (code) => `printf 'ARGS'; printf ' %s' "$@"; printf '\\n'; exit ${code}\n`
 
 // path を渡すと PATH をそれだけにする（jq が無い PATH の再現用。bash は絶対パスで起動する）
-function runFence(ctx, script, { path, extraEnv = {} } = {}) {
+// timeout（ミリ秒）を渡すと、止まらないときに SIGKILL で打ち切る（signal で分かる）。node:test の timeout は同期の spawnSync を中断できない
+function runFence(ctx, script, { path, extraEnv = {}, timeout } = {}) {
   const e = { ...env(ctx), ...(path ? { PATH: path } : {}), ...extraEnv }
   const which = spawnSync(BASH_IN_PATH, ['-c', 'command -v gh'], { encoding: 'utf8', env: e }).stdout.trim()
   assert.equal(which, join(ctx.bin, 'gh'), `gh が偽 gh を指していない: ${which}`)
-  return spawnSync(BASH_IN_PATH, ['-c', script], { cwd: ctx.dir, encoding: 'utf8', env: e })
+  return spawnSync(BASH_IN_PATH, ['-c', script], { cwd: ctx.dir, encoding: 'utf8', env: e, ...(timeout ? { timeout, killSignal: 'SIGKILL' } : {}) })
 }
 // Step 7 の終了コード表の exit <code> の行（表と実挙動の一致を確かめる）
 function exitRow(code) {

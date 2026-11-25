@@ -27,27 +27,35 @@ TREE_LIB_LOADED=1
 # 大小を区別しない。文字列全体で照合し、改行や余分なパスを含むものは形式違い）で owner/repo が違う要素だけである。
 # repository_url が無い・文字列でない・形式が違う要素が 1 つでもあれば取得の失敗として非ゼロを返す（識別できない要素を
 # 落とすと、対象リポジトリの子とその下を数え漏らしたまま成功になる）。
-# 渡さなければ従来どおり {owner}/{repo} で読み、全要素を返す。ページの終わりは絞り込む前の件数で判定する
+# 渡さなければ従来どおり {owner}/{repo} で読み、全要素を返す。ページの終わりは絞り込む前の件数で判定する。
+# どちらの経路でも、1 ページの応答は単一の JSON 配列でなければならない（配列の後ろに別の値が続く・空・null・配列でない応答は
+# 取得の失敗として非ゼロ）。確かめずに件数を取ると jq 'length' が複数行や 0 行を返して整数の比較が失敗し、ページングが
+# 終わらないか、最初の値だけの不完全な集計で成功する
 list_subs() {
-  local n="$1" host="${2:-}" slug="${3:-}" page=1 res all='[]'
+  local n="$1" host="${2:-}" slug="${3:-}" page=1 res count all='[]'
   while true; do
     if [ -n "${host}" ]; then
       res=$(gh api --hostname "${host}" "repos/${slug}/issues/${n}/sub_issues?per_page=100&page=${page}") || return 1
+    else
+      res=$(gh api "repos/{owner}/{repo}/issues/${n}/sub_issues?per_page=100&page=${page}") || return 1
+    fi
+    # 応答には本文が含まれ、引数に載せると ARG_MAX / MAX_ARG_STRLEN を超え得るため、以降も printf（組み込み）経由の
+    # stdin で jq へ渡す
+    count=$(printf '%s' "${res}" | jq -s 'if length == 1 and (.[0] | type) == "array" then .[0] | length
+      else error("sub_issues の応答が単一の JSON 配列でない") end') || return 1
+    case "${count}" in '' | *[!0-9]*) return 1 ;; esac
+    if [ -n "${host}" ]; then
       # 形式は固定の正規表現で確かめ、owner/repo は文字列で比べる（slug を正規表現へ埋め込まない。リポジトリ名は . を含み得る）。
       # \A と \z は文字列全体の端（^ と $ は行の端にも一致するので、改行を挟んだ値を通してしまう）
       all=$({ printf '%s' "${all}"; printf '%s' "${res}"; } | jq -s --arg slug "${slug}" '.[0] + (.[1]
-        | if type == "array" then . else error("sub_issues の応答が配列でない") end
         | map(if (.repository_url | type) == "string"
                 and (.repository_url | test("\\Ahttps?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/(api/v3/)?repos/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+\\z"; "i"))
               then . else error("repository_url が無い・文字列でない・形式が違う要素") end
           | select(.repository_url | ascii_downcase | split("/") | .[-2:] | join("/") == ($slug | ascii_downcase))))') || return 1
     else
-      res=$(gh api "repos/{owner}/{repo}/issues/${n}/sub_issues?per_page=100&page=${page}") || return 1
-      # 本文を含む全 JSON を --argjson の引数に載せると ARG_MAX / MAX_ARG_STRLEN を超え得るため、
-      # printf（組み込み）経由の stdin で jq へ渡す
       all=$({ printf '%s' "${all}"; printf '%s' "${res}"; } | jq -s '.[0] + .[1]') || return 1
     fi
-    [ "$(printf '%s' "${res}" | jq 'length')" -lt 100 ] && break
+    [ "${count}" -lt 100 ] && break
     page=$((page + 1))
   done
   printf '%s' "${all}"
