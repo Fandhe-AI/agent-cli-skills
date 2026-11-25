@@ -664,6 +664,44 @@ test('--prereq でラベルが既に無く前提も宣言済みなら、ハッ�
   }
 })
 
+// 前提が待機対象かの検査は、ラベルを外すとき（対象に owner:human があるとき）だけ行う。既に外れていて前提も宣言済みの
+// 再実行は、前提が既に closed になっていても unchanged で終える（書くものが無い）。前提が未宣言なら従来どおり exit 2。
+test('--prereq でラベルが既に無く前提も宣言済みなら、前提が closed・ラベルなしでも unchanged（待機の検査はラベルを外すときだけ）', () => {
+  for (const [name, others] of [['closed', { 20: { state: 'closed' } }], ['ラベルなし', { 20: L() }]]) {
+    for (const extra of [[], ['--dry-run']]) {
+      const r = run([...ARGS, ...extra], { body: '## 前提\n\n- #20\n', labels: [], others })
+      assert.equal(r.status, 0, `${name} ${extra}: ${r.stderr}`)
+      assert.match(r.stdout, /result=(unchanged|dry-run) .* label=absent/, name)
+      assert.equal(writes(r), 0, name)
+    }
+    // ラベルも前提の宣言も無ければ、前提が待機対象でなくても exit 2（変わらない）
+    const undeclared = run(ARGS, { body: 'x\n', labels: [], others })
+    assert.equal(undeclared.status, 2, `${name}: ${undeclared.stderr}`)
+    assert.equal(writes(undeclared), 0, name)
+    // 陽性対照: ラベルがあれば待機の検査が効いて exit 11
+    assert.equal(run(ARGS, { body: '## 前提\n\n- #20\n', others }).status, 11, name)
+  }
+})
+
+// 承認後に本文が変わっていれば、本文由来の判定（依存宣言の上界・前提の待機）より前にハッシュで exit 5 にする。
+test('--prereq で本文が承認時から変わっていれば、依存宣言が上限超えでも前提が待機対象でなくても exit 5', () => {
+  const stale = { expect: sha('old\n') }
+  const cases = [
+    ['上界超え', { body: depsBody(100) }],
+    ['前提が closed', { body: 'x\n', others: { 20: { state: 'closed' } } }],
+  ]
+  for (const [name, fx] of cases) {
+    for (const extra of [[], ['--dry-run', '--expect-body-sha256', sha('old\n')]]) {
+      const r = run([...ARGS, ...extra], fx, undefined, extra.length ? { expect: false } : stale)
+      assert.equal(r.status, 5, `${name} ${extra}: ${r.stderr}`)
+      assert.equal(writes(r), 0, name)
+    }
+  }
+  // 陽性対照: 本文が承認時のままなら、それぞれ exit 3 / 11
+  assert.equal(run(ARGS, cases[0][1]).status, 3)
+  assert.equal(run(ARGS, cases[1][1]).status, 11)
+})
+
 test('exit 8 の後に本文が変わっている再実行は、古いハッシュでは exit 5（提案と承認からやり直す）', () => {
   const first = run(ARGS, { body: 'x\n' }, (s) => s.flag('label.fail'))
   assert.equal(first.status, 8)

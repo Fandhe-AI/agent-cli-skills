@@ -723,6 +723,20 @@ contract('Step 9 の報告に owner ラベルの除去件数と再判定の内�
   ['Step 7 の分解で `owner:human` を残した分解元 N 件', ''],
 ])
 
+contract('Step 2 は dry-run の exit 3 を提案のみ、exit 2 を直してやり直しと案内し、Step 9 に exit 11（ルート配下に無い）と exit 3 の枠がある', (md) => {
+  const s2 = step(md, 2)
+  assert.match(s2, /exit 3（追記後の本文の依存宣言が上限を超えうる。[^\n]*）も、その組を適用計画に入れず、理由を添えて提案のみにする/)
+  assert.match(s2, /exit 2（`--no-prereq-needed` で祖先を確定できない等の前提不備）なら、stderr の原因を直して判定からやり直し、直せなければ維持にする/)
+  const s9 = step(md, 9)
+  assert.match(s9, /ルートの配下に無い（exit 11）ため提案のみにした issue N 件（#N）/)
+  assert.match(s9, /依存宣言が多すぎて（exit 3）提案のみにした issue N 件（#N: 理由）/)
+}, [
+  ['も、その組を適用計画に入れず、理由を添えて提案のみにする', ''],
+  ['stderr の原因を直して判定からやり直し、直せなければ維持にする', ''],
+  ['ルートの配下に無い（exit 11）ため提案のみにした issue N 件（#N）', ''],
+  ['依存宣言が多すぎて（exit 3）提案のみにした issue N 件（#N: 理由）', ''],
+])
+
 contract('Step 2 は前提として効かない番号（対象自身・祖先・循環）を前提に使わず、理由を添えて提案のみにする', (md) => {
   const s2 = step(md, 2)
   assert.match(s2, /\*\*前提として効かない番号は、前提に使わない。\*\* `implement-issue-tree` は祖先（親・その上）への依存を無視し、依存の循環を見つけると循環を作る依存の辺を外す/)

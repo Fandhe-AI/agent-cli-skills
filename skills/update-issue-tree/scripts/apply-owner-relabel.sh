@@ -27,6 +27,9 @@
 #            （外れていれば上の確認へ進み、残っていれば除去が非ゼロなら exit 8・0 なら exit 9、取得・判定できなければ
 #            付け直して exit 9）
 #       2〜4 のどれかが失敗したときは 5 へ進まず非ゼロで止める。前提が宣言済みなら本文は書かない。
+#         前提の待機の検査（1 の「待機対象」）はラベルを外すときだけ行う。ラベルが既に無く前提も宣言済みの再実行は、
+#         前提がその後に closed になっていても unchanged で終える。ハッシュの照合は、ラベルを外すときは本文由来の
+#         判定（前提の待機・依存宣言の件数の上界）より先に行い、承認後に本文が変わっていればまず exit 5 にする。
 #   --no-prereq-needed    受け入れ条件に人の行為が無く、人の作業の結果も入力に使わない issue。本文は
 #                         編集せず（ハッシュの照合のためにだけ取得する）、open の issue であること・PR でないこと・
 #                         owner:human があること・--root のルート自身かその配下であることを確かめてラベルだけを外し、
@@ -640,6 +643,11 @@ fi
 # 子を持つ issue は、前提の取得より前に止める（この経路では子を確かめられない）
 [[ "${HAS_HUMAN}" -eq 0 ]] || no_children_or_die "${T1}"
 
+# ラベルを外すとき（書き込みがあるとき）は、本文由来の判定（前提の待機・依存宣言の上界）より先にハッシュを照合する。
+# 承認後に本文が変わっていれば、それらの判定結果ではなくまず exit 5 にする。ラベルが既に無い呼び出しは、書き込みでは
+# 照合せず（下の unchanged の分岐）、--dry-run では下の分岐で照合する。
+[[ "${HAS_HUMAN}" -eq 0 ]] || check_hash "${BODY_SHA}"
+
 # 前提にする issue は実在する issue でなければならない（番号の打ち間違いで存在しない前提を書かない）。
 for p in ${PREREQS}; do
   PJ="${WORK}/prereq_${p}.json"
@@ -647,13 +655,17 @@ for p in ${PREREQS}; do
   if jq -e '.pull_request != null' "${PJ}" > /dev/null 2>&1; then
     die 2 "前提にする #${p} は PR であり issue ではない"
   fi
-  # 前提は人の結果を待っている issue に限る（待つ相手の居ない前提を書いてラベルを外すと、対象がすぐ着手される）
-  jq -e '.state == "open"' "${PJ}" > /dev/null 2>&1 \
-    || die 11 "前提にする #${p} は open ではない（人の結果を待つ対象でない）。適用せず提案のみにする"
-  label_present "${PJ}" || die 2 "前提にする #${p} のラベルを判定できない（応答の形式が不正）"
-  if [[ "${LP}" -eq 0 ]]; then
-    label_present "${PJ}" 'owner:joint' || die 2 "前提にする #${p} のラベルを判定できない（応答の形式が不正）"
-    [[ "${LP}" -eq 1 ]] || die 11 "前提にする #${p} に ${LABEL} も owner:joint も付いていない（人の結果を待つ対象でない）。適用せず提案のみにする"
+  # 前提は人の結果を待っている issue に限る（待つ相手の居ない前提を書いてラベルを外すと、対象がすぐ着手される）。
+  # この検査はラベルを外すときだけ行う（既に外れていて前提も宣言済みの再実行は、前提がその後に closed になっていても
+  # unchanged で終える）
+  if [[ "${HAS_HUMAN}" -eq 1 ]]; then
+    jq -e '.state == "open"' "${PJ}" > /dev/null 2>&1 \
+      || die 11 "前提にする #${p} は open ではない（人の結果を待つ対象でない）。適用せず提案のみにする"
+    label_present "${PJ}" || die 2 "前提にする #${p} のラベルを判定できない（応答の形式が不正）"
+    if [[ "${LP}" -eq 0 ]]; then
+      label_present "${PJ}" 'owner:joint' || die 2 "前提にする #${p} のラベルを判定できない（応答の形式が不正）"
+      [[ "${LP}" -eq 1 ]] || die 11 "前提にする #${p} に ${LABEL} も owner:joint も付いていない（人の結果を待つ対象でない）。適用せず提案のみにする"
+    fi
   fi
 done
 
@@ -816,7 +828,6 @@ DEPS_BOUND=$(orl_deps_bound "${DEPS_FILE}") || die 3 "本文の依存宣言の�
 [[ "${DEPS_BOUND}" -le "${MAX_DEPS}" ]] \
   || die 3 "追記後の本文の依存宣言が上限 ${MAX_DEPS} 件を超えうる（依存になりうる番号・タスク ID 等が ${DEPS_BOUND} 件）。何も書かない"
 
-check_hash "${BODY_SHA}"
 if [[ "${DRY}" -eq 1 ]]; then
   emit dry-run "$([[ "${NEED_EDIT}" -eq 1 ]] && echo would-edit || echo unchanged)" would-remove
   exit 0
