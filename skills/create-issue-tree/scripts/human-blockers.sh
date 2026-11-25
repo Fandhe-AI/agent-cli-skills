@@ -12,7 +12,7 @@
 # 数え方:
 #   1. ツリー: ルートの sub_issues を全ページ・再帰で読み（closed の issue の下も辿る）、repository_url が対象リポジトリの
 #      要素だけを集める（tree-lib.sh の list_subs。別リポジトリの sub-issue は番号が同じでも別物なので、数えず、その番号で
-#      子も読まない）。repository_url が無い・文字列でない・API の URL の形式でない要素は別リポジトリと確かめられないので、
+#      子も読まない。その配下に対象リポジトリの issue があっても辿らず、数えない）。repository_url が無い・文字列でない・API の URL の形式でない要素は別リポジトリと確かめられないので、
 #      落とさずに exit 3。要素の番号・state・題名・ラベル（配列で、各要素がオブジェクトで name が文字列）の型も確かめ、
 #      欠落・null・false を空の値で埋めて数えずに exit 3（空の配列のラベルは正当な値として受け入れる）。ルート自身は含めない。
 #   2. 依存: open な issue ごとに issues/<n> を読み、同梱の declared-deps-filter.jq（下の「依存の抽出フィルタ」）を

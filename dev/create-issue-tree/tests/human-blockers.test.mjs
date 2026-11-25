@@ -316,6 +316,25 @@ test('(g) 別リポジトリの sub-issue は人手でも数えず、同じ番�
   } finally { cleanup(ctx) }
 })
 
+test('(g2) 別リポジトリの子の下にある対象リポジトリの人手の孫は、辿らず数えない。SKILL.md は範囲を明記する', () => {
+  const ctx = setup(treeDb([
+    issue(801, { title: 'chore: 人', labels: ['owner:human'] }),
+  ], {
+    foreignSubs: { [PHASE]: [{ number: 820, title: 'chore: 他リポの子', state: 'open', labels: [], slug: 'x/y', body: '' }] },
+    extra: [issue(821, { title: 'chore: 孫の人手', labels: ['owner:human'] })],
+    links: { 820: [821] },
+  }))
+  try {
+    const r = run(ctx)
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.rows.map((x) => x.number), [801])
+    assert.ok(!ghCalls(ctx).some((a) => a.some((x) => /issues\/(820|821)(\/|$)/.test(x))), '別リポジトリの子の配下を読んだ')
+  } finally { cleanup(ctx) }
+  const md = readFileSync(SKILL_MD, 'utf8')
+  assert.ok(md.includes('別リポジトリの sub-issue とその配下は辿らず、数えない'))
+  assert.ok(md.includes('別リポジトリの sub-issue とその配下は数えていない'))
+})
+
 // ページングの性質は list_subs を直接呼んで確かめる（子 100 件超のツリーを偽 gh で数えると、偽 gh の起動が数百回になり遅い）。
 // gh は page ごとに応答のファイルを返し、要求した page を記録するスタブ。結合の確かめは (h2) が 2 ページ目の人手で行う
 const own = (n) => ({ number: n, repository_url: 'https://api.github.com/repos/o/r' })
