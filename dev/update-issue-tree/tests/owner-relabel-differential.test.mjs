@@ -360,13 +360,16 @@ const PREV = 990
 // 番号・ID・前の工程を、そのまま・コードスパンで割った形・隣り合う形で置く断片
 const BOUND_PARTS = [
   '#1', '#2', '#12', '#1`x`2', '#1`x`3', '#`x`4', '#`a``b`5', '``#6``', '#007', '#0', '#', '##', 'and', '、', ', ', ' ', ' ', '(', '（', '）',
-  'AB-1', 'AB-2', 'AB-12', 'AB`x`-1', 'AB-`x`2', 'AB-1`x`2', 'A`x`B-2', 'AB-1-2', 'TASK-97-5', 'TASK`a b`-97-6', 'TASK-97`-`-6', 'X-9', 'X`-`-9', '`x', '`', 'の後', ' を前提', ' の結果を踏まえ', ' 完了後',
+  'AB-1', 'AB-2', 'AB-12', 'AB`x`-1', 'AB-`x`2', 'AB-1`x`2', 'A`x`B-2', 'AB-1-2', 'TASK-97-5', 'TASK`a b`-97-6', 'TASK-97`-`-6', 'X-9', 'X`-`-9', '`x', '`', '`AB-2', 'AB-1`AB-2', 'の後', ' を前提', ' の結果を踏まえ', ' 完了後',
   'after ', 'depends on ', 'Blocked by: ', 'requires ', '前の工程', '前`x`の工程', '前段', '前の工程（', '-', '-1', 'n', 'not depends on #8', "n't depends on #9",
 ]
 const BOUND_HEADS = ['- ', '- ', '* ', '1. ', '- [ ] ', '', '  ', '> ', '### ']
+const UNPAIRED = ['requires AB-1`AB-2 の後\n', '## 前提\n- AB-1`AB-2 の後\n', '## 前提\n- AB-1`X-9 の後\n- after AB-2`AB-12 完了後\n']
 const BOUND_FIXED = [
   ...['- #`x`1\n- #`x`2\n- #`x`3', '- #1`x`1\n- #1`x`2\n- #1`x`3', '- AB`x`-1\n- AB-`x`2\n- AB-1`x`2', '- AB-1\n- AB-2\n- X-9', '前の工程', '前`x`の工程', '前段 を使う', 'AB-1 の後、AB-2 の後、TASK-97-5 完了後',
     '（前の工程（AB-1）、前段（X-9））', 'depends on #1 and #2, #3、#4', '- #1\n  #2\n  depends on #3\n- `a\nb`#4', 'TASK-97`-`-6 の後', "#1n't depends on #5n't depends on #67 #8", '- #1#2 depends on #1and#3'].map((b) => `## 前提\n${b}\n`),
+  // 組にならないバッククォートは取り除かれず、タスク ID の切れ目になる（1 つの語に見える並びから 2 件以上出る）
+  ...UNPAIRED,
   `## 前提\n${Array.from({ length: 130 }, (_, i) => `- #${i + 1}\n`).join('')}`,
   `## 前提\n${Array.from({ length: 130 }, (_, i) => `- #${BT}x${BT}${i + 1}\n`).join('')}`,
 ]
@@ -407,6 +410,7 @@ test('上界 orl_deps_bound は、兄弟のタスク ID と前の工程を含む
     assert.deepEqual(bad.slice(0, 5), [], bash)
   }
   // 空振りでない: タスク ID・前の工程・コードスパンでつながった番号から抽出された本文と、100 件を超える本文がある
+  for (const b of UNPAIRED) assert.ok(deps[bodies.indexOf(b)].length >= 2, `${JSON.stringify(b)}: ${deps[bodies.indexOf(b)]}`)
   const has = (f) => deps.filter(f).length
   const counts = { id: has((d) => d.some((n) => n >= 901 && n <= 907)), ids: has((d) => d.filter((n) => n >= 901 && n <= 907).length >= 3), prev: has((d) => d.includes(PREV)), joined: has((d) => d.some((n) => n === 4 || n === 13)), over: has((d) => d.length > 100) }
   console.log(`差分テスト: 上界 ${bodies.length} 件・${JSON.stringify(counts)}`)
