@@ -822,7 +822,7 @@ close した直後も B は A の完了を待つ。A に別の未完了の前提
 （human-blockers.sh の出力が humans=0 なら、表の代わりに「人手ラベル付きの open issue は 0 件」と書く〔着手できるとは書かない。着手の可否と件数は次のアクションの見積りで確かめる〕。終了コードが 0 でなければ、表の代わりに「未計測（理由）」と書く）
 
 ### 次のアクション
-- 見積り: implement-issue-tree スキルに、ルート issue 番号・`dryRun: true`・`skipLabels`・`repo` を渡す（`dryRun` 以外は下の実装消化と同じ引数で、`skipLabels` の値と `notifyBlocked` も同じ）。`repo` は集計と同じリポジトリにする。状態ファイルの `REPO`（`host/owner/repo`）から host を除いた `owner/repo` を渡す。ホストは `repo` では固定されない（ツリーの取得は `owner/repo` だけで読む）ので、集計と同じホストを指す環境で実行する。着手の可否と件数は `startable.readyNow` で確かめる。返り値の読み方は implement-issue-tree スキルの SKILL.md（`dryRun` の行と対象外ラベルを待つ項）と `references/report-format.md` に従う
+- 見積り: implement-issue-tree スキルに、ルート issue 番号・`dryRun: true`・`skipLabels`・`repo` を渡す（`dryRun` 以外は下の実装消化と同じ引数で、`skipLabels` の値と `notifyBlocked` も同じ）。`repo` は人の作業の表を数えたのと同じリポジトリにする。Step 7 の `REPO`（状態ファイルの `repo`）の実際の `host/owner/repo` をこの行に書き、host を除いた `owner/repo` を渡す。ホストは `repo` では固定されない（ツリーの取得は `owner/repo` だけで読む）ので、同じホストを指す環境で実行する。着手の可否と件数は `startable.readyNow` で確かめる。返り値の読み方は implement-issue-tree スキルの SKILL.md（`dryRun` の行と対象外ラベルを待つ項）と `references/report-format.md` に従う
 - 着手できる issue が無いとき: 見積りの `startable.readyNow` が 0 なら、本実行の前に `blocked` の内訳を確かめ、人の作業か前提の状態を片付ける
 - 実装消化: 見積りの `startable.readyNow` を確かめてから（人手ラベル付きの open issue が 0 件でも省かない）、implement-issue-tree スキルに ルート issue 番号を渡す（`repo` を含め、見積りと同じ引数から `dryRun` だけを外す）。`owner:human` を使った場合と、ツリーに既存の `owner:joint` が残る場合は `skipLabels: ["owner:human","owner:joint"]`（待ち一覧をルートへ通知するなら `notifyBlocked: true` も）を付ける。`owner:joint` を一度も使っていないリポジトリにはこのラベルが無く、implement-issue-tree が存在しないラベルとして警告する（`skippedLabels.absent`）が、想定どおりで無害である（ツリーに既存の `owner:joint` を取りこぼさないために固定で渡す）
 - ツリー更新: update-issue-tree スキルでトラッキング issue を棚卸しする

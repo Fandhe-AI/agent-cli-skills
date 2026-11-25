@@ -398,7 +398,8 @@ contract('次のアクションの見積りは dryRun・skipLabels・repo を渡
   assert.ok(next.indexOf(e) < next.indexOf(x), '見積りの行が実装消化の行より前に無い')
   assert.ok(e.includes('`dryRun: true`・`skipLabels`・`repo` を渡す'), '見積りの行が dryRun: true・skipLabels・repo を渡すと書いていない')
   assert.ok(e.includes('`startable.readyNow` で確かめる'), '見積りの行が startable.readyNow で確かめると書いていない')
-  assert.ok(e.includes('`REPO`（`host/owner/repo`）から host を除いた `owner/repo`'), '見積りの行に repo の値の作り方が無い')
+  assert.ok(e.includes('実際の `host/owner/repo` をこの行に書き、host を除いた `owner/repo` を渡す'), '見積りの行に repo の実際の値を書き、host を除いて渡すと書いていない')
+  assert.ok(e.includes('人の作業の表を数えたのと同じリポジトリ'), '見積りの行が人の作業の表と同じリポジトリを使うと書いていない')
   assert.ok(e.includes('ホストは `repo` では固定されない'), '見積りの行にホストが固定されない旨が無い')
   assert.ok(e.includes('`references/report-format.md` に従う'), '見積りの行に返り値の読み方の参照が無い')
   assert.ok(x.includes('`repo` を含め、見積りと同じ引数から `dryRun` だけを外す'), '実装消化の行が見積りと同じ引数（repo を含む）から dryRun だけを外すと書いていない')
@@ -424,7 +425,8 @@ contract('次のアクションの見積りは dryRun・skipLabels・repo を渡
   ['`dryRun: true`・`skipLabels`・`repo` を渡す', '`dryRun: true`・`skipLabels` を渡す'],
   ['`startable.readyNow` で確かめる。', '`startable.count` で確かめる。'],
   ['`startable.readyNow` で確かめる。', '`startable.readyNow` で確かめる。`startable.count` は下流を含む。'],
-  ['から host を除いた', 'の'],
+  ['実際の `host/owner/repo` をこの行に書き、host を除いた', '`owner/repo` を'],
+  ['人の作業の表を数えたのと同じリポジトリ', '集計と同じリポジトリ'],
   ['ホストは `repo` では固定されない', ''],
   ['（`repo` を含め、見積りと同じ引数から `dryRun` だけを外す）', '（`dryRun` だけを外す）'],
   ['本実行の前に `blocked` の内訳を確かめ', '本実行する'],
