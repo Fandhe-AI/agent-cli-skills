@@ -13,9 +13,12 @@
 #   1. ツリー: ルートの sub_issues を全ページ・再帰で読み（closed の issue の下も辿る）、repository_url が対象リポジトリの
 #      要素だけを集める（tree-lib.sh の list_subs。別リポジトリの sub-issue は番号が同じでも別物なので、数えず、その番号で
 #      子も読まない）。repository_url が無い・文字列でない・API の URL の形式でない要素は別リポジトリと確かめられないので、
-#      落とさずに exit 3。ルート自身は含めない。
+#      落とさずに exit 3。要素の番号・state・題名・ラベル（配列で、各要素がオブジェクトで name が文字列）の型も確かめ、
+#      欠落・null・false を空の値で埋めて数えずに exit 3（空の配列のラベルは正当な値として受け入れる）。ルート自身は含めない。
 #   2. 依存: open な issue ごとに issues/<n> を読み、同梱の declared-deps-filter.jq（下の「依存の抽出フィルタ」）を
-#      gh api --jq で通した deps を使う。本文はシェルの変数にも出力にも入れない。
+#      gh api --jq で通した deps を使う。フィルタは本文の欠落・false を空の本文として読むので、フィルタへ渡す前に同じ --jq の
+#      中で本文の形を確かめる（body が有り、文字列か null。GitHub は空の本文を null で返す）。それ以外は exit 3。
+#      本文はシェルの変数にも出力にも入れない。
 #   3. 辺: deps のうち、open でツリー内の issue（自分以外）だけを辺にする。closed・ツリー外の issue は辺にせず、経由もしない。
 #   4. 人手 issue: open で owner:human か owner:joint のラベル（大小を区別しない）を持つ issue。
 #      advances        = その issue へ直接・間接に依存する open issue の数（重複なし・自分を除く。3 の辺だけで数える）
@@ -38,8 +41,9 @@
 #              tree-lib.sh を読み込めない・読み込んだ tree-lib.sh が list_subs か CELL を定義していない、同梱の
 #              declared-deps-filter.jq が無い・読めない・空・壊れている〔試しの入力で jq が失敗する・出力の形が違う〕。gh は呼ばない）/
 #            3 GitHub の読み取りか jq の失敗（ツリー・issue・ツリー外の前提の取得、フィルタの適用、フィルタ・ツリー外の前提・
-#              sub-issue〔repository_url が無い・文字列でない・API の URL の形式でない〕の応答が想定の形でない。失敗した issue を
-#              依存なし・前提なしとして続けない）
+#              sub-issue〔repository_url が無い・文字列でない・API の URL の形式でない、番号・state・題名・ラベルの型が違う〕・
+#              issue の本文〔body が無い・文字列でも null でもない〕の応答が想定の形でない。失敗した issue を依存なし・前提なし・
+#              人手でないとして続けない）
 #   エラーは stderr へ出す。
 #
 # 依存の抽出フィルタ: このスクリプトの実体と同じディレクトリ（SCRIPT_DIR。symlink を辿った先で、tree-lib.sh と同じ基準）の
@@ -49,8 +53,9 @@
 #   通し、壊れていれば前提不備で止める。以前は implement-issue-tree の declared-deps.sh を探して実行して
 #   いたが、create-issue-tree だけを導入した配置では数えられず、探す場所によっては信頼していない checkout のコードを実行し得た
 #   ため、他スキルのスクリプトを探すことも実行することもやめた。
-#   写しは 1 行の jq と末尾の改行 1 つで、コメントを入れない（jq に渡す文字列が正本と同じになるように）。読み込みのコマンド置換が
-#   末尾の改行を落とすので、gh api --jq へ渡す文字列は --print-filter の出力から末尾の改行 1 つを除いたものになる。
+#   写しは 1 行の jq と末尾の改行 1 つで、コメントを入れない（jq が評価するフィルタが正本と同じになるように）。読み込みのコマンド
+#   置換が末尾の改行を落とすので、gh api --jq へ渡す文字列は、--print-filter の出力から末尾の改行 1 つを除いたものを、本文の形を
+#   確かめる固定の if … then ( と ) else error(…) end で包んだもの（DEPS_JQ）になる。形の正しい応答ではフィルタの評価は変わらない。
 #   正本は上流（Fandhe-AI/agent-cli-skills）の skills/implement-issue-tree/scripts/lib/declared-deps-lib.sh で、正本が変わると上流の
 #   dev/create-issue-tree/tests/human-blockers.test.mjs の一致テストが落ちる。そのときは手で書き写さず、上流のリポジトリ根で次を実行して
 #   作り直す（--print-filter は gh を呼ばない）:
@@ -60,8 +65,12 @@
 #       題名は CELL で変換してから出し、本文は出さない。集計のデータは標準入力で jq へ渡し、件数で伸びる値（ツリー外の前提を
 #       含む）をコマンドライン引数に載せない（引数の長さの上限で jq を起動できなくならないように）。
 # 互換: macOS（bash 3.2）と Linux。連想配列・mapfile を使わない。set -e は使わず、各所の `|| die` で失敗を明示処理する。
+# 環境: 呼び出し元のシェルの設定で数え方を変えない。CDPATH は cd の前に消す（Step 7 のフェンスは相対パスで起動するので、
+#       CDPATH があると cd が別の場所を選び、移り先を stdout へ書いて SCRIPT_DIR を壊す）。人手 issue の行は grep ではなく
+#       jq で数える（GREP_OPTIONS を読む grep では数が変わる）。
 # 単体実行用であり source しない。
 set -uo pipefail
+unset CDPATH
 
 die() {
   local code="$1"
@@ -138,11 +147,14 @@ FILTER_FILE="${SCRIPT_DIR}/declared-deps-filter.jq"
 [[ -f "${FILTER_FILE}" && -r "${FILTER_FILE}" ]] || die 2 "同梱の依存の抽出フィルタ ${FILTER_FILE} が無いか読めません。数えません。"
 FILTER=$(cat "${FILTER_FILE}") || die 2 "同梱の依存の抽出フィルタ ${FILTER_FILE} を読めません。数えません。"
 [[ -n "${FILTER}" ]] || die 2 "同梱の依存の抽出フィルタ ${FILTER_FILE} が空です。数えません。"
+# フィルタは本文を (.body // "") で読み、欠落・false を空の本文にしてしまう。gh 内蔵の jq が読むのと同じ応答で本文の形を確かめて
+# からフィルタへ渡す（body が有り、文字列か null。GitHub は空の本文を null で返す）。フィルタの中身は変えない
+DEPS_JQ="if type == \"object\" and has(\"body\") and ((.body | type) == \"string\" or .body == null) then (${FILTER}) else error(\"issue の本文の形が想定外（body が無い・文字列でも null でもない）\") end"
 # 壊れたフィルタ（構文の誤り・出力の形の違い）を gh の --jq で初めて失敗させず、ここで前提不備として止める。入力は gh api の
 # issues/<n> の応答のうちフィルタが読む number と body だけの小さな issue（本文が空なので依存は無い）で、出力が
-# {number: 1, deps: []} を含む 1 件のオブジェクトであることを確かめる。試し通しは PATH の jq、本番は gh 内蔵の jq で評価するので、
-# 両者の版の差による違いはここでは見つからない
-PROBE=$(printf '%s' '{"number":1,"body":""}' | jq -c "${FILTER}" 2>/dev/null) \
+# {number: 1, deps: []} を含む 1 件のオブジェクトであることを確かめる。本番と同じ DEPS_JQ（本文の形の検査で包んだもの）で通す。
+# 試し通しは PATH の jq、本番は gh 内蔵の jq で評価するので、両者の版の差による違いはここでは見つからない
+PROBE=$(printf '%s' '{"number":1,"body":""}' | jq -c "${DEPS_JQ}" 2>/dev/null) \
   || die 2 "同梱の依存の抽出フィルタ ${FILTER_FILE} が壊れています（試しの入力で jq が失敗）。数えません。"
 printf '%s\n' "${PROBE}" | jq -e -s 'length == 1 and (.[0] | type) == "object" and .[0].number == 1 and .[0].deps == []' >/dev/null 2>&1 \
   || die 2 "同梱の依存の抽出フィルタ ${FILTER_FILE} が壊れています（試しの入力の出力が {number, deps} の形でない）。数えません。"
@@ -156,10 +168,13 @@ while [[ -n "${QUEUE}" ]]; do
   N="${QUEUE%% *}"
   if [[ "${QUEUE}" == *" "* ]]; then QUEUE="${QUEUE#* }"; else QUEUE=''; fi
   SUBS=$(list_subs "${N}" "${HOST}" "${SLUG}") || die 3 "#${N} の sub-issues を取得できません。"
-  # 応答の形が想定外なら（番号・state・題名・ラベル名の型）ここで止める
+  # 応答の形が想定外なら（番号・state・題名・ラベルの型）ここで止める。ラベルは人手の判定の必須の入力なので、欠落・null・false を
+  # 空の配列として読まない（ラベルの無い issue の応答は空の配列）
   NEW=$({ printf '%s\n' "${NODES}"; printf '%s' "${SUBS}"; } | jq -c -s '.[0] + [.[1][]
-      | if (.number | type) == "number" and (.state == "open" or .state == "closed") and (.title | type) == "string"
-        then {number, state, title, labels: [(.labels // [])[] | .name | ascii_downcase]}
+      | if type == "object" and (.number | type) == "number" and (.state == "open" or .state == "closed")
+          and (.title | type) == "string" and (.labels | type) == "array"
+          and all(.labels[]; type == "object" and (.name | type) == "string")
+        then {number, state, title, labels: [.labels[].name | ascii_downcase]}
         else error("sub-issue の要素の形が想定外") end]') \
     || die 3 "#${N} の sub-issues の応答を読めません。"
   KIDS=$(printf '%s' "${SUBS}" | jq -r '.[].number') || die 3 "#${N} の sub-issues の番号を読めません。"
@@ -178,8 +193,8 @@ OPEN_NUMS=$(printf '%s' "${NODES}" | jq -r '.[] | select(.state == "open") | .nu
   || die 3 "open な issue の番号を読めません。"
 DEPS=''
 for N in ${OPEN_NUMS}; do
-  OUT=$(gh api --hostname "${HOST}" "repos/${SLUG}/issues/${N}" --jq "${FILTER}") \
-    || die 3 "#${N} の依存を取り出せません（gh か jq の失敗）。依存なしとして続けません。"
+  OUT=$(gh api --hostname "${HOST}" "repos/${SLUG}/issues/${N}" --jq "${DEPS_JQ}") \
+    || die 3 "#${N} の依存を取り出せません（gh か jq の失敗、本文の形が想定外）。依存なしとして続けません。"
   # 出力は {number, deps, sig} の 1 件だけで、number が依頼した番号、deps が正整数の配列であること
   LINE=$(printf '%s\n' "${OUT}" | jq -c -s --argjson n "${N}" '
       if length == 1 and (.[0] | type) == "object" and .[0].number == $n and (.[0].deps | type) == "array"
@@ -252,7 +267,7 @@ OPEN_COUNT=$(printf '%s' "${NODES}" | jq '[.[] | select(.state == "open")] | len
   || die 3 "open な issue の数を数えられません。"
 HUMANS=0
 if [[ -n "${RESULT}" ]]; then
-  HUMANS=$(printf '%s\n' "${RESULT}" | grep -c '^{') || die 3 "人手 issue の行を数えられません。"
+  HUMANS=$(printf '%s\n' "${RESULT}" | jq -s 'length') || die 3 "人手 issue の行を数えられません。"
   printf '%s\n' "${RESULT}"
 fi
 echo "result=ok root=${ROOT_NUMBER} open=${OPEN_COUNT} humans=${HUMANS}"

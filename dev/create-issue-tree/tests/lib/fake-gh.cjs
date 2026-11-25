@@ -33,6 +33,9 @@
 //   issueWrongNumber: [n]  issues/<n> の応答の number を 1 ずらす（応答と依頼の食い違いの再現）
 //   readonlyAfterCreate: {k, path}   k 回目の issue create の成功後に path（状態ファイル）を 0400 にする（追記の失敗の再現）
 // issue に pr: true があれば、issues/<n> の応答に pull_request を付ける（実物は PR も issues API で返す）。
+// issue の raw（{欄: 値}）は、issues/<n> と sub_issues の要素の応答でその欄を値のまま置き換え、rawOmit（[欄]）はその欄を
+// 応答から消す（labels の null・false・欠落、body の欠落のように、実物から外れた形の応答の再現用。labels の値は
+// {name} への変換をせずにそのまま出す）。
 // db.delayMs があれば gh repo view の応答前にその時間だけ待つ（並行実行のテスト用）。
 // db.createDelay = {k, ms, when: 'before' | 'after'} があれば、k 回目の issue create で、作る前（before）か、作って保存した
 // 後・URL を出す前（after）にその時間だけ待つ（作成の最中にシグナルを送るテスト用）。
@@ -72,8 +75,10 @@ const fail = (msg, code = 1) => {
 const has = (list, v) => Array.isArray(list) && list.includes(v)
 const view = (n) => {
   const i = db.issues[String(n)]
-  const v = { number: i.number, id: i.number + 1000000, title: i.title, state: i.state, labels: i.labels.map((name) => ({ name })), milestone: i.milestone ? { title: i.milestone } : null, body: i.body ?? '', repository_url: repoUrl(repo.slug) }
+  const v = { number: i.number, id: i.number + 1000000, title: i.title, state: i.state, labels: (i.labels || []).map((name) => ({ name })), milestone: i.milestone ? { title: i.milestone } : null, body: i.body ?? '', repository_url: repoUrl(repo.slug) }
   if (i.pr) v.pull_request = { url: `https://api.${repo.host}/repos/${repo.slug}/pulls/${i.number}` }
+  Object.assign(v, i.raw || {})
+  for (const k of i.rawOmit || []) delete v[k]
   return v
 }
 

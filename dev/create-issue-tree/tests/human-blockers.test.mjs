@@ -26,6 +26,12 @@ const BUNDLED = ['human-blockers.sh', 'tree-lib.sh', 'declared-deps-filter.jq']
 const DECLARED_DEPS = join(REPO, 'skills', 'implement-issue-tree', 'scripts', 'declared-deps.sh')
 const IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0
 const SKILL_MD = join(REPO, 'skills', 'create-issue-tree', 'SKILL.md')
+// 依存を読む呼び出しの --jq は、同梱のフィルタ（末尾の改行 1 つを除く）を本文の形の検査で包んだもの。human-blockers.sh の
+// DEPS_JQ と同じ文字列で、包む部分も固定する（フィルタの中身は (z) で正本と比べる）
+const JQ_HEAD = 'if type == "object" and has("body") and ((.body | type) == "string" or .body == null) then ('
+const JQ_TAIL = ') else error("issue の本文の形が想定外（body が無い・文字列でも null でもない）") end'
+const wrapJq = (f) => `${JQ_HEAD}${f}${JQ_TAIL}`
+const bundledJq = () => wrapJq(readFileSync(FILTER_FILE, 'utf8').replace(/\n$/, ''))
 
 const BASH_IN_PATH = spawnSync('bash', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim()
 const BASHES = [BASH_IN_PATH, ...(existsSync('/bin/bash') && BASH_IN_PATH !== '/bin/bash' ? ['/bin/bash'] : [])]
@@ -641,8 +647,8 @@ const HEADER = JSON.stringify({ repo: 'github.com/o/r', root: ROOT, phase: 1 })
 const STUB = (code) => `printf 'ARGS'; printf ' %s' "$@"; printf '\\n'; exit ${code}\n`
 
 // path を渡すと PATH をそれだけにする（jq が無い PATH の再現用。bash は絶対パスで起動する）
-function runFence(ctx, script, { path } = {}) {
-  const e = { ...env(ctx), ...(path ? { PATH: path } : {}) }
+function runFence(ctx, script, { path, extraEnv = {} } = {}) {
+  const e = { ...env(ctx), ...(path ? { PATH: path } : {}), ...extraEnv }
   const which = spawnSync(BASH_IN_PATH, ['-c', 'command -v gh'], { encoding: 'utf8', env: e }).stdout.trim()
   assert.equal(which, join(ctx.bin, 'gh'), `gh が偽 gh を指していない: ${which}`)
   return spawnSync(BASH_IN_PATH, ['-c', script], { cwd: ctx.dir, encoding: 'utf8', env: e })
@@ -800,10 +806,9 @@ for (const [name, spec] of [
         assert.deepEqual(brief(rows), THREE_BRIEF)
         assert.equal(last, `result=ok root=${ROOT} open=7 humans=2`)
         for (const m of marks) assert.ok(!existsSync(m), `囮の declared-deps.sh を実行した: ${m}`)
-        const bundled = readFileSync(FILTER_FILE, 'utf8').replace(/\n$/, '')
         const used = filterArgs(ctx)
         assert.equal(used.length, 7, 'open な issue ごとに依存を 1 回ずつ読んでいない')
-        for (const j of used) assert.equal(j, bundled, '同梱のフィルタ以外を --jq に渡した')
+        for (const j of used) assert.equal(j, bundledJq(), '同梱のフィルタ以外を --jq に渡した')
       } finally { cleanup(ctx) }
     })
   }
@@ -824,7 +829,7 @@ test('(v) 作業ディレクトリ（skills/・.agents/skills/・.claude/skills/
     assert.equal(r.status, 0, r.stderr)
     assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2`)
     for (const m of marks) assert.ok(!existsSync(m), `囮の declared-deps.sh を実行した: ${m}`)
-    // 呼び出しの形: すべて GET の api で、依存を読む呼び出しの --jq は同梱のフィルタ（末尾の改行 1 つを除く）
+    // 呼び出しの形: すべて GET の api で、依存を読む呼び出しの --jq は同梱のフィルタ（末尾の改行 1 つを除く）を本文の形の検査で包んだもの
     const calls = ghCalls(ctx)
     for (const a of calls) {
       assert.equal(a[0], 'api', `api 以外を呼んだ: ${a.join(' ')}`)
@@ -832,7 +837,7 @@ test('(v) 作業ディレクトリ（skills/・.agents/skills/・.claude/skills/
     }
     const used = filterArgs(ctx)
     assert.equal(used.length, 7)
-    for (const j of used) assert.equal(j, readFileSync(FILTER_FILE, 'utf8').replace(/\n$/, ''))
+    for (const j of used) assert.equal(j, bundledJq())
   } finally { cleanup(ctx) }
 })
 
@@ -883,7 +888,7 @@ for (const [name, links] of [
         assert.deepEqual(brief(r.rows), THREE_BRIEF)
         const used = filterArgs(ctx)
         assert.equal(used.length, 7)
-        for (const j of used) assert.equal(j, readFileSync(FILTER_FILE, 'utf8').replace(/\n$/, ''), 'symlink 側のフィルタを --jq に渡した')
+        for (const j of used) assert.equal(j, bundledJq(), 'symlink 側のフィルタを --jq に渡した')
       } finally { cleanup(ctx) }
     })
   }
@@ -926,15 +931,16 @@ test('(v2) human-blockers.sh は declared-deps.sh を探さず、実行もしな
 // ---- 同梱のフィルタと正本（implement-issue-tree の declared-deps.sh --print-filter）の一致 ----
 
 // 正本の出力と、同梱のファイル・実際に --jq へ渡す文字列を比べる。ファイルは出力とバイト単位で同じ（末尾の改行 1 つを含む）、
-// --jq の値は出力から末尾の改行 1 つを除いたもの（human-blockers.sh はコマンド置換で読むので末尾の改行が落ちる）
+// --jq の値は出力から末尾の改行 1 つを除いたもの（human-blockers.sh はコマンド置換で読むので末尾の改行が落ちる）を、本文の形の
+// 検査（JQ_HEAD・JQ_TAIL）で包んだもの
 function assertSameFilter(canon, fileBytes, jqArgs) {
   assert.ok(canon.endsWith('\n') && !canon.endsWith('\n\n'), '正本の出力の末尾が改行 1 つでない')
   assert.ok(Buffer.from(fileBytes).equals(Buffer.from(canon)), '同梱の declared-deps-filter.jq が正本の --print-filter の出力とバイト単位で一致しない。冒頭コメントの手順で作り直す')
   assert.ok(jqArgs.length > 0, '--jq の値が無い')
-  for (const j of jqArgs) assert.equal(j, canon.slice(0, -1), 'gh api --jq へ渡した文字列が正本の出力（末尾の改行 1 つを除く）と一致しない')
+  for (const j of jqArgs) assert.equal(j, wrapJq(canon.slice(0, -1)), 'gh api --jq へ渡した文字列が、正本の出力（末尾の改行 1 つを除く）を本文の形の検査で包んだものと一致しない')
 }
 
-test('(z) 同梱のフィルタは implement-issue-tree の declared-deps.sh --print-filter の出力とバイト単位で一致し、human-blockers.sh はそれをそのまま --jq に渡す', () => {
+test('(z) 同梱のフィルタは implement-issue-tree の declared-deps.sh --print-filter の出力とバイト単位で一致し、human-blockers.sh はそれを変えずに本文の形の検査で包んで --jq に渡す', () => {
   // dev/ は配布しないので、このテストは上流でだけ動く。正本が無ければ skip せずに落とす
   assert.ok(existsSync(DECLARED_DEPS), '正本の declared-deps.sh が見つからない')
   // --print-filter は gh を呼ばない（declared-deps.sh はこのモードで gh の確認より前に終わる）。PATH から gh を外して確かめる
@@ -954,13 +960,14 @@ test('(z) 同梱のフィルタは implement-issue-tree の declared-deps.sh --p
     assertSameFilter(canon, readFileSync(FILTER_FILE), filterArgs(ctx))
   } finally { cleanup(ctx) }
   // 比べ方が 1 バイトの違い・末尾の改行の増減を見逃さない
-  const args = [canon.slice(0, -1)]
+  const args = [wrapJq(canon.slice(0, -1))]
   for (const [name, file, jq] of [
     ['1 バイト変えた写し', canon.replace('number', 'numbex'), args],
     ['末尾の改行の無い写し', canon.slice(0, -1), args],
     ['末尾の改行が 2 つの写し', `${canon}\n`, args],
-    ['1 バイト変えた --jq', canon, [canon.slice(0, -1).replace('deps', 'depz')]],
-    ['末尾に改行の残った --jq', canon, [canon]],
+    ['1 バイト変えた --jq', canon, [wrapJq(canon.slice(0, -1).replace('deps', 'depz'))]],
+    ['末尾に改行の残った --jq', canon, [wrapJq(canon)]],
+    ['本文の形の検査で包まない --jq', canon, [canon.slice(0, -1)]],
   ]) assert.throws(() => assertSameFilter(canon, Buffer.from(file), jq), undefined, `崩しても通った: ${name}`)
 })
 
@@ -999,5 +1006,136 @@ test('(u) 同梱のフィルタが無いと、フェンス経由でも gh を呼
     const md = readFileSync(SKILL_MD, 'utf8')
     const at = md.indexOf('### Step 7:')
     assert.equal(md.slice(at, md.indexOf('\n## ', at)).split('\n').filter((l) => l.startsWith('| 4 | ')).length, 0, 'Step 7 の終了コード表に exit 4 の行が残っている')
+  } finally { cleanup(ctx) }
+})
+
+// ---- 応答の欄の型（欠落・null・false を既定値で埋めて数えない） ----
+
+// 数え方に効く欄（ラベル・state・番号・題名・本文・ツリー外の前提の state）の形が崩れた応答は、既定値で埋めて数えずに
+// exit 3 で止める。崩すのは偽 gh の応答だけ（raw・rawOmit。sub_issues の要素と issues/<n> の両方に効く）で、
+// 本文は issues/<n> の --jq の経路（同梱のフィルタの前の検査）を、ラベル・state 等は sub_issues の要素を通る。
+// 期待する stderr は形の検査の文言で、取得の失敗（「取得できません」）と区別する
+const SUB_SHAPE = /sub-issue の要素の形が想定外/
+const BODY_SHAPE = /issue の本文の形が想定外/
+for (const [name, n, raw, rawOmit, want] of [
+  ['labels が無い', 202, {}, ['labels'], SUB_SHAPE],
+  ['labels が null', 202, { labels: null }, [], SUB_SHAPE],
+  ['labels が false', 202, { labels: false }, [], SUB_SHAPE],
+  ['labels が配列でない（オブジェクト）', 202, { labels: { name: 'owner:human' } }, [], SUB_SHAPE],
+  ['labels の要素がオブジェクトでない（文字列）', 202, { labels: ['owner:human'] }, [], SUB_SHAPE],
+  ['labels の要素の name が数値', 202, { labels: [{ name: 5 }] }, [], SUB_SHAPE],
+  ['labels の要素の name が無い', 202, { labels: [{ id: 1 }] }, [], SUB_SHAPE],
+  ['state が無い', 202, {}, ['state'], SUB_SHAPE],
+  ['state が想定外の値', 202, { state: 'OPEN' }, [], SUB_SHAPE],
+  ['number が無い', 203, {}, ['number'], SUB_SHAPE],
+  ['title が null', 202, { title: null }, [], SUB_SHAPE],
+  ['本文（body）が無い', 203, {}, ['body'], BODY_SHAPE],
+  ['本文が false', 203, { body: false }, [], BODY_SHAPE],
+  ['本文が数値', 203, { body: 5 }, [], BODY_SHAPE],
+  ['本文が配列', 203, { body: [] }, [], BODY_SHAPE],
+]) {
+  test(`(A) 応答の${name}と、既定値で埋めて数えずに exit 3 で止まり、行を出さない`, () => {
+    const db = THREE_STAGE()
+    db.issues[n] = { ...db.issues[n], raw, rawOmit }
+    const ctx = setup(db)
+    try {
+      const r = run(ctx)
+      assert.equal(r.status, 3, r.stderr)
+      assert.equal(r.stdout, '', '止まったのに出力した')
+      assert.match(r.stderr, want)
+      assert.doesNotMatch(r.stderr, /取得できません/, '形の検査ではなく取得の失敗で止まった')
+    } finally { cleanup(ctx) }
+  })
+}
+
+for (const [name, raw, rawOmit] of [
+  ['state が無い', {}, ['state']],
+  ['state が null', { state: null }, []],
+]) {
+  test(`(A2) ツリー外の前提の応答の${name}と、前提なしとして続けずに exit 3 で止まる`, () => {
+    const db = treeDb([issue(461, { title: 'chore: 人', labels: ['owner:human'], body: needs(499) })], { extra: [issue(499)] })
+    db.issues[499] = { ...db.issues[499], raw, rawOmit }
+    const ctx = setup(db)
+    try {
+      const r = run(ctx)
+      assert.equal(r.status, 3, r.stderr)
+      assert.equal(r.stdout, '')
+      assert.match(r.stderr, new RegExp(`ツリー外の前提 ${ref(499)} の応答が想定の形ではありません`))
+    } finally { cleanup(ctx) }
+  })
+}
+
+test('(A3) 空の labels・null と空文字列の本文は正当な値として受け入れて数える（GitHub は空の本文を null で返す）', () => {
+  const db = THREE_STAGE()
+  db.issues[201] = { ...db.issues[201], raw: { body: null, labels: [] } }
+  db.issues[206] = { ...db.issues[206], raw: { labels: [] } }
+  db.issues[204] = { ...db.issues[204] }
+  const ctx = setup(db)
+  try {
+    const r = run(ctx)
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(brief(r.rows), [[205, 1, []], [202, 2, [201]]])
+    assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2`)
+  } finally { cleanup(ctx) }
+})
+
+// ---- 環境やシェルの状態に左右されない ----
+
+// Step 7 のフェンスは相対パスでスクリプトを起動する。CDPATH があると cd が CDPATH の候補を選び、移り先を stdout へ書くので、
+// SCRIPT_DIR に余計な行が入って tree-lib.sh を読めなくなる（修正前は exit 2）。別の場所に同じ相対パスの囮を置き、
+// そちらの tree-lib.sh・フィルタも使わないことを確かめる
+for (const bash of BASHES) {
+  for (const variant of ['dot', 'elsewhere']) {
+    test(`(B) CDPATH（${variant === 'dot' ? 'CDPATH=.' : '同じ相対パスを持つ別の場所'}）があっても、相対パスで起動したスクリプトの実体側で数える [${bash}]`, () => {
+      const ctx = setup(THREE_STAGE())
+      try {
+        layout(ctx, { cit: 'skills/create-issue-tree' })
+        let cdpath = '.'
+        const marks = []
+        if (variant === 'elsewhere') {
+          const other = join(ctx.dir, 'other')
+          const od = join(other, 'skills', 'create-issue-tree', 'scripts')
+          mkdirSync(od, { recursive: true })
+          const mark = join(ctx.dir, 'mark-cdpath')
+          marks.push(mark)
+          writeFileSync(join(od, 'tree-lib.sh'), `printf x > '${mark}'\nsource '${join(SCRIPTS, 'tree-lib.sh')}'\n`)
+          writeFileSync(join(od, 'declared-deps-filter.jq'), '{number: .number, deps: [], sig: 0}\n')
+          cdpath = other
+        }
+        const r = run(ctx, { script: 'skills/create-issue-tree/scripts/human-blockers.sh', cwd: ctx.dir, bash, extraEnv: { CDPATH: cdpath } })
+        assert.equal(r.status, 0, r.stderr)
+        assert.deepEqual(brief(r.rows), THREE_BRIEF)
+        assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2`)
+        for (const m of marks) assert.ok(!existsSync(m), 'CDPATH の先の tree-lib.sh を読んだ')
+        const used = filterArgs(ctx)
+        assert.equal(used.length, 7)
+        for (const j of used) assert.equal(j, bundledJq(), 'CDPATH の先のフィルタを --jq に渡した')
+      } finally { cleanup(ctx) }
+    })
+  }
+}
+
+test('(B2) CDPATH=. の環境でも、Step 7 のフェンス経由（相対パスでの起動）で数える', () => {
+  const ctx = setup(THREE_STAGE())
+  try {
+    layout(ctx, { cit: 'skills/create-issue-tree' })
+    writeFileSync(join(ctx.dir, 'state.jsonl'), `${HEADER}\n`)
+    const r = runFence(ctx, fill(step7Fence(), 'state.jsonl'), { extraEnv: { CDPATH: '.' } })
+    assert.equal(r.status, 0, r.stderr)
+    const { rows, last } = parse(r.stdout)
+    assert.deepEqual(brief(rows), THREE_BRIEF)
+    assert.equal(last, `result=ok root=${ROOT} open=7 humans=2`)
+  } finally { cleanup(ctx) }
+})
+
+// 人手 issue の行は grep ではなく jq で数える。GREP_OPTIONS を読む grep（macOS の BSD grep）では -v で数が変わっていた
+// （修正前は exit 3。GREP_OPTIONS を読まない grep の環境では修正前も通る）
+test('(B3) GREP_OPTIONS があっても人手 issue の数は変わらない', () => {
+  const ctx = setup(THREE_STAGE())
+  try {
+    const r = run(ctx, { extraEnv: { GREP_OPTIONS: '-v' } })
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(brief(r.rows), THREE_BRIEF)
+    assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2`)
   } finally { cleanup(ctx) }
 })
