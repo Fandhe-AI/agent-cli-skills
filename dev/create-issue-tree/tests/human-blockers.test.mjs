@@ -78,13 +78,14 @@ function env(ctx) {
   return { ...e, PATH: `${ctx.bin}:${process.env.PATH}`, HOME: join(ctx.dir, 'home'), GH_CONFIG_DIR: join(ctx.dir, 'ghconf'), TMPDIR: join(ctx.dir, 'tmp'), FAKE_DB: ctx.dbPath, FAKE_LOG: ctx.logPath }
 }
 
-// extraEnv は env(ctx) に足す環境変数（読み込みのガード・環境から持ち込む関数の再現用）
-function run(ctx, { args = ['--root', String(ROOT), '--repo', 'github.com/o/r'], bash = BASH_IN_PATH, script = SCRIPT, cwd = ctx.dir, extraEnv = {} } = {}) {
+// extraEnv は env(ctx) に足す環境変数（読み込みのガード・環境から持ち込む関数の再現用）。scriptEnv はスクリプトの起動にだけ
+// 足す環境変数（gh や command を差し替える関数は、偽 gh の確かめに使う bash にも取り込まれてしまうので分ける）
+function run(ctx, { args = ['--root', String(ROOT), '--repo', 'github.com/o/r'], bash = BASH_IN_PATH, script = SCRIPT, cwd = ctx.dir, extraEnv = {}, scriptEnv = {} } = {}) {
   const e = { ...env(ctx), ...extraEnv }
   // 偽 gh を指していることを確かめてから動かす（実物の gh を呼ばない）
   const which = spawnSync('bash', ['-c', 'command -v gh'], { encoding: 'utf8', env: e }).stdout.trim()
   assert.equal(which, join(ctx.bin, 'gh'), `gh が偽 gh を指していない: ${which}`)
-  const r = spawnSync(bash, [script, ...args], { cwd, encoding: 'utf8', env: e })
+  const r = spawnSync(bash, [script, ...args], { cwd, encoding: 'utf8', env: { ...e, ...scriptEnv } })
   const lines = r.stdout.split('\n').filter(Boolean)
   const last = lines[lines.length - 1] ?? ''
   const rows = lines.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l))
@@ -1065,19 +1066,25 @@ for (const [name, raw, rawOmit] of [
   })
 }
 
-test('(A3) 空の labels・null と空文字列の本文は正当な値として受け入れて数える（GitHub は空の本文を null で返す）', () => {
-  const db = THREE_STAGE()
-  db.issues[201] = { ...db.issues[201], raw: { body: null, labels: [] } }
-  db.issues[206] = { ...db.issues[206], raw: { labels: [] } }
-  db.issues[204] = { ...db.issues[204] }
-  const ctx = setup(db)
-  try {
-    const r = run(ctx)
-    assert.equal(r.status, 0, r.stderr)
-    assert.deepEqual(brief(r.rows), [[205, 1, []], [202, 2, [201]]])
-    assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2`)
-  } finally { cleanup(ctx) }
-})
+// 既定値と違う値へ上書きし、上書きが効いたこと（期待の行が THREE_BRIEF から変わること）まで確かめる。205 の labels を空に
+// すると人手から外れ、203・206 の本文を null・空にすると前提が消えて、その前の人手の後続 issue 数が減る
+for (const [name, n, raw, rows, humans] of [
+  ['空の labels（人手のラベルを外す）', 205, { labels: [] }, [[202, 2, [201]]], 1],
+  ['null の本文（前提を書いた本文を消す）', 203, { body: null }, [[205, 1, []], [202, 0, [201]]], 2],
+  ['空文字列の本文（前提を書いた本文を消す）', 206, { body: '' }, [[205, 0, []], [202, 2, [201]]], 2],
+]) {
+  test(`(A3) ${name}は正当な値として受け入れて数える（GitHub は空の本文を null で返す）`, () => {
+    const db = THREE_STAGE()
+    db.issues[n] = { ...db.issues[n], raw }
+    const ctx = setup(db)
+    try {
+      const r = run(ctx)
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(brief(r.rows), rows)
+      assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=${humans}`)
+    } finally { cleanup(ctx) }
+  })
+}
 
 // ---- 環境やシェルの状態に左右されない ----
 
@@ -1138,4 +1145,147 @@ test('(B3) GREP_OPTIONS があっても人手 issue の数は変わらない', (
     assert.deepEqual(brief(r.rows), THREE_BRIEF)
     assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2`)
   } finally { cleanup(ctx) }
+})
+
+// 人手 issue の行・応答の検査は grep に頼らない（Linux の GNU grep は GREP_OPTIONS を読まないので、上の (B3) は修正前も通る。
+// 静的に確かめる）。tree-lib.sh は list_subs の本体だけを見る（コメント行は除く）
+test('(B4) human-blockers.sh と tree-lib.sh の list_subs は grep を使わない（コメント行を除いた本体）', () => {
+  const code = (text) => text.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
+  assert.doesNotMatch(code(readFileSync(SCRIPT, 'utf8')), /\bgrep\b/)
+  const lib = readFileSync(join(SCRIPTS, 'tree-lib.sh'), 'utf8')
+  const m = /^list_subs\(\) \{\n[\s\S]*?^\}$/m.exec(lib)
+  assert.ok(m, 'tree-lib.sh に list_subs の定義が見つからない')
+  assert.doesNotMatch(code(m[0]), /\bgrep\b/)
+})
+
+// PATH の jq は HOME の ~/.jq を自動で読み込み、組み込みの関数を差し替える。ラベルの判定と list_subs の repository_url の比較は
+// ascii_downcase を使うので、差し替えられると人手の数が変わる。別リポジトリの人手 sub-issue を足し、list_subs の比較が
+// 差し替えられたら（両辺が同じ文字列になって）その要素が残ることで分かるようにする（偽 gh の --jq の jq も同じ HOME を読むが、
+// 同梱のフィルタは ascii_downcase を使わないので、差し替えるのはこの関数だけにする）
+test('(D) HOME に ascii_downcase を差し替える ~/.jq があっても、人手の数と別リポジトリの除外は変わらない', () => {
+  const db = THREE_STAGE()
+  db.foreignSubs = { [PHASE]: [{ number: 207, title: 'chore: 別リポジトリの人', state: 'open', labels: ['owner:human'], slug: 'x/y' }] }
+  const ctx = setup(db)
+  try {
+    writeFileSync(join(ctx.dir, 'home', '.jq'), 'def ascii_downcase: "HIJACK";\n')
+    // 差し替えが PATH の jq に効くこと（効かなければ、この件は ~/.jq を確かめていない）
+    const probe = spawnSync('jq', ['-n', '-r', '"A" | ascii_downcase'], { encoding: 'utf8', env: env(ctx) })
+    assert.equal(probe.stdout.trim(), 'HIJACK', '~/.jq が PATH の jq に読み込まれていない')
+    const r = run(ctx)
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(brief(r.rows), THREE_BRIEF)
+    assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2`)
+  } finally { cleanup(ctx) }
+})
+
+// gh の出力の形を変える環境変数（色・TTY の強制、デバッグ出力）は gh へ渡さず、NO_COLOR=1 で呼ぶ。偽 gh が FAKE_ENV_LOG に
+// 受け取った値を記録する。あわせて SHELLOPTS の xtrace（呼び出し元から持ち込んだトレース）を止め、本文を stderr へ出さない
+const GH_ENV_KEYS = ['GH_FORCE_TTY', 'CLICOLOR_FORCE', 'GH_DEBUG', 'DEBUG', 'NO_COLOR']
+for (const bash of BASHES) {
+  test(`(E) GH_FORCE_TTY・CLICOLOR_FORCE・GH_DEBUG・DEBUG を gh へ渡さず NO_COLOR=1 で呼び、xtrace で本文を出さない [${bash}]`, () => {
+    const ctx = setup(THREE_STAGE())
+    try {
+      const envLog = join(ctx.dir, 'gh-env.log')
+      const r = run(ctx, { bash, extraEnv: { GH_FORCE_TTY: '1', CLICOLOR_FORCE: '1', GH_DEBUG: 'api', DEBUG: '1', NO_COLOR: '', SHELLOPTS: 'xtrace', FAKE_ENV_LOG: envLog } })
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(brief(r.rows), THREE_BRIEF)
+      assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2`)
+      const seen = readFileSync(envLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+      assert.ok(seen.length > 0 && seen.length === ghCalls(ctx).length, '偽 gh の呼び出しごとに環境が記録されていない')
+      const want = Object.fromEntries(GH_ENV_KEYS.map((k) => [k, k === 'NO_COLOR' ? '1' : null]))
+      for (const s of seen) assert.deepEqual(s, want)
+      assert.doesNotMatch(r.stderr, /本文。|Depends on/, 'xtrace で本文を stderr へ出した')
+    } finally { cleanup(ctx) }
+  })
+}
+
+// 呼び出し元から export された関数（BASH_FUNC_<名前>%%）は、同名のコマンドより先に呼ばれる。スクリプトが使う名前の関数を
+// 冒頭で消すので、印を書く関数を持ち込んでも呼ばれず、数も変わらない。関数が bash に取り込まれることは probe で確かめる。
+// readlink はスクリプトが symlink のときだけ使うので、どの件もファイルの symlink から起動する
+const HIJACKED = ['gh', 'jq', 'cat', 'dirname', 'readlink', 'pwd', 'cd', 'command']
+for (const bash of BASHES) {
+  for (const name of HIJACKED) {
+    test(`(F) export された ${name} の関数は呼ばれず、数は変わらない [${bash}]`, () => {
+      const ctx = setup(THREE_STAGE())
+      try {
+        const mark = join(ctx.dir, `mark-fn-${name}`)
+        const fn = { [`BASH_FUNC_${name}%%`]: `() { printf x > '${mark}'; builtin command ${name} "$@"; }` }
+        const probe = spawnSync(bash, ['-c', `declare -F ${name} >/dev/null`], { env: { ...env(ctx), ...fn } })
+        assert.equal(probe.status, 0, `export した ${name} の関数が bash に取り込まれていない`)
+        const link = join(ctx.dir, 'hb-link.sh')
+        symlinkSync(SCRIPT, link)
+        const r = run(ctx, { bash, script: link, scriptEnv: fn })
+        assert.equal(r.status, 0, r.stderr)
+        assert.deepEqual(brief(r.rows), THREE_BRIEF)
+        assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2`)
+        assert.ok(!existsSync(mark), `export された ${name} の関数を呼んだ`)
+      } finally { cleanup(ctx) }
+    })
+  }
+}
+
+// Step 7 のフェンスは human-blockers.sh を BASH_ENV なしの bash で起動する（BASH_ENV は非対話の bash が起動時に読み込む）。
+// 外側のシェル（ここでは bash -c）も BASH_ENV を読むので、読み込んだ側の $0 を記録し、スクリプトの起動で読まれないことを見る
+test('(G) Step 7 のフェンスは BASH_ENV を外して human-blockers.sh を起動する', () => {
+  const ctx = setup(THREE_STAGE())
+  try {
+    const sd = join(ctx.dir, 'skills', 'create-issue-tree', 'scripts')
+    mkdirSync(sd, { recursive: true })
+    writeFileSync(join(sd, 'human-blockers.sh'), STUB(0))
+    writeFileSync(join(ctx.dir, 'state.jsonl'), `${HEADER}\n`)
+    const seen = join(ctx.dir, 'bash-env.log')
+    const rc = join(ctx.dir, 'bash-env.sh')
+    writeFileSync(rc, `printf '%s\\n' "$0" >> '${seen}'\n`)
+    const r = runFence(ctx, fill(step7Fence(), 'state.jsonl'), { extraEnv: { BASH_ENV: rc } })
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stdout, `ARGS --root ${ROOT} --repo github.com/o/r\n`)
+    const loaded = readFileSync(seen, 'utf8').split('\n').filter(Boolean)
+    assert.ok(loaded.length > 0, '外側のシェルが BASH_ENV を読んでいない（この件は BASH_ENV を確かめていない）')
+    assert.ok(!loaded.some((l) => l.endsWith('human-blockers.sh')), `human-blockers.sh の起動で BASH_ENV を読んだ: ${loaded.join(', ')}`)
+  } finally { cleanup(ctx) }
+})
+
+// エージェントのシェルは zsh のことがある。zsh の status・pipestatus は読み取り専用で、代入するとシェルごと終わる
+// （修正前は「read-only variable: status」で exit 1）。Step 7 のフェンスを zsh -f で評価し、実物のスクリプトまで届くことを見る
+const ZSH = spawnSync('bash', ['-c', 'command -v zsh'], { encoding: 'utf8' }).stdout.trim()
+test('(H) Step 7 のフェンスは zsh で評価しても実物の human-blockers.sh まで届いて数える', { skip: !ZSH && 'zsh が無い' }, () => {
+  const ctx = setup(THREE_STAGE())
+  try {
+    symlinkSync(join(REPO, 'skills'), join(ctx.dir, 'skills'))
+    writeFileSync(join(ctx.dir, 'state.jsonl'), `${HEADER}\n`)
+    const e = env(ctx)
+    const which = spawnSync(ZSH, ['-f', '-c', 'command -v gh'], { encoding: 'utf8', env: e }).stdout.trim()
+    assert.equal(which, join(ctx.bin, 'gh'), `gh が偽 gh を指していない: ${which}`)
+    const r = spawnSync(ZSH, ['-f', '-c', fill(step7Fence(), 'state.jsonl')], { cwd: ctx.dir, encoding: 'utf8', env: e })
+    assert.doesNotMatch(r.stderr, /read-only variable/)
+    assert.equal(r.status, 0, r.stderr)
+    const { rows, last } = parse(r.stdout)
+    assert.deepEqual(brief(rows), THREE_BRIEF)
+    assert.equal(last, `result=ok root=${ROOT} open=7 humans=2`)
+    assert.ok(ghCalls(ctx).length > 0, '偽 gh が呼ばれていない')
+  } finally { cleanup(ctx) }
+})
+
+// SKILL.md のどのフェンスも、zsh で読み取り専用・特殊な意味を持つ変数へ代入しない（Step 5・6 のフェンスも zsh で評価され得る）
+test('(H2) SKILL.md の bash フェンスは zsh の特殊な変数（status・pipestatus・path・argv 等）へ代入しない', () => {
+  const md = readFileSync(SKILL_MD, 'utf8')
+  const fences = [...md.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1])
+  assert.ok(fences.length >= 4, 'bash フェンスが見つからない')
+  const SPECIAL = /(^|[\s;(&|])(?:local\s+)?(status|pipestatus|path|argv|options|fpath|cdpath|manpath|mailpath|module_path|psvar|signals|parameters|commands|functions|aliases|history|histchars|prompt|watch|zsh_eval_context)(\[[^\]]*\])?\+?=/m
+  for (const f of fences) {
+    for (const l of f.split('\n').filter((x) => !/^\s*#/.test(x))) assert.doesNotMatch(l, SPECIAL, `zsh の特殊な変数へ代入している: ${l}`)
+  }
+})
+
+// exit 3 の行は、ツリー外の前提の state の形も止める理由に挙げ、読めない前提の直す先（人手 issue の本文の ## 前提）と
+// implement-issue-tree との違い（向こうは待つ側に倒す）を案内する。次のアクションは readyNow が 0 のときの片付けを案内する
+test('(I) Step 7 の exit 3 の行と次のアクションは、ツリー外の前提の扱いと readyNow が 0 のときの案内を書く', () => {
+  const row = exitRow(3)
+  assert.match(row, /ツリー外の前提の応答で state が open でも closed でもない/)
+  assert.match(row, /ツリー外の前提が読めない（削除・番号違いなど）ときは、直す先はその前提を書いた人手 issue の本文の `## 前提`/)
+  assert.match(row, /implement-issue-tree は読めない前提を open として待つが、このスクリプトは止める/)
+  const md = readFileSync(SKILL_MD, 'utf8')
+  assert.match(md, /^- 着手できる issue が無いとき: 見積りの `startable\.readyNow` が 0 なら、本実行の前に `blocked` の内訳[^\n]*を確かめ、人の作業か前提の状態を片付ける/m)
+  const sh = readFileSync(SCRIPT, 'utf8')
+  assert.match(sh, /^# +implement-issue-tree は state を読めないツリー外の前提を open として待つ側に倒して実行を続けるが、$/m)
 })

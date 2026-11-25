@@ -18,7 +18,9 @@
 #   2. 依存: open な issue ごとに issues/<n> を読み、同梱の declared-deps-filter.jq（下の「依存の抽出フィルタ」）を
 #      gh api --jq で通した deps を使う。フィルタは本文の欠落・false を空の本文として読むので、フィルタへ渡す前に同じ --jq の
 #      中で本文の形を確かめる（body が有り、文字列か null。GitHub は空の本文を null で返す）。それ以外は exit 3。
-#      本文はシェルの変数にも出力にも入れない。
+#      issues/<n> の経路では本文を gh の --jq の中だけで読み、シェルの変数にも出力にも入れない（変数に入るのは
+#      {number, deps, sig}）。1 の sub_issues の応答は本文を含んだまま変数（SUBS）に入るが、NODES へ移すのは番号・state・
+#      題名・ラベルだけで、本文は出力しない。
 #   3. 辺: deps のうち、open でツリー内の issue（自分以外）だけを辺にする。closed・ツリー外の issue は辺にせず、経由もしない。
 #   4. 人手 issue: open で owner:human か owner:joint のラベル（大小を区別しない）を持つ issue。
 #      advances        = その issue へ直接・間接に依存する open issue の数（重複なし・自分を除く。3 の辺だけで数える）
@@ -26,7 +28,10 @@
 #      waiting_outside = その issue 自身の deps のうちツリー外（closed を含むツリーのどの issue でもない）で open のもの（昇順）。
 #                        state は issues/<n>（--repo と同じリポジトリ。本文の #N は同じリポジトリを指す）を番号ごとに 1 回読んで
 #                        確かめる。取得に失敗したら前提なしとせず exit 3。別リポジトリの参照（owner/repo#N）は依存の抽出が
-#                        拾わないので対象外。ツリー外の issue は辺にしないので advances には効かない
+#                        拾わないので対象外。ツリー外の issue は辺にしないので advances には効かない。
+#                        implement-issue-tree は state を読めないツリー外の前提を open として待つ側に倒して実行を続けるが、
+#                        このスクリプトは止める（表の前提の列を、確かめていない値で埋めないため）。削除された issue・
+#                        番号の書き違いで読めないときに直す先は、その前提を書いた人手 issue の本文の ## 前提
 #   advances は依存で到達できる後続の数で、close した直後に着手できるようになる数ではない（人手 issue → A → B なら、close
 #   した直後も B は A の完了を待つ。A に別の未完了の前提があれば、着手できるようになる issue が 0 件でも advances は 2）。
 #   宣言された依存だけを数えるので、implement-issue-tree の実行時（エージェントによる依存の抽出や phaseGate）には後続が
@@ -67,10 +72,21 @@
 # 互換: macOS（bash 3.2）と Linux。連想配列・mapfile を使わない。set -e は使わず、各所の `|| die` で失敗を明示処理する。
 # 環境: 呼び出し元のシェルの設定で数え方を変えない。CDPATH は cd の前に消す（Step 7 のフェンスは相対パスで起動するので、
 #       CDPATH があると cd が別の場所を選び、移り先を stdout へ書いて SCRIPT_DIR を壊す）。人手 issue の行は grep ではなく
-#       jq で数える（GREP_OPTIONS を読む grep では数が変わる）。
+#       jq で数える（GREP_OPTIONS を読む grep では数が変わる）。ほかに冒頭で次を外す:
+#       - 呼び出し元から export された関数（BASH_FUNC_<名前>%%）。使う名前の関数を消し、同名のコマンド・組み込みを呼ぶ。
+#         unset と builtin 自身の関数は、このスクリプトの中からは外せない。BASH_ENV のファイルはこのスクリプトより先に
+#         動くので中からは防げず、Step 7 のフェンスが BASH_ENV を外して起動する
+#       - xtrace（SHELLOPTS で持ち込める）。sub_issues の応答の本文がトレースで stderr へ出るため
+#       - gh の出力の形を変える環境変数（GH_FORCE_TTY・CLICOLOR_FORCE は色・TTY の書式、GH_DEBUG・DEBUG はデバッグ出力）。
+#         NO_COLOR=1 を渡す
+#       - jq が HOME の ~/.jq を自動で読み込むこと（組み込みの関数を差し替えられる。ラベルと repository_url の比較に使う
+#         ascii_downcase など）。jq は HOME を存在しない場所にして呼ぶ関数で包み、tree-lib.sh の list_subs の jq にも効かせる
 # 単体実行用であり source しない。
+unset -f gh jq cat dirname readlink pwd cd command printf echo declare source set exit shift local
+set +x
+unset CDPATH GH_FORCE_TTY CLICOLOR_FORCE GH_DEBUG DEBUG
+export NO_COLOR=1
 set -uo pipefail
-unset CDPATH
 
 die() {
   local code="$1"
@@ -115,6 +131,9 @@ esac
 
 command -v gh >/dev/null 2>&1 || die 2 "gh が見つかりません。"
 command -v jq >/dev/null 2>&1 || die 2 "jq が見つかりません。"
+# jq は ~/.jq を読まない形で呼ぶ（冒頭コメントの「環境」）。存在の確認（上の command -v）の後に定義する（関数があると
+# command -v は関数の名前を返し、jq が無くても成功するため）。tree-lib.sh の source より前に定義し、list_subs の jq にも効かせる
+jq() { HOME=/nonexistent command jq "$@"; }
 # SCRIPT_DIR は実体のディレクトリの物理パス。tree-lib.sh と同梱のフィルタはどちらもここを基準にする（起動に使った symlink の
 # 置き場所・作業ディレクトリを基準にしない）。ディレクトリの symlink だけなら pwd -P で足りるが、スクリプト自身がファイルの
 # symlink だと dirname がリンクの置き場所になるので、先に BASH_SOURCE[0] を readlink で 1 段ずつ実体まで辿る。相対のリンクは

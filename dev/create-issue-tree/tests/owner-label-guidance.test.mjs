@@ -274,8 +274,9 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
   const jqAt = f.search(/^command -v jq >\/dev\/null 2>&1 \|\| \{ echo "エラー: jq が見つからない" >&2; exit 2; \}$/m)
   assert.ok(jqAt >= 0 && jqAt < f.indexOf('jq -rs'), 'jq の確認が最初の jq の前に無い')
   for (const l of ['skills/', '.agents/skills/', '.claude/skills/']) assert.ok(f.includes(`"${l}create-issue-tree/scripts/human-blockers.sh"`), `探索に ${l} が無い`)
-  assert.match(f, /bash "\$\{HUMAN_BLOCKERS\}" --root "\$\{ROOT\}" --repo "\$\{REPO\}" \|\| status=\$\?/)
-  assert.match(f, /exit "\$\{status\}"/)
+  // 終了コードは zsh で読み取り専用の status ではなく rc に受け、BASH_ENV を外した bash で起動する
+  assert.match(f, /^env -u BASH_ENV bash "\$\{HUMAN_BLOCKERS\}" --root "\$\{ROOT\}" --repo "\$\{REPO\}" \|\| rc=\$\?$/m)
+  assert.match(f, /exit "\$\{rc\}"/)
   // 数え方のロジック（gh・依存の読み方）を SKILL.md に書き戻さない
   assert.doesNotMatch(f, /\bgh api\b|--print-filter|sub_issues/)
   assert.doesNotMatch(prose7(md), /^\d+\. (ツリーを集める|人手 issue を選ぶ|依存を取り出す|数える): /m, '文章の数え方の手順が残っている')
@@ -304,7 +305,9 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
   ['"${REPO:?状態ファイルに repo が無い}" ', ''],
   ['( : "${REPO:?状態ファイルに repo が無い}" "${ROOT:?状態ファイルに root が無い}" ) || exit 1', ': "${REPO:?状態ファイルに repo が無い}" "${ROOT:?状態ファイルに root が無い}"'],
   ['  ".agents/skills/create-issue-tree/scripts/human-blockers.sh" \\\n', ''],
-  ['bash "${HUMAN_BLOCKERS}" --root "${ROOT}" --repo "${REPO}" || status=$?', 'bash "${HUMAN_BLOCKERS}" --root "${ROOT}" --repo "${REPO}" || true'],
+  ['bash "${HUMAN_BLOCKERS}" --root "${ROOT}" --repo "${REPO}" || rc=$?', 'bash "${HUMAN_BLOCKERS}" --root "${ROOT}" --repo "${REPO}" || true'],
+  ['env -u BASH_ENV bash "${HUMAN_BLOCKERS}"', 'bash "${HUMAN_BLOCKERS}"'],
+  ['  exit "${rc}"', '  exit "${status}"'],
   ["REPO=$(jq -rs '.[0].repo // empty' \"${STATE_FILE}\")", "REPO=$(gh repo view --json url --jq .url)"],
   ['、同梱の `scripts/declared-deps-filter.jq` が無い・読めない・空・壊れている〔`gh` を呼ぶ前に試しの入力で確かめる〕）', '）'],
   ['・空・壊れている〔`gh` を呼ぶ前に試しの入力で確かめる〕）', '・空）'],

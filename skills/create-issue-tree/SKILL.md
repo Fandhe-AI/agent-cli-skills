@@ -513,11 +513,11 @@ if [[ -n "${PHASE_NUMBER_ARG}" ]]; then
 fi
 
 # echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする
-status=0
-bash "${CREATE_PHASE_ISSUES}" "${ARGS[@]}" || status=$?
-if (( status != 0 )); then
-  echo "exit=${status}" >&2
-  exit "${status}"
+rc=0
+bash "${CREATE_PHASE_ISSUES}" "${ARGS[@]}" || rc=$?
+if (( rc != 0 )); then
+  echo "exit=${rc}" >&2
+  exit "${rc}"
 fi
 ```
 
@@ -627,12 +627,12 @@ if [[ -z "${MERGE_ROOT_BODY}" ]]; then
 fi
 
 # echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする
-status=0
+rc=0
 bash "${MERGE_ROOT_BODY}" --root "${ROOT_NUMBER}" --granularity "${GRANULARITY}" \
-  --phase "${PHASE}" --phase-number "${PHASE_NUMBER}" || status=$?
-if (( status != 0 )); then
-  echo "exit=${status}" >&2
-  exit "${status}"
+  --phase "${PHASE}" --phase-number "${PHASE_NUMBER}" || rc=$?
+if (( rc != 0 )); then
+  echo "exit=${rc}" >&2
+  exit "${rc}"
 fi
 ```
 
@@ -683,11 +683,11 @@ if [[ -z "${CREATE_ROOT_BODY}" ]]; then
 fi
 
 # echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする
-status=0
-bash "${CREATE_ROOT_BODY}" --root "${ROOT_NUMBER}" --granularity "${GRANULARITY}" || status=$?
-if (( status != 0 )); then
-  echo "exit=${status}" >&2
-  exit "${status}"
+rc=0
+bash "${CREATE_ROOT_BODY}" --root "${ROOT_NUMBER}" --granularity "${GRANULARITY}" || rc=$?
+if (( rc != 0 )); then
+  echo "exit=${rc}" >&2
+  exit "${rc}"
 fi
 ```
 
@@ -747,12 +747,13 @@ if [[ -z "${HUMAN_BLOCKERS}" ]]; then
   exit 1
 fi
 
-# echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする
-status=0
-bash "${HUMAN_BLOCKERS}" --root "${ROOT}" --repo "${REPO}" || status=$?
-if (( status != 0 )); then
-  echo "exit=${status}" >&2
-  exit "${status}"
+# echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする。終了コードの変数を status にしない
+# （zsh では読み取り専用で、代入するとシェルごと終わる）。BASH_ENV（非対話の bash が起動時に読み込むファイル）は外して起動する
+rc=0
+env -u BASH_ENV bash "${HUMAN_BLOCKERS}" --root "${ROOT}" --repo "${REPO}" || rc=$?
+if (( rc != 0 )); then
+  echo "exit=${rc}" >&2
+  exit "${rc}"
 fi
 ```
 
@@ -770,7 +771,7 @@ fi
 | 0 | 数えた | `humans=` が 1 以上なら表、0 なら「人手ラベル付きの open issue は 0 件」（着手の可否と件数は書かない） |
 | 1 | 状態ファイル・引数の不正、`human-blockers.sh` が見つからない | 「未計測（状態ファイルを読めない等の理由）」 |
 | 2 | 前提不備（`jq` が無い〔このフェンスが先に確かめる〕、`gh` が無い、スクリプトの symlink を実体まで辿れない、`tree-lib.sh` を読み込めない・`list_subs` か `CELL` を定義していない、同梱の `scripts/declared-deps-filter.jq` が無い・読めない・空・壊れている〔`gh` を呼ぶ前に試しの入力で確かめる〕） | 「未計測（理由）」 |
-| 3 | GitHub の読み取りか jq の失敗（ツリー・issue・ツリー外の前提の取得、依存の抽出、`repository_url` が無い・文字列でない・API の URL の形式でない sub-issue、番号・state・題名・ラベル〔配列で、各要素の `name` が文字列〕の型が違う sub-issue、本文〔`body`〕が無い・文字列でも null でもない issue。欠落を空の値で埋めて数えない。失敗した issue を依存なしとして数え続けない） | 「未計測（取得に失敗した）」。原因を直してフェンスを再実行してよい |
+| 3 | GitHub の読み取りか jq の失敗（ツリー・issue・ツリー外の前提の取得、依存の抽出、`repository_url` が無い・文字列でない・API の URL の形式でない sub-issue、ツリー外の前提の応答で state が open でも closed でもない、番号・state・題名・ラベル〔配列で、各要素の `name` が文字列〕の型が違う sub-issue、本文〔`body`〕が無い・文字列でも null でもない issue。欠落を空の値で埋めて数えない。失敗した issue を依存なしとして数え続けない） | 「未計測（取得に失敗した）」。原因を直してフェンスを再実行してよい。ツリー外の前提が読めない（削除・番号違いなど）ときは、直す先はその前提を書いた人手 issue の本文の `## 前提`（implement-issue-tree は読めない前提を open として待つが、このスクリプトは止める） |
 
 0 以外の終了を「人手ラベル付きの open issue は 0 件」として書かない（人手 issue があるかどうか分からないため）。
 `humans=0` が示すのは、ツリーの open issue に人手ラベル（`owner:human` か、ツリーに既存の `owner:joint`）付きのものが無いことだけである。
@@ -818,6 +819,7 @@ close した直後も B は A の完了を待つ。A に別の未完了の前提
 
 ### 次のアクション
 - 見積り: implement-issue-tree スキルにルート issue 番号と `dryRun: true` を渡し、着手の見込み（`startable`。`startable.readyNow` が今すぐ着手できる件数、`startable.count` は着手したものがすべて成功する前提の実行全体の着手見込みで、先の着手が済んでから着手できるようになる下流を含む）と blocked になる件数（`blocked`。対象外ラベルで待つ `skippedLabel` を含む）を確かめる。`skippedLabel` は `skipLabels` を渡したときだけ返り、件数の `count` と先頭最大 5 件の番号の `first` だけを持つ（全件の一覧ではない。人手ラベル付きの open issue が 0 件なら `count` は 0）。数える範囲も人の作業の表と違い得る（`skippedLabel` は状態ファイルで done になった issue を除いた実行対象から数え、表はラベル付きの open issue をすべて載せる）ので、表の行と 1 件ずつ照合しない。`dryRun` は状態ファイル・worktree・PR・issue へ何も書かない見積りで、`notifyBlocked: true` を付けてもコメントしない。引数は下の実装消化と同じにする（`skipLabels` を外すと人手 issue が着手できる側に数えられ、本実行と件数がずれる）
+- 着手できる issue が無いとき: 見積りの `startable.readyNow` が 0 なら、本実行の前に `blocked` の内訳（`skippedLabel`・`outOfTree`・`phaseGate`・`downstream` 等）を確かめ、人の作業か前提の状態を片付ける（人手 issue の close、ツリー外の前提 issue の close、`phaseGate` の見直し等）
 - 実装消化: 見積りの `startable.readyNow` を確かめてから（人手ラベル付きの open issue が 0 件でも省かない）、implement-issue-tree スキルに ルート issue 番号を渡す（見積りと同じ引数から `dryRun` だけを外す）。`owner:human` を使った場合と、ツリーに既存の `owner:joint` が残る場合は `skipLabels: ["owner:human","owner:joint"]`（待ち一覧をルートへ通知するなら `notifyBlocked: true` も）を付ける。`owner:joint` を一度も使っていないリポジトリにはこのラベルが無く、implement-issue-tree が存在しないラベルとして警告する（`skippedLabels.absent`）が、想定どおりで無害である（ツリーに既存の `owner:joint` を取りこぼさないために固定で渡す）
 - ツリー更新: update-issue-tree スキルでトラッキング issue を棚卸しする
 ```

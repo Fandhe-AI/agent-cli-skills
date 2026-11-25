@@ -20,6 +20,9 @@
 //   gh issue create --repo <r> --title <t> --body-file <f> [--label <l>]... [--milestone <m>]
 //   gh issue edit <n> --milestone <m> --repo <r>
 //
+// 環境の記録: FAKE_ENV_LOG があれば、GH_FORCE_TTY・CLICOLOR_FORCE・GH_DEBUG・DEBUG・NO_COLOR の値を呼び出しごとに JSON Lines で
+// 書く（human-blockers.sh がこれらを gh へ渡さないことの確認用）。
+//
 // 失敗の注入（db.fail。数は呼び出しの通し番号で 1 始まり）:
 //   create: [k]          k 回目の issue create を作らずに失敗させる
 //   createNoUrl: [k]     k 回目の issue create は作るが URL を出さない
@@ -57,6 +60,11 @@ const dbPath = process.env.FAKE_DB
 const logPath = process.env.FAKE_LOG
 const argv = process.argv.slice(2)
 fs.appendFileSync(logPath, JSON.stringify(argv) + '\n')
+// FAKE_ENV_LOG があれば、gh の出力の形を変える環境変数の値（無ければ null）を呼び出しごとに 1 行で記録する（FAKE_LOG の形は変えない）
+if (process.env.FAKE_ENV_LOG) {
+  const keys = ['GH_FORCE_TTY', 'CLICOLOR_FORCE', 'GH_DEBUG', 'DEBUG', 'NO_COLOR']
+  fs.appendFileSync(process.env.FAKE_ENV_LOG, JSON.stringify(Object.fromEntries(keys.map((k) => [k, process.env[k] ?? null]))) + '\n')
+}
 
 const db = JSON.parse(fs.readFileSync(dbPath, 'utf8'))
 db.fail = db.fail || {}
