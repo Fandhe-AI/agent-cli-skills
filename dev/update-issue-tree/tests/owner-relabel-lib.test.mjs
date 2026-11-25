@@ -259,6 +259,25 @@ for (const bash of BASH) {
     assert.equal(call('declared', '## 前提\r\n\r\n- #12\r\n', '12', b).rc, 0)
   })
 
+  // awk はレコード末尾の LF を外してから CR を落とすので、本文の最後の単独 CR（LF が続かない CR）は CRLF と同じに見える。
+  // 追記の経路ではその CR の後ろに LF を補い、本文を書き換えてしまうので、awk に渡す前に末尾のバイトで止める。
+  t('本文の末尾が単独 CR（LF が続かない）なら戻り値 4、CRLF で終わる本文と CR を含まない本文は通す', (b) => {
+    const n = '12'
+    const m = '34'
+    for (const fn of ['declared', 'missing', 'add']) {
+      for (const body of [`## 前提\r\n\r\n- #${n}\r`, `## 前提\n\n- #${n}\r`, `## 前提\n\n- #${n}\n\r`, `## 前提\n\n- #${n}\n\nあ\r`, `## 前提\n\n- #${n}\n\n\u0001\r`, `## 前提\n\n- #${n}\n\n\u007f\r`, `${'あ\n'.repeat(30000)}\r`, '\r']) {
+        const r = call(fn, body, n, b)
+        assert.equal(r.rc, 4, `${fn} ${JSON.stringify(body)}`)
+        assert.equal(r.out, '', `${fn} ${JSON.stringify(body)}`)
+        assert.match(r.err, /末尾/, `${fn} ${JSON.stringify(body)}`)
+      }
+    }
+    // 陽性対照: 末尾が CRLF・LF・改行なし（CR なし）の本文は止めない
+    assert.equal(call('declared', `## 前提\r\n\r\n- #${n}\r\n`, n, b).rc, 0)
+    assert.equal(call('declared', `## 前提\n\n- #${n}`, n, b).rc, 0)
+    assert.equal(call('add', `## 前提\r\n\r\n- #${n}\r\n`, m, b).out, `## 前提\r\n\r\n- #${n}\r\n- #${m}\r\n`)
+  })
+
   // macOS の BSD awk は行を NUL で切り捨てる（`- #5\0 related` を `- #5` と読む）。依存抽出は NUL の後ろも読むので、
   // lib だけが宣言済みと判定する本文になる。NUL を含む本文は awk に渡す前に戻り値 4 で止める。
   t('NUL を含む本文は戻り値 4・何も出さない（awk が行を切り捨てて宣言済みと読まない）', (b) => {

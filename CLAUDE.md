@@ -35,7 +35,7 @@ skills/                               -- スキル本体（各ディレクトリ
   update-docs/
     scripts/                          -- select-target.sh（更新対象の選択。CLAUDE.md があれば claude、無く AGENTS.md があれば agents、同一ファイルは agents、どちらも無ければ none）、agents-section.sh（AGENTS.md の update-docs 専用区間だけを追記・差し替え。区間外はバイト不変・マーカー不整合と agents-md 区間との入れ子は書かず停止・32 KiB 超は警告）
   update-issue-tree/
-    scripts/                          -- reassign-sub-issue.sh（closed 親下の残置 open issue 付け替え・孤児再配置。DELETE→POST を単一プロセスで冪等に実行。cross-repository sub-issue は非対応で exit 2）、reassign-lib.sh（Step 3/4 の呼び出し側共有ヘルパー。計画配列の存在・型検証と終了ステータス解釈。両フェンスが自己完結的に source する）、update-root-body.sh（Step 8 のルート本文部分更新。マーカー間の管理ブロックのみ差し替え・既存本文は保持・マーカー無し本文は旧 Phase 表を details へ退避して移行・exit 4/5 で fail-closed）、apply-owner-relabel.sh（Step 7.5 の承認済み owner:human 除去。承認時の本文ハッシュと照合し、前提の追記・読み直し・除去・再確認の順で fail-closed。Phase は --root で渡すルートの下で判定し、後ろの Phase・ツリー外の前提は止める）、owner-relabel-lib.sh（`## 前提` の宣言判定と追記の純粋関数・source 専用）
+    scripts/                          -- reassign-sub-issue.sh（closed 親下の残置 open issue 付け替え・孤児再配置。DELETE→POST を単一プロセスで冪等に実行。cross-repository sub-issue は非対応で exit 2）、reassign-lib.sh（Step 3/4 の呼び出し側共有ヘルパー。計画配列の存在・型検証と終了ステータス解釈。両フェンスが自己完結的に source する）、update-root-body.sh（Step 8 のルート本文部分更新。マーカー間の管理ブロックのみ差し替え・既存本文は保持・マーカー無し本文は旧 Phase 表を details へ退避して移行・exit 4/5 で fail-closed）、apply-owner-relabel.sh（Step 7.5 の承認済み owner:human 除去。承認時の本文ハッシュと照合し、前提の追記・読み直し・除去・再確認の順で fail-closed。Phase は --root で渡すルートの下で判定し、後ろの Phase・ツリー外の前提は止める。子を持つ issue は承認時の子の集合と子のラベルも取り直して照合する）、owner-relabel-lib.sh（`## 前提` の宣言判定と追記の純粋関数・source 専用）
   update-claude/
   update-codex/
     assets/                           -- init-codex と同じ資産（hooks・codex・scripts/agents-md-block.sh）・scripts/codex-hooks-merge.sh（hooks.json のマージ）

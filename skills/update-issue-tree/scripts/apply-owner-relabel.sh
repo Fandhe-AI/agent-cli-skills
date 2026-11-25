@@ -57,6 +57,15 @@
 #   同じツリーで implement-issue-tree が動いていると、依存の抽出のあとに skipLabels を取得する間にこのスクリプトが
 #   前提を足してラベルを外した issue は、そのランから前提もラベルも見えず、前提を待たずに実装されうる。実行中のランは
 #   このスクリプトから検知できないので、SKILL.md Step 7.5 の実行条件（同じツリーのランが動いていないこと）で防ぐ。
+#   承認から適用までの間にツリーの本文が編集されると、承認時に無かった推移的な循環が生まれうる（例: 対象 T の前提 Q が
+#   X を待つ計画で、承認後に X の本文が T を依存に挙げる。T の本文のハッシュ・Phase の順・Q から T への直接の参照の検査は
+#   どれも通る）。このスクリプトは適用時に依存の全体を辿り直さないので、その循環は検知できず、ラベルを外した後に
+#   implement-issue-tree が循環を解くときに T の前提の辺を外し、人の結果を待たず着手しうる。SKILL.md Step 7.5 が、承認の
+#   直後に適用し、その間に同じツリーの本文の編集・ランを並行させないこと、適用後に implement-issue-tree の
+#   dryRun: true で対象が前提待ちで blocked になっていることを確かめることで補う。
+#   --no-prereq-needed で --children を渡さない呼び出しでは子を取得しない（子を持たない issue の経路）。取得済みの応答の
+#   sub_issues_summary.total が 1 以上なら exit 14 で止めるが、その項目の無い応答では子の有無を判定できない。
+#   --children の確認と除去の間に子が変わった場合、その変化は検知できない（除去後に子は取り直さない）。
 #   循環の検査は直接の循環（前提の本文が対象を指す）と祖先と Phase の順だけで、推移的な循環（前提 → 別の issue → 対象、前提の子孫が
 #   対象を指す等）は辿らない。phaseGate の待機を含む形も辿らない: 対象 T の前提 Q が、Q の Phase より前の Phase にある X を
 #   phaseGate で待ち、X の本文が T を依存に挙げていると、T → Q → X → T の循環になり、ゲートの辺（Q → X）が保護されるので
@@ -75,8 +84,13 @@
 #     だけ扱い、標準出力・標準エラーへ出さない。
 #
 # 使い方:
-#   apply-owner-relabel.sh --issue <n> --root <n> (--prereq <n>[,<n>…] | --no-prereq-needed)
+#   apply-owner-relabel.sh --issue <n> --root <n> (--prereq <n>[,<n>…] | --no-prereq-needed [--children <n>[,<n>…]])
 #                          (--expect-body-sha256 <hex> | --dry-run) [--repo <owner/name>]
+#   --children は子を持つ issue（受け入れ条件が子の完了の集約だけの親）を --no-prereq-needed で外すときの、承認時の
+#   子の番号の集合（正整数のカンマ区切り。対象自身は不可。--prereq とは併用できない。誤りは API 呼び出し前に exit 1）。
+#   渡すと、本文のハッシュの照合の後・ラベルを外す前（--dry-run でも）に対象の sub_issues を全ページ取り直し、
+#   子の番号の集合が --children と一致し（並びの順と重複は問わない）、子の全件（closed を含む）が同じリポジトリにあって
+#   owner:human を持つことを確かめる。確かめられなければ何も書かずに exit 13 / 14。ラベルが既に無い呼び出しは子を取得しない。
 #   --issue / --root / --prereq は正整数（^[1-9][0-9]*$）。--prereq は前提にする issue の番号で、対象自身は指定できない。
 #   --root はツリーのルート（SKILL.md Step 1 で確定したルート）の番号で、両経路・--dry-run でも必須（欠落・空・値の無い
 #   --root は API 呼び出し前に exit 1）。--no-prereq-needed では形式だけを検証し、木は辿らない（Phase を判定しない）。
@@ -97,7 +111,8 @@
 # 終了コード（stdout の `result=` 行は result=<applied|unchanged|dry-run> issue=<n> prereqs=<a,b|none> body=<…> label=<…>。
 #   --no-prereq-needed では prereqs=none・body=unchanged。--dry-run では続けて最終行に body_sha256=<hex>）:
 #   0 成功（unchanged は本文もラベルも既に目的の状態）
-#   1 引数エラー（API 呼び出し前。経路の指定が 0 個または 2 個、--root・--expect-body-sha256 の欠落・形式不正を含む）
+#   1 引数エラー（API 呼び出し前。経路の指定が 0 個または 2 個、--root・--expect-body-sha256 の欠落・形式不正、
+#     --children の形式不正・対象自身・--prereq との併用を含む）
 #   2 前提不備（gh / jq / sha256 の計算手段の不在・未認証・取得失敗・repo と番号の不一致・PR・open でない・
 #     前提にする issue が無い・ラベルの形式の異常・owner:human が無く前提も未宣言
 #     〔--no-prereq-needed では owner:joint だけが付いている〕・対象の祖先を確定できない〔親が別リポジトリ・
@@ -136,6 +151,12 @@
 #     前の Phase へ移すか、ラベルを残す。ツリー外の前提は、前提の issue をツリーに入れてから再判定する
 #  12 （このスクリプトは返さない）SKILL.md Step 7.5 のフェンス自身の失敗（このスクリプトが 3 レイアウトのどれにも
 #     見つからない）。何も起動していない。計画の要素の形式の誤り（改行を含む）は引数エラーと同じ exit 1
+#  13 子の全件を確かめられない（--no-prereq-needed だけ）。--children を渡した呼び出しで子（sub_issues）を取得できない・
+#     応答の形式が違う・10 ページを超える、または --children を渡さない呼び出しで sub_issues_summary の形式が違う。
+#     何も書き込まない。本文のハッシュと子の集合が承認時のままなら、同じ承認のまま再実行できる
+#  14 子が承認時と違う（--no-prereq-needed だけ）。--children を渡した呼び出しで子の集合が違う（増えた・減った・入れ替わった）、
+#     子に別リポジトリの issue がある、または owner:human の無い子がある（closed の子を含む）。または子を持つ issue
+#     （sub_issues_summary.total が 1 以上）に --children を渡していない。何も書き込まない。--dry-run・提案・承認からやり直す
 #
 # このスクリプトは単体実行用であり source しない。待機（sleep）は除去後の確認の再試行と、除去後にラベルが残って
 # 見えたときの取り直しだけで、1 回の実行で合わせて最大 2 回（1 回の待ちは OWNER_RELABEL_RETRY_WAIT 秒。既定の 1 秒なら
@@ -155,11 +176,12 @@ die() {
 }
 
 usage() {
-  echo "使い方: apply-owner-relabel.sh --issue <n> --root <n> (--prereq <n>[,<n>…] | --no-prereq-needed) (--expect-body-sha256 <hex> | --dry-run) [--repo <owner/name>]" >&2
+  echo "使い方: apply-owner-relabel.sh --issue <n> --root <n> (--prereq <n>[,<n>…] | --no-prereq-needed [--children <n>[,<n>…]]) (--expect-body-sha256 <hex> | --dry-run) [--repo <owner/name>]" >&2
 }
 
 # ---- 引数検証（API 未実行） ----
 ISSUE="" ROOT_ARG="" PREREQ_ARG="" REPO="" HAVE_REPO=0 DRY=0 HAVE_PREREQ=0 NO_PREREQ=0 EXPECT="" HAVE_EXPECT=0
+CHILDREN_ARG="" HAVE_CHILDREN=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run)
@@ -170,7 +192,7 @@ while [[ $# -gt 0 ]]; do
       NO_PREREQ=1
       shift
       ;;
-    --issue | --root | --prereq | --repo | --expect-body-sha256)
+    --issue | --root | --prereq | --repo | --expect-body-sha256 | --children)
       [[ $# -ge 2 ]] || {
         usage
         die 1 "$1 に値がない"
@@ -189,6 +211,10 @@ while [[ $# -gt 0 ]]; do
         --expect-body-sha256)
           EXPECT="$2"
           HAVE_EXPECT=1
+          ;;
+        --children)
+          CHILDREN_ARG="$2"
+          HAVE_CHILDREN=1
           ;;
       esac
       shift 2
@@ -214,6 +240,14 @@ fi
 if [[ "${HAVE_PREREQ}" -eq 1 ]]; then
   [[ -n "${PREREQ_ARG}" ]] || die 1 "--prereq は 1 件以上の番号が必要"
   [[ "${PREREQ_ARG}" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] || die 1 "--prereq は正整数のカンマ区切りで指定する"
+fi
+# --children は子を持つ issue（集約の親）を --no-prereq-needed で外すときの、承認時の子の集合
+if [[ "${HAVE_CHILDREN}" -eq 1 ]]; then
+  [[ "${NO_PREREQ}" -eq 1 ]] || die 1 "--children は --no-prereq-needed とだけ併用できる"
+  [[ "${CHILDREN_ARG}" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] || die 1 "--children は正整数のカンマ区切りで指定する（1 件以上）"
+  case ",${CHILDREN_ARG}," in
+    *",${ISSUE},"*) die 1 "--children に対象自身（#${ISSUE}）は指定できない" ;;
+  esac
 fi
 # owner/name 形式で、各要素が . と .. だけではないこと（API パスの正規化で別の場所を指すのを防ぐ）。
 # 明示された --repo は空でも検証する（空を省略と同じに扱うと、カレントのリポジトリへ倒れて別リポジトリの
@@ -403,6 +437,59 @@ check_hash() {
   [[ "$1" == "${EXPECT}" ]] || die 5 "本文が承認時から変わっている（ハッシュ不一致）。何も変更しない。--dry-run・提案・承認からやり直す"
 }
 
+# verify_children。--children を渡したときだけ、ラベルを外す前（--dry-run でも）に呼ぶ。書き込みはしない。
+# 対象の sub_issues を全ページ取り直し（state で絞らない。closed の子も数える）、子の番号の集合が承認時の --children と
+# 一致し、子の全件が同じリポジトリにあって owner:human を持つことを確かめる。承認後に子が増えた・減った・入れ替わった・
+# 子から owner:human が外れた場合に、承認時の判定（子の完了の集約だけ）のまま親のラベルを外さないため。
+# 取得の失敗・応答の形の違いは exit 13、集合の違い・別リポジトリの子・owner:human の無い子は exit 14。
+verify_children() {
+  local page=1 cj len got="${WORK}/children_got.txt" have="${WORK}/children_have.txt" want="${WORK}/children_want.txt"
+  : > "${got}"
+  while :; do
+    cj="${WORK}/children_${page}.json"
+    gh api "${API_BASE}/${ISSUE}/sub_issues?per_page=100&page=${page}" > "${cj}" 2> /dev/null \
+      || die 13 "#${ISSUE} の子（sub_issues）を取得できない。子の全件を確かめられないので外さない。何も変更しない"
+    len=$(jq -er 'if type == "array" and all(.[]; type == "object" and (.number | type) == "number" and .number >= 1
+        and .number == (.number | floor) and (.repository_url | type) == "string" and (.labels | type) == "array"
+        and all(.labels[]; type == "object" and (.name | type) == "string"))
+      then length else error("bad sub_issues") end' "${cj}" 2> /dev/null) \
+      || die 13 "#${ISSUE} の子（sub_issues）の応答の形式が違う。子の全件を確かめられないので外さない。何も変更しない"
+    # 1 行 1 件で「番号 same|other human|none」を書く（題名・本文は読まない）
+    jq -r --arg r "${REPO}" --arg l "${LABEL}" '.[] | [(.number | tostring),
+        (if (.repository_url | ascii_downcase | endswith("/repos/" + ($r | ascii_downcase))) then "same" else "other" end),
+        (if ([.labels[].name] | index($l)) != null then "human" else "none" end)] | join(" ")' \
+      "${cj}" >> "${got}" 2> /dev/null || die 13 "#${ISSUE} の子（sub_issues）を読めない。外さない。何も変更しない"
+    [[ "${len}" -ge 100 ]] || break
+    page=$((page + 1))
+    [[ "${page}" -le 10 ]] || die 13 "#${ISSUE} の子（sub_issues）が 10 ページを超え、全件を確かめられない。外さない。何も変更しない"
+  done
+  # awk の異常終了も止まる側へ倒す（不一致の行が無いときだけ 0）
+  if ! awk '$2 != "same" { bad = 1 } END { exit bad }' "${got}"; then
+    die 14 "#${ISSUE} の子に別リポジトリの issue がある。子の全件を確かめられないので外さない。何も変更しない。--dry-run・提案・承認からやり直す"
+  fi
+  if ! awk '$3 != "human" { bad = 1 } END { exit bad }' "${got}"; then
+    die 14 "#${ISSUE} の子に ${LABEL} の無い issue がある（承認後に外れた・人の作業でない子が増えた等）。外さない。何も変更しない。--dry-run・提案・承認からやり直す"
+  fi
+  awk '{ print $1 }' "${got}" | LC_ALL=C sort -u > "${have}" || die 13 "#${ISSUE} の子の番号を並べられない。外さない。何も変更しない"
+  tr ',' '\n' <<< "${CHILDREN_ARG}" | LC_ALL=C sort -u > "${want}" || die 13 "承認時の子の番号を並べられない。外さない。何も変更しない"
+  cmp -s "${have}" "${want}" \
+    || die 14 "#${ISSUE} の子の集合が承認時（--children）と違う（子が増えた・減った・入れ替わった）。外さない。何も変更しない。--dry-run・提案・承認からやり直す"
+}
+
+# no_children_or_die <対象の JSON>。--children を渡さないときに呼ぶ。取得済みの応答の sub_issues_summary.total だけを見る
+# （API 呼び出しは増やさない）。1 以上なら子を持つ issue なので、子を確かめないまま外さず exit 14。項目はあるが形が違えば
+# exit 13。項目が無い応答は判定できないので従来どおり進む（冒頭の残余リスク）。
+no_children_or_die() {
+  local total
+  total=$(jq -er 'if .sub_issues_summary == null then 0
+    elif (.sub_issues_summary | type) == "object" and (.sub_issues_summary.total | type) == "number"
+      and .sub_issues_summary.total >= 0 and .sub_issues_summary.total == (.sub_issues_summary.total | floor)
+    then .sub_issues_summary.total else error("bad sub_issues_summary") end' "$1" 2> /dev/null) \
+    || die 13 "#${ISSUE} の sub_issues_summary の形式が違う。子の有無を確かめられないので外さない。何も変更しない"
+  [[ "${total}" == "0" ]] \
+    || die 14 "#${ISSUE} は子を持つが --children（承認時の子の集合）が渡されていない（承認後に子が増えたことがある）。外さない。何も変更しない。--dry-run・提案・承認からやり直す"
+}
+
 # ---- 対象の取得 ----
 T1="${WORK}/target1.json"
 fetch_issue "${ISSUE}" "${T1}" || die 2 "#${ISSUE} を取得できない、または repo / 番号が一致しない"
@@ -436,6 +523,11 @@ if [[ "${NO_PREREQ}" -eq 1 ]]; then
     exit 0
   fi
   check_hash "${BODY_SHA}"
+  if [[ "${HAVE_CHILDREN}" -eq 1 ]]; then
+    verify_children
+  else
+    no_children_or_die "${T1}"
+  fi
   if [[ "${DRY}" -eq 1 ]]; then
     emit dry-run unchanged would-remove
     exit 0
