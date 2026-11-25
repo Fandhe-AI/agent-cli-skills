@@ -110,7 +110,7 @@ contract('Step 2 が 5 種類の判定（表の行数と一致）と根拠の提
   assert.match(s2, /出力の最終行 `body_sha256=` を提示に含める/)
   assert.match(s2, /\| 維持 \| 受け入れ条件に人の行為が残る、または実施者を読み取れない \| なし \|/)
   assert.match(s2, /\| 除去（人の結果を使わない） \|[^\n]*人の作業の結果も入力に使わない[^\n]*\| Step 7\.5（`--no-prereq-needed`） \|/)
-  assert.match(s2, /\| 除去 \+ 前提追記 \|[^\n]*人の作業の結果を入力に使う[^\n]*番号を前提にする（open で `owner:human` か `owner:joint` のもの以外は、Step 7\.5 の dryRun で確認できず未確認になる） \| Step 7\.5（`--prereq`） \|/)
+  assert.match(s2, /\| 除去 \+ 前提追記 \|[^\n]*人の作業の結果を入力に使う[^\n]*番号を前提にする（前提は open で `owner:human` か `owner:joint` のものだけ。ほかは Step 7\.5 が exit 11 で止める。closed の前提は人の結果が既に出ているので外し、残る前提が無ければ `--no-prereq-needed` の対象として判定し直す。同じ計画で `owner:human` を外す issue は前提にしない） \| Step 7\.5（`--prereq`） \|/)
   assert.doesNotMatch(s2, /前提にできる人手 issue が無いまま外せる/)
   assert.match(s2, /\| 分割 \|[^\n]*`owner:joint` は全件ここ/)
   assert.match(s2, /提案のみ。このスキルは分割せず、ラベルも本文も変えない/)
@@ -122,7 +122,10 @@ contract('Step 2 が 5 種類の判定（表の行数と一致）と根拠の提
   ['判定は次の 5 種類とし、', '判定は次の 4 種類とし、'],
   ['| 除去（人の結果を使わない） |', '| 除去 |'],
   ['| 除去 + 前提追記 |', '| 除去 |'],
-  ['（open で `owner:human` か `owner:joint` のもの以外は、Step 7.5 の dryRun で確認できず未確認になる）', ''],
+  ['前提は open で `owner:human` か `owner:joint` のものだけ。', ''],
+  ['ほかは Step 7.5 が exit 11 で止める。', ''],
+  ['closed の前提は人の結果が既に出ているので外し、残る前提が無ければ `--no-prereq-needed` の対象として判定し直す。', ''],
+  ['同じ計画で `owner:human` を外す issue は前提にしない', ''],
   ['迷う場合は維持だけへ倒す（除去へも前提追記つきの除去へも倒さない）', '迷う場合は、人の結果を使う側（除去 + 前提追記）か維持へ倒す'],
   ['迷う場合は維持だけへ倒す', '迷う場合は除去へ倒す'],
   ['「除去（人の結果を使わない）」。親自身に人の行為が残るなら「分割」', '「除去 + 前提追記」'],
@@ -205,6 +208,7 @@ contract('Step 7.5 は除去と除去 + 前提追記を別の引数で呼び分�
   assert.match(s, /ラベルが既に無ければ本文のハッシュだけを承認時と照合し、一致すれば何もしない（違えば付け直さずに exit 5 で止まる）/)
   // ルートは Step 1 の番号を両経路へ渡す
   assert.match(s, /どちらの経路にも `--root <Step 1 で確定したルートの番号>` を渡す（Step 2 の `--dry-run` と同じ番号。/)
+  assert.match(s, /`--no-prereq-needed` は対象がこのルート自身かその配下であることを確かめ、違えば exit 11、祖先を確定できなければ exit 2 で止まる/)
   // 終了コードの意味はスクリプトの冒頭コメントが正本
   const header = readFileSync(join(ROOT, 'skills', 'update-issue-tree', 'scripts', 'apply-owner-relabel.sh'), 'utf8').split('\nset -euo')[0]
   assert.match(header, /--no-prereq-needed では owner:joint だけが付いている/)
@@ -215,6 +219,7 @@ contract('Step 7.5 は除去と除去 + 前提追記を別の引数で呼び分�
   ['--no-prereq-needed --expect-body-sha256 "${BODY_SHA}" --repo "${REPO_SLUG}" || rc=$?', '--prereq "${PREREQS}" || rc=$?'],
   ['本文のハッシュだけを承認時と照合し、一致すれば何もしない（違えば付け直さずに exit 5 で止まる）', '何もしない'],
   ['どちらの経路にも `--root <Step 1 で確定したルートの番号>` を渡す', '`--root` を渡す'],
+  ['`--no-prereq-needed` は対象がこのルート自身かその配下であることを確かめ、違えば exit 11、祖先を確定できなければ exit 2 で止まる', ''],
   ['--root "${ROOT_NUMBER}" --no-prereq-needed', '--no-prereq-needed'],
 ])
 
@@ -253,7 +258,7 @@ contract('Step 7.5 のフェンスは 3 レイアウトを探索し、計画の�
 
 // ---- Step 7.5 フェンスの実行検査 ----
 
-function runFence({ plan, exitCode = 0, layout = 'skills', omitScript = false, bash = 'bash' } = {}) {
+function runFence({ plan, exitCode = 0, layout = 'skills', omitScript = false, bash = 'bash', shellArgs = [] } = {}) {
   const dir = trackTmp(mkdtempSync(join(tmpdir(), 'owner-relabel-fence-')))
   if (!omitScript) {
     const scripts = join(dir, layout, 'update-issue-tree', 'scripts')
@@ -264,11 +269,12 @@ function runFence({ plan, exitCode = 0, layout = 'skills', omitScript = false, b
   const fence = fenceOf(step(MD, '7.5')).replace(/OWNER_PLAN=\(\n {2}# 'owner\/repo 100 123 45,46 [0-9a-f]{64}'\n {2}# 'owner\/repo 100 124 none [0-9a-f]{64}'\n {2}# 'owner\/repo 100 125 children=130:human,131 [0-9a-f]{64}'\n\)/, `OWNER_PLAN=(\n${plan.map((p) => `  '${p}'`).join('\n')}\n)`)
   assert.ok(plan.length === 0 || fence.includes(`'${plan[0]}'`), '計画の差し込みに失敗した')
   writeFileSync(join(dir, 'block.sh'), fence)
-  const r = spawnSync(bash, ['block.sh'], { cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH ?? '' } })
+  const r = spawnSync(bash, [...shellArgs, 'block.sh'], { cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH ?? '' } })
   const calls = existsSync(join(dir, 'calls.log')) ? readFileSync(join(dir, 'calls.log'), 'utf8').split('\n').filter(Boolean) : []
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls }
 }
 
+const ZSH_BIN = spawnSync('/bin/sh', ['-c', 'command -v zsh'], { encoding: 'utf8' }).stdout.trim()
 const H1 = 'a'.repeat(64)
 const H2 = '0123456789abcdef'.repeat(4)
 
@@ -321,6 +327,29 @@ test('Step 7.5 フェンス: 子の確認で止まった終了コード（13・1
   }
 })
 
+// 前提のラベルを同じ計画が外すと、待つ相手の居ない前提になる。どちらの順で並んでいても、1 件も起動しないうちに止める。
+test('Step 7.5 フェンス: 前提の番号が同じ計画の対象に入っていれば exit 12、何も起動しない（並びの順・経路を問わない・bash と zsh）', () => {
+  const shells = [['bash', []], ['/bin/bash', []], ...(ZSH_BIN ? [[ZSH_BIN, ['-f']]] : [])].filter(([s]) => s === 'bash' || existsSync(s))
+  for (const [bash, shellArgs] of shells) {
+    for (const plan of [
+      [`o/r 1 12 20 ${H1}`, `o/r 1 20 none ${H2}`],
+      [`o/r 1 20 none ${H2}`, `o/r 1 12 20 ${H1}`],
+      [`o/r 1 12 19,20,21 ${H1}`, `o/r 1 20 30 ${H2}`],
+      [`o/r 1 12 21,20 ${H1}`, `o/r 1 20 children=40:human ${H2}`],
+      [`o/r 1 12 20,21 ${H1}`, `o/r 1 13 22 ${H1}`, `o/r 1 20 none ${H2}`],
+    ]) {
+      const r = runFence({ plan, bash, shellArgs })
+      assert.equal(r.status, 12, `${bash} ${JSON.stringify(plan)}: ${r.stderr}`)
+      assert.deepEqual(r.calls, [], `${bash} ${JSON.stringify(plan)}`)
+      assert.match(r.stderr, /#20 /, bash)
+    }
+    // 陽性対照: 前提の番号は全体で照合し（2 と 20・22 を取り違えない）、children= の子と none は前提に数えない
+    const ok = runFence({ plan: [`o/r 1 12 20,22 ${H1}`, `o/r 1 2 none ${H2}`, `o/r 1 15 children=30:human,31 ${H1}`, `o/r 1 31 none ${H2}`, `o/r 1 30 none ${H2}`], bash, shellArgs })
+    assert.equal(ok.status, 0, `${bash}: ${ok.stderr}`)
+    assert.equal(ok.calls.length, 5, bash)
+  }
+})
+
 test('Step 7.5 フェンス: 承認された対象が 0 件なら何も起動しない', () => {
   const r = runFence({ plan: [] })
   assert.equal(r.status, 0)
@@ -356,6 +385,10 @@ test('Step 7.5 フェンス: 不正な計画の要素（ハッシュの欠落・
     assert.notEqual(r.status, 0, JSON.stringify(bad))
     assert.deepEqual(r.calls, [], JSON.stringify(bad))
   }
+  // 後ろの要素が不正なら、前の正しい要素も起動しない（全要素を検証してから起動する）
+  const later = runFence({ plan: [`o/r 1 12 20 ${H1}`, 'o/r 1 13 20'] })
+  assert.equal(later.status, 1)
+  assert.deepEqual(later.calls, [])
   // スクリプト不在はフェンス自身の失敗で、スクリプトの exit 1（引数エラー）と区別できる値で止まる
   const missing = runFence({ plan: [`o/r 1 12 20 ${H1}`], omitScript: true })
   assert.equal(missing.status, 12)
@@ -698,7 +731,7 @@ contract('Step 2 は前提として効かない番号（対象自身・祖先・
   assert.match(s2, /\n- 対象を待つ issue（前提の本文が対象を依存に挙げている、前提の子孫や前提が待つ issue を辿ると対象か対象の祖先に着く、など推移的な循環を含む）。前提が待つ issue には、`phaseGate` による待機（前提の Phase より前の Phase の全ノードを待つ）を含めて辿る。例: 対象 T の前提 Q が、前の Phase の X をこの待機で待ち、X の本文が T を依存に挙げていると、T → Q → X → T の循環になり、保護される待機の辺ではなく前提の辺の方が外れうる\n/)
   assert.match(s2, /推移的な循環（`phaseGate` の待機を含む）は辿らないので、この判定で除く/)
   assert.match(s2, /依存でない言及（[^\n]*）でも止まる。その場合は前提の本文から対象への言及を除くか、ラベルを残す/)
-  assert.match(s2, /exit 11（前提が依存として効かない）なら、その組を適用計画に入れず、stderr の理由を添えて提案のみにする/)
+  assert.match(s2, /exit 11（前提が依存として効かない、前提が待機対象でない、対象が `--root` の配下に無い）なら、その組を適用計画に入れず、stderr の理由を添えて提案のみにする/)
   // 子を持つ issue の除去は、人の行為に当たる子のラベルを確かめた場合だけ（子の混在は許す）
   assert.match(s2, /前者は子を全件取得でき、人の行為に当たる子（`owner:joint` だけの子は数えず、印も付けない）のすべてに `owner:human` が付いていると確かめた場合だけで、確かめられなければ維持。Step 7\.5 には `children=` の形（承認時の子の集合と印）で渡す \|/)
   assert.match(s2, /取得に失敗した子があれば「全件を確かめられない」として維持にする/)
@@ -714,7 +747,8 @@ contract('Step 2 は前提として効かない番号（対象自身・祖先・
   ['T → Q → X → T の循環になり', 'T → Q の辺になり'],
   ['（`phaseGate` の待機を含む）は辿らない', 'は辿らない'],
   ['前提の本文から対象への言及を除くか、ラベルを残す', '前提を外す'],
-  ['exit 11（前提が依存として効かない）なら、その組を適用計画に入れず、', 'exit 11 なら、'],
+  ['なら、その組を適用計画に入れず、', 'なら、'],
+  ['、前提が待機対象でない、対象が `--root` の配下に無い）なら', '）なら'],
   ['確かめられなければ維持。Step 7.5 には', '確かめられなければ除去。Step 7.5 には'],
   ['人の行為に当たる子（`owner:joint` だけの子は数えず、印も付けない）のすべてに', '子の全件に'],
   ['（`owner:joint` だけの子は数えず、印も付けない）', ''],
@@ -750,7 +784,7 @@ contract('検証節はラベルが残る issue を終了コード表と揃えて
 contract('Step 7.5 は計画を流し直すとき適用済みの要素を外し、中断からは未実行の要素だけを渡すと書き、フェンス自身の失敗を exit 12 と書く', (md) => {
   const s = step(md, '7.5')
   assert.match(s, /計画を流し直すときは、適用済みの要素を計画から外す。中断で流し直すときは、未実行の要素だけを渡す（中断させた要素は、その終了コードの扱いに従って別に判断する）/)
-  assert.match(s, /フェンス自身の失敗（`apply-owner-relabel\.sh` が見つからない）は exit 12 で、スクリプトの終了コードと区別する/)
+  assert.match(s, /フェンス自身の失敗（`apply-owner-relabel\.sh` が見つからない、前提の番号が同じ計画の対象に入っている）は exit 12 で、スクリプトの終了コードと区別する/)
   assert.match(s, /計画の要素に改行（CR・LF）があれば、スクリプトを起動せず exit 1 で止まる/)
   const v = md.slice(md.indexOf('\n## 検証\n'), md.indexOf('\n## よくある失敗\n'))
   assert.match(v, /フェンスが exit 12 で起動前に止まった場合は計画の全件/)
@@ -758,6 +792,7 @@ contract('Step 7.5 は計画を流し直すとき適用済みの要素を外し�
   ['計画を流し直すときは、適用済みの要素を計画から外す。', ''],
   ['中断で流し直すときは、未実行の要素だけを渡す', '中断で流し直すときは、計画をそのまま渡す'],
   ['は exit 12 で、スクリプトの終了コードと区別する', 'は exit 1 で止まる'],
+  ['、前提の番号が同じ計画の対象に入っている）は exit 12', '）は exit 12'],
   ['計画の要素に改行（CR・LF）があれば、スクリプトを起動せず exit 1 で止まる', ''],
   ['フェンスが exit 12 で起動前に止まった場合は計画の全件', ''],
 ])
@@ -811,44 +846,61 @@ contract('子を持つ issue は children= の形で渡し、適用時に子の�
   ['・承認済みだが、子が変わった、または子が計画に入ったため計画に入れなかった issue N 件', ''],
 ])
 
-contract('Step 7.5 は承認の直後に適用し、その間に編集とランを並行させず、適用後に dryRun で前提が効いていることを確かめる', (md) => {
+contract('Step 7.5 は承認の直後に適用し、その間に編集とランを並行させず、適用後の dryRun は異常の検出だけに使う（辺が残っているとは報告しない）', (md) => {
   const s = step(md, '7.5')
-  assert.match(s, /承認から適用までの間に同じツリーの本文が編集されると、承認時に無かった推移的な循環が生まれうる/)
-  assert.match(s, /スクリプトは適用時に依存の全体を辿り直さない/)
-  assert.match(s, /承認を得たらすぐに適用し、承認から適用までの間に同じツリーの本文の編集や `implement-issue-tree` のランを並行させない/)
-  assert.match(s, /間に編集が入った、または入ったか分からないときは適用せず、Step 2 の判定からやり直す/)
-  assert.match(s, /`parent`（Step 1 のルート）・`skipLabels: \["owner:human","owner:joint"\]`・`phaseGate`・`skillDir` に `dryRun: true` を付けて/)
-  assert.match(s, /確かめたとみなすのは、dryRun の直前に読み直した対象の本文に足した `- #N` がすべて残っていて、返り値の `skippedLabels\.unknown` が空で、足した前提がすべて `skippedLabels\.matched`（[^）]*全番号）にあり、対象が `startable\.first`（先頭 5 件だけなので、無いことは必要条件）に無く、かつランのログに足した前提を無視する行（`#<対象> の dependsOn #<足した前提> `〔番号の直後が空白〕と `無視する` を含む行。祖先への依存と、循環を解くために外した依存の両方がこの文言になる）が無いときだけ/)
-  assert.doesNotMatch(s, /blocked\./, '分類に頼らない（startable.first は無いことを必要条件に使うだけ）')
-  assert.match(s, /間に入れてよいのは、このスキルの Step 3〜7 を続けて行うことだけ。Step 7 で作る sub-issue の前提は、Step 7 の判定で循環を除いたものに限る/)
-  assert.match(s, /確かめられない対象（`implement-issue-tree` を起動できない環境と、足した前提が open で `owner:human` か `owner:joint` のものでない場合を含む）は未確認として Step 9 の要確認事項に載せる/)
-  assert.match(s, /本文から `- #N` が消えた・`startable\.first` に出た・ログにその行がある対象は、ランを起動せず報告し、`owner:human` を付け直すかをユーザーに確認する（断られたら未確認として Step 9 の要確認事項に載せる）/)
+  const para = s.split('\n').find((l) => l.startsWith('**承認の直後に適用し、'))
+  assert.ok(para, '段落が無い')
+  assert.match(para, /承認から適用までの間に同じツリーの本文が編集されると、承認時に無かった推移的な循環が生まれ/)
+  assert.match(para, /スクリプトは適用時に依存の全体を辿り直さない/)
+  assert.match(para, /承認を得たらすぐに適用し、承認から適用までの間に同じツリーの本文の編集や `implement-issue-tree` のランを並行させない/)
+  assert.match(para, /間に編集が入った、または入ったか分からないときは適用せず、Step 2 の判定からやり直す/)
+  assert.match(para, /間に入れてよいのは、このスキルの Step 3〜7 を続けて行うことだけ。Step 7 で作る sub-issue の前提は、Step 7 の判定で循環を除いたものに限る/)
+  assert.match(para, /`parent`（Step 1 のルート）・`skipLabels: \["owner:human","owner:joint"\]`・`phaseGate`・`skillDir` に `dryRun: true` を付けて/)
+  assert.match(para, /異常の検出だけに使う（dryRun は対象から前提への辺を返さないので、辺が残っていることは確認できない。宣言そのものは、スクリプトが除去後に本文を読み直して確かめ、確かめられなければ付け直している）/)
+  // 異常の条件（どれか 1 つ）と、当たったときの扱い
+  assert.match(para, /次のどれかに当たったら、次のランを起動せず報告し、`owner:human` を付け直すかをユーザーに確認する: /)
+  const list = /ユーザーに確認する: ([^。]*)。/.exec(para)[1].split('、')
+  assert.deepEqual(list, [
+    'dryRun の直前か直後に読み直した対象の本文から足した `- #N` が消えている',
+    '返り値の `skippedLabels.unknown` が空でない',
+    '足した前提が `skippedLabels.matched` に無い',
+    '対象が `startable.first` にある',
+    'ログに足した前提を無視する行（`#<対象> の dependsOn #<足した前提> `〔番号の直後が空白〕と `無視する` を含む行）がある',
+  ])
+  assert.match(para, /どれにも当たらなくても「辺が残っている」とは報告せず、「異常は検出されなかった（辺そのものは確認できない）」と Step 9 に載せる/)
+  assert.match(para, /dryRun を起動できない環境は未確認として Step 9 に載せる/)
+  // dryRun で前提が効いていると確かめたことにする書き方をしない
+  assert.doesNotMatch(md, /確かめたとみなす|前提が効いていることを確かめる|前提が効いていると確かめられなかった|blocked\./)
+  assert.match(step(md, 9), /適用後の `dryRun: true` の結果: 異常を検出した issue N 件（#N: 理由）\/ 異常は検出されなかった（辺そのものは確認できない）issue N 件（#N）\/ dryRun を起動できず未確認の issue N 件/)
   const v = md.slice(md.indexOf('\n## 検証\n'), md.indexOf('\n## よくある失敗\n'))
-  assert.match(v, /Step 7\.5 の `dryRun: true` の確認を行い、前提が効いていると確かめられなかった対象がすべて Step 9 の要確認事項に載っていること/)
+  assert.match(v, /すべての対象が、Step 7\.5 の `dryRun: true` の結果（異常を検出した・検出されなかった・未確認）のどれかで Step 9 に載っていること/)
   const header = SCRIPT_HEADER().replace(/\n# */g, '')
   assert.match(header, /承認から適用までの間にツリーの本文が編集されると、承認時に無かった推移的な循環が生まれうる/)
-  assert.match(header, /dryRun: true で、足した前提が対象外ラベルで待機し、対象の依存が外れていないことを確かめることで補う/)
+  assert.match(header, /dryRun: true で異常（[^）]*）を探すことで補う（dryRun は対象から前提への辺を返さないので、辺が残っていることの確認にはならない）/)
 }, [
-  ['承認時に無かった推移的な循環が生まれうる', '問題が起きうる'],
+  ['承認時に無かった推移的な循環が生まれ（', '問題が起き（'],
   ['スクリプトは適用時に依存の全体を辿り直さない', 'スクリプトは依存の全体を辿り直す'],
   ['承認を得たらすぐに適用し、', ''],
   ['または入ったか分からないときは適用せず、', ''],
   ['・`skillDir` に `dryRun: true` を付けて', 'で'],
-  ['dryRun の直前に読み直した対象の本文に足した `- #N` がすべて残っていて、', ''],
-  ['返り値の `skippedLabels.unknown` が空で、', ''],
-  ['対象が `startable.first`（先頭 5 件だけなので、無いことは必要条件）に無く、', ''],
-  ['（先頭 5 件だけなので、無いことは必要条件）', ''],
+  ['異常の検出だけに使う（', '前提が効いていることを確かめる（'],
+  ['、辺が残っていることは確認できない。宣言そのもの', '。宣言そのもの'],
+  ['スクリプトが除去後に本文を読み直して確かめ、確かめられなければ付け直している', '読み直す'],
+  ['次のランを起動せず報告し、`owner:human` を付け直すかをユーザーに確認する', '報告する'],
+  ['dryRun の直前か直後に読み直した対象の本文から足した `- #N` が消えている、', ''],
+  ['返り値の `skippedLabels.unknown` が空でない、', ''],
+  ['足した前提が `skippedLabels.matched` に無い、', ''],
+  ['対象が `startable.first` にある、', ''],
+  ['、ログに足した前提を無視する行（`#<対象> の dependsOn #<足した前提> `〔番号の直後が空白〕と `無視する` を含む行）がある', ''],
   ['dependsOn #<足した前提> `〔番号の直後が空白〕', 'dependsOn #`'],
-  ['足した前提がすべて `skippedLabels.matched`', '足した前提のどれかが `skippedLabels.matched`'],
-  ['祖先への依存と、循環を解くために外した依存の両方がこの文言になる', '循環を解くために外した依存がこの文言になる'],
+  ['「辺が残っている」とは報告せず、', ''],
+  ['（辺そのものは確認できない）」と Step 9 に載せる', '」と Step 9 に載せる'],
+  ['dryRun を起動できない環境は未確認として Step 9 に載せる', ''],
   ['間に入れてよいのは、このスキルの Step 3〜7 を続けて行うことだけ。', ''],
   ['Step 7 の判定で循環を除いたものに限る', '問わない'],
-  ['と、足した前提が open で `owner:human` か `owner:joint` のものでない場合を含む', 'を含む'],
-  ['は未確認として Step 9 の要確認事項に載せる', 'は載せない'],
-  ['・`startable.first` に出た・', '・'],
-  ['ランを起動せず報告し、`owner:human` を付け直すかをユーザーに確認する', '報告する'],
-  ['（断られたら未確認として Step 9 の要確認事項に載せる）', ''],
-  ['前提が効いていると確かめられなかった対象がすべて Step 9 の要確認事項に載っていること', '確かめること'],
+  ['/ 異常は検出されなかった（辺そのものは確認できない）issue N 件（#N）', ''],
+  ['/ dryRun を起動できず未確認の issue N 件（#N）', ''],
+  ['（異常を検出した・検出されなかった・未確認）のどれかで Step 9 に載っていること', 'を確かめること'],
 ])
 
 // dryRun の項目名とログの文言は implement-issue-tree の実物（開発ファイルと、動く生成物）と一致させる（配布先に無ければ検査しない）
@@ -899,7 +951,6 @@ contract('Step 7 は作る sub-issue の前提に、予定する配置で Step 2
 // ---- 判定 → --dry-run → 適用の通し（SKILL.md のフェンスと実スクリプト） ----
 // SKILL.md の手順どおりに組み立てた計画（子の混在する親・前提追記・none）を、Step 2 のフェンス → --dry-run → Step 7.5 のフェンスの
 // 順に、フェンスを読むシェルとスクリプトを動かす bash を変えて通す。gh は偽物（gh-issue-stub）だけを使う。
-const ZSH_BIN = spawnSync('/bin/sh', ['-c', 'command -v zsh'], { encoding: 'utf8' }).stdout.trim()
 const PATH_BASH = spawnSync('/bin/sh', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim()
 // [名前, フェンスを読むシェル, スクリプトを動かす bash]
 const E2E_SHELLS = [
@@ -1154,6 +1205,54 @@ test('Step 7 フェンス: 作成した番号が正整数でなければ紐付�
   const ok = runStep7('https://github.com/o/r/issues/12')
   assert.equal(ok.r.status, 0, ok.r.stderr)
   assert.ok(ok.log.some((l) => l.startsWith('api ')))
+})
+
+// 本文の書き込みに失敗したまま起票すると、空や途中までの本文（前提の欠けた本文）の sub-issue ができる。
+// 偽の cat・mktemp を PATH に置く（cat は一部だけ書いて失敗。mktemp は消えたことを確かめられる場所に作る）。
+const STEP7_SHELLS = [['bash', []], ['/bin/bash', []], ...(ZSH_BIN ? [[ZSH_BIN, ['-f']]] : [])].filter(([s]) => s === 'bash' || existsSync(s))
+function runStep7Write({ shell, args, bins = {}, env = {}, edit = (f) => f }) {
+  const dir = trackTmp(mkdtempSync(join(tmpdir(), 'owner-relabel-step7f-')))
+  const bin = join(dir, 'bin')
+  mkdirSync(bin)
+  const put = (name, text) => writeFileSync(join(bin, name), text, { mode: 0o755 })
+  put('gh', `#!/bin/sh\nprintf '%s\\n' "$*" >> "${dir}/calls.log"\ncase "$1" in issue) echo https://github.com/o/r/issues/77 ;; api) echo 4242 ;; esac\nexit 0\n`)
+  put('mktemp', `#!/bin/sh\n: > "${dir}/sub-body"\necho "${dir}/sub-body"\n`)
+  for (const [name, text] of Object.entries(bins)) put(name, text)
+  writeFileSync(join(dir, 'block.sh'), edit(fenceOf(step(MD, 7))))
+  const r = spawnSync(shell, [...args, 'block.sh'], { cwd: dir, encoding: 'utf8', timeout: 10000, env: { PATH: `${bin}:${process.env.PATH ?? ''}`, ...env } })
+  const log = existsSync(join(dir, 'calls.log')) ? readFileSync(join(dir, 'calls.log'), 'utf8').split('\n').filter(Boolean) : []
+  return { r, log, left: existsSync(join(dir, 'sub-body')) }
+}
+
+test('Step 7 フェンス: 本文の書き込みに失敗したら、一時ファイルを消して起票前に非ゼロで止まる（bash と zsh）', () => {
+  for (const [shell, args] of STEP7_SHELLS) {
+    const bad = runStep7Write({ shell, args, bins: { cat: '#!/bin/sh\necho part\nexit 1\n' } })
+    assert.equal(bad.r.status, 1, `${shell}: ${bad.r.stderr}`)
+    assert.match(bad.r.stderr, /本文を一時ファイルへ書けない/, shell)
+    // 起票より前の phase ラベルの用意（作成済みなら何もしない）のほかは gh を呼ばない
+    assert.deepEqual(bad.log, ['label create phase:N --color 0075ca'], shell)
+    assert.equal(bad.left, false, `${shell}: 一時ファイルが残った`)
+    // 陽性対照: 同じ差し替えで cat が動けば起票して紐付ける
+    const ok = runStep7Write({ shell, args })
+    assert.equal(ok.r.status, 0, `${shell}: ${ok.r.stderr}`)
+    assert.equal(ok.log.filter((l) => l.startsWith('issue create')).length, 1, shell)
+    assert.equal(ok.left, false, shell)
+  }
+})
+
+test('Step 7 フェンス: 題名を読み取れなければ（空）、起票前に非ゼロで止まる（bash と zsh）', () => {
+  for (const [shell, args] of STEP7_SHELLS) {
+    const bad = runStep7Write({ shell, args, edit: (f) => f.replace('feat: サブタスク名\n', '\n') })
+    assert.equal(bad.r.status, 1, `${shell}: ${bad.r.stderr}`)
+    assert.match(bad.r.stderr, /題名/, shell)
+    assert.deepEqual(bad.log, ['label create phase:N --color 0075ca'], shell)
+  }
+  // ヒアドキュメントの用意に失敗する環境（zsh は TMPPREFIX の場所に書けないと読み取りを飛ばす）。環境変数の値を題名にしない
+  if (!ZSH_BIN) return
+  const r = runStep7Write({ shell: ZSH_BIN, args: ['-f'], env: { TMPPREFIX: '/nonexistent/zsh', SUB_TITLE: 'inherited' } })
+  assert.equal(r.r.status, 1, r.r.stderr)
+  assert.match(r.r.stderr, /題名を読み取れない/)
+  assert.ok(!r.log.some((l) => l.startsWith('issue create')))
 })
 
 contract('Step 7.5 は、このスクリプトの承認は実行側で止められないと書き、承認時のハッシュで本文を束縛する', (md) => {

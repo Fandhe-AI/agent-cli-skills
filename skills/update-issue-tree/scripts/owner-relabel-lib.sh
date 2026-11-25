@@ -3,7 +3,7 @@
 #
 # 呼び出し元: apply-owner-relabel.sh（Step 7.5。owner:human の除去を前提の追記と対にする）。
 # 役割: 1) 本文に `- #N` の前提が宣言済みかの判定（orl_declared）、2) 宣言が無い番号だけを
-#       `## 前提` 節へ追記した本文の生成（orl_add）。どちらも本文ファイルを読み、gh・ネットワーク・
+#       `## 前提` 節へ追記した本文の生成（orl_add）、3) 本文の依存宣言の件数の上界（orl_deps_bound）。どれも本文ファイルを読み、gh・ネットワーク・
 #       時刻・sleep を使わない。実時間で待たずに表の単体テストができるよう、判定を gh から分離した。
 #
 # 節の扱い（宣言の判定は許可リスト方式。ここで「宣言済み」と判定した番号は、implement-issue-tree の依存抽出
@@ -43,6 +43,7 @@
 #                                         2: 番号の並びが空・awk 本体が空・本文のファイルを読めない（宣言済みとは決して返さない）
 #   orl_add <body_file> "<n> <n>…"        0: 追記後の本文を stdout へ出す / 4: 構造の不整合（出力なし）
 #   orl_missing <body_file> "<n> <n>…"    宣言が無い番号を空白区切りで stdout へ出す（4 は同上）
+#   orl_deps_bound <body_file>            依存抽出が本文から取り出しうる件数の上界を stdout へ出す / 非ゼロ: 数えられない（出力なし）
 
 IFS= read -r -d '' ORL_AWK <<'AWK' || true
 function rtrim(s) { sub(/[ \t]+$/, "", s); return s }
@@ -232,4 +233,39 @@ orl_missing() {
 
 orl_add() {
   orl_run add "$1" "$2"
+}
+
+# 依存抽出（implement-issue-tree の declared-deps.sh）が取り出しうる件数の上界。依存の形・除外語・フェンス・コメントは見ずに広く
+# 数えるので、実際の抽出件数を下回らない。数えるのは次の 3 つ（番号と ID は同じものを 1 件とする）:
+#   - `#` と数字
+#   - 兄弟のタスク ID の形（英大文字で始まり `-数字` が続く語。前後に英数字・`_`・`-` が続くものは別の語）
+#   - 「前の工程」「前段」（直前の兄弟 1 件。「程」か「段」の字があれば 1 件と数える）
+# 依存抽出は番号と ID を読む前にコードスパンを取り除いて前後をつなぐ（`#` とコードスパンと数字は #数字 になる）ので、
+# バッククォートに接する `#`・番号・語は、同じ形でも 1 つずつ数える。awk は C ロケールで読み、字はバイト列で照合する。
+orl_deps_bound() {
+  # shellcheck disable=SC2016  # awk の本体。シェルに展開させない
+  LC_ALL=C awk '
+    {
+      if (index($0, "程") || index($0, "段")) prev = 1
+      s = $0
+      gsub(/[^#0-9`]+/, " ", s)
+      gsub(/#/, " #", s)
+      k = split(s, T, " ")
+      for (i = 1; i <= k; i++) {
+        if (T[i] ~ /^#[0-9]*`/) loose++
+        else if (T[i] ~ /^#[0-9]+$/) seen[T[i]] = 1
+      }
+      s = $0
+      gsub(/[^A-Za-z0-9_`-]+/, " ", s)
+      k = split(s, T, " ")
+      for (i = 1; i <= k; i++) {
+        if (index(T[i], "`")) { if (T[i] ~ /-[0-9`]/) loose++ }
+        else if (T[i] ~ /^[A-Z][A-Z0-9]*(-[0-9]+)+$/) seen[T[i]] = 1
+      }
+    }
+    END {
+      n = loose + prev
+      for (t in seen) n++
+      print n
+    }' "$1"
 }

@@ -13,6 +13,9 @@
 // (2) 数えられなかった番号は orl_add が独立した `- #N` として追記する。orl_add の出力は、orl_declared が 0 を返し、
 // 実フィルタでも N が依存になる（追記した行が実際に効く）。
 //
+// (3) owner-relabel-lib.sh の orl_deps_bound は、実フィルタ（兄弟のタスク ID の表と「前の工程」を含む）が抽出する件数を
+// 下回らない。下回ると、依存宣言が上限を超える本文へ追記し、implement-issue-tree のラン全体が止まる。
+//
 // 本文は固定の表と、シード固定の乱数本文（フェンス・コメント・見出しを多めに）。フィルタは本文ごとに
 // 起動せず、jq 1 プロセスへ {number, body} の列を流す。lib も 1 つの bash の中で本文ごとに呼ぶ。
 // 「何も受理しない lib でも通る」空振りを避けるため、受理（0）と構造の不整合（4）の件数に下限を置く。
@@ -31,6 +34,7 @@ const DEPS = join(dirname(LIB), '..', '..', 'implement-issue-tree', 'scripts', '
 const DEPS_LIB = join(dirname(DEPS), 'lib', 'declared-deps-lib.sh')
 const jqOk = spawnSync('jq', ['--version']).status === 0
 const N = 5
+const BT = '\x60'
 const RANDOM_COUNT = 3600
 
 const H = '## 前提\n'
@@ -347,6 +351,66 @@ test('制御文字を差し込んだ本文: NUL は必ず exit 4、ほかの制�
   assert.deepEqual(violations(slotted).map((v) => v.name), [], show(violations(slotted)))
   assert.deepEqual(evaluate(slots('\0').map((b, i) => [`位置 ${i}+NUL`, b])).filter((r) => r.rc !== 4).map((r) => r.name), [])
   assert.ok(ok.length >= 30 && accepted >= 60, `受理が少なすぎる（差し込み前 ${ok.length}・後 ${accepted}）。差し込みの検査が空振りしている`)
+})
+
+// ---- 依存宣言の件数の上界 ----
+// 兄弟のタスク ID の表（どの本文も同じ兄弟を持つ。番号は本文中の番号と重ならない 900 番台）と、前の工程の番号 990
+const SIBS = [['AB-1', 901], ['AB-2', 902], ['AB-12', 903], ['AB-1-2', 904], ['TASK-97-5', 905], ['TASK-97-6', 906], ['X-9', 907]]
+const PREV = 990
+// 番号・ID・前の工程を、そのまま・コードスパンで割った形・隣り合う形で置く断片
+const BOUND_PARTS = [
+  '#1', '#2', '#12', '#1`x`2', '#1`x`3', '#`x`4', '#`a``b`5', '``#6``', '#007', '#0', '#', '##', 'and', '、', ', ', ' ', ' ', '(', '（', '）',
+  'AB-1', 'AB-2', 'AB-12', 'AB`x`-1', 'AB-`x`2', 'AB-1`x`2', 'A`x`B-2', 'AB-1-2', 'TASK-97-5', 'TASK`a b`-97-6', 'TASK-97`-`-6', 'X-9', 'X`-`-9', '`x', '`', 'の後', ' を前提', ' の結果を踏まえ', ' 完了後',
+  'after ', 'depends on ', 'Blocked by: ', 'requires ', '前の工程', '前`x`の工程', '前段', '前の工程（', '-', '-1', 'n', 'not depends on #8', "n't depends on #9",
+]
+const BOUND_HEADS = ['- ', '- ', '* ', '1. ', '- [ ] ', '', '  ', '> ', '### ']
+const BOUND_FIXED = [
+  ...['- #`x`1\n- #`x`2\n- #`x`3', '- #1`x`1\n- #1`x`2\n- #1`x`3', '- AB`x`-1\n- AB-`x`2\n- AB-1`x`2', '- AB-1\n- AB-2\n- X-9', '前の工程', '前`x`の工程', '前段 を使う', 'AB-1 の後、AB-2 の後、TASK-97-5 完了後',
+    '（前の工程（AB-1）、前段（X-9））', 'depends on #1 and #2, #3、#4', '- #1\n  #2\n  depends on #3\n- `a\nb`#4', 'TASK-97`-`-6 の後', "#1n't depends on #5n't depends on #67 #8", '- #1#2 depends on #1and#3'].map((b) => `## 前提\n${b}\n`),
+  `## 前提\n${Array.from({ length: 130 }, (_, i) => `- #${i + 1}\n`).join('')}`,
+  `## 前提\n${Array.from({ length: 130 }, (_, i) => `- #${BT}x${BT}${i + 1}\n`).join('')}`,
+]
+
+function boundBodies(count) {
+  const next = rng(20261127)
+  const pick = (xs) => xs[Math.floor(next() * xs.length)]
+  return Array.from({ length: count }, () => {
+    const lines = Array.from({ length: 2 + Math.floor(next() * 5) }, () => pick(BOUND_HEADS) + Array.from({ length: 1 + Math.floor(next() * 5) }, () => pick(BOUND_PARTS)).join(''))
+    return `${next() < 0.8 ? '## 前提\n' : ''}${lines.join('\n')}\n`
+  })
+}
+
+test('上界 orl_deps_bound は、兄弟のタスク ID と前の工程を含む実フィルタの抽出件数を下回らない（固定の表と乱数）', { skip }, () => {
+  const bodies = [...BOUND_FIXED, ...boundBodies(500), ...FIXED.map(([, b]) => b), ...randomBodies(60).map(([, b]) => b)].filter((b) => !b.includes('\0'))
+  const dir = trackTmp(mkdtempSync(join(tmpdir(), 'owner-relabel-bound-')))
+  const table = { f: { 1: SIBS }, n: { 7: ['1', PREV] } }
+  const filter = spawnSync('bash', [DEPS, '--print-filter', '--table', JSON.stringify(table)], { encoding: 'utf8' })
+  assert.equal(filter.status, 0, filter.stderr)
+  writeFileSync(join(dir, 'deps.jq'), filter.stdout)
+  const j = spawnSync('jq', ['-c', '-f', join(dir, 'deps.jq')], { input: bodies.map((body) => JSON.stringify({ number: 7, body })).join('\n'), encoding: 'utf8', maxBuffer: 1 << 28 })
+  assert.equal(j.status, 0, `jq が失敗した: ${j.stderr}`)
+  // 1 入力につき 1 行が入力の順に出る（本文ごとの表を作ると、フィルタに埋め込む表が大きくなって遅い）
+  const deps = j.stdout.split('\n').filter(Boolean).map((l) => JSON.parse(l).deps)
+  assert.equal(deps.length, bodies.length)
+  const files = bodies.map((body, i) => {
+    const f = join(dir, `b${i}.md`)
+    writeFileSync(f, body)
+    return f
+  })
+  for (const bash of ['bash', '/bin/bash'].filter((b) => b === 'bash' || existsSync(b))) {
+    const list = bash === 'bash' ? files : files.slice(0, 60)
+    const o = spawnSync(bash, ['-c', 'source "$1"; shift; for f in "$@"; do orl_deps_bound "$f" || exit 1; done', '_', LIB, ...list], { encoding: 'utf8', maxBuffer: 1 << 26 })
+    assert.equal(o.status, 0, o.stderr)
+    const bounds = o.stdout.split('\n').filter(Boolean).map(Number)
+    assert.equal(bounds.length, list.length)
+    const bad = bounds.flatMap((b, i) => (b < deps[i].length ? [`上界 ${b} < 抽出 ${deps[i]}: ${JSON.stringify(bodies[i])}`] : []))
+    assert.deepEqual(bad.slice(0, 5), [], bash)
+  }
+  // 空振りでない: タスク ID・前の工程・コードスパンでつながった番号から抽出された本文と、100 件を超える本文がある
+  const has = (f) => deps.filter(f).length
+  const counts = { id: has((d) => d.some((n) => n >= 901 && n <= 907)), ids: has((d) => d.filter((n) => n >= 901 && n <= 907).length >= 3), prev: has((d) => d.includes(PREV)), joined: has((d) => d.some((n) => n === 4 || n === 13)), over: has((d) => d.length > 100) }
+  console.log(`差分テスト: 上界 ${bodies.length} 件・${JSON.stringify(counts)}`)
+  assert.ok(counts.id >= 100 && counts.ids >= 3 && counts.prev >= 60 && counts.joined >= 25 && counts.over >= 2, JSON.stringify(counts))
 })
 
 test('固定の表と乱数本文は /bin/bash（3.2）でも同じ結果になる', { skip }, () => {

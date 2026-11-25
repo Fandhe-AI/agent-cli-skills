@@ -304,10 +304,92 @@ test('前提にする issue が存在しない・PR → exit 2、何も書かな
   assert.equal(count(pr.log, BODY_EDIT) + count(pr.log, REMOVE), 0)
 })
 
+// 前提は、人の結果を待っている issue（open で owner:human か owner:joint）に限る。closed・ラベルなしの前提を書いてラベルを外すと、
+// 待つ相手が居ないまま着手される。
+const L = (...names) => ({ labels: names.map((name) => ({ name })) })
+test('前提が待機対象でない（closed・owner ラベルなし）→ exit 11、--dry-run でも書き込みでも何も書かない。全件を確かめる', () => {
+  const bad = [
+    ['closed', { 20: { state: 'closed' } }, '20'],
+    ['ラベルなし', { 20: L() }, '20'],
+    ['別のラベルだけ', { 20: L('phase:1', 'owner:humans') }, '20'],
+    ['2 件目が closed', { 20: {}, 21: { state: 'closed' } }, '20,21'],
+    ['2 件目がラベルなし', { 20: {}, 21: L('phase:1') }, '20,21'],
+  ]
+  for (const [i, [name, others, pre]] of bad.entries()) {
+    // 追記が要る本文のほか、宣言済みの本文（ラベルの除去だけ）と --dry-run も最初の 2 件で流す（実行時間を抑える）
+    for (const [body, extra] of [['x\n', []], ...(i < 2 ? [['x\n', ['--dry-run']], ['## 前提\n\n- #20\n', []]] : [])]) {
+      const r = run(['--issue', '5', '--prereq', pre, ...extra], { body, others })
+      assert.equal(r.status, 11, `${name} ${extra}: ${r.stderr}`)
+      assert.match(r.stderr, new RegExp(`#${pre.split(',').at(-1)} `), name)
+      assert.match(r.stderr, /適用せず提案のみにする/, name)
+      nothingWritten(r)
+    }
+  }
+  // 陽性対照: owner:joint だけ・両方・ほかのラベルつきの open の前提は適用する
+  for (const labels of [['owner:joint'], ['owner:human', 'owner:joint'], ['phase:1', 'owner:human']]) {
+    const r = run(ARGS, { body: 'x\n', others: { 20: L(...labels) } })
+    assert.equal(r.status, 0, `${labels}: ${r.stderr}`)
+  }
+  const b = { bash: '/bin/bash' }
+  assert.equal(run(ARGS, { body: 'x\n', others: { 20: { state: 'closed' } } }, null, b).status, 11)
+  assert.equal(run(ARGS, { body: 'x\n', others: { 20: L() } }, null, b).status, 11)
+})
+
+test('前提のラベルの形式が異常（配列でない・無い）→ exit 2、何も書かない', () => {
+  for (const [labels, extra] of [['owner:human', []], ['owner:human', ['--dry-run']], [null, []], [undefined, []], [{ a: { name: 'owner:human' } }, []]]) {
+    const r = run([...ARGS, ...extra], { body: 'x\n', others: { 20: { labels } } })
+    assert.equal(r.status, 2, `${JSON.stringify(labels)} ${extra}: ${r.stderr}`)
+    assert.match(r.stderr, /#20 のラベルを判定できない/)
+    nothingWritten(r)
+  }
+})
+
 test('追記後の本文が 65,536 文字を超える → exit 3、何も書かない', () => {
   const r = run(ARGS, { body: 'あ'.repeat(65530) })
   assert.equal(r.status, 3)
   assert.equal(count(r.log, BODY_EDIT) + count(r.log, REMOVE), 0)
+})
+
+// implement-issue-tree は 1 issue の依存宣言が 100 件を超えるとツリー全体のランを止めるので、超えうる本文には追記しない。
+const DEPS_MAX = 100
+const depsBody = (n) => `## 前提\n\n${Array.from({ length: n }, (_, i) => `- #${1000 + i}\n`).join('')}`
+test('追記後の本文の依存宣言が 100 件を超えうる → exit 3、何も書かない（追記が要らない本文も・--dry-run も）', () => {
+  const over = [
+    ['追記で 101 件になる', depsBody(100)],
+    ['追記が要らず 101 件', `${depsBody(100)}- #20\n`],
+    ['タスク ID で 101 件になる', `${depsBody(99)}\n## 概要\n\nAB-1 の結果を踏まえる\n`],
+    ['前の工程で 101 件になる', `${depsBody(99)}\n## 概要\n\n前の工程を受ける\n`],
+  ]
+  for (const [i, [name, body]] of over.entries()) {
+    for (const extra of i < 2 ? [[], ['--dry-run']] : [[]]) {
+      const r = run([...ARGS, ...extra], { body })
+      assert.equal(r.status, 3, `${name} ${extra}: ${r.stderr}`)
+      assert.match(r.stderr, /依存宣言/, name)
+      assert.ok(!/#1000|AB-1/.test(r.stderr), '本文を出した')
+      nothingWritten(r)
+    }
+  }
+  // 陽性対照: 100 件ちょうどなら適用する（追記で 100 件・追記が要らず 100 件）
+  for (const body of [depsBody(99), `${depsBody(99)}- #20\n`]) {
+    const r = run(ARGS, { body })
+    assert.equal(r.status, 0, r.stderr)
+  }
+  const b = { bash: '/bin/bash' }
+  assert.equal(run(ARGS, { body: depsBody(100) }, null, b).status, 3)
+  assert.equal(run(ARGS, { body: depsBody(99) }, null, b).status, 0)
+  // 件数を数えられなければ止める（awk の異常終了を 0 件と読まない）
+  const awk = spawnSync('/bin/sh', ['-c', 'command -v awk'], { encoding: 'utf8' }).stdout.trim()
+  const broken = run(ARGS, { body: 'x\n' }, (s) => writeFileSync(join(s.dir, 'awk'), `#!/bin/sh\ncase "$*" in *程*) exit 2 ;; esac\nexec "${awk}" "$@"\n`, { mode: 0o755 }))
+  assert.equal(broken.status, 3, broken.stderr)
+  nothingWritten(broken)
+})
+
+// 上限の値は、implement-issue-tree の実物（開発ファイル）と同じ（配布先に無ければ検査しない）
+const IIT_SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'dev', 'implement-issue-tree', 'scripts', 'implement-issue-tree.src.js')
+test('依存宣言の上限は implement-issue-tree の DECLARED_DEPS_MAX_PER_NODE と同じ', { skip: existsSync(IIT_SRC) ? false : 'implement-issue-tree が無い' }, () => {
+  const iit = /^const DECLARED_DEPS_MAX_PER_NODE = (\d+)$/m.exec(readFileSync(IIT_SRC, 'utf8'))[1]
+  assert.equal(Number(iit), DEPS_MAX)
+  assert.equal(/^MAX_DEPS=(\d+)$/m.exec(readFileSync(SCRIPT, 'utf8'))[1], iit)
 })
 
 test('--dry-run は取得と検証だけで、書き込みを一切しない', () => {
@@ -403,7 +485,8 @@ test('--no-prereq-needed 成功: 本文に触れず、ラベル除去のあと�
   assert.equal(r.edited, null)
   assert.equal(count(r.log, REMOVE), 1)
   assert.deepEqual(r.labels, [])
-  assert.deepEqual(trace(r.log), ['GET5', 'REMOVE', 'GET5'])
+  // 除去の前に、対象の親（番号 2）を辿ってルート（番号 1）の配下であることを確かめる
+  assert.deepEqual(trace(r.log), ['GET5', 'api repos/o/r/issues/2', 'REMOVE', 'GET5'])
   assert.ok(!r.log.some((l) => /issues\/(20|21)$/.test(l)), '前提の issue を取得しない')
 })
 
@@ -1200,6 +1283,16 @@ test('明示された空の --repo・値の無い --repo は API 呼び出し前
   assert.ok(omitted.log.some((l) => l.startsWith('repo view')))
 })
 
+test('冒頭コメントに、待機対象でない前提とルートの外の対象の exit 11・依存宣言の上限の exit 3・フェンスの exit 12 を書く', () => {
+  const header = readFileSync(SCRIPT, 'utf8').split('\nset -euo')[0].replace(/\n# */g, '')
+  assert.match(header, /前提が待機対象でない（open でない、または owner:human も owner:joint も付いていない。closed の前提は人の結果が既に出ているので外し、残る前提が無ければ --no-prereq-needed の対象として判定し直す）/)
+  assert.match(header, /--no-prereq-needed では、対象が --root のルート自身でもその配下でもない/)
+  assert.match(header, /--no-prereq-needed では、ラベルを外す前（--dry-run でも。本文のハッシュの照合の後）に parent_issue_url を辿り（同じリポジトリの親だけ）、対象がルート自身かその配下であることだけを確かめる（Phase は判定しない。ラベルが既に無い呼び出しは確かめない）/)
+  assert.doesNotMatch(header, /形式だけを検証し、木は辿らない/)
+  assert.match(header, /3 追記後の本文が上限を超える。65,536 文字を超える、または追記後の本文（編集が要らなければ現在の本文）の依存宣言が100 件を超えうる/)
+  assert.match(header, /見つからない、または前提の番号が同じ計画の対象に入っている）。何も起動していない/)
+})
+
 test('冒頭コメントに後ろの Phase の exit 11・除去が非ゼロのときの取り直し・明示した空の --repo を書く', () => {
   const header = readFileSync(SCRIPT, 'utf8').split('\nset -euo')[0]
   assert.match(header, /前提の Phase が対象の\n# +Phase より後ろ（phaseGate: true のランは後ろの Phase から前の Phase へ待機の辺を足して保護し/)
@@ -1274,10 +1367,76 @@ test('--root の欠落・空・値の無い指定・正整数でない値は API
       }
     }
   }
-  // --no-prereq-needed は --root を検証するだけで、木は辿らない（前提の取得・祖先の取得 0 件）
-  const nopre = run(NOPRE, { body: 'x\n' })
-  assert.equal(nopre.status, 0, nopre.stderr)
-  assert.deepEqual(trace(nopre.log), ['GET5', 'REMOVE', 'GET5'])
+})
+
+// --no-prereq-needed は、外す前に対象がルート自身かその配下（同じリポジトリの親だけを辿る）であることを確かめる。別のツリーの
+// 対象を、承認したツリーの計画として外さないため。
+test('--no-prereq-needed: 対象が --root のルート自身でもその配下でもない → exit 11、何も書かない（--dry-run も同じ）', () => {
+  const bad = [
+    ['対象に親が無い', { targetExtra: { parent_issue_url: null } }, []],
+    ['別のルートの下', {}, ['--root', '7']],
+    ['ルートの外の兄弟', { targetExtra: PH(8), others: { 9: { parent_issue_url: null }, 1: PH(9), 8: PH(9) } }, []],
+    ['ルートが対象の子', { others: { 7: PH(5) } }, ['--root', '7']],
+  ]
+  for (const [name, fx, root] of bad) {
+    for (const extra of [[], ['--dry-run']]) {
+      const r = run([...NOPRE.slice(0, 3), ...(root.length ? root : ['--root', '1']), ...extra], { body: 'x\n', ...fx })
+      assert.equal(r.status, 11, `${name} ${extra}: ${r.stderr}`)
+      assert.match(r.stderr, /ルート #/, name)
+      nothingWritten(r)
+    }
+  }
+  // 子を持つ issue（--children）も同じ
+  const parent = run([...NOPRE.slice(0, 3), '--root', '7', '--children', '30'], { body: 'x\n' }, (s) => s.set('sub_total', '1'))
+  assert.equal(parent.status, 11, parent.stderr)
+  nothingWritten(parent)
+  // 陽性対照: ルート自身・ルートの直下・深い配下は外せる。ルートより上は辿らない（取得できなくても影響しない）
+  const ok = [
+    ['ルート自身', { targetExtra: PARENT(9) }, ['--root', '5']],
+    ['ルートの直下', { targetExtra: PH(1), others: { 1: PARENT(9) } }, ['--root', '1']],
+    ['深い配下', { targetExtra: PARENT(30), others: { 30: PARENT(31), 31: PARENT(2), 1: PARENT(9) } }, ['--root', '1']],
+  ]
+  for (const [name, fx, root] of ok) {
+    const r = run([...NOPRE.slice(0, 3), ...root], { body: 'x\n', ...fx })
+    assert.equal(r.status, 0, `${name}: ${r.stderr}`)
+    assert.equal(count(r.log, REMOVE), 1, name)
+    assert.ok(!r.log.some((l) => /^api .*\/issues\/9$/.test(l)), `${name}: ルートより上を取得した`)
+  }
+  const b = { bash: '/bin/bash' }
+  assert.equal(run([...NOPRE.slice(0, 3), '--root', '7'], { body: 'x\n' }, null, b).status, 11)
+  assert.equal(run(NOPRE, { body: 'x\n' }, null, b).status, 0)
+})
+
+test('--no-prereq-needed: 祖先を確定できない（親の取得失敗・別リポジトリの親・形式の違い・循環）→ exit 2、何も書かない（--dry-run も同じ）', () => {
+  const bad = [
+    ['親の取得失敗', { targetExtra: PARENT(31) }],
+    ['別リポジトリの親', { targetExtra: PARENT(2, 'x/y') }],
+    ['解析できない URL', { targetExtra: { parent_issue_url: 'https://api.github.com/repos/o/r/issues/2?x' } }],
+    ['文字列でない', { targetExtra: { parent_issue_url: 2 } }],
+    ['親の循環', { targetExtra: PARENT(30), others: { 30: PARENT(40), 40: PARENT(30) } }],
+  ]
+  for (const [i, [name, fx]] of bad.entries()) {
+    for (const extra of i === 0 ? [[], ['--dry-run']] : [[]]) {
+      const r = run([...NOPRE, ...extra], { body: 'x\n', ...fx })
+      assert.equal(r.status, 2, `${name} ${extra}: ${r.stderr}`)
+      assert.match(r.stderr, /祖先/, name)
+      nothingWritten(r)
+    }
+  }
+})
+
+test('--no-prereq-needed: ルート配下の確認は本文のハッシュの照合の後・子の取得の前。ラベルが既に無ければ確かめない', () => {
+  // ルートの外でも、ハッシュの不一致が先（祖先を取得しない）
+  const stale = run([...NOPRE.slice(0, 3), '--root', '7'], { body: 'x\n' }, undefined, { expect: OLD })
+  assert.equal(stale.status, 5, stale.stderr)
+  assert.ok(!stale.log.some((l) => /^api .*\/issues\/2$/.test(l)))
+  const outside = run([...NOPRE.slice(0, 3), '--root', '7', '--children', '30'], { body: 'x\n' }, (s) => s.set('sub_total', '1'))
+  assert.equal(outside.status, 11, outside.stderr)
+  assert.ok(!outside.log.some((l) => /issues\/5\/sub_issues/.test(l)))
+  const absent = run([...NOPRE.slice(0, 3), '--root', '7'], { body: 'x\n', labels: [] })
+  assert.equal(absent.status, 0, absent.stderr)
+  assert.match(absent.stdout, /result=unchanged/)
+  assert.deepEqual(trace(absent.log), ['GET5'])
 })
 
 test('/bin/bash（3.2）でも、--root のルートの直下で Phase を求める', () => {
@@ -1372,7 +1531,7 @@ test('--prereq で対象が --root のルート自身 → 祖先を辿る前に 
       assert.ok(!r.log.some((l) => /sub_issues/.test(l)), `${why}: Phase の判定へ進んだ`)
     }
   }
-  // 陽性対照: --no-prereq-needed は木を辿らないので、対象がルートでも外せる
+  // 陽性対照: --no-prereq-needed は、対象がルート自身でも外せる（Phase を判定しない）
   const ok = run(['--issue', '5', '--no-prereq-needed', '--root', '5'], { body: 'x\n', targetExtra: { parent_issue_url: null } })
   assert.equal(ok.status, 0, ok.stderr)
   assert.equal(count(ok.log, REMOVE), 1)

@@ -9,9 +9,10 @@
 #   --prereq <n>[,<n>…]   人の作業の結果を入力に使う issue。人の結果が出る前にエージェントが実装して
 #                         しまわないよう、前提（人手 issue への依存）を本文へ書いてからラベルを外す。
 #                         順序は 1 プロセスの中で固定する:
-#         1. 対象の本文を取得し、承認時のハッシュと照合し、前提の宣言が無い番号を確認する。前提が依存として
-#            効くこと（対象の祖先でない・対象と前提が --root のルートの下にある・前提の Phase が対象の Phase と
-#            同じか前・前提の本文が対象を参照していない）を確かめ、効かなければ止める（exit 11）
+#         1. 対象の本文を取得し、承認時のハッシュと照合し、前提の宣言が無い番号を確認する。前提が待機対象
+#            （open で owner:human か owner:joint）で、依存として効くこと（対象の祖先でない・対象と前提が --root の
+#            ルートの下にある・前提の Phase が対象の Phase と同じか前・前提の本文が対象を参照していない）を確かめ、
+#            効かなければ止める（exit 11）
 #         2. 編集の直前に本文を再取得し、取得時と一致しなければ止める（並行編集の検知）
 #         3. `## 前提` 節へ追記して本文を書く（既存の行は 1 行も削らない・宣言済みの番号は足さない）
 #         4. 本文を読み直し、書いた本文（CR の有無と末尾の改行の差を除く）と一致し全前提が宣言されていることを確認する
@@ -28,8 +29,9 @@
 #       2〜4 のどれかが失敗したときは 5 へ進まず非ゼロで止める。前提が宣言済みなら本文は書かない。
 #   --no-prereq-needed    受け入れ条件に人の行為が無く、人の作業の結果も入力に使わない issue。本文は
 #                         編集せず（ハッシュの照合のためにだけ取得する）、open の issue であること・PR でないこと・
-#                         owner:human があることを確かめてラベルだけを外し、（除去が非ゼロでも）読み直して、外れたことと
-#                         本文のハッシュが承認時と一致することを確認する（不一致なら上の 6 と同じく付け直して exit 5）。
+#                         owner:human があること・--root のルート自身かその配下であることを確かめてラベルだけを外し、
+#                         （除去が非ゼロでも）読み直して、外れたことと本文のハッシュが承認時と一致することを確認する
+#                         （不一致なら上の 6 と同じく付け直して exit 5）。
 #                         ラベルが既に無ければ本文のハッシュだけを承認時と照合し、一致すれば何も書かず unchanged、
 #                         違えば付け直さずに exit 5（owner:joint だけなら exit 2）。
 #                         使ってよいかの判定（入力に人の結果が無いか）は SKILL.md Step 2 の責務で、
@@ -62,10 +64,11 @@
 #   どれも通る）。このスクリプトは適用時に依存の全体を辿り直さないので、その循環は検知できず、ラベルを外した後に
 #   implement-issue-tree が循環を解くときに T の前提の辺を外し、人の結果を待たず着手しうる。SKILL.md Step 7.5 が、承認の
 #   直後に適用し、その間に同じツリーの本文の編集・ランを並行させないこと、適用後に implement-issue-tree の
-#   dryRun: true で、足した前提が対象外ラベルで待機し、対象の依存が外れていないことを確かめることで補う。
+#   dryRun: true で異常（足した宣言が消えた・前提が対象外ラベルで待っていない・依存を無視するログ等）を探すことで補う
+#   （dryRun は対象から前提への辺を返さないので、辺が残っていることの確認にはならない）。
 #   --children を渡さない呼び出し（--prereq を含む）は子を取得せず、対象を取得したときの sub_issues_summary.total だけを見る
 #   （1 以上は exit 14、項目が無い・形が違えば exit 13）。どちらの確認も、確認とラベルの除去の間の子の変化は検知できない
-#   （除去後に子は取り直さない）。
+#   （除去後に子は取り直さない）。前提が待機対象であることの確認も取得した時点のもので、その後の変化は検知できない。
 #   循環の検査は直接の循環（前提の本文が対象を指す）と祖先と Phase の順だけで、推移的な循環（前提 → 別の issue → 対象、前提の子孫が
 #   対象を指す等）は辿らない。phaseGate の待機を含む形も辿らない: 対象 T の前提 Q が、Q の Phase より前の Phase にある X を
 #   phaseGate で待ち、X の本文が T を依存に挙げていると、T → Q → X → T の循環になり、ゲートの辺（Q → X）が保護されるので
@@ -92,7 +95,9 @@
 #   子を持つ issue の owner:human は --prereq では外せない（外すラベルがあれば、前提の取得より前に exit 14）。
 #   --issue / --root / --prereq は正整数（^[1-9][0-9]*$）。--prereq は前提にする issue の番号で、対象自身は指定できない。
 #   --root はツリーのルート（SKILL.md Step 1 で確定したルート）の番号で、両経路・--dry-run でも必須（欠落・空・値の無い
-#   --root は API 呼び出し前に exit 1）。--no-prereq-needed では形式だけを検証し、木は辿らない（Phase を判定しない）。
+#   --root は API 呼び出し前に exit 1）。--no-prereq-needed では、ラベルを外す前（--dry-run でも。本文の
+#   ハッシュの照合の後）に parent_issue_url を辿り（同じリポジトリの親だけ）、対象がルート自身かその配下であることだけを
+#   確かめる（Phase は判定しない。ラベルが既に無い呼び出しは確かめない）。
 #   --prereq と --no-prereq-needed はちょうど一方が必須（両方・どちらも無しは API 呼び出し前に exit 1）。
 #   --repo は --issue と --prereq の所在リポジトリ（owner/name。各要素は . と .. だけにできない）。
 #   省略時は実行の頭で `gh repo view` により 1 度だけ解決し、API パスと gh issue edit の --repo に同じ値を使う。
@@ -118,7 +123,9 @@
 #     parent_issue_url の形式の違い・親の取得失敗・親の連なりの循環・40 段超〕・前提の祖先の取得失敗・ルートの
 #     sub_issues の取得失敗と応答の形式の違い・前提の本文を判定できない・--prereq で対象の題名が文字列でない）。
 #     何も書き込まない
-#   3 追記後の本文が 65,536 文字を超える。何も書き込まない
+#   3 追記後の本文が上限を超える。65,536 文字を超える、または追記後の本文（編集が要らなければ現在の本文）の依存宣言が
+#     100 件を超えうる（implement-issue-tree は 1 issue の依存宣言が 100 件を超えるとツリー全体のランを止める。件数は
+#     実際の抽出を下回らない上界で、依存でない番号・タスク ID の言及も数える）。何も書き込まない
 #   4 本文の構造の不整合（コードフェンス・HTML コメントが閉じていない・`## 前提` が複数・LF を伴わない CR・NUL）。
 #     何も書き込まない
 #   5 本文が承認時と違う（ハッシュ不一致。--no-prereq-needed でラベルが既に無いときも照合し、付け直さない）、または
@@ -142,14 +149,18 @@
 #     ルート自身（ルートは並びの外で子孫の完了を待つので Phase の順で確かめられない。祖先を辿る前に止める）、前提の Phase が対象の
 #     Phase より後ろ（phaseGate: true のランは後ろの Phase から前の Phase へ待機の辺を足して保護し、循環を解くときに
 #     前提の辺の方を外す。phaseGate を使わないランでも同じに扱う）、Phase の順を確定できない（対象か前提の祖先の
-#     連なりに --root のルートが無い〔ツリー外の前提を含む〕・前提の祖先の構造が異常・Phase がルートの一覧に無い）、または前提の本文が
+#     連なりに --root のルートが無い〔ツリー外の前提を含む〕・前提の祖先の構造が異常・Phase がルートの一覧に無い）、前提が待機対象でない
+#     （open でない、または owner:human も owner:joint も付いていない。closed の前提は人の結果が既に出ているので外し、
+#     残る前提が無ければ --no-prereq-needed の対象として判定し直す）、または前提の本文が
 #     対象を参照している（`#` の後の 0 埋めを許す対象の番号・対象の題名のタスク ID・同じ親の下での「前の工程」「前段」。
 #     対象 → 前提 → 対象の循環になり、implement-issue-tree が依存の辺を外しうる）。何も書き込まない。適用せず提案のみにする。
 #     参照は依存かどうかを問わず止める（「結果は #<対象> で使う」のような依存でない言及でも止まる。fail-closed）。
 #     使うには前提の本文から対象への言及を除くか、ラベルを残す。後ろの Phase の前提は、人の作業の issue を対象と同じか
-#     前の Phase へ移すか、ラベルを残す。ツリー外の前提は、前提の issue をツリーに入れてから再判定する
+#     前の Phase へ移すか、ラベルを残す。ツリー外の前提は、前提の issue をツリーに入れてから再判定する。
+#     --no-prereq-needed では、対象が --root のルート自身でもその配下でもない（何も書き込まない。適用せず提案のみにする）
 #  12 （このスクリプトは返さない）SKILL.md Step 7.5 のフェンス自身の失敗（このスクリプトが 3 レイアウトのどれにも
-#     見つからない）。何も起動していない。計画の要素の形式の誤り（改行を含む）は引数エラーと同じ exit 1
+#     見つからない、または前提の番号が同じ計画の対象に入っている）。何も起動していない。計画の要素の形式の誤り
+#     （改行を含む）は引数エラーと同じ exit 1
 #  13 子の全件を確かめられない（両経路）。対象の sub_issues_summary.total が無い・形が違う、または --children を渡した呼び出しで
 #     子（sub_issues）を取得できない・応答の形が違う（JSON の文書が 1 つの配列でないものを含む）・件数が total と違う・
 #     10 ページを超える・解析のコマンドが失敗した。何も書き込まない。本文のハッシュと子の集合が承認時のままなら、同じ承認の
@@ -164,6 +175,8 @@
 set -euo pipefail
 
 MAX_BODY=65536
+# implement-issue-tree は 1 issue の依存宣言がこの件数を超えるとツリー全体のランを止める
+MAX_DEPS=100
 LABEL='owner:human'
 # 除去後の確認を再試行するまでの待ち秒（テストは 0 にして実時間で待たない）
 RETRY_WAIT="${OWNER_RELABEL_RETRY_WAIT:-1}"
@@ -514,75 +527,6 @@ no_children_or_die() {
   [[ "${TOTAL}" == "0" ]] || die 14 "#${ISSUE} は子を持つが、${why}。外さない。何も変更しない。--dry-run・提案・承認からやり直す"
 }
 
-# ---- 対象の取得 ----
-T1="${WORK}/target1.json"
-fetch_issue "${ISSUE}" "${T1}" || die 2 "#${ISSUE} を取得できない、または repo / 番号が一致しない"
-if jq -e '.pull_request != null' "${T1}" > /dev/null 2>&1; then
-  die 2 "#${ISSUE} は PR であり issue ではない"
-fi
-jq -e '.state == "open"' "${T1}" > /dev/null 2>&1 || die 2 "#${ISSUE} は open ではない"
-BODY1="${WORK}/body1.md"
-body_of "${T1}" "${BODY1}" || die 2 "#${ISSUE} の本文を取り出せない"
-BODY_SHA=$(sha256_of "${BODY1}") || die 2 "本文のハッシュを計算できない（shasum / sha256sum が無い）"
-label_present "${T1}" || die 2 "#${ISSUE} のラベルを判定できない（応答の形式が不正）"
-HAS_HUMAN="${LP}"
-
-# ---- --no-prereq-needed: 本文は編集せず、ラベルだけを外す ----
-if [[ "${NO_PREREQ}" -eq 1 ]]; then
-  if [[ "${HAS_HUMAN}" -eq 0 ]]; then
-    label_present "${T1}" 'owner:joint' || die 2 "#${ISSUE} のラベルを判定できない（応答の形式が不正）"
-    if [[ "${LP}" -eq 1 ]]; then
-      die 2 "#${ISSUE} に ${LABEL} が付いていない（owner:joint は自動で外さない。分割は提案のみ）。何も変更しない"
-    fi
-    # ラベルが既に無くても本文は照合する（exit 8 の後に遅れて外れた等。本文が承認時と違うまま unchanged で終えると、
-    # 承認していない本文の issue を見過ごす）。不一致なら付け直さずに止める（外した経緯をこのスクリプトは知らない）。
-    if [[ "${HAVE_EXPECT}" -eq 1 && "${BODY_SHA}" != "${EXPECT}" ]]; then
-      die 5 "#${ISSUE} の ${LABEL} は既に外れているが、本文が承認時から変わっている（ハッシュ不一致）。付け直さない。何も変更しない。ラベルと本文の実状態を確かめ、--dry-run・提案・承認からやり直す"
-    fi
-    if [[ "${DRY}" -eq 1 ]]; then
-      emit dry-run unchanged absent
-    else
-      emit unchanged unchanged absent
-    fi
-    exit 0
-  fi
-  check_hash "${BODY_SHA}"
-  if [[ "${HAVE_CHILDREN}" -eq 1 ]]; then
-    verify_children
-  else
-    no_children_or_die "${T1}"
-  fi
-  if [[ "${DRY}" -eq 1 ]]; then
-    emit dry-run unchanged would-remove
-    exit 0
-  fi
-  T4="${WORK}/target4.json"
-  remove_and_check "ラベルの除去に失敗した。本文は触れていない。同じ承認のまま再実行できる" "${T4}"
-  # 本文に触れていないので、承認時のハッシュのままであること（除去の間に本文が変わっていれば付け直す）
-  BODY4="${WORK}/body4.md"
-  body_of "${T4}" "${BODY4}" || relabel_and_die 5 "除去後の本文を取り出せない"
-  READ_SHA4=$(sha256_of "${BODY4}") || relabel_and_die 5 "除去後の本文のハッシュを計算できない"
-  [[ "${READ_SHA4}" == "${BODY_SHA}" ]] || relabel_and_die 5 "除去後の本文が承認時から変わっている"
-  emit applied unchanged removed
-  exit 0
-fi
-
-# 子を持つ issue は、前提の取得より前に止める（この経路では子を確かめられない）
-[[ "${HAS_HUMAN}" -eq 0 ]] || no_children_or_die "${T1}"
-
-# 前提にする issue は実在する issue でなければならない（番号の打ち間違いで存在しない前提を書かない）。
-for p in ${PREREQS}; do
-  PJ="${WORK}/prereq_${p}.json"
-  fetch_issue "${p}" "${PJ}" || die 2 "前提にする #${p} を取得できない"
-  if jq -e '.pull_request != null' "${PJ}" > /dev/null 2>&1; then
-    die 2 "前提にする #${p} は PR であり issue ではない"
-  fi
-done
-
-# ---- 前提が依存として効くか（効かない前提を書いてラベルを外すと、人の結果を待たずに実装される） ----
-# implement-issue-tree は祖先への dependsOn を無視し、循環を作る dependsOn の辺を外す（祖先は子孫の完了を待つ木の辺を持つ）。
-# 祖先は対象の parent_issue_url を辿って求め、確定できなければ止める（exit 2）。祖先・対象を参照する前提は exit 11。
-
 # parent_of <JSON>。親の番号を出す（親なしは空）。応答の repository_url の下の issue でない・形式が違うときは失敗する。
 parent_of() {
   jq -er '(.parent_issue_url // null) as $u | ((.repository_url // "") | ascii_downcase) as $r
@@ -631,6 +575,92 @@ walk_ancestors() {
     fi
   done
 }
+
+# ---- 対象の取得 ----
+T1="${WORK}/target1.json"
+fetch_issue "${ISSUE}" "${T1}" || die 2 "#${ISSUE} を取得できない、または repo / 番号が一致しない"
+if jq -e '.pull_request != null' "${T1}" > /dev/null 2>&1; then
+  die 2 "#${ISSUE} は PR であり issue ではない"
+fi
+jq -e '.state == "open"' "${T1}" > /dev/null 2>&1 || die 2 "#${ISSUE} は open ではない"
+BODY1="${WORK}/body1.md"
+body_of "${T1}" "${BODY1}" || die 2 "#${ISSUE} の本文を取り出せない"
+BODY_SHA=$(sha256_of "${BODY1}") || die 2 "本文のハッシュを計算できない（shasum / sha256sum が無い）"
+label_present "${T1}" || die 2 "#${ISSUE} のラベルを判定できない（応答の形式が不正）"
+HAS_HUMAN="${LP}"
+
+# ---- --no-prereq-needed: 本文は編集せず、ラベルだけを外す ----
+if [[ "${NO_PREREQ}" -eq 1 ]]; then
+  if [[ "${HAS_HUMAN}" -eq 0 ]]; then
+    label_present "${T1}" 'owner:joint' || die 2 "#${ISSUE} のラベルを判定できない（応答の形式が不正）"
+    if [[ "${LP}" -eq 1 ]]; then
+      die 2 "#${ISSUE} に ${LABEL} が付いていない（owner:joint は自動で外さない。分割は提案のみ）。何も変更しない"
+    fi
+    # ラベルが既に無くても本文は照合する（exit 8 の後に遅れて外れた等。本文が承認時と違うまま unchanged で終えると、
+    # 承認していない本文の issue を見過ごす）。不一致なら付け直さずに止める（外した経緯をこのスクリプトは知らない）。
+    if [[ "${HAVE_EXPECT}" -eq 1 && "${BODY_SHA}" != "${EXPECT}" ]]; then
+      die 5 "#${ISSUE} の ${LABEL} は既に外れているが、本文が承認時から変わっている（ハッシュ不一致）。付け直さない。何も変更しない。ラベルと本文の実状態を確かめ、--dry-run・提案・承認からやり直す"
+    fi
+    if [[ "${DRY}" -eq 1 ]]; then
+      emit dry-run unchanged absent
+    else
+      emit unchanged unchanged absent
+    fi
+    exit 0
+  fi
+  check_hash "${BODY_SHA}"
+  # 承認したツリー（--root）の対象であること。ルート自身は親を辿らない（ルートより上はツリーの外）
+  if [[ "${ISSUE}" != "${ROOT}" ]]; then
+    rc=0
+    walk_ancestors "${ISSUE}" "${T1}" || rc=$?
+    [[ "${rc}" -eq 0 ]] || die 2 "#${ISSUE} の祖先を確定できない（${ANC_WHY}）。何も変更しない"
+    [[ " ${ANC} " == *" ${ROOT} "* ]] \
+      || die 11 "対象 #${ISSUE} は --root のルート #${ROOT} 自身でもその配下でもない。外さない。何も変更しない。適用せず提案のみにする"
+  fi
+  if [[ "${HAVE_CHILDREN}" -eq 1 ]]; then
+    verify_children
+  else
+    no_children_or_die "${T1}"
+  fi
+  if [[ "${DRY}" -eq 1 ]]; then
+    emit dry-run unchanged would-remove
+    exit 0
+  fi
+  T4="${WORK}/target4.json"
+  remove_and_check "ラベルの除去に失敗した。本文は触れていない。同じ承認のまま再実行できる" "${T4}"
+  # 本文に触れていないので、承認時のハッシュのままであること（除去の間に本文が変わっていれば付け直す）
+  BODY4="${WORK}/body4.md"
+  body_of "${T4}" "${BODY4}" || relabel_and_die 5 "除去後の本文を取り出せない"
+  READ_SHA4=$(sha256_of "${BODY4}") || relabel_and_die 5 "除去後の本文のハッシュを計算できない"
+  [[ "${READ_SHA4}" == "${BODY_SHA}" ]] || relabel_and_die 5 "除去後の本文が承認時から変わっている"
+  emit applied unchanged removed
+  exit 0
+fi
+
+# 子を持つ issue は、前提の取得より前に止める（この経路では子を確かめられない）
+[[ "${HAS_HUMAN}" -eq 0 ]] || no_children_or_die "${T1}"
+
+# 前提にする issue は実在する issue でなければならない（番号の打ち間違いで存在しない前提を書かない）。
+for p in ${PREREQS}; do
+  PJ="${WORK}/prereq_${p}.json"
+  fetch_issue "${p}" "${PJ}" || die 2 "前提にする #${p} を取得できない"
+  if jq -e '.pull_request != null' "${PJ}" > /dev/null 2>&1; then
+    die 2 "前提にする #${p} は PR であり issue ではない"
+  fi
+  # 前提は人の結果を待っている issue に限る（待つ相手の居ない前提を書いてラベルを外すと、対象がすぐ着手される）
+  jq -e '.state == "open"' "${PJ}" > /dev/null 2>&1 \
+    || die 11 "前提にする #${p} は open ではない（人の結果を待つ対象でない）。適用せず提案のみにする"
+  label_present "${PJ}" || die 2 "前提にする #${p} のラベルを判定できない（応答の形式が不正）"
+  if [[ "${LP}" -eq 0 ]]; then
+    label_present "${PJ}" 'owner:joint' || die 2 "前提にする #${p} のラベルを判定できない（応答の形式が不正）"
+    [[ "${LP}" -eq 1 ]] || die 11 "前提にする #${p} に ${LABEL} も owner:joint も付いていない（人の結果を待つ対象でない）。適用せず提案のみにする"
+  fi
+done
+
+# ---- 前提が依存として効くか（効かない前提を書いてラベルを外すと、人の結果を待たずに実装される） ----
+# implement-issue-tree は祖先への dependsOn を無視し、循環を作る dependsOn の辺を外す（祖先は子孫の完了を待つ木の辺を持つ）。
+# 祖先は対象の parent_issue_url を辿って求め、確定できなければ止める（exit 2）。祖先・対象を参照する前提は exit 11。
+
 # 対象がルート自身なら、前提の Phase をルートの並びで比べられない（ルートは並びの外で、子孫の完了を待つ）。祖先を辿る前に
 # 止める（ルートより上の取得の失敗や別リポジトリの親を、前提不備の exit 2 にしない）
 [[ "${ISSUE}" != "${ROOT}" ]] \
@@ -779,6 +809,12 @@ if [[ "${NEED_EDIT}" -eq 1 ]]; then
   WRITE_LEN=$(jq -Rs 'length' "${OUT_FILE}") || die 3 "本文の長さを計測できない"
   [[ "${WRITE_LEN}" -le "${MAX_BODY}" ]] || die 3 "追記後の本文が ${MAX_BODY} 文字を超える（${WRITE_LEN} 文字）。編集しない"
 fi
+DEPS_FILE="${BODY1}"
+[[ "${NEED_EDIT}" -eq 0 ]] || DEPS_FILE="${OUT_FILE}"
+DEPS_BOUND=$(orl_deps_bound "${DEPS_FILE}") || die 3 "本文の依存宣言の件数を数えられない。何も書かない"
+[[ "${DEPS_BOUND}" =~ ^[0-9]+$ ]] || die 3 "本文の依存宣言の件数を数えられない。何も書かない"
+[[ "${DEPS_BOUND}" -le "${MAX_DEPS}" ]] \
+  || die 3 "追記後の本文の依存宣言が上限 ${MAX_DEPS} 件を超えうる（依存になりうる番号・タスク ID 等が ${DEPS_BOUND} 件）。何も書かない"
 
 check_hash "${BODY_SHA}"
 if [[ "${DRY}" -eq 1 ]]; then

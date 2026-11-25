@@ -389,6 +389,42 @@ for (const bash of BASH) {
   })
 }
 
+// ---- 依存宣言の件数の上界（orl_deps_bound） ----
+// 数え方の各項を 1 つずつ固定する。実際の抽出件数を下回らないことは owner-relabel-differential.test.mjs が実物のフィルタで確かめる。
+const BT = '\x60'
+for (const bash of BASH) {
+  test(`[${bash}] 依存宣言の件数の上界: 番号・タスク ID・前の工程を数え、同じものは 1 件、コードスパンに接するものは 1 つずつ数える`, () => {
+    for (const [body, want] of [
+      ['', 0],
+      ['## 概要\n\n### 手順\n本文 2026-11-25 v1-2 utf-8 # 5\n', 0], // 見出しの #・日付・小文字の語は数えない
+      ['- #1\n- #2、#3,#4\n関連 #5\n', 5], // 依存でない言及も数える（除外語を追わない）
+      ['- #1 #1\n- #1\n', 1],
+      ['```\n#1\n```\n<!-- #2 -->\n', 2], // フェンスとコメントの内側も数える
+      ['#1and#2', 2],
+      [`#${BT}a${BT}1 #${BT}b${BT}2`, 2], // 依存抽出はコードスパンを取り除いてつなぐので #1・#2 になる
+      [`#1${BT}a${BT}2 #1${BT}a${BT}3`, 2], // #12・#13 になる（見た目の番号は 1 種類）
+      ['AB-1 の後\n（AB-2-3）\n', 2],
+      ['AB-1 AB-1\n', 1],
+      ['xAB-1 AB-1x ab-1 A B-1\n', 1], // 前後に字が続くものはタスク ID の形でない（数えるのは B-1）
+      [`AB${BT}x${BT}-1 AB-${BT}x${BT}2 の後`, 2], // AB-1・AB-2 になる
+      [`AB-${BT}x${BT}1 AB-${BT}x${BT}1 AB-${BT}x${BT}1`, 3], // 同じ形でも 1 つずつ
+      [`TASK${BT}a b${BT}-97${BT}-${BT}-6 の後`, 1], // TASK-97-6 になる（コードスパンの中に語の切れ目がある）
+      ['前の工程を受ける\n', 1],
+      [`前${BT}x${BT}段を使う\n`, 1],
+      [`前の工${BT}x${BT}程と前段\n`, 1],
+      ['- #1\r\n- #2\r\nAB-1\r\n', 3],
+    ]) {
+      const r = call('deps_bound', body, '', bash)
+      assert.equal(r.rc, 0, `${JSON.stringify(body)}: ${r.err}`)
+      assert.equal(r.out, `${want}\n`, JSON.stringify(body))
+    }
+    // ファイルを読めなければ失敗する（0 件と言わない）
+    const none = spawnSync(bash, ['-c', 'source "$1" && orl_deps_bound "$2"', '_', LIB, join(dir, 'nonexistent.md')], { encoding: 'utf8' })
+    assert.notEqual(none.status, 0)
+    assert.equal(none.stdout, '')
+  })
+}
+
 // ---- 実際の依存抽出（implement-issue-tree の declared-deps.sh のフィルタ）との一致 ----
 // 読み直しの「前提を確認できた」が、実装側が依存として解釈する結果と食い違うと、ラベルを外したのに
 // 依存が効かない issue ができる。追記した本文を本物のフィルタに通し、追記した番号が deps に出ることを確かめる。
