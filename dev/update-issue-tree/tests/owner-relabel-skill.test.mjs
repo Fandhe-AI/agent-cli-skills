@@ -312,12 +312,13 @@ test('Step 7.5 フェンス: 不正な計画の要素（ハッシュの欠落・
     assert.deepEqual(r.calls, [], JSON.stringify(bad))
   }
   for (const bad of [
-    'o/r', 'o/r 12', 'o/r 12 ', 'o/r x 20', 'o/r 12 20', 'o/r 12 none', `o/r 12 20 ${H1.slice(1)}`, `o/r 12 20 ${H1}0`, `o/r 12 20 ${H1.toUpperCase()}`,
-    `o/r 12 20 ${H1} extra`, `o/r 12 20;id ${H1}`, `o/r 12 $(id) ${H1}`, `o/r 0 20 ${H1}`, `o/r 12 20,,21 ${H1}`, `o/r 12; touch pwned 20 ${H1}`,
-    `o/r 12 none,20 ${H1}`, `o/r 12 None ${H1}`, `o/r 12 20,none ${H1}`, `o/r 12 20 ${H1};id`,
-    // リポジトリの欠落（旧形式）・形式の誤り・. と .. だけの要素・余分な階層・インジェクション
-    `12 20 ${H1}`, `12 none ${H1}`, `o 12 20 ${H1}`, `/r 12 20 ${H1}`, `o/ 12 20 ${H1}`, `./r 12 20 ${H1}`, `o/. 12 20 ${H1}`, `../r 12 20 ${H1}`,
-    `o/.. 12 20 ${H1}`, `o/r/x 12 20 ${H1}`, `o/r;id 12 20 ${H1}`, `$(id)/r 12 20 ${H1}`, `o/r x 12 20 ${H1}`, `o/r\`id\` 12 20 ${H1}`, `o/r 12 20 ${H1} o/other`,
+    // ルートの列（1）を入れたうえで、それぞれ元の理由（ハッシュ・番号・前提・余分な列・インジェクション）で止まる
+    'o/r 1', 'o/r 1 12', 'o/r 1 12 ', 'o/r 1 x 20', 'o/r 1 12 20', 'o/r 1 12 none', `o/r 1 12 20 ${H1.slice(1)}`, `o/r 1 12 20 ${H1}0`, `o/r 1 12 20 ${H1.toUpperCase()}`,
+    `o/r 1 12 20 ${H1} extra`, `o/r 1 12 20;id ${H1}`, `o/r 1 12 $(id) ${H1}`, `o/r 1 0 20 ${H1}`, `o/r 1 12 20,,21 ${H1}`, `o/r 1 12; touch pwned 20 ${H1}`,
+    `o/r 1 12 none,20 ${H1}`, `o/r 1 12 None ${H1}`, `o/r 1 12 20,none ${H1}`, `o/r 1 12 20 ${H1};id`,
+    // リポジトリの欠落・形式の誤り・. と .. だけの要素・余分な階層・インジェクション
+    `1 12 20 ${H1}`, `1 12 none ${H1}`, `o 1 12 20 ${H1}`, `/r 1 12 20 ${H1}`, `o/ 1 12 20 ${H1}`, `./r 1 12 20 ${H1}`, `o/. 1 12 20 ${H1}`, `../r 1 12 20 ${H1}`,
+    `o/.. 1 12 20 ${H1}`, `o/r/x 1 12 20 ${H1}`, `o/r;id 1 12 20 ${H1}`, `$(id)/r 1 12 20 ${H1}`, `o/r x 1 12 20 ${H1}`, `o/r\`id\` 1 12 20 ${H1}`, `o/r 1 12 20 ${H1} o/other`,
   ]) {
     const r = runFence({ plan: [bad] })
     assert.notEqual(r.status, 0, JSON.stringify(bad))
@@ -344,10 +345,11 @@ contract('Step 2 は対象リポジトリを 1 度だけ求めて提示に含め
   assert.match(s2, /`--dry-run` にも Step 7\.5 の適用にも、この同じ値を `--repo` で渡す/)
   assert.match(s2, /apply-owner-relabel\.sh --issue <n> --root <Step 1 のルート番号> \(--prereq <n,…> \| --no-prereq-needed\) --dry-run --expect-body-sha256 <表示された BODY_SHA の値> --repo <owner\/repo>/)
   assert.match(s2, /承認はこのリポジトリのこの本文に対するもの/)
-  assert.match(s2, /`--root` には Step 1 で確定したルートの番号を渡し、Step 7\.5 にも同じ番号を渡す/)
+  assert.match(s2, /`--root` には Step 1 で確定したルートの番号を渡して提示にも含め、Step 7\.5 にも同じ番号を渡す/)
 }, [
   ['--issue <n> --root <Step 1 のルート番号> (--prereq', '--issue <n> (--prereq'],
-  ['`--root` には Step 1 で確定したルートの番号を渡し、Step 7.5 にも同じ番号を渡す', ''],
+  ['`--root` には Step 1 で確定したルートの番号を渡して提示にも含め、Step 7.5 にも同じ番号を渡す', ''],
+  ['を渡して提示にも含め、', 'を渡し、'],
   ['1 度だけ求め（終了コードで成否を判定する）、提示にも含める', '求める'],
   ['`--dry-run` にも Step 7.5 の適用にも、この同じ値を `--repo` で渡す', '`--dry-run` を実行する'],
   ['--dry-run --expect-body-sha256 <表示された BODY_SHA の値> --repo <owner/repo>', '--dry-run'],
@@ -532,7 +534,7 @@ contract('Step 7.5 は除去が非ゼロでラベルが残って見えたらも�
   const s = step(md, '7.5')
   assert.match(s, /ラベルが残って見えたときは、反映の遅れを除くため少し待ってもう 1 回だけ取り直してから exit 8 と判定する。exit 8 の再実行の前には、`gh issue view` で実際のラベルを確かめる（遅れて外れていることがある）/)
   // 検証節: ラベルが残る issue の内訳に exit 8・9 の状態があり、終了コード表と同じ区分で書く
-  assert.match(md, /何も書かずに止まった〔exit 1〜5・11〕・本文を書いたがラベルに触れなかった〔exit 6・7〕・除去を試みたが 2 回取り直しても残っていた〔exit 8〕・除去が成功扱いなのに残っていた〔exit 9〕・除去後の再確認で付け直した〔exit 5・9〕/)
+  assert.match(md, /何も書かずに止まった〔exit 1〜5・11〕・本文の編集に失敗した・読み直しで前提か書いた本文を確認できなかった（どちらもラベルに触れていない）〔exit 6・7〕・除去を試みたが 2 回取り直しても残っていた〔exit 8〕・除去が成功扱いなのに残っていた〔exit 9〕・除去後の再確認で付け直した〔exit 5・9〕/)
   assert.match(md, /exit 8 は除去が遅れて反映されることがあるので、実際のラベルを確かめてから再実行を決める/)
   assert.match(md, /`--no-prereq-needed` でラベルが既に無く本文が承認時と違った exit 5 は、ラベルは元から外れていて付け直さない/)
   const header = readFileSync(join(ROOT, 'skills', 'update-issue-tree', 'scripts', 'apply-owner-relabel.sh'), 'utf8').split('\nset -euo')[0]
@@ -545,6 +547,7 @@ contract('Step 7.5 は除去が非ゼロでラベルが残って見えたらも�
   ['・除去を試みたが 2 回取り直しても残っていた〔exit 8〕', ''],
   ['・除去が成功扱いなのに残っていた〔exit 9〕', ''],
   ['〔exit 6・7〕', '〔exit 6〕'],
+  ['・本文の編集に失敗した・読み直しで前提か書いた本文を確認できなかった（どちらもラベルに触れていない）', '・本文を書いた'],
   ['exit 8 は除去が遅れて反映されることがあるので、実際のラベルを確かめてから再実行を決める。', ''],
   ['ラベルは元から外れていて付け直さない', 'ラベルを付け直す'],
 ])
