@@ -260,7 +260,11 @@ for N in ${OUTSIDE_NUMS}; do
       then {number: .[0].number, state: .[0].state, pr: .[0].pr}
       else error("ツリー外の前提の応答の形が想定外") end') \
     || die 3 "ツリー外の前提 #${N} の応答が想定の形ではありません。前提なしとして続けません。"
-  if [[ "$(printf '%s' "${LINE}" | jq '.pr')" == "true" ]]; then
+  # jq の失敗を空文字のまま「PR でない」として続けない（fail-open）。yes / no 以外は止める
+  IS_PR=$(printf '%s' "${LINE}" | jq -r 'if .pr == true then "yes" elif .pr == false then "no" else error("pr") end') \
+    || die 3 "ツリー外の前提 #${N} が PR かどうかを判定できません。前提なしとして続けません。"
+  case "${IS_PR}" in yes | no) ;; *) die 3 "ツリー外の前提 #${N} が PR かどうかの判定結果が想定外です。前提なしとして続けません。" ;; esac
+  if [[ "${IS_PR}" == "yes" ]]; then
     # この前提を書いた人手 issue の番号だけを示す（題名・本文は出さない）
     # shellcheck disable=SC2016  # jq の $ 変数
     WRITERS=$({ printf '%s\n' "${NODES}"; printf '%s' "${DEPS}"; } | jq -r -s --argjson n "${N}" "${HUMAN_DEF}"'

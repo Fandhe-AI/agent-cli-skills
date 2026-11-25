@@ -1452,7 +1452,7 @@ test('(J2) ツリー外の前提が PR でない issue なら従来どおり数�
 
 // 呼び出し元の関数で、スクリプトが使う組み込みを差し替えられない。印を書く関数を export して起動し、呼ばれないことと数が
 // 変わらないことを見る。関数が bash に取り込まれることは probe で確かめる。通る経路を作れる名前だけを対象にする
-// （true は list_subs のループ条件・export は冒頭・continue は同じ子が 2 か所にあるツリー・return は sub_issues の取得の失敗）
+// （true は以前 list_subs のループ条件だった〔今は while [[ more -eq 1 ]] で使わない。human-blockers.sh の unset -f と合わせた回帰として残す〕・export は冒頭・continue は同じ子が 2 か所にあるツリー・return は sub_issues の取得の失敗）
 const HIJACKED_BUILTINS = [
   ['true', () => THREE_STAGE(), 0],
   ['export', () => THREE_STAGE(), 0],
@@ -1477,7 +1477,8 @@ for (const bash of BASHES) {
   }
 }
 
-// true を非ゼロにする関数があると、修正前は list_subs のループが 1 回も回らず、API を呼ばずに空の結果で成功した
+// true を非ゼロにする関数があると、tree-lib.sh のループ条件の修正と human-blockers.sh の unset -f の両方を戻した場合に限り、
+// list_subs のループが 1 回も回らず、API を呼ばずに空の結果で成功した。どちらか一方が残っていれば起きない
 for (const bash of BASHES) {
   test(`(F2b) true を非ゼロにする関数が export されていても、API を読んで正しく数える [${bash}]`, () => {
     const ctx = setup(THREE_STAGE())
