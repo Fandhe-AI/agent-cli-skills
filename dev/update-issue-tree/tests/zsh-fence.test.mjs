@@ -26,17 +26,14 @@ const ZSH = which.status === 0 ? which.stdout.trim() : ''
 const skip = ZSH === '' ? 'zsh が無い' : false
 
 const only = (key) => FENCES.filter((f) => f.includes(key))
-const H = 'a'.repeat(64)
 
-// [名前, フェンス, 前置き（Step 2・Step 1〜7 の成果物に相当する変数だけ）, 置くスクリプト]
+// [名前, フェンス, 前置き（Step 1〜7 の成果物に相当する変数だけ）, 置くスクリプト]
 const CASES = [
   ['Step 3（付け替え）', only('reassign_one')[0], 'REASSIGN_PLAN=("123 1 2")\nORPHAN_PLAN=()\n', 'reassign'],
   ['Step 4（孤児の再配置）', only('reassign_one')[1], 'REASSIGN_PLAN=()\nORPHAN_PLAN=("456 3")\n', 'reassign'],
-  ['Step 7.5（owner ラベル）', only('OWNER_PLAN=(')[0]?.replace(/OWNER_PLAN=\(\n[\s\S]*?\n\)/, `OWNER_PLAN=(\n  'o/r 1 12 20 ${H}'\n)`), '', 'apply-owner-relabel.sh'],
   ['Step 8（ルート本文）', only('UPDATE_ROOT_BODY=')[0],
     'export ROOT_NUMBER=1 GRANULARITY=2h REASSIGNED_COUNT=0 ORPHAN_COUNT=0 LABEL_SYNC_COUNT=0 NEW_PHASE_COUNT=0 SPLIT_COUNT=0\n',
     'update-root-body.sh'],
-  ['Step 7.5（owner ラベル・子を持つ issue）', only('OWNER_PLAN=(')[0]?.replace(/OWNER_PLAN=\(\n[\s\S]*?\n\)/, `OWNER_PLAN=(\n  'o/r 1 12 children=30:human,31 ${H}'\n)`), '', 'apply-owner-relabel.sh'],
 ]
 
 function sandbox(kind, code) {
@@ -89,7 +86,7 @@ test('zsh: フェンスがスクリプトの終了コードをそのまま返す
 })
 
 test('zsh: 退避の変数を status に戻すと read-only variable で落ちる（このテストが退行を拾える対照）', { skip }, () => {
-  const [name, fence, pre, kind] = CASES[3]
+  const [name, fence, pre, kind] = CASES.find(([n]) => n.startsWith('Step 8'))
   assert.ok(fence.includes('rc=0\n'), name)
   const r = runZsh(fence.replace('rc=0\n', 'status=0\n'), pre, kind, 0)
   assert.match(r.stderr, /read-only variable: status/, r.stderr)

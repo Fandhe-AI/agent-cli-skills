@@ -72,7 +72,6 @@ paths:
 | `gh project edit`（`--visibility PUBLIC`） | rules の prompt（`edit` 全体） | 公開は `gh project edit` だけで行う（`gh project create` に `--visibility` は無く、`--visibility PUBLIC` 付きの create が偽 gh で「実行された」のは偽 gh が未知フラグを受け付けただけ。実際の gh は拒否する）。`--visibility` の位置は先頭一致で絞れないため、説明・タイトルの変更も対象になる |
 | `gh api` の ruleset・リポジトリ設定の書き込み | rules の prompt（`-X` / `--method` を `api` の直後に置いた PUT / PATCH / DELETE と、`-XPUT`・`--method=PUT` 等の 1 語形） | パスの後ろにメソッドを置いた形・`gh -R x api …`・POST・`gh api graphql` の mutation は拾えない。POST はマイルストーン作成等の通常の作成系が使うため対象にしない |
 | `reassign-sub-issue.sh` | 止めない | パスが変数やスキルの導入先で変わり、先頭一致で拾えない。DELETE → POST で元に戻せるため、安全上の確認の対象（元に戻せない・公開範囲・保護設定・秘密情報）には当たらない。ただしベースの AGENTS.md の承認境界（既存の人間承認ゲートを緩めない）により、対象提示後の明示承認は維持する（起動時の「確認なしで」では省かない。SKILL.md の Step 2・Step 3 に実行コマンドへ結びつけて書く）。止めるなら PreToolUse hook でスクリプト名を見る |
-| `apply-owner-relabel.sh` | 止めない | パスが変数やスキルの導入先で変わり、先頭一致で拾えない。ラベルは付け直せるため、安全上の確認の対象（元に戻せない・公開範囲・保護設定・秘密情報）には当たらない。ただし誤って外すと人の作業が自動実装の対象になるため、対象提示後の明示承認を維持する（起動時の「確認なしで」では省かない）。本文のハッシュで承認後の差し替えは検知するが、承認の有無そのものは実行側で検査できない。止めるなら PreToolUse hook でスクリプト名を見る |
 
 止められない形が残る。変数・置換・リダイレクト・制御構文を含む 1 本のシェルスクリプトは、分割されず先頭一致に当たらない（`N=1; gh project item-delete "$N" … 2>&1` は 3 回中 3 回実行された）。ruleset・リポジトリ設定の書き込みの網羅は、PreToolUse hook（`agent-guard.sh` の repo-settings。いまは subagent セッションのみ）とサーバー側の ruleset に任せる。
 
