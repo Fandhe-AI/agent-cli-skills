@@ -302,7 +302,7 @@ fi
 # ライブラリは対の reassign-sub-issue.sh の存在まで確認したうえで、reassign_one /
 # require_plan_array と REASSIGN_SCRIPT を定義する。欠落していれば非ゼロを返すので中断する。
 # このフェンスで set -euo pipefail を使ってはならない（理由は reassign-lib.sh 冒頭のコメント参照。
-# set -e があると reassign_one 内の `status=$?` 退避に到達せず、Issue #335 の欠陥が再発する）
+# set -e があると reassign_one 内の `rc=$?` 退避に到達せず、非ゼロ終了を見落とす欠陥が再発する）
 source "${REASSIGN_LIB}" || exit 1
 
 # 計画配列の存在・型ガード（fail-closed）。詳細は reassign-lib.sh の require_plan_array を参照
@@ -319,35 +319,35 @@ for ENTRY in "${REASSIGN_PLAN[@]}"; do
   IFS=' ' read -r ISSUE_NUMBER OLD_PARENT NEW_PARENT <<< "${ENTRY}"
   # `if reassign_one ...; then ... fi` の形にしてはならない。条件が偽で else が無い場合、
   # `fi` の直後の $? は 0 になり（実測済み）、失敗が「成功」として読まれて
-  # (a)/(b)/(c) の判定も中断もすべて素通りする。`|| status=$?` で明示的に退避する。
-  status=0
+  # (a)/(b)/(c) の判定も中断もすべて素通りする。`|| rc=$?` で明示的に退避する。
+  rc=0
   reassign_one --issue "${ISSUE_NUMBER}" \
                --old-parent "${OLD_PARENT}" \
-               --new-parent "${NEW_PARENT}" || status=$?
-  if (( status == 0 )); then
+               --new-parent "${NEW_PARENT}" || rc=$?
+  if (( rc == 0 )); then
     continue
   fi
-  if (( status == 9 )); then
+  if (( rc == 9 )); then
     # (b) cross-repository 親。棚卸し対象から除外して次へ（Step 9 の要確認事項へ記載）
     SKIPPED+=("${ISSUE_NUMBER}")
     continue
   fi
-  if (( status == 10 )); then
+  if (( rc == 10 )); then
     # (c) 補償復旧が成功し旧親へ復帰済み（本来の付け替えは未達）。fatal にせず要確認事項へ
     # 記録して次の 1 件へ進む。exit 10 を中断扱いにすると残りの REASSIGN_PLAN が未処理のまま
     # 中断し、Step 4 の孤児処理・Step 9 の報告経路自体がスキップされてしまう
     NEEDS_REVIEW+=("#${ISSUE_NUMBER}: exit=10 restored — 旧親 #${OLD_PARENT} へ復帰済み。新親 #${NEW_PARENT} への付け替えは未達")
     continue
   fi
-  if (( status == 11 )); then
+  if (( rc == 11 )); then
     # (c) DELETE 後、第三者が別親を設定済みのため補償せず見送り。同一コマンドでの再実行禁止を
     # 記録に残したうえで、fatal にせず次の 1 件へ進む
     NEEDS_REVIEW+=("#${ISSUE_NUMBER}: exit=11 third-party-parent — 旧親 #${OLD_PARENT} から DELETE 済み、第三者が別親を設定済み。同じコマンドで再実行禁止。stderr の実測親を確認しユーザー承認のうえ再実行すること")
     continue
   fi
   # (a) それ以外（exit 1-8。9・10・11 を除く）は握り潰さず中断する。原因を解消してから再実行する
-  echo "エラー: #${ISSUE_NUMBER} の付け替えが exit ${status} で失敗した。中断する" >&2
-  exit "${status}"
+  echo "エラー: #${ISSUE_NUMBER} の付け替えが exit ${rc} で失敗した。中断する" >&2
+  exit "${rc}"
 done
 if (( ${#SKIPPED[@]} > 0 )); then
   echo "対象外（cross-repository 親）: ${SKIPPED[*]}" >&2
@@ -521,7 +521,7 @@ fi
 # ライブラリは対の reassign-sub-issue.sh の存在まで確認したうえで、reassign_one /
 # require_plan_array と REASSIGN_SCRIPT を定義する。欠落していれば非ゼロを返すので中断する。
 # このフェンスで set -euo pipefail を使ってはならない（理由は reassign-lib.sh 冒頭のコメント参照。
-# set -e があると reassign_one 内の `status=$?` 退避に到達せず、Issue #335 の欠陥が再発する）
+# set -e があると reassign_one 内の `rc=$?` 退避に到達せず、非ゼロ終了を見落とす欠陥が再発する）
 source "${REASSIGN_LIB}" || exit 1
 
 # Step 3 と同じガードを同じ関数で行う（非対称を作らない）
@@ -533,27 +533,27 @@ for ENTRY in "${ORPHAN_PLAN[@]}"; do
   # ENTRY は "<orphan-issue> <phase-parent>" 形式
   IFS=' ' read -r ORPHAN_NUMBER PHASE_NUMBER <<< "${ENTRY}"
   # Step 3 と同じ理由で `if ...; then ... fi` は使わない（`fi` 直後の $? は 0 になる）
-  status=0
-  reassign_one --issue "${ORPHAN_NUMBER}" --new-parent "${PHASE_NUMBER}" || status=$?
-  if (( status == 0 )); then
+  rc=0
+  reassign_one --issue "${ORPHAN_NUMBER}" --new-parent "${PHASE_NUMBER}" || rc=$?
+  if (( rc == 0 )); then
     continue
   fi
-  if (( status == 9 )); then
+  if (( rc == 9 )); then
     SKIPPED_ORPHANS+=("${ORPHAN_NUMBER}")
     continue
   fi
-  if (( status == 10 )); then
+  if (( rc == 10 )); then
     # Step 3 と同じ (c) 扱い。孤児経路は --old-parent を渡さないため通常は起こり得ないが、
     # ループ構造を Step 3 と非対称にしないため同じ分岐を持つ
     NEEDS_REVIEW_ORPHANS+=("#${ORPHAN_NUMBER}: exit=10 restored — 補償復旧が発生。Phase 親 #${PHASE_NUMBER} への紐付けは未達。実状態を確認すること")
     continue
   fi
-  if (( status == 11 )); then
+  if (( rc == 11 )); then
     NEEDS_REVIEW_ORPHANS+=("#${ORPHAN_NUMBER}: exit=11 third-party-parent — 第三者が別親を設定済み。同じコマンドで再実行禁止。stderr の実測親を確認しユーザー承認のうえ再実行すること")
     continue
   fi
-  echo "エラー: #${ORPHAN_NUMBER} の再配置が exit ${status} で失敗した。中断する" >&2
-  exit "${status}"
+  echo "エラー: #${ORPHAN_NUMBER} の再配置が exit ${rc} で失敗した。中断する" >&2
+  exit "${rc}"
 done
 if (( ${#SKIPPED_ORPHANS[@]} > 0 )); then
   echo "対象外（cross-repository 親）: ${SKIPPED_ORPHANS[*]}" >&2
@@ -679,7 +679,7 @@ Step 2 で「除去」または「除去 + 前提追記」と判定し、この�
 
 「除去」は `--no-prereq-needed`、「除去 + 前提追記」は `--prereq` で呼ぶ（どちらか一方が必須）。`--no-prereq-needed` は本文を編集せず、`owner:human` を除去して外れたことを読み直して確認するだけで、ラベルが既に無ければ本文のハッシュだけを承認時と照合し、一致すれば何もしない（違えば付け直さずに exit 5 で止まる）。どちらの経路にも `--root <Step 1 で確定したルートの番号>` を渡す（Step 2 の `--dry-run` と同じ番号。`--prereq` はこのルートの下で前提の Phase を判定し直し、対象か前提がこのルートの下に無ければ exit 11 で止まる）。
 
-どちらも `--expect-body-sha256 <対象提示時の body_sha256>` を渡す。実行時の本文のハッシュが違えば、何も変更せず止まる（承認した本文と別の本文へ書かない）。`--prereq` のスクリプトは issue 1 件ごとに、`## 前提` へ `- #N` を追記 → 本文を読み直して確認 → `owner:human` を除去、の順を 1 プロセスで固定して行う。追記に失敗した、または読み直しで前提を確認できないときは、ラベルを外さず非ゼロで終了する。除去のあとにもう一度読み直し、ラベルが外れたことと、本文が確認済みの本文（`--no-prereq-needed` は承認時の本文）のままであることを確かめる。除去の `gh issue edit` が非ゼロで終わっても（反映後に通信が切れた等）同じく読み直し、ラベルが残っていれば exit 8、外れていれば成功時と同じ確認へ進み、読み直せなければ付け直して exit 9（付け直せなければ exit 10）で止まる。ラベルが残って見えたときは、反映の遅れを除くため少し待ってもう 1 回だけ取り直してから exit 8 と判定する。exit 8 の再実行の前には、`gh issue view` で実際のラベルを確かめる（遅れて外れていることがある）。本文が違えば `owner:human` を付け直し、付いたことを読み直して確かめてから exit 5 で止まる（成功扱いにしない）。付け直せない、または付いたことを確認できないときは exit 10 で、ラベルが外れたままなので最優先で Step 9 の要確認事項に載せ、ユーザーに報告して付け直してもらう。既存の本文は保持し、`## 前提` 節があればそこへ追記し、無ければ節を足す（コードフェンス内の見出しは節とみなさない）。同じ `- #N` があれば重ねない。本文を取得してから書くまでに本文が変わっていれば、上書きせず止まる（API に条件付き更新が無いため、この照合と書き込みの間の第三者の編集は検知できない。残余リスクは `scripts/apply-owner-relabel.sh` の冒頭コメントに書いてある）。再実行が同じ結果になるのは本文が変わっていないときだけで、本文を編集した後の失敗（exit 8 等）の再実行は、`--dry-run` で新しいハッシュを得て提案と承認からやり直す。外すラベルは `owner:human` だけで、`owner:joint` には触れない。
+どちらも `--expect-body-sha256 <対象提示時の body_sha256>` を渡す。実行時の本文のハッシュが違えば、何も変更せず止まる（承認した本文と別の本文へ書かない）。`--prereq` のスクリプトは issue 1 件ごとに、`## 前提` へ `- #N` を追記 → 本文を読み直して確認 → `owner:human` を除去、の順を 1 プロセスで固定して行う。追記に失敗した、または読み直しで前提を確認できないときは、ラベルを外さず非ゼロで終了する。除去のあとにもう一度読み直し、ラベルが外れたことと、本文が確認済みの本文（`--no-prereq-needed` は承認時の本文）のままであることを確かめる。除去の `gh issue edit` が非ゼロで終わっても（反映後に通信が切れた等）同じく読み直し、ラベルが残っていれば exit 8、外れていれば成功時と同じ確認へ進み、読み直せなければ付け直して exit 9（付け直せなければ exit 10）で止まる。ラベルが残って見えたときは、除去の終了コードによらず、反映の遅れを除くため少し待ってもう 1 回だけ取り直してから判定する（2 回とも残っていれば、除去が非ゼロなら exit 8、0 なら exit 9）。exit 8 と exit 9 の再実行の前には、`gh issue view` で実際のラベルを確かめる（遅れて外れていることがある）。本文が違えば `owner:human` を付け直し、付いたことを読み直して確かめてから exit 5 で止まる（成功扱いにしない）。付け直せない、または付いたことを確認できないときは exit 10 で、ラベルが外れたままなので最優先で Step 9 の要確認事項に載せ、ユーザーに報告して付け直してもらう。既存の本文は保持し、`## 前提` 節があればそこへ追記し、無ければ節を足す（コードフェンス内の見出しは節とみなさない）。同じ `- #N` があれば重ねない。本文を取得してから書くまでに本文が変わっていれば、上書きせず止まる（API に条件付き更新が無いため、この照合と書き込みの間の第三者の編集は検知できない。残余リスクは `scripts/apply-owner-relabel.sh` の冒頭コメントに書いてある）。再実行が同じ結果になるのは本文が変わっていないときだけで、本文を編集した後の失敗（exit 8 等）の再実行は、`--dry-run` で新しいハッシュを得て提案と承認からやり直す。外すラベルは `owner:human` だけで、`owner:joint` には触れない。
 
 ```bash
 # apply-owner-relabel.sh を 3 レイアウトから解決する（存在確認は -f のみ。vendoring で実行ビットが落ちても見つける）
@@ -694,8 +694,8 @@ for CANDIDATE in \
   fi
 done
 if [[ -z "${OWNER_RELABEL}" ]]; then
-  echo "エラー: apply-owner-relabel.sh が見つからない（3 レイアウトいずれにも存在しない）" >&2
-  exit 1
+  echo "エラー: apply-owner-relabel.sh が見つからない（3 レイアウトいずれにも存在しない）。何も起動しない" >&2
+  exit 12
 fi
 
 # 承認された対象。要素は '<owner/repo> <root> <issue> <前提にする issue>[,<前提にする issue>…] <body-sha256>' か
@@ -716,6 +716,11 @@ if (( ${#OWNER_PLAN[@]} == 0 )); then
 fi
 
 for ENTRY in "${OWNER_PLAN[@]}"; do
+  # read は 1 行目だけを読み、残りの行を黙って捨てるので、改行（CR・LF）を含む要素は読む前に止める
+  if [[ "${ENTRY}" == *$'\n'* || "${ENTRY}" == *$'\r'* ]]; then
+    echo "エラー: 計画の要素に改行（CR・LF）がある（1 要素は 1 行で書く）。中断する" >&2
+    exit 1
+  fi
   IFS=' ' read -r REPO_SLUG ROOT_NUMBER ISSUE_NUMBER PREREQS BODY_SHA EXTRA <<< "${ENTRY}"
   REPO_OWNER="${REPO_SLUG%%/*}"
   REPO_NAME="${REPO_SLUG#*/}"
@@ -724,20 +729,20 @@ for ENTRY in "${OWNER_PLAN[@]}"; do
     echo "エラー: 計画の要素が不正（owner/repo、ルートと issue 番号と前提の番号は正整数、前提なしは none、末尾は 64 桁の小文字 16 進）。中断する" >&2
     exit 1
   fi
-  status=0
+  rc=0
   if [[ "${PREREQS}" == "none" ]]; then
-    bash "${OWNER_RELABEL}" --issue "${ISSUE_NUMBER}" --root "${ROOT_NUMBER}" --no-prereq-needed --expect-body-sha256 "${BODY_SHA}" --repo "${REPO_SLUG}" || status=$?
+    bash "${OWNER_RELABEL}" --issue "${ISSUE_NUMBER}" --root "${ROOT_NUMBER}" --no-prereq-needed --expect-body-sha256 "${BODY_SHA}" --repo "${REPO_SLUG}" || rc=$?
   else
-    bash "${OWNER_RELABEL}" --issue "${ISSUE_NUMBER}" --root "${ROOT_NUMBER}" --prereq "${PREREQS}" --expect-body-sha256 "${BODY_SHA}" --repo "${REPO_SLUG}" || status=$?
+    bash "${OWNER_RELABEL}" --issue "${ISSUE_NUMBER}" --root "${ROOT_NUMBER}" --prereq "${PREREQS}" --expect-body-sha256 "${BODY_SHA}" --repo "${REPO_SLUG}" || rc=$?
   fi
-  if (( status != 0 )); then
-    echo "エラー: ${REPO_SLUG}#${ISSUE_NUMBER} の owner ラベル再判定が exit ${status} で失敗した。中断する" >&2
-    exit "${status}"
+  if (( rc != 0 )); then
+    echo "エラー: ${REPO_SLUG}#${ISSUE_NUMBER} の owner ラベル再判定が exit ${rc} で失敗した。中断する" >&2
+    exit "${rc}"
   fi
 done
 ```
 
-**出力と終了コード。** 終了コードの意味は `scripts/apply-owner-relabel.sh` の冒頭コメントが正本で、ここへ写さない。stdout の `result=` 行は `result=<applied|unchanged|dry-run> issue=<n> prereqs=<a,b|none> body=<…> label=<…>` で、`--dry-run` では最終行に `body_sha256=<hex>` が続く。非ゼロ終了はその issue でループごと中断し、Step 9 の要確認事項へ転記する（exit 5 は除去後の再確認で付け直した場合を含む）。中断した時点で `OWNER_PLAN` の残りは実行されないので、残り全件も承認済み・未適用として要確認事項へ載せる。このスクリプトの承認は実行側では止められない（承認の有無を検査する仕組みが無い）ので、上の実行条件を必ず守る。
+**出力と終了コード。** 終了コードの意味は `scripts/apply-owner-relabel.sh` の冒頭コメントが正本で、ここへ写さない。stdout の `result=` 行は `result=<applied|unchanged|dry-run> issue=<n> prereqs=<a,b|none> body=<…> label=<…>` で、`--dry-run` では最終行に `body_sha256=<hex>` が続く。非ゼロ終了はその issue でループごと中断し、Step 9 の要確認事項へ転記する（exit 5 は除去後の再確認で付け直した場合を含む）。中断した時点で `OWNER_PLAN` の残りは実行されないので、残り全件も承認済み・未適用として要確認事項へ載せる。計画を流し直すときは、適用済みの要素を計画から外す。中断で流し直すときは、未実行の要素だけを渡す（中断させた要素は、その終了コードの扱いに従って別に判断する）。フェンス自身の失敗（`apply-owner-relabel.sh` が見つからない）は exit 12 で、スクリプトの終了コードと区別する（何も起動していない）。計画の要素に改行（CR・LF）があれば、スクリプトを起動せず exit 1 で止まる（形式の誤りと同じ扱い）。このスクリプトの承認は実行側では止められない（承認の有無を検査する仕組みが無い）ので、上の実行条件を必ず守る。
 
 ### Step 8: ルート issue 本文の管理ブロックを更新する（既存本文は保持）
 
@@ -823,15 +828,15 @@ if [[ -z "${UPDATE_ROOT_BODY}" ]]; then
 fi
 
 # echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする
-status=0
+rc=0
 bash "${UPDATE_ROOT_BODY}" \
   --root "${ROOT_NUMBER}" --granularity "${GRANULARITY}" \
   --reassigned "${REASSIGNED_COUNT}" --orphans "${ORPHAN_COUNT}" \
   --labels "${LABEL_SYNC_COUNT}" --new-phases "${NEW_PHASE_COUNT}" \
-  --split "${SPLIT_COUNT}" || status=$?
-if (( status != 0 )); then
-  echo "exit=${status}" >&2
-  exit "${status}"
+  --split "${SPLIT_COUNT}" || rc=$?
+if (( rc != 0 )); then
+  echo "exit=${rc}" >&2
+  exit "${rc}"
 fi
 ```
 
@@ -902,8 +907,8 @@ Step 4 のループ自体が fatal 扱いせず継続する**ため（終了コ�
   （補償復旧成功）で要確認事項へ記録された issue は、承認範囲内の逆操作として旧親（closed）
   配下へ意図的に復帰しているため、この確認の例外として扱う。** 単独では「残置」に見えるので、
   Step 9 の要確認事項の記録と突き合わせて exit 10 由来であることを確認する
-- owner ラベルを適用した場合は、issue ごとに `scripts/apply-owner-relabel.sh` の終了コードと `result=` 行を確認し、`gh issue view "${N}" --repo <owner/repo> --json body,labels` で `owner:human` が外れていること（前提追記ありは本文に `## 前提` の `- #N` があること、前提追記なしは本文が変わっていないこと）を確かめる。ラベルが残る issue は次のものだけで、すべて Step 9 の要確認事項に載っていること: 非ゼロで終了したもの（exit 1〜9・11。何も書かずに止まった〔exit 1〜5・11〕・本文の編集に失敗した・読み直しで前提か書いた本文を確認できなかった（どちらもラベルに触れていない）〔exit 6・7〕・除去を試みたが 2 回取り直しても残っていた〔exit 8〕・除去が成功扱いなのに残っていた〔exit 9〕・除去後の再確認で付け直した〔exit 5・9〕のいずれか。個々の意味は `scripts/apply-owner-relabel.sh` の冒頭コメントの終了コード表）と、Step 7.5 のループが最初の非ゼロ終了で中断したために実行されなかった計画の残り全件（承認済みだが未適用として載せる）。exit 10 は付け直せずラベルが外れたままなので、`owner:human` が付いているかを確かめ、外れていればユーザーに報告して付け直してもらう。exit 8 は除去が遅れて反映されることがあるので、実際のラベルを確かめてから再実行を決める。`--no-prereq-needed` でラベルが既に無く本文が承認時と違った exit 5 は、ラベルは元から外れていて付け直さない（本文の変化を報告する）
-- Step 3 / Step 4 で呼んだ `reassign-sub-issue.sh` の各回について、`echo "exit=${status}"`
+- owner ラベルを適用した場合は、issue ごとに `scripts/apply-owner-relabel.sh` の終了コードと `result=` 行を確認し、`gh issue view "${N}" --repo <owner/repo> --json body,labels` で `owner:human` が外れていること（前提追記ありは本文に `## 前提` の `- #N` があること、前提追記なしは本文が変わっていないこと）を確かめる。ラベルが残る issue は次のものだけで、すべて Step 9 の要確認事項に載っていること: 非ゼロで終了したもの（exit 1〜9・11。何も書かずに止まった〔exit 1〜5・11〕・本文の編集に失敗した・読み直しで前提か書いた本文を確認できなかった（どちらもラベルに触れていない）〔exit 6・7〕・除去を試みたが 2 回取り直しても残っていた〔exit 8〕・除去が成功扱いなのに残っていた〔exit 9〕・除去後の再確認で付け直した〔exit 5・9〕のいずれか。個々の意味は `scripts/apply-owner-relabel.sh` の冒頭コメントの終了コード表）と、Step 7.5 のループが最初の非ゼロ終了で中断したために実行されなかった計画の残り全件（承認済みだが未適用として載せる。フェンスが exit 12 で起動前に止まった場合は計画の全件）。exit 10 は付け直せずラベルが外れたままなので、`owner:human` が付いているかを確かめ、外れていればユーザーに報告して付け直してもらう。exit 8 は除去が遅れて反映されることがあるので、実際のラベルを確かめてから再実行を決める。除去が成功扱いなのに残っていた exit 9 も同じく、再実行の前に実際のラベルを確かめる（2 回取り直しても残っていたが、遅れて外れていることがある）。`--no-prereq-needed` でラベルが既に無く本文が承認時と違った exit 5 は、ラベルは元から外れていて付け直さない（本文の変化を報告する）
+- Step 3 / Step 4 で呼んだ `reassign-sub-issue.sh` の各回について、`echo "exit=${rc}"`
   の値と `result=` 行を確認する。非ゼロ終了があれば Step 9 の要確認事項へ反映されているか確認する。
   加えて、**exit 1〜8（9・10・11 を除く）**の fatal 系はコードブロック自体の終了ステータスが
   非ゼロで返ること（`echo` を最後のコマンドにして握り潰していないこと）を確認する。

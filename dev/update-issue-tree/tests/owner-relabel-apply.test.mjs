@@ -851,13 +851,6 @@ test('付け直しが成功扱いなのに付いていない・付け直し後�
   assert.equal(edited.status, 10)
 })
 
-test('除去後のラベル残りは exit 9 のまま（付け直しは試みず、再試行もしない）', () => {
-  const r = run(NOPRE, { body: 'x\n' }, (s) => s.flag('label.stuck'))
-  assert.equal(r.status, 9)
-  assert.equal(count(r.log, ADD), 0)
-  assert.deepEqual(r.sleeps, [])
-})
-
 // 除去後の確認の取得とラベル解析は、一時的な失敗なら短い間隔で 1 回だけ再試行し、それでも確認できなければ付け直す。
 // 取得の番号は経路で違う（編集ありの --prereq は 4・5、宣言済みの --prereq は 3・4、--no-prereq-needed は 2・3）。
 const RETRY = [
@@ -865,6 +858,67 @@ const RETRY = [
   { name: '--prereq（宣言済み）', args: ARGS, body: '## 前提\n\n- #20\n', k: 3 },
   { name: '--no-prereq-needed', args: NOPRE, body: 'x\n', k: 2 },
 ]
+
+// ---- 除去が 0 で終わったのに、取り直すとラベルが残って見えるとき ----
+// 反映の遅れで残って見えるだけのことがあるので、非ゼロの経路と同じく短い間隔をあけてもう 1 回だけ取り直してから判定する。
+// 外れていれば成功時と同じ確認へ進み、2 回とも残っていれば exit 9（付け直さない）。
+test('除去が 0 で 1 回目の取り直しにラベルが残っていても、2 回目で外れていれば成功時と同じ確認へ進み exit 0（3 経路・待ちは 1 回）', () => {
+  for (const { name, args, body, k } of RETRY) {
+    const r = run(args, { body }, (s) => { s.flag('label.stuck'); s.set(`get_${k + 1}.unlabel`, 'owner:human') })
+    assert.equal(r.status, 0, `${name}: ${r.stderr}`)
+    assert.match(r.stdout, /result=applied .* label=removed/, name)
+    assert.equal(count(r.log, REMOVE), 1, name)
+    assert.equal(count(r.log, ADD), 0, `${name}: 付け直さない`)
+    assert.deepEqual(r.labels, [], name)
+    assert.deepEqual(r.sleeps, ['0'], `${name}: 待ちはちょうど 1 回`)
+    // 2 回目の取り直しで本文が変わっていれば、成功時と同じく付け直して exit 5
+    const changed = run(args, { body }, (s) => { s.flag('label.stuck'); s.set(`get_${k + 1}.unlabel`, 'owner:human'); s.set(`get_${k + 1}.body`, `${SECRET}\n`) })
+    assert.equal(changed.status, 5, `${name}: ${changed.stderr}`)
+    assert.equal(count(changed.log, ADD), 1, `${name}: 付け直した`)
+    assert.ok(!changed.stderr.includes(SECRET) && !changed.stdout.includes(SECRET), `${name}: 本文を出力しない`)
+  }
+})
+
+test('除去が 0 で 2 回取り直してもラベルが残る → exit 9（付け直さない・待ちは 1 回・再実行の前に実際のラベルを確かめる）', () => {
+  for (const { name, args, body } of RETRY) {
+    const r = run(args, { body }, (s) => s.flag('label.stuck'))
+    assert.equal(r.status, 9, `${name}: ${r.stderr}`)
+    assert.equal(count(r.log, ADD), 0, `${name}: 付け直さない`)
+    assert.deepEqual(r.labels, ['owner:human'], name)
+    assert.deepEqual(r.sleeps, ['0'], `${name}: 待ちはちょうど 1 回`)
+    assert.match(r.stderr, /実際のラベルを確かめる/, name)
+    assert.ok(!/result=/.test(r.stdout), `${name}: 成功扱いにしない`)
+    const after = r.log.slice(idx(r.log, REMOVE) + 1).filter((l) => /^api .*\/issues\/5$/.test(l))
+    assert.equal(after.length, 2, `${name}: 除去の後の取り直しが 2 回でない`)
+  }
+})
+
+test('除去が 0 でラベルが残って見え、2 回目の取り直しが失敗 → 付け直して exit 9（非ゼロの経路と同じ・3 経路）', () => {
+  for (const { name, args, body, k } of RETRY) {
+    for (const flag of [`get_${k + 1}.fail`, `get_${k + 1}.labelsbad`]) {
+      const r = run(args, { body }, (s) => { s.flag('label.stuck'); s.flag(flag) })
+      assert.equal(r.status, 9, `${name} ${flag}: ${r.stderr}`)
+      assert.equal(count(r.log, ADD), 1, `${name} ${flag}: 付け直しを試みる`)
+      assert.deepEqual(r.labels, ['owner:human'], name)
+    }
+  }
+})
+
+test('除去が 0 のとき、確認の再試行と残って見えたときの取り直しを合わせても待ちは最大 2 回', () => {
+  for (const { name, args, body, k } of RETRY) {
+    const r = run(args, { body }, (s) => { s.flag('label.stuck'); s.flag(`get_${k}.fail`) })
+    assert.equal(r.status, 9, `${name}: ${r.stderr}`)
+    assert.deepEqual(r.sleeps, ['0', '0'], `${name}: 待ちは 2 回`)
+    assert.equal(count(r.log, ADD), 0, name)
+  }
+})
+
+test('/bin/bash（3.2）でも、除去が 0 で 2 回目に外れていれば exit 0、残れば exit 9', () => {
+  const bash = '/bin/bash'
+  assert.equal(run(NOPRE, { body: 'x\n' }, (s) => { s.flag('label.stuck'); s.set('get_3.unlabel', 'owner:human') }, { bash }).status, 0)
+  assert.equal(run(ARGS, { body: 'x\n' }, (s) => { s.flag('label.stuck'); s.set('get_5.unlabel', 'owner:human') }, { bash }).status, 0)
+  assert.equal(run(NOPRE, { body: 'x\n' }, (s) => s.flag('label.stuck'), { bash }).status, 9)
+})
 
 test('除去後の確認の取得・ラベル解析が 1 回だけ失敗しても再試行で成功し、付け直さず exit 0（3 経路・待ちは 1 回）', () => {
   for (const { name, args, body, k } of RETRY) {
@@ -1296,4 +1350,50 @@ test('--no-prereq-needed: ラベルが既に無く本文が承認時と違えば
     assert.equal(ok.stdout.trim(), 'result=unchanged issue=5 prereqs=none body=unchanged label=absent')
   }
   assert.equal(run(NOPRE, { body: 'x\n', labels: [] }, undefined, { expect: OLD, bash: '/bin/bash' }).status, 5)
+})
+
+// ---- 対象がルート自身（--prereq） ----
+// ルートは子孫の完了を待つので、ルート自身に前提を足しても依存として効くかを Phase の順で確かめられない。祖先を辿る前に止める
+// （ルートの親の取得失敗や別リポジトリの親で exit 2 にせず、ルートより上も取得しない）。
+const ROOT_SELF = ['--issue', '5', '--prereq', '20', '--root', '5']
+
+test('--prereq で対象が --root のルート自身 → 祖先を辿る前に exit 11、何も書かない（--dry-run も同じ）', () => {
+  const parents = [
+    ['親の取得に失敗する', { parent_issue_url: 'https://api.github.com/repos/o/r/issues/9' }],
+    ['親が別リポジトリ', { parent_issue_url: 'https://api.github.com/repos/o/other/issues/9' }],
+    ['親なし', { parent_issue_url: null }],
+  ]
+  for (const [why, targetExtra] of parents) {
+    for (const extra of [[], ['--dry-run']]) {
+      const r = run([...ROOT_SELF, ...extra], { body: 'x\n', targetExtra })
+      assert.equal(r.status, 11, `${why} ${extra}: ${r.stderr}`)
+      assert.match(r.stderr, /ルート自身/, why)
+      assert.equal(r.log.filter((l) => /^issue /.test(l)).length, 0, `${why}: 書き込みをした`)
+      assert.ok(!r.log.some((l) => /^api .*\/issues\/9$/.test(l)), `${why}: ルートより上を取得した`)
+      assert.ok(!r.log.some((l) => /sub_issues/.test(l)), `${why}: Phase の判定へ進んだ`)
+    }
+  }
+  // 陽性対照: --no-prereq-needed は木を辿らないので、対象がルートでも外せる
+  const ok = run(['--issue', '5', '--no-prereq-needed', '--root', '5'], { body: 'x\n', targetExtra: { parent_issue_url: null } })
+  assert.equal(ok.status, 0, ok.stderr)
+  assert.equal(count(ok.log, REMOVE), 1)
+  assert.equal(run([...ROOT_SELF], { body: 'x\n', targetExtra: { parent_issue_url: null } }, null, { bash: '/bin/bash' }).status, 11)
+})
+
+// ---- 対象の題名が文字列でない（--prereq） ----
+// 題名はタスク ID の照合に使う。文字列でない応答を空の題名として飛ばすと、照合しないまま前提を書いてしまう。
+test('--prereq で対象の題名が文字列でない → exit 2（応答の形の不正）、何も書かない（題名は出さない）', () => {
+  for (const title of [123, null, false, ['T-1'], { s: 'T-1' }]) {
+    for (const extra of [[], ['--dry-run']]) {
+      const r = run([...ARGS, ...extra], { body: 'x\n', targetExtra: { title } })
+      assert.equal(r.status, 2, `${JSON.stringify(title)} ${extra}: ${r.stderr}`)
+      assert.match(r.stderr, /題名/, JSON.stringify(title))
+      assert.equal(r.log.filter((l) => /^issue /.test(l)).length, 0, `${JSON.stringify(title)}: 書き込みをした`)
+      assert.ok(!r.stderr.includes('T-1'), '題名を出力した')
+    }
+  }
+  // 陽性対照: 文字列の題名なら適用する。--no-prereq-needed は題名を使わないので判定しない
+  assert.equal(run(ARGS, { body: 'x\n', targetExtra: { title: '手順書' } }).status, 0)
+  assert.equal(run(NOPRE, { body: 'x\n', targetExtra: { title: 123 } }).status, 0)
+  assert.equal(run(ARGS, { body: 'x\n', targetExtra: { title: 123 } }, null, { bash: '/bin/bash' }).status, 2)
 })

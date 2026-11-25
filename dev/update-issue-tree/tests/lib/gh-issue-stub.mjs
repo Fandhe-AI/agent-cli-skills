@@ -133,7 +133,7 @@ exit 1
  * @param {string[]} [fixture.labels] 対象の現在のラベル
  * @param {string} [fixture.state] 'open' | 'closed'
  * @param {boolean} [fixture.isPr] 対象を PR として返す
- * @param {object} [fixture.targetExtra] 対象の基底 JSON へ足す（number・repository_url の食い違いの再現）
+ * @param {object} [fixture.targetExtra] 対象の基底 JSON へ足す（number・repository_url の食い違い・文字列でない題名の再現。題名の既定は 'タスク'）
  * @param {Object<number, object>} [fixture.others] 前提にする issue の番号 → 追加フィールド（既定は open の issue）
  * @param {Object<number, number[]>} [fixture.subs] 親の番号 → sub_issues の並び（省略した親は、親がその番号の issue を番号の昇順で並べる）
  *
@@ -160,11 +160,11 @@ export function createIssueStub(fixture) {
   const withParent = (extra) => ('parent_issue_url' in extra ? {} : { parent_issue_url: parentUrl(2) })
   const others = { 1: { parent_issue_url: null }, 2: { parent_issue_url: parentUrl(1) }, ...f.others }
   const issues = {
-    [f.target]: { number: f.target, state: f.state, repository_url: REPO_URL, ...(f.isPr ? { pull_request: { url: 'x' } } : {}), ...withParent(f.targetExtra), ...f.targetExtra },
+    [f.target]: { number: f.target, title: 'タスク', state: f.state, repository_url: REPO_URL, ...(f.isPr ? { pull_request: { url: 'x' } } : {}), ...withParent(f.targetExtra), ...f.targetExtra },
   }
   for (const [n, extra] of Object.entries(others)) {
     if (Number(n) === f.target) continue
-    issues[n] = { number: Number(n), state: 'open', repository_url: REPO_URL, ...withParent(extra), ...extra }
+    issues[n] = { number: Number(n), title: 'タスク', state: 'open', repository_url: REPO_URL, ...withParent(extra), ...extra }
   }
   for (const [n, json] of Object.entries(issues)) put(`issue_${n}.json`, JSON.stringify(json))
   // sub_issues の並び（親ごと）。fixture.subs が無い親は、親がその番号の issue を番号の昇順で並べる

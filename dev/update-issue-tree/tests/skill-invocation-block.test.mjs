@@ -384,15 +384,15 @@ test('両ブロックとも if/fi で返り値を判定していない（$? が 
       /if\s+reassign_one[\s\S]*?;\s*then/,
       `${label}: if reassign_one ...; then の形は fi 直後の $? が 0 になるため使えない`,
     )
-    // `|| status=$?` の退避は呼び出し側ループの契約。ライブラリ本体は同じ役割を
-    // `status=$?` 単独（bash 起動の直後）で果たすため、この要求の対象外とする。
+    // `|| rc=$?` の退避は呼び出し側ループの契約。ライブラリ本体は同じ役割を
+    // `rc=$?` 単独（bash 起動の直後）で果たすため、この要求の対象外とする。
     if (label !== 'reassign-lib.sh') {
-      assert.match(code, /\|\|\s*status=\$\?/, `${label}: || status=$? による明示的な退避が必要`)
+      assert.match(code, /\|\|\s*rc=\$\?/, `${label}: || rc=$? による明示的な退避が必要`)
     }
   }
 })
 
-// set -e があると reassign_one 内の `status=$?` 退避に到達せず、Issue #335 の欠陥が再発する。
+// set -e があると reassign_one 内の `rc=$?` 退避に到達せず、非ゼロ終了を見落とす欠陥が再発する。
 // 「非ゼロを握り潰さないため」の設定が、まさにその見落としを作り直す形になっているのを防ぐ。
 test('reassign-lib.sh と両フェンスが set -e / set -o errexit を使っていない（#335 の再発防止）', () => {
   const targets = [
