@@ -769,15 +769,15 @@ fi
 |------|------|----------------------|
 | 0 | 数えた | `humans=` が 1 以上なら表、0 なら「人の作業なし。そのまま実行できる」 |
 | 1 | 状態ファイル・引数の不正、`human-blockers.sh` が見つからない | 「未計測（状態ファイルを読めない等の理由）」 |
-| 2 | 前提不備（`jq` が無い〔このフェンスが先に確かめる〕、`gh` が無い、`tree-lib.sh` を読み込めない） | 「未計測（理由）」 |
+| 2 | 前提不備（`jq` が無い〔このフェンスが先に確かめる〕、`gh` が無い、`tree-lib.sh` を読み込めない、同梱の `scripts/declared-deps-filter.jq` が無い・読めない・空） | 「未計測（理由）」 |
 | 3 | GitHub の読み取りか jq の失敗（ツリー・issue・ツリー外の前提の取得、依存の抽出、`repository_url` が無い・文字列でない・API の URL の形式でない sub-issue。失敗した issue を依存なしとして数え続けない） | 「未計測（取得に失敗した）」。原因を直してフェンスを再実行してよい |
-| 4 | このスクリプトと同じ配布元に implement-issue-tree が無い（または `--print-filter` が失敗した・空を返した）。同じ配布元とは、`human-blockers.sh` の物理パス（symlink を解決した実体の場所）から見た兄弟の `implement-issue-tree/scripts/declared-deps.sh` で、その実体も同じ親の下にあるものだけを指す。論理パス（起動に使った symlink 側）の兄弟と作業ディレクトリ側は探さない（対象の checkout のコードを実行しない）。create-issue-tree と implement-issue-tree の実体が別の配置にある混在配置もこの exit 4 になり、fail-closed で数えない | 「未計測（同じ配布元に implement-issue-tree が無い・壊れている）」 |
 
 0 以外の終了を「人の作業なし」として書かない（人の作業があるかどうか分からないため）。
 
 **依存する後続 issue 数**（`advances`）は、その人手 issue へ直接・間接に依存する open issue（推移的な後続）の重複なしの数である。
-依存は、implement-issue-tree の `scripts/declared-deps.sh --print-filter` が出すフィルタで、各 open issue の本文から読む
-（スクリプトがフィルタをそのまま使い、書き写さない）。読むのは、依存の見出し節（`## 前提`・`## 依存`・`## Depends on` 等）の
+依存は、このスキルに同梱した `scripts/declared-deps-filter.jq` で、各 open issue の本文から読む（中身は implement-issue-tree の
+`scripts/declared-deps.sh --print-filter` の出力の写しで、依存の読み方は implement-issue-tree と同じ。スクリプトはほかのスキルの
+スクリプトを探すことも実行することもしないので、create-issue-tree だけを導入した配置でも数える）。読むのは、依存の見出し節（`## 前提`・`## 依存`・`## Depends on` 等）の
 行頭の `#N` と、本文の `Depends on #N`・`blocked by #N` である（見出し節の中でも「関連」「参考」等を含む行の `#N` は依存にしない）。
 フィルタには兄弟のタスク ID の表を渡さないので、タスク ID や「前の工程」で書いた依存は数えない（このスキルが起票する本文は
 これらの表現を拒否する）。依存の辺は open でツリー内の issue どうしだけで、closed の issue とツリー外の issue（別リポジトリの
@@ -786,7 +786,7 @@ issue・ルートの子孫でない issue）は辺にせず、経由もしない
 この数は依存で到達できる後続の数で、人手 issue を close した直後に着手できるようになる数ではない。人手 issue → A → B なら、
 close した直後も B は A の完了を待つ。A に別の未完了の前提があれば、着手できるようになる issue が 0 件でもこの数は 2 になる。
 また宣言された依存だけを数えるため、implement-issue-tree の実行時（エージェントによる依存の抽出や `phaseGate`）には
-後続がもっと多いことがある。実際に着手できる件数は、次のアクションの見積り（`dryRun: true` の `startable`）で確かめる。
+後続がもっと多いことがある。今すぐ着手できる件数は、次のアクションの見積り（`dryRun: true` の `startable.readyNow`）で確かめる。
 人手 issue を close すると、それを前提に持つ後続のうち、ほかの前提も済んだものが着手できる状態になる。実行中の
 `implement-issue-tree` のランが close を検知すれば着手し、ランが終わっていれば次の実行で着手する。
 
@@ -813,7 +813,7 @@ close した直後も B は A の完了を待つ。A に別の未完了の前提
 （human-blockers.sh の出力が humans=0 なら、表の代わりに「人の作業なし。そのまま実行できる」と書く。終了コードが 0 でなければ、表の代わりに「未計測（理由）」と書く）
 
 ### 次のアクション
-- 見積り: implement-issue-tree スキルにルート issue 番号と `dryRun: true` を渡し、着手できる件数（`startable`）と blocked になる件数（`blocked`。対象外ラベルで待つ `skippedLabel` を含む）を確かめる。`skippedLabel` は `skipLabels` を渡したときだけ返り、件数の `count` と先頭最大 5 件の番号の `first` だけを持つ（全件の一覧ではない。人の作業なしなら `count` は 0）。数える範囲も人の作業の表と違い得る（`skippedLabel` は状態ファイルで done になった issue を除いた実行対象から数え、表はラベル付きの open issue をすべて載せる）ので、表の行と 1 件ずつ照合しない。`dryRun` は状態ファイル・worktree・PR・issue へ何も書かない見積りで、`notifyBlocked: true` を付けてもコメントしない。引数は下の実装消化と同じにする（`skipLabels` を外すと人手 issue が着手できる側に数えられ、本実行と件数がずれる）
+- 見積り: implement-issue-tree スキルにルート issue 番号と `dryRun: true` を渡し、着手の見込み（`startable`。`startable.readyNow` が今すぐ着手できる件数、`startable.count` は着手したものがすべて成功する前提の実行全体の着手見込みで、先の着手が済んでから着手できるようになる下流を含む）と blocked になる件数（`blocked`。対象外ラベルで待つ `skippedLabel` を含む）を確かめる。`skippedLabel` は `skipLabels` を渡したときだけ返り、件数の `count` と先頭最大 5 件の番号の `first` だけを持つ（全件の一覧ではない。人の作業なしなら `count` は 0）。数える範囲も人の作業の表と違い得る（`skippedLabel` は状態ファイルで done になった issue を除いた実行対象から数え、表はラベル付きの open issue をすべて載せる）ので、表の行と 1 件ずつ照合しない。`dryRun` は状態ファイル・worktree・PR・issue へ何も書かない見積りで、`notifyBlocked: true` を付けてもコメントしない。引数は下の実装消化と同じにする（`skipLabels` を外すと人手 issue が着手できる側に数えられ、本実行と件数がずれる）
 - 実装消化: implement-issue-tree スキルに ルート issue 番号を渡す（見積りと同じ引数から `dryRun` だけを外す）。`owner:human` を使った場合と、ツリーに既存の `owner:joint` が残る場合は `skipLabels: ["owner:human","owner:joint"]`（待ち一覧をルートへ通知するなら `notifyBlocked: true` も）を付ける。`owner:joint` を一度も使っていないリポジトリにはこのラベルが無く、implement-issue-tree が存在しないラベルとして警告する（`skippedLabels.absent`）が、想定どおりで無害である（ツリーに既存の `owner:joint` を取りこぼさないために固定で渡す）
 - ツリー更新: update-issue-tree スキルでトラッキング issue を棚卸しする
 ```
@@ -974,4 +974,4 @@ echo "一致: Phase ${PHASE}（#${PHASE_NUMBER}）の子と sub-issue の番号�
 
 ## sandbox 環境での実行
 
-このスキルはネットワーク越しの GitHub 操作（`gh repo view` / `gh issue create` / `gh label create` / `gh api .../sub_issues`。Step 7 の `scripts/human-blockers.sh` は `gh api .../sub_issues` と `gh api .../issues/<N>` を読むだけで、書き込みもファイルの作成もしない）を必須とする。該当コマンドはコマンド単位で sandbox 無効にして実行する。ネットワーク遮断を解除できない環境では実行できない。`.git`・`.agents`・`.codex` へ書く手順は無い。Step 4 の spec と Step 5 の状態ファイルは、Step 4 のフェンスが OS の一時ディレクトリの下に `mktemp -d` で作る利用者専用の作業ディレクトリに置く（ワークスペース外への書き込み。状態ファイルは再実行に使うため残す）。Step 5 のスクリプトは状態ファイルの隣にロックのディレクトリ（`<状態ファイル>.lock`）を作り、終了時に消す。Step 5・Step 6 のスクリプトは一時ファイルを `mktemp` で作り（OS の一時ディレクトリ＝ワークスペース外への書き込み）、成否によらず削除する。`codex exec` では昇格要求が出ないため、ネットワークを使えずコマンドを実行できなかったときは、書き込みをせず、できなかった旨を報告して止める。
+このスキルはネットワーク越しの GitHub 操作（`gh repo view` / `gh issue create` / `gh label create` / `gh api .../sub_issues`。Step 7 の `scripts/human-blockers.sh` は `gh api .../sub_issues` と `gh api .../issues/<N>` を読むだけで、書き込みもファイルの作成もしない。依存の抽出には同梱の `scripts/declared-deps-filter.jq` を読むだけで、ほかのスキルのスクリプトは実行しない）を必須とする。該当コマンドはコマンド単位で sandbox 無効にして実行する。ネットワーク遮断を解除できない環境では実行できない。`.git`・`.agents`・`.codex` へ書く手順は無い。Step 4 の spec と Step 5 の状態ファイルは、Step 4 のフェンスが OS の一時ディレクトリの下に `mktemp -d` で作る利用者専用の作業ディレクトリに置く（ワークスペース外への書き込み。状態ファイルは再実行に使うため残す）。Step 5 のスクリプトは状態ファイルの隣にロックのディレクトリ（`<状態ファイル>.lock`）を作り、終了時に消す。Step 5・Step 6 のスクリプトは一時ファイルを `mktemp` で作り（OS の一時ディレクトリ＝ワークスペース外への書き込み）、成否によらず削除する。`codex exec` では昇格要求が出ないため、ネットワークを使えずコマンドを実行できなかったときは、書き込みをせず、できなかった旨を報告して止める。

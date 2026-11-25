@@ -274,34 +274,25 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
   for (const re of [
     /^\| 0 \| 数えた \| `humans=` が 1 以上なら表、0 なら「人の作業なし。そのまま実行できる」 \|$/m,
     /^\| 3 \| GitHub の読み取りか jq の失敗（[^|]*失敗した issue を依存なしとして数え続けない） \| 「未計測（取得に失敗した）」[^|]*\|$/m,
-    /^\| 2 \| 前提不備（`jq` が無い〔このフェンスが先に確かめる〕、`gh` が無い、`tree-lib\.sh` を読み込めない） \| 「未計測（理由）」 \|$/m,
-    /^\| 4 \| このスクリプトと同じ配布元に implement-issue-tree が無い（または `--print-filter` が失敗した・空を返した）[^|]*作業ディレクトリ側は探さない[^|]*\| 「未計測（同じ配布元に implement-issue-tree が無い・壊れている）」 \|$/m,
+    /^\| 2 \| 前提不備（`jq` が無い〔このフェンスが先に確かめる〕、`gh` が無い、`tree-lib\.sh` を読み込めない、同梱の `scripts\/declared-deps-filter\.jq` が無い・読めない・空） \| 「未計測（理由）」 \|$/m,
   ]) assert.match(p, re)
-  // exit 4 の同じ配布元は物理パスの兄弟の実体だけで、論理パスの兄弟は探さない。混在配置も exit 4（fail-closed）
-  const row4 = p.split('\n').find((l) => l.startsWith('| 4 | ')) ?? ''
-  assert.match(row4, /`human-blockers\.sh` の物理パス（symlink を解決した実体の場所）から見た兄弟の `implement-issue-tree\/scripts\/declared-deps\.sh` で、その実体も同じ親の下にあるものだけを指す/)
-  assert.match(row4, /論理パス（起動に使った symlink 側）の兄弟と作業ディレクトリ側は探さない/)
-  assert.match(row4, /create-issue-tree と implement-issue-tree の実体が別の配置にある混在配置もこの exit 4 になり、fail-closed で数えない/)
-  // 作業ディレクトリ側を探さないので「導入されていない」とは言えない（別の場所にはあり得る）
-  assert.doesNotMatch(p, /導入されていない/)
+  // 依存の抽出は同梱のフィルタで行い、ほかのスキルのスクリプトを探さない（implement-issue-tree の有無で終了コードを分けない）
+  assert.equal(p.split('\n').filter((l) => /^\| [0-9]+ \| /.test(l)).map((l) => l.split(' | ')[0]).join(','), '| 0,| 1,| 2,| 3', '終了コード表の行が 0〜3 でない')
+  assert.doesNotMatch(p, /同じ配布元|混在配置もこの exit/)
   assert.match(p, /0 以外の終了を「人の作業なし」として書かない/)
-  // スクリプトの終了コードと SKILL.md の表が食い違わない
-  const sh = readFileSync(join(dirname(SKILL_MD), 'scripts', 'human-blockers.sh'), 'utf8')
-  for (const c of ['1', '2', '3', '4']) assert.match(sh, new RegExp(`die ${c} `), `スクリプトに exit ${c} が無い`)
+  // スクリプトの終了コードと SKILL.md の表が食い違わない（コメント行は除く）
+  const sh = readFileSync(join(dirname(SKILL_MD), 'scripts', 'human-blockers.sh'), 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
+  for (const c of ['1', '2', '3']) assert.match(sh, new RegExp(`die ${c} `), `スクリプトに exit ${c} が無い`)
+  assert.doesNotMatch(sh, /\bdie [04-9]\b|exit [3-9]\b/, 'スクリプトに表に無い終了コードがある')
+  assert.match(sh, /\|\| die 2 "同梱の依存の抽出フィルタ /)
 }, [
   ['"${REPO:?状態ファイルに repo が無い}" ', ''],
   ['( : "${REPO:?状態ファイルに repo が無い}" "${ROOT:?状態ファイルに root が無い}" ) || exit 1', ': "${REPO:?状態ファイルに repo が無い}" "${ROOT:?状態ファイルに root が無い}"'],
   ['  ".agents/skills/create-issue-tree/scripts/human-blockers.sh" \\\n', ''],
   ['bash "${HUMAN_BLOCKERS}" --root "${ROOT}" --repo "${REPO}" || status=$?', 'bash "${HUMAN_BLOCKERS}" --root "${ROOT}" --repo "${REPO}" || true'],
   ["REPO=$(jq -rs '.[0].repo // empty' \"${STATE_FILE}\")", "REPO=$(gh repo view --json url --jq .url)"],
-  ['| 4 | このスクリプトと同じ配布元に implement-issue-tree が無い', '| 4 | 何か'],
-  ['（または `--print-filter` が失敗した・空を返した）', ''],
-  ['作業ディレクトリ側は探さない', '作業ディレクトリの skills/ も探す'],
-  ['`human-blockers.sh` の物理パス（symlink を解決した実体の場所）から見た兄弟', '`human-blockers.sh` の論理パス・物理パスから見た兄弟'],
-  ['、その実体も同じ親の下にあるものだけを指す', ''],
-  ['論理パス（起動に使った symlink 側）の兄弟と作業ディレクトリ側は探さない', '論理パスの兄弟を先に探し、作業ディレクトリ側は探さない'],
-  ['混在配置もこの exit 4 になり、fail-closed で数えない', '混在配置は論理パスの兄弟で数える'],
-  ['「未計測（同じ配布元に implement-issue-tree が無い・壊れている）」', '「未計測（implement-issue-tree が導入されていない）」'],
+  ['、同梱の `scripts/declared-deps-filter.jq` が無い・読めない・空）', '）'],
+  ['| 3 | GitHub の読み取りか jq の失敗', '| 3 | GitHub の読み取りか jq の失敗（同じ配布元に implement-issue-tree が無い）|\n| 4 | x | y |\n| 3 | GitHub の読み取りか jq の失敗'],
   ['前提不備（`jq` が無い〔このフェンスが先に確かめる〕、', '前提不備（'],
   ['command -v jq >/dev/null 2>&1 || { echo "エラー: jq が見つからない" >&2; exit 2; }', 'command -v jq >/dev/null 2>&1 || { echo "エラー: jq が見つからない" >&2; exit 1; }'],
   ['0 以外の終了を「人の作業なし」として書かない', '0 以外の終了は「人の作業なし」として書いてよい'],
@@ -311,14 +302,15 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
 contract('依存する後続 issue 数の定義は実際のフィルタ（依存の見出し節の行頭 #N と Depends on #N。関連・参考の行は除く）に合わせ、着手できる数ではなく到達できる後続の数と書き、着手できる件数は dryRun で確かめると案内する', (md) => {
   const p = prose7(md)
   assert.match(p, /\*\*依存する後続 issue 数\*\*（`advances`）は、その人手 issue へ直接・間接に依存する open issue（推移的な後続）の重複なしの数である。/)
-  assert.match(p, /implement-issue-tree の `scripts\/declared-deps\.sh --print-filter` が出すフィルタで、各 open issue の本文から読む\n（スクリプトがフィルタをそのまま使い、書き写さない）/)
+  assert.match(p, /依存は、このスキルに同梱した `scripts\/declared-deps-filter\.jq` で、各 open issue の本文から読む（中身は implement-issue-tree の\n`scripts\/declared-deps\.sh --print-filter` の出力の写しで、依存の読み方は implement-issue-tree と同じ。/)
+  assert.match(p, /スクリプトはほかのスキルの\nスクリプトを探すことも実行することもしないので、create-issue-tree だけを導入した配置でも数える）/)
   assert.match(p, /依存の見出し節（`## 前提`・`## 依存`・`## Depends on` 等）の\n行頭の `#N` と、本文の `Depends on #N`・`blocked by #N` である（見出し節の中でも「関連」「参考」等を含む行の `#N` は依存にしない）/)
   assert.match(p, /closed の issue とツリー外の issue（別リポジトリの\nissue・ルートの子孫でない issue）は辺にせず、経由もしない（ツリーは closed の issue の下も辿る）/)
   // 到達できる後続の数であって、close した直後に着手できるようになる数ではない（推移の例と 0 件でも数える例）
   assert.match(p, /この数は依存で到達できる後続の数で、人手 issue を close した直後に着手できるようになる数ではない。人手 issue → A → B なら、\nclose した直後も B は A の完了を待つ。A に別の未完了の前提があれば、着手できるようになる issue が 0 件でもこの数は 2 になる。/)
   assert.match(p, /また宣言された依存だけを数えるため、implement-issue-tree の実行時（エージェントによる依存の抽出や `phaseGate`）には\n後続がもっと多いことがある。/)
-  // 着手できる件数は dryRun の見積りで確かめる
-  assert.match(p, /実際に着手できる件数は、次のアクションの見積り（`dryRun: true` の `startable`）で確かめる。/)
+  // 今すぐ着手できる件数は dryRun の startable.readyNow で確かめる（startable.count は下流を含む実行全体の見込み）
+  assert.match(p, /今すぐ着手できる件数は、次のアクションの見積り（`dryRun: true` の `startable\.readyNow`）で確かめる。/)
   assert.match(p, /人手 issue を close すると、それを前提に持つ後続のうち、ほかの前提も済んだものが着手できる状態になる。/)
   assert.match(p, /`--root` で継ぎ足した場合も、既存の Phase を含む\nツリー全体を数える/)
   assert.match(p, /実行中の\n`implement-issue-tree` のランが close を検知すれば着手し、ランが終わっていれば次の実行で着手する/)
@@ -328,13 +320,10 @@ contract('依存する後続 issue 数の定義は実際のフィルタ（依存
   assert.match(p, /ツリー外の前提（`waiting_outside`）は人手 issue 自身の待ちを前提の列に出すためだけに読み、後続 issue 数には効かない/)
   // 着手できる数と読める言い回しを Step 7 に残さない
   assert.doesNotMatch(step(md, 7), /すると進む|進む数|進む issue|もっと多く進む/, '着手できる数と読める「進む」の言い回しが残っている')
-  // 定義の言う読み方が実際のフィルタと合う（implement-issue-tree が無い配置では確かめない）
-  const dd = join(dirname(SKILL_MD), '..', 'implement-issue-tree', 'scripts', 'declared-deps.sh')
-  if (!existsSync(dd)) return
-  const f = spawnSync('bash', [dd, '--print-filter'], { encoding: 'utf8', env: { PATH: process.env.PATH } })
-  assert.equal(f.status, 0, f.stderr)
+  // 定義の言う読み方が同梱のフィルタと合う（同梱のフィルタと正本の一致は human-blockers.test.mjs の (z)）
+  const f = readFileSync(join(dirname(SKILL_MD), 'scripts', 'declared-deps-filter.jq'), 'utf8')
   const deps = (body) => {
-    const r = spawnSync('jq', ['-c', f.stdout], { input: JSON.stringify({ number: 7, body }), encoding: 'utf8' })
+    const r = spawnSync('jq', ['-c', f], { input: JSON.stringify({ number: 7, body }), encoding: 'utf8' })
     assert.equal(r.status, 0, r.stderr)
     return JSON.parse(r.stdout).deps
   }
@@ -346,15 +335,19 @@ contract('依存する後続 issue 数の定義は実際のフィルタ（依存
 }, [
   ['（推移的な後続）の重複なしの数である。', '（直接の後続）の数である。'],
   ['**依存する後続 issue 数**（`advances`）は', '**close すると進む issue 数**は'],
-  ['が出すフィルタで、各 open issue の本文から読む', 'と同じ考え方で、各 open issue の本文の `## 前提` 節を読む'],
+  ['このスキルに同梱した `scripts/declared-deps-filter.jq` で、各 open issue の本文から読む', 'implement-issue-tree の declared-deps.sh を探して実行し、各 open issue の本文から読む'],
+  ['`scripts/declared-deps.sh --print-filter` の出力の写しで、', '`scripts/declared-deps.sh` と同じ考え方で、'],
+  ['スクリプトはほかのスキルの\nスクリプトを探すことも実行することもしない', 'スクリプトは同じ配布元の implement-issue-tree の\nスクリプトを探して実行する'],
+  ['create-issue-tree だけを導入した配置でも数える', 'create-issue-tree だけを導入した配置では数えない'],
   ['（見出し節の中でも「関連」「参考」等を含む行の `#N` は依存にしない）', ''],
   ['行頭の `#N` と、本文の `Depends on #N`・`blocked by #N` である', '行頭の `#N` である'],
   ['は辺にせず、経由もしない（ツリーは', 'も辺にする（ツリーは'],
   ['人手 issue を close した直後に着手できるようになる数ではない。', '人手 issue を close すると着手できるようになる数の下限である。'],
   ['着手できるようになる issue が 0 件でもこの数は 2 になる。', '着手できるようになる issue は 0 件と数える。'],
   ['後続がもっと多いことがある。', 'もっと多く進むことがある。'],
-  ['実際に着手できる件数は、次のアクションの見積り（`dryRun: true` の `startable`）で確かめる。', ''],
-  ['（`dryRun: true` の `startable`）', '（この表の数）'],
+  ['今すぐ着手できる件数は、次のアクションの見積り（`dryRun: true` の `startable.readyNow`）で確かめる。', ''],
+  ['（`dryRun: true` の `startable.readyNow`）', '（この表の数）'],
+  ['（`dryRun: true` の `startable.readyNow`）', '（`dryRun: true` の `startable.count`）'],
   ['ほかの前提も済んだものが着手できる状態になる。', 'すべてが着手できる状態になる。'],
   ['（同じなら番号の小さい順）', ''],
   ['未完了の前提（ツリー内・ツリー外のどちらか）が無いもの', '未完了のツリー内の前提が無いもの'],
@@ -369,7 +362,7 @@ contract('次のアクションは dryRun: true で着手件数を確かめて�
   const run = next.findIndex((l) => l.startsWith('- 実装消化: '))
   assert.ok(est >= 0 && run > est, '見積り（dryRun）の行が実装消化の行より前に無い')
   const e = next[est]
-  assert.match(e, /^- 見積り: implement-issue-tree スキルにルート issue 番号と `dryRun: true` を渡し、着手できる件数（`startable`）と blocked になる件数（`blocked`。対象外ラベルで待つ `skippedLabel` を含む）を確かめる。`skippedLabel` は `skipLabels` を渡したときだけ返り、件数の `count` と先頭最大 5 件の番号の `first` だけを持つ（全件の一覧ではない。人の作業なしなら `count` は 0）。/)
+  assert.match(e, /^- 見積り: implement-issue-tree スキルにルート issue 番号と `dryRun: true` を渡し、着手の見込み（`startable`。`startable\.readyNow` が今すぐ着手できる件数、`startable\.count` は着手したものがすべて成功する前提の実行全体の着手見込みで、先の着手が済んでから着手できるようになる下流を含む）と blocked になる件数（`blocked`。対象外ラベルで待つ `skippedLabel` を含む）を確かめる。`skippedLabel` は `skipLabels` を渡したときだけ返り、件数の `count` と先頭最大 5 件の番号の `first` だけを持つ（全件の一覧ではない。人の作業なしなら `count` は 0）。/)
   // 数える範囲が表と違い得る（work は状態ファイルで done の issue を除く・表はラベル付きの open issue をすべて載せる）ので、照合させない
   assert.match(e, /数える範囲も人の作業の表と違い得る（`skippedLabel` は状態ファイルで done になった issue を除いた実行対象から数え、表はラベル付きの open issue をすべて載せる）ので、表の行と 1 件ずつ照合しない。/)
   assert.doesNotMatch(e, /表の issue が入る/)
@@ -389,6 +382,9 @@ contract('次のアクションは dryRun: true で着手件数を確かめて�
     assert.ok(dry, 'implement-issue-tree の引数表に dryRun が無い')
     assert.match(dry, /何も書かずに終了する/)
     assert.match(dry, /`startable`/)
+    // readyNow（今すぐ着手できる件数）と count（着手できたノードが全て成功する前提の見込み）の書き分けが implement-issue-tree 側にもある
+    assert.match(dry, /着手見込みの件数 `count`・今すぐ着手できる件数 `readyNow`/)
+    assert.match(dry, /着手できたノードが全て成功する前提の見込み/)
     assert.match(dry, /`blocked`/)
     assert.match(dry, /`skippedLabel`〔`skipLabels` 指定時のみ。/)
     assert.match(dry, /それぞれの `count` と先頭 5 件 `first`/)
@@ -399,6 +395,8 @@ contract('次のアクションは dryRun: true で着手件数を確かめて�
 }, [
   ['- 見積り: ', '- 確認: '],
   ['`dryRun: true` を渡し', '`dryRun` を渡し'],
+  ['`startable.readyNow` が今すぐ着手できる件数、', '`startable.count` が今すぐ着手できる件数、'],
+  ['、先の着手が済んでから着手できるようになる下流を含む）', '）'],
   ['`skippedLabel` は `skipLabels` を渡したときだけ返り、', '`skippedLabel` は常に返り、'],
   ['人の作業なしなら `count` は 0）', '人の作業なしでも数が出る）'],
   ['先頭最大 5 件の番号の `first` だけを持つ（全件の一覧ではない。', '人の作業の表の issue を持つ（'],

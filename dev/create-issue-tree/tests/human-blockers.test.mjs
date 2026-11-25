@@ -2,15 +2,15 @@
 //
 // Step 7 は人手 issue ごとに、依存する後続 issue の数を文章の手順でエージェントに数えさせていた。数え方を
 // スクリプトへ移したので、ここでは偽 gh（lib/fake-gh.cjs）を PATH の先頭に置いてスクリプトを実プロセスとして動かし、
-// 出力（JSON Lines と最終行）と偽 gh のログ（全呼び出し）で判定する。依存の抽出は implement-issue-tree の
-// declared-deps.sh --print-filter のフィルタそのもの（偽 gh は --jq を PATH の jq に通す）で、期待値の依存は
-// 実物のフィルタで確かめてから使う（下の「前提の確認」）。
+// 出力（JSON Lines と最終行）と偽 gh のログ（全呼び出し）で判定する。依存の抽出は同梱の scripts/declared-deps-filter.jq
+// （implement-issue-tree の declared-deps.sh --print-filter の出力の写し。偽 gh は --jq を PATH の jq に通す）で、期待値の依存は
+// 同梱のフィルタで確かめてから使う（下の「前提の確認」）。写しと正本の一致は (z) で確かめる。
 // 実物の gh と認証に届かないよう、HOME・GH_CONFIG_DIR を一時ディレクトリにし、トークン系の環境変数とシェルの起動ファイル
 // （BASH_ENV・ENV）を渡さない。中核のテストは PATH の bash と /bin/bash（macOS 標準の 3.2）の両方で回す。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, copyFileSync, readdirSync, symlinkSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, copyFileSync, readdirSync, symlinkSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,7 +20,13 @@ const REPO = join(HERE, '..', '..', '..')
 const SCRIPTS = join(REPO, 'skills', 'create-issue-tree', 'scripts')
 const SCRIPT = join(SCRIPTS, 'human-blockers.sh')
 const FAKE_GH = join(HERE, 'lib', 'fake-gh.cjs')
+// 同梱の依存の抽出フィルタ（human-blockers.sh と同じディレクトリ）と、その正本（implement-issue-tree の declared-deps.sh）
+const FILTER_FILE = join(SCRIPTS, 'declared-deps-filter.jq')
+const BUNDLED = ['human-blockers.sh', 'tree-lib.sh', 'declared-deps-filter.jq']
 const DECLARED_DEPS = join(REPO, 'skills', 'implement-issue-tree', 'scripts', 'declared-deps.sh')
+// dev/implement-issue-tree は上流（このリポジトリ）にしか無い（dev/ は配布しない）。上流で正本が見つからなければ skip せずに落とす
+const IN_UPSTREAM = existsSync(join(REPO, 'dev', 'implement-issue-tree'))
+const IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0
 const SKILL_MD = join(REPO, 'skills', 'create-issue-tree', 'SKILL.md')
 
 const BASH_IN_PATH = spawnSync('bash', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim()
@@ -81,11 +87,10 @@ function run(ctx, { args = ['--root', String(ROOT), '--repo', 'github.com/o/r'],
 
 // ---- 前提の確認（期待値の依存は実物のフィルタで決まる） ----
 
-test('前提: implement-issue-tree のフィルタは ## 前提 の行頭 #N と本文の Depends on #N を拾い、前提節の「関連」の行は拾わない', () => {
-  const f = spawnSync('bash', [DECLARED_DEPS, '--print-filter'], { encoding: 'utf8', env: { PATH: process.env.PATH } })
-  assert.equal(f.status, 0, f.stderr)
+test('前提: 同梱のフィルタは ## 前提 の行頭 #N と本文の Depends on #N を拾い、前提節の「関連」の行は拾わない', () => {
+  const f = readFileSync(FILTER_FILE, 'utf8')
   const deps = (body) => {
-    const r = spawnSync('jq', ['-c', f.stdout], { input: JSON.stringify({ number: 7, body }), encoding: 'utf8' })
+    const r = spawnSync('jq', ['-c', f], { input: JSON.stringify({ number: 7, body }), encoding: 'utf8' })
     assert.equal(r.status, 0, r.stderr)
     return JSON.parse(r.stdout).deps
   }
@@ -496,18 +501,32 @@ for (const args of [
   })
 }
 
-test('(n) 隣に implement-issue-tree の declared-deps.sh が無ければ gh を呼ばずに exit 4', () => {
-  const ctx = setup(THREE_STAGE())
-  try {
-    const sd = join(ctx.dir, 'skills', 'create-issue-tree', 'scripts')
-    mkdirSync(sd, { recursive: true })
-    for (const f of ['human-blockers.sh', 'tree-lib.sh']) copyFileSync(join(SCRIPTS, f), join(sd, f))
-    const r = run(ctx, { script: join(sd, 'human-blockers.sh') })
-    assert.equal(r.status, 4, r.stderr)
-    assert.match(r.stderr, /declared-deps\.sh/)
-    assert.deepEqual(ghCalls(ctx), [])
-  } finally { cleanup(ctx) }
-})
+// 同梱のフィルタを消す・空にする・読めなくすると、前提不備の exit 2 で gh を呼ばずに止まる（作業ディレクトリの
+// implement-issue-tree に正常な declared-deps.sh があっても、そちらへは落ちない）
+for (const [name, spoil, rootOk] of [
+  ['同梱のフィルタを消す', (p) => rmSync(p), true],
+  ['同梱のフィルタを空にする', (p) => writeFileSync(p, ''), true],
+  ['同梱のフィルタを改行だけにする', (p) => writeFileSync(p, '\n'), true],
+  ['同梱のフィルタを読めなくする', (p) => chmodSync(p, 0o000), false],
+]) {
+  test(`(n) ${name}と、gh を呼ばずに exit 2 になる`, { skip: !rootOk && IS_ROOT && 'root では読み取り権限の無いファイルも読めるため再現できない' }, () => {
+    const ctx = setup(THREE_STAGE())
+    try {
+      const sd = join(ctx.dir, 'skills', 'create-issue-tree', 'scripts')
+      mkdirSync(sd, { recursive: true })
+      for (const f of BUNDLED) copyFileSync(join(SCRIPTS, f), join(sd, f))
+      const is = join(ctx.dir, 'skills', 'implement-issue-tree', 'scripts')
+      mkdirSync(is, { recursive: true })
+      writeFileSync(join(is, 'declared-deps.sh'), `exec bash '${DECLARED_DEPS}' "$@"\n`)
+      spoil(join(sd, 'declared-deps-filter.jq'))
+      const r = run(ctx, { script: join(sd, 'human-blockers.sh') })
+      assert.equal(r.status, 2, r.stderr)
+      assert.equal(r.stdout, '')
+      assert.match(r.stderr, /declared-deps-filter\.jq/)
+      assert.deepEqual(ghCalls(ctx), [])
+    } finally { cleanup(ctx) }
+  })
+}
 
 test('(o) 一時ファイルを残さない', () => {
   const ctx = setup(THREE_STAGE())
@@ -553,26 +572,33 @@ function exitRow(code) {
   return rows[0]
 }
 
-// 配置のフィクスチャ。create-issue-tree（cit）と implement-issue-tree（iits）の実体を ctx.dir の下に置き、links の
-// [リンク, 実体] を相対の symlink にする。iit は lib: false で lib/ を置かない・stub で declared-deps.sh を差し替える
-function layout(ctx, { cit, iits = [], links = [] }) {
+// 配置のフィクスチャ。create-issue-tree（cit）の実体を ctx.dir の下に置き（同梱の 3 ファイル）、decoys の各パスに
+// implement-issue-tree/scripts/declared-deps.sh の囮を置き、links の [リンク, 実体] を相対の symlink にする。
+// 囮は印のファイルを書いてから実物へ渡す（実行されれば有効なフィルタを返すので、印の有無だけで実行を判定できる）。印のパスを返す
+function layout(ctx, { cit, decoys = [], links = [] }) {
   const cs = join(ctx.dir, cit, 'scripts')
   mkdirSync(cs, { recursive: true })
-  for (const f of ['human-blockers.sh', 'tree-lib.sh']) copyFileSync(join(SCRIPTS, f), join(cs, f))
-  for (const { path, lib = true, stub } of iits) {
+  for (const f of BUNDLED) copyFileSync(join(SCRIPTS, f), join(cs, f))
+  const marks = []
+  for (const [i, path] of decoys.entries()) {
     const is = join(ctx.dir, path, 'scripts')
     mkdirSync(is, { recursive: true })
-    if (stub !== undefined) writeFileSync(join(is, 'declared-deps.sh'), stub)
-    else copyFileSync(DECLARED_DEPS, join(is, 'declared-deps.sh'))
-    if (!lib) continue
-    mkdirSync(join(is, 'lib'))
-    for (const f of ['signed-output.sh', 'declared-deps-lib.sh']) copyFileSync(join(dirname(DECLARED_DEPS), 'lib', f), join(is, 'lib', f))
+    const mark = join(ctx.dir, `mark-${i}`)
+    marks.push(mark)
+    writeFileSync(join(is, 'declared-deps.sh'), `printf x > '${mark}'\nexec bash '${DECLARED_DEPS}' "$@"\n`)
   }
   for (const [link, target] of links) {
     mkdirSync(dirname(join(ctx.dir, link)), { recursive: true })
     symlinkSync(target, join(ctx.dir, link))
   }
+  return marks
 }
+// 偽 gh のログのうち、open な issue の依存を読む呼び出し（issues/<n> に同梱のフィルタを付けたもの）の --jq の値。
+// sub_issues とツリー外の前提の state（--jq '{number, state}'）は除く
+const filterArgs = (ctx) => ghCalls(ctx)
+  .filter((a) => /^repos\/[^/]+\/[^/]+\/issues\/[0-9]+$/.test(a.find((x) => x.startsWith('repos/')) ?? '') && a.includes('--jq'))
+  .map((a) => a[a.indexOf('--jq') + 1])
+  .filter((j) => j !== '{number, state}')
 const parse = (stdout) => {
   const lines = stdout.split('\n').filter(Boolean)
   return { last: lines[lines.length - 1] ?? '', rows: lines.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)) }
@@ -580,7 +606,7 @@ const parse = (stdout) => {
 
 for (const layout of ['skills', '.agents/skills', '.claude/skills']) {
   test(`(p) Step 7 のフェンスは ${layout} の human-blockers.sh を状態ファイルの repo・root で呼び、終了コードを伝える`, () => {
-    for (const code of [0, 3, 4]) {
+    for (const code of [0, 2, 3]) {
       const ctx = setup(THREE_STAGE())
       try {
         const sd = join(ctx.dir, layout, 'create-issue-tree', 'scripts')
@@ -625,7 +651,7 @@ test('(q) Step 7 のフェンスはプレースホルダの置き忘れ・不正
   }
 })
 
-test('(r) Step 7 のフェンスは実物の human-blockers.sh（skills/ に implement-issue-tree と並ぶ配置）で数える', () => {
+test('(r) Step 7 のフェンスは実物の human-blockers.sh（skills/ の配置・同梱のフィルタ）で数える', () => {
   const ctx = setup(THREE_STAGE())
   try {
     symlinkSync(join(REPO, 'skills'), join(ctx.dir, 'skills'))
@@ -644,41 +670,38 @@ test('(r) Step 7 のフェンスは実物の human-blockers.sh（skills/ に imp
   } finally { cleanup(ctx) }
 })
 
-// ---- 混在配置での declared-deps.sh の探索（このスクリプトの物理パスの兄弟の実体だけ。論理パスの兄弟と作業ディレクトリ側は探さない） ----
+// ---- 同梱のフィルタだけを使う（ほかのスキルの declared-deps.sh を探さず、実行しない） ----
 
 // THREE_STAGE の期待（番号・依存する後続 issue 数・ツリー内の前提）。(a) と同じ値
 const THREE_BRIEF = [[205, 1, []], [202, 2, [201]]]
 const brief = (rows) => rows.map((x) => [x.number, x.advances, x.waiting_on])
 
 // via: fence はリポジトリ根を cwd にした Step 7 のフェンス経由、link は別の cwd から .claude/skills の（symlink を含む）パスで直接起動。
-// expect は経路ごとの終了コード。declared-deps.sh は human-blockers.sh の実体のディレクトリ（pwd -P）の兄弟で、その実体も
-// 同じ親の下にあるものだけを使う。create-issue-tree と implement-issue-tree の実体が別の配置にある混在配置は、どの経路でも exit 4
-for (const [name, spec, expect] of [
-  // 物理パスの兄弟（.agents/skills/implement-issue-tree）が無い。論理パスの兄弟（.claude/skills の実ディレクトリ）は探さない
-  ['create-issue-tree の実体が .agents/skills にあり .claude/skills がそこへの symlink、implement-issue-tree は .claude/skills の実ディレクトリだけ', {
+// どの配置でも、同梱のフィルタで数え、囮の declared-deps.sh（物理パスの兄弟・論理パスの兄弟・作業ディレクトリ側）は実行しない
+for (const [name, spec] of [
+  // スキルの個別導入（implement-issue-tree が無い）
+  ['create-issue-tree だけを .agents/skills に導入し、.claude/skills にその symlink がある', {
     cit: '.agents/skills/create-issue-tree',
-    iits: [{ path: '.claude/skills/implement-issue-tree' }],
     links: [['.claude/skills/create-issue-tree', '../../.agents/skills/create-issue-tree']],
-  }, { fence: 4, link: 4 }],
-  // 物理パスの兄弟の場所はあるが symlink で、実体は別の配置（.agents/skills）にある
-  ['create-issue-tree が .claude/skills の実ディレクトリで、implement-issue-tree は .agents/skills の実体への symlink', {
-    cit: '.claude/skills/create-issue-tree',
-    iits: [{ path: '.agents/skills/implement-issue-tree' }],
-    links: [['.claude/skills/implement-issue-tree', '../../.agents/skills/implement-issue-tree']],
-  }, { fence: 4, link: 4 }],
-  // 両方の実体が同じ配置にある（.claude/skills には create-issue-tree の symlink だけ）ので、物理パスの兄弟で見つける
-  ['両方の実体が .agents/skills にあり、.claude/skills には create-issue-tree の symlink だけ', {
+  }],
+  // 混在配置。論理パスの兄弟（.claude/skills の実ディレクトリ）に囮がある
+  ['create-issue-tree の実体が .agents/skills、implement-issue-tree は .claude/skills の実ディレクトリだけ', {
     cit: '.agents/skills/create-issue-tree',
-    iits: [{ path: '.agents/skills/implement-issue-tree' }],
+    decoys: ['.claude/skills/implement-issue-tree'],
     links: [['.claude/skills/create-issue-tree', '../../.agents/skills/create-issue-tree']],
-  }, { fence: 0, link: 0 }],
+  }],
+  // 物理パスの兄弟（同じ配置の .agents/skills）と論理パスの兄弟の両方に囮がある
+  ['両方の実体が .agents/skills にあり、.claude/skills にも implement-issue-tree の実ディレクトリがある', {
+    cit: '.agents/skills/create-issue-tree',
+    decoys: ['.agents/skills/implement-issue-tree', '.claude/skills/implement-issue-tree'],
+    links: [['.claude/skills/create-issue-tree', '../../.agents/skills/create-issue-tree']],
+  }],
 ]) {
   for (const via of ['fence', 'link']) {
-    const want = expect[via]
-    test(`(s) 混在配置（${name}）では、物理パスの兄弟に実体があれば数え、無ければ未計測の exit 4 [${via}: exit ${want}]`, () => {
+    test(`(s) ${name}: 同梱のフィルタで数え、囮の declared-deps.sh は実行しない [${via}]`, () => {
       const ctx = setup(THREE_STAGE())
       try {
-        layout(ctx, spec)
+        const marks = layout(ctx, spec)
         let r
         if (via === 'fence') {
           writeFileSync(join(ctx.dir, 'state.jsonl'), `${HEADER}\n`)
@@ -688,95 +711,93 @@ for (const [name, spec, expect] of [
           mkdirSync(other)
           r = run(ctx, { script: join(ctx.dir, '.claude', 'skills', 'create-issue-tree', 'scripts', 'human-blockers.sh'), cwd: other })
         }
-        assert.equal(r.status, want, r.stderr)
-        if (want === 0) {
-          const { rows, last } = parse(r.stdout)
-          assert.deepEqual(brief(rows), THREE_BRIEF)
-          assert.equal(last, `result=ok root=${ROOT} open=7 humans=2`)
-        } else {
-          assert.equal(r.stdout, '')
-          assert.match(r.stderr, /同じ配布元/)
-          assert.deepEqual(ghCalls(ctx), [])
-        }
+        assert.equal(r.status, 0, r.stderr)
+        const { rows, last } = parse(r.stdout)
+        assert.deepEqual(brief(rows), THREE_BRIEF)
+        assert.equal(last, `result=ok root=${ROOT} open=7 humans=2`)
+        for (const m of marks) assert.ok(!existsSync(m), `囮の declared-deps.sh を実行した: ${m}`)
+        const bundled = readFileSync(FILTER_FILE, 'utf8').replace(/\n$/, '')
+        const used = filterArgs(ctx)
+        assert.equal(used.length, 7, 'open な issue ごとに依存を 1 回ずつ読んでいない')
+        for (const j of used) assert.equal(j, bundled, '同梱のフィルタ以外を --jq に渡した')
       } finally { cleanup(ctx) }
     })
   }
 }
 
-test('(v) 作業ディレクトリ（skills/・.agents/skills/・.claude/skills/）にだけある declared-deps.sh は実行せず、gh を呼ばずに exit 4', () => {
+test('(v) 作業ディレクトリ（skills/・.agents/skills/・.claude/skills/）と物理パスの兄弟に印を書く declared-deps.sh があっても実行せず、gh の呼び出しは同梱のフィルタだけを使う', () => {
   const ctx = setup(THREE_STAGE())
   try {
-    // human-blockers.sh は 3 レイアウトの外に置く（兄弟に implement-issue-tree が無い）
-    const sd = join(ctx.dir, 'vendor', 'create-issue-tree', 'scripts')
-    mkdirSync(sd, { recursive: true })
-    for (const f of ['human-blockers.sh', 'tree-lib.sh']) copyFileSync(join(SCRIPTS, f), join(sd, f))
-    // 作業ディレクトリ側の declared-deps.sh は、印を書いてから実物へ渡す（実行されれば有効なフィルタを返し、数え終えてしまう）
-    const work = join(ctx.dir, 'work')
-    const marks = []
-    for (const [i, l] of ['skills', '.agents/skills', '.claude/skills'].entries()) {
-      const is = join(work, l, 'implement-issue-tree', 'scripts')
-      mkdirSync(is, { recursive: true })
-      const mark = join(ctx.dir, `mark-${i}`)
-      marks.push(mark)
-      writeFileSync(join(is, 'declared-deps.sh'), `printf x > '${mark}'\nexec bash '${DECLARED_DEPS}' "$@"\n`)
+    // human-blockers.sh は trusted/skills に置き、その兄弟にも囮を置く。作業ディレクトリ（work）の 3 レイアウトにも囮を置く
+    const marks = layout(ctx, {
+      cit: 'trusted/skills/create-issue-tree',
+      decoys: [
+        'trusted/skills/implement-issue-tree',
+        ...['skills', '.agents/skills', '.claude/skills'].map((l) => `work/${l}/implement-issue-tree`),
+      ],
+    })
+    const r = run(ctx, { script: join(ctx.dir, 'trusted', 'skills', 'create-issue-tree', 'scripts', 'human-blockers.sh'), cwd: join(ctx.dir, 'work') })
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2`)
+    for (const m of marks) assert.ok(!existsSync(m), `囮の declared-deps.sh を実行した: ${m}`)
+    // 呼び出しの形: すべて GET の api で、依存を読む呼び出しの --jq は同梱のフィルタ（末尾の改行 1 つを除く）
+    const calls = ghCalls(ctx)
+    for (const a of calls) {
+      assert.equal(a[0], 'api', `api 以外を呼んだ: ${a.join(' ')}`)
+      assert.ok(!a.includes('--method') && !a.includes('-X') && !a.includes('-F') && !a.includes('-f'), `書き込みの形: ${a.join(' ')}`)
     }
-    const r = run(ctx, { script: join(sd, 'human-blockers.sh'), cwd: work })
-    assert.equal(r.status, 4, r.stderr)
-    assert.equal(r.stdout, '')
-    assert.match(r.stderr, /同じ配布元/)
-    for (const m of marks) assert.ok(!existsSync(m), `作業ディレクトリの declared-deps.sh を実行した: ${m}`)
-    assert.deepEqual(ghCalls(ctx), [])
+    const used = filterArgs(ctx)
+    assert.equal(used.length, 7)
+    for (const j of used) assert.equal(j, readFileSync(FILTER_FILE, 'utf8').replace(/\n$/, ''))
   } finally { cleanup(ctx) }
 })
 
-// 信頼済みの配布元（trusted/skills）の human-blockers.sh を、checkout（ctx.dir）の .claude/skills にあるディレクトリ symlink
-// 経由で起動する。論理パスの兄弟（checkout 側の .claude/skills/implement-issue-tree）と物理パスの兄弟（trusted 側）の両方に、
-// 印を書いてから実物へ渡す declared-deps.sh を置く（どちらが実行されても有効なフィルタを返し、数え終える）
-function trustedViaLink(ctx) {
-  const marks = { logical: join(ctx.dir, 'mark-logical'), physical: join(ctx.dir, 'mark-physical') }
-  const stub = (mark) => `printf x > '${mark}'\nexec bash '${DECLARED_DEPS}' "$@"\n`
-  layout(ctx, {
-    cit: 'trusted/skills/create-issue-tree',
-    iits: [
-      { path: 'trusted/skills/implement-issue-tree', stub: stub(marks.physical) },
-      { path: '.claude/skills/implement-issue-tree', stub: stub(marks.logical) },
-    ],
-    links: [['.claude/skills/create-issue-tree', '../../trusted/skills/create-issue-tree']],
-  })
-  return marks
-}
-function runTrusted(ctx, via) {
-  if (via === 'fence') {
-    writeFileSync(join(ctx.dir, 'state.jsonl'), `${HEADER}\n`)
-    return runFence(ctx, fill(step7Fence(), 'state.jsonl'))
-  }
-  return run(ctx, { script: join(ctx.dir, '.claude', 'skills', 'create-issue-tree', 'scripts', 'human-blockers.sh'), cwd: ctx.dir })
+test('(v2) human-blockers.sh は declared-deps.sh を探さず、実行もしない（コメント行を除いた本体）', () => {
+  const body = readFileSync(SCRIPT, 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
+  assert.doesNotMatch(body, /declared-deps\.sh|--print-filter|implement-issue-tree/)
+  assert.match(body, /^FILTER_FILE="\$\{SCRIPT_DIR\}\/declared-deps-filter\.jq"$/m)
+  assert.doesNotMatch(body, /\bdie 4\b/)
+})
+
+// ---- 同梱のフィルタと正本（implement-issue-tree の declared-deps.sh --print-filter）の一致 ----
+
+// 正本の出力と、同梱のファイル・実際に --jq へ渡す文字列を比べる。ファイルは出力とバイト単位で同じ（末尾の改行 1 つを含む）、
+// --jq の値は出力から末尾の改行 1 つを除いたもの（human-blockers.sh はコマンド置換で読むので末尾の改行が落ちる）
+function assertSameFilter(canon, fileBytes, jqArgs) {
+  assert.ok(canon.endsWith('\n') && !canon.endsWith('\n\n'), '正本の出力の末尾が改行 1 つでない')
+  assert.ok(Buffer.from(fileBytes).equals(Buffer.from(canon)), '同梱の declared-deps-filter.jq が正本の --print-filter の出力とバイト単位で一致しない。冒頭コメントの手順で作り直す')
+  assert.ok(jqArgs.length > 0, '--jq の値が無い')
+  for (const j of jqArgs) assert.equal(j, canon.slice(0, -1), 'gh api --jq へ渡した文字列が正本の出力（末尾の改行 1 つを除く）と一致しない')
 }
 
-for (const via of ['fence', 'link']) {
-  test(`(y) checkout 内のディレクトリ symlink 経由で起動しても、論理パスの兄弟（checkout 側）の declared-deps.sh は実行しない [${via}]`, () => {
-    const ctx = setup(THREE_STAGE())
-    try {
-      const marks = trustedViaLink(ctx)
-      const r = runTrusted(ctx, via)
-      assert.ok(!existsSync(marks.logical), 'checkout 側（論理パスの兄弟）の declared-deps.sh を実行した')
-      assert.equal(r.status, 0, r.stderr)
-    } finally { cleanup(ctx) }
-  })
-
-  test(`(y2) checkout 内のディレクトリ symlink 経由で起動したとき、物理パスの兄弟（信頼済みの配布元）の declared-deps.sh で数える [${via}]`, () => {
-    const ctx = setup(THREE_STAGE())
-    try {
-      const marks = trustedViaLink(ctx)
-      const r = runTrusted(ctx, via)
-      assert.equal(r.status, 0, r.stderr)
-      assert.ok(existsSync(marks.physical), '物理パスの兄弟の declared-deps.sh を実行していない')
-      const { rows, last } = parse(r.stdout)
-      assert.deepEqual(brief(rows), THREE_BRIEF)
-      assert.equal(last, `result=ok root=${ROOT} open=7 humans=2`)
-    } finally { cleanup(ctx) }
-  })
-}
+test('(z) 同梱のフィルタは implement-issue-tree の declared-deps.sh --print-filter の出力とバイト単位で一致し、human-blockers.sh はそれをそのまま --jq に渡す', { skip: !IN_UPSTREAM && !existsSync(DECLARED_DEPS) && 'implement-issue-tree が無い配置' }, () => {
+  assert.ok(existsSync(DECLARED_DEPS), '上流で正本の declared-deps.sh が見つからない')
+  // --print-filter は gh を呼ばない（declared-deps.sh はこのモードで gh の確認より前に終わる）。PATH から gh を外して確かめる
+  const noGh = mkdtempSync(join(tmpdir(), 'hb-nogh-'))
+  let canon
+  try {
+    writeFileSync(join(noGh, 'gh'), '#!/bin/sh\necho "gh を呼んだ" >&2\nexit 99\n', { mode: 0o755 })
+    const f = spawnSync('bash', [DECLARED_DEPS, '--print-filter'], { encoding: 'utf8', env: { PATH: `${noGh}:${process.env.PATH}`, HOME: noGh } })
+    assert.equal(f.status, 0, f.stderr)
+    assert.equal(f.stderr, '')
+    canon = f.stdout
+  } finally { rmSync(noGh, { recursive: true, force: true }) }
+  const ctx = setup(THREE_STAGE())
+  try {
+    const r = run(ctx)
+    assert.equal(r.status, 0, r.stderr)
+    assertSameFilter(canon, readFileSync(FILTER_FILE), filterArgs(ctx))
+  } finally { cleanup(ctx) }
+  // 比べ方が 1 バイトの違い・末尾の改行の増減を見逃さない
+  const args = [canon.slice(0, -1)]
+  for (const [name, file, jq] of [
+    ['1 バイト変えた写し', canon.replace('number', 'numbex'), args],
+    ['末尾の改行の無い写し', canon.slice(0, -1), args],
+    ['末尾の改行が 2 つの写し', `${canon}\n`, args],
+    ['1 バイト変えた --jq', canon, [canon.slice(0, -1).replace('deps', 'depz')]],
+    ['末尾に改行の残った --jq', canon, [canon]],
+  ]) assert.throws(() => assertSameFilter(canon, Buffer.from(file), jq), undefined, `崩しても通った: ${name}`)
+})
 
 // ---- Step 7 の終了コード表と実挙動の一致 ----
 
@@ -797,26 +818,21 @@ test('(t) Step 7 のフェンスは jq が無い PATH ではフェンス自身�
   } finally { cleanup(ctx) }
 })
 
-for (const [name, spec] of [
-  ['implement-issue-tree の lib が欠けている', { cit: 'skills/create-issue-tree', iits: [{ path: 'skills/implement-issue-tree', lib: false }] }],
-  ['--print-filter が空を返す', { cit: 'skills/create-issue-tree', iits: [{ path: 'skills/implement-issue-tree', stub: 'exit 0\n' }] }],
-  // スクリプトの兄弟が壊れていれば、作業ディレクトリの .claude/skills にある正常なものへ落ちない
-  ['兄弟の declared-deps.sh が lib を欠く（作業ディレクトリの別の場所には正常なものがある）', {
-    cit: '.agents/skills/create-issue-tree',
-    iits: [{ path: '.agents/skills/implement-issue-tree', lib: false }, { path: '.claude/skills/implement-issue-tree' }],
-  }],
-]) {
-  test(`(u) ${name}と、フェンス経由で gh を呼ばずに exit 4 になる（表の exit 4 の行と一致する）`, () => {
-    const ctx = setup(THREE_STAGE())
-    try {
-      layout(ctx, spec)
-      writeFileSync(join(ctx.dir, 'state.jsonl'), `${HEADER}\n`)
-      const r = runFence(ctx, fill(step7Fence(), 'state.jsonl'))
-      assert.equal(r.status, 4, r.stderr)
-      assert.equal(r.stdout, '')
-      assert.match(r.stderr, /--print-filter/)
-      assert.deepEqual(ghCalls(ctx), [])
-      assert.match(exitRow(4), /`--print-filter` が失敗した・空を返した/)
-    } finally { cleanup(ctx) }
-  })
-}
+test('(u) 同梱のフィルタが無いと、フェンス経由でも gh を呼ばずに exit 2 になる（表の exit 2 の行と一致し、exit 4 の行は無い）', () => {
+  const ctx = setup(THREE_STAGE())
+  try {
+    layout(ctx, { cit: 'skills/create-issue-tree' })
+    rmSync(join(ctx.dir, 'skills', 'create-issue-tree', 'scripts', 'declared-deps-filter.jq'))
+    writeFileSync(join(ctx.dir, 'state.jsonl'), `${HEADER}\n`)
+    const r = runFence(ctx, fill(step7Fence(), 'state.jsonl'))
+    assert.equal(r.status, 2, r.stderr)
+    assert.equal(r.stdout, '')
+    assert.match(r.stderr, /declared-deps-filter\.jq/)
+    assert.match(r.stderr, /exit=2/)
+    assert.deepEqual(ghCalls(ctx), [])
+    assert.match(exitRow(2), /同梱の `scripts\/declared-deps-filter\.jq` が無い・読めない・空/)
+    const md = readFileSync(SKILL_MD, 'utf8')
+    const at = md.indexOf('### Step 7:')
+    assert.equal(md.slice(at, md.indexOf('\n## ', at)).split('\n').filter((l) => l.startsWith('| 4 | ')).length, 0, 'Step 7 の終了コード表に exit 4 の行が残っている')
+  } finally { cleanup(ctx) }
+})
