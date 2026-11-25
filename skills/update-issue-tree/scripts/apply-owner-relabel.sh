@@ -10,7 +10,7 @@
 #                         しまわないよう、前提（人手 issue への依存）を本文へ書いてからラベルを外す。
 #                         順序は 1 プロセスの中で固定する:
 #         1. 対象の本文を取得し、承認時のハッシュと照合し、前提の宣言が無い番号を確認する。前提が待機対象
-#            （open で owner:human か owner:joint）で、依存として効くこと（対象の祖先でない・対象と前提が --root の
+#            （open で owner:human か owner:joint）か completed で閉じた issue で、依存として効くこと（対象の祖先でない・対象と前提が --root の
 #            ルートの下にある・前提の Phase が対象の Phase と同じか前・前提の本文が対象を参照していない）を確かめ、
 #            効かなければ止める（exit 11）
 #         2. 編集の直前に本文を再取得し、取得時と一致しなければ止める（並行編集の検知）
@@ -31,8 +31,9 @@
 #         前提がその後に closed になっていても unchanged で終える。ハッシュの照合は、ラベルを外すときは本文由来の
 #         判定（前提の待機・依存宣言の件数の上界）より先に行い、承認後に本文が変わっていればまず exit 5 にする。
 #   --no-prereq-needed    受け入れ条件に人の行為が無く、人の作業の結果も入力に使わない issue。本文は
-#                         編集せず（ハッシュの照合のためにだけ取得する）、open の issue であること・PR でないこと・
-#                         owner:human があること・--root のルート自身かその配下であることを確かめてラベルだけを外し、
+#                         編集せず（ハッシュの照合と依存宣言の件数の上界のためにだけ取得する）、open の issue であること・
+#                         PR でないこと・owner:human があること・本文の依存宣言が上限を超ええないこと・--root のルート自身か
+#                         その配下であることを確かめてラベルだけを外し、
 #                         （除去が非ゼロでも）読み直して、外れたことと本文のハッシュが承認時と一致することを確認する
 #                         （不一致なら上の 6 と同じく付け直して exit 5）。
 #                         ラベルが既に無ければ本文のハッシュだけを承認時と照合し、一致すれば何も書かず unchanged、
@@ -90,10 +91,11 @@
 #   apply-owner-relabel.sh --issue <n> --root <n> (--prereq <n>[,<n>…] | --no-prereq-needed [--children <n>[:human][,<n>[:human]…]])
 #                          (--expect-body-sha256 <hex> | --dry-run) [--repo <owner/name>]
 #   --children は子を持つ issue（受け入れ条件が子の完了の集約だけの親）を --no-prereq-needed で外すときの、承認時の
-#   子の集合（番号のカンマ区切り。承認時に owner:human を持っていた子は `<番号>:human`。対象自身と番号の重複は不可。--prereq とは
-#   併用できない。誤りは API 呼び出し前に exit 1）。渡すと、本文のハッシュの照合の後・ラベルを外す前（--dry-run でも）に
+#   子の集合（番号のカンマ区切り。承認時に owner:human を持っていた子は `:human`、owner:joint を持っていた子は `:joint` を
+#   この順で付ける〔両方なら `<番号>:human:joint`〕。対象自身と番号の重複は不可。--prereq とは併用できない。誤りは API 呼び出し前に
+#   exit 1）。渡すと、本文のハッシュの照合の後・ラベルを外す前（--dry-run でも）に
 #   対象の sub_issues を全ページ取り直し、件数が対象の sub_issues_summary.total と同じで、子の全件（closed を含む）が同じ
-#   リポジトリにあり、子の集合と owner:human を持つ子の集合の両方が承認時と一致する（並びの順は問わない）ことを確かめる。
+#   リポジトリにあり、子の集合と owner:human・owner:joint を持つ子の集合が承認時と一致する（並びの順は問わない）ことを確かめる。
 #   確かめられなければ何も書かずに exit 13 / 14。ラベルが既に無い呼び出しは子を確かめない。
 #   子を持つ issue の owner:human は --prereq では外せない（外すラベルがあれば、前提の取得より前に exit 14）。
 #   --issue / --root / --prereq は正整数（^[1-9][0-9]*$）。--prereq は前提にする issue の番号で、対象自身は指定できない。
@@ -126,9 +128,10 @@
 #     parent_issue_url の形式の違い・親の取得失敗・親の連なりの循環・40 段超〕・前提の祖先の取得失敗・ルートの
 #     sub_issues の取得失敗と応答の形式の違い・前提の本文を判定できない・--prereq で対象の題名が文字列でない）。
 #     何も書き込まない
-#   3 追記後の本文が上限を超える。65,536 文字を超える、または追記後の本文（編集が要らなければ現在の本文）の依存宣言が
-#     100 件を超えうる（implement-issue-tree は 1 issue の依存宣言が 100 件を超えるとツリー全体のランを止める。件数は
-#     実際の抽出を下回らない上界で、依存でない番号・タスク ID の言及も数える）。何も書き込まない
+#   3 追記後の本文が上限を超える。65,536 文字を超える、または追記後の本文（編集が要らなければ現在の本文。--no-prereq-needed
+#     では現在の本文）の依存宣言が 100 件を超えうる（implement-issue-tree は 1 issue の依存宣言が 100 件を超えるとツリー全体の
+#     ランを止める。件数は実際の抽出を下回らない上界で、依存でない番号・タスク ID の言及も数える。NUL を含む本文は数えられない
+#     ものとして止める）。何も書き込まない
 #   4 本文の構造の不整合（コードフェンス・HTML コメントが閉じていない・`## 前提` が複数・LF を伴わない CR・NUL）。
 #     何も書き込まない
 #   5 本文が承認時と違う（ハッシュ不一致。--no-prereq-needed でラベルが既に無いときも照合し、付け直さない）、または
@@ -152,10 +155,11 @@
 #     ルート自身（ルートは並びの外で子孫の完了を待つので Phase の順で確かめられない。祖先を辿る前に止める）、前提の Phase が対象の
 #     Phase より後ろ（phaseGate: true のランは後ろの Phase から前の Phase へ待機の辺を足して保護し、循環を解くときに
 #     前提の辺の方を外す。phaseGate を使わないランでも同じに扱う）、Phase の順を確定できない（対象か前提の祖先の
-#     連なりに --root のルートが無い〔ツリー外の前提を含む〕・前提の祖先の構造が異常・Phase がルートの一覧に無い）、前提が待機対象でない
-#     （open でない、または owner:human も owner:joint も付いていない。closed の前提は人の結果が既に出ているので外し、
-#     残る前提が無ければ --no-prereq-needed の対象として判定し直す）、または前提の本文が
+#     連なりに --root のルートが無い〔ツリー外の前提を含む〕・前提の祖先の構造が異常・Phase がルートの一覧に無い）、前提が待機対象でも
+#     完了済みでもない（open で owner:human も owner:joint も付いていない、または closed で state_reason が completed でない。
+#     not_planned・duplicate・理由なしで閉じた前提は人の結果が出たと言えないので、ラベルを維持する）、または前提の本文が
 #     対象を参照している（`#` の後の 0 埋めを許す対象の番号・対象の題名のタスク ID・同じ親の下での「前の工程」「前段」。
+#     コードスパンを取り除くとつながる形〔`#` と番号の間・ID や語の途中にコードスパンがある〕も含む。
 #     対象 → 前提 → 対象の循環になり、implement-issue-tree が依存の辺を外しうる）。何も書き込まない。適用せず提案のみにする。
 #     参照は依存かどうかを問わず止める（「結果は #<対象> で使う」のような依存でない言及でも止まる。fail-closed）。
 #     使うには前提の本文から対象への言及を除くか、ラベルを残す。後ろの Phase の前提は、人の作業の issue を対象と同じか
@@ -168,8 +172,8 @@
 #     子（sub_issues）を取得できない・応答の形が違う（JSON の文書が 1 つの配列でないものを含む）・件数が total と違う・
 #     10 ページを超える・解析のコマンドが失敗した。何も書き込まない。本文のハッシュと子の集合が承認時のままなら、同じ承認の
 #     まま再実行できる
-#  14 子が承認時と違う（両経路）。--children を渡した呼び出しで、子の集合（増えた・減った・入れ替わった）か owner:human を持つ
-#     子の集合（付いた・外れた。closed の子を含む）が違う、または子に別リポジトリの issue がある。または子を持つ issue
+#  14 子が承認時と違う（両経路）。--children を渡した呼び出しで、子の集合（増えた・減った・入れ替わった）か owner:human・owner:joint を
+#     持つ子の集合（付いた・外れた。closed の子を含む）が違う、または子に別リポジトリの issue がある。または子を持つ issue
 #     （total が 1 以上）に --children を渡していない（--prereq を含む）。何も書き込まない。--dry-run・提案・承認からやり直す
 #
 # このスクリプトは単体実行用であり source しない。待機（sleep）は除去後の確認の再試行と、除去後にラベルが残って
@@ -257,15 +261,16 @@ if [[ "${HAVE_PREREQ}" -eq 1 ]]; then
   [[ -n "${PREREQ_ARG}" ]] || die 1 "--prereq は 1 件以上の番号が必要"
   [[ "${PREREQ_ARG}" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] || die 1 "--prereq は正整数のカンマ区切りで指定する"
 fi
-# --children は子を持つ issue（集約の親）を --no-prereq-needed で外すときの、承認時の子の集合と owner:human の印
+# --children は子を持つ issue（集約の親）を --no-prereq-needed で外すときの、承認時の子の集合と owner:human・owner:joint の印
 if [[ "${HAVE_CHILDREN}" -eq 1 ]]; then
   [[ "${NO_PREREQ}" -eq 1 ]] || die 1 "--children は --no-prereq-needed とだけ併用できる"
-  [[ "${CHILDREN_ARG}" =~ ^[1-9][0-9]*(:human)?(,[1-9][0-9]*(:human)?)*$ ]] || die 1 "--children は <番号> か <番号>:human のカンマ区切りで指定する（1 件以上）"
+  [[ "${CHILDREN_ARG}" =~ ^[1-9][0-9]*(:human)?(:joint)?(,[1-9][0-9]*(:human)?(:joint)?)*$ ]] \
+    || die 1 "--children は <番号>[:human][:joint] のカンマ区切りで指定する（1 件以上。印はこの順）"
   # 番号の重複（印の食い違いを含む）は承認の書き誤りなので、まとめずに止める
   CHILD_SEEN=","
   IFS=',' read -r -a CHILD_LIST <<< "${CHILDREN_ARG}"
   for c in "${CHILD_LIST[@]}"; do
-    c="${c%:human}"
+    c="${c%%:*}"
     [[ "${c}" != "${ISSUE}" ]] || die 1 "--children に対象自身（#${ISSUE}）は指定できない"
     case "${CHILD_SEEN}" in
       *",${c},"*) die 1 "--children に同じ番号（#${c}）が 2 回以上ある" ;;
@@ -461,6 +466,16 @@ check_hash() {
   [[ "$1" == "${EXPECT}" ]] || die 5 "本文が承認時から変わっている（ハッシュ不一致）。何も変更しない。--dry-run・提案・承認からやり直す"
 }
 
+# deps_bound_or_die <本文のファイル> <文脈>。依存宣言の件数の上界が MAX_DEPS を超えうる・数えられないなら exit 3（何も書かない）。
+# ラベルを外すと対象が着手可能になり、implement-issue-tree は依存宣言が多すぎる issue でツリー全体のランを止めるため、両経路で呼ぶ。
+deps_bound_or_die() {
+  local bound
+  bound=$(orl_deps_bound "$1") || die 3 "本文の依存宣言の件数を数えられない（NUL を含む等）。何も書かない"
+  [[ "${bound}" =~ ^[0-9]+$ ]] || die 3 "本文の依存宣言の件数を数えられない。何も書かない"
+  [[ "${bound}" -le "${MAX_DEPS}" ]] \
+    || die 3 "$2の依存宣言が上限 ${MAX_DEPS} 件を超えうる（依存になりうる番号・タスク ID 等が ${bound} 件）。何も書かない"
+}
+
 # subs_len <sub_issues の応答> <true|false>。応答が JSON の文書 1 つの配列で、各要素の番号が正整数（true なら repository_url と
 # labels の形も）であることを確かめ、件数を出す。文書が複数の応答を通すと、件数を数えられずページの途中で打ち切ってしまう。
 subs_len() {
@@ -483,9 +498,10 @@ children_total() {
 }
 
 # verify_children。--children を渡したときだけ、ラベルを外す前（--dry-run でも）に呼ぶ。書き込みはしない。
-# 対象の sub_issues を全ページ取り直し（state で絞らない。closed の子も数える）、`番号` か `番号:human` の集合として承認時の
-# --children と比べる。承認後に子が増えた・減った・入れ替わった・子の owner:human が付いた・外れた場合に、承認時の判定
-# （子の完了の集約だけ）のまま親のラベルを外さないため。終了コードの使い分けは冒頭コメントの 13・14。
+# 対象の sub_issues を全ページ取り直し（state で絞らない。closed の子も数える）、`番号[:human][:joint]` の集合として承認時の
+# --children と比べる。承認後に子が増えた・減った・入れ替わった・子の owner:human か owner:joint が付いた・外れた場合に、承認時の
+# 判定（子の完了の集約だけ。owner:joint だけの子は owner:human の確認から外す）のまま親のラベルを外さないため。
+# 終了コードの使い分けは冒頭コメントの 13・14。
 verify_children() {
   local page=1 cj len n rc=0 got="${WORK}/children_got.txt" have="${WORK}/children_have.txt" want="${WORK}/children_want.txt"
   children_total "${T1}"
@@ -496,10 +512,12 @@ verify_children() {
       || die 13 "#${ISSUE} の子（sub_issues）を取得できない。子の全件を確かめられないので外さない。何も変更しない"
     len=$(subs_len "${cj}" true) \
       || die 13 "#${ISSUE} の子（sub_issues）の応答の形式が違う。子の全件を確かめられないので外さない。何も変更しない"
-    # 1 行 1 件で「番号」か「番号:human」、別リポジトリの子は「other」を書く（題名・本文は読まない）
+    # 1 行 1 件で「番号」に owner:human なら「:human」、owner:joint なら「:joint」をこの順で付け、別リポジトリの子は「other」を書く
+    # （題名・本文は読まない）
     jq -r --arg r "${REPO}" --arg l "${LABEL}" '.[]
         | if (.repository_url | ascii_downcase | endswith("/repos/" + ($r | ascii_downcase)) | not) then "other"
-          else (.number | tostring) + (if ([.labels[].name] | index($l)) != null then ":human" else "" end) end' \
+          else [.labels[].name] as $n | (.number | tostring) + (if ($n | index($l)) != null then ":human" else "" end)
+            + (if ($n | index("owner:joint")) != null then ":joint" else "" end) end' \
       "${cj}" >> "${got}" 2> /dev/null || die 13 "#${ISSUE} の子（sub_issues）を読めない。外さない。何も変更しない"
     [[ "${len}" -ge 100 ]] || break
     page=$((page + 1))
@@ -518,7 +536,7 @@ verify_children() {
   [[ "${n}" == "${TOTAL}" ]] \
     || die 13 "#${ISSUE} の取得した子の件数（${n}）が sub_issues_summary.total（${TOTAL}）と違う。子の全件を確かめられないので外さない。何も変更しない"
   cmp -s "${have}" "${want}" \
-    || die 14 "#${ISSUE} の子の集合か、${LABEL} を持つ子の集合が承認時（--children）と違う（子が増えた・減った・入れ替わった、子の ${LABEL} が付いた・外れた）。外さない。何も変更しない。--dry-run・提案・承認からやり直す"
+    || die 14 "#${ISSUE} の子の集合か、${LABEL}・owner:joint を持つ子の集合が承認時（--children）と違う（子が増えた・減った・入れ替わった、子の ${LABEL} か owner:joint が付いた・外れた）。外さない。何も変更しない。--dry-run・提案・承認からやり直す"
 }
 
 # no_children_or_die <対象の JSON>。--children を渡さない呼び出し（--prereq を含む）でラベルを外す前に呼ぶ。取得済みの応答の
@@ -612,6 +630,8 @@ if [[ "${NO_PREREQ}" -eq 1 ]]; then
     exit 0
   fi
   check_hash "${BODY_SHA}"
+  # 本文は編集しないが、外すと対象が着手可能になるので依存宣言の件数の上界を確かめる（承認時の本文。ハッシュの照合の後）
+  deps_bound_or_die "${BODY1}" "本文"
   # 承認したツリー（--root）の対象であること。ルート自身は親を辿らない（ルートより上はツリーの外）
   if [[ "${ISSUE}" != "${ROOT}" ]]; then
     rc=0
@@ -655,12 +675,18 @@ for p in ${PREREQS}; do
   if jq -e '.pull_request != null' "${PJ}" > /dev/null 2>&1; then
     die 2 "前提にする #${p} は PR であり issue ではない"
   fi
-  # 前提は人の結果を待っている issue に限る（待つ相手の居ない前提を書いてラベルを外すと、対象がすぐ着手される）。
+  # 前提は人の結果を待っている issue（open で owner:human か owner:joint）か、人の結果が出た issue（closed で state_reason が
+  # completed）に限る。待つ相手の居ない前提を書いてラベルを外すと、対象がすぐ着手される。completed 以外で閉じた前提
+  # （not_planned・duplicate・理由なし等）は成果物が無いことがあるので止める（成果物の有無そのものは判定しない。SKILL.md Step 2 の責務）。
+  # completed の前提も宣言する（implement-issue-tree は closed の依存を待たない。再び開かれれば待つ）。
   # この検査はラベルを外すときだけ行う（既に外れていて前提も宣言済みの再実行は、前提がその後に closed になっていても
   # unchanged で終える）
   if [[ "${HAS_HUMAN}" -eq 1 ]]; then
-    jq -e '.state == "open"' "${PJ}" > /dev/null 2>&1 \
-      || die 11 "前提にする #${p} は open ではない（人の結果を待つ対象でない）。適用せず提案のみにする"
+    if ! jq -e '.state == "open"' "${PJ}" > /dev/null 2>&1; then
+      jq -e '.state == "closed" and .state_reason == "completed"' "${PJ}" > /dev/null 2>&1 \
+        || die 11 "前提にする #${p} は open でも、completed で閉じた issue でもない（not_planned・duplicate 等は人の結果が出たと言えない）。ラベルを維持する。適用せず提案のみにする"
+      continue
+    fi
     label_present "${PJ}" || die 2 "前提にする #${p} のラベルを判定できない（応答の形式が不正）"
     if [[ "${LP}" -eq 0 ]]; then
       label_present "${PJ}" 'owner:joint' || die 2 "前提にする #${p} のラベルを判定できない（応答の形式が不正）"
@@ -762,23 +788,15 @@ done
 
 # 前提の本文が対象を参照していれば、対象 → 前提 → 対象の循環になりうる（循環の辺は外されうる）。
 # lib の宣言判定（許可リストで狭い）ではなく、依存抽出より広い条件で拾う: `#` の後の 0 埋めを許す対象の番号、
-# 対象の題名のタスク ID（兄弟のタスク ID 参照）、同じ親の下での「前の工程」「前段」（直前の兄弟への参照）。
+# 対象の題名のタスク ID（兄弟のタスク ID 参照）、同じ親の下での「前の工程」「前段」（直前の兄弟への参照）。依存抽出はコードスパンを
+# 取り除いて前後をつないでから読むので、取り除いた後に初めて成り立つ形も拾う（判定は lib の orl_refers）。
 # 結果は理由の種類だけ（題名・本文は出さない）。jq の異常終了は判定できないので止める。
 # 対象の題名は文字列でなければ止める（空の題名として扱うと、タスク ID を照合しないまま前提を書く）
 jq -e '.title | type == "string"' "${T1}" > /dev/null 2>&1 \
   || die 2 "#${ISSUE} の題名が文字列でない（応答の形式が不正）。タスク ID を照合できないので何も書かない"
 for p in ${PREREQS}; do
   rc=0
-  why=$(jq -er --argjson t "${ISSUE}" --slurpfile tj "${T1}" '
-    (.body // "") as $b | ($b | type) as $bt
-    | if $bt != "string" then error("body is not a string") else . end
-    | $tj[0].title as $tt
-    | if ($tt | type) != "string" then error("title is not a string") else . end
-    | (.parent_issue_url // null) as $pp | ($tj[0].parent_issue_url // null) as $tp
-    | if ($b | test("#0*" + ($t | tostring) + "([^0-9]|\\z)")) then "ref"
-      elif ([$tt | scan("[A-Z][A-Z0-9]{0,19}(?:-[0-9]{1,6}){1,4}")] | any(. as $id | $b | contains($id))) then "task-id"
-      elif $pp != null and $pp == $tp and ($b | test("前の?工程|前段")) then "prev-step"
-      else "none" end' "${WORK}/prereq_${p}.json" 2> /dev/null) || rc=$?
+  why=$(orl_refers "${WORK}/prereq_${p}.json" "${T1}") || rc=$?
   [[ "${rc}" -eq 0 ]] || die 2 "前提にする #${p} の本文を判定できない（jq 終了コード ${rc}）。何も書かない"
   case "${why}" in
     none) ;;
@@ -821,12 +839,11 @@ if [[ "${NEED_EDIT}" -eq 1 ]]; then
   WRITE_LEN=$(jq -Rs 'length' "${OUT_FILE}") || die 3 "本文の長さを計測できない"
   [[ "${WRITE_LEN}" -le "${MAX_BODY}" ]] || die 3 "追記後の本文が ${MAX_BODY} 文字を超える（${WRITE_LEN} 文字）。編集しない"
 fi
-DEPS_FILE="${BODY1}"
-[[ "${NEED_EDIT}" -eq 0 ]] || DEPS_FILE="${OUT_FILE}"
-DEPS_BOUND=$(orl_deps_bound "${DEPS_FILE}") || die 3 "本文の依存宣言の件数を数えられない。何も書かない"
-[[ "${DEPS_BOUND}" =~ ^[0-9]+$ ]] || die 3 "本文の依存宣言の件数を数えられない。何も書かない"
-[[ "${DEPS_BOUND}" -le "${MAX_DEPS}" ]] \
-  || die 3 "追記後の本文の依存宣言が上限 ${MAX_DEPS} 件を超えうる（依存になりうる番号・タスク ID 等が ${DEPS_BOUND} 件）。何も書かない"
+if [[ "${NEED_EDIT}" -eq 1 ]]; then
+  deps_bound_or_die "${OUT_FILE}" "追記後の本文"
+else
+  deps_bound_or_die "${BODY1}" "本文"
+fi
 
 if [[ "${DRY}" -eq 1 ]]; then
   emit dry-run "$([[ "${NEED_EDIT}" -eq 1 ]] && echo would-edit || echo unchanged)" would-remove

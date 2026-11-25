@@ -110,7 +110,8 @@ contract('Step 2 が 5 種類の判定（表の行数と一致）と根拠の提
   assert.match(s2, /出力の最終行 `body_sha256=` を提示に含める/)
   assert.match(s2, /\| 維持 \| 受け入れ条件に人の行為が残る、または実施者を読み取れない \| なし \|/)
   assert.match(s2, /\| 除去（人の結果を使わない） \|[^\n]*人の作業の結果も入力に使わない[^\n]*\| Step 7\.5（`--no-prereq-needed`） \|/)
-  assert.match(s2, /\| 除去 \+ 前提追記 \|[^\n]*人の作業の結果を入力に使う[^\n]*番号を前提にする（前提は open で `owner:human` か `owner:joint` のものだけ。ほかは Step 7\.5 が exit 11 で止める。closed の前提は人の結果が既に出ているので外し、残る前提が無ければ `--no-prereq-needed` の対象として判定し直す。同じ計画で `owner:human` を外す issue は前提にしない） \| Step 7\.5（`--prereq`） \|/)
+  assert.match(s2, /\| 除去 \+ 前提追記 \|[^\n]*人の作業の結果を入力に使う[^\n]*番号を前提にする（前提は open で `owner:human` か `owner:joint` のもの、または `state_reason` が `completed` で閉じ、人の作業の結果を確認できたもの。closed の前提も宣言として残す。closed の前提が `completed` で閉じていない、または結果を確認できなければラベルを維持する。`state` と `state_reason` は `gh api repos\/<owner\/repo>\/issues\/<n>` の応答で読む。ほかは Step 7\.5 が exit 11 で止める。同じ計画で `owner:human` を外す issue は前提にしない） \| Step 7\.5（`--prereq`） \|/)
+  assert.doesNotMatch(s2, /closed の前提は人の結果が既に出ているので外し/, 'completed 以外で閉じた前提で外さない')
   assert.doesNotMatch(s2, /前提にできる人手 issue が無いまま外せる/)
   assert.match(s2, /\| 分割 \|[^\n]*`owner:joint` は全件ここ/)
   assert.match(s2, /提案のみ。このスキルは分割せず、ラベルも本文も変えない/)
@@ -122,9 +123,13 @@ contract('Step 2 が 5 種類の判定（表の行数と一致）と根拠の提
   ['判定は次の 5 種類とし、', '判定は次の 4 種類とし、'],
   ['| 除去（人の結果を使わない） |', '| 除去 |'],
   ['| 除去 + 前提追記 |', '| 除去 |'],
-  ['前提は open で `owner:human` か `owner:joint` のものだけ。', ''],
+  ['前提は open で `owner:human` か `owner:joint` のもの、', '前提は open で `owner:human` か `owner:joint` のものだけ。'],
+  ['、または `state_reason` が `completed` で閉じ、人の作業の結果を確認できたもの。', '、または closed のもの。'],
+  ['、または `state_reason` が `completed` で閉じ、人の作業の結果を確認できたもの。', '、または `state_reason` が `completed` で閉じたもの。'],
+  ['closed の前提が `completed` で閉じていない、または結果を確認できなければラベルを維持する。', 'closed の前提は人の結果が既に出ているので外し、残る前提が無ければ `--no-prereq-needed` の対象として判定し直す。'],
+  ['、または結果を確認できなければラベルを維持する。', 'ならラベルを維持する。'],
+  ['`state` と `state_reason` は `gh api repos/<owner/repo>/issues/<n>` の応答で読む。', ''],
   ['ほかは Step 7.5 が exit 11 で止める。', ''],
-  ['closed の前提は人の結果が既に出ているので外し、残る前提が無ければ `--no-prereq-needed` の対象として判定し直す。', ''],
   ['同じ計画で `owner:human` を外す issue は前提にしない', ''],
   ['迷う場合は維持だけへ倒す（除去へも前提追記つきの除去へも倒さない）', '迷う場合は、人の結果を使う側（除去 + 前提追記）か維持へ倒す'],
   ['迷う場合は維持だけへ倒す', '迷う場合は除去へ倒す'],
@@ -298,12 +303,13 @@ test('Step 7.5 フェンス: 前提なし（none）は --no-prereq-needed で起
 
 test('Step 7.5 フェンス: 子を持つ issue（children=）は --no-prereq-needed と --children で起動し、ほかの形の起動は変わらない', () => {
   for (const bash of ['bash', '/bin/bash']) {
-    const r = runFence({ plan: [`o/r 1 12 20 ${H1}`, `o/r 1 15 children=30:human,31 ${H1}`, `o/r 1 16 children=40 ${H2}`, `o/r 1 14 none ${H2}`], bash })
+    const r = runFence({ plan: [`o/r 1 12 20 ${H1}`, `o/r 1 15 children=30:human,31 ${H1}`, `o/r 1 16 children=40 ${H2}`, `o/r 1 17 children=50:human:joint,51:joint ${H2}`, `o/r 1 14 none ${H2}`], bash })
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(r.calls, [
       `args: --issue 12 --root 1 --prereq 20 --expect-body-sha256 ${H1} --repo o/r`,
       `args: --issue 15 --root 1 --no-prereq-needed --children 30:human,31 --expect-body-sha256 ${H1} --repo o/r`,
       `args: --issue 16 --root 1 --no-prereq-needed --children 40 --expect-body-sha256 ${H2} --repo o/r`,
+      `args: --issue 17 --root 1 --no-prereq-needed --children 50:human:joint,51:joint --expect-body-sha256 ${H2} --repo o/r`,
       `args: --issue 14 --root 1 --no-prereq-needed --expect-body-sha256 ${H2} --repo o/r`,
     ], bash)
   }
@@ -312,7 +318,7 @@ test('Step 7.5 フェンス: 子を持つ issue（children=）は --no-prereq-ne
 test('Step 7.5 フェンス: children= の形式の誤り（空・0・空要素・空白・接頭辞違い・前提や none との混在・インジェクション）は起動前に止まる', () => {
   for (const v of ['children=', 'children=0', 'children=01', 'children=30,', 'children=30,,31', 'children=,30', 'children=30,x', 'children 30', 'Children=30', 'child=30', 'xchildren=30',
     'children=30;id', 'children=$(id)', 'children=`id`', 'children=none', 'none,children=30', '20,children=30', 'children=30=31', 'children==30', 'children=-1', 'children=*',
-    'children=:human', 'children=30:', 'children=30:Human', 'children=30:humans', 'children=30:human:human', 'children=30:human,', 'children=30:joint', '20:human', 'none:human']) {
+    'children=:human', 'children=30:', 'children=30:Human', 'children=30:humans', 'children=30:human:human', 'children=30:human,', 'children=30:joint:human', 'children=30:joint:joint', 'children=30:Joint', '20:human', 'none:human', '20:joint']) {
     const r = runFence({ plan: [`o/r 1 12 ${v} ${H1}`] })
     assert.equal(r.status, 1, v)
     assert.deepEqual(r.calls, [], v)
@@ -436,7 +442,7 @@ contract('Step 2 は対象リポジトリを 1 度だけ求めて提示に含め
   const s2 = step(md, 2)
   assert.match(s2, /対象リポジトリ（`owner\/repo`）は `gh repo view --json nameWithOwner --jq \.nameWithOwner` で 1 度だけ求め（終了コードで成否を判定する）、提示にも含める/)
   assert.match(s2, /`--dry-run` にも Step 7\.5 の適用にも、この同じ値を `--repo` で渡す/)
-  assert.match(s2, /apply-owner-relabel\.sh --issue <n> --root <Step 1 のルート番号> \(--prereq <n,…> \| --no-prereq-needed \[--children <子の番号\[:human\],…>\]\) --dry-run --expect-body-sha256 <表示された BODY_SHA の値> --repo <owner\/repo>/)
+  assert.match(s2, /apply-owner-relabel\.sh --issue <n> --root <Step 1 のルート番号> \(--prereq <n,…> \| --no-prereq-needed \[--children <子の番号\[:human\]\[:joint\],…>\]\) --dry-run --expect-body-sha256 <表示された BODY_SHA の値> --repo <owner\/repo>/)
   assert.match(s2, /承認はこのリポジトリのこの本文に対するもの/)
   assert.match(s2, /`--root` には Step 1 で確定したルートの番号を渡して提示にも含め、Step 7\.5 にも同じ番号を渡す/)
 }, [
@@ -725,7 +731,7 @@ contract('Step 9 の報告に owner ラベルの除去件数と再判定の内�
 
 contract('Step 2 は dry-run の exit 3 を提案のみ、exit 2 を直してやり直しと案内し、Step 9 に exit 11（ルート配下に無い）と exit 3 の枠がある', (md) => {
   const s2 = step(md, 2)
-  assert.match(s2, /exit 3（追記後の本文の依存宣言が上限を超えうる。[^\n]*）も、その組を適用計画に入れず、理由を添えて提案のみにする/)
+  assert.match(s2, /exit 3（追記後の本文〔`--no-prereq-needed` では現在の本文〕の依存宣言が上限を超えうる。[^\n]*）も、その組を適用計画に入れず、理由を添えて提案のみにする/)
   assert.match(s2, /exit 2（`--no-prereq-needed` で祖先を確定できない等の前提不備）なら、stderr の原因を直して判定からやり直し、直せなければ維持にする/)
   const s9 = step(md, 9)
   assert.match(s9, /ルートの配下に無い（exit 11）ため提案のみにした issue N 件（#N）/)
@@ -745,9 +751,9 @@ contract('Step 2 は前提として効かない番号（対象自身・祖先・
   assert.match(s2, /\n- 対象を待つ issue（前提の本文が対象を依存に挙げている、前提の子孫や前提が待つ issue を辿ると対象か対象の祖先に着く、など推移的な循環を含む）。前提が待つ issue には、`phaseGate` による待機（前提の Phase より前の Phase の全ノードを待つ）を含めて辿る。例: 対象 T の前提 Q が、前の Phase の X をこの待機で待ち、X の本文が T を依存に挙げていると、T → Q → X → T の循環になり、保護される待機の辺ではなく前提の辺の方が外れうる\n/)
   assert.match(s2, /推移的な循環（`phaseGate` の待機を含む）は辿らないので、この判定で除く/)
   assert.match(s2, /依存でない言及（[^\n]*）でも止まる。その場合は前提の本文から対象への言及を除くか、ラベルを残す/)
-  assert.match(s2, /exit 11（前提が依存として効かない、前提が待機対象でない、対象が `--root` の配下に無い）なら、その組を適用計画に入れず、stderr の理由を添えて提案のみにする/)
+  assert.match(s2, /exit 11（前提が依存として効かない、前提が待機対象でも `completed` で閉じた issue でもない、対象が `--root` の配下に無い）なら、その組を適用計画に入れず、stderr の理由を添えて提案のみにする（`completed` で閉じていない前提で止まった組はラベルを維持する）/)
   // 子を持つ issue の除去は、人の行為に当たる子のラベルを確かめた場合だけ（子の混在は許す）
-  assert.match(s2, /前者は子を全件取得でき、人の行為に当たる子（`owner:joint` だけの子は数えず、印も付けない）のすべてに `owner:human` が付いていると確かめた場合だけで、確かめられなければ維持。Step 7\.5 には `children=` の形（承認時の子の集合と印）で渡す \|/)
+  assert.match(s2, /前者は子を全件取得でき、人の行為に当たる子（`owner:joint` だけの子は数えない）のすべてに `owner:human` が付いていると確かめた場合だけで、確かめられなければ維持。Step 7\.5 には `children=` の形（承認時の子の集合と印）で渡す \|/)
   assert.match(s2, /取得に失敗した子があれば「全件を確かめられない」として維持にする/)
   assert.match(s2, /Step 7 で分解した分解元も、次の棚卸しで同じ条件で判定する（Step 7 はその場では外さない。人の行為に当たる子が無い分解元は、子を全件取得できればこの条件を満たす）/)
   assert.doesNotMatch(md, /子の全件（closed を含む）に `owner:human`|子の全件に `owner:human`/, '子の全件に owner:human を求めない')
@@ -762,10 +768,12 @@ contract('Step 2 は前提として効かない番号（対象自身・祖先・
   ['（`phaseGate` の待機を含む）は辿らない', 'は辿らない'],
   ['前提の本文から対象への言及を除くか、ラベルを残す', '前提を外す'],
   ['なら、その組を適用計画に入れず、', 'なら、'],
-  ['、前提が待機対象でない、対象が `--root` の配下に無い）なら', '）なら'],
+  ['、前提が待機対象でも `completed` で閉じた issue でもない、対象が `--root` の配下に無い）なら', '）なら'],
+  ['前提が待機対象でも `completed` で閉じた issue でもない', '前提が待機対象でない'],
+  ['（`completed` で閉じていない前提で止まった組はラベルを維持する）', ''],
   ['確かめられなければ維持。Step 7.5 には', '確かめられなければ除去。Step 7.5 には'],
-  ['人の行為に当たる子（`owner:joint` だけの子は数えず、印も付けない）のすべてに', '子の全件に'],
-  ['（`owner:joint` だけの子は数えず、印も付けない）', ''],
+  ['人の行為に当たる子（`owner:joint` だけの子は数えない）のすべてに', '子の全件に'],
+  ['（`owner:joint` だけの子は数えない）', ''],
   ['Step 7.5 には `children=` の形（承認時の子の集合と印）で渡す', 'Step 7.5 へ渡す'],
   ['として維持にする', 'として除去する'],
   ['次の棚卸しで同じ条件で判定する（Step 7 はその場では外さない。', '維持にする（'],
@@ -817,19 +825,21 @@ const SCRIPT_HEADER = () => readFileSync(join(ROOT, 'skills', 'update-issue-tree
 
 contract('子を持つ issue は children= の形で渡し、適用時に子の集合と owner:human を持つ子の集合を承認時と照合する。確かめられなければ何も書かずに止まる', (md) => {
   const s2 = step(md, 2)
-  assert.match(s2, /Step 1 のツリーマップで子を 1 件以上持つ issue は、Step 7\.5 で必ず `children=<子の番号のカンマ区切り>` の形（判定時に `owner:human` が付いていた子は `<番号>:human` と印を付ける。例: `children=30:human,31`）で渡し、提示にも子の番号と印を含める/)
-  assert.match(s2, /適用時にスクリプトが子を全ページ取り直し、子の集合と `owner:human` を持つ子の集合の両方が承認時と同じ（closed の子を含む）ことを確かめてから外す/)
-  assert.match(s2, /取得できない・応答の形や件数が違えば exit 13、承認後に子が増えた・減った・入れ替わった、または子の `owner:human` が付いた・外れたなら exit 14 で、どちらも何も書かない/)
+  assert.match(s2, /Step 1 のツリーマップで子を 1 件以上持つ issue は、Step 7\.5 で必ず `children=<子の番号のカンマ区切り>` の形（判定時に `owner:human` が付いていた子は `:human`、`owner:joint` が付いていた子は `:joint` をこの順で番号に付ける。例: `children=30:human,31:joint,32:human:joint,33`）で渡し、提示にも子の番号と印を含める/)
+  assert.match(s2, /適用時にスクリプトが子を全ページ取り直し、子の集合と、`owner:human`・`owner:joint` を持つ子の集合が承認時と同じ（closed の子を含む）ことを確かめてから外す/)
+  assert.match(s2, /取得できない・応答の形や件数が違えば exit 13、承認後に子が増えた・減った・入れ替わった、または子の `owner:human` か `owner:joint` が付いた・外れたなら exit 14 で、どちらも何も書かない/)
+  assert.match(s2, /Step 3〜7 で子が変わった（付け替えや分解で増減した、子の `owner:human` か `owner:joint` が変わった）対象は/)
   assert.match(s2, /親の子が、承認された `OWNER_PLAN` に入るなら、親は `OWNER_PLAN` に入れない（[^）]*親は次の棚卸しで判定する）/)
   assert.match(s2, /別リポジトリの子がある親は維持にし、子を持つ issue は「除去 \+ 前提追記」にしない（[^）]*）。親自身の作業が人の結果を使う親も維持にする/)
   assert.match(s2, /`none` や前提の番号で渡しても、子が 1 件以上あれば exit 14、子の有無を確かめられなければ exit 13 で止まる/)
   assert.match(s2, /Step 3〜7 で子が変わった（[^）]*）対象は `OWNER_PLAN` に入れず、次の棚卸しで判定し直す/)
   assert.match(s2, /子を持つ issue は `--children` に Step 1 のツリーマップの子の番号と印（`children=` に書く値）を渡す。exit 13・14（子を持たない issue を含む）なら子の取得と判定からやり直し、続くなら維持にする/)
   const s = step(md, '7.5')
-  assert.match(s, /子を持つ issue は `children=` の形で `--children` を渡し、外す前に子を全ページ取り直して、子の集合と `owner:human` を持つ子の集合が承認時と一致することを確かめる/)
+  assert.match(s, /子を持つ issue は `children=` の形で `--children` を渡し、外す前に子を全ページ取り直して、子の集合と、`owner:human`・`owner:joint` を持つ子の集合が承認時と一致することを確かめる/)
+  assert.match(s, /`--no-prereq-needed` は本文を編集せず（外す前に本文の依存宣言の件数の上界を確かめ、超えうれば exit 3。/)
   const f = fenceOf(s)
   assert.match(f, /--no-prereq-needed --children "\$\{PREREQS#children=\}" --expect-body-sha256 "\$\{BODY_SHA\}" --repo "\$\{REPO_SLUG\}" \|\| rc=\$\?/)
-  assert.ok(f.includes('|none|children=[1-9][0-9]*(:human)?(,[1-9][0-9]*(:human)?)*)$ ]]'), 'フェンスの検証')
+  assert.ok(f.includes('|none|children=[1-9][0-9]*(:human)?(:joint)?(,[1-9][0-9]*(:human)?(:joint)?)*)$ ]]'), 'フェンスの検証')
   assert.match(f, /子を 1 件以上持つ issue は必ずこの形/)
   assert.match(f, /Step 3〜7 で子が変わった対象と、子がこの計画に入る親は入れない/)
   assert.match(step(md, 9), /子の集合や子のラベルが承認時から変わって止めた issue N 件（exit 13・14。[^）]*）・承認済みだが、子が変わった、または子が計画に入ったため計画に入れなかった issue N 件/)
@@ -838,11 +848,16 @@ contract('子を持つ issue は children= の形で渡し、適用時に子の�
   assert.match(header, /^# {2}14 子が承認時と違う/m)
 }, [
   ['Step 7.5 で必ず `children=<子の番号のカンマ区切り>` の形（', 'Step 7.5 で `none` の形（'],
-  ['判定時に `owner:human` が付いていた子は `<番号>:human` と印を付ける。', ''],
+  ['判定時に `owner:human` が付いていた子は `:human`、`owner:joint` が付いていた子は `:joint` をこの順で番号に付ける。', ''],
+  ['、`owner:joint` が付いていた子は `:joint` をこの順で', 'を'],
+  ['子の集合と、`owner:human`・`owner:joint` を持つ子の集合が承認時と同じ', '子の集合と `owner:human` を持つ子の集合の両方が承認時と同じ'],
+  ['子の `owner:human` か `owner:joint` が変わった）', '子の `owner:human` が変わった）'],
+  ['外す前に本文の依存宣言の件数の上界を確かめ、超えうれば exit 3。', ''],
   ['、提示にも子の番号と印を含める', ''],
   ['適用時にスクリプトが子を全ページ取り直し、', '適用時にスクリプトが、'],
-  ['子の集合と `owner:human` を持つ子の集合の両方が承認時と同じ（closed の子を含む）', '子の集合が承認時と同じ'],
-  ['、または子の `owner:human` が付いた・外れたなら exit 14 で、どちらも何も書かない', 'なら exit 14 で止まる'],
+  ['子の集合と、`owner:human`・`owner:joint` を持つ子の集合が承認時と同じ（closed の子を含む）', '子の集合が承認時と同じ'],
+  ['、または子の `owner:human` か `owner:joint` が付いた・外れたなら exit 14 で、どちらも何も書かない', 'なら exit 14 で止まる'],
+  ['子の `owner:human` か `owner:joint` が付いた・外れたなら', '子の `owner:human` が付いた・外れたなら'],
   ['親の子が、承認された `OWNER_PLAN` に入るなら、', '子のどれかが同じ棚卸しの候補なら、'],
   ['親は `OWNER_PLAN` に入れない（', '親も `OWNER_PLAN` に入れる（'],
   ['別リポジトリの子がある親は維持にし、', ''],
@@ -855,7 +870,8 @@ contract('子を持つ issue は children= の形で渡し、適用時に子の�
   ['（子を持たない issue を含む）なら子の取得と判定からやり直し', 'なら子の取得と判定からやり直し'],
   ['やり直し、続くなら維持にする', 'やり直す'],
   ['--children "${PREREQS#children=}" ', ''],
-  ['|none|children=[1-9][0-9]*(:human)?(,[1-9][0-9]*(:human)?)*)$ ]]', '|none|children=.*)$ ]]'],
+  ['|none|children=[1-9][0-9]*(:human)?(:joint)?(,[1-9][0-9]*(:human)?(:joint)?)*)$ ]]', '|none|children=.*)$ ]]'],
+  ['|none|children=[1-9][0-9]*(:human)?(:joint)?(,[1-9][0-9]*(:human)?(:joint)?)*)$ ]]', '|none|children=[1-9][0-9]*(:human)?(,[1-9][0-9]*(:human)?)*)$ ]]'],
   ['- 子の集合や子のラベルが承認時から変わって止めた issue N 件（exit 13・14。', '- 止めた issue N 件（'],
   ['・承認済みだが、子が変わった、または子が計画に入ったため計画に入れなかった issue N 件', ''],
 ])
@@ -978,9 +994,11 @@ for (const [name, shell, bash] of E2E_SHELLS) {
     const tree = [
       { number: 30, state: 'open', repository_url: REPO_URL, labels: [{ name: 'owner:human' }] },
       { number: 31, state: 'closed', repository_url: REPO_URL, labels: [{ name: 'phase:2' }] },
+      { number: 32, state: 'open', repository_url: REPO_URL, labels: [{ name: 'owner:joint' }] },
     ]
-    // 計画の第 4 列は、Step 1 のツリーマップの子の番号とラベルから組み立てる（Step 2 の `children=` の形）
-    const childrenOf = (list) => `children=${list.map((c) => `${c.number}${c.labels.some((l) => l.name === 'owner:human') ? ':human' : ''}`).join(',')}`
+    // 計画の第 4 列は、Step 1 のツリーマップの子の番号とラベルから組み立てる（Step 2 の `children=` の形。印は :human・:joint の順）
+    const has = (c, l) => c.labels.some((x) => x.name === l)
+    const childrenOf = (list) => `children=${list.map((c) => `${c.number}${has(c, 'owner:human') ? ':human' : ''}${has(c, 'owner:joint') ? ':joint' : ''}`).join(',')}`
     for (const [form, kids, want] of [
       [childrenOf(tree), tree, 'result=applied issue=5 prereqs=none body=unchanged label=removed'],
       ['20', [], 'result=applied issue=5 prereqs=20 body=edited label=removed'],

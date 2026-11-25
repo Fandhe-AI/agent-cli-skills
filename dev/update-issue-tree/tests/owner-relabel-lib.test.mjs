@@ -423,6 +423,12 @@ for (const bash of BASH) {
     const none = spawnSync(bash, ['-c', 'source "$1" && orl_deps_bound "$2"', '_', LIB, join(dir, 'nonexistent.md')], { encoding: 'utf8' })
     assert.notEqual(none.status, 0)
     assert.equal(none.stdout, '')
+    // NUL を含む本文は数えない（BSD awk が行を NUL で切り捨て、後ろの番号を数え落とす）
+    for (const body of ['#1\0#2 #3\n', '\0', 'x\n\0\n- #1\n']) {
+      const r = call('deps_bound', body, '', bash)
+      assert.notEqual(r.rc, 0, JSON.stringify(body))
+      assert.equal(r.out, '', JSON.stringify(body))
+    }
   })
 }
 

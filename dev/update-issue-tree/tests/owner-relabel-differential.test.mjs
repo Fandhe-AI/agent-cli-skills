@@ -424,3 +424,78 @@ test('固定の表と乱数本文は /bin/bash（3.2）でも同じ結果にな�
   const b = evaluate(cases, '/bin/bash').map((r) => r.rc)
   assert.deepEqual(b, a)
 })
+
+// ---- 直接の循環の検査（orl_refers） ----
+// 契約 (4): 前提（番号 20）の本文を実フィルタに通して deps に対象（番号 5）が出るなら、orl_refers は none を返さない（ref・task-id・
+// prev-step のどれかで止める）。依存抽出はブロックごとにコードスパンを取り除いて前後をつなぐ（stripcode）ので、`#` と数字の間・
+// タスク ID の途中・「前」と「工程」の間にコードスパンがある本文は、取り除いた後に初めて対象を指す。生の本文だけを照合すると見落とす。
+// 兄弟の表は、前提 20 の兄弟に対象のタスク ID（AB-1 → 5）があり、20 の直前の兄弟が 5 である形にする（前の工程も対象を指す）。
+const REF_TABLE = { f: { 1: [['AB-1', 5], ['TASK-97-6', 5]] }, n: { 20: ['1', 5] } }
+const REF_TITLE = 'feat: AB-1 TASK-97-6 手順書を作る'
+// つながる形（どれも実フィルタの deps に 5 が出る）と、つながらない形（陰性対照）
+const REF_JOINED = [
+  `## 前提\n- #${BT}x${BT}5`, `## 前提\n- #0${BT}x${BT}5`, `## 前提\n- #${BT}a b${BT}0${BT}c${BT}5`, `depends on #${BT}x${BT}5`, `Blocked by: #${BT}x${BT}5 を待つ`,
+  `メモ ${BT}x、\n\n## 前提\n- #${BT}y${BT}5`, `AB${BT}x${BT}-1 の後`, `AB-${BT}x${BT}1 の後`, `after A${BT}x y${BT}B-1`,
+  `TASK-97${BT}-${BT}-6 の後`, `TASK${BT}a b${BT}-97-6 完了後`, `前${BT}x${BT}の工程の結果を使う`, `前の工${BT}x${BT}程を受ける`, `前${BT}x${BT}段（AB-1）を使う`,
+]
+// 乱数本文: 文脈（前提の節・depends on・after・箇条書き）+ 形（対象の番号・タスク ID・前の工程と、紛らわしい別の番号）+ 後ろの語。
+// 形の字の間へ乱数でコードスパン・組にならないバッククォート・空白を差し込み、前に組にならないバッククォートや空行のある行を置く。
+const REF_SHAPES = ['#5', '#05', '#5', 'AB-1', 'TASK-97-6', '前の工程', '前工程', '前段', '#50', '#15', 'AB-12', 'B-1']
+const REF_CTX = ['## 前提\n- ', '## 前提\n', 'depends on ', 'Blocked by: ', 'after ', 'requires ', '- ', '', '前段（']
+const REF_TAIL = ['', '\n', ' の後', ' 完了後', 'の結果を使う', 'を受ける', '）を使う', '5', ' x']
+const REF_GAPS = [`${BT}x${BT}`, `${BT}${BT}y${BT}${BT}`, `${BT}a b${BT}`, BT, ' ', `${BT}\n${BT}`]
+const REF_LEAD = ['', '', `メモ ${BT}x\n\n`, `${BT}\n`, '本文\n', `${BT}a${BT}\n`]
+
+function refBodies(count) {
+  const next = rng(20261126)
+  const pick = (xs) => xs[Math.floor(next() * xs.length)]
+  return Array.from({ length: count }, () => {
+    const shape = [...pick(REF_SHAPES)].map((ch, i) => (i > 0 && next() < 0.35 ? pick(REF_GAPS) : '') + ch).join('')
+    return pick(REF_LEAD) + pick(REF_CTX) + shape + pick(REF_TAIL) + (next() < 0.3 ? BT : '')
+  })
+}
+
+// 本文の列を実フィルタ（兄弟の表つき）と orl_refers に通し、本文ごとに { body, deps, why } を返す
+function evaluateRefs(bodies, bash = 'bash') {
+  const dir = trackTmp(mkdtempSync(join(tmpdir(), 'owner-relabel-refs-')))
+  const filter = spawnSync('bash', [DEPS, '--print-filter', '--table', JSON.stringify(REF_TABLE)], { encoding: 'utf8' })
+  assert.equal(filter.status, 0, filter.stderr)
+  writeFileSync(join(dir, 'deps.jq'), filter.stdout)
+  const j = spawnSync('jq', ['-c', '-f', join(dir, 'deps.jq')], { input: bodies.map((body) => JSON.stringify({ number: 20, body })).join('\n'), encoding: 'utf8', maxBuffer: 1 << 28 })
+  assert.equal(j.status, 0, `jq が失敗した: ${j.stderr}`)
+  const deps = j.stdout.split('\n').filter(Boolean).map((l) => JSON.parse(l).deps)
+  assert.equal(deps.length, bodies.length)
+  const parent = 'https://api.github.com/repos/o/r/issues/2'
+  const target = join(dir, 'target.json')
+  writeFileSync(target, JSON.stringify({ number: 5, title: REF_TITLE, parent_issue_url: parent }))
+  const files = bodies.map((body, i) => {
+    const f = join(dir, `p${i}.json`)
+    writeFileSync(f, JSON.stringify({ number: 20, body, parent_issue_url: parent }))
+    return f
+  })
+  const loop = 'source "$1"; t="$2"; shift 2; for f in "$@"; do orl_refers "$f" "$t" || echo "rc=$?"; done'
+  const o = spawnSync(bash, ['-c', loop, '_', LIB, target, ...files], { encoding: 'utf8', maxBuffer: 1 << 26 })
+  assert.equal(o.status, 0, o.stderr)
+  const why = o.stdout.split('\n').filter(Boolean)
+  assert.equal(why.length, bodies.length, 'orl_refers が全本文の結果を返さなかった')
+  return bodies.map((body, i) => ({ body, deps: deps[i], why: why[i] }))
+}
+
+test('直接の循環: コードスパンを取り除くと対象を指す本文（実フィルタの deps に対象が出る）を orl_refers は none にしない（固定の表と乱数）', { skip }, () => {
+  const rs = evaluateRefs([...REF_JOINED, ...refBodies(600)])
+  const bad = rs.filter((r) => r.deps.includes(N) && r.why === 'none')
+  assert.deepEqual(bad.slice(0, 5).map((r) => JSON.stringify(r.body)), [])
+  assert.ok(rs.every((r) => ['ref', 'task-id', 'prev-step', 'none'].includes(r.why)), '判定できない本文がある')
+  // 陽性対照: 固定のつながる形は、どれも実フィルタが対象を抽出する（つながらないなら表が効いていない）
+  for (const r of rs.slice(0, REF_JOINED.length)) assert.ok(r.deps.includes(N), `${JSON.stringify(r.body)}: ${r.deps}`)
+  // 空振りでない: コードスパンを除いて初めて対象を指す本文（生の本文に #5・AB-1・TASK-97-6・前の工程・前段が無い）が乱数にも十分ある
+  const raw = /#0*5(?![0-9])|AB-1|TASK-97-6|前の?工程|前段/
+  const joined = rs.filter((r) => r.deps.includes(N) && !raw.test(r.body)).length
+  console.log(`差分テスト: 直接の循環 ${rs.length} 件・対象を抽出 ${rs.filter((r) => r.deps.includes(N)).length}・つながって初めて指す ${joined}`)
+  assert.ok(joined >= REF_JOINED.length + 20, `つながって初めて対象を指す本文が少ない（${joined}）`)
+})
+
+test('直接の循環: インラインコードと接しない本文は、対象を指さなければ none のまま（陰性対照）', { skip }, () => {
+  const rs = evaluateRefs([`${BT}x${BT} と #50`, `#15 と ${BT}AB${BT}`, `A${BT}x${BT} B-1`, `前 ${BT}x${BT} 段`, '#50\n`5`', `${BT}-1${BT}`])
+  assert.deepEqual(rs.map((r) => r.why), Array(rs.length).fill('none'))
+})

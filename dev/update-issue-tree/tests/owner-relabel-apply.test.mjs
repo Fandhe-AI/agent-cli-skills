@@ -1323,11 +1323,13 @@ test('明示された空の --repo・値の無い --repo は API 呼び出し前
 
 test('冒頭コメントに、待機対象でない前提とルートの外の対象の exit 11・依存宣言の上限の exit 3・フェンスの exit 12 を書く', () => {
   const header = readFileSync(SCRIPT, 'utf8').split('\nset -euo')[0].replace(/\n# */g, '')
-  assert.match(header, /前提が待機対象でない（open でない、または owner:human も owner:joint も付いていない。closed の前提は人の結果が既に出ているので外し、残る前提が無ければ --no-prereq-needed の対象として判定し直す）/)
+  assert.match(header, /前提が待機対象でも完了済みでもない（open で owner:human も owner:joint も付いていない、または closed で state_reason が completed でない。not_planned・duplicate・理由なしで閉じた前提は人の結果が出たと言えないので、ラベルを維持する）/)
+  assert.doesNotMatch(header, /closed の前提は人の結果が既に出ているので外し/)
+  assert.match(header, /コードスパンを取り除くとつながる形〔`#` と番号の間・ID や語の途中にコードスパンがある〕も含む/)
   assert.match(header, /--no-prereq-needed では、対象が --root のルート自身でもその配下でもない/)
   assert.match(header, /--no-prereq-needed では、ラベルを外す前（--dry-run でも。本文のハッシュの照合の後）に parent_issue_url を辿り（同じリポジトリの親だけ）、対象がルート自身かその配下であることだけを確かめる（Phase は判定しない。ラベルが既に無い呼び出しは確かめない）/)
   assert.doesNotMatch(header, /形式だけを検証し、木は辿らない/)
-  assert.match(header, /3 追記後の本文が上限を超える。65,536 文字を超える、または追記後の本文（編集が要らなければ現在の本文）の依存宣言が100 件を超えうる/)
+  assert.match(header, /3 追記後の本文が上限を超える。65,536 文字を超える、または追記後の本文（編集が要らなければ現在の本文。--no-prereq-neededでは現在の本文）の依存宣言が 100 件を超えうる/)
   assert.match(header, /見つからない、または前提の番号が同じ計画の対象に入っている）。何も起動していない/)
 })
 
@@ -1623,7 +1625,7 @@ test('--children: 子の集合と owner:human を持つ子の集合が承認時�
   const human = [kid(30), kid(31, ['owner:human', 'phase:2'], { state: 'closed' })]
   const mixed = [kid(30), kid(31, ['owner:joint'])]
   const agent = [kid(30, ['phase:2']), kid(31, [], { state: 'closed' })]
-  for (const [approved, list] of [['30:human,31:human', human], ['31:human,30:human', human], ['30:human,31', mixed], ['31,30:human', mixed], ['30,31', agent]]) {
+  for (const [approved, list] of [['30:human,31:human', human], ['31:human,30:human', human], ['30:human,31:joint', mixed], ['31:joint,30:human', mixed], ['30,31', agent]]) {
     const r = run(withChildren(approved), { body: 'x\n' }, kids(list))
     assert.equal(r.status, 0, `${approved}: ${r.stderr}`)
     assert.equal(r.stdout.trim(), 'result=applied issue=5 prereqs=none body=unchanged label=removed')
@@ -1706,11 +1708,12 @@ test('--children: 子はページを送って全件を取り直す（100 件の�
 })
 
 test('--children: awk の異常終了は exit 13（別リポジトリの子があると言い切らない）', () => {
-  // 1 回目（リポジトリの判定）だけ落とす。毎回落とすと、判定の失敗を見逃しても後の件数の awk が同じ exit 13 で隠す
+  // リポジトリの判定の awk（"other" を探す）だけ落とす。毎回落とすと、判定の失敗を見逃しても後の件数の awk が同じ exit 13 で隠し、
+  // 子の取得より前の依存宣言の上界の awk が先に exit 3 で止める
   const awk = spawnSync('/bin/sh', ['-c', 'command -v awk'], { encoding: 'utf8' }).stdout.trim()
   const r = run(CHILDREN, { body: 'x\n' }, (s) => {
     kids([kid(30), kid(31)])(s)
-    writeFileSync(join(s.dir, 'awk'), `#!/bin/sh\n[ -f "${s.dir}/awk.called" ] && exec "${awk}" "$@"\n: > "${s.dir}/awk.called"\nexit 2\n`, { mode: 0o755 })
+    writeFileSync(join(s.dir, 'awk'), `#!/bin/sh\ncase "$*" in *'"other"'*) exit 2 ;; esac\nexec "${awk}" "$@"\n`, { mode: 0o755 })
   })
   untouched(r, 13, 'awk')
   assert.match(r.stderr, /子のリポジトリを判定できない/)
@@ -1770,7 +1773,7 @@ test('--children なしで対象の子が 1 件以上 → 両経路とも exit 1
 test('--children の誤り（--prereq との併用・形式不正・対象自身・番号の重複・空）は API 呼び出し前に exit 1', () => {
   for (const args of [
     [...ARGS, '--children', '30'],
-    ...['', '30,,31', '0', '30;id', '$(id)', '30,5', '30,5:human', '5:human,30', ':human', '30:', '30:Human', '30:humans', '30:human:human', '30 :human', '30:human,', '30:joint',
+    ...['', '30,,31', '0', '30;id', '$(id)', '30,5', '30,5:human', '5:human,30', ':human', '30:', '30:Human', '30:humans', '30:human:human', '30 :human', '30:human,', '30:joint:human',
       '30,30', '30:human,30', '30,31,30:human', '30:human,30:human,31:human'].map(withChildren),
     [...NOPRE, '--children'],
   ]) {
@@ -1809,4 +1812,114 @@ test('--prereq で本文の末尾が単独 CR → exit 4、何も書かない（
   }
   // 陽性対照: CRLF で終わる本文は追記する
   assert.equal(run(ARGS, { body: '## 概要\r\n\r\n手順書を作る\r\n' }).status, 0)
+})
+
+// ---- 4 巡目: 前提の state_reason・子の owner:joint・--no-prereq-needed の依存宣言の上界 ----
+// closed の前提は、state_reason が completed のときだけ人の結果が出たとみなして通す（宣言は書く。再び開かれれば待つ）。
+// not_planned・duplicate・null・無い・reopened は成果物が無いことがあるので exit 11 でラベルを維持する。
+test('前提が closed: state_reason が completed なら前提として宣言して外し、それ以外は exit 11（--dry-run も同じ・何も書かない）', () => {
+  for (const extra of [[], ['--dry-run']]) {
+    const ok = run([...ARGS, ...extra], { body: 'x\n', others: { 20: { state: 'closed', state_reason: 'completed', ...L() } } })
+    assert.equal(ok.status, 0, `${extra}: ${ok.stderr}`)
+  }
+  const ok = run(ARGS, { body: 'x\n', others: { 20: { state: 'closed', state_reason: 'completed' } } })
+  assert.match(ok.edited, /- #20/)
+  assert.deepEqual(ok.labels, [])
+  for (const reason of ['not_planned', 'duplicate', null, undefined, 'reopened', 'COMPLETED', '']) {
+    for (const extra of [[], ['--dry-run']]) {
+      const r = run([...ARGS, ...extra], { body: 'x\n', others: { 20: { state: 'closed', state_reason: reason } } })
+      assert.equal(r.status, 11, `${reason} ${extra}: ${r.stderr}`)
+      assert.match(r.stderr, /completed/, String(reason))
+      assert.match(r.stderr, /ラベルを維持/, String(reason))
+      nothingWritten(r)
+    }
+  }
+  // 複数の前提のうち 1 件でも completed でなければ止める（全件を確かめる）
+  const mixed = run(['--issue', '5', '--prereq', '20,21'], { body: 'x\n', others: { 20: { state: 'closed', state_reason: 'completed' }, 21: { state: 'closed', state_reason: 'not_planned' } } })
+  assert.equal(mixed.status, 11, mixed.stderr)
+  nothingWritten(mixed)
+  const b = { bash: '/bin/bash' }
+  assert.equal(run(ARGS, { body: 'x\n', others: { 20: { state: 'closed', state_reason: 'completed' } } }, null, b).status, 0)
+  assert.equal(run(ARGS, { body: 'x\n', others: { 20: { state: 'closed', state_reason: 'not_planned' } } }, null, b).status, 11)
+})
+
+// Step 2 は owner:joint だけの子を owner:human の確認から外すので、承認の印に owner:joint の有無も含める（:human・:joint・:human:joint）。
+test('--children: 子の owner:joint も承認時の印と照合する（付いた・外れた子は exit 14、一致すれば外す）', () => {
+  const mixed = [kid(30), kid(31, ['owner:joint'])]
+  for (const [approved, list] of [['30:human,31:joint', mixed], ['31:joint,30:human', mixed], ['30:human:joint,31', [kid(30, ['owner:human', 'owner:joint']), kid(31, [])]]]) {
+    const r = run(withChildren(approved), { body: 'x\n' }, kids(list))
+    assert.equal(r.status, 0, `${approved}: ${r.stderr}`)
+    assert.deepEqual(r.labels, [])
+  }
+  const bad = [
+    ['owner:joint が外れた子', '30:human,31:joint', [kid(30), kid(31, [])]],
+    ['owner:joint が付いた子', '30:human,31', [kid(30), kid(31, ['owner:joint'])]],
+    ['owner:joint が付いた human の子', '30:human,31', [kid(30, ['owner:human', 'owner:joint']), kid(31, [])]],
+    ['owner:joint が外れた human の子', '30:human:joint,31', [kid(30), kid(31, [])]],
+    ['owner:joint が owner:human に替わった子', '30:human,31:joint', [kid(30), kid(31)]],
+  ]
+  for (const [i, [name, approved, list]] of bad.entries()) {
+    for (const extra of dryToo(i)) untouched(run([...withChildren(approved), ...extra], { body: 'x\n' }, kids(list)), 14, `${name} ${extra}`)
+  }
+  // 印の誤り（順序違い・重複・対象自身・印を落とすと重複する番号）は API 呼び出し前に exit 1
+  for (const v of ['30:joint:human', '30:joint:joint', '30:human:human:joint', '5:joint', '5:human:joint', '30:joint,30', '30,30:human:joint', '30:Joint']) {
+    const r = run(withChildren(v), { body: 'x\n' }, kids([kid(30)]))
+    assert.equal(r.status, 1, `${v}: ${r.stderr}`)
+    assert.deepEqual(r.log, [], v)
+  }
+  const b = { bash: '/bin/bash' }
+  assert.equal(run(withChildren('30:human,31:joint'), { body: 'x\n' }, kids(mixed), b).status, 0)
+  assert.equal(run(withChildren('30:human,31:joint'), { body: 'x\n' }, kids([kid(30), kid(31, [])]), b).status, 14)
+  assert.equal(run(withChildren('30:joint,30'), { body: 'x\n' }, kids([kid(30)]), b).status, 1)
+})
+
+// --no-prereq-needed もラベルを外して対象を着手可能にするので、依存宣言の件数の上界を --prereq と同じく確かめる（本文は編集しない）
+test('--no-prereq-needed: 本文の依存宣言が 100 件を超えうる → exit 3、何も書かない（--children つき・--dry-run も同じ。ハッシュの照合が先）', () => {
+  for (const [name, body] of [['101 件', depsBody(101)], ['タスク ID で 101 件', `${depsBody(100)}\n## 概要\n\nAB-1 の結果を踏まえる\n`]]) {
+    for (const extra of [[], ['--dry-run']]) {
+      const r = run([...NOPRE, ...extra], { body })
+      assert.equal(r.status, 3, `${name} ${extra}: ${r.stderr}`)
+      assert.match(r.stderr, /依存宣言/, name)
+      assert.ok(!/#1000|AB-1/.test(r.stderr), '本文を出した')
+      nothingWritten(r)
+      assert.deepEqual(r.labels, ['owner:human'])
+    }
+  }
+  const parent = run(withChildren('30:human'), { body: depsBody(101) }, kids([kid(30)]))
+  assert.equal(parent.status, 3, parent.stderr)
+  assert.equal(count(parent.log, SUBS5), 0, '上界で止まる前に子を取得した')
+  assert.equal(issueCalls(parent), 0)
+  // 本文が承認時と違えば、上界より先に exit 5
+  assert.equal(run(NOPRE, { body: depsBody(101) }, null, { expect: sha('x\n') }).status, 5)
+  // 陽性対照: 100 件ちょうどなら外す。ラベルが既に無ければ数えずに unchanged
+  assert.equal(run(NOPRE, { body: depsBody(100) }).status, 0)
+  const absent = run(NOPRE, { body: depsBody(101), labels: [] })
+  assert.equal(absent.status, 0, absent.stderr)
+  assert.match(absent.stdout, /result=unchanged/)
+  // NUL を含む本文は BSD awk が行を切り捨てて少なく数えるので、数えられないとして止める
+  const nul = run(NOPRE, { body: `x\0${depsBody(101)}` })
+  assert.equal(nul.status, 3, nul.stderr)
+  nothingWritten(nul)
+  const b = { bash: '/bin/bash' }
+  assert.equal(run(NOPRE, { body: depsBody(101) }, null, b).status, 3)
+  assert.equal(run(NOPRE, { body: depsBody(100) }, null, b).status, 0)
+})
+
+// 依存抽出はコードスパンを取り除いて前後をつなぐので、生の本文に対象の番号・ID・前の工程が無くても、取り除くと対象を指す本文は止める
+test('前提の本文がコードスパンを取り除くと対象を指す（#`x`5・AB`x`-1・前`x`の工程）→ exit 11、何も書かない（--dry-run も同じ）', () => {
+  const BT = '\x60'
+  const sib = { targetExtra: { ...PARENT(30), title: 'feat: AB-1 手順書を作る' } }
+  for (const [body, why] of [[`## 前提\n- #${BT}x${BT}5\n`, /対象 #5 を参照/], [`depends on #0${BT}x${BT}5\n`, /対象 #5 を参照/], [`AB${BT}x${BT}-1 の後\n`, /タスク ID/], [`前${BT}x${BT}の工程の結果を使う\n`, /前の工程/]]) {
+    for (const extra of [[], ['--dry-run']]) {
+      const r = run([...ARGS, ...extra], { body: 'x\n', ...sib, others: { 20: { ...PARENT(30), body }, 30: {} } })
+      assert.equal(r.status, 11, `${JSON.stringify(body)} ${extra}: ${r.stderr}`)
+      assert.match(r.stderr, why)
+      assert.ok(!r.stderr.includes(BT), '本文を出した')
+      nothingWritten(r)
+    }
+  }
+  // 陽性対照: コードスパンが番号や ID に接しなければ適用する
+  const ok = run(ARGS, { body: 'x\n', ...sib, others: { 20: { ...PARENT(30), body: `${BT}x${BT} と #50、${BT}AB${BT} の手順\n` }, 30: {} } })
+  assert.equal(ok.status, 0, ok.stderr)
+  assert.equal(run(ARGS, { body: 'x\n', others: { 20: { body: `- #${BT}x${BT}5\n` } } }, null, { bash: '/bin/bash' }).status, 11)
 })

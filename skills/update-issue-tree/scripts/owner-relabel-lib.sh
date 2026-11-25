@@ -3,7 +3,8 @@
 #
 # 呼び出し元: apply-owner-relabel.sh（Step 7.5。owner:human の除去を前提の追記と対にする）。
 # 役割: 1) 本文に `- #N` の前提が宣言済みかの判定（orl_declared）、2) 宣言が無い番号だけを
-#       `## 前提` 節へ追記した本文の生成（orl_add）、3) 本文の依存宣言の件数の上界（orl_deps_bound）。どれも本文ファイルを読み、gh・ネットワーク・
+#       `## 前提` 節へ追記した本文の生成（orl_add）、3) 本文の依存宣言の件数の上界（orl_deps_bound）、4) 前提の本文が対象を参照しうるか
+#       （orl_refers。直接の循環の検査で、取得済みの JSON を jq で読む）。どれも本文ファイルを読み、gh・ネットワーク・
 #       時刻・sleep を使わない。実時間で待たずに表の単体テストができるよう、判定を gh から分離した。
 #
 # 節の扱い（宣言の判定は許可リスト方式。ここで「宣言済み」と判定した番号は、implement-issue-tree の依存抽出
@@ -43,7 +44,8 @@
 #                                         2: 番号の並びが空・awk 本体が空・本文のファイルを読めない（宣言済みとは決して返さない）
 #   orl_add <body_file> "<n> <n>…"        0: 追記後の本文を stdout へ出す / 4: 構造の不整合（出力なし）
 #   orl_missing <body_file> "<n> <n>…"    宣言が無い番号を空白区切りで stdout へ出す（4 は同上）
-#   orl_deps_bound <body_file>            依存抽出が本文から取り出しうる件数の上界を stdout へ出す / 非ゼロ: 数えられない（出力なし）
+#   orl_deps_bound <body_file>            依存抽出が本文から取り出しうる件数の上界を stdout へ出す / 非ゼロ: 数えられない（NUL を含む本文を含む。出力なし）
+#   orl_refers <prereq_json> <target_json> 前提の本文が対象を参照しうるかの理由（ref・task-id・prev-step・none）を stdout へ出す / 非ゼロ: 判定できない
 
 IFS= read -r -d '' ORL_AWK <<'AWK' || true
 function rtrim(s) { sub(/[ \t]+$/, "", s); return s }
@@ -243,8 +245,15 @@ orl_add() {
 # 依存抽出は番号と ID を読む前にコードスパンを取り除いて前後をつなぐ（`#` とコードスパンと数字は #数字 になる）ので、
 # バッククォートに接する `#` と番号は、同じ形でも 1 つずつ数える。バッククォートを含む語は、`-` の後に数字かバッククォートが
 # 続く箇所の数だけ数える（組にならないバッククォートは残って ID の切れ目になり、1 つの語から ID が 2 件以上出うる。ID は必ず
-# `-数字` を持つ）。awk は C ロケールで読み、字はバイト列で照合する。
+# `-数字` を持つ）。awk は C ロケールで読み、字はバイト列で照合する。NUL を含む本文は数えずに失敗する（BSD awk は行を NUL で
+# 切り捨てて後ろを数え落とすが、依存抽出は NUL の後ろも読む。orl_run と同じ見方）。
 orl_deps_bound() {
+  local _nul_head
+  [[ -f "$1" && -r "$1" ]] || return 2
+  if IFS= read -r -d '' _nul_head < "$1"; then
+    echo "本文に NUL がある。依存宣言の件数を数えられない" >&2
+    return 4
+  fi
   # shellcheck disable=SC2016  # awk の本体。シェルに展開させない
   LC_ALL=C awk '
     {
@@ -270,4 +279,32 @@ orl_deps_bound() {
       for (t in seen) n++
       print n
     }' "$1"
+}
+
+# 前提の本文が対象を参照しうるか（直接の循環の検査）。orl_refers <前提の JSON> <対象の JSON>。依存抽出より広く拾い、理由の種類だけを
+# stdout へ出す（ref・task-id・prev-step・none。題名・本文は出さない）。本文・題名が文字列でない・jq の異常終了は非ゼロ（判定できない）。
+#   ref       `#` の後の 0 埋めを許す対象の番号
+#   task-id   対象の題名のタスク ID
+#   prev-step 同じ親の下での「前の工程」「前段」（直前の兄弟への参照）
+# 依存抽出はブロックごとにコードスパン（同じ長さのバッククォートの組）を取り除き、前後をつないでから読む（declared-deps の stripcode）。
+# ブロックの切り方と組の作り方はここでは再現せず、取り除いた後に初めて成り立つ形を、生の本文の必要条件で広く拾う。取り除かれる
+# 範囲は行をまたがない限りバッククォートで始まりバッククォートで終わるので、つながった形は生の本文に「形の真の接頭辞 + `」と
+# 「` + 形の真の接尾辞」を必ず持つ（番号は `#`・0 埋め・番号の頭の桁の直後のバッククォート）。orl_deps_bound がバッククォートに
+# 接する番号と ID を 1 つずつ数えるのと同じ見方で、実際の抽出を下回らないことは差分テストが実フィルタで確かめる。
+orl_refers() {
+  jq -er --slurpfile tj "$2" '
+    (.body // "") as $b | ($b | type) as $bt
+    | if $bt != "string" then error("body is not a string") else . end
+    | $tj[0].number as $t | $tj[0].title as $tt
+    | if ($tt | type) != "string" then error("title is not a string") else . end
+    | (.parent_issue_url // null) as $pp | ($tj[0].parent_issue_url // null) as $tp
+    | ($t | tostring) as $d
+    | def joined($p): [range(1; $p | length)] as $k
+        | any($k[]; . as $i | $b | contains($p[0:$i] + "`")) and any($k[]; . as $i | $b | contains("`" + $p[$i:]));
+      def found($p): ($b | contains($p)) or joined($p);
+    if ($b | test("#0*" + $d + "([^0-9]|\\z)")) or ($b | test("#0*(?:" + ([range(0; $d | length) as $i | $d[0:$i]] | join("|")) + ")`"))
+      then "ref"
+    elif ([$tt | scan("[A-Z][A-Z0-9]{0,19}(?:-[0-9]{1,6}){1,4}")] | any(.[]; found(.))) then "task-id"
+    elif $pp != null and $pp == $tp and (found("前の工程") or found("前工程") or found("前段")) then "prev-step"
+    else "none" end' "$1" 2> /dev/null
 }
