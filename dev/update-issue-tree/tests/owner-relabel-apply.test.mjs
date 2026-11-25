@@ -1487,7 +1487,6 @@ test('--children: 子の集合か owner:human を持つ子の集合が承認時�
     ['owner:human が付いた子', '30:human,31', [kid(30), kid(31)]],
     ['owner:human を持つ子が入れ替わった', '30:human,31', [kid(30, []), kid(31)]],
     ['全部エージェントの子に owner:human が付いた', '30,31', [kid(30, []), kid(31)]],
-    ['承認時の印が食い違う重複', '30:human,30,31:human', [kid(30), kid(31)]],
     ['別リポジトリの子', both, [kid(30), kid(31, ['owner:human'], { repository_url: 'https://api.github.com/repos/o/other' })]],
   ]
   for (const [i, [name, approved, list]] of bad.entries()) {
@@ -1510,11 +1509,14 @@ test('--children: 子はページを送って全件を取り直す（100 件の�
 })
 
 test('--children: awk の異常終了は exit 13（別リポジトリの子があると言い切らない）', () => {
+  // 1 回目（リポジトリの判定）だけ落とす。毎回落とすと、判定の失敗を見逃しても後の件数の awk が同じ exit 13 で隠す
+  const awk = spawnSync('/bin/sh', ['-c', 'command -v awk'], { encoding: 'utf8' }).stdout.trim()
   const r = run(CHILDREN, { body: 'x\n' }, (s) => {
     kids([kid(30), kid(31)])(s)
-    writeFileSync(join(s.dir, 'awk'), '#!/bin/sh\nexit 2\n', { mode: 0o755 })
+    writeFileSync(join(s.dir, 'awk'), `#!/bin/sh\n[ -f "${s.dir}/awk.called" ] && exec "${awk}" "$@"\n: > "${s.dir}/awk.called"\nexit 2\n`, { mode: 0o755 })
   })
   untouched(r, 13, 'awk')
+  assert.match(r.stderr, /子のリポジトリを判定できない/)
 })
 
 test('--children: --dry-run は子を確かめても書き込まず、本文のハッシュの不一致は子の取得より先に exit 5', () => {
@@ -1568,10 +1570,11 @@ test('--children なしで対象の子が 1 件以上 → 両経路とも exit 1
   assert.match(absent.stdout, /result=unchanged/)
 })
 
-test('--children の誤り（--prereq との併用・形式不正・対象自身・空）は API 呼び出し前に exit 1', () => {
+test('--children の誤り（--prereq との併用・形式不正・対象自身・番号の重複・空）は API 呼び出し前に exit 1', () => {
   for (const args of [
     [...ARGS, '--children', '30'],
-    ...['', '30,,31', '0', '30;id', '$(id)', '30,5', '30,5:human', '5:human,30', ':human', '30:', '30:Human', '30:humans', '30:human:human', '30 :human', '30:human,', '30:joint'].map(withChildren),
+    ...['', '30,,31', '0', '30;id', '$(id)', '30,5', '30,5:human', '5:human,30', ':human', '30:', '30:Human', '30:humans', '30:human:human', '30 :human', '30:human,', '30:joint',
+      '30,30', '30:human,30', '30,31,30:human', '30:human,30:human,31:human'].map(withChildren),
     [...NOPRE, '--children'],
   ]) {
     const r = run(args, { body: 'x\n' }, kids([kid(30)]))
@@ -1580,7 +1583,7 @@ test('--children の誤り（--prereq との併用・形式不正・対象自身
   }
 })
 
-test('/bin/bash（3.2）でも、子の一致は exit 0、集合の違いは exit 14、取得失敗と件数の違いは exit 13、--prereq で子を持つ対象は exit 14', () => {
+test('/bin/bash（3.2）でも、子の一致は exit 0、集合の違いは exit 14、取得失敗と件数の違いは exit 13、--prereq で子を持つ対象は exit 14、番号の重複は exit 1', () => {
   const b = { bash: '/bin/bash' }
   assert.equal(run(CHILDREN, { body: 'x\n' }, kids([kid(31), kid(30)]), b).status, 0)
   assert.equal(run(withChildren('30:human,31'), { body: 'x\n' }, kids([kid(31, []), kid(30)]), b).status, 0)
@@ -1589,6 +1592,7 @@ test('/bin/bash（3.2）でも、子の一致は exit 0、集合の違いは exi
   assert.equal(run(CHILDREN, { body: 'x\n' }, (s) => s.flag('subs_5.fail'), b).status, 13)
   assert.equal(run(CHILDREN, { body: 'x\n' }, kids([kid(30), kid(31)], 3), b).status, 13)
   assert.equal(run(ARGS, { body: 'x\n' }, kids([kid(30)]), b).status, 14)
+  assert.equal(run(withChildren('30:human,30'), { body: 'x\n' }, kids([kid(30)]), b).status, 1)
 })
 
 test('冒頭コメントに終了コード 13・14 と、--children を渡さない呼び出しは子を取得しない残余リスクを書く', () => {

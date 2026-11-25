@@ -110,7 +110,7 @@ contract('Step 2 が 5 種類の判定（表の行数と一致）と根拠の提
   assert.match(s2, /出力の最終行 `body_sha256=` を提示に含める/)
   assert.match(s2, /\| 維持 \| 受け入れ条件に人の行為が残る、または実施者を読み取れない \| なし \|/)
   assert.match(s2, /\| 除去（人の結果を使わない） \|[^\n]*人の作業の結果も入力に使わない[^\n]*\| Step 7\.5（`--no-prereq-needed`） \|/)
-  assert.match(s2, /\| 除去 \+ 前提追記 \|[^\n]*人の作業の結果を入力に使う[^\n]*\| Step 7\.5（`--prereq`） \|/)
+  assert.match(s2, /\| 除去 \+ 前提追記 \|[^\n]*人の作業の結果を入力に使う[^\n]*番号を前提にする（open で `owner:human` か `owner:joint` のもの以外は、Step 7\.5 の dryRun で確認できず未確認になる） \| Step 7\.5（`--prereq`） \|/)
   assert.doesNotMatch(s2, /前提にできる人手 issue が無いまま外せる/)
   assert.match(s2, /\| 分割 \|[^\n]*`owner:joint` は全件ここ/)
   assert.match(s2, /提案のみ。このスキルは分割せず、ラベルも本文も変えない/)
@@ -122,6 +122,7 @@ contract('Step 2 が 5 種類の判定（表の行数と一致）と根拠の提
   ['判定は次の 5 種類とし、', '判定は次の 4 種類とし、'],
   ['| 除去（人の結果を使わない） |', '| 除去 |'],
   ['| 除去 + 前提追記 |', '| 除去 |'],
+  ['（open で `owner:human` か `owner:joint` のもの以外は、Step 7.5 の dryRun で確認できず未確認になる）', ''],
   ['迷う場合は維持だけへ倒す（除去へも前提追記つきの除去へも倒さない）', '迷う場合は、人の結果を使う側（除去 + 前提追記）か維持へ倒す'],
   ['迷う場合は維持だけへ倒す', '迷う場合は除去へ倒す'],
   ['「除去（人の結果を使わない）」。親自身に人の行為が残るなら「分割」', '「除去 + 前提追記」'],
@@ -699,7 +700,7 @@ contract('Step 2 は前提として効かない番号（対象自身・祖先・
   assert.match(s2, /依存でない言及（[^\n]*）でも止まる。その場合は前提の本文から対象への言及を除くか、ラベルを残す/)
   assert.match(s2, /exit 11（前提が依存として効かない）なら、その組を適用計画に入れず、stderr の理由を添えて提案のみにする/)
   // 子を持つ issue の除去は、人の行為に当たる子のラベルを確かめた場合だけ（子の混在は許す）
-  assert.match(s2, /前者は子を全件取得でき、人の行為に当たる子のすべてに `owner:human` が付いていると確かめた場合だけで、確かめられなければ維持。Step 7\.5 には `children=` の形（承認時の子の集合と印）で渡す \|/)
+  assert.match(s2, /前者は子を全件取得でき、人の行為に当たる子（`owner:joint` だけの子は数えず、印も付けない）のすべてに `owner:human` が付いていると確かめた場合だけで、確かめられなければ維持。Step 7\.5 には `children=` の形（承認時の子の集合と印）で渡す \|/)
   assert.match(s2, /取得に失敗した子があれば「全件を確かめられない」として維持にする/)
   assert.match(s2, /Step 7 で分解した分解元も、次の棚卸しで同じ条件で判定する（Step 7 はその場では外さない。人の行為に当たる子が無い分解元は、子を全件取得できればこの条件を満たす）/)
   assert.doesNotMatch(md, /子の全件（closed を含む）に `owner:human`|子の全件に `owner:human`/, '子の全件に owner:human を求めない')
@@ -715,7 +716,8 @@ contract('Step 2 は前提として効かない番号（対象自身・祖先・
   ['前提の本文から対象への言及を除くか、ラベルを残す', '前提を外す'],
   ['exit 11（前提が依存として効かない）なら、その組を適用計画に入れず、', 'exit 11 なら、'],
   ['確かめられなければ維持。Step 7.5 には', '確かめられなければ除去。Step 7.5 には'],
-  ['人の行為に当たる子のすべてに `owner:human` が付いていると確かめた場合だけで', '子の全件に `owner:human` が付いていると確かめた場合だけで'],
+  ['人の行為に当たる子（`owner:joint` だけの子は数えず、印も付けない）のすべてに', '子の全件に'],
+  ['（`owner:joint` だけの子は数えず、印も付けない）', ''],
   ['Step 7.5 には `children=` の形（承認時の子の集合と印）で渡す', 'Step 7.5 へ渡す'],
   ['として維持にする', 'として除去する'],
   ['次の棚卸しで同じ条件で判定する（Step 7 はその場では外さない。', '維持にする（'],
@@ -736,10 +738,12 @@ contract('検証節はラベルが残る issue を終了コード表と揃えて
   const v = md.slice(md.indexOf('\n## 検証\n'), md.indexOf('\n## よくある失敗\n'))
   assert.match(v, /ラベルが残る issue は次のものだけで、すべて Step 9 の要確認事項に載っていること: 非ゼロで終了したもの（exit 1〜9・11・13・14。/)
   assert.match(v, /Step 7\.5 のループが最初の非ゼロ終了で中断したために実行されなかった計画の残り全件/)
+  assert.match(v, /計画の全件）と、承認済みだが、子が変わった、または子が計画に入ったため計画に入れなかったもの。/)
   assert.match(step(md, '7.5'), /中断した時点で `OWNER_PLAN` の残りは実行されないので、残り全件も承認済み・未適用として要確認事項へ載せる/)
 }, [
   ['（exit 1〜9・11・13・14。', '（exit 1〜9・11。'],
   ['Step 7.5 のループが最初の非ゼロ終了で中断したために実行されなかった計画の残り全件', '付け直したもの'],
+  ['と、承認済みだが、子が変わった、または子が計画に入ったため計画に入れなかったもの。', '。'],
   ['中断した時点で `OWNER_PLAN` の残りは実行されないので、残り全件も承認済み・未適用として要確認事項へ載せる。', ''],
 ])
 
@@ -767,19 +771,19 @@ contract('子を持つ issue は children= の形で渡し、適用時に子の�
   assert.match(s2, /Step 1 のツリーマップで子を 1 件以上持つ issue は、Step 7\.5 で必ず `children=<子の番号のカンマ区切り>` の形（判定時に `owner:human` が付いていた子は `<番号>:human` と印を付ける。例: `children=30:human,31`）で渡し、提示にも子の番号と印を含める/)
   assert.match(s2, /適用時にスクリプトが子を全ページ取り直し、子の集合と `owner:human` を持つ子の集合の両方が承認時と同じ（closed の子を含む）ことを確かめてから外す/)
   assert.match(s2, /取得できない・応答の形や件数が違えば exit 13、承認後に子が増えた・減った・入れ替わった、または子の `owner:human` が付いた・外れたなら exit 14 で、どちらも何も書かない/)
-  assert.match(s2, /子のどれかが同じ棚卸しで「除去」か「除去 \+ 前提追記」の候補なら、親は維持にする/)
-  assert.match(s2, /別リポジトリの子がある親は維持にし、子を持つ issue は「除去 \+ 前提追記」にしない/)
+  assert.match(s2, /親の子が、承認された `OWNER_PLAN` に入るなら、親は `OWNER_PLAN` に入れない（[^）]*親は次の棚卸しで判定する）/)
+  assert.match(s2, /別リポジトリの子がある親は維持にし、子を持つ issue は「除去 \+ 前提追記」にしない（[^）]*）。親自身の作業が人の結果を使う親も維持にする/)
   assert.match(s2, /`none` や前提の番号で渡しても、子が 1 件以上あれば exit 14、子の有無を確かめられなければ exit 13 で止まる/)
   assert.match(s2, /Step 3〜7 で子が変わった（[^）]*）対象は `OWNER_PLAN` に入れず、次の棚卸しで判定し直す/)
-  assert.match(s2, /子を持つ issue は `--children` に Step 1 のツリーマップの子の番号と印（`children=` に書く値）を渡し、exit 13・14 なら子の取得と判定からやり直す/)
+  assert.match(s2, /子を持つ issue は `--children` に Step 1 のツリーマップの子の番号と印（`children=` に書く値）を渡す。exit 13・14（子を持たない issue を含む）なら子の取得と判定からやり直し、続くなら維持にする/)
   const s = step(md, '7.5')
   assert.match(s, /子を持つ issue は `children=` の形で `--children` を渡し、外す前に子を全ページ取り直して、子の集合と `owner:human` を持つ子の集合が承認時と一致することを確かめる/)
   const f = fenceOf(s)
   assert.match(f, /--no-prereq-needed --children "\$\{PREREQS#children=\}" --expect-body-sha256 "\$\{BODY_SHA\}" --repo "\$\{REPO_SLUG\}" \|\| rc=\$\?/)
   assert.ok(f.includes('|none|children=[1-9][0-9]*(:human)?(,[1-9][0-9]*(:human)?)*)$ ]]'), 'フェンスの検証')
   assert.match(f, /子を 1 件以上持つ issue は必ずこの形/)
-  assert.match(f, /Step 3〜7 で子が変わった対象は入れない/)
-  assert.match(step(md, 9), /子の集合や子のラベルが承認時から変わって止めた issue N 件（exit 13・14。/)
+  assert.match(f, /Step 3〜7 で子が変わった対象と、子がこの計画に入る親は入れない/)
+  assert.match(step(md, 9), /子の集合や子のラベルが承認時から変わって止めた issue N 件（exit 13・14。[^）]*）・承認済みだが、子が変わった、または子が計画に入ったため計画に入れなかった issue N 件/)
   const header = SCRIPT_HEADER()
   assert.match(header, /^# {2}13 子の全件を確かめられない/m)
   assert.match(header, /^# {2}14 子が承認時と違う/m)
@@ -790,16 +794,21 @@ contract('子を持つ issue は children= の形で渡し、適用時に子の�
   ['適用時にスクリプトが子を全ページ取り直し、', '適用時にスクリプトが、'],
   ['子の集合と `owner:human` を持つ子の集合の両方が承認時と同じ（closed の子を含む）', '子の集合が承認時と同じ'],
   ['、または子の `owner:human` が付いた・外れたなら exit 14 で、どちらも何も書かない', 'なら exit 14 で止まる'],
-  ['の候補なら、親は維持にする（', 'の候補でも、親は除去にする（'],
+  ['親の子が、承認された `OWNER_PLAN` に入るなら、', '子のどれかが同じ棚卸しの候補なら、'],
+  ['親は `OWNER_PLAN` に入れない（', '親も `OWNER_PLAN` に入れる（'],
   ['別リポジトリの子がある親は維持にし、', ''],
   ['子を持つ issue は「除去 + 前提追記」にしない', '子を持つ issue も「除去 + 前提追記」にする'],
+  ['親自身の作業が人の結果を使う親も維持にする', ''],
   ['`none` や前提の番号で渡しても、', '`none` で渡しても、'],
   ['対象は `OWNER_PLAN` に入れず、次の棚卸しで判定し直す', '対象も `OWNER_PLAN` に入れる'],
-  ['。Step 3〜7 で子が変わった対象は入れない', ''],
-  ['exit 13・14 なら子の取得と判定からやり直す', ''],
+  ['。Step 3〜7 で子が変わった対象と、子がこの計画に入る親は入れない', ''],
+  ['と、子がこの計画に入る親は入れない', 'は入れない'],
+  ['（子を持たない issue を含む）なら子の取得と判定からやり直し', 'なら子の取得と判定からやり直し'],
+  ['やり直し、続くなら維持にする', 'やり直す'],
   ['--children "${PREREQS#children=}" ', ''],
   ['|none|children=[1-9][0-9]*(:human)?(,[1-9][0-9]*(:human)?)*)$ ]]', '|none|children=.*)$ ]]'],
   ['- 子の集合や子のラベルが承認時から変わって止めた issue N 件（exit 13・14。', '- 止めた issue N 件（'],
+  ['・承認済みだが、子が変わった、または子が計画に入ったため計画に入れなかった issue N 件', ''],
 ])
 
 contract('Step 7.5 は承認の直後に適用し、その間に編集とランを並行させず、適用後に dryRun で前提が効いていることを確かめる', (md) => {
@@ -809,11 +818,11 @@ contract('Step 7.5 は承認の直後に適用し、その間に編集とラン�
   assert.match(s, /承認を得たらすぐに適用し、承認から適用までの間に同じツリーの本文の編集や `implement-issue-tree` のランを並行させない/)
   assert.match(s, /間に編集が入った、または入ったか分からないときは適用せず、Step 2 の判定からやり直す/)
   assert.match(s, /`parent`（Step 1 のルート）・`skipLabels: \["owner:human","owner:joint"\]`・`phaseGate`・`skillDir` に `dryRun: true` を付けて/)
-  assert.match(s, /確かめたとみなすのは、返り値の `skippedLabels\.unknown` が空で、足した前提がすべて `skippedLabels\.matched`（[^）]*全番号）にあり、かつランのログに対象の依存を無視する行（`#<対象> の dependsOn #` と `無視する` を含む行。祖先への依存と、循環を解くために外した依存の両方がこの文言になる）が無いときだけ/)
-  assert.doesNotMatch(s, /blocked\.|\.first`|`first`/, '先頭 5 件の一覧と分類に頼らない')
+  assert.match(s, /確かめたとみなすのは、dryRun の直前に読み直した対象の本文に足した `- #N` がすべて残っていて、返り値の `skippedLabels\.unknown` が空で、足した前提がすべて `skippedLabels\.matched`（[^）]*全番号）にあり、対象が `startable\.first`（先頭 5 件だけなので、無いことは必要条件）に無く、かつランのログに足した前提を無視する行（`#<対象> の dependsOn #<足した前提> `〔番号の直後が空白〕と `無視する` を含む行。祖先への依存と、循環を解くために外した依存の両方がこの文言になる）が無いときだけ/)
+  assert.doesNotMatch(s, /blocked\./, '分類に頼らない（startable.first は無いことを必要条件に使うだけ）')
   assert.match(s, /間に入れてよいのは、このスキルの Step 3〜7 を続けて行うことだけ。Step 7 で作る sub-issue の前提は、Step 7 の判定で循環を除いたものに限る/)
-  assert.match(s, /確かめられない対象（[^）]*）は未確認として Step 9 の要確認事項に載せる/)
-  assert.match(s, /ランを起動せず、`owner:human` を付け直すかをユーザーに確認する/)
+  assert.match(s, /確かめられない対象（`implement-issue-tree` を起動できない環境と、足した前提が open で `owner:human` か `owner:joint` のものでない場合を含む）は未確認として Step 9 の要確認事項に載せる/)
+  assert.match(s, /本文から `- #N` が消えた・`startable\.first` に出た・ログにその行がある対象は、ランを起動せず報告し、`owner:human` を付け直すかをユーザーに確認する（断られたら未確認として Step 9 の要確認事項に載せる）/)
   const v = md.slice(md.indexOf('\n## 検証\n'), md.indexOf('\n## よくある失敗\n'))
   assert.match(v, /Step 7\.5 の `dryRun: true` の確認を行い、前提が効いていると確かめられなかった対象がすべて Step 9 の要確認事項に載っていること/)
   const header = SCRIPT_HEADER().replace(/\n# */g, '')
@@ -825,13 +834,20 @@ contract('Step 7.5 は承認の直後に適用し、その間に編集とラン�
   ['承認を得たらすぐに適用し、', ''],
   ['または入ったか分からないときは適用せず、', ''],
   ['・`skillDir` に `dryRun: true` を付けて', 'で'],
+  ['dryRun の直前に読み直した対象の本文に足した `- #N` がすべて残っていて、', ''],
   ['返り値の `skippedLabels.unknown` が空で、', ''],
+  ['対象が `startable.first`（先頭 5 件だけなので、無いことは必要条件）に無く、', ''],
+  ['（先頭 5 件だけなので、無いことは必要条件）', ''],
+  ['dependsOn #<足した前提> `〔番号の直後が空白〕', 'dependsOn #`'],
   ['足した前提がすべて `skippedLabels.matched`', '足した前提のどれかが `skippedLabels.matched`'],
   ['祖先への依存と、循環を解くために外した依存の両方がこの文言になる', '循環を解くために外した依存がこの文言になる'],
   ['間に入れてよいのは、このスキルの Step 3〜7 を続けて行うことだけ。', ''],
   ['Step 7 の判定で循環を除いたものに限る', '問わない'],
+  ['と、足した前提が open で `owner:human` か `owner:joint` のものでない場合を含む', 'を含む'],
   ['は未確認として Step 9 の要確認事項に載せる', 'は載せない'],
-  ['ランを起動せず、`owner:human` を付け直すかをユーザーに確認する', '報告する'],
+  ['・`startable.first` に出た・', '・'],
+  ['ランを起動せず報告し、`owner:human` を付け直すかをユーザーに確認する', '報告する'],
+  ['（断られたら未確認として Step 9 の要確認事項に載せる）', ''],
   ['前提が効いていると確かめられなかった対象がすべて Step 9 の要確認事項に載っていること', '確かめること'],
 ])
 
@@ -845,13 +861,21 @@ test('Step 7.5 が使う dryRun の引数・返り値の項目名とログの文
   // 返り値: matched は対象外の open ノードの全番号（先頭の数件に切らない）。unknown は取得できなかったラベル
   assert.ok(src.includes('  skippedLabels.matched = [...c.hit.keys()].sort((a, b) => a - b)\n  skippedLabels.unknown = c.unknownLabels\n'), '全番号')
   const dryRun = src.slice(src.indexOf('\nif (dryRunEnabled) {\n  // '), src.indexOf('\nconst running = new Map()'))
+  assert.ok(dryRun.includes('    startable: { count: plan.startable.length, readyNow: plan.readyNow, first: plan.startable.slice(0, 5) },'), 'startable.first は先頭 5 件')
   assert.ok(dryRun.includes('    dryRun: true,') && dryRun.includes('    ...(skipLabelsInput ? { skippedLabels } : {}),'), 'dryRun の返り値')
-  // ログ: 対象の依存を無視する行は 2 種類（祖先・循環）で、どちらも `#<対象> の dependsOn #` と `無視する` を含む
+  // ログ: 対象の依存を無視する行は 2 種類（祖先・循環）で、SKILL.md の照合が、足した前提の行だけに当たる
   const logs = src.split('\n').filter((l) => /^\s*log\(/.test(l) && l.includes(' の dependsOn #')).map((l) => l.trim())
   assert.deepEqual(logs, [
     'log(`#${item.number} の dependsOn #${d} は祖先イシューのため無視する`)',
     "log(`循環依存を検出: ${cycle.map((n) => `#${n}`).join(' → ')}。#${edge.from} の dependsOn #${edge.to} を無視する`)",
   ])
+  const form = /`(#<対象> の dependsOn #<足した前提> )`〔番号の直後が空白〕/.exec(step(MD, '7.5'))[1]
+  const ignored = (line, target, prereq) => line.includes(form.replace('<対象>', target).replace('<足した前提>', prereq)) && line.includes('無視する')
+  for (const l of logs) {
+    const line = l.replace(/\$\{(item\.number|edge\.from)\}/, '5').replace(/\$\{(d|edge\.to)\}/, '20')
+    assert.ok(ignored(line, '5', '20'), line)
+    for (const [target, prereq] of [['5', '2'], ['5', '200'], ['5', '21'], ['15', '20']]) assert.ok(!ignored(line, target, prereq), `${line} ${target} ${prereq}`)
+  }
   const built = readFileSync(join(IIT_DIR, 'scripts', 'implement-issue-tree.js'), 'utf8')
   for (const k of ['は祖先イシューのため無視する`', 'を無視する`', 'matched:[],unknown:[]', 'skippedLabels:']) assert.ok(built.includes(k), k)
 })

@@ -84,7 +84,7 @@
 #   apply-owner-relabel.sh --issue <n> --root <n> (--prereq <n>[,<n>…] | --no-prereq-needed [--children <n>[:human][,<n>[:human]…]])
 #                          (--expect-body-sha256 <hex> | --dry-run) [--repo <owner/name>]
 #   --children は子を持つ issue（受け入れ条件が子の完了の集約だけの親）を --no-prereq-needed で外すときの、承認時の
-#   子の集合（番号のカンマ区切り。承認時に owner:human を持っていた子は `<番号>:human`。対象自身は不可。--prereq とは
+#   子の集合（番号のカンマ区切り。承認時に owner:human を持っていた子は `<番号>:human`。対象自身と番号の重複は不可。--prereq とは
 #   併用できない。誤りは API 呼び出し前に exit 1）。渡すと、本文のハッシュの照合の後・ラベルを外す前（--dry-run でも）に
 #   対象の sub_issues を全ページ取り直し、件数が対象の sub_issues_summary.total と同じで、子の全件（closed を含む）が同じ
 #   リポジトリにあり、子の集合と owner:human を持つ子の集合の両方が承認時と一致する（並びの順は問わない）ことを確かめる。
@@ -111,7 +111,7 @@
 #   --no-prereq-needed では prereqs=none・body=unchanged。--dry-run では続けて最終行に body_sha256=<hex>）:
 #   0 成功（unchanged は本文もラベルも既に目的の状態）
 #   1 引数エラー（API 呼び出し前。経路の指定が 0 個または 2 個、--root・--expect-body-sha256 の欠落・形式不正、
-#     --children の形式不正・対象自身・--prereq との併用を含む）
+#     --children の形式不正・対象自身・番号の重複・--prereq との併用を含む）
 #   2 前提不備（gh / jq / sha256 の計算手段の不在・未認証・取得失敗・repo と番号の不一致・PR・open でない・
 #     前提にする issue が無い・ラベルの形式の異常・owner:human が無く前提も未宣言
 #     〔--no-prereq-needed では owner:joint だけが付いている〕・対象の祖先を確定できない〔親が別リポジトリ・
@@ -245,9 +245,17 @@ fi
 if [[ "${HAVE_CHILDREN}" -eq 1 ]]; then
   [[ "${NO_PREREQ}" -eq 1 ]] || die 1 "--children は --no-prereq-needed とだけ併用できる"
   [[ "${CHILDREN_ARG}" =~ ^[1-9][0-9]*(:human)?(,[1-9][0-9]*(:human)?)*$ ]] || die 1 "--children は <番号> か <番号>:human のカンマ区切りで指定する（1 件以上）"
-  case ",${CHILDREN_ARG}," in
-    *",${ISSUE},"* | *",${ISSUE}:human,"*) die 1 "--children に対象自身（#${ISSUE}）は指定できない" ;;
-  esac
+  # 番号の重複（印の食い違いを含む）は承認の書き誤りなので、まとめずに止める
+  CHILD_SEEN=","
+  IFS=',' read -r -a CHILD_LIST <<< "${CHILDREN_ARG}"
+  for c in "${CHILD_LIST[@]}"; do
+    c="${c%:human}"
+    [[ "${c}" != "${ISSUE}" ]] || die 1 "--children に対象自身（#${ISSUE}）は指定できない"
+    case "${CHILD_SEEN}" in
+      *",${c},"*) die 1 "--children に同じ番号（#${c}）が 2 回以上ある" ;;
+    esac
+    CHILD_SEEN="${CHILD_SEEN}${c},"
+  done
 fi
 # owner/name 形式で、各要素が . と .. だけではないこと（API パスの正規化で別の場所を指すのを防ぐ）。
 # 明示された --repo は空でも検証する（空を省略と同じに扱うと、カレントのリポジトリへ倒れて別リポジトリの
