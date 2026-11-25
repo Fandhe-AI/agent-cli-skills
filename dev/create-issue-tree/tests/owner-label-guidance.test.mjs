@@ -386,95 +386,50 @@ contract('依存する後続 issue 数の定義は実際のフィルタ（依存
   ['前提の列に出すためだけに読み、後続 issue 数には効かない', '前提の列に出し、後続 issue 数にも数える'],
 ])
 
-contract('次のアクションは dryRun: true で着手件数を確かめてから、同じ引数から dryRun だけを外して実行し、skipLabels・notifyBlocked の案内を残す。0 件時の文言と噛み合う', (md) => {
+// 次のアクションは、呼び出し方（渡す引数）・確かめる値・参照先だけを持つ。implement-issue-tree の返り値の意味はここに写さない
+// （写すと、向こうの文面が変わるたびにこちらが食い違う）。読み方は implement-issue-tree の文書へ誘導する
+contract('次のアクションの見積りは dryRun・skipLabels・repo を渡して startable.readyNow で確かめ、実装消化は dryRun だけを外し、返り値の意味を写さない', (md) => {
   const r = report7(md)
   const next = r.slice(r.indexOf('### 次のアクション')).split('\n')
-  const est = next.findIndex((l) => l.startsWith('- 見積り: '))
-  const run = next.findIndex((l) => l.startsWith('- 実装消化: '))
-  assert.ok(est >= 0 && run > est, '見積り（dryRun）の行が実装消化の行より前に無い')
-  const e = next[est]
-  assert.match(e, /^- 見積り: implement-issue-tree スキルにルート issue 番号と `dryRun: true` を渡し、着手の見込み（`startable`。`startable\.readyNow` が今すぐ着手できる件数、`startable\.count` は着手したものがすべて成功する前提の実行全体の着手見込みで、先の着手が済んでから着手できるようになる下流を含む）と blocked になる件数（`blocked`。対象外ラベルで待つ `skippedLabel` を含む）を確かめる。`skippedLabel` は `skipLabels` を渡したときだけ返り、件数の `count` と先頭最大 5 件の番号の `first` だけを持つ（全件の一覧ではない。ルート自身を含むツリーに対象外ラベル付きの open issue が無く、`skippedLabels\.unknown` も空なら `count` は 0）。/)
-  // 数える範囲が表と違い得る（実行キューはルート自身を含み、表はルート自身を載せない）ので、照合させない。全番号は matched で見る
-  assert.match(e, /数える範囲も人の作業の表と違い得る（ルート自身に対象外ラベルがあれば `skippedLabel` は数えるが、人の作業の表はルート自身を載せない）ので、表の行と 1 件ずつ照合しない。対象外ラベルで待つ issue の全番号が要るときは、返り値の `skippedLabels\.matched`（先頭 5 件に切らない全番号）を見る。/)
-  assert.doesNotMatch(e, /表の issue が入る/)
-  assert.match(e, /`dryRun` は状態ファイル・worktree・PR・issue へ何も書かない見積りで、`notifyBlocked: true` を付けてもコメントしない/)
-  assert.match(e, /引数は下の実装消化と同じにする（`skipLabels` を外すと人手 issue が着手できる側に数えられ、本実行と件数がずれる）/)
-  const x = next[run]
-  // humans=0 でも見積りの readyNow を確かめてから実行する
-  assert.match(x, /^- 実装消化: 見積りの `startable\.readyNow` を確かめてから（人手ラベル付きの open issue が 0 件でも省かない）、implement-issue-tree スキルに ルート issue 番号を渡す（見積りと同じ引数から `dryRun` だけを外す）。/)
-  assert.match(x, /（待ち一覧をルートへ通知するなら `notifyBlocked: true` も）/)
-  // 0 件のときも skipLabels は付けたままでよい（次のアクションと食い違わない）
-  assert.match(prose7(md), /人手ラベル付きの open issue が\n0 件でも `skipLabels` は付けたままでよい（ラベルで外す issue が無いだけで、実行の対象は変わらない）/)
-  // implement-issue-tree の SKILL.md の引数の説明と食い違わない（dryRun は一切書かない見積り・startable / blocked を返す・
-  // skippedLabel は skipLabels 指定時のみ・dryRun では投稿しない）
-  const iit = join(dirname(SKILL_MD), '..', 'implement-issue-tree', 'SKILL.md')
-  if (existsSync(iit)) {
-    const t = readFileSync(iit, 'utf8')
-    const dry = t.split('\n').find((l) => l.startsWith('| `dryRun` |'))
-    assert.ok(dry, 'implement-issue-tree の引数表に dryRun が無い')
-    assert.match(dry, /何も書かずに終了する/)
-    assert.match(dry, /`startable`/)
-    // readyNow（今すぐ着手できる件数）と count（着手できたノードが全て成功する前提の見込み）の書き分けが implement-issue-tree 側にもある
-    assert.match(dry, /着手見込みの件数 `count`・今すぐ着手できる件数 `readyNow`/)
-    assert.match(dry, /着手できたノードが全て成功する前提の見込み/)
-    assert.match(dry, /`blocked`/)
-    assert.match(dry, /`skippedLabel`〔`skipLabels` 指定時のみ。/)
-    assert.match(dry, /それぞれの `count` と先頭 5 件 `first`/)
-    const nb = t.split('\n').find((l) => l.startsWith('| `notifyBlocked` |'))
-    assert.ok(nb && /`dryRun` では投稿しない/.test(nb), 'implement-issue-tree の notifyBlocked が dryRun で投稿しないと書いていない')
-    assert.ok(t.includes('| `skipLabels` |'), 'implement-issue-tree の引数表に skipLabels が無い')
-  }
-}, [
-  ['- 見積り: ', '- 確認: '],
-  ['`dryRun: true` を渡し', '`dryRun` を渡し'],
-  ['`startable.readyNow` が今すぐ着手できる件数、', '`startable.count` が今すぐ着手できる件数、'],
-  ['、先の着手が済んでから着手できるようになる下流を含む）', '）'],
-  ['`skippedLabel` は `skipLabels` を渡したときだけ返り、', '`skippedLabel` は常に返り、'],
-  ['ルート自身を含むツリーに対象外ラベル付きの open issue が無く、', '人手ラベル付きの open issue が 0 件で、'],
-  ['、`skippedLabels.unknown` も空なら `count` は 0）', 'ければ `count` は 0）'],
-  ['見積りの `startable.readyNow` を確かめてから（人手ラベル付きの open issue が 0 件でも省かない）、', ''],
-  ['（人手ラベル付きの open issue が 0 件でも省かない）', '（人手ラベル付きの open issue が 0 件なら省いてよい）'],
-  ['（ラベルで外す issue が無いだけで、実行の対象は変わらない）', '（待たせる issue が無いので、そのまま実行できる）'],
-  ['先頭最大 5 件の番号の `first` だけを持つ（全件の一覧ではない。', '人の作業の表の issue を持つ（'],
-  ['ルート自身に対象外ラベルがあれば `skippedLabel` は数えるが、', '`skippedLabel` は状態ファイルで done になった issue を除いて数えるが、'],
-  ['人の作業の表はルート自身を載せない）', '人の作業の表もルート自身を載せる）'],
-  ['返り値の `skippedLabels.matched`（', '`skippedLabel.first`（'],
-  ['（先頭 5 件に切らない全番号）', '（先頭 5 件）'],
-  ['ので、表の行と 1 件ずつ照合しない。', 'ので、表の issue が入る。'],
-  ['へ何も書かない見積りで', 'へ書き込む試行で'],
-  ['を付けてもコメントしない', 'を付けるとコメントする'],
-  ['（`skipLabels` を外すと人手 issue が着手できる側に数えられ、本実行と件数がずれる）', ''],
-  ['（見積りと同じ引数から `dryRun` だけを外す）', ''],
-  ['（待ち一覧をルートへ通知するなら `notifyBlocked: true` も）', ''],
-  ['`skipLabels` は付けたままでよい', '`skipLabels` を外す'],
-])
-
-// 一覧を取れなかったラベルがあると、implement-issue-tree は open ノードをすべて待たせて skippedLabel に数える。人手の待ちと取り違えない
-contract('次のアクションは、skippedLabels.unknown が空でない待機を人の作業待ちと区別し、先に確かめると案内する', (md) => {
-  const next = report7(md).slice(report7(md).indexOf('### 次のアクション')).split('\n')
   const e = next.find((l) => l.startsWith('- 見積り: '))
-  assert.match(e, /`count` は 0）。ただし、返り値の `skippedLabels\.unknown`（一覧を取れなかった対象外ラベルの名前）が空でなければ、それはラベルを観測できなかった待機で、人の作業待ちではない（ラベルの有無によらず open な issue がすべて `skippedLabel` に数えられ、`startable\.readyNow` は 0 になる）。先にそれを確かめ、見積りを再実行して取り直す。/)
   const none = next.find((l) => l.startsWith('- 着手できる issue が無いとき: '))
-  assert.match(none, /`skippedLabels\.unknown` が空でなければ、片付けるより先に上の見積りを再実行してラベルの一覧を取り直す$/)
-  // 案内する欄の名前は implement-issue-tree の dryRun の返り値にある（上流のリポジトリでだけ照らす）
-  const src = join(dirname(SKILL_MD), '..', '..', 'dev', 'implement-issue-tree', 'scripts', 'implement-issue-tree.src.js')
-  if (existsSync(src)) {
-    const t = readFileSync(src, 'utf8')
-    const dry = t.slice(t.indexOf('    dryRun: true,\n'))
-    const ret = dry.slice(0, dry.indexOf('\n  }\n'))
-    assert.match(ret, /\bskippedLabel: \{ count: /, 'dryRun の返り値の blocked に skippedLabel.count が無い')
-    assert.match(ret, /\{ skippedLabels \}/, 'dryRun の返り値に skippedLabels が無い')
-    assert.match(t, /const skippedLabels = \{[^}]*\bunknown: \[\]/, 'skippedLabels に unknown が無い')
-    // 全番号の案内（matched）は切り詰めない値で、実行キューにはルート自身も入る
-    assert.ok(t.includes('skippedLabels.matched = [...c.hit.keys()].sort((a, b) => a - b)\n'), 'skippedLabels.matched が全番号でない')
-    assert.ok(t.includes('\nvisit(root)\n'), '実行キューにルート自身が入らない')
+  const x = next.find((l) => l.startsWith('- 実装消化: '))
+  assert.ok(e && none && x, '次のアクションの見積り・着手できないとき・実装消化の行が揃っていない')
+  assert.ok(next.indexOf(e) < next.indexOf(x), '見積りの行が実装消化の行より前に無い')
+  assert.ok(e.includes('`dryRun: true`・`skipLabels`・`repo` を渡す'), '見積りの行が dryRun: true・skipLabels・repo を渡すと書いていない')
+  assert.ok(e.includes('`startable.readyNow` で確かめる'), '見積りの行が startable.readyNow で確かめると書いていない')
+  assert.ok(e.includes('`REPO`（`host/owner/repo`）から host を除いた `owner/repo`'), '見積りの行に repo の値の作り方が無い')
+  assert.ok(e.includes('ホストは `repo` では固定されない'), '見積りの行にホストが固定されない旨が無い')
+  assert.ok(e.includes('`references/report-format.md` に従う'), '見積りの行に返り値の読み方の参照が無い')
+  assert.ok(x.includes('`repo` を含め、見積りと同じ引数から `dryRun` だけを外す'), '実装消化の行が見積りと同じ引数（repo を含む）から dryRun だけを外すと書いていない')
+  assert.ok(x.includes('`startable.readyNow` を確かめてから（人手ラベル付きの open issue が 0 件でも省かない）'), '実装消化の行が readyNow の確認を省かないと書いていない')
+  assert.match(none, /`startable\.readyNow` が 0 なら、本実行の前に `blocked` の内訳を確かめ/)
+  assert.match(prose7(md), /0 件でも `skipLabels` は付けたままでよい（実行対象への影響は見積りで確かめる）/)
+  // 返り値の意味の写しを戻さない
+  assert.doesNotMatch(next.join('\n'), /startable\.count|skippedLabels\.(unknown|matched)|`first`|`outOfTree`|`downstream`/)
+  // 参照先が実在する（隣に implement-issue-tree があるときだけ）
+  const iit = join(dirname(SKILL_MD), '..', 'implement-issue-tree')
+  if (existsSync(join(iit, 'SKILL.md'))) {
+    const rows = readFileSync(join(iit, 'SKILL.md'), 'utf8').split('\n')
+    assert.ok(rows.some((l) => l.startsWith('| `dryRun` |')), 'implement-issue-tree の引数表に dryRun が無い')
+    assert.ok(rows.some((l) => l.startsWith('| `repo` |')), 'implement-issue-tree の引数表に repo が無い')
+    assert.ok(rows.some((l) => l.startsWith('- **対象外ラベルを待つ（')), 'implement-issue-tree に対象外ラベルを待つ項が無い')
+    const rf = join(iit, 'references', 'report-format.md')
+    assert.ok(existsSync(rf), 'implement-issue-tree の references/report-format.md が無い')
+    assert.ok(readFileSync(rf, 'utf8').includes('readyNow'), 'report-format.md に readyNow が無い')
   }
 }, [
-  ['で、人の作業待ちではない（', '（'],
-  ['（一覧を取れなかった対象外ラベルの名前）', '（待機中の issue の番号）'],
-  ['先にそれを確かめ、見積りを再実行して取り直す。', ''],
-  ['、`startable.readyNow` は 0 になる）', '）'],
-  ['。`skippedLabels.unknown` が空でなければ、片付けるより先に上の見積りを再実行してラベルの一覧を取り直す', ''],
+  ['`dryRun: true`・`skipLabels`・`repo` を渡す', '`dryRun`・`skipLabels`・`repo` を渡す'],
+  ['`dryRun: true`・`skipLabels`・`repo` を渡す', '`dryRun: true`・`repo` を渡す'],
+  ['`dryRun: true`・`skipLabels`・`repo` を渡す', '`dryRun: true`・`skipLabels` を渡す'],
+  ['`startable.readyNow` で確かめる。', '`startable.count` で確かめる。'],
+  ['`startable.readyNow` で確かめる。', '`startable.readyNow` で確かめる。`startable.count` は下流を含む。'],
+  ['から host を除いた', 'の'],
+  ['ホストは `repo` では固定されない', ''],
+  ['（`repo` を含め、見積りと同じ引数から `dryRun` だけを外す）', '（`dryRun` だけを外す）'],
+  ['本実行の前に `blocked` の内訳を確かめ', '本実行する'],
+  ['（実行対象への影響は見積りで確かめる）', '（ラベルで外す issue が無いだけで、実行の対象は変わらない）'],
+  ['（人手ラベル付きの open issue が 0 件でも省かない）', ''],
 ])
 
 contract('表の並びは実行時の着手の可否とは条件が違い、ルート自身・自分の祖先・ルートの祖先の前提を implement-issue-tree は待たないと、Step 7 とスクリプトの冒頭コメントに書く', (md) => {
