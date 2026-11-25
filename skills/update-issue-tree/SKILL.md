@@ -187,7 +187,7 @@ Step 3 / Step 4 の exit 6・7・11 の後に再実行する際も再確認す�
 
 「除去 + 前提追記」の前提にする番号は、次をすべて満たすものに限る。満たす番号が無ければ維持にする。
 
-- open で `owner:human` か `owner:joint` が付いている、または `state_reason` が `completed` で閉じている（closed の前提は `completed` で閉じたものだけを結果が出たとみなす。`state` と `state_reason` は `gh api repos/{owner}/{repo}/issues/<n>` の応答で読み、取得できなければ維持にする）
+- open で `owner:human` が付いている、または `state_reason` が `completed` で閉じている（closed の前提は `completed` で閉じたものだけを結果が出たとみなす。`state` と `state_reason` は `gh api repos/{owner}/{repo}/issues/<n>` の応答で読み、取得できなければ維持にする）
 - Step 1 のツリーの中にあり、対象自身・対象の祖先ではなく、対象より後ろの Phase に無い（Phase の前後はルート直下の sub-issues のリスト順で見る。`phase:N` ラベルの番号順ではない。`implement-issue-tree` は祖先への依存を無視し、`phaseGate: true` では後ろの Phase の issue を待つ前提が外れる）
 - 循環を作らない。既存の依存（本文の依存宣言・親子・`phaseGate` の待機）に、この回に提案する前提の辺をすべて足した依存グラフで循環を見る。確かめられなければ維持（`implement-issue-tree` は循環を作る辺を外す。同じ提案の中で T1→Q1 と T2→Q2 を足すと、既存の Q1→T2・Q2→T1 と合わせて循環する）
 - 同じ提案で `owner:human` を外す issue ではない

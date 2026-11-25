@@ -142,7 +142,7 @@ contract('Step 2 の再判定は提案のみで、ラベルも本文も書き換
 contract('前提にできる番号は completed で閉じたものか open の人手 issue に限り、提案する辺をすべて足したグラフで循環を見る', (md) => {
   const s2 = step(md, 2)
   assert.match(s2, /「除去 \+ 前提追記」の前提にする番号は、次をすべて満たすものに限る。満たす番号が無ければ維持にする。/)
-  assert.match(s2, /\n- open で `owner:human` か `owner:joint` が付いている、または `state_reason` が `completed` で閉じている（closed の前提は `completed` で閉じたものだけを結果が出たとみなす。`state` と `state_reason` は `gh api repos\/\{owner\}\/\{repo\}\/issues\/<n>` の応答で読み、取得できなければ維持にする）\n/)
+  assert.match(s2, /\n- open で `owner:human` が付いている、または `state_reason` が `completed` で閉じている（closed の前提は `completed` で閉じたものだけを結果が出たとみなす。`state` と `state_reason` は `gh api repos\/\{owner\}\/\{repo\}\/issues\/<n>` の応答で読み、取得できなければ維持にする）\n/)
   assert.match(s2, /対象より後ろの Phase に無い（Phase の前後はルート直下の sub-issues のリスト順で見る。`phase:N` ラベルの番号順ではない。/)
   assert.match(s2, /\n- Step 1 のツリーの中にあり、対象自身・対象の祖先ではなく、対象より後ろの Phase に無い/)
   assert.match(s2, /既存の依存（本文の依存宣言・親子・`phaseGate` の待機）に、この回に提案する前提の辺をすべて足した依存グラフで循環を見る。確かめられなければ維持/)
@@ -152,6 +152,7 @@ contract('前提にできる番号は completed で閉じたものか open の�
   assert.match(s2, /「除去 \+ 前提追記」の提案には、対象の本文に「人の作業の結果」節を足すことも含める（足すのは人で、このスキルは書かない）。[^\n]*assignee が書いたコメントのうち 1 行目が `結果:` で始まる最新の 1 件だけを結果として読み、読めない・無い・`結果: 成功` でない場合は推測で埋めずに作業を止めて報告する/)
 }, [
   ['、取得できなければ維持にする）', '）'],
+  ['- open で `owner:human` が付いている、', '- open で `owner:human` か `owner:joint` が付いている、'],
   ['`phase:N` ラベルの番号順ではない。', ''],
   ['この issue の結果を使う対象は維持にする\n', '\n'],
   ['- 同じ提案で分割を提案する issue（', '- 同じ提案で外す issue（'],
