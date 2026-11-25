@@ -1,4 +1,4 @@
-// fake-gh.cjs — create-phase-issues.test.mjs が PATH の先頭に置く偽 gh（実物の gh・認証・ネットワークには届かない）。
+// fake-gh.cjs — create-phase-issues.test.mjs と human-blockers.test.mjs が PATH の先頭に置く偽 gh（実物の gh・認証・ネットワークには届かない）。
 //
 // 状態は FAKE_DB（JSON）に持ち、呼び出しは分岐の前に 1 件ずつ FAKE_LOG（JSON Lines）へ記録する。
 // 「gh を 1 回も呼ばない」はこのログが空であることで判定する。未知の呼び出しは非ゼロで終える。
@@ -7,13 +7,15 @@
 // リポジトリを明示していなければ失敗させる（api は --hostname <host> と repos/<slug>/…、label・issue は
 // --repo <host>/<slug>）。カレントディレクトリや GH_REPO による解決（{owner}/{repo}・--repo なし）には頼らせない。
 //
-// 扱う呼び出し（create-phase-issues.sh が使う形だけ）:
+// 扱う呼び出し（create-phase-issues.sh と human-blockers.sh が使う形だけ）:
 //   gh repo view --json nameWithOwner,url              db.repo から {nameWithOwner, url} を返す（db.repoView があればそれを返す）
 //   gh label create <name> --color <c> --repo <r>      既存なら "already exists" で exit 1（実物と同じ）
 //   gh api --hostname <h> repos/<slug>/labels/<enc>    ラベルの実在確認
 //   gh api --hostname <h> repos/<slug>/issues/<n>/sub_issues?per_page=100&page=<p>   GET（100 件ずつ）
 //   gh api --hostname <h> --method POST repos/<slug>/issues/<n>/sub_issues -F sub_issue_id=<id>
 //   gh api --hostname <h> repos/<slug>/issues/<n>      issue（id = 番号 + 1000000）
+//   gh api … --jq <式>                                 応答を PATH の jq（-c -r）に通して出す。実物の gh は内蔵の gojq を使うので、
+//                                                      正規表現の方言の差までは再現しない（jq が失敗すれば gh と同じく非ゼロで終える）
 //   gh api --hostname <h> repos/<slug>/milestones?state=open&per_page=100&page=<p>   open な milestone（db.milestones）
 //   gh issue create --repo <r> --title <t> --body-file <f> [--label <l>]... [--milestone <m>]
 //   gh issue edit <n> --milestone <m> --repo <r>
@@ -26,6 +28,9 @@
 //   labelCreate: [name]  そのラベルの作成を失敗させる（実在確認も 404 になる）
 //   repoView: true       gh repo view を失敗させる
 //   milestones: true     milestone の一覧の取得を失敗させる
+//   issueGet: [n]        issues/<n> の GET を失敗させる
+//   subsGet: [n]         issues/<n>/sub_issues の GET を失敗させる
+//   issueWrongNumber: [n]  issues/<n> の応答の number を 1 ずらす（応答と依頼の食い違いの再現）
 //   readonlyAfterCreate: {k, path}   k 回目の issue create の成功後に path（状態ファイル）を 0400 にする（追記の失敗の再現）
 // issue に pr: true があれば、issues/<n> の応答に pull_request を付ける（実物は PR も issues API で返す）。
 // db.delayMs があれば gh repo view の応答前にその時間だけ待つ（並行実行のテスト用）。
@@ -33,6 +38,7 @@
 // 後・URL を出す前（after）にその時間だけ待つ（作成の最中にシグナルを送るテスト用）。
 //
 // 実物に合わせる点:
+//   - issue と sub_issues の要素は本文（body。無ければ空文字）を持つ
 //   - issue と sub_issues の要素は repository_url（github.com は https://api.github.com/repos/<slug>、GHES は
 //     https://<host>/api/v3/repos/<slug>）を持つ。db.foreignSubs[<n>] = [{number, title, state, labels, slug}] は、
 //     その issue の sub_issues の先頭に別リポジトリ（同じホストの slug）の要素として返す
@@ -40,6 +46,7 @@
 //   - issue create・edit の --milestone は db.milestones の open なものだけ受け付ける（[{title, state}]）
 'use strict'
 const fs = require('node:fs')
+const { spawnSync } = require('node:child_process')
 
 const dbPath = process.env.FAKE_DB
 const logPath = process.env.FAKE_LOG
@@ -63,7 +70,7 @@ const fail = (msg, code = 1) => {
 const has = (list, v) => Array.isArray(list) && list.includes(v)
 const view = (n) => {
   const i = db.issues[String(n)]
-  const v = { number: i.number, id: i.number + 1000000, title: i.title, state: i.state, labels: i.labels.map((name) => ({ name })), milestone: i.milestone ? { title: i.milestone } : null, repository_url: repoUrl(repo.slug) }
+  const v = { number: i.number, id: i.number + 1000000, title: i.title, state: i.state, labels: i.labels.map((name) => ({ name })), milestone: i.milestone ? { title: i.milestone } : null, body: i.body ?? '', repository_url: repoUrl(repo.slug) }
   if (i.pr) v.pull_request = { url: `https://api.${repo.host}/repos/${repo.slug}/pulls/${i.number}` }
   return v
 }
@@ -104,7 +111,16 @@ if (argv[0] === 'api') {
   const fields = opt(rest, '-F')
   const host = opt(rest, '--hostname')
   if (host.length !== 1 || host[0] !== repo.host) fail(`--hostname ${repo.host} が無い・違う: ${JSON.stringify(host)}`)
-  const path = rest.find((a, i) => !a.startsWith('-') && !['--method', '-F', '--hostname'].includes(rest[i - 1]))
+  const path = rest.find((a, i) => !a.startsWith('-') && !['--method', '-F', '--hostname', '--jq'].includes(rest[i - 1]))
+  const jqExpr = opt(rest, '--jq')
+  // 応答を出す。--jq があれば PATH の jq に通す（jq の失敗は gh と同じく非ゼロ）
+  const out = (text) => {
+    if (jqExpr.length === 0) { process.stdout.write(text); process.exit(0) }
+    const r = spawnSync('jq', ['-c', '-r', jqExpr[0]], { input: text, encoding: 'utf8' })
+    if (r.status !== 0) fail(`jq: ${r.stderr}`)
+    process.stdout.write(r.stdout)
+    process.exit(0)
+  }
   const prefix = `repos/${repo.slug}/`
   if (!path || !path.startsWith(prefix)) fail(`unexpected api path: ${path}`)
   const p = path.slice(prefix.length)
@@ -119,11 +135,11 @@ if (argv[0] === 'api') {
   if ((m = /^issues\/(\d+)\/sub_issues\?per_page=100&page=(\d+)$/.exec(p)) && method === 'GET') {
     const n = m[1]
     if (!db.issues[n]) fail('HTTP 404: Not Found')
+    if (has(db.fail.subsGet, Number(n))) fail(`HTTP 502: injected sub_issues failure #${n}`)
     const page = Number(m[2])
-    const foreign = ((db.foreignSubs || {})[n] || []).map((f) => ({ number: f.number, id: 9000000 + f.number, title: f.title, state: f.state, labels: (f.labels || []).map((name) => ({ name })), milestone: null, repository_url: repoUrl(f.slug) }))
+    const foreign = ((db.foreignSubs || {})[n] || []).map((f) => ({ number: f.number, id: 9000000 + f.number, title: f.title, state: f.state, labels: (f.labels || []).map((name) => ({ name })), milestone: null, body: f.body ?? '', repository_url: repoUrl(f.slug) }))
     const list = [...foreign, ...(db.links[n] || []).map(view)].slice((page - 1) * 100, page * 100)
-    process.stdout.write(JSON.stringify(list))
-    process.exit(0)
+    out(JSON.stringify(list))
   }
   if ((m = /^issues\/(\d+)\/sub_issues$/.exec(p)) && method === 'POST') {
     db.count.link++
@@ -152,8 +168,10 @@ if (argv[0] === 'api') {
   }
   if ((m = /^issues\/(\d+)$/.exec(p)) && method === 'GET') {
     if (!db.issues[m[1]]) fail('HTTP 404: Not Found')
-    process.stdout.write(JSON.stringify(view(m[1])))
-    process.exit(0)
+    if (has(db.fail.issueGet, Number(m[1]))) fail(`HTTP 502: injected issue failure #${m[1]}`)
+    const v = view(m[1])
+    if (has(db.fail.issueWrongNumber, Number(m[1]))) v.number += 1
+    out(JSON.stringify(v))
   }
   fail(`unexpected api call: ${method} ${p}`)
 }
