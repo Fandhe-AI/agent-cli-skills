@@ -802,7 +802,9 @@ contract('Step 7.5 は承認の直後に適用し、その間に編集とラン�
   assert.match(s, /間に編集が入った、または入ったか分からないときは適用せず、Step 2 の判定からやり直す/)
   assert.match(s, /`parent`（Step 1 のルート）・`skipLabels: \["owner:human","owner:joint"\]`・`phaseGate`・`skillDir` に `dryRun: true` を付けて/)
   assert.match(s, /確かめたとみなすのは、対象が返り値の `blocked\.downstream\.first` にあって `startable\.first` に無く、かつランのログに対象の前提の辺を外した行（`循環依存を検出:` で始まり/)
-  assert.match(s, /`blocked\.phaseGate` や `blocked\.outOfTree` にある対象は、[^。]*足した前提が効いている証拠にならない/)
+  assert.match(s, /`blocked\.phaseGate\.first` にある対象は、実際のランも `phaseGate: true` で、足した前提がどれも対象より前の Phase にあり、子を持つ Phase 親自身でないときだけ、確かめたとみなす/)
+  assert.match(s, /それ以外で `blocked\.phaseGate` や `blocked\.outOfTree` にある対象は、[^。]*足した前提が効いている証拠にならない/)
+  assert.match(s, /間に入れてよいのは、このスキルの Step 3〜7 を続けて行うことだけ。Step 7 で作る sub-issue の前提は、Step 7 の判定で循環を除いたものに限る/)
   assert.match(s, /`first` は先頭 5 件だけなので、載っていない対象も確かめられたとみなさない/)
   assert.match(s, /確かめられない対象（[^）]*）は未確認として Step 9 の要確認事項に載せる/)
   assert.match(s, /ランを起動せず、`owner:human` を付け直すかをユーザーに確認する/)
@@ -819,6 +821,10 @@ contract('Step 7.5 は承認の直後に適用し、その間に編集とラン�
   ['・`skillDir` に `dryRun: true` を付けて', 'で'],
   ['対象が返り値の `blocked.downstream.first` にあって', '対象が返り値の `blocked.phaseGate.first` にあって'],
   ['足した前提が効いている証拠にならない', '足した前提が効いている'],
+  ['足した前提がどれも対象より前の Phase にあり、子を持つ Phase 親自身でないときだけ、確かめたとみなす', '確かめたとみなす'],
+  ['それ以外で `blocked.phaseGate` や', '`blocked.phaseGate` や'],
+  ['間に入れてよいのは、このスキルの Step 3〜7 を続けて行うことだけ。', ''],
+  ['Step 7 の判定で循環を除いたものに限る', '問わない'],
   ['載っていない対象も確かめられたとみなさない', '載っていない対象は確かめられたとみなす'],
   ['は未確認として Step 9 の要確認事項に載せる', 'は載せない'],
   ['ランを起動せず、`owner:human` を付け直すかをユーザーに確認する', '報告する'],
