@@ -302,7 +302,7 @@ fi
 echo "WORK_DIR=${WORK_DIR}"
 ```
 
-作業ディレクトリは、全 Phase の Step 5・Step 6・検証と Step 7 の完了レポートが終わってから消してよい（状態ファイルは再実行と、Step 7 の進む issue 数の数え方が対象リポジトリとルートを読むのに使う）。
+作業ディレクトリは、全 Phase の Step 5・Step 6・検証と Step 7 の完了レポートが終わってから消してよい（状態ファイルは再実行と、Step 7 の人の作業の表の数え方が対象リポジトリとルートを読むのに使う）。
 
 ```json
 {
@@ -756,12 +756,12 @@ if (( status != 0 )); then
 fi
 ```
 
-**出力**: 人手 issue ごとに 1 行の JSON（`{"number":<n>,"title":"<題名>","advances":<進む数>,"waiting_on":[<未完了の前提の番号>],"waiting_outside":[<未完了のツリー外の前提の番号>]}`）を
+**出力**: 人手 issue ごとに 1 行の JSON（`{"number":<n>,"title":"<題名>","advances":<依存する後続 issue 数>,"waiting_on":[<未完了の前提の番号>],"waiting_outside":[<未完了のツリー外の前提の番号>]}`）を
 表に載せる順に出し、最後の行は `result=ok root=<n> open=<ツリーの open issue 数> humans=<人手 issue 数>`。人手 issue は
 ツリー内の open な issue のうち、`owner:human` か、ツリーに既存の `owner:joint` が付いたもの（ラベル名は大小を区別しない）。
 `waiting_on` はその人手 issue 自身の前提のうち open でツリー内のもの、`waiting_outside` はツリー外（ルートの子孫でない同じ
 リポジトリの issue）で open のもの。ツリー外の前提はスクリプトが `issues/<N>` を読んで state を確かめる（読めなければ exit 3）。
-並びは、未完了の前提（ツリー内・ツリー外のどちらか）が無いもの → 有るもの、その中で進む数の多い順（同じなら番号の小さい順）。
+並びは、未完了の前提（ツリー内・ツリー外のどちらか）が無いもの → 有るもの、その中で依存する後続 issue 数の多い順（同じなら番号の小さい順）。
 
 **終了コード**（エラーメッセージは stderr。0 以外では stdout に何も出さない）
 
@@ -770,23 +770,25 @@ fi
 | 0 | 数えた | `humans=` が 1 以上なら表、0 なら「人の作業なし。そのまま実行できる」 |
 | 1 | 状態ファイル・引数の不正、`human-blockers.sh` が見つからない | 「未計測（状態ファイルを読めない等の理由）」 |
 | 2 | 前提不備（`jq` が無い〔このフェンスが先に確かめる〕、`gh` が無い、`tree-lib.sh` を読み込めない） | 「未計測（理由）」 |
-| 3 | GitHub の読み取りか jq の失敗（ツリー・issue・ツリー外の前提の取得、依存の抽出、`repository_url` が無い・文字列でない sub-issue。失敗した issue を依存なしとして数え続けない） | 「未計測（取得に失敗した）」。原因を直してフェンスを再実行してよい |
-| 4 | このスクリプトと同じ配布元に implement-issue-tree が無い（または `--print-filter` が失敗した・空を返した）。同じ配布元とは、`human-blockers.sh` の論理パス・物理パスから見た兄弟の `implement-issue-tree/scripts/declared-deps.sh` で、作業ディレクトリ側は探さない（対象の checkout のコードを実行しない） | 「未計測（同じ配布元に implement-issue-tree が無い・壊れている）」 |
+| 3 | GitHub の読み取りか jq の失敗（ツリー・issue・ツリー外の前提の取得、依存の抽出、`repository_url` が無い・文字列でない・API の URL の形式でない sub-issue。失敗した issue を依存なしとして数え続けない） | 「未計測（取得に失敗した）」。原因を直してフェンスを再実行してよい |
+| 4 | このスクリプトと同じ配布元に implement-issue-tree が無い（または `--print-filter` が失敗した・空を返した）。同じ配布元とは、`human-blockers.sh` の物理パス（symlink を解決した実体の場所）から見た兄弟の `implement-issue-tree/scripts/declared-deps.sh` で、その実体も同じ親の下にあるものだけを指す。論理パス（起動に使った symlink 側）の兄弟と作業ディレクトリ側は探さない（対象の checkout のコードを実行しない）。create-issue-tree と implement-issue-tree の実体が別の配置にある混在配置もこの exit 4 になり、fail-closed で数えない | 「未計測（同じ配布元に implement-issue-tree が無い・壊れている）」 |
 
 0 以外の終了を「人の作業なし」として書かない（人の作業があるかどうか分からないため）。
 
-**close すると進む issue 数**は、その人手 issue へ直接・間接に依存する open issue（推移的な後続）の重複なしの数である。
+**依存する後続 issue 数**（`advances`）は、その人手 issue へ直接・間接に依存する open issue（推移的な後続）の重複なしの数である。
 依存は、implement-issue-tree の `scripts/declared-deps.sh --print-filter` が出すフィルタで、各 open issue の本文から読む
 （スクリプトがフィルタをそのまま使い、書き写さない）。読むのは、依存の見出し節（`## 前提`・`## 依存`・`## Depends on` 等）の
 行頭の `#N` と、本文の `Depends on #N`・`blocked by #N` である（見出し節の中でも「関連」「参考」等を含む行の `#N` は依存にしない）。
 フィルタには兄弟のタスク ID の表を渡さないので、タスク ID や「前の工程」で書いた依存は数えない（このスキルが起票する本文は
 これらの表現を拒否する）。依存の辺は open でツリー内の issue どうしだけで、closed の issue とツリー外の issue（別リポジトリの
 issue・ルートの子孫でない issue）は辺にせず、経由もしない（ツリーは closed の issue の下も辿る）。
-ツリー外の前提（`waiting_outside`）は人手 issue 自身の待ちを前提の列に出すためだけに読み、進む数には効かない。
-この数は宣言された依存だけを数えた下限で、implement-issue-tree の実行時（エージェントによる依存の抽出や `phaseGate`）には
-もっと多く進むことがある。他の前提が残る後続も数えるため、close した数だけ着手できるとは限らない。「進む」は、close した
-人手 issue を前提に持つ後続が着手できる状態になることを指し、実行中の `implement-issue-tree` のランが close を検知すれば
-後続へ進み、ランが終わっていれば次の実行で着手する。
+ツリー外の前提（`waiting_outside`）は人手 issue 自身の待ちを前提の列に出すためだけに読み、後続 issue 数には効かない。
+この数は依存で到達できる後続の数で、人手 issue を close した直後に着手できるようになる数ではない。人手 issue → A → B なら、
+close した直後も B は A の完了を待つ。A に別の未完了の前提があれば、着手できるようになる issue が 0 件でもこの数は 2 になる。
+また宣言された依存だけを数えるため、implement-issue-tree の実行時（エージェントによる依存の抽出や `phaseGate`）には
+後続がもっと多いことがある。実際に着手できる件数は、次のアクションの見積り（`dryRun: true` の `startable`）で確かめる。
+人手 issue を close すると、それを前提に持つ後続のうち、ほかの前提も済んだものが着手できる状態になる。実行中の
+`implement-issue-tree` のランが close を検知すれば着手し、ランが終わっていれば次の実行で着手する。
 
 ```
 ## create-issue-tree 完了レポート
@@ -804,8 +806,8 @@ issue・ルートの子孫でない issue）は辺にせず、経由もしない
 ...
 
 ### 人の作業（前提が済んだものから）
-| issue | やること | close すると進む issue 数 | 前提 |
-|-------|---------|--------------------------|------|
+| issue | やること | 依存する後続 issue 数 | 前提 |
+|-------|---------|----------------------|------|
 | #N | （人手 issue の題名） | N 件 | #A の完了待ち |
 
 （human-blockers.sh の出力が humans=0 なら、表の代わりに「人の作業なし。そのまま実行できる」と書く。終了コードが 0 でなければ、表の代わりに「未計測（理由）」と書く）
@@ -816,7 +818,7 @@ issue・ルートの子孫でない issue）は辺にせず、経由もしない
 - ツリー更新: update-issue-tree スキルでトラッキング issue を棚卸しする
 ```
 
-表は human-blockers.sh の出力順に 1 行ずつ書く。`issue` は `number`、`やること` は `title`、`close すると進む issue 数` は
+表は human-blockers.sh の出力順に 1 行ずつ書く。`issue` は `number`、`やること` は `title`、`依存する後続 issue 数` は
 `advances`、`前提` は `waiting_on` と `waiting_outside` がどちらも空なら `-` とする。`waiting_on` があれば `#A の完了待ち`
 （複数なら `#A・#B の完了待ち`）、`waiting_outside` があれば `#C の完了待ち（ツリー外）`（複数なら `#C・#D の完了待ち（ツリー外）`）とし、
 両方あれば `、` で続ける（`waiting_on` に入るのは準備の issue とは限らないので「準備」と書かない）。

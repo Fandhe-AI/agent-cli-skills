@@ -20,21 +20,27 @@ TREE_LIB_LOADED=1
 
 # 指定 issue の sub-issues 全件（JSON 配列）をページングで取得する。失敗時は非ゼロ。
 # 使い方: list_subs <n> [<host> <owner/repo>]。ホストと owner/repo（呼び出し側で形式を検証した値）を渡すと、
-# gh の {owner}/{repo} の解決に頼らずそのリポジトリを明示して読み、repository_url の末尾が /repos/<owner>/<repo>
-# （大小を区別しない）の要素だけを返す（sub-issue は別リポジトリの issue でもよく、番号はリポジトリごとなので、
-# 別リポジトリの要素を同じ番号の対象リポジトリの issue と取り違えない）。除くのは別リポジトリと確かめられた要素だけで、
-# repository_url が無い・文字列でない要素が 1 つでもあれば取得の失敗として非ゼロを返す（落とすと対象リポジトリの子と
-# その下を数え漏らしたまま成功になる）。
+# gh の {owner}/{repo} の解決に頼らずそのリポジトリを明示して読み、repository_url の owner/repo が渡した owner/repo と
+# 一致する（大小を区別しない）要素だけを返す（sub-issue は別リポジトリの issue でもよく、番号はリポジトリごとなので、
+# 別リポジトリの要素を同じ番号の対象リポジトリの issue と取り違えない）。除くのは別リポジトリと確かめられた要素だけ、
+# つまり repository_url が API の URL の形式（https?://<host>[:<port>]/repos/<owner>/<repo>。GHES は /api/v3/repos/…。
+# 大小を区別しない。文字列全体で照合し、改行や余分なパスを含むものは形式違い）で owner/repo が違う要素だけである。
+# repository_url が無い・文字列でない・形式が違う要素が 1 つでもあれば取得の失敗として非ゼロを返す（識別できない要素を
+# 落とすと、対象リポジトリの子とその下を数え漏らしたまま成功になる）。
 # 渡さなければ従来どおり {owner}/{repo} で読み、全要素を返す。ページの終わりは絞り込む前の件数で判定する
 list_subs() {
   local n="$1" host="${2:-}" slug="${3:-}" page=1 res all='[]'
   while true; do
     if [ -n "${host}" ]; then
       res=$(gh api --hostname "${host}" "repos/${slug}/issues/${n}/sub_issues?per_page=100&page=${page}") || return 1
+      # 形式は固定の正規表現で確かめ、owner/repo は文字列で比べる（slug を正規表現へ埋め込まない。リポジトリ名は . を含み得る）。
+      # \A と \z は文字列全体の端（^ と $ は行の端にも一致するので、改行を挟んだ値を通してしまう）
       all=$({ printf '%s' "${all}"; printf '%s' "${res}"; } | jq -s --arg slug "${slug}" '.[0] + (.[1]
         | if type == "array" then . else error("sub_issues の応答が配列でない") end
-        | map(if (.repository_url | type) == "string" then . else error("repository_url が無い・文字列でない要素") end
-          | select(.repository_url | ascii_downcase | endswith("/repos/" + ($slug | ascii_downcase)))))') || return 1
+        | map(if (.repository_url | type) == "string"
+                and (.repository_url | test("\\Ahttps?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/(api/v3/)?repos/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+\\z"; "i"))
+              then . else error("repository_url が無い・文字列でない・形式が違う要素") end
+          | select(.repository_url | ascii_downcase | split("/") | .[-2:] | join("/") == ($slug | ascii_downcase))))') || return 1
     else
       res=$(gh api "repos/{owner}/{repo}/issues/${n}/sub_issues?per_page=100&page=${page}") || return 1
       # 本文を含む全 JSON を --argjson の引数に載せると ARG_MAX / MAX_ARG_STRLEN を超え得るため、

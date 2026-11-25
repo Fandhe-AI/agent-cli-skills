@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# human-blockers.sh — ツリーの open な人手 issue ごとに、close すると進む issue の数と未完了の前提を数える（読み取り専用）
+# human-blockers.sh — ツリーの open な人手 issue ごとに、依存する後続 issue の数と未完了の前提を数える（読み取り専用）
 #
 # 呼び出し元: skills/create-issue-tree/SKILL.md Step 7（完了レポートの人の作業の表）。
 # 役割: 数え方は以前、SKILL.md の文章の手順としてエージェントが gh と jq を組み立てて数えていた。依存の読み方が
@@ -12,8 +12,8 @@
 # 数え方:
 #   1. ツリー: ルートの sub_issues を全ページ・再帰で読み（closed の issue の下も辿る）、repository_url が対象リポジトリの
 #      要素だけを集める（tree-lib.sh の list_subs。別リポジトリの sub-issue は番号が同じでも別物なので、数えず、その番号で
-#      子も読まない）。repository_url が無い・文字列でない要素は別リポジトリと確かめられないので、落とさずに exit 3。
-#      ルート自身は含めない。
+#      子も読まない）。repository_url が無い・文字列でない・API の URL の形式でない要素は別リポジトリと確かめられないので、
+#      落とさずに exit 3。ルート自身は含めない。
 #   2. 依存: open な issue ごとに issues/<n> を読み、implement-issue-tree の scripts/declared-deps.sh --print-filter が
 #      出す jq フィルタ（兄弟のタスク ID の表なし）を gh api --jq で通した deps を使う。フィルタは書き写さず実行時に受け取る
 #      （依存の読み方を implement-issue-tree と 1 か所に保つ）。本文はシェルの変数にも出力にも入れない。
@@ -25,8 +25,10 @@
 #                        state は issues/<n>（--repo と同じリポジトリ。本文の #N は同じリポジトリを指す）を番号ごとに 1 回読んで
 #                        確かめる。取得に失敗したら前提なしとせず exit 3。別リポジトリの参照（owner/repo#N）は依存の抽出が
 #                        拾わないので対象外。ツリー外の issue は辺にしないので advances には効かない
-#   宣言された依存だけを数えるので下限である（implement-issue-tree の実行時は、エージェントによる依存の抽出や phaseGate で
-#   もっと多く進むことがある）。他の前提が残る後続も数えるので、close した数だけ着手できるとは限らない。
+#   advances は依存で到達できる後続の数で、close した直後に着手できるようになる数ではない（人手 issue → A → B なら、close
+#   した直後も B は A の完了を待つ。A に別の未完了の前提があれば、着手できるようになる issue が 0 件でも advances は 2）。
+#   宣言された依存だけを数えるので、implement-issue-tree の実行時（エージェントによる依存の抽出や phaseGate）には後続が
+#   もっと多いことがある。着手できる件数は implement-issue-tree の dryRun の見積りで確かめる。
 #
 # 出力（stdout）: 人手 issue ごとに 1 行の JSON {"number":n,"title":"…","advances":k,"waiting_on":[…],"waiting_outside":[…]} を、
 #   waiting_on と waiting_outside がどちらも空のもの → どちらかが空でないもの、その中で advances の多い順、同じなら番号の小さい順に出し、最後に
@@ -35,20 +37,23 @@
 #
 # 終了コード: 0 数えた / 1 引数の誤り（gh は呼ばない）/ 2 前提不備（gh・jq が無い、tree-lib.sh を読み込めない。gh は呼ばない）/
 #            3 GitHub の読み取りか jq の失敗（ツリー・issue・ツリー外の前提の取得、フィルタの適用、フィルタ・ツリー外の前提・
-#              sub-issue〔repository_url が無い・文字列でない〕の応答が想定の形でない。失敗した issue を依存なし・前提なしとして
-#              続けない）/
-#            4 このスクリプトと同じ配布元に implement-issue-tree が無い（または --print-filter が失敗した・空を返した。
-#              implement-issue-tree の lib が欠けている等。gh は呼ばない）。
+#              sub-issue〔repository_url が無い・文字列でない・API の URL の形式でない〕の応答が想定の形でない。失敗した issue を
+#              依存なし・前提なしとして続けない）/
+#            4 このスクリプトと同じ配布元に implement-issue-tree が無い（混在配置を含む。または --print-filter が失敗した・
+#              空を返した。implement-issue-tree の lib が欠けている等。gh は呼ばない）。fail-closed で、呼び出し側は「未計測」とする。
 #   エラーは stderr へ出す。
 #
-# declared-deps.sh の探し方: このスクリプトと同じ配布元の implement-issue-tree/scripts/declared-deps.sh だけを、次の順に探す。
-#   最初に見つかったものだけを使う（それの --print-filter が失敗しても次の候補へ落ちずに exit 4。数えた declared-deps.sh を
-#   1 つに保つ）。
-#   1. このスクリプトの論理パス（$0 の dirname を symlink を解決せずに使う）の兄弟。<skills>/create-issue-tree/scripts/ の
-#      <skills>/implement-issue-tree/scripts/
-#   2. 物理パス（symlink を解決した場所）の兄弟
-#   作業ディレクトリ側（skills/・.agents/skills/・.claude/skills/）は探さない。対象の checkout は信頼していないので、その中の
-#   コードを実行しない。どちらの兄弟にも無ければ、作業ディレクトリに implement-issue-tree があっても exit 4 にする。
+# declared-deps.sh の探し方: このスクリプトの物理パス（ディレクトリを pwd -P で symlink まで解決した、tree-lib.sh を読むのと
+#   同じ場所）の兄弟 <skills>/implement-issue-tree/scripts/declared-deps.sh だけを使う。その scripts ディレクトリも pwd -P で
+#   解決し、同じ親（<skills>）の下の実体であることを確かめる（兄弟の場所が symlink で別の場所を指していれば使わない）。
+#   探さないもの:
+#   - 論理パス（起動に使ったパスを symlink を解決せずに使う）の兄弟。checkout 内のディレクトリ symlink 経由で信頼済みの
+#     スクリプトを起動すると、論理パスの兄弟は checkout 側になる
+#   - 作業ディレクトリ側（skills/・.agents/skills/・.claude/skills/）
+#   対象の checkout は信頼していないので、その中のコードを実行しない。create-issue-tree と implement-issue-tree の実体が別の
+#   配置にある混在配置（例: create-issue-tree の実体が .agents/skills、implement-issue-tree の実体が .claude/skills）では、
+#   作業ディレクトリや論理パスの兄弟に implement-issue-tree があっても exit 4 にする。
+#   --print-filter が失敗しても、ほかの場所の declared-deps.sh へ落ちずに exit 4（数えた declared-deps.sh を 1 つに保つ）。
 #
 # 自衛: gh api の GET だけ。書き込みはせず、ファイルも作らない（一時ファイルも使わない）。issue の題名・本文は非信頼データで、
 #       題名は CELL で変換してから出し、本文は出さない。集計のデータは標準入力で jq へ渡し、件数で伸びる値（ツリー外の前提を
@@ -100,27 +105,27 @@ esac
 
 command -v gh >/dev/null 2>&1 || die 2 "gh が見つかりません。"
 command -v jq >/dev/null 2>&1 || die 2 "jq が見つかりません。"
+# 物理パス（pwd -P）。tree-lib.sh と declared-deps.sh はどちらもここを基準にする（起動に使った symlink 側を基準にしない）
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) || die 2 "スクリプトの場所を決められません。"
-# 論理パス（symlink を解決しない。cd の既定の -L と pwd の既定の -L）。混在配置では物理パスと兄弟が違う
-LOGICAL_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -L) || die 2 "スクリプトの場所を決められません。"
 # shellcheck source=tree-lib.sh
 source "${SCRIPT_DIR}/tree-lib.sh" 2>/dev/null || die 2 "tree-lib.sh を読み込めません。"
 
 # 依存の抽出フィルタは implement-issue-tree の declared-deps.sh から受け取る（書き写さない）。gh を呼ぶ前に得る。
-# 探すのはこのスクリプトと同じ配布元（論理パス・物理パスの兄弟）だけで、作業ディレクトリ側は信頼しないので探さない。
-# 兄弟は文字列で 2 段上げて求める（`/../..` を足すとカーネルが symlink を解決してから辿り、論理パスの兄弟にならない）
+# 使うのは物理パスの兄弟の実体だけで、論理パスの兄弟と作業ディレクトリ側は信頼しないので探さない。
+# SCRIPT_DIR は symlink を解決済みなので、文字列で 2 段上げた親も物理パスである
+DIST_ROOT="${SCRIPT_DIR%/*/*}"
+DEPS_DIR="${DIST_ROOT}/implement-issue-tree/scripts"
 DECLARED_DEPS=''
-for CANDIDATE in \
-  "${LOGICAL_DIR%/*/*}/implement-issue-tree/scripts/declared-deps.sh" \
-  "${SCRIPT_DIR%/*/*}/implement-issue-tree/scripts/declared-deps.sh"; do
-  if [[ -f "${CANDIDATE}" ]]; then
-    DECLARED_DEPS="${CANDIDATE}"
-    break
+if [[ -f "${DEPS_DIR}/declared-deps.sh" ]]; then
+  # 兄弟の場所が symlink で別の配置の実体を指していれば（混在配置）、同じ配布元とみなさない
+  DEPS_REAL=$(cd "${DEPS_DIR}" 2>/dev/null && pwd -P) || DEPS_REAL=''
+  if [[ "${DEPS_REAL}" == "${DEPS_DIR}" ]]; then
+    DECLARED_DEPS="${DEPS_DIR}/declared-deps.sh"
   fi
-done
+fi
 [[ -n "${DECLARED_DEPS}" ]] \
-  || die 4 "このスクリプトと同じ配布元に implement-issue-tree が無い（${LOGICAL_DIR%/*/*}/ と ${SCRIPT_DIR%/*/*}/ に implement-issue-tree/scripts/declared-deps.sh が無い。作業ディレクトリ側は探さない）。数えません。"
-# 最初に見つかったものだけを使う（失敗しても次の候補へ落ちない。どの declared-deps.sh で数えたかを 1 つに保つ）
+  || die 4 "このスクリプトと同じ配布元に implement-issue-tree が無い（物理パスの兄弟 ${DEPS_DIR}/ に declared-deps.sh の実体が無い。混在配置を含む。論理パスの兄弟と作業ディレクトリ側は探さない）。数えません。"
+# 失敗しても、ほかの場所の declared-deps.sh へ落ちない（どの declared-deps.sh で数えたかを 1 つに保つ）
 FILTER=$(bash "${DECLARED_DEPS}" --print-filter) \
   || die 4 "${DECLARED_DEPS} --print-filter が失敗しました（implement-issue-tree の lib が欠けている等）。数えません。"
 [[ -n "${FILTER}" ]] || die 4 "${DECLARED_DEPS} --print-filter の出力が空です。数えません。"
