@@ -41,7 +41,9 @@
 //   - issue と sub_issues の要素は本文（body。無ければ空文字）を持つ
 //   - issue と sub_issues の要素は repository_url（github.com は https://api.github.com/repos/<slug>、GHES は
 //     https://<host>/api/v3/repos/<slug>）を持つ。db.foreignSubs[<n>] = [{number, title, state, labels, slug}] は、
-//     その issue の sub_issues の先頭に別リポジトリ（同じホストの slug）の要素として返す
+//     その issue の sub_issues の先頭に別リポジトリ（同じホストの slug）の要素として返す。要素に repository_url を
+//     書けばその値（null を含む）を、noRepositoryUrl: true なら repository_url の無い要素を返す（リポジトリを識別できない
+//     応答の再現用）。tail: true の要素は先頭ではなく末尾に置く（2 ページ目に出す用）
 //   - issue create の --label は既存ラベルの名前（大小は既存のまま）で付く
 //   - issue create・edit の --milestone は db.milestones の open なものだけ受け付ける（[{title, state}]）
 'use strict'
@@ -137,8 +139,17 @@ if (argv[0] === 'api') {
     if (!db.issues[n]) fail('HTTP 404: Not Found')
     if (has(db.fail.subsGet, Number(n))) fail(`HTTP 502: injected sub_issues failure #${n}`)
     const page = Number(m[2])
-    const foreign = ((db.foreignSubs || {})[n] || []).map((f) => ({ number: f.number, id: 9000000 + f.number, title: f.title, state: f.state, labels: (f.labels || []).map((name) => ({ name })), milestone: null, body: f.body ?? '', repository_url: repoUrl(f.slug) }))
-    const list = [...foreign, ...(db.links[n] || []).map(view)].slice((page - 1) * 100, page * 100)
+    const foreignView = (f) => {
+      const v = { number: f.number, id: 9000000 + f.number, title: f.title, state: f.state, labels: (f.labels || []).map((name) => ({ name })), milestone: null, body: f.body ?? '', repository_url: 'repository_url' in f ? f.repository_url : repoUrl(f.slug) }
+      if (f.noRepositoryUrl) delete v.repository_url
+      return v
+    }
+    const foreign = ((db.foreignSubs || {})[n] || [])
+    const list = [
+      ...foreign.filter((f) => !f.tail).map(foreignView),
+      ...(db.links[n] || []).map(view),
+      ...foreign.filter((f) => f.tail).map(foreignView),
+    ].slice((page - 1) * 100, page * 100)
     out(JSON.stringify(list))
   }
   if ((m = /^issues\/(\d+)\/sub_issues$/.exec(p)) && method === 'POST') {

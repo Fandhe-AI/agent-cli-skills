@@ -349,6 +349,93 @@ test('(l) フィルタの出力が想定の形でなければ（番号の食い�
   } finally { cleanup(ctx) }
 })
 
+// repository_url が文字列でない要素は、別リポジトリと確かめられないので落とさない（落とすとその下を辿らず、少なく数えてしまう）
+for (const [name, sub, page2] of [
+  ['repository_url が無い', { noRepositoryUrl: true }, false],
+  ['repository_url が null の', { repository_url: null }, false],
+  ['repository_url が文字列でない（数値）', { repository_url: 123 }, false],
+  ['repository_url が無い要素が 2 ページ目にある', { noRepositoryUrl: true, tail: true }, true],
+]) {
+  test(`(w) sub-issue に${name}要素があれば、別リポジトリとして落とさずに exit 3 で止まり、行を出さない`, () => {
+    const kids = [issue(851, { title: 'chore: 人', labels: ['owner:human'] }), issue(852, { body: needs(851) })]
+    if (page2) for (let i = 0; i < 100; i++) kids.push(issue(1200 + i))
+    const ctx = setup(treeDb(kids, {
+      foreignSubs: { [PHASE]: [{ number: 860, title: 'chore: 識別できない人手', state: 'open', labels: ['owner:human'], slug: 'o/r', ...sub }] },
+    }))
+    try {
+      const r = run(ctx)
+      assert.equal(r.status, 3, r.stderr)
+      assert.equal(r.stdout, '', '失敗したのに出力した')
+      assert.match(r.stderr, /エラー: /)
+      if (page2) assert.ok(ghCalls(ctx).some((a) => a.includes(`repos/o/r/issues/${PHASE}/sub_issues?per_page=100&page=2`)), '2 ページ目を読んでいない')
+    } finally { cleanup(ctx) }
+  })
+}
+
+test('(w2) tree-lib.sh の list_subs: host と repo を渡すと repository_url が文字列でない要素で失敗し、別リポジトリと確かめた要素だけを除く。引数 1 つの従来経路は全要素を返す', () => {
+  const ctx = setup(THREE_STAGE())
+  try {
+    const resp = join(ctx.dir, 'resp.json')
+    // gh は応答のファイルをそのまま返すスタブ（どの引数でも同じ応答）
+    writeFileSync(join(ctx.bin, 'gh'), `#!/bin/sh\nexec cat '${resp}'\n`, { mode: 0o755 })
+    const call = (args) => runFence(ctx, `source '${join(SCRIPTS, 'tree-lib.sh')}'; out=$(list_subs ${args}) || exit 7; printf '%s' "$out" | jq -c '[.[].number]'`)
+    const own = { number: 1, repository_url: 'https://api.github.com/repos/O/R' }
+    const other = { number: 2, repository_url: 'https://api.github.com/repos/x/y' }
+    for (const bad of [{ number: 3 }, { number: 3, repository_url: null }, { number: 3, repository_url: 5 }]) {
+      writeFileSync(resp, JSON.stringify([own, other, bad]))
+      const withRepo = call('5 github.com o/r')
+      assert.equal(withRepo.status, 7, `識別できない要素で失敗しない: ${JSON.stringify(bad)}`)
+      const legacy = call('5')
+      assert.equal(legacy.status, 0, legacy.stderr)
+      assert.equal(legacy.stdout.trim(), '[1,2,3]')
+    }
+    writeFileSync(resp, JSON.stringify([own, other]))
+    const ok = call('5 github.com o/r')
+    assert.equal(ok.status, 0, ok.stderr)
+    assert.equal(ok.stdout.trim(), '[1]')
+  } finally { cleanup(ctx) }
+})
+
+test('(x) human-blockers.sh は件数で伸びるデータをコマンドライン引数に載せない（--argjson は番号 1 つだけ）', () => {
+  const sh = readFileSync(SCRIPT, 'utf8')
+  const uses = [...sh.matchAll(/--argjson\s+(\S+)\s+(\S+)/g)].map((m) => [m[1], m[2]])
+  assert.ok(uses.length > 0)
+  for (const [name, value] of uses) assert.deepEqual([name, value], ['n', '"${N}"'], `件数で伸び得る値を --argjson に載せている: ${name} ${value}`)
+  assert.doesNotMatch(sh, /--(arg|slurpfile|rawfile|jsonargs|args)\s+outs\b/)
+})
+
+test('(x2) ツリー外の前提が 300 件でも数え、すべてを waiting_outside に出す', () => {
+  const ctx = setup(THREE_STAGE())
+  try {
+    const H = 201
+    // 9 桁の番号で 300 件。引数で渡さないことは (x) の静的検査が見るので、ここは多数件でも数えられることだけを確かめる（件数は実行時間との兼ね合い）
+    const outs = Array.from({ length: 300 }, (_, i) => 100000001 + i)
+    const subs = join(ctx.dir, 'subs.json')
+    const body = join(ctx.dir, 'issue.json')
+    writeFileSync(subs, JSON.stringify([{ number: H, title: 'chore: 人', state: 'open', labels: [{ name: 'owner:human' }], body: '', repository_url: 'https://api.github.com/repos/o/r' }]))
+    writeFileSync(body, JSON.stringify({ number: H, body: needs(...outs) }))
+    // 偽 gh（node）は 1 回数十 ms かかり 数百回では遅いので、この件だけ /bin/sh のスタブにする。GET の api だけに答え、
+    // それ以外の形は失敗させる。人手 issue は --jq のフィルタを jq に通し、ツリー外の前提は open で返す
+    writeFileSync(join(ctx.bin, 'gh'), [
+      '#!/bin/sh',
+      '[ "$1" = api ] && [ "$2" = --hostname ] && [ "$3" = github.com ] || exit 90',
+      'case "$4" in',
+      `  "repos/o/r/issues/${ROOT}/sub_issues?per_page=100&page=1") exec cat '${subs}' ;;`,
+      `  "repos/o/r/issues/${H}") [ "$5" = --jq ] || exit 91; exec jq -c "$6" '${body}' ;;`,
+      "  repos/o/r/issues/*/sub_issues\\?per_page=100\\&page=1) printf '[]' ;;",
+      '  repos/o/r/issues/*/*) exit 92 ;;',
+      '  repos/o/r/issues/*) [ "$5" = --jq ] || exit 93; printf \'{"number":%s,"state":"open"}\\n\' "${4##*/}" ;;',
+      '  *) exit 94 ;;',
+      'esac',
+      '',
+    ].join('\n'), { mode: 0o755 })
+    const r = run(ctx)
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.rows, [{ number: H, title: 'chore: 人', advances: 0, waiting_on: [], waiting_outside: outs }])
+    assert.equal(r.last, `result=ok root=${ROOT} open=1 humans=1`)
+  } finally { cleanup(ctx) }
+})
+
 // ---- 引数と前提不備 ----
 
 for (const args of [
@@ -520,33 +607,37 @@ test('(r) Step 7 のフェンスは実物の human-blockers.sh（skills/ に imp
   } finally { cleanup(ctx) }
 })
 
-// ---- 混在配置での declared-deps.sh の探索（論理パスの兄弟・物理パスの兄弟・作業ディレクトリ基準の 3 レイアウト） ----
+// ---- 混在配置での declared-deps.sh の探索（このスクリプトの論理パスの兄弟・物理パスの兄弟だけ。作業ディレクトリ側は探さない） ----
 
 // THREE_STAGE の期待（番号・進む数・ツリー内の前提）。(a) と同じ値
 const THREE_BRIEF = [[205, 1, []], [202, 2, [201]]]
 const brief = (rows) => rows.map((x) => [x.number, x.advances, x.waiting_on])
 
-// via: fence はリポジトリ根を cwd にした Step 7 のフェンス経由、link は別の cwd から .claude/skills の（symlink を含む）パスで直接起動
-for (const [name, spec] of [
+// via: fence はリポジトリ根を cwd にした Step 7 のフェンス経由、link は別の cwd から .claude/skills の（symlink を含む）パスで直接起動。
+// expect は経路ごとの終了コード。フェンスは skills/ → .agents/skills/ → .claude/skills/ の順で human-blockers.sh を選ぶので、
+// 選ばれたパスの兄弟（論理・物理）に implement-issue-tree が無ければ、作業ディレクトリの別の場所にあっても exit 4 になる
+for (const [name, spec, expect] of [
+  // フェンスは .agents/skills の実体を選び、その兄弟に implement-issue-tree が無い。.claude/skills の実ディレクトリは探さない
   ['create-issue-tree の実体が .agents/skills にあり .claude/skills がそこへの symlink、implement-issue-tree は .claude/skills の実ディレクトリだけ', {
     cit: '.agents/skills/create-issue-tree',
     iits: [{ path: '.claude/skills/implement-issue-tree' }],
     links: [['.claude/skills/create-issue-tree', '../../.agents/skills/create-issue-tree']],
-  }],
+  }, { fence: 4, link: 0 }],
   ['create-issue-tree が .claude/skills の実ディレクトリで、implement-issue-tree は .agents/skills の実体への symlink', {
     cit: '.claude/skills/create-issue-tree',
     iits: [{ path: '.agents/skills/implement-issue-tree' }],
     links: [['.claude/skills/implement-issue-tree', '../../.agents/skills/implement-issue-tree']],
-  }],
+  }, { fence: 0, link: 0 }],
   // 論理パスの兄弟（.claude/skills/implement-issue-tree）が無く、物理パスの兄弟で見つける
   ['両方の実体が .agents/skills にあり、.claude/skills には create-issue-tree の symlink だけ', {
     cit: '.agents/skills/create-issue-tree',
     iits: [{ path: '.agents/skills/implement-issue-tree' }],
     links: [['.claude/skills/create-issue-tree', '../../.agents/skills/create-issue-tree']],
-  }],
+  }, { fence: 0, link: 0 }],
 ]) {
   for (const via of ['fence', 'link']) {
-    test(`(s) 混在配置（${name}）でも declared-deps.sh を見つけて数える [${via}]`, () => {
+    const want = expect[via]
+    test(`(s) 混在配置（${name}）では、スクリプトのパスの兄弟で見つかれば数え、見つからなければ exit 4 [${via}: exit ${want}]`, () => {
       const ctx = setup(THREE_STAGE())
       try {
         layout(ctx, spec)
@@ -559,14 +650,46 @@ for (const [name, spec] of [
           mkdirSync(other)
           r = run(ctx, { script: join(ctx.dir, '.claude', 'skills', 'create-issue-tree', 'scripts', 'human-blockers.sh'), cwd: other })
         }
-        assert.equal(r.status, 0, r.stderr)
-        const { rows, last } = parse(r.stdout)
-        assert.deepEqual(brief(rows), THREE_BRIEF)
-        assert.equal(last, `result=ok root=${ROOT} open=7 humans=2`)
+        assert.equal(r.status, want, r.stderr)
+        if (want === 0) {
+          const { rows, last } = parse(r.stdout)
+          assert.deepEqual(brief(rows), THREE_BRIEF)
+          assert.equal(last, `result=ok root=${ROOT} open=7 humans=2`)
+        } else {
+          assert.equal(r.stdout, '')
+          assert.match(r.stderr, /同じ配布元/)
+          assert.deepEqual(ghCalls(ctx), [])
+        }
       } finally { cleanup(ctx) }
     })
   }
 }
+
+test('(v) 作業ディレクトリ（skills/・.agents/skills/・.claude/skills/）にだけある declared-deps.sh は実行せず、gh を呼ばずに exit 4', () => {
+  const ctx = setup(THREE_STAGE())
+  try {
+    // human-blockers.sh は 3 レイアウトの外に置く（兄弟に implement-issue-tree が無い）
+    const sd = join(ctx.dir, 'vendor', 'create-issue-tree', 'scripts')
+    mkdirSync(sd, { recursive: true })
+    for (const f of ['human-blockers.sh', 'tree-lib.sh']) copyFileSync(join(SCRIPTS, f), join(sd, f))
+    // 作業ディレクトリ側の declared-deps.sh は、印を書いてから実物へ渡す（実行されれば有効なフィルタを返し、数え終えてしまう）
+    const work = join(ctx.dir, 'work')
+    const marks = []
+    for (const [i, l] of ['skills', '.agents/skills', '.claude/skills'].entries()) {
+      const is = join(work, l, 'implement-issue-tree', 'scripts')
+      mkdirSync(is, { recursive: true })
+      const mark = join(ctx.dir, `mark-${i}`)
+      marks.push(mark)
+      writeFileSync(join(is, 'declared-deps.sh'), `printf x > '${mark}'\nexec bash '${DECLARED_DEPS}' "$@"\n`)
+    }
+    const r = run(ctx, { script: join(sd, 'human-blockers.sh'), cwd: work })
+    assert.equal(r.status, 4, r.stderr)
+    assert.equal(r.stdout, '')
+    assert.match(r.stderr, /同じ配布元/)
+    for (const m of marks) assert.ok(!existsSync(m), `作業ディレクトリの declared-deps.sh を実行した: ${m}`)
+    assert.deepEqual(ghCalls(ctx), [])
+  } finally { cleanup(ctx) }
+})
 
 // ---- Step 7 の終了コード表と実挙動の一致 ----
 
@@ -590,8 +713,8 @@ test('(t) Step 7 のフェンスは jq が無い PATH ではフェンス自身�
 for (const [name, spec] of [
   ['implement-issue-tree の lib が欠けている', { cit: 'skills/create-issue-tree', iits: [{ path: 'skills/implement-issue-tree', lib: false }] }],
   ['--print-filter が空を返す', { cit: 'skills/create-issue-tree', iits: [{ path: 'skills/implement-issue-tree', stub: 'exit 0\n' }] }],
-  // 最初に見つかった物理パスの兄弟が壊れていれば、作業ディレクトリ基準の .claude/skills の正常なものへ落ちない
-  ['最初に見つかった declared-deps.sh が lib を欠く（後ろの候補は正常）', {
+  // スクリプトの兄弟が壊れていれば、作業ディレクトリの .claude/skills にある正常なものへ落ちない
+  ['兄弟の declared-deps.sh が lib を欠く（作業ディレクトリの別の場所には正常なものがある）', {
     cit: '.agents/skills/create-issue-tree',
     iits: [{ path: '.agents/skills/implement-issue-tree', lib: false }, { path: '.claude/skills/implement-issue-tree' }],
   }],

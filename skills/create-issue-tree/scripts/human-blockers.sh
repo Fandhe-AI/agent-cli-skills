@@ -12,7 +12,8 @@
 # 数え方:
 #   1. ツリー: ルートの sub_issues を全ページ・再帰で読み（closed の issue の下も辿る）、repository_url が対象リポジトリの
 #      要素だけを集める（tree-lib.sh の list_subs。別リポジトリの sub-issue は番号が同じでも別物なので、数えず、その番号で
-#      子も読まない）。ルート自身は含めない。
+#      子も読まない）。repository_url が無い・文字列でない要素は別リポジトリと確かめられないので、落とさずに exit 3。
+#      ルート自身は含めない。
 #   2. 依存: open な issue ごとに issues/<n> を読み、implement-issue-tree の scripts/declared-deps.sh --print-filter が
 #      出す jq フィルタ（兄弟のタスク ID の表なし）を gh api --jq で通した deps を使う。フィルタは書き写さず実行時に受け取る
 #      （依存の読み方を implement-issue-tree と 1 か所に保つ）。本文はシェルの変数にも出力にも入れない。
@@ -33,23 +34,25 @@
 #   title は tree-lib.sh の CELL で変換した題名（表のセルへそのまま入れられる）。失敗時は stdout に何も出さない。
 #
 # 終了コード: 0 数えた / 1 引数の誤り（gh は呼ばない）/ 2 前提不備（gh・jq が無い、tree-lib.sh を読み込めない。gh は呼ばない）/
-#            3 GitHub の読み取りか jq の失敗（ツリー・issue・ツリー外の前提の取得、フィルタの適用、フィルタやツリー外の前提の
-#              応答が想定の形でない。失敗した issue を依存なし・前提なしとして続けない）/
-#            4 implement-issue-tree の scripts/declared-deps.sh が見つからない、または --print-filter が失敗した・空を返した
-#              （implement-issue-tree の lib が欠けている等。gh は呼ばない）。
+#            3 GitHub の読み取りか jq の失敗（ツリー・issue・ツリー外の前提の取得、フィルタの適用、フィルタ・ツリー外の前提・
+#              sub-issue〔repository_url が無い・文字列でない〕の応答が想定の形でない。失敗した issue を依存なし・前提なしとして
+#              続けない）/
+#            4 このスクリプトと同じ配布元に implement-issue-tree が無い（または --print-filter が失敗した・空を返した。
+#              implement-issue-tree の lib が欠けている等。gh は呼ばない）。
 #   エラーは stderr へ出す。
 #
-# declared-deps.sh の探し方: 次の順に implement-issue-tree/scripts/declared-deps.sh を探し、最初に見つかったものだけを使う
-#   （それの --print-filter が失敗しても次の候補へ落ちずに exit 4。数えた declared-deps.sh を 1 つに保つ）。
+# declared-deps.sh の探し方: このスクリプトと同じ配布元の implement-issue-tree/scripts/declared-deps.sh だけを、次の順に探す。
+#   最初に見つかったものだけを使う（それの --print-filter が失敗しても次の候補へ落ちずに exit 4。数えた declared-deps.sh を
+#   1 つに保つ）。
 #   1. このスクリプトの論理パス（$0 の dirname を symlink を解決せずに使う）の兄弟。<skills>/create-issue-tree/scripts/ の
 #      <skills>/implement-issue-tree/scripts/
 #   2. 物理パス（symlink を解決した場所）の兄弟
-#   3. 作業ディレクトリ基準の skills/ → .agents/skills/ → .claude/skills/（Step 7 のフェンスの 3 レイアウトと同じ順）
-#   スキルごとに配置が違う混在（例: create-issue-tree の実体が .agents/skills にあり .claude/skills からの symlink で、
-#   implement-issue-tree は .claude/skills の実ディレクトリだけ）では、1 か 2 では見つからず 3 で見つかることがある。
+#   作業ディレクトリ側（skills/・.agents/skills/・.claude/skills/）は探さない。対象の checkout は信頼していないので、その中の
+#   コードを実行しない。どちらの兄弟にも無ければ、作業ディレクトリに implement-issue-tree があっても exit 4 にする。
 #
 # 自衛: gh api の GET だけ。書き込みはせず、ファイルも作らない（一時ファイルも使わない）。issue の題名・本文は非信頼データで、
-#       題名は CELL で変換してから出し、本文は出さない。
+#       題名は CELL で変換してから出し、本文は出さない。集計のデータは標準入力で jq へ渡し、件数で伸びる値（ツリー外の前提を
+#       含む）をコマンドライン引数に載せない（引数の長さの上限で jq を起動できなくならないように）。
 # 互換: macOS（bash 3.2）と Linux。連想配列・mapfile を使わない。set -e は使わず、各所の `|| die` で失敗を明示処理する。
 # 単体実行用であり source しない。
 set -uo pipefail
@@ -104,21 +107,19 @@ LOGICAL_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -L) || die 2 "スクリ
 source "${SCRIPT_DIR}/tree-lib.sh" 2>/dev/null || die 2 "tree-lib.sh を読み込めません。"
 
 # 依存の抽出フィルタは implement-issue-tree の declared-deps.sh から受け取る（書き写さない）。gh を呼ぶ前に得る。
+# 探すのはこのスクリプトと同じ配布元（論理パス・物理パスの兄弟）だけで、作業ディレクトリ側は信頼しないので探さない。
 # 兄弟は文字列で 2 段上げて求める（`/../..` を足すとカーネルが symlink を解決してから辿り、論理パスの兄弟にならない）
 DECLARED_DEPS=''
 for CANDIDATE in \
   "${LOGICAL_DIR%/*/*}/implement-issue-tree/scripts/declared-deps.sh" \
-  "${SCRIPT_DIR%/*/*}/implement-issue-tree/scripts/declared-deps.sh" \
-  "skills/implement-issue-tree/scripts/declared-deps.sh" \
-  ".agents/skills/implement-issue-tree/scripts/declared-deps.sh" \
-  ".claude/skills/implement-issue-tree/scripts/declared-deps.sh"; do
+  "${SCRIPT_DIR%/*/*}/implement-issue-tree/scripts/declared-deps.sh"; do
   if [[ -f "${CANDIDATE}" ]]; then
     DECLARED_DEPS="${CANDIDATE}"
     break
   fi
 done
 [[ -n "${DECLARED_DEPS}" ]] \
-  || die 4 "implement-issue-tree の scripts/declared-deps.sh が見つかりません（このスキルの兄弟にも、作業ディレクトリの skills/・.agents/skills/・.claude/skills/ にも無い）。数えません。"
+  || die 4 "このスクリプトと同じ配布元に implement-issue-tree が無い（${LOGICAL_DIR%/*/*}/ と ${SCRIPT_DIR%/*/*}/ に implement-issue-tree/scripts/declared-deps.sh が無い。作業ディレクトリ側は探さない）。数えません。"
 # 最初に見つかったものだけを使う（失敗しても次の候補へ落ちない。どの declared-deps.sh で数えたかを 1 つに保つ）
 FILTER=$(bash "${DECLARED_DEPS}" --print-filter) \
   || die 4 "${DECLARED_DEPS} --print-filter が失敗しました（implement-issue-tree の lib が欠けている等）。数えません。"
@@ -196,10 +197,11 @@ done
 OUTSIDE_JSON=$(printf '%s' "${OUTSIDE}" | jq -c -s '.') || die 3 "ツリー外の前提の集約に失敗しました。"
 
 # ---- 3・4. 辺と人手 issue ごとの数え上げ（1 つの jq に標準入力で渡す）----
-# 入力の 1 件目が NODES、2 件目以降が open な issue ごとの {number, deps}。$outs はツリー外の前提の [{number, state}]
+# 入力の 1 件目が NODES、2 件目がツリー外の前提の [{number, state}]、3 件目以降が open な issue ごとの {number, deps}。
+# ツリー外の前提も件数の上限が無いので --argjson（引数の長さの上限を受ける）ではなく標準入力で渡す
 # shellcheck disable=SC2016  # jq の $ 変数
 PROG_BODY='
-  .[0] as $nodes | .[1:] as $deps
+  .[0] as $nodes | .[1] as $outs | .[2:] as $deps
   | ([$outs[] | select(.state == "open") | .number]) as $outopen
   | ($deps | map({key: (.number | tostring), value: .deps}) | from_entries) as $raw
   | ([$nodes[] | select(.state == "open") | .number]) as $open
@@ -221,8 +223,8 @@ PROG_BODY='
           waiting_outside: ([$raw[.number | tostring][] | select(. as $d | any($outopen[]; . == $d))] | unique)})
   | sort_by([(if (.waiting_on | length) + (.waiting_outside | length) == 0 then 0 else 1 end), -.advances, .number])
   | .[]'
-RESULT=$({ printf '%s\n' "${NODES}"; printf '%s' "${DEPS}"; } \
-    | jq -c -s --argjson outs "${OUTSIDE_JSON}" "def cell: ${CELL}; ${HUMAN_DEF} ${PROG_BODY}") \
+RESULT=$({ printf '%s\n' "${NODES}"; printf '%s\n' "${OUTSIDE_JSON}"; printf '%s' "${DEPS}"; } \
+    | jq -c -s "def cell: ${CELL}; ${HUMAN_DEF} ${PROG_BODY}") \
   || die 3 "人手 issue の数え上げに失敗しました。"
 OPEN_COUNT=$(printf '%s' "${NODES}" | jq '[.[] | select(.state == "open")] | length') \
   || die 3 "open な issue の数を数えられません。"

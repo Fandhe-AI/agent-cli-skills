@@ -274,8 +274,10 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
     /^\| 0 \| 数えた \| `humans=` が 1 以上なら表、0 なら「人の作業なし。そのまま実行できる」 \|$/m,
     /^\| 3 \| GitHub の読み取りか jq の失敗（[^|]*失敗した issue を依存なしとして数え続けない） \| 「未計測（取得に失敗した）」[^|]*\|$/m,
     /^\| 2 \| 前提不備（`jq` が無い〔このフェンスが先に確かめる〕、`gh` が無い、`tree-lib\.sh` を読み込めない） \| 「未計測（理由）」 \|$/m,
-    /^\| 4 \| implement-issue-tree の `scripts\/declared-deps\.sh` が見つからない[^|]*、または `--print-filter` が失敗した・空を返した[^|]*\| 「未計測（implement-issue-tree が無い・壊れている）」 \|$/m,
+    /^\| 4 \| このスクリプトと同じ配布元に implement-issue-tree が無い（または `--print-filter` が失敗した・空を返した）[^|]*作業ディレクトリ側は探さない[^|]*\| 「未計測（同じ配布元に implement-issue-tree が無い・壊れている）」 \|$/m,
   ]) assert.match(p, re)
+  // 作業ディレクトリ側を探さないので「導入されていない」とは言えない（別の場所にはあり得る）
+  assert.doesNotMatch(p, /導入されていない/)
   assert.match(p, /0 以外の終了を「人の作業なし」として書かない/)
   // スクリプトの終了コードと SKILL.md の表が食い違わない
   const sh = readFileSync(join(dirname(SKILL_MD), 'scripts', 'human-blockers.sh'), 'utf8')
@@ -286,8 +288,10 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
   ['  ".agents/skills/create-issue-tree/scripts/human-blockers.sh" \\\n', ''],
   ['bash "${HUMAN_BLOCKERS}" --root "${ROOT}" --repo "${REPO}" || status=$?', 'bash "${HUMAN_BLOCKERS}" --root "${ROOT}" --repo "${REPO}" || true'],
   ["REPO=$(jq -rs '.[0].repo // empty' \"${STATE_FILE}\")", "REPO=$(gh repo view --json url --jq .url)"],
-  ['| 4 | implement-issue-tree の `scripts/declared-deps.sh` が見つからない', '| 4 | 何か'],
-  ['、または `--print-filter` が失敗した・空を返した', ''],
+  ['| 4 | このスクリプトと同じ配布元に implement-issue-tree が無い', '| 4 | 何か'],
+  ['（または `--print-filter` が失敗した・空を返した）', ''],
+  ['作業ディレクトリ側は探さない', '作業ディレクトリの skills/ も探す'],
+  ['「未計測（同じ配布元に implement-issue-tree が無い・壊れている）」', '「未計測（implement-issue-tree が導入されていない）」'],
   ['前提不備（`jq` が無い〔このフェンスが先に確かめる〕、', '前提不備（'],
   ['command -v jq >/dev/null 2>&1 || { echo "エラー: jq が見つからない" >&2; exit 2; }', 'command -v jq >/dev/null 2>&1 || { echo "エラー: jq が見つからない" >&2; exit 1; }'],
   ['0 以外の終了を「人の作業なし」として書かない', '0 以外の終了は「人の作業なし」として書いてよい'],
@@ -345,7 +349,10 @@ contract('次のアクションは dryRun: true で着手件数を確かめて�
   const run = next.findIndex((l) => l.startsWith('- 実装消化: '))
   assert.ok(est >= 0 && run > est, '見積り（dryRun）の行が実装消化の行より前に無い')
   const e = next[est]
-  assert.match(e, /^- 見積り: implement-issue-tree スキルにルート issue 番号と `dryRun: true` を渡し、着手できる件数（`startable`）と blocked になる件数（`blocked`。対象外ラベルで待つ `skippedLabel` を含む。`skippedLabel` は `skipLabels` を渡したときだけ返り、人の作業の表の issue が入る。人の作業なしなら 0 件）を確かめる。/)
+  assert.match(e, /^- 見積り: implement-issue-tree スキルにルート issue 番号と `dryRun: true` を渡し、着手できる件数（`startable`）と blocked になる件数（`blocked`。対象外ラベルで待つ `skippedLabel` を含む）を確かめる。`skippedLabel` は `skipLabels` を渡したときだけ返り、件数の `count` と先頭最大 5 件の番号の `first` だけを持つ（全件の一覧ではない。人の作業なしなら `count` は 0）。/)
+  // 数える範囲が表と違い得る（work は状態ファイルで done の issue を除く・表はラベル付きの open issue をすべて載せる）ので、照合させない
+  assert.match(e, /数える範囲も人の作業の表と違い得る（`skippedLabel` は状態ファイルで done になった issue を除いた実行対象から数え、表はラベル付きの open issue をすべて載せる）ので、表の行と 1 件ずつ照合しない。/)
+  assert.doesNotMatch(e, /表の issue が入る/)
   assert.match(e, /`dryRun` は状態ファイル・worktree・PR・issue へ何も書かない見積りで、`notifyBlocked: true` を付けてもコメントしない/)
   assert.match(e, /引数は下の実装消化と同じにする（`skipLabels` を外すと人手 issue が着手できる側に数えられ、本実行と件数がずれる）/)
   const x = next[run]
@@ -364,6 +371,7 @@ contract('次のアクションは dryRun: true で着手件数を確かめて�
     assert.match(dry, /`startable`/)
     assert.match(dry, /`blocked`/)
     assert.match(dry, /`skippedLabel`〔`skipLabels` 指定時のみ。/)
+    assert.match(dry, /それぞれの `count` と先頭 5 件 `first`/)
     const nb = t.split('\n').find((l) => l.startsWith('| `notifyBlocked` |'))
     assert.ok(nb && /`dryRun` では投稿しない/.test(nb), 'implement-issue-tree の notifyBlocked が dryRun で投稿しないと書いていない')
     assert.ok(t.includes('| `skipLabels` |'), 'implement-issue-tree の引数表に skipLabels が無い')
@@ -372,7 +380,10 @@ contract('次のアクションは dryRun: true で着手件数を確かめて�
   ['- 見積り: ', '- 確認: '],
   ['`dryRun: true` を渡し', '`dryRun` を渡し'],
   ['`skippedLabel` は `skipLabels` を渡したときだけ返り、', '`skippedLabel` は常に返り、'],
-  ['人の作業なしなら 0 件）', '人の作業なしでも数が出る）'],
+  ['人の作業なしなら `count` は 0）', '人の作業なしでも数が出る）'],
+  ['先頭最大 5 件の番号の `first` だけを持つ（全件の一覧ではない。', '人の作業の表の issue を持つ（'],
+  ['状態ファイルで done になった issue を除いた実行対象から数え', 'ツリーの open issue をすべて数え'],
+  ['ので、表の行と 1 件ずつ照合しない。', 'ので、表の issue が入る。'],
   ['へ何も書かない見積りで', 'へ書き込む試行で'],
   ['を付けてもコメントしない', 'を付けるとコメントする'],
   ['（`skipLabels` を外すと人手 issue が着手できる側に数えられ、本実行と件数がずれる）', ''],

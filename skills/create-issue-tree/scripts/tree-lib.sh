@@ -22,7 +22,9 @@ TREE_LIB_LOADED=1
 # 使い方: list_subs <n> [<host> <owner/repo>]。ホストと owner/repo（呼び出し側で形式を検証した値）を渡すと、
 # gh の {owner}/{repo} の解決に頼らずそのリポジトリを明示して読み、repository_url の末尾が /repos/<owner>/<repo>
 # （大小を区別しない）の要素だけを返す（sub-issue は別リポジトリの issue でもよく、番号はリポジトリごとなので、
-# 別リポジトリの要素を同じ番号の対象リポジトリの issue と取り違えない。repository_url の無い要素も除く）。
+# 別リポジトリの要素を同じ番号の対象リポジトリの issue と取り違えない）。除くのは別リポジトリと確かめられた要素だけで、
+# repository_url が無い・文字列でない要素が 1 つでもあれば取得の失敗として非ゼロを返す（落とすと対象リポジトリの子と
+# その下を数え漏らしたまま成功になる）。
 # 渡さなければ従来どおり {owner}/{repo} で読み、全要素を返す。ページの終わりは絞り込む前の件数で判定する
 list_subs() {
   local n="$1" host="${2:-}" slug="${3:-}" page=1 res all='[]'
@@ -31,7 +33,8 @@ list_subs() {
       res=$(gh api --hostname "${host}" "repos/${slug}/issues/${n}/sub_issues?per_page=100&page=${page}") || return 1
       all=$({ printf '%s' "${all}"; printf '%s' "${res}"; } | jq -s --arg slug "${slug}" '.[0] + (.[1]
         | if type == "array" then . else error("sub_issues の応答が配列でない") end
-        | map(select((.repository_url // "") | ascii_downcase | endswith("/repos/" + ($slug | ascii_downcase)))))') || return 1
+        | map(if (.repository_url | type) == "string" then . else error("repository_url が無い・文字列でない要素") end
+          | select(.repository_url | ascii_downcase | endswith("/repos/" + ($slug | ascii_downcase)))))') || return 1
     else
       res=$(gh api "repos/{owner}/{repo}/issues/${n}/sub_issues?per_page=100&page=${page}") || return 1
       # 本文を含む全 JSON を --argjson の引数に載せると ARG_MAX / MAX_ARG_STRLEN を超え得るため、
