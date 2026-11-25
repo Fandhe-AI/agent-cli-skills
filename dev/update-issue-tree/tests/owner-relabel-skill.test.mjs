@@ -680,14 +680,14 @@ contract('Step 2 は対象より後ろの Phase の前提と Phase を確定で�
   assert.match(s2, /`phaseGate` を使わない実行でも同じに扱う/)
   assert.match(s2, /前提か対象の Phase を確定できない（[^）]*）ものも前提にしない/)
   assert.match(s2, /スクリプトも祖先・後ろの Phase・Phase を確定できない前提/)
-  assert.match(md, /前提として効かない番号（対象自身・祖先・循環・後ろの Phase・Phase を確定できない、exit 11 を含む）/)
+  assert.match(md, /前提として効かない番号（対象自身・祖先・循環・後ろの Phase・Phase を確定できない・`completed` 以外で閉じた前提〔ラベル維持〕、exit 11 を含む）/)
 }, [
   ['- 対象より後ろの Phase にある issue。', '- 対象と別の Phase にある issue。'],
   ['前提に使えるのは、対象と同じ Phase か前の Phase にある issue だけ', '前提にはどの Phase の issue も使える'],
   ['`phaseGate` を使わない実行でも同じに扱う', '`phaseGate` を使わない実行では適用してよい'],
   ['ものも前提にしない', 'ものは前提にしてよい'],
   ['スクリプトも祖先・後ろの Phase・Phase を確定できない前提', 'スクリプトも祖先'],
-  ['循環・後ろの Phase・Phase を確定できない、exit 11 を含む', '循環、exit 11 を含む'],
+  ['循環・後ろの Phase・Phase を確定できない・`completed` 以外で閉じた前提〔ラベル維持〕、exit 11 を含む', '循環、exit 11 を含む'],
 ])
 
 contract('Step 2 は番号をリポジトリ（repository_url）との組で扱い、適用先と異なるものは提案のみにする', (md) => {
@@ -715,7 +715,7 @@ contract('Step 9 の報告に owner ラベルの除去件数と再判定の内�
   const s9 = step(md, 9)
   assert.match(s9, /\| owner ラベルの除去（前提追記なし \/ 前提追記つき） \| N 件 \/ N 件 \|/)
   assert.match(s9, /owner ラベルの再判定: 維持 N 件・除去 N 件・除去 \+ 前提追記 N 件・子を持つ issue N 件（除去 N 件 \/ 維持 N 件 \/ 分割の提案 N 件）（適用済み N 件 \/ 未承認 N 件）・分割の提案 N 件/)
-  assert.match(s9, /前提として効かない番号（対象自身・祖先・循環・後ろの Phase・Phase を確定できない、exit 11 を含む）で提案のみにした issue N 件/)
+  assert.match(s9, /前提として効かない番号（対象自身・祖先・循環・後ろの Phase・Phase を確定できない・`completed` 以外で閉じた前提〔ラベル維持〕、exit 11 を含む）で提案のみにした issue N 件/)
   assert.match(s9, /Step 7 の分解で `owner:human` を残した分解元 N 件/)
   assert.doesNotMatch(s9, /人手対応待ち（ラベルは変更しない）/)
 }, [
@@ -725,7 +725,8 @@ contract('Step 9 の報告に owner ラベルの除去件数と再判定の内�
   ['・分割の提案 N 件', ''],
   ['・子を持つ issue N 件（除去 N 件 / 維持 N 件 / 分割の提案 N 件）', ''],
   ['/ 維持 N 件 / 分割の提案', '/ 分割の提案'],
-  ['（対象自身・祖先・循環・後ろの Phase・Phase を確定できない、exit 11 を含む）', ''],
+  ['（対象自身・祖先・循環・後ろの Phase・Phase を確定できない・`completed` 以外で閉じた前提〔ラベル維持〕、exit 11 を含む）', ''],
+  ['・`completed` 以外で閉じた前提〔ラベル維持〕、exit 11', '、exit 11'],
   ['Step 7 の分解で `owner:human` を残した分解元 N 件', ''],
 ])
 
@@ -895,6 +896,7 @@ contract('Step 7.5 は承認の直後に適用し、その間に編集とラン�
     '返り値の `skippedLabels.unknown` が空でない',
     '足した前提のうち open のものが `skippedLabels.matched` に無い',
     '足した前提に open のものがあるのに対象が `startable.first` にある',
+    'dryRun の直後に `gh api repos/<owner/repo>/issues/<n>` で読み直した足した前提のうち closed のものの `state_reason` が `completed` でない',
     'ログに足した前提を無視する行（`#<対象> の dependsOn #<足した前提> `〔番号の直後が空白〕と `無視する` を含む行）がある',
   ])
   assert.match(para, /どれにも当たらなくても「辺が残っている」とは報告せず、「異常は検出されなかった（辺そのものは確認できない）」と Step 9 に載せる/)
@@ -923,6 +925,9 @@ contract('Step 7.5 は承認の直後に適用し、その間に編集とラン�
   ['足した前提に open のものがあるのに対象が `startable.first` にある、', ''],
   ['足した前提のうち open のものが', '足した前提が'],
   ['足した前提に open のものがあるのに対象が', '対象が'],
+  ['dryRun の直後に `gh api repos/<owner/repo>/issues/<n>` で読み直した足した前提のうち closed のものの `state_reason` が `completed` でない、', ''],
+  ['で読み直した足した前提のうち closed のものの `state_reason` が `completed` でない', 'で読み直した足した前提のうち closed のものがある'],
+  ['dryRun の直後に `gh api repos/<owner/repo>/issues/<n>` で読み直した', ''],
   ['、ログに足した前提を無視する行（`#<対象> の dependsOn #<足した前提> `〔番号の直後が空白〕と `無視する` を含む行）がある', ''],
   ['dependsOn #<足した前提> `〔番号の直後が空白〕', 'dependsOn #`'],
   ['「辺が残っている」とは報告せず、', ''],

@@ -477,7 +477,7 @@ function evaluateRefs(bodies, bash = 'bash') {
     writeFileSync(f, JSON.stringify({ number: 20, body, parent_issue_url: parent }))
     return f
   })
-  const loop = 'source "$1"; t="$2"; shift 2; for f in "$@"; do orl_refers "$f" "$t" || echo "rc=$?"; done'
+  const loop = 'source "$1"; t="$2"; shift 2; for f in "$@"; do orl_refers "$f" "$t" 5 || echo "rc=$?"; done'
   const o = spawnSync(bash, ['-c', loop, '_', LIB, target, ...files], { encoding: 'utf8', maxBuffer: 1 << 26 })
   assert.equal(o.status, 0, o.stderr)
   const why = o.stdout.split('\n').filter(Boolean)

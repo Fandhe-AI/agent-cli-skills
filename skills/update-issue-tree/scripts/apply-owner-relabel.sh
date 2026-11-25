@@ -68,7 +68,7 @@
 #   どれも通る）。このスクリプトは適用時に依存の全体を辿り直さないので、その循環は検知できず、ラベルを外した後に
 #   implement-issue-tree が循環を解くときに T の前提の辺を外し、人の結果を待たず着手しうる。SKILL.md Step 7.5 が、承認の
 #   直後に適用し、その間に同じツリーの本文の編集・ランを並行させないこと、適用後に implement-issue-tree の
-#   dryRun: true で異常（足した宣言が消えた・open の前提が対象外ラベルで待っていない・依存を無視するログ等）を探すことで補う
+#   dryRun: true で異常（足した宣言が消えた・open の前提が対象外ラベルで待っていない・前提が completed 以外で閉じた・依存を無視するログ等）を探すことで補う
 #   （dryRun は対象から前提への辺を返さないので、辺が残っていることの確認にはならない）。
 #   --children を渡さない呼び出し（--prereq を含む）は子を取得せず、対象を取得したときの sub_issues_summary.total だけを見る
 #   （1 以上は exit 14、項目が無い・形が違えば exit 13）。どちらの確認も、確認とラベルの除去の間の子の変化は検知できない
@@ -796,7 +796,7 @@ jq -e '.title | type == "string"' "${T1}" > /dev/null 2>&1 \
   || die 2 "#${ISSUE} の題名が文字列でない（応答の形式が不正）。タスク ID を照合できないので何も書かない"
 for p in ${PREREQS}; do
   rc=0
-  why=$(orl_refers "${WORK}/prereq_${p}.json" "${T1}") || rc=$?
+  why=$(orl_refers "${WORK}/prereq_${p}.json" "${T1}" "${ISSUE}") || rc=$?
   [[ "${rc}" -eq 0 ]] || die 2 "前提にする #${p} の本文を判定できない（jq 終了コード ${rc}）。何も書かない"
   case "${why}" in
     none) ;;

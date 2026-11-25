@@ -45,7 +45,7 @@
 #   orl_add <body_file> "<n> <n>…"        0: 追記後の本文を stdout へ出す / 4: 構造の不整合（出力なし）
 #   orl_missing <body_file> "<n> <n>…"    宣言が無い番号を空白区切りで stdout へ出す（4 は同上）
 #   orl_deps_bound <body_file>            依存抽出が本文から取り出しうる件数の上界を stdout へ出す / 非ゼロ: 数えられない（NUL を含む本文を含む。出力なし）
-#   orl_refers <prereq_json> <target_json> 前提の本文が対象を参照しうるかの理由（ref・task-id・prev-step・none）を stdout へ出す / 非ゼロ: 判定できない
+#   orl_refers <prereq_json> <target_json> <target_number> 前提の本文が対象を参照しうるかの理由（ref・task-id・prev-step・none）を stdout へ出す / 非ゼロ: 判定できない
 
 IFS= read -r -d '' ORL_AWK <<'AWK' || true
 function rtrim(s) { sub(/[ \t]+$/, "", s); return s }
@@ -281,8 +281,9 @@ orl_deps_bound() {
     }' "$1"
 }
 
-# 前提の本文が対象を参照しうるか（直接の循環の検査）。orl_refers <前提の JSON> <対象の JSON>。依存抽出より広く拾い、理由の種類だけを
-# stdout へ出す（ref・task-id・prev-step・none。題名・本文は出さない）。本文・題名が文字列でない・jq の異常終了は非ゼロ（判定できない）。
+# 前提の本文が対象を参照しうるか（直接の循環の検査）。orl_refers <前提の JSON> <対象の JSON> <対象の番号>。依存抽出より広く拾い、理由の種類だけを
+# stdout へ出す（ref・task-id・prev-step・none。題名・本文は出さない）。本文・題名が文字列でない・番号が正整数でない・jq の異常終了は
+# 非ゼロ（判定できない）。対象の番号は応答の number ではなく呼び出し側が検証した値を受け取る（応答が 5.0 だと tostring が "5.0" になり #5 を見落とす）。
 #   ref       `#` の後の 0 埋めを許す対象の番号
 #   task-id   対象の題名のタスク ID
 #   prev-step 同じ親の下での「前の工程」「前段」（直前の兄弟への参照）
@@ -292,10 +293,11 @@ orl_deps_bound() {
 # 「` + 形の真の接尾辞」を必ず持つ（番号は `#`・0 埋め・番号の頭の桁の直後のバッククォート）。orl_deps_bound がバッククォートに
 # 接する番号と ID を 1 つずつ数えるのと同じ見方で、実際の抽出を下回らないことは差分テストが実フィルタで確かめる。
 orl_refers() {
-  jq -er --slurpfile tj "$2" '
+  [[ "${3:-}" =~ ^[1-9][0-9]*$ ]] || return 2
+  jq -er --argjson t "$3" --slurpfile tj "$2" '
     (.body // "") as $b | ($b | type) as $bt
     | if $bt != "string" then error("body is not a string") else . end
-    | $tj[0].number as $t | $tj[0].title as $tt
+    | $tj[0].title as $tt
     | if ($tt | type) != "string" then error("title is not a string") else . end
     | (.parent_issue_url // null) as $pp | ($tj[0].parent_issue_url // null) as $tp
     | ($t | tostring) as $d

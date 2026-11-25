@@ -432,6 +432,34 @@ for (const bash of BASH) {
   })
 }
 
+// ---- 直接の循環の検査（orl_refers） ----
+// 対象の番号は応答の number ではなく、呼び出し側が検証した --issue の値を受け取る。応答の number が 5.0 だと jq の tostring は
+// "5.0" になり、本文の #5 を見落とす。
+const refersOk = spawnSync('jq', ['--version']).status === 0
+for (const bash of BASH) {
+  test(`[${bash}] 直接の循環: 対象の番号は引数で受け取り、応答の number が 5.0 でも #5 を ref と判定する`, { skip: !refersOk && 'jq が無い' }, () => {
+    const refers = (body, target, num) => {
+      const p = join(dir, `prereq${seq++}.json`)
+      const t = join(dir, `target${seq++}.json`)
+      writeFileSync(p, `{"number":20,"body":${JSON.stringify(body)}}`)
+      writeFileSync(t, target)
+      const r = spawnSync(bash, ['-c', 'source "$1" && orl_refers "$2" "$3" "$4"', '_', LIB, p, t, num], { encoding: 'utf8' })
+      return { rc: r.status, out: r.stdout }
+    }
+    for (const target of ['{"number":5.0,"title":"x"}', '{"number":5,"title":"x"}', '{"number":"5","title":"x"}', '{"title":"x"}']) {
+      assert.deepEqual(refers('先に #5 を終える', target, '5'), { rc: 0, out: 'ref\n' }, target)
+      assert.deepEqual(refers('先に #005 を終える', target, '5'), { rc: 0, out: 'ref\n' }, target)
+      assert.deepEqual(refers('先に #50 を終える', target, '5'), { rc: 0, out: 'none\n' }, target)
+    }
+    // 番号が正整数でなければ判定できない（none と言わない）
+    for (const num of ['', '0', '05', '5.0', 'x']) {
+      const r = refers('#5', '{"number":5,"title":"x"}', num)
+      assert.notEqual(r.rc, 0, JSON.stringify(num))
+      assert.equal(r.out, '', JSON.stringify(num))
+    }
+  })
+}
+
 // ---- 実際の依存抽出（implement-issue-tree の declared-deps.sh のフィルタ）との一致 ----
 // 読み直しの「前提を確認できた」が、実装側が依存として解釈する結果と食い違うと、ラベルを外したのに
 // 依存が効かない issue ができる。追記した本文を本物のフィルタに通し、追記した番号が deps に出ることを確かめる。
