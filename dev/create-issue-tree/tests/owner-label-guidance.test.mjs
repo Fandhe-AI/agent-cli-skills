@@ -274,7 +274,7 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
   for (const re of [
     /^\| 0 \| 数えた \| `humans=` が 1 以上なら表、0 なら「人の作業なし。そのまま実行できる」 \|$/m,
     /^\| 3 \| GitHub の読み取りか jq の失敗（[^|]*失敗した issue を依存なしとして数え続けない） \| 「未計測（取得に失敗した）」[^|]*\|$/m,
-    /^\| 2 \| 前提不備（`jq` が無い〔このフェンスが先に確かめる〕、`gh` が無い、`tree-lib\.sh` を読み込めない、同梱の `scripts\/declared-deps-filter\.jq` が無い・読めない・空） \| 「未計測（理由）」 \|$/m,
+    /^\| 2 \| 前提不備（`jq` が無い〔このフェンスが先に確かめる〕、`gh` が無い、スクリプトの symlink を実体まで辿れない、`tree-lib\.sh` を読み込めない・`list_subs` か `CELL` を定義していない、同梱の `scripts\/declared-deps-filter\.jq` が無い・読めない・空・壊れている〔`gh` を呼ぶ前に試しの入力で確かめる〕） \| 「未計測（理由）」 \|$/m,
   ]) assert.match(p, re)
   // 依存の抽出は同梱のフィルタで行い、ほかのスキルのスクリプトを探さない（implement-issue-tree の有無で終了コードを分けない）
   assert.equal(p.split('\n').filter((l) => /^\| [0-9]+ \| /.test(l)).map((l) => l.split(' | ')[0]).join(','), '| 0,| 1,| 2,| 3', '終了コード表の行が 0〜3 でない')
@@ -291,7 +291,10 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
   ['  ".agents/skills/create-issue-tree/scripts/human-blockers.sh" \\\n', ''],
   ['bash "${HUMAN_BLOCKERS}" --root "${ROOT}" --repo "${REPO}" || status=$?', 'bash "${HUMAN_BLOCKERS}" --root "${ROOT}" --repo "${REPO}" || true'],
   ["REPO=$(jq -rs '.[0].repo // empty' \"${STATE_FILE}\")", "REPO=$(gh repo view --json url --jq .url)"],
-  ['、同梱の `scripts/declared-deps-filter.jq` が無い・読めない・空）', '）'],
+  ['、同梱の `scripts/declared-deps-filter.jq` が無い・読めない・空・壊れている〔`gh` を呼ぶ前に試しの入力で確かめる〕）', '）'],
+  ['・空・壊れている〔`gh` を呼ぶ前に試しの入力で確かめる〕）', '・空）'],
+  ['、スクリプトの symlink を実体まで辿れない', ''],
+  ['・`list_subs` か `CELL` を定義していない', ''],
   ['| 3 | GitHub の読み取りか jq の失敗', '| 3 | GitHub の読み取りか jq の失敗（同じ配布元に implement-issue-tree が無い）|\n| 4 | x | y |\n| 3 | GitHub の読み取りか jq の失敗'],
   ['前提不備（`jq` が無い〔このフェンスが先に確かめる〕、', '前提不備（'],
   ['command -v jq >/dev/null 2>&1 || { echo "エラー: jq が見つからない" >&2; exit 2; }', 'command -v jq >/dev/null 2>&1 || { echo "エラー: jq が見つからない" >&2; exit 1; }'],
@@ -302,7 +305,7 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
 contract('依存する後続 issue 数の定義は実際のフィルタ（依存の見出し節の行頭 #N と Depends on #N。関連・参考の行は除く）に合わせ、着手できる数ではなく到達できる後続の数と書き、着手できる件数は dryRun で確かめると案内する', (md) => {
   const p = prose7(md)
   assert.match(p, /\*\*依存する後続 issue 数\*\*（`advances`）は、その人手 issue へ直接・間接に依存する open issue（推移的な後続）の重複なしの数である。/)
-  assert.match(p, /依存は、このスキルに同梱した `scripts\/declared-deps-filter\.jq` で、各 open issue の本文から読む（中身は implement-issue-tree の\n`scripts\/declared-deps\.sh --print-filter` の出力の写しで、依存の読み方は implement-issue-tree と同じ。/)
+  assert.match(p, /依存は、このスキルに同梱した `scripts\/declared-deps-filter\.jq` で、各 open issue の本文から読む（中身は同じ版の implement-issue-tree の\n`scripts\/declared-deps\.sh --print-filter` の出力の写しで、依存の読み方は同じ版の implement-issue-tree と同じ。スキルを個別に更新すると、\n導入済みの implement-issue-tree と版がずれて読み方が違い得る。/)
   assert.match(p, /スクリプトはほかのスキルの\nスクリプトを探すことも実行することもしないので、create-issue-tree だけを導入した配置でも数える）/)
   assert.match(p, /依存の見出し節（`## 前提`・`## 依存`・`## Depends on` 等）の\n行頭の `#N` と、本文の `Depends on #N`・`blocked by #N` である（見出し節の中でも「関連」「参考」等を含む行の `#N` は依存にしない）/)
   assert.match(p, /closed の issue とツリー外の issue（別リポジトリの\nissue・ルートの子孫でない issue）は辺にせず、経由もしない（ツリーは closed の issue の下も辿る）/)
@@ -337,6 +340,8 @@ contract('依存する後続 issue 数の定義は実際のフィルタ（依存
   ['**依存する後続 issue 数**（`advances`）は', '**close すると進む issue 数**は'],
   ['このスキルに同梱した `scripts/declared-deps-filter.jq` で、各 open issue の本文から読む', 'implement-issue-tree の declared-deps.sh を探して実行し、各 open issue の本文から読む'],
   ['`scripts/declared-deps.sh --print-filter` の出力の写しで、', '`scripts/declared-deps.sh` と同じ考え方で、'],
+  ['依存の読み方は同じ版の implement-issue-tree と同じ。', '依存の読み方は implement-issue-tree と同じ。'],
+  ['スキルを個別に更新すると、\n導入済みの implement-issue-tree と版がずれて読み方が違い得る。', ''],
   ['スクリプトはほかのスキルの\nスクリプトを探すことも実行することもしない', 'スクリプトは同じ配布元の implement-issue-tree の\nスクリプトを探して実行する'],
   ['create-issue-tree だけを導入した配置でも数える', 'create-issue-tree だけを導入した配置では数えない'],
   ['（見出し節の中でも「関連」「参考」等を含む行の `#N` は依存にしない）', ''],

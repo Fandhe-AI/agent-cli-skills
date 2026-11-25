@@ -24,8 +24,6 @@ const FAKE_GH = join(HERE, 'lib', 'fake-gh.cjs')
 const FILTER_FILE = join(SCRIPTS, 'declared-deps-filter.jq')
 const BUNDLED = ['human-blockers.sh', 'tree-lib.sh', 'declared-deps-filter.jq']
 const DECLARED_DEPS = join(REPO, 'skills', 'implement-issue-tree', 'scripts', 'declared-deps.sh')
-// dev/implement-issue-tree は上流（このリポジトリ）にしか無い（dev/ は配布しない）。上流で正本が見つからなければ skip せずに落とす
-const IN_UPSTREAM = existsSync(join(REPO, 'dev', 'implement-issue-tree'))
 const IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0
 const SKILL_MD = join(REPO, 'skills', 'create-issue-tree', 'SKILL.md')
 
@@ -74,11 +72,13 @@ function env(ctx) {
   return { ...e, PATH: `${ctx.bin}:${process.env.PATH}`, HOME: join(ctx.dir, 'home'), GH_CONFIG_DIR: join(ctx.dir, 'ghconf'), TMPDIR: join(ctx.dir, 'tmp'), FAKE_DB: ctx.dbPath, FAKE_LOG: ctx.logPath }
 }
 
-function run(ctx, { args = ['--root', String(ROOT), '--repo', 'github.com/o/r'], bash = BASH_IN_PATH, script = SCRIPT, cwd = ctx.dir } = {}) {
+// extraEnv は env(ctx) に足す環境変数（読み込みのガード・環境から持ち込む関数の再現用）
+function run(ctx, { args = ['--root', String(ROOT), '--repo', 'github.com/o/r'], bash = BASH_IN_PATH, script = SCRIPT, cwd = ctx.dir, extraEnv = {} } = {}) {
+  const e = { ...env(ctx), ...extraEnv }
   // 偽 gh を指していることを確かめてから動かす（実物の gh を呼ばない）
-  const which = spawnSync('bash', ['-c', 'command -v gh'], { encoding: 'utf8', env: env(ctx) }).stdout.trim()
+  const which = spawnSync('bash', ['-c', 'command -v gh'], { encoding: 'utf8', env: e }).stdout.trim()
   assert.equal(which, join(ctx.bin, 'gh'), `gh が偽 gh を指していない: ${which}`)
-  const r = spawnSync(bash, [script, ...args], { cwd, encoding: 'utf8', env: env(ctx) })
+  const r = spawnSync(bash, [script, ...args], { cwd, encoding: 'utf8', env: e })
   const lines = r.stdout.split('\n').filter(Boolean)
   const last = lines[lines.length - 1] ?? ''
   const rows = lines.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l))
@@ -284,19 +284,62 @@ test('(g) 別リポジトリの sub-issue は人手でも数えず、同じ番�
   } finally { cleanup(ctx) }
 })
 
-test('(h) sub_issues は全ページ読む（100 件を超える子の 2 ページ目の人手と後続を数える）', () => {
-  const kids = []
-  for (let i = 0; i < 104; i++) kids.push(issue(1000 + i))
-  kids[101] = issue(1101, { title: 'chore: 2 ページ目の人', labels: ['owner:human'] })
-  kids[103] = issue(1103, { body: needs(1101) })
-  const ctx = setup(treeDb(kids))
-  try {
-    const r = run(ctx)
-    assert.equal(r.status, 0, r.stderr)
-    assert.deepEqual(r.rows, [{ number: 1101, title: 'chore: 2 ページ目の人', advances: 1, waiting_on: [], waiting_outside: [] }])
-    assert.ok(ghCalls(ctx).some((a) => a.some((x) => x === `repos/o/r/issues/${PHASE}/sub_issues?per_page=100&page=2`)), '2 ページ目を読んでいない')
-  } finally { cleanup(ctx) }
-})
+// ページングの性質は list_subs を直接呼んで確かめる（子 100 件超のツリーを偽 gh で数えると、偽 gh の起動が数百回になり遅い）。
+// gh は page ごとに応答のファイルを返し、要求した page を記録するスタブ。結合の確かめは (h2) が 2 ページ目の人手で行う
+const own = (n) => ({ number: n, repository_url: 'https://api.github.com/repos/o/r' })
+const foreign = (n) => ({ number: n, repository_url: 'https://api.github.com/repos/x/y' })
+const range = (from, count, f) => Array.from({ length: count }, (_, i) => f(from + i))
+
+for (const [name, pages, args, want, asked] of [
+  ['100 件 + 4 件: 2 ページ目の子も返す', [range(1, 100, own), range(101, 4, own)], '5 github.com o/r', range(1, 104, (n) => n), [1, 2]],
+  ['ちょうど 100 件 + 100 件 + 空: per_page=100 の境界で止まらず、空のページまで読む', [range(1, 100, own), range(101, 100, own), []], '5 github.com o/r', range(1, 200, (n) => n), [1, 2, 3]],
+  ['別リポジトリを除いて 100 件未満でも、除く前が 100 件なら次のページを読む', [[...range(1, 99, foreign), own(100)], [own(101), own(102)]], '5 github.com o/r', [100, 101, 102], [1, 2]],
+  ['99 件: 次のページを読まない', [range(1, 99, own)], '5 github.com o/r', range(1, 99, (n) => n), [1]],
+  ['引数 1 つの従来経路でも 2 ページ目を読む', [range(1, 100, own), range(101, 4, foreign)], '5', range(1, 104, (n) => n), [1, 2]],
+]) {
+  test(`(h) tree-lib.sh の list_subs は sub_issues を全ページ読む: ${name}`, () => {
+    const ctx = setup(THREE_STAGE())
+    try {
+      const pageLog = join(ctx.dir, 'pages.log')
+      for (const [i, body] of pages.entries()) writeFileSync(join(ctx.dir, `page-${i + 1}.json`), JSON.stringify(body))
+      writeFileSync(join(ctx.bin, 'gh'), [
+        '#!/bin/sh',
+        'for a in "$@"; do last="$a"; done',
+        'p="${last##*&page=}"',
+        `printf '%s\\n' "$p" >> '${pageLog}'`,
+        `f='${ctx.dir}'/page-"$p".json`,
+        '[ -f "$f" ] || exit 95',
+        'exec cat "$f"',
+        '',
+      ].join('\n'), { mode: 0o755 })
+      const r = runFence(ctx, `source '${join(SCRIPTS, 'tree-lib.sh')}'; out=$(list_subs ${args}) || exit 7; printf '%s' "$out" | jq -c '[.[].number]'`)
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(JSON.parse(r.stdout), want)
+      assert.deepEqual(readFileSync(pageLog, 'utf8').split('\n').filter(Boolean).map(Number), asked)
+    } finally { cleanup(ctx) }
+  })
+}
+
+for (const bash of BASHES) {
+  test(`(h2) 2 ページ目の人手と後続を数える（1 ページ目は別リポジトリの sub-issue 100 件で埋める） [${bash}]`, () => {
+    const ctx = setup(treeDb([
+      issue(1101, { title: 'chore: 2 ページ目の人', labels: ['owner:human'] }),
+      issue(1103, { body: needs(1101) }),
+    ], {
+      // 1 ページ目を別リポジトリの要素で埋める（対象リポジトリの子は 2 ページ目に出る。辿る issue を増やさない）
+      foreignSubs: { [PHASE]: range(5000, 100, (n) => ({ number: n, title: 'chore: 他リポの人手', state: 'open', labels: ['owner:human'], slug: 'x/y' })) },
+    }))
+    try {
+      const r = run(ctx, { bash })
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(r.rows, [{ number: 1101, title: 'chore: 2 ページ目の人', advances: 1, waiting_on: [], waiting_outside: [] }])
+      assert.equal(r.last, `result=ok root=${ROOT} open=3 humans=1`)
+      const pagesOf = (n) => ghCalls(ctx).filter((a) => a.some((x) => x.startsWith(`repos/o/r/issues/${n}/sub_issues?`))).length
+      assert.ok(ghCalls(ctx).some((a) => a.includes(`repos/o/r/issues/${PHASE}/sub_issues?per_page=100&page=2`)), '2 ページ目を読んでいない')
+      assert.equal(pagesOf(PHASE), 2)
+    } finally { cleanup(ctx) }
+  })
+}
 
 test('(i) 題名は CELL の変換（| と & と < > とバッククォート・バックスラッシュを文字参照、改行を空白）を通して出し、本文は出さない', () => {
   const ctx = setup(treeDb([
@@ -508,6 +551,10 @@ for (const [name, spoil, rootOk] of [
   ['同梱のフィルタを空にする', (p) => writeFileSync(p, ''), true],
   ['同梱のフィルタを改行だけにする', (p) => writeFileSync(p, '\n'), true],
   ['同梱のフィルタを読めなくする', (p) => chmodSync(p, 0o000), false],
+  // 壊れたフィルタは gh を呼ぶ前の試し通しで見つける（gh の --jq で初めて失敗させない）
+  ['同梱のフィルタの構文を壊す', (p) => writeFileSync(p, '{number: .number,\n'), true],
+  ['同梱のフィルタの出力の形を変える（deps が無い）', (p) => writeFileSync(p, '{number: .number}\n'), true],
+  ['同梱のフィルタを常に失敗するものにする', (p) => writeFileSync(p, 'error("x")\n'), true],
 ]) {
   test(`(n) ${name}と、gh を呼ばずに exit 2 になる`, { skip: !rootOk && IS_ROOT && 'root では読み取り権限の無いファイルも読めるため再現できない' }, () => {
     const ctx = setup(THREE_STAGE())
@@ -527,6 +574,43 @@ for (const [name, spoil, rootOk] of [
     } finally { cleanup(ctx) }
   })
 }
+
+// 読み込んだ tree-lib.sh が list_subs と CELL を定義しなければ、gh を呼ばずに exit 2。環境から持ち込んだ同名の関数・変数
+// （export -f の BASH_FUNC_list_subs%% と CELL）があっても、それを tree-lib.sh の中身と取り違えない
+const FROM_ENV = { 'BASH_FUNC_list_subs%%': "() { printf '[]'; }", CELL: '.' }
+for (const [name, lib] of [
+  ['list_subs が無い', "CELL='.'\n"],
+  ['CELL が無い', 'list_subs() { return 1; }\n'],
+  ['どちらも無い（コメントだけ）', '# 中身なし\n'],
+]) {
+  test(`(n2) tree-lib.sh に${name}と、環境に同名の関数・変数があっても gh を呼ばずに exit 2 になる`, () => {
+    const ctx = setup(THREE_STAGE())
+    try {
+      const sd = join(ctx.dir, 'skills', 'create-issue-tree', 'scripts')
+      mkdirSync(sd, { recursive: true })
+      for (const f of BUNDLED) copyFileSync(join(SCRIPTS, f), join(sd, f))
+      writeFileSync(join(sd, 'tree-lib.sh'), lib)
+      // 環境の関数が実際に bash へ取り込まれること（取り込まれなければ、この件は環境の持ち込みを確かめていない）
+      const probe = spawnSync(BASH_IN_PATH, ['-c', 'declare -F list_subs >/dev/null && [ -n "${CELL:-}" ]'], { env: { ...env(ctx), ...FROM_ENV } })
+      assert.equal(probe.status, 0, '環境の list_subs・CELL が bash に取り込まれていない')
+      const r = run(ctx, { script: join(sd, 'human-blockers.sh'), extraEnv: FROM_ENV })
+      assert.equal(r.status, 2, r.stderr)
+      assert.equal(r.stdout, '')
+      assert.match(r.stderr, /tree-lib\.sh/)
+      assert.deepEqual(ghCalls(ctx), [])
+    } finally { cleanup(ctx) }
+  })
+}
+
+test('(n3) 環境に TREE_LIB_LOADED=1 があっても tree-lib.sh を読み込んで数える（読み込みのガードで空のまま進まない）', () => {
+  const ctx = setup(THREE_STAGE())
+  try {
+    const r = run(ctx, { extraEnv: { TREE_LIB_LOADED: '1' } })
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.rows.map((x) => [x.number, x.advances, x.waiting_on]), [[205, 1, []], [202, 2, [201]]])
+    assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2`)
+  } finally { cleanup(ctx) }
+})
 
 test('(o) 一時ファイルを残さない', () => {
   const ctx = setup(THREE_STAGE())
@@ -752,6 +836,86 @@ test('(v) 作業ディレクトリ（skills/・.agents/skills/・.claude/skills/
   } finally { cleanup(ctx) }
 })
 
+// ファイル単位の symlink で起動しても、symlink の置き場所ではなく実体のディレクトリの tree-lib.sh と同梱のフィルタを使う。
+// リンクの置き場所ごとに、印を書いてから実体の tree-lib.sh を読む囮の tree-lib.sh と、有効だが別物の囮のフィルタを置く
+// （修正前は exit 0 のまま、印と --jq の値で落ちる）。links は [リンクのパス（ctx.dir からの相対）, リンクの中身] の連なりで、
+// 先頭が起動に使うリンク。'@REAL' は実体の human-blockers.sh の絶対パスに置き換える
+const REAL_REL = join('real', 'create-issue-tree', 'scripts')
+for (const [name, links] of [
+  ['絶対パスのリンク 1 段', [['l1/scripts/human-blockers.sh', '@REAL']]],
+  ['相対パスのリンク 1 段', [['l1/scripts/human-blockers.sh', `../../${REAL_REL}/human-blockers.sh`]]],
+  ['別のディレクトリをまたぐ相対パスのリンク 2 段（2 段目はリンクの置き場所を基準に解決する）', [
+    ['l1/scripts/human-blockers.sh', '../../l2/deep/scripts/human-blockers.sh'],
+    ['l2/deep/scripts/human-blockers.sh', `../../../${REAL_REL}/human-blockers.sh`],
+  ]],
+  ['絶対・相対・同じディレクトリの別名を混ぜた 3 段', [
+    ['l1/scripts/human-blockers.sh', '@L2'],
+    ['l2/scripts/alias.sh', 'human-blockers.sh'],
+    ['l2/scripts/human-blockers.sh', `../../${REAL_REL}/human-blockers.sh`],
+  ]],
+]) {
+  for (const bash of BASHES) {
+    test(`(y) ファイルの symlink（${name}）で起動しても実体側の tree-lib.sh と同梱のフィルタを使う [${bash}]`, () => {
+      const ctx = setup(THREE_STAGE())
+      try {
+        const real = join(ctx.dir, REAL_REL)
+        mkdirSync(real, { recursive: true })
+        for (const f of BUNDLED) copyFileSync(join(SCRIPTS, f), join(real, f))
+        const marks = []
+        for (const [i, [link, target]] of links.entries()) {
+          const at = join(ctx.dir, link)
+          const dir = dirname(at)
+          mkdirSync(dir, { recursive: true })
+          const t = target === '@REAL' ? join(real, 'human-blockers.sh') : target === '@L2' ? join(ctx.dir, 'l2', 'scripts', 'alias.sh') : target
+          symlinkSync(t, at)
+          if (!existsSync(join(dir, 'tree-lib.sh'))) {
+            const mark = join(ctx.dir, `mark-${i}`)
+            marks.push(mark)
+            writeFileSync(join(dir, 'tree-lib.sh'), `printf x > '${mark}'\nsource '${join(real, 'tree-lib.sh')}'\n`)
+            writeFileSync(join(dir, 'declared-deps-filter.jq'), '{number: .number, deps: [], sig: 0}\n')
+          }
+        }
+        const other = join(ctx.dir, 'elsewhere')
+        mkdirSync(other)
+        const r = run(ctx, { script: join(ctx.dir, links[0][0]), cwd: other, bash })
+        assert.equal(r.status, 0, r.stderr)
+        for (const m of marks) assert.ok(!existsSync(m), `symlink 側の tree-lib.sh を読んだ: ${m}`)
+        assert.deepEqual(brief(r.rows), THREE_BRIEF)
+        const used = filterArgs(ctx)
+        assert.equal(used.length, 7)
+        for (const j of used) assert.equal(j, readFileSync(FILTER_FILE, 'utf8').replace(/\n$/, ''), 'symlink 側のフィルタを --jq に渡した')
+      } finally { cleanup(ctx) }
+    })
+  }
+}
+
+// readlink が失敗する・連なりが 40 段を超える場合は前提不備の exit 2 で、gh を呼ばない。実際の 40 段超の連なりは bash が
+// スクリプトを開く時点で失敗するので、PATH の先頭に偽の readlink を置いて分岐を通す
+for (const [name, fakeReadlink] of [
+  ['readlink が失敗する', '#!/bin/sh\nexit 1\n'],
+  ['リンクの連なりが 40 段を超える（偽の readlink が自分自身を返し続ける）', '#!/bin/sh\nprintf "human-blockers.sh\\n"\n'],
+]) {
+  test(`(y2) ${name}と、gh を呼ばずに exit 2 になる`, () => {
+    const ctx = setup(THREE_STAGE())
+    try {
+      const real = join(ctx.dir, REAL_REL)
+      mkdirSync(real, { recursive: true })
+      for (const f of BUNDLED) copyFileSync(join(SCRIPTS, f), join(real, f))
+      mkdirSync(join(ctx.dir, 'l1'))
+      symlinkSync(join(real, 'human-blockers.sh'), join(ctx.dir, 'l1', 'human-blockers.sh'))
+      // リンクの置き場所にも正常な tree-lib.sh とフィルタを置く（解決せずに置き場所を基準にすると exit 0 で数えてしまう形にし、
+      // exit 2 が「tree-lib.sh が無い」ではなく解決の失敗から来ることを確かめる）
+      for (const f of ['tree-lib.sh', 'declared-deps-filter.jq']) copyFileSync(join(SCRIPTS, f), join(ctx.dir, 'l1', f))
+      writeFileSync(join(ctx.bin, 'readlink'), fakeReadlink, { mode: 0o755 })
+      const r = run(ctx, { script: join(ctx.dir, 'l1', 'human-blockers.sh') })
+      assert.equal(r.status, 2, r.stderr)
+      assert.equal(r.stdout, '')
+      assert.match(r.stderr, /エラー: /)
+      assert.deepEqual(ghCalls(ctx), [])
+    } finally { cleanup(ctx) }
+  })
+}
+
 test('(v2) human-blockers.sh は declared-deps.sh を探さず、実行もしない（コメント行を除いた本体）', () => {
   const body = readFileSync(SCRIPT, 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
   assert.doesNotMatch(body, /declared-deps\.sh|--print-filter|implement-issue-tree/)
@@ -770,8 +934,9 @@ function assertSameFilter(canon, fileBytes, jqArgs) {
   for (const j of jqArgs) assert.equal(j, canon.slice(0, -1), 'gh api --jq へ渡した文字列が正本の出力（末尾の改行 1 つを除く）と一致しない')
 }
 
-test('(z) 同梱のフィルタは implement-issue-tree の declared-deps.sh --print-filter の出力とバイト単位で一致し、human-blockers.sh はそれをそのまま --jq に渡す', { skip: !IN_UPSTREAM && !existsSync(DECLARED_DEPS) && 'implement-issue-tree が無い配置' }, () => {
-  assert.ok(existsSync(DECLARED_DEPS), '上流で正本の declared-deps.sh が見つからない')
+test('(z) 同梱のフィルタは implement-issue-tree の declared-deps.sh --print-filter の出力とバイト単位で一致し、human-blockers.sh はそれをそのまま --jq に渡す', () => {
+  // dev/ は配布しないので、このテストは上流でだけ動く。正本が無ければ skip せずに落とす
+  assert.ok(existsSync(DECLARED_DEPS), '正本の declared-deps.sh が見つからない')
   // --print-filter は gh を呼ばない（declared-deps.sh はこのモードで gh の確認より前に終わる）。PATH から gh を外して確かめる
   const noGh = mkdtempSync(join(tmpdir(), 'hb-nogh-'))
   let canon

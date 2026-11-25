@@ -769,14 +769,15 @@ fi
 |------|------|----------------------|
 | 0 | 数えた | `humans=` が 1 以上なら表、0 なら「人の作業なし。そのまま実行できる」 |
 | 1 | 状態ファイル・引数の不正、`human-blockers.sh` が見つからない | 「未計測（状態ファイルを読めない等の理由）」 |
-| 2 | 前提不備（`jq` が無い〔このフェンスが先に確かめる〕、`gh` が無い、`tree-lib.sh` を読み込めない、同梱の `scripts/declared-deps-filter.jq` が無い・読めない・空） | 「未計測（理由）」 |
+| 2 | 前提不備（`jq` が無い〔このフェンスが先に確かめる〕、`gh` が無い、スクリプトの symlink を実体まで辿れない、`tree-lib.sh` を読み込めない・`list_subs` か `CELL` を定義していない、同梱の `scripts/declared-deps-filter.jq` が無い・読めない・空・壊れている〔`gh` を呼ぶ前に試しの入力で確かめる〕） | 「未計測（理由）」 |
 | 3 | GitHub の読み取りか jq の失敗（ツリー・issue・ツリー外の前提の取得、依存の抽出、`repository_url` が無い・文字列でない・API の URL の形式でない sub-issue。失敗した issue を依存なしとして数え続けない） | 「未計測（取得に失敗した）」。原因を直してフェンスを再実行してよい |
 
 0 以外の終了を「人の作業なし」として書かない（人の作業があるかどうか分からないため）。
 
 **依存する後続 issue 数**（`advances`）は、その人手 issue へ直接・間接に依存する open issue（推移的な後続）の重複なしの数である。
-依存は、このスキルに同梱した `scripts/declared-deps-filter.jq` で、各 open issue の本文から読む（中身は implement-issue-tree の
-`scripts/declared-deps.sh --print-filter` の出力の写しで、依存の読み方は implement-issue-tree と同じ。スクリプトはほかのスキルの
+依存は、このスキルに同梱した `scripts/declared-deps-filter.jq` で、各 open issue の本文から読む（中身は同じ版の implement-issue-tree の
+`scripts/declared-deps.sh --print-filter` の出力の写しで、依存の読み方は同じ版の implement-issue-tree と同じ。スキルを個別に更新すると、
+導入済みの implement-issue-tree と版がずれて読み方が違い得る。スクリプトはほかのスキルの
 スクリプトを探すことも実行することもしないので、create-issue-tree だけを導入した配置でも数える）。読むのは、依存の見出し節（`## 前提`・`## 依存`・`## Depends on` 等）の
 行頭の `#N` と、本文の `Depends on #N`・`blocked by #N` である（見出し節の中でも「関連」「参考」等を含む行の `#N` は依存にしない）。
 フィルタには兄弟のタスク ID の表を渡さないので、タスク ID や「前の工程」で書いた依存は数えない（このスキルが起票する本文は

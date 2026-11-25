@@ -34,23 +34,26 @@
 #   result=ok root=<n> open=<ツリーの open issue 数> humans=<人手 issue 数> を出す（humans=0 なら JSON の行は無い）。
 #   title は tree-lib.sh の CELL で変換した題名（表のセルへそのまま入れられる）。失敗時は stdout に何も出さない。
 #
-# 終了コード: 0 数えた / 1 引数の誤り（gh は呼ばない）/ 2 前提不備（gh・jq が無い、tree-lib.sh を読み込めない、同梱の
-#              declared-deps-filter.jq が無い・読めない・空。gh は呼ばない）/
+# 終了コード: 0 数えた / 1 引数の誤り（gh は呼ばない）/ 2 前提不備（gh・jq が無い、スクリプトの symlink を実体まで辿れない、
+#              tree-lib.sh を読み込めない・読み込んだ tree-lib.sh が list_subs か CELL を定義していない、同梱の
+#              declared-deps-filter.jq が無い・読めない・空・壊れている〔試しの入力で jq が失敗する・出力の形が違う〕。gh は呼ばない）/
 #            3 GitHub の読み取りか jq の失敗（ツリー・issue・ツリー外の前提の取得、フィルタの適用、フィルタ・ツリー外の前提・
 #              sub-issue〔repository_url が無い・文字列でない・API の URL の形式でない〕の応答が想定の形でない。失敗した issue を
 #              依存なし・前提なしとして続けない）
 #   エラーは stderr へ出す。
 #
-# 依存の抽出フィルタ: このスクリプトと同じディレクトリ（SCRIPT_DIR。tree-lib.sh と同じ基準）の declared-deps-filter.jq を
-#   読んで使う。中身は implement-issue-tree の scripts/declared-deps.sh --print-filter（兄弟のタスク ID の表なし）の出力の写しで、
-#   依存の読み方を implement-issue-tree と揃えるために同梱する。以前は implement-issue-tree の declared-deps.sh を探して実行して
+# 依存の抽出フィルタ: このスクリプトの実体と同じディレクトリ（SCRIPT_DIR。symlink を辿った先で、tree-lib.sh と同じ基準）の
+#   declared-deps-filter.jq を読んで使う。中身は同じ版の implement-issue-tree の scripts/declared-deps.sh --print-filter（兄弟の
+#   タスク ID の表なし）の出力の写しで、依存の読み方を同じ版の implement-issue-tree と揃えるために同梱する。スキルを個別に
+#   更新すると、導入済みの implement-issue-tree と版がずれ、読み方が違い得る。読み込みの後、gh を呼ぶ前に小さな入力で試しに
+#   通し、壊れていれば前提不備で止める。以前は implement-issue-tree の declared-deps.sh を探して実行して
 #   いたが、create-issue-tree だけを導入した配置では数えられず、探す場所によっては信頼していない checkout のコードを実行し得た
 #   ため、他スキルのスクリプトを探すことも実行することもやめた。
 #   写しは 1 行の jq と末尾の改行 1 つで、コメントを入れない（jq に渡す文字列が正本と同じになるように）。読み込みのコマンド置換が
 #   末尾の改行を落とすので、gh api --jq へ渡す文字列は --print-filter の出力から末尾の改行 1 つを除いたものになる。
-#   正本はこのリポジトリの skills/implement-issue-tree/scripts/lib/declared-deps-lib.sh で、正本が変わると dev/create-issue-tree/tests/
-#   human-blockers.test.mjs の一致テストが落ちる。そのときは手で書き写さず、リポジトリ根で次を実行して作り直す（--print-filter は gh を
-#   呼ばない）:
+#   正本は上流（Fandhe-AI/agent-cli-skills）の skills/implement-issue-tree/scripts/lib/declared-deps-lib.sh で、正本が変わると上流の
+#   dev/create-issue-tree/tests/human-blockers.test.mjs の一致テストが落ちる。そのときは手で書き写さず、上流のリポジトリ根で次を実行して
+#   作り直す（--print-filter は gh を呼ばない）:
 #     bash skills/implement-issue-tree/scripts/declared-deps.sh --print-filter > skills/create-issue-tree/scripts/declared-deps-filter.jq
 #
 # 自衛: gh api の GET だけ。書き込みはせず、ファイルも作らない（一時ファイルも使わない）。issue の題名・本文は非信頼データで、
@@ -103,16 +106,46 @@ esac
 
 command -v gh >/dev/null 2>&1 || die 2 "gh が見つかりません。"
 command -v jq >/dev/null 2>&1 || die 2 "jq が見つかりません。"
-# 物理パス（pwd -P）。tree-lib.sh と同梱のフィルタはどちらもここを基準にする（起動に使った symlink 側・作業ディレクトリを基準にしない）
-SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) || die 2 "スクリプトの場所を決められません。"
+# SCRIPT_DIR は実体のディレクトリの物理パス。tree-lib.sh と同梱のフィルタはどちらもここを基準にする（起動に使った symlink の
+# 置き場所・作業ディレクトリを基準にしない）。ディレクトリの symlink だけなら pwd -P で足りるが、スクリプト自身がファイルの
+# symlink だと dirname がリンクの置き場所になるので、先に BASH_SOURCE[0] を readlink で 1 段ずつ実体まで辿る。相対のリンクは
+# リンクのあるディレクトリを基準にする。readlink -f は古い macOS に無いので使わない。40 段を超える連なりと readlink の失敗は
+# 前提不備で止める
+SCRIPT_PATH="${BASH_SOURCE[0]}"
+HOPS=0
+while [[ -L "${SCRIPT_PATH}" ]]; do
+  HOPS=$((HOPS + 1))
+  [[ "${HOPS}" -le 40 ]] || die 2 "スクリプトの symlink の連なりが 40 段を超えます。スクリプトの場所を決められません。"
+  LINK=$(readlink -- "${SCRIPT_PATH}") || die 2 "スクリプトの symlink を読めません（readlink の失敗）。スクリプトの場所を決められません。"
+  case "${LINK}" in
+    /*) SCRIPT_PATH="${LINK}" ;;
+    *) SCRIPT_PATH="$(dirname -- "${SCRIPT_PATH}")/${LINK}" ;;
+  esac
+done
+SCRIPT_DIR=$(cd -P -- "$(dirname -- "${SCRIPT_PATH}")" && pwd -P) || die 2 "スクリプトの場所を決められません。"
+# 環境から持ち込んだ値で読み込みを素通りさせない。TREE_LIB_LOADED は tree-lib.sh の二重 source のガードで、環境にあると
+# tree-lib.sh は何も定義せずに return する。このスクリプトは単体実行専用なので、ここで消してから読む。読み込みの後で確かめる
+# list_subs と CELL も、環境の関数（export -f）・変数を tree-lib.sh の定義と取り違えないよう先に消す
+unset TREE_LIB_LOADED CELL
+unset -f list_subs
 # shellcheck source=tree-lib.sh
 source "${SCRIPT_DIR}/tree-lib.sh" 2>/dev/null || die 2 "tree-lib.sh を読み込めません。"
+declare -F list_subs >/dev/null && [[ -n "${CELL:-}" ]] \
+  || die 2 "読み込んだ tree-lib.sh が list_subs か CELL を定義していません。数えません。"
 
 # 依存の抽出フィルタは同梱の写しを読む（冒頭コメントの「依存の抽出フィルタ」）。gh を呼ぶ前に読み、読めなければ前提不備で止める
 FILTER_FILE="${SCRIPT_DIR}/declared-deps-filter.jq"
 [[ -f "${FILTER_FILE}" && -r "${FILTER_FILE}" ]] || die 2 "同梱の依存の抽出フィルタ ${FILTER_FILE} が無いか読めません。数えません。"
 FILTER=$(cat "${FILTER_FILE}") || die 2 "同梱の依存の抽出フィルタ ${FILTER_FILE} を読めません。数えません。"
 [[ -n "${FILTER}" ]] || die 2 "同梱の依存の抽出フィルタ ${FILTER_FILE} が空です。数えません。"
+# 壊れたフィルタ（構文の誤り・出力の形の違い）を gh の --jq で初めて失敗させず、ここで前提不備として止める。入力は gh api の
+# issues/<n> の応答のうちフィルタが読む number と body だけの小さな issue（本文が空なので依存は無い）で、出力が
+# {number: 1, deps: []} を含む 1 件のオブジェクトであることを確かめる。試し通しは PATH の jq、本番は gh 内蔵の jq で評価するので、
+# 両者の版の差による違いはここでは見つからない
+PROBE=$(printf '%s' '{"number":1,"body":""}' | jq -c "${FILTER}" 2>/dev/null) \
+  || die 2 "同梱の依存の抽出フィルタ ${FILTER_FILE} が壊れています（試しの入力で jq が失敗）。数えません。"
+printf '%s\n' "${PROBE}" | jq -e -s 'length == 1 and (.[0] | type) == "object" and .[0].number == 1 and .[0].deps == []' >/dev/null 2>&1 \
+  || die 2 "同梱の依存の抽出フィルタ ${FILTER_FILE} が壊れています（試しの入力の出力が {number, deps} の形でない）。数えません。"
 
 # ---- 1. ツリー（ルートの子孫。対象リポジトリの要素だけ・closed の下も辿る）----
 # NODES は [{number, state, title, labels（小文字）}]。SEEN は読んだ番号を空白で挟んで持つ（同じ issue を 2 度読まない）
