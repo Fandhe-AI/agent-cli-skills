@@ -36,7 +36,7 @@ const CASES = [
   ['Step 8（ルート本文）', only('UPDATE_ROOT_BODY=')[0],
     'export ROOT_NUMBER=1 GRANULARITY=2h REASSIGNED_COUNT=0 ORPHAN_COUNT=0 LABEL_SYNC_COUNT=0 NEW_PHASE_COUNT=0 SPLIT_COUNT=0\n',
     'update-root-body.sh'],
-  ['Step 7.5（owner ラベル・子を持つ issue）', only('OWNER_PLAN=(')[0]?.replace(/OWNER_PLAN=\(\n[\s\S]*?\n\)/, `OWNER_PLAN=(\n  'o/r 1 12 children=30,31 ${H}'\n)`), '', 'apply-owner-relabel.sh'],
+  ['Step 7.5（owner ラベル・子を持つ issue）', only('OWNER_PLAN=(')[0]?.replace(/OWNER_PLAN=\(\n[\s\S]*?\n\)/, `OWNER_PLAN=(\n  'o/r 1 12 children=30:human,31 ${H}'\n)`), '', 'apply-owner-relabel.sh'],
 ]
 
 function sandbox(kind, code) {
@@ -69,7 +69,7 @@ function runZsh(fence, pre, kind, code) {
   return { status: r.status, stderr: r.stderr ?? '', ghCalled: existsSync(join(dir, 'gh.log')) }
 }
 
-test('zsh: 4 つのフェンスが抽出でき、どれも status へ代入しない', { skip }, () => {
+test('zsh: 対象のフェンスがすべて抽出でき、どれも status へ代入しない', { skip }, () => {
   for (const [name, fence] of CASES) {
     assert.equal(typeof fence, 'string', `${name}: フェンスが見つからない`)
     assert.doesNotMatch(fence, /(^|[^A-Za-z0-9_])status=/m, `${name}: zsh では status が読み取り専用`)

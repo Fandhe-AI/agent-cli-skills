@@ -15,6 +15,7 @@
 //   label.failafter  --remove-label がラベルを消したうえで非ゼロを返す（反映後に通信が切れた状況の再現。label.fail は消さずに非ゼロ）
 //   subs_<n>.json / subs_<n>.fail  `gh api .../issues/<n>/sub_issues?per_page=100&page=<k>` の応答（1 ページ目。k ページ目は subs_<n>.p<k>.json、無ければ []）と失敗。
 //                  sub_issues の取得は対象の取得回数（get.count）に数えない
+//   sub_total      対象の sub_issues_summary.total（無ければ基底 JSON のまま。基底の既定は 0。欠落は targetExtra: { sub_issues_summary: undefined }）
 //   get_<k>.labelsbad  対象の k 回目の取得だけ labels が配列でない応答（jq の異常終了の再現）
 //   get_<k>.unlabel    対象の k 回目の取得の直前に、中身のラベル名を labels から消す（除去が非ゼロで終わり、少し遅れて反映される状況の再現）
 //   edit_body.mutate   --body-file の書き込みで、書いた本文に "<!-- x -->\n" を足して保存する（読み直しの不一致の再現）
@@ -118,8 +119,8 @@ case "$1" in
       jq --rawfile b "\${body}" '.body = $b | .labels = "bad"' "\${base}"
       exit 0
     fi
-    jq --rawfile b "\${body}" --rawfile l "\${D}/labels" \\
-      '.body = $b | .labels = ($l | split("\\n") | map(select(. != "")) | map({name: .}))' "\${base}"
+    jq --rawfile b "\${body}" --rawfile l "\${D}/labels" --argjson t "$(cat "\${D}/sub_total" 2>/dev/null || echo null)" \\
+      '.body = $b | .labels = ($l | split("\\n") | map(select(. != "")) | map({name: .})) | if $t == null then . else .sub_issues_summary.total = $t end' "\${base}"
     exit 0
     ;;
 esac
@@ -160,7 +161,7 @@ export function createIssueStub(fixture) {
   const withParent = (extra) => ('parent_issue_url' in extra ? {} : { parent_issue_url: parentUrl(2) })
   const others = { 1: { parent_issue_url: null }, 2: { parent_issue_url: parentUrl(1) }, ...f.others }
   const issues = {
-    [f.target]: { number: f.target, title: 'タスク', state: f.state, repository_url: REPO_URL, ...(f.isPr ? { pull_request: { url: 'x' } } : {}), ...withParent(f.targetExtra), ...f.targetExtra },
+    [f.target]: { number: f.target, title: 'タスク', state: f.state, repository_url: REPO_URL, sub_issues_summary: { total: 0, completed: 0 }, ...(f.isPr ? { pull_request: { url: 'x' } } : {}), ...withParent(f.targetExtra), ...f.targetExtra },
   }
   for (const [n, extra] of Object.entries(others)) {
     if (Number(n) === f.target) continue

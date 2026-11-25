@@ -62,10 +62,10 @@
 #   どれも通る）。このスクリプトは適用時に依存の全体を辿り直さないので、その循環は検知できず、ラベルを外した後に
 #   implement-issue-tree が循環を解くときに T の前提の辺を外し、人の結果を待たず着手しうる。SKILL.md Step 7.5 が、承認の
 #   直後に適用し、その間に同じツリーの本文の編集・ランを並行させないこと、適用後に implement-issue-tree の
-#   dryRun: true で対象が前提待ちで blocked になっていることを確かめることで補う。
-#   --no-prereq-needed で --children を渡さない呼び出しでは子を取得しない（子を持たない issue の経路）。取得済みの応答の
-#   sub_issues_summary.total が 1 以上なら exit 14 で止めるが、その項目の無い応答では子の有無を判定できない。
-#   --children の確認と除去の間に子が変わった場合、その変化は検知できない（除去後に子は取り直さない）。
+#   dryRun: true で、足した前提が対象外ラベルで待機し、対象の依存が外れていないことを確かめることで補う。
+#   --children を渡さない呼び出し（--prereq を含む）は子を取得せず、対象を取得したときの sub_issues_summary.total だけを見る
+#   （1 以上は exit 14、項目が無い・形が違えば exit 13）。どちらの確認も、確認とラベルの除去の間の子の変化は検知できない
+#   （除去後に子は取り直さない）。
 #   循環の検査は直接の循環（前提の本文が対象を指す）と祖先と Phase の順だけで、推移的な循環（前提 → 別の issue → 対象、前提の子孫が
 #   対象を指す等）は辿らない。phaseGate の待機を含む形も辿らない: 対象 T の前提 Q が、Q の Phase より前の Phase にある X を
 #   phaseGate で待ち、X の本文が T を依存に挙げていると、T → Q → X → T の循環になり、ゲートの辺（Q → X）が保護されるので
@@ -73,9 +73,6 @@
 #   --root のルートが、implement-issue-tree を実際に起動するときの parent と同じかは、このスクリプトから検査できない。ランを
 #   別の issue（部分木の issue やルートの親）から起動すると Phase の単位が変わり、この判定と一致しない。SKILL.md は Step 1 の
 #   ルートを Step 2 の --dry-run と Step 7.5 の適用の両方へ渡す。
-#   対象が子を持つ Phase 親（ルート直下の単位そのもの）のときは、後ろの Phase の前提も実際には効く（phaseGate の待機は
-#   前の単位の Phase 親自身を含まず、その子孫だけを待つので循環にならない）。それでも後ろの Phase の前提として exit 11 で
-#   止める（止める必要の無い前提まで止めるが、安全側に倒れるので変えない）。
 #
 # 対象外（変えない）:
 #   - 外すラベルは owner:human だけ。owner:joint は付け外しせず、owner:joint だけが付いた issue は
@@ -84,13 +81,15 @@
 #     だけ扱い、標準出力・標準エラーへ出さない。
 #
 # 使い方:
-#   apply-owner-relabel.sh --issue <n> --root <n> (--prereq <n>[,<n>…] | --no-prereq-needed [--children <n>[,<n>…]])
+#   apply-owner-relabel.sh --issue <n> --root <n> (--prereq <n>[,<n>…] | --no-prereq-needed [--children <n>[:human][,<n>[:human]…]])
 #                          (--expect-body-sha256 <hex> | --dry-run) [--repo <owner/name>]
 #   --children は子を持つ issue（受け入れ条件が子の完了の集約だけの親）を --no-prereq-needed で外すときの、承認時の
-#   子の番号の集合（正整数のカンマ区切り。対象自身は不可。--prereq とは併用できない。誤りは API 呼び出し前に exit 1）。
-#   渡すと、本文のハッシュの照合の後・ラベルを外す前（--dry-run でも）に対象の sub_issues を全ページ取り直し、
-#   子の番号の集合が --children と一致し（並びの順と重複は問わない）、子の全件（closed を含む）が同じリポジトリにあって
-#   owner:human を持つことを確かめる。確かめられなければ何も書かずに exit 13 / 14。ラベルが既に無い呼び出しは子を取得しない。
+#   子の集合（番号のカンマ区切り。承認時に owner:human を持っていた子は `<番号>:human`。対象自身は不可。--prereq とは
+#   併用できない。誤りは API 呼び出し前に exit 1）。渡すと、本文のハッシュの照合の後・ラベルを外す前（--dry-run でも）に
+#   対象の sub_issues を全ページ取り直し、件数が対象の sub_issues_summary.total と同じで、子の全件（closed を含む）が同じ
+#   リポジトリにあり、子の集合と owner:human を持つ子の集合の両方が承認時と一致する（並びの順は問わない）ことを確かめる。
+#   確かめられなければ何も書かずに exit 13 / 14。ラベルが既に無い呼び出しは子を確かめない。
+#   子を持つ issue の owner:human は --prereq では外せない（外すラベルがあれば、前提の取得より前に exit 14）。
 #   --issue / --root / --prereq は正整数（^[1-9][0-9]*$）。--prereq は前提にする issue の番号で、対象自身は指定できない。
 #   --root はツリーのルート（SKILL.md Step 1 で確定したルート）の番号で、両経路・--dry-run でも必須（欠落・空・値の無い
 #   --root は API 呼び出し前に exit 1）。--no-prereq-needed では形式だけを検証し、木は辿らない（Phase を判定しない）。
@@ -151,12 +150,13 @@
 #     前の Phase へ移すか、ラベルを残す。ツリー外の前提は、前提の issue をツリーに入れてから再判定する
 #  12 （このスクリプトは返さない）SKILL.md Step 7.5 のフェンス自身の失敗（このスクリプトが 3 レイアウトのどれにも
 #     見つからない）。何も起動していない。計画の要素の形式の誤り（改行を含む）は引数エラーと同じ exit 1
-#  13 子の全件を確かめられない（--no-prereq-needed だけ）。--children を渡した呼び出しで子（sub_issues）を取得できない・
-#     応答の形式が違う・10 ページを超える、または --children を渡さない呼び出しで sub_issues_summary の形式が違う。
-#     何も書き込まない。本文のハッシュと子の集合が承認時のままなら、同じ承認のまま再実行できる
-#  14 子が承認時と違う（--no-prereq-needed だけ）。--children を渡した呼び出しで子の集合が違う（増えた・減った・入れ替わった）、
-#     子に別リポジトリの issue がある、または owner:human の無い子がある（closed の子を含む）。または子を持つ issue
-#     （sub_issues_summary.total が 1 以上）に --children を渡していない。何も書き込まない。--dry-run・提案・承認からやり直す
+#  13 子の全件を確かめられない（両経路）。対象の sub_issues_summary.total が無い・形が違う、または --children を渡した呼び出しで
+#     子（sub_issues）を取得できない・応答の形が違う（JSON の文書が 1 つの配列でないものを含む）・件数が total と違う・
+#     10 ページを超える・解析のコマンドが失敗した。何も書き込まない。本文のハッシュと子の集合が承認時のままなら、同じ承認の
+#     まま再実行できる
+#  14 子が承認時と違う（両経路）。--children を渡した呼び出しで、子の集合（増えた・減った・入れ替わった）か owner:human を持つ
+#     子の集合（付いた・外れた。closed の子を含む）が違う、または子に別リポジトリの issue がある。または子を持つ issue
+#     （total が 1 以上）に --children を渡していない（--prereq を含む）。何も書き込まない。--dry-run・提案・承認からやり直す
 #
 # このスクリプトは単体実行用であり source しない。待機（sleep）は除去後の確認の再試行と、除去後にラベルが残って
 # 見えたときの取り直しだけで、1 回の実行で合わせて最大 2 回（1 回の待ちは OWNER_RELABEL_RETRY_WAIT 秒。既定の 1 秒なら
@@ -176,7 +176,7 @@ die() {
 }
 
 usage() {
-  echo "使い方: apply-owner-relabel.sh --issue <n> --root <n> (--prereq <n>[,<n>…] | --no-prereq-needed [--children <n>[,<n>…]]) (--expect-body-sha256 <hex> | --dry-run) [--repo <owner/name>]" >&2
+  echo "使い方: apply-owner-relabel.sh --issue <n> --root <n> (--prereq <n>[,<n>…] | --no-prereq-needed [--children <n>[:human][,<n>[:human]…]]) (--expect-body-sha256 <hex> | --dry-run) [--repo <owner/name>]" >&2
 }
 
 # ---- 引数検証（API 未実行） ----
@@ -241,12 +241,12 @@ if [[ "${HAVE_PREREQ}" -eq 1 ]]; then
   [[ -n "${PREREQ_ARG}" ]] || die 1 "--prereq は 1 件以上の番号が必要"
   [[ "${PREREQ_ARG}" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] || die 1 "--prereq は正整数のカンマ区切りで指定する"
 fi
-# --children は子を持つ issue（集約の親）を --no-prereq-needed で外すときの、承認時の子の集合
+# --children は子を持つ issue（集約の親）を --no-prereq-needed で外すときの、承認時の子の集合と owner:human の印
 if [[ "${HAVE_CHILDREN}" -eq 1 ]]; then
   [[ "${NO_PREREQ}" -eq 1 ]] || die 1 "--children は --no-prereq-needed とだけ併用できる"
-  [[ "${CHILDREN_ARG}" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] || die 1 "--children は正整数のカンマ区切りで指定する（1 件以上）"
+  [[ "${CHILDREN_ARG}" =~ ^[1-9][0-9]*(:human)?(,[1-9][0-9]*(:human)?)*$ ]] || die 1 "--children は <番号> か <番号>:human のカンマ区切りで指定する（1 件以上）"
   case ",${CHILDREN_ARG}," in
-    *",${ISSUE},"*) die 1 "--children に対象自身（#${ISSUE}）は指定できない" ;;
+    *",${ISSUE},"* | *",${ISSUE}:human,"*) die 1 "--children に対象自身（#${ISSUE}）は指定できない" ;;
   esac
 fi
 # owner/name 形式で、各要素が . と .. だけではないこと（API パスの正規化で別の場所を指すのを防ぐ）。
@@ -437,57 +437,73 @@ check_hash() {
   [[ "$1" == "${EXPECT}" ]] || die 5 "本文が承認時から変わっている（ハッシュ不一致）。何も変更しない。--dry-run・提案・承認からやり直す"
 }
 
+# subs_len <sub_issues の応答> <true|false>。応答が JSON の文書 1 つの配列で、各要素の番号が正整数（true なら repository_url と
+# labels の形も）であることを確かめ、件数を出す。文書が複数の応答を通すと、件数を数えられずページの途中で打ち切ってしまう。
+subs_len() {
+  local n
+  n=$(jq -ser --argjson full "$2" 'if length == 1 and (.[0] | type) == "array" and all(.[0][]; type == "object" and (.number | type) == "number" and .number >= 1
+      and .number == (.number | floor) and (($full | not) or ((.repository_url | type) == "string" and (.labels | type) == "array"
+      and all(.labels[]; type == "object" and (.name | type) == "string"))))
+    then .[0] | length else error("bad sub_issues") end' "$1" 2> /dev/null) || return 1
+  [[ "${n}" =~ ^[0-9]+$ ]] || return 1
+  printf '%s' "${n}"
+}
+
+# children_total <対象の JSON>。sub_issues_summary.total を TOTAL に入れる（API 呼び出しは増やさない）。無い・null・形が違えば
+# 子の有無を確かめられないので exit 13（子が無い扱いにしない）。
+TOTAL=""
+children_total() {
+  TOTAL=$(jq -er '.sub_issues_summary.total | if type == "number" and . >= 0 and . == floor then . else error("bad total") end' "$1" 2> /dev/null) || TOTAL=""
+  [[ "${TOTAL}" =~ ^[0-9]+$ ]] \
+    || die 13 "#${ISSUE} の sub_issues_summary が無いか形式が違う。子の有無を確かめられないので外さない。何も変更しない"
+}
+
 # verify_children。--children を渡したときだけ、ラベルを外す前（--dry-run でも）に呼ぶ。書き込みはしない。
-# 対象の sub_issues を全ページ取り直し（state で絞らない。closed の子も数える）、子の番号の集合が承認時の --children と
-# 一致し、子の全件が同じリポジトリにあって owner:human を持つことを確かめる。承認後に子が増えた・減った・入れ替わった・
-# 子から owner:human が外れた場合に、承認時の判定（子の完了の集約だけ）のまま親のラベルを外さないため。
-# 取得の失敗・応答の形の違いは exit 13、集合の違い・別リポジトリの子・owner:human の無い子は exit 14。
+# 対象の sub_issues を全ページ取り直し（state で絞らない。closed の子も数える）、`番号` か `番号:human` の集合として承認時の
+# --children と比べる。承認後に子が増えた・減った・入れ替わった・子の owner:human が付いた・外れた場合に、承認時の判定
+# （子の完了の集約だけ）のまま親のラベルを外さないため。終了コードの使い分けは冒頭コメントの 13・14。
 verify_children() {
-  local page=1 cj len got="${WORK}/children_got.txt" have="${WORK}/children_have.txt" want="${WORK}/children_want.txt"
+  local page=1 cj len n rc=0 got="${WORK}/children_got.txt" have="${WORK}/children_have.txt" want="${WORK}/children_want.txt"
+  children_total "${T1}"
   : > "${got}"
   while :; do
     cj="${WORK}/children_${page}.json"
     gh api "${API_BASE}/${ISSUE}/sub_issues?per_page=100&page=${page}" > "${cj}" 2> /dev/null \
       || die 13 "#${ISSUE} の子（sub_issues）を取得できない。子の全件を確かめられないので外さない。何も変更しない"
-    len=$(jq -er 'if type == "array" and all(.[]; type == "object" and (.number | type) == "number" and .number >= 1
-        and .number == (.number | floor) and (.repository_url | type) == "string" and (.labels | type) == "array"
-        and all(.labels[]; type == "object" and (.name | type) == "string"))
-      then length else error("bad sub_issues") end' "${cj}" 2> /dev/null) \
+    len=$(subs_len "${cj}" true) \
       || die 13 "#${ISSUE} の子（sub_issues）の応答の形式が違う。子の全件を確かめられないので外さない。何も変更しない"
-    # 1 行 1 件で「番号 same|other human|none」を書く（題名・本文は読まない）
-    jq -r --arg r "${REPO}" --arg l "${LABEL}" '.[] | [(.number | tostring),
-        (if (.repository_url | ascii_downcase | endswith("/repos/" + ($r | ascii_downcase))) then "same" else "other" end),
-        (if ([.labels[].name] | index($l)) != null then "human" else "none" end)] | join(" ")' \
+    # 1 行 1 件で「番号」か「番号:human」、別リポジトリの子は「other」を書く（題名・本文は読まない）
+    jq -r --arg r "${REPO}" --arg l "${LABEL}" '.[]
+        | if (.repository_url | ascii_downcase | endswith("/repos/" + ($r | ascii_downcase)) | not) then "other"
+          else (.number | tostring) + (if ([.labels[].name] | index($l)) != null then ":human" else "" end) end' \
       "${cj}" >> "${got}" 2> /dev/null || die 13 "#${ISSUE} の子（sub_issues）を読めない。外さない。何も変更しない"
     [[ "${len}" -ge 100 ]] || break
     page=$((page + 1))
     [[ "${page}" -le 10 ]] || die 13 "#${ISSUE} の子（sub_issues）が 10 ページを超え、全件を確かめられない。外さない。何も変更しない"
   done
-  # awk の異常終了も止まる側へ倒す（不一致の行が無いときだけ 0）
-  if ! awk '$2 != "same" { bad = 1 } END { exit bad }' "${got}"; then
-    die 14 "#${ISSUE} の子に別リポジトリの issue がある。子の全件を確かめられないので外さない。何も変更しない。--dry-run・提案・承認からやり直す"
-  fi
-  if ! awk '$3 != "human" { bad = 1 } END { exit bad }' "${got}"; then
-    die 14 "#${ISSUE} の子に ${LABEL} の無い issue がある（承認後に外れた・人の作業でない子が増えた等）。外さない。何も変更しない。--dry-run・提案・承認からやり直す"
-  fi
-  awk '{ print $1 }' "${got}" | LC_ALL=C sort -u > "${have}" || die 13 "#${ISSUE} の子の番号を並べられない。外さない。何も変更しない"
+  awk '$0 == "other" { bad = 1 } END { exit bad }' "${got}" || rc=$?
+  case "${rc}" in
+    0) ;;
+    1) die 14 "#${ISSUE} の子に別リポジトリの issue がある。子の全件を確かめられないので外さない。何も変更しない。--dry-run・提案・承認からやり直す" ;;
+    *) die 13 "#${ISSUE} の子のリポジトリを判定できない。外さない。何も変更しない" ;;
+  esac
+  LC_ALL=C sort -u "${got}" > "${have}" || die 13 "#${ISSUE} の子の番号を並べられない。外さない。何も変更しない"
   tr ',' '\n' <<< "${CHILDREN_ARG}" | LC_ALL=C sort -u > "${want}" || die 13 "承認時の子の番号を並べられない。外さない。何も変更しない"
+  # 重複を除いた件数で比べる（ページを送る間に並びが変わると、同じ子が 2 回出て別の子を取りこぼす）
+  n=$(awk 'END { print NR }' "${have}") || die 13 "#${ISSUE} の子の件数を数えられない。外さない。何も変更しない"
+  [[ "${n}" == "${TOTAL}" ]] \
+    || die 13 "#${ISSUE} の取得した子の件数（${n}）が sub_issues_summary.total（${TOTAL}）と違う。子の全件を確かめられないので外さない。何も変更しない"
   cmp -s "${have}" "${want}" \
-    || die 14 "#${ISSUE} の子の集合が承認時（--children）と違う（子が増えた・減った・入れ替わった）。外さない。何も変更しない。--dry-run・提案・承認からやり直す"
+    || die 14 "#${ISSUE} の子の集合か、${LABEL} を持つ子の集合が承認時（--children）と違う（子が増えた・減った・入れ替わった、子の ${LABEL} が付いた・外れた）。外さない。何も変更しない。--dry-run・提案・承認からやり直す"
 }
 
-# no_children_or_die <対象の JSON>。--children を渡さないときに呼ぶ。取得済みの応答の sub_issues_summary.total だけを見る
-# （API 呼び出しは増やさない）。1 以上なら子を持つ issue なので、子を確かめないまま外さず exit 14。項目はあるが形が違えば
-# exit 13。項目が無い応答は判定できないので従来どおり進む（冒頭の残余リスク）。
+# no_children_or_die <対象の JSON>。--children を渡さない呼び出し（--prereq を含む）でラベルを外す前に呼ぶ。取得済みの応答の
+# sub_issues_summary.total だけを見て、1 以上なら子を持つ issue なので、子を確かめないまま外さず exit 14。
 no_children_or_die() {
-  local total
-  total=$(jq -er 'if .sub_issues_summary == null then 0
-    elif (.sub_issues_summary | type) == "object" and (.sub_issues_summary.total | type) == "number"
-      and .sub_issues_summary.total >= 0 and .sub_issues_summary.total == (.sub_issues_summary.total | floor)
-    then .sub_issues_summary.total else error("bad sub_issues_summary") end' "$1" 2> /dev/null) \
-    || die 13 "#${ISSUE} の sub_issues_summary の形式が違う。子の有無を確かめられないので外さない。何も変更しない"
-  [[ "${total}" == "0" ]] \
-    || die 14 "#${ISSUE} は子を持つが --children（承認時の子の集合）が渡されていない（承認後に子が増えたことがある）。外さない。何も変更しない。--dry-run・提案・承認からやり直す"
+  local why="--children（承認時の子の集合）が渡されていない（承認後に子が増えたことがある）"
+  [[ "${NO_PREREQ}" -eq 1 ]] || why="前提を追記する経路（--prereq）では子を確かめられない（承認後に子が増えたことがある）"
+  children_total "$1"
+  [[ "${TOTAL}" == "0" ]] || die 14 "#${ISSUE} は子を持つが、${why}。外さない。何も変更しない。--dry-run・提案・承認からやり直す"
 }
 
 # ---- 対象の取得 ----
@@ -542,6 +558,9 @@ if [[ "${NO_PREREQ}" -eq 1 ]]; then
   emit applied unchanged removed
   exit 0
 fi
+
+# 子を持つ issue は、前提の取得より前に止める（この経路では子を確かめられない）
+[[ "${HAS_HUMAN}" -eq 0 ]] || no_children_or_die "${T1}"
 
 # 前提にする issue は実在する issue でなければならない（番号の打ち間違いで存在しない前提を書かない）。
 for p in ${PREREQS}; do
@@ -660,8 +679,7 @@ while :; do
   SJ="${WORK}/root_subs_${page}.json"
   gh api "${API_BASE}/${ROOT}/sub_issues?per_page=100&page=${page}" > "${SJ}" 2> /dev/null \
     || die 2 "ルート #${ROOT} の sub_issues を取得できない（Phase の順を確定できない）。何も書かない"
-  len=$(jq -er 'if type == "array" and all(.[]; type == "object" and (.number | type) == "number" and .number >= 1 and .number == (.number | floor))
-    then length else error("bad sub_issues") end' "${SJ}" 2> /dev/null) \
+  len=$(subs_len "${SJ}" false) \
     || die 2 "ルート #${ROOT} の sub_issues の応答の形式が違う（Phase の順を確定できない）。何も書かない"
   jq -r --arg r "${REPO}" '.[] | select((.repository_url // "") | ascii_downcase | endswith("/repos/" + ($r | ascii_downcase))) | .number' \
     "${SJ}" >> "${ROOT_SUBS}" 2> /dev/null || die 2 "ルート #${ROOT} の sub_issues を読めない。何も書かない"

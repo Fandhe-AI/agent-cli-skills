@@ -10,7 +10,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createIssueStub } from './lib/gh-issue-stub.mjs'
@@ -1016,9 +1016,6 @@ test('冒頭コメントに終了コード 10・除去後の再確認・条件�
   assert.match(header, /推移的な循環（前提 → 別の issue → 対象、前提の子孫が\n# +対象を指す等）は辿らない/)
   // phaseGate の待機を含む推移的な循環（T → Q → X → T）も辿らず、SKILL.md Step 2 の判定に任せる
   assert.match(header, /phaseGate の待機を含む形も辿らない: 対象 T の前提 Q が、Q の Phase より前の Phase にある X を\n# +phaseGate で待ち、X の本文が T を依存に挙げていると、T → Q → X → T の循環になり/)
-  // 子を持つ Phase 親が対象のときは止める必要の無い前提まで止める（安全側なので変えない）
-  assert.match(header, /対象が子を持つ Phase 親（ルート直下の単位そのもの）のときは、後ろの Phase の前提も実際には効く/)
-  assert.match(header, /安全側に倒れるので変えない/)
 })
 
 // ---- Phase ゲートで外れる前提（後ろの Phase の前提）・Phase の順を確定できない前提 ----
@@ -1089,6 +1086,8 @@ test('前提の祖先・ルートの sub_issues を取得できない・応答�
     ['前提の親の取得失敗', { others: { 20: PH(31) } }, null],
     ['sub_issues の取得失敗', {}, (s) => s.flag('subs_1.fail')],
     ['sub_issues が配列でない', {}, (s) => s.set('subs_1.json', '{"message":"x"}')],
+    ['sub_issues が複数の JSON 文書', {}, (s) => s.set('subs_1.json', '[{"number":2,"repository_url":"https://api.github.com/repos/o/r"}]\n[]')],
+    ['sub_issues の応答が空', {}, (s) => s.set('subs_1.json', '')],
     ['sub_issues の要素の番号が数でない', {}, (s) => s.set('subs_1.json', '[{"number":"2","repository_url":"https://api.github.com/repos/o/r"}]')],
   ]
   for (const [name, fx, setup] of cases) {
@@ -1399,18 +1398,37 @@ test('--prereq で対象の題名が文字列でない → exit 2（応答の形
 })
 
 // ---- 子を持つ issue（--children）: ラベルを外す直前に子の全件を取り直す ----
-// 承認時の子の集合（--children）と、適用時に取り直した子の全件（全ページ）が一致し、子の全件（closed を含む）に owner:human が
-// 付いていることを確かめてから外す。取得できない・応答の形が違えば exit 13、集合の違い・別リポジトリの子・owner:human の
-// 無い子は exit 14 で、どれもラベルも本文も変えない。--children を渡さない呼び出し（子を持たない issue の経路）は子を取得しない。
+// 承認時の子（--children。番号と、owner:human を持っていた子の印 `:human`）と、適用時に取り直した子の全件（全ページ・closed を
+// 含む）が、番号の集合でも owner:human を持つ子の集合でも一致することを確かめてから外す。取得できない・応答の形が違う・件数が
+// 対象の sub_issues_summary.total と違えば exit 13、集合の違い・別リポジトリの子は exit 14 で、どれもラベルも本文も変えない。
+// --children を渡さない呼び出し（--prereq を含む）は子を取得せず、対象の sub_issues_summary.total だけを見る。
 const SUBS5 = /^api repos\/o\/r\/issues\/5\/sub_issues\?per_page=100&page=[0-9]+$/
 const kid = (number, labels = ['owner:human'], extra = {}) => ({ number, state: 'open', repository_url: 'https://api.github.com/repos/o/r', labels: labels.map((name) => ({ name })), ...extra })
-const kids = (list) => (s) => s.set('subs_5.json', JSON.stringify(list))
-const CHILDREN = [...NOPRE, '--children', '30,31']
+// 応答の文字列のまま置く（total は対象の sub_issues_summary.total）
+const kidsRaw = (text, total) => (s) => {
+  s.set('subs_5.json', text)
+  s.set('sub_total', String(total))
+}
+const kids = (list, total = list.length) => kidsRaw(JSON.stringify(list), total)
+const withChildren = (v) => [...NOPRE, '--children', v]
+const CHILDREN = withChildren('30:human,31:human')
+const issueCalls = (r) => r.log.filter((l) => /^issue /.test(l)).length
+// --dry-run の経路は同じ関数を通るので、3 件に 1 件だけ両方流す（実行時間を抑える）
+const dryToo = (i) => (i % 3 === 0 ? [[], ['--dry-run']] : [[]])
+// 何も書かずに止まったこと
+const untouched = (r, status, name) => {
+  assert.equal(r.status, status, `${name}: ${r.stderr}`)
+  assert.equal(issueCalls(r), 0, name)
+  assert.deepEqual(r.labels, ['owner:human'], name)
+}
 
-test('--children: 子の全件が承認時の集合と一致し全件に owner:human があれば、取り直してから外す（並びの順は問わない・closed の子も数える）', () => {
-  for (const approved of ['30,31', '31,30']) {
-    const r = run([...NOPRE, '--children', approved], { body: 'x\n' }, kids([kid(30), kid(31, ['owner:human', 'phase:2'], { state: 'closed' })]))
-    assert.equal(r.status, 0, r.stderr)
+test('--children: 子の集合と owner:human を持つ子の集合が承認時と一致すれば、取り直してから外す（並びの順は問わない・closed の子も数える・混在と全部エージェントの子も通る）', () => {
+  const human = [kid(30), kid(31, ['owner:human', 'phase:2'], { state: 'closed' })]
+  const mixed = [kid(30), kid(31, ['owner:joint'])]
+  const agent = [kid(30, ['phase:2']), kid(31, [], { state: 'closed' })]
+  for (const [approved, list] of [['30:human,31:human', human], ['31:human,30:human', human], ['30:human,31', mixed], ['31,30:human', mixed], ['30,31', agent]]) {
+    const r = run(withChildren(approved), { body: 'x\n' }, kids(list))
+    assert.equal(r.status, 0, `${approved}: ${r.stderr}`)
     assert.equal(r.stdout.trim(), 'result=applied issue=5 prereqs=none body=unchanged label=removed')
     assert.deepEqual(r.labels, [])
     const fetched = idx(r.log, SUBS5)
@@ -1421,81 +1439,98 @@ test('--children: 子の全件が承認時の集合と一致し全件に owner:h
 })
 
 test('--children: 子の取得に失敗・応答の形が違う → exit 13、ラベルも本文も変えない（--dry-run も同じ）', () => {
+  const two = (t) => kidsRaw(t, 2)
   const bad = [
     ['取得の失敗', (s) => s.flag('subs_5.fail')],
-    ['配列でない', (s) => s.set('subs_5.json', '{"number":30}')],
-    ['JSON でない', (s) => s.set('subs_5.json', 'x')],
+    ['配列でない', two('{"number":30}')],
+    ['JSON でない', two('x')],
+    ['応答が空', two('')],
     ['labels が配列でない', kids([kid(30), { ...kid(31), labels: 'owner:human' }])],
     ['labels がオブジェクト', kids([kid(30), { ...kid(31), labels: { a: { name: 'owner:human' } } }])],
     ['番号が数値でない', kids([kid(30), { ...kid(31), number: '31' }])],
     ['repository_url が無い', kids([kid(30), { number: 31, labels: [{ name: 'owner:human' }] }])],
+    // 文書が 2 つの応答を 1 ページ目の終わりと読むと、続きの子を見ずに外してしまう
+    ['複数の JSON 文書（配列 2 つ）', two(`${JSON.stringify([kid(30)])}\n${JSON.stringify([kid(31)])}`)],
+    ['複数の JSON 文書（配列と空配列）', two(`${JSON.stringify([kid(30), kid(31)])}\n[]`)],
   ]
-  for (const [name, setup] of bad) {
-    for (const extra of [[], ['--dry-run']]) {
+  for (const [i, [name, setup]] of bad.entries()) {
+    for (const extra of dryToo(i)) {
       const r = run([...CHILDREN, ...extra], { body: 'x\n' }, setup)
-      assert.equal(r.status, 13, `${name} ${extra}: ${r.stderr}`)
-      assert.equal(count(r.log, REMOVE), 0, name)
-      assert.equal(r.log.filter((l) => /^issue /.test(l)).length, 0, name)
-      assert.deepEqual(r.labels, ['owner:human'], name)
+      untouched(r, 13, `${name} ${extra}`)
       assert.match(r.stderr, /子/, name)
     }
   }
 })
 
-test('--children: 子の集合が承認時と違う・別リポジトリの子・owner:human の無い子 → exit 14、ラベルも本文も変えない（--dry-run も同じ）', () => {
+test('--children: 取得した子の件数が sub_issues_summary.total と違う → exit 13、ラベルも本文も変えない（--dry-run も同じ）', () => {
+  const both = [kid(30), kid(31)]
   const bad = [
-    ['子が増えた', [kid(30), kid(31), kid(32)]],
-    ['子が減った', [kid(30)]],
-    ['子が入れ替わった', [kid(30), kid(33)]],
-    ['子が 0 件', []],
-    ['owner:human の無い子', [kid(30), kid(31, ['phase:2'])]],
-    ['owner:joint だけの子', [kid(30), kid(31, ['owner:joint'])]],
-    ['owner:human の無い closed の子', [kid(30), kid(31, [], { state: 'closed' })]],
-    ['別リポジトリの子', [kid(30), kid(31, ['owner:human'], { repository_url: 'https://api.github.com/repos/o/other' })]],
+    ['取得が足りない', kids(both, 3)],
+    ['取得が多い', kids(both, 1)],
+    ['同じ番号が 2 回（ページ送りの間の並び替えで 1 件を取りこぼした）', kids([...both, kid(31)])],
   ]
-  for (const [name, list] of bad) {
-    for (const extra of [[], ['--dry-run']]) {
-      const r = run([...CHILDREN, ...extra], { body: 'x\n' }, kids(list))
-      assert.equal(r.status, 14, `${name} ${extra}: ${r.stderr}`)
-      assert.equal(count(r.log, REMOVE), 0, name)
-      assert.equal(r.log.filter((l) => /^issue /.test(l)).length, 0, name)
-      assert.deepEqual(r.labels, ['owner:human'], name)
-    }
+  for (const [name, setup] of bad) {
+    for (const extra of [[], ['--dry-run']]) untouched(run([...CHILDREN, ...extra], { body: 'x\n' }, setup), 13, `${name} ${extra}`)
+  }
+})
+
+test('--children: 子の集合か owner:human を持つ子の集合が承認時と違う・別リポジトリの子 → exit 14、ラベルも本文も変えない（--dry-run も同じ）', () => {
+  const both = '30:human,31:human'
+  const bad = [
+    ['子が増えた', both, [kid(30), kid(31), kid(32)]],
+    ['子が減った', both, [kid(30)]],
+    ['子が入れ替わった', both, [kid(30), kid(33)]],
+    ['子が 0 件', both, []],
+    ['owner:human が外れた子', both, [kid(30), kid(31, ['phase:2'])]],
+    ['owner:joint に替わった子', both, [kid(30), kid(31, ['owner:joint'])]],
+    ['owner:human が外れた closed の子', both, [kid(30), kid(31, [], { state: 'closed' })]],
+    ['owner:human が付いた子', '30:human,31', [kid(30), kid(31)]],
+    ['owner:human を持つ子が入れ替わった', '30:human,31', [kid(30, []), kid(31)]],
+    ['全部エージェントの子に owner:human が付いた', '30,31', [kid(30, []), kid(31)]],
+    ['承認時の印が食い違う重複', '30:human,30,31:human', [kid(30), kid(31)]],
+    ['別リポジトリの子', both, [kid(30), kid(31, ['owner:human'], { repository_url: 'https://api.github.com/repos/o/other' })]],
+  ]
+  for (const [i, [name, approved, list]] of bad.entries()) {
+    for (const extra of dryToo(i)) untouched(run([...withChildren(approved), ...extra], { body: 'x\n' }, kids(list)), 14, `${name} ${extra}`)
   }
 })
 
 test('--children: 子はページを送って全件を取り直す（100 件の次のページの子も数える）', () => {
   const first = Array.from({ length: 100 }, (_, i) => kid(100 + i))
-  const approved = [...first.map((k) => k.number), 300].join(',')
-  const setup = (s) => {
-    s.set('subs_5.json', JSON.stringify(first))
-    s.set('subs_5.p2.json', JSON.stringify([kid(300)]))
+  const approved = [...first.map((k) => `${k.number}:human`), '300:human'].join(',')
+  const setup = (labels) => (s) => {
+    kids(first, 101)(s)
+    s.set('subs_5.p2.json', JSON.stringify([kid(300, labels)]))
   }
-  const ok = run([...NOPRE, '--children', approved], { body: 'x\n' }, setup)
+  const ok = run(withChildren(approved), { body: 'x\n' }, setup(['owner:human']))
   assert.equal(ok.status, 0, ok.stderr)
   assert.equal(count(ok.log, SUBS5), 2, '2 ページ目まで取得する')
-  // 2 ページ目の子が owner:human を持たなければ止まる（1 ページ目だけで判定しない）
-  const ng = run([...NOPRE, '--children', approved], { body: 'x\n' }, (s) => {
-    s.set('subs_5.json', JSON.stringify(first))
-    s.set('subs_5.p2.json', JSON.stringify([kid(300, [])]))
-  })
-  assert.equal(ng.status, 14, ng.stderr)
-  assert.equal(count(ng.log, REMOVE), 0)
+  // 2 ページ目の子の owner:human が承認時と違えば止まる（1 ページ目だけで判定しない）
+  untouched(run(withChildren(approved), { body: 'x\n' }, setup([])), 14, '2 ページ目')
 })
 
-test('--children: --dry-run は子を確かめても書き込まず、本文のハッシュの不一致は子の確認より先に exit 5', () => {
+test('--children: awk の異常終了は exit 13（別リポジトリの子があると言い切らない）', () => {
+  const r = run(CHILDREN, { body: 'x\n' }, (s) => {
+    kids([kid(30), kid(31)])(s)
+    writeFileSync(join(s.dir, 'awk'), '#!/bin/sh\nexit 2\n', { mode: 0o755 })
+  })
+  untouched(r, 13, 'awk')
+})
+
+test('--children: --dry-run は子を確かめても書き込まず、本文のハッシュの不一致は子の取得より先に exit 5', () => {
   const dry = run([...CHILDREN, '--dry-run'], { body: 'x\n' }, kids([kid(30), kid(31)]))
   assert.equal(dry.status, 0, dry.stderr)
   assert.equal(dry.stdout.trim(), `result=dry-run issue=5 prereqs=none body=unchanged label=would-remove\nbody_sha256=${sha('x\n')}`)
   assert.equal(count(dry.log, SUBS5), 1)
-  assert.equal(dry.log.filter((l) => /^issue /.test(l)).length, 0)
-  const stale = run(CHILDREN, { body: 'x\n' }, kids([kid(30), kid(31)]), { expect: OLD })
-  assert.equal(stale.status, 5)
-  assert.equal(count(stale.log, REMOVE), 0)
+  assert.equal(issueCalls(dry), 0)
+  // 子も承認時と違う組にする（子を先に確かめると exit 14 になる）
+  const stale = run(CHILDREN, { body: 'x\n' }, kids([kid(30), kid(31, [])]), { expect: OLD })
+  untouched(stale, 5, 'ハッシュの不一致')
+  assert.equal(count(stale.log, SUBS5), 0)
 })
 
 test('--children を渡さない呼び出し・ラベルが既に無い呼び出しは子を取得しない（子を持たない issue の経路は変えない）', () => {
-  const leaf = run(NOPRE, { body: 'x\n' }, kids([kid(30, [])]))
+  const leaf = run(NOPRE, { body: 'x\n' }, kids([kid(30, [])], 0))
   assert.equal(leaf.status, 0, leaf.stderr)
   assert.equal(count(leaf.log, SUBS5), 0)
   const absent = run(CHILDREN, { body: 'x\n', labels: [] }, kids([kid(30, [])]))
@@ -1504,38 +1539,39 @@ test('--children を渡さない呼び出し・ラベルが既に無い呼び出
   assert.equal(count(absent.log, SUBS5), 0)
 })
 
-test('--no-prereq-needed を --children なしで渡しても、応答の sub_issues_summary.total が 1 以上なら exit 14、形が違えば exit 13（子は取得しない・何も書かない）', () => {
+test('sub_issues_summary が無い・null・形が違う → 両経路とも exit 13（子の有無を確かめられない。--children つき・--dry-run も同じ）', () => {
+  const bad = [null, 'x', [], {}, { total: null }, { total: '1' }, { total: -1 }, { total: 1.5 }, { total: true }].map((v) => [v, NOPRE])
+  for (const args of [NOPRE, CHILDREN, ARGS]) bad.push([undefined, args], [undefined, [...args, '--dry-run']])
+  for (const [sub_issues_summary, args] of bad) {
+    const r = run(args, { body: 'x\n', targetExtra: { sub_issues_summary } }, (s) => s.set('subs_5.json', JSON.stringify([kid(30), kid(31)])))
+    untouched(r, 13, `${JSON.stringify(sub_issues_summary)} ${args}`)
+    assert.equal(count(r.log, SUBS5), 0)
+  }
+})
+
+test('--children なしで対象の子が 1 件以上 → 両経路とも exit 14（子も前提も取得しない・何も書かない・経路に合う文言）', () => {
+  const targetExtra = { sub_issues_summary: { total: 1, completed: 1 } }
   for (const extra of [[], ['--dry-run']]) {
-    const parent = run([...NOPRE, ...extra], { body: 'x\n', targetExtra: { sub_issues_summary: { total: 1, completed: 0 } } })
-    assert.equal(parent.status, 14, `${extra}: ${parent.stderr}`)
-    assert.match(parent.stderr, /--children/)
-    for (const sub_issues_summary of ['x', { total: '1' }, { total: -1 }, { total: 1.5 }, {}]) {
-      const r = run([...NOPRE, ...extra], { body: 'x\n', targetExtra: { sub_issues_summary } })
-      assert.equal(r.status, 13, `${JSON.stringify(sub_issues_summary)} ${extra}: ${r.stderr}`)
-      assert.equal(r.log.filter((l) => /^issue /.test(l)).length, 0)
-      assert.deepEqual(r.labels, ['owner:human'])
-    }
-    assert.equal(parent.log.filter((l) => /^issue /.test(l)).length, 0)
-    assert.equal(count(parent.log, SUBS5), 0)
-    assert.deepEqual(parent.labels, ['owner:human'])
+    const nopre = run([...NOPRE, ...extra], { body: 'x\n', targetExtra })
+    untouched(nopre, 14, `NOPRE ${extra}`)
+    assert.match(nopre.stderr, /--children/)
+    const pre = run([...ARGS, ...extra], { body: 'x\n', targetExtra })
+    untouched(pre, 14, `ARGS ${extra}`)
+    assert.match(pre.stderr, /--prereq/)
+    assert.doesNotMatch(pre.stderr, /--children/, '--prereq と併用できない引数を促さない')
+    assert.equal(count(pre.log, /\/issues\/20$/), 0, '前提の取得より前に止まる')
+    for (const r of [nopre, pre]) assert.equal(count(r.log, SUBS5), 0)
   }
-  // 陽性対照: 子が 0 件、または項目が無い応答は従来どおり外す
-  for (const targetExtra of [{ sub_issues_summary: { total: 0, completed: 0 } }, {}]) {
-    const r = run(NOPRE, { body: 'x\n', targetExtra })
-    assert.equal(r.status, 0, r.stderr)
-    assert.deepEqual(r.labels, [])
-  }
+  // 外すラベルが無ければ、子を持つ issue でも確かめない（書くものが無い）
+  const absent = run(ARGS, { body: `## 前提\n\n- #${20}\n`, labels: [], targetExtra })
+  assert.equal(absent.status, 0, absent.stderr)
+  assert.match(absent.stdout, /result=unchanged/)
 })
 
 test('--children の誤り（--prereq との併用・形式不正・対象自身・空）は API 呼び出し前に exit 1', () => {
   for (const args of [
     [...ARGS, '--children', '30'],
-    [...NOPRE, '--children', ''],
-    [...NOPRE, '--children', '30,,31'],
-    [...NOPRE, '--children', '0'],
-    [...NOPRE, '--children', '30;id'],
-    [...NOPRE, '--children', '$(id)'],
-    [...NOPRE, '--children', '30,5'],
+    ...['', '30,,31', '0', '30;id', '$(id)', '30,5', '30,5:human', '5:human,30', ':human', '30:', '30:Human', '30:humans', '30:human:human', '30 :human', '30:human,', '30:joint'].map(withChildren),
     [...NOPRE, '--children'],
   ]) {
     const r = run(args, { body: 'x\n' }, kids([kid(30)]))
@@ -1544,19 +1580,22 @@ test('--children の誤り（--prereq との併用・形式不正・対象自身
   }
 })
 
-test('/bin/bash（3.2）でも、子の一致は exit 0、集合の違いは exit 14、取得失敗は exit 13', () => {
+test('/bin/bash（3.2）でも、子の一致は exit 0、集合の違いは exit 14、取得失敗と件数の違いは exit 13、--prereq で子を持つ対象は exit 14', () => {
   const b = { bash: '/bin/bash' }
   assert.equal(run(CHILDREN, { body: 'x\n' }, kids([kid(31), kid(30)]), b).status, 0)
+  assert.equal(run(withChildren('30:human,31'), { body: 'x\n' }, kids([kid(31, []), kid(30)]), b).status, 0)
   assert.equal(run(CHILDREN, { body: 'x\n' }, kids([kid(30), kid(31), kid(32)]), b).status, 14)
   assert.equal(run(CHILDREN, { body: 'x\n' }, kids([kid(30), kid(31, [])]), b).status, 14)
   assert.equal(run(CHILDREN, { body: 'x\n' }, (s) => s.flag('subs_5.fail'), b).status, 13)
+  assert.equal(run(CHILDREN, { body: 'x\n' }, kids([kid(30), kid(31)], 3), b).status, 13)
+  assert.equal(run(ARGS, { body: 'x\n' }, kids([kid(30)]), b).status, 14)
 })
 
-test('冒頭コメントに終了コード 13・14 と、--children を渡さない呼び出しは子を確かめない残余リスクを書く', () => {
+test('冒頭コメントに終了コード 13・14 と、--children を渡さない呼び出しは子を取得しない残余リスクを書く', () => {
   const header = readFileSync(SCRIPT, 'utf8').split('\nset -euo')[0]
-  assert.match(header, /^# {2}13 /m)
-  assert.match(header, /^# {2}14 /m)
-  assert.match(header, /--children を渡さない呼び出しでは子を取得しない/)
+  assert.match(header, /^# {2}13 子の全件を確かめられない（両経路）/m)
+  assert.match(header, /^# {2}14 子が承認時と違う/m)
+  assert.match(header, /--children を渡さない呼び出し（--prereq を含む）は子を取得せず/)
 })
 
 // ---- 本文の末尾の単独 CR（--prereq）: CRLF と同じに扱って LF を補わない ----
