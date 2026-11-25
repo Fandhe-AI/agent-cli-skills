@@ -763,8 +763,10 @@ fi
 `waiting_on` はその人手 issue 自身の前提のうち open でツリー内のもの、`waiting_outside` はツリー外（ルートの子孫でない同じ
 リポジトリの issue）で open のもの。ツリー外の前提はスクリプトが `issues/<N>` を読んで state を確かめる（読めなければ exit 3）。
 並びは、未完了の前提（ツリー内・ツリー外のどちらか）が無いもの → 有るもの、その中で依存する後続 issue 数の多い順（同じなら番号の小さい順）。
-表の並びは実行時の着手の可否とは条件が違う。ルートの祖先を前提に書いた issue は表では完了待ちに並ぶが、implement-issue-tree は
-その前提を待たない（祖先の連なりを確かめられなければ、祖先も待つ側に倒す）。
+表の並びは実行時の着手の可否とは条件が違う。open なルート自身・ツリー内の自分の祖先（Phase 親など）・ルートの祖先を前提に書いた
+人手 issue は表では完了待ちに並ぶ（自分の祖先は `waiting_on`、ルート自身とルートの祖先は `waiting_outside` に出る）が、implement-issue-tree は
+その前提を待たない。待つ側に倒れ得るのはルートの祖先だけで、祖先の連なりを確かめられなかったときである（ルート自身とツリー内の
+祖先は、取得したツリーの親子関係で見分ける）。
 
 **終了コード**（エラーメッセージは stderr。0 以外では stdout に何も出さない）
 
@@ -820,7 +822,7 @@ close した直後も B は A の完了を待つ。A に別の未完了の前提
 （human-blockers.sh の出力が humans=0 なら、表の代わりに「人手ラベル付きの open issue は 0 件」と書く〔着手できるとは書かない。着手の可否と件数は次のアクションの見積りで確かめる〕。終了コードが 0 でなければ、表の代わりに「未計測（理由）」と書く）
 
 ### 次のアクション
-- 見積り: implement-issue-tree スキルにルート issue 番号と `dryRun: true` を渡し、着手の見込み（`startable`。`startable.readyNow` が今すぐ着手できる件数、`startable.count` は着手したものがすべて成功する前提の実行全体の着手見込みで、先の着手が済んでから着手できるようになる下流を含む）と blocked になる件数（`blocked`。対象外ラベルで待つ `skippedLabel` を含む）を確かめる。`skippedLabel` は `skipLabels` を渡したときだけ返り、件数の `count` と先頭最大 5 件の番号の `first` だけを持つ（全件の一覧ではない。人手ラベル付きの open issue が 0 件なら `count` は 0）。ただし、返り値の `skippedLabels.unknown`（一覧を取れなかった対象外ラベルの名前）が空でなければ、それはラベルを観測できなかった待機で、人の作業待ちではない（ラベルの有無によらず open な issue がすべて `skippedLabel` に数えられ、`startable.readyNow` は 0 になる）。先にそれを確かめ、見積りを再実行して取り直す。数える範囲も人の作業の表と違い得る（`skippedLabel` は状態ファイルで done になった issue を除いた実行対象から数え、表はラベル付きの open issue をすべて載せる）ので、表の行と 1 件ずつ照合しない。`dryRun` は状態ファイル・worktree・PR・issue へ何も書かない見積りで、`notifyBlocked: true` を付けてもコメントしない。引数は下の実装消化と同じにする（`skipLabels` を外すと人手 issue が着手できる側に数えられ、本実行と件数がずれる）
+- 見積り: implement-issue-tree スキルにルート issue 番号と `dryRun: true` を渡し、着手の見込み（`startable`。`startable.readyNow` が今すぐ着手できる件数、`startable.count` は着手したものがすべて成功する前提の実行全体の着手見込みで、先の着手が済んでから着手できるようになる下流を含む）と blocked になる件数（`blocked`。対象外ラベルで待つ `skippedLabel` を含む）を確かめる。`skippedLabel` は `skipLabels` を渡したときだけ返り、件数の `count` と先頭最大 5 件の番号の `first` だけを持つ（全件の一覧ではない。人手ラベル付きの open issue が 0 件なら `count` は 0）。ただし、返り値の `skippedLabels.unknown`（一覧を取れなかった対象外ラベルの名前）が空でなければ、それはラベルを観測できなかった待機で、人の作業待ちではない（ラベルの有無によらず open な issue がすべて `skippedLabel` に数えられ、`startable.readyNow` は 0 になる）。先にそれを確かめ、見積りを再実行して取り直す。数える範囲も人の作業の表と違い得る（ルート自身に対象外ラベルがあれば `skippedLabel` は数えるが、人の作業の表はルート自身を載せない）ので、表の行と 1 件ずつ照合しない。対象外ラベルで待つ issue の全番号が要るときは、返り値の `skippedLabels.matched`（先頭 5 件に切らない全番号）を見る。`dryRun` は状態ファイル・worktree・PR・issue へ何も書かない見積りで、`notifyBlocked: true` を付けてもコメントしない。引数は下の実装消化と同じにする（`skipLabels` を外すと人手 issue が着手できる側に数えられ、本実行と件数がずれる）
 - 着手できる issue が無いとき: 見積りの `startable.readyNow` が 0 なら、本実行の前に `blocked` の内訳（`skippedLabel`・`outOfTree`・`phaseGate`・`downstream` 等）を確かめ、人の作業か前提の状態を片付ける（人手 issue の close、ツリー外の前提 issue の close、`phaseGate` の見直し等）。`skippedLabels.unknown` が空でなければ、片付けるより先に上の見積りを再実行してラベルの一覧を取り直す
 - 実装消化: 見積りの `startable.readyNow` を確かめてから（人手ラベル付きの open issue が 0 件でも省かない）、implement-issue-tree スキルに ルート issue 番号を渡す（見積りと同じ引数から `dryRun` だけを外す）。`owner:human` を使った場合と、ツリーに既存の `owner:joint` が残る場合は `skipLabels: ["owner:human","owner:joint"]`（待ち一覧をルートへ通知するなら `notifyBlocked: true` も）を付ける。`owner:joint` を一度も使っていないリポジトリにはこのラベルが無く、implement-issue-tree が存在しないラベルとして警告する（`skippedLabels.absent`）が、想定どおりで無害である（ツリーに既存の `owner:joint` を取りこぼさないために固定で渡す）
 - ツリー更新: update-issue-tree スキルでトラッキング issue を棚卸しする

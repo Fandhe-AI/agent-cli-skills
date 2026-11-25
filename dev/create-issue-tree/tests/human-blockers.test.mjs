@@ -210,6 +210,29 @@ test('(c2) ツリー外の前提だけが残る人手も「前提あり」の組
   } finally { cleanup(ctx) }
 })
 
+test('(c5) 祖先かどうかは見分けない: ツリー内の自分の祖先（Phase 親）は waiting_on に、ルート自身とルートの祖先は waiting_outside に出す', () => {
+  const ctx = setup(treeDb([
+    issue(461, { title: 'chore: 人', labels: ['owner:human'], body: needs(PHASE, ROOT, 496) }),
+  ], { extra: [issue(496, { title: 'chore: ルートの親' })], links: { 496: [ROOT] } }))
+  try {
+    const r = run(ctx)
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.rows, [{ number: 461, title: 'chore: 人', advances: 0, waiting_on: [PHASE], waiting_outside: [ROOT, 496] }])
+  } finally { cleanup(ctx) }
+})
+
+test('(c6) ルート自身の人手ラベルは表に載せない（implement-issue-tree の実行キューとは範囲が違う）', () => {
+  const db = treeDb([issue(471, { title: 'chore: 人', labels: ['owner:human'] })])
+  db.issues[ROOT].labels = ['owner:human']
+  const ctx = setup(db)
+  try {
+    const r = run(ctx)
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.rows.map((x) => x.number), [471])
+    assert.equal(r.last, `result=ok root=${ROOT} open=2 humans=1`)
+  } finally { cleanup(ctx) }
+})
+
 for (const [name, fail, inDb] of [
   ['取得の失敗', { issueGet: [499] }, true],
   ['404（存在しない番号）', {}, false],

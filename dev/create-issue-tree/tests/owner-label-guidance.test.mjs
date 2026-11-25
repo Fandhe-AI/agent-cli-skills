@@ -394,8 +394,8 @@ contract('次のアクションは dryRun: true で着手件数を確かめて�
   assert.ok(est >= 0 && run > est, '見積り（dryRun）の行が実装消化の行より前に無い')
   const e = next[est]
   assert.match(e, /^- 見積り: implement-issue-tree スキルにルート issue 番号と `dryRun: true` を渡し、着手の見込み（`startable`。`startable\.readyNow` が今すぐ着手できる件数、`startable\.count` は着手したものがすべて成功する前提の実行全体の着手見込みで、先の着手が済んでから着手できるようになる下流を含む）と blocked になる件数（`blocked`。対象外ラベルで待つ `skippedLabel` を含む）を確かめる。`skippedLabel` は `skipLabels` を渡したときだけ返り、件数の `count` と先頭最大 5 件の番号の `first` だけを持つ（全件の一覧ではない。人手ラベル付きの open issue が 0 件なら `count` は 0）。/)
-  // 数える範囲が表と違い得る（work は状態ファイルで done の issue を除く・表はラベル付きの open issue をすべて載せる）ので、照合させない
-  assert.match(e, /数える範囲も人の作業の表と違い得る（`skippedLabel` は状態ファイルで done になった issue を除いた実行対象から数え、表はラベル付きの open issue をすべて載せる）ので、表の行と 1 件ずつ照合しない。/)
+  // 数える範囲が表と違い得る（実行キューはルート自身を含み、表はルート自身を載せない）ので、照合させない。全番号は matched で見る
+  assert.match(e, /数える範囲も人の作業の表と違い得る（ルート自身に対象外ラベルがあれば `skippedLabel` は数えるが、人の作業の表はルート自身を載せない）ので、表の行と 1 件ずつ照合しない。対象外ラベルで待つ issue の全番号が要るときは、返り値の `skippedLabels\.matched`（先頭 5 件に切らない全番号）を見る。/)
   assert.doesNotMatch(e, /表の issue が入る/)
   assert.match(e, /`dryRun` は状態ファイル・worktree・PR・issue へ何も書かない見積りで、`notifyBlocked: true` を付けてもコメントしない/)
   assert.match(e, /引数は下の実装消化と同じにする（`skipLabels` を外すと人手 issue が着手できる側に数えられ、本実行と件数がずれる）/)
@@ -435,7 +435,10 @@ contract('次のアクションは dryRun: true で着手件数を確かめて�
   ['（人手ラベル付きの open issue が 0 件でも省かない）', '（人手ラベル付きの open issue が 0 件なら省いてよい）'],
   ['（ラベルで外す issue が無いだけで、実行の対象は変わらない）', '（待たせる issue が無いので、そのまま実行できる）'],
   ['先頭最大 5 件の番号の `first` だけを持つ（全件の一覧ではない。', '人の作業の表の issue を持つ（'],
-  ['状態ファイルで done になった issue を除いた実行対象から数え', 'ツリーの open issue をすべて数え'],
+  ['ルート自身に対象外ラベルがあれば `skippedLabel` は数えるが、', '`skippedLabel` は状態ファイルで done になった issue を除いて数えるが、'],
+  ['人の作業の表はルート自身を載せない）', '人の作業の表もルート自身を載せる）'],
+  ['返り値の `skippedLabels.matched`（', '`skippedLabel.first`（'],
+  ['（先頭 5 件に切らない全番号）', '（先頭 5 件）'],
   ['ので、表の行と 1 件ずつ照合しない。', 'ので、表の issue が入る。'],
   ['へ何も書かない見積りで', 'へ書き込む試行で'],
   ['を付けてもコメントしない', 'を付けるとコメントする'],
@@ -461,6 +464,9 @@ contract('次のアクションは、skippedLabels.unknown が空でない待機
     assert.match(ret, /\bskippedLabel: \{ count: /, 'dryRun の返り値の blocked に skippedLabel.count が無い')
     assert.match(ret, /\{ skippedLabels \}/, 'dryRun の返り値に skippedLabels が無い')
     assert.match(t, /const skippedLabels = \{[^}]*\bunknown: \[\]/, 'skippedLabels に unknown が無い')
+    // 全番号の案内（matched）は切り詰めない値で、実行キューにはルート自身も入る
+    assert.ok(t.includes('skippedLabels.matched = [...c.hit.keys()].sort((a, b) => a - b)\n'), 'skippedLabels.matched が全番号でない')
+    assert.ok(t.includes('\nvisit(root)\n'), '実行キューにルート自身が入らない')
   }
 }, [
   ['で、人の作業待ちではない（', '（'],
@@ -470,17 +476,28 @@ contract('次のアクションは、skippedLabels.unknown が空でない待機
   ['。`skippedLabels.unknown` が空でなければ、片付けるより先に上の見積りを再実行してラベルの一覧を取り直す', ''],
 ])
 
-contract('表の並びは実行時の着手の可否とは条件が違い、ルートの祖先の前提を implement-issue-tree は待たないと、Step 7 とスクリプトの冒頭コメントに書く', (md) => {
-  const sentence = /表の並びは実行時の着手の可否とは条件が違う。ルートの祖先を前提に書いた issue は表では完了待ちに並ぶが、implement-issue-tree は\n(?:# {3})?その前提を待たない（祖先の連なりを確かめられなければ、祖先も待つ側に倒す）。/
+contract('表の並びは実行時の着手の可否とは条件が違い、ルート自身・自分の祖先・ルートの祖先の前提を implement-issue-tree は待たないと、Step 7 とスクリプトの冒頭コメントに書く', (md) => {
+  const sentence = /表の並びは実行時の着手の可否とは条件が違う。open なルート自身・ツリー内の自分の祖先（Phase 親など）・ルートの祖先を前提に書いた\n(?:# {3})?人手 issue は表では完了待ちに並ぶ（自分の祖先は `?waiting_on`?、ルート自身とルートの祖先は `?waiting_outside`? に出る）が、implement-issue-tree は\n(?:# {3})?その前提を待たない。待つ側に倒れ得るのはルートの祖先だけで、祖先の連なりを確かめられなかったときである（ルート自身とツリー内の\n(?:# {3})?祖先は、取得したツリーの親子関係で見分ける）。/
   assert.match(prose7(md), sentence)
   const sh = readFileSync(join(dirname(SKILL_MD), 'scripts', 'human-blockers.sh'), 'utf8')
   const head = sh.slice(0, sh.indexOf('\nunset -f '))
   assert.match(head, sentence)
+  // スクリプトは祖先かどうかを見分けない（挙動は human-blockers.test.mjs の (c5)）
+  assert.match(head, /このスクリプトは祖先かどうかを見分けず、ツリー内の open な前提を waiting_on へ、それ以外の open な前提を waiting_outside へ出す。/)
+  // 待たない側の分岐が implement-issue-tree にある（上流のリポジトリでだけ照らす）
+  const src = join(dirname(SKILL_MD), '..', '..', 'dev', 'implement-issue-tree', 'scripts', 'implement-issue-tree.src.js')
+  if (existsSync(src)) {
+    const t = readFileSync(src, 'utf8')
+    assert.match(t, /\n {4}if \(isAncestor\(d, item\.number\)\) \{\n[^\n]*は祖先イシューのため無視する`\)\n {6}continue\n/, 'ツリー内の祖先（ルート自身を含む）を待たない分岐が無い')
+    assert.match(t, /\n {4}if \(ancestors\?\.has\(d\)\) r\.ancestors\.push\(d\)\n/, 'ルートの祖先を待たない分岐が無い')
+  }
 }, [
   ['表の並びは実行時の着手の可否とは条件が違う。', ''],
-  ['は表では完了待ちに並ぶが、', 'は表に出ないが、'],
-  ['その前提を待たない（祖先の', 'その前提を待つ（祖先の'],
-  ['（祖先の連なりを確かめられなければ、祖先も待つ側に倒す）', ''],
+  ['open なルート自身・ツリー内の自分の祖先（Phase 親など）・ルートの祖先を', 'ルートの祖先を'],
+  ['人手 issue は表では完了待ちに並ぶ（', '人手 issue は表に出ない（'],
+  ['自分の祖先は `waiting_on`、', '自分の祖先は `waiting_outside`、'],
+  ['その前提を待たない。待つ側に', 'その前提を待つ。待つ側に'],
+  ['待つ側に倒れ得るのはルートの祖先だけで、', '待つ側に倒れ得るのはどれも同じで、'],
 ])
 
 contract('sandbox 節は Step 7 のスクリプトが読み取りだけで、書き込みもファイルの作成もしないと書く', (md) => {
