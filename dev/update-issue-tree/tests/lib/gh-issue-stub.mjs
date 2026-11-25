@@ -16,6 +16,7 @@
 //   subs_<n>.json / subs_<n>.fail  `gh api .../issues/<n>/sub_issues?per_page=100&page=<k>` の応答（1 ページ目。k ページ目は subs_<n>.p<k>.json、無ければ []）と失敗。
 //                  sub_issues の取得は対象の取得回数（get.count）に数えない
 //   get_<k>.labelsbad  対象の k 回目の取得だけ labels が配列でない応答（jq の異常終了の再現）
+//   get_<k>.unlabel    対象の k 回目の取得の直前に、中身のラベル名を labels から消す（除去が非ゼロで終わり、少し遅れて反映される状況の再現）
 //   edit_body.mutate   --body-file の書き込みで、書いた本文に "<!-- x -->\n" を足して保存する（読み直しの不一致の再現）
 //   label.addfail / label.addstuck  --add-label の失敗と、成功扱いで実は付かない状況の再現（除去後の本文の不一致で付け直す経路）
 //   repo.name / repo.fail  `gh repo view` の応答（既定は o/r）と失敗
@@ -101,6 +102,10 @@ case "$1" in
     echo "\${k}" > "\${D}/get.count"
     echo "get \${k}" >> "\${D}/gets.log"
     [[ -f "\${D}/get_\${k}.fail" ]] && exit 1
+    if [[ -f "\${D}/get_\${k}.unlabel" ]]; then
+      grep -vxF "$(cat "\${D}/get_\${k}.unlabel")" "\${D}/labels" > "\${D}/labels.new" || true
+      mv "\${D}/labels.new" "\${D}/labels"
+    fi
     body="\${D}/body.cur"
     if [[ -f "\${D}/get_\${k}.body" ]]; then
       body="\${D}/get_\${k}.body"
@@ -134,7 +139,7 @@ exit 1
  *
  * 既定のツリー: ルート（番号 1）→ Phase（番号 2）→ 対象と others。対象と others は、追加フィールドに parent_issue_url の
  * キーが無ければ番号 2 の子になる（キーがあればその値。null なら親なし）。番号 1・2 は others に書けば上書きできる。
- * apply-owner-relabel.sh の --prereq は前提と対象の Phase（ルート直下の祖先）を求めて順を比べるので、
+ * apply-owner-relabel.sh の --prereq は前提と対象の Phase（--root のルートの直下の祖先。テストの既定は --root 1）を求めて順を比べるので、
  * 既定は同じ Phase に置き、Phase を確定できる形にする。
  */
 export function createIssueStub(fixture) {

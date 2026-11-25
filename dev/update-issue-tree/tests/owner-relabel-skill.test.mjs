@@ -199,7 +199,11 @@ contract('Step 7.5 は除去と除去 + 前提追記を別の引数で呼び分�
   assert.match(s, /「除去」は `--no-prereq-needed`、「除去 \+ 前提追記」は `--prereq` で呼ぶ（どちらか一方が必須）/)
   assert.match(s, /`--no-prereq-needed` は本文を編集せず/)
   const f = fenceOf(s)
-  assert.match(f, /--issue "\$\{ISSUE_NUMBER\}" --no-prereq-needed --expect-body-sha256 "\$\{BODY_SHA\}" --repo "\$\{REPO_SLUG\}" \|\| status=\$\?/)
+  assert.match(f, /--issue "\$\{ISSUE_NUMBER\}" --root "\$\{ROOT_NUMBER\}" --no-prereq-needed --expect-body-sha256 "\$\{BODY_SHA\}" --repo "\$\{REPO_SLUG\}" \|\| status=\$\?/)
+  // --no-prereq-needed でラベルが既に無くても本文のハッシュを照合し、違えば付け直さずに止まる
+  assert.match(s, /ラベルが既に無ければ本文のハッシュだけを承認時と照合し、一致すれば何もしない（違えば付け直さずに exit 5 で止まる）/)
+  // ルートは Step 1 の番号を両経路へ渡す
+  assert.match(s, /どちらの経路にも `--root <Step 1 で確定したルートの番号>` を渡す（Step 2 の `--dry-run` と同じ番号。/)
   // 終了コードの意味はスクリプトの冒頭コメントが正本
   const header = readFileSync(join(ROOT, 'skills', 'update-issue-tree', 'scripts', 'apply-owner-relabel.sh'), 'utf8').split('\nset -euo')[0]
   assert.match(header, /--no-prereq-needed では owner:joint だけが付いている/)
@@ -208,6 +212,9 @@ contract('Step 7.5 は除去と除去 + 前提追記を別の引数で呼び分�
   ['（どちらか一方が必須）', ''],
   ['`--no-prereq-needed` は本文を編集せず', '`--no-prereq-needed` は本文を編集し'],
   ['--no-prereq-needed --expect-body-sha256 "${BODY_SHA}" --repo "${REPO_SLUG}" || status=$?', '--prereq "${PREREQS}" || status=$?'],
+  ['本文のハッシュだけを承認時と照合し、一致すれば何もしない（違えば付け直さずに exit 5 で止まる）', '何もしない'],
+  ['どちらの経路にも `--root <Step 1 で確定したルートの番号>` を渡す', '`--root` を渡す'],
+  ['--root "${ROOT_NUMBER}" --no-prereq-needed', '--no-prereq-needed'],
 ])
 
 contract('Step 7.5 のフェンスは 3 レイアウトを探索し、計画の要素を検証して、ラベル除去を単独で撃たない', (md) => {
@@ -216,22 +223,25 @@ contract('Step 7.5 のフェンスは 3 レイアウトを探索し、計画の�
     assert.ok(f.includes(`"${p}update-issue-tree/scripts/apply-owner-relabel.sh"`), p)
   }
   assert.match(f, /\^\[1-9\]\[0-9\]\*\$/)
-  assert.match(f, /OWNER_PLAN=\(\n {2}# 'owner\/repo 123 45,46 [0-9a-f]{64}'\n {2}# 'owner\/repo 124 none [0-9a-f]{64}'\n\)/, '計画の例は単一引用符（二重引用符だと代入時に展開される）')
+  assert.match(f, /OWNER_PLAN=\(\n {2}# 'owner\/repo 100 123 45,46 [0-9a-f]{64}'\n {2}# 'owner\/repo 100 124 none [0-9a-f]{64}'\n\)/, '計画の例は単一引用符（二重引用符だと代入時に展開される）')
   assert.match(f, /\[\[ ! "\$\{BODY_SHA\}" =~ \^\[0-9a-f\]\{64\}\$ \]\]/, '計画の要素のハッシュも検証する')
   assert.match(f, /承認された一覧をそのまま写す/)
   assert.match(f, /二重引用符だと \$\(\.\.\.\) が代入時に展開される/)
   assert.match(f, /合わなければこのフェンスを実行しない/)
   // 適用先のリポジトリは計画の要素から取り、どちらの呼び出しにも同じ値を --repo で渡す
-  assert.match(f, /bash "\$\{OWNER_RELABEL\}" --issue "\$\{ISSUE_NUMBER\}" --prereq "\$\{PREREQS\}" --expect-body-sha256 "\$\{BODY_SHA\}" --repo "\$\{REPO_SLUG\}" \|\| status=\$\?/)
+  assert.match(f, /bash "\$\{OWNER_RELABEL\}" --issue "\$\{ISSUE_NUMBER\}" --root "\$\{ROOT_NUMBER\}" --prereq "\$\{PREREQS\}" --expect-body-sha256 "\$\{BODY_SHA\}" --repo "\$\{REPO_SLUG\}" \|\| status=\$\?/)
   assert.match(f, /--no-prereq-needed --expect-body-sha256 "\$\{BODY_SHA\}" --repo "\$\{REPO_SLUG\}" \|\| status=\$\?/)
-  assert.match(f, /read -r REPO_SLUG ISSUE_NUMBER PREREQS BODY_SHA EXTRA <<< "\$\{ENTRY\}"/)
+  assert.match(f, /read -r REPO_SLUG ROOT_NUMBER ISSUE_NUMBER PREREQS BODY_SHA EXTRA <<< "\$\{ENTRY\}"/)
+  assert.match(f, /\[\[ ! "\$\{ROOT_NUMBER\}" =~ \^\[1-9\]\[0-9\]\*\$ \]\]/, 'ルートの番号も検証する')
   assert.match(f, /\^\[A-Za-z0-9\._-\]\+\/\[A-Za-z0-9\._-\]\+\$/, 'owner/repo の形式を検証する')
   assert.match(f, /"\$\{REPO_OWNER\}" == "\." \|\| "\$\{REPO_OWNER\}" == "\.\." \|\| "\$\{REPO_NAME\}" == "\." \|\| "\$\{REPO_NAME\}" == "\.\."/, '. と .. だけの要素を拒否する（スクリプトの valid_repo と同じ条件）')
   assert.doesNotMatch(f, /--remove-label/)
   assert.doesNotMatch(f, /--no-verify/)
 }, [
   ['".agents/skills/update-issue-tree/scripts/apply-owner-relabel.sh"', '".agents/skills/x/y.sh"'],
-  ["# 'owner/repo 123 45,46 ", '# "owner/repo 123 45,46 '],
+  ["# 'owner/repo 100 123 45,46 ", '# "owner/repo 100 123 45,46 '],
+  ['[[ ! "${ROOT_NUMBER}" =~ ^[1-9][0-9]*$ ]] || ', ''],
+  ['--root "${ROOT_NUMBER}" --prereq', '--prereq'],
   ['--prereq "${PREREQS}" --expect-body-sha256 "${BODY_SHA}" --repo "${REPO_SLUG}" || status=$?', '--prereq "${PREREQS}" --expect-body-sha256 "${BODY_SHA}" || status=$?'],
   ['--no-prereq-needed --expect-body-sha256 "${BODY_SHA}" --repo "${REPO_SLUG}" || status=$?', '--no-prereq-needed --expect-body-sha256 "${BODY_SHA}" || status=$?'],
   ['"${REPO_NAME}" == "." || "${REPO_NAME}" == ".."', '"${REPO_NAME}" == "x"'],
@@ -250,7 +260,7 @@ function runFence({ plan, exitCode = 0, layout = 'skills', omitScript = false } 
     writeFileSync(join(scripts, 'apply-owner-relabel.sh'), `#!/usr/bin/env bash\necho "args: $*" >> "${dir}/calls.log"\nexit ${exitCode}\n`)
   }
   // 実際の手順と同じ単一引用符で差し込む（値に ' は含めない）
-  const fence = fenceOf(step(MD, '7.5')).replace(/OWNER_PLAN=\(\n {2}# 'owner\/repo 123 45,46 [0-9a-f]{64}'\n {2}# 'owner\/repo 124 none [0-9a-f]{64}'\n\)/, `OWNER_PLAN=(\n${plan.map((p) => `  '${p}'`).join('\n')}\n)`)
+  const fence = fenceOf(step(MD, '7.5')).replace(/OWNER_PLAN=\(\n {2}# 'owner\/repo 100 123 45,46 [0-9a-f]{64}'\n {2}# 'owner\/repo 100 124 none [0-9a-f]{64}'\n\)/, `OWNER_PLAN=(\n${plan.map((p) => `  '${p}'`).join('\n')}\n)`)
   assert.ok(plan.length === 0 || fence.includes(`'${plan[0]}'`), '計画の差し込みに失敗した')
   writeFileSync(join(dir, 'block.sh'), fence)
   const r = spawnSync('bash', ['block.sh'], { cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH ?? '' } })
@@ -263,20 +273,20 @@ const H2 = '0123456789abcdef'.repeat(4)
 
 test('Step 7.5 フェンス: 承認された対象を 1 件ずつ起動し、3 レイアウトのどれでも解決できる。ハッシュは計画の値をそのまま渡す', () => {
   for (const layout of ['skills', '.agents/skills', '.claude/skills']) {
-    const r = runFence({ plan: [`o/r 12 20 ${H1}`, `acme/w.x-y_z 13 20,21 ${H2}`], layout })
+    const r = runFence({ plan: [`o/r 1 12 20 ${H1}`, `acme/w.x-y_z 7 13 20,21 ${H2}`], layout })
     assert.equal(r.status, 0, `${layout}: ${r.stderr}`)
     assert.deepEqual(
       r.calls,
-      [`args: --issue 12 --prereq 20 --expect-body-sha256 ${H1} --repo o/r`, `args: --issue 13 --prereq 20,21 --expect-body-sha256 ${H2} --repo acme/w.x-y_z`],
+      [`args: --issue 12 --root 1 --prereq 20 --expect-body-sha256 ${H1} --repo o/r`, `args: --issue 13 --root 7 --prereq 20,21 --expect-body-sha256 ${H2} --repo acme/w.x-y_z`],
       layout,
     )
   }
 })
 
 test('Step 7.5 フェンス: 前提なし（none）は --no-prereq-needed で起動し、--prereq を渡さない', () => {
-  const r = runFence({ plan: [`o/r 12 20 ${H1}`, `o/r 14 none ${H2}`] })
+  const r = runFence({ plan: [`o/r 1 12 20 ${H1}`, `o/r 1 14 none ${H2}`] })
   assert.equal(r.status, 0, r.stderr)
-  assert.deepEqual(r.calls, [`args: --issue 12 --prereq 20 --expect-body-sha256 ${H1} --repo o/r`, `args: --issue 14 --no-prereq-needed --expect-body-sha256 ${H2} --repo o/r`])
+  assert.deepEqual(r.calls, [`args: --issue 12 --root 1 --prereq 20 --expect-body-sha256 ${H1} --repo o/r`, `args: --issue 14 --root 1 --no-prereq-needed --expect-body-sha256 ${H2} --repo o/r`])
 })
 
 test('Step 7.5 フェンス: 承認された対象が 0 件なら何も起動しない', () => {
@@ -286,12 +296,21 @@ test('Step 7.5 フェンス: 承認された対象が 0 件なら何も起動し
 })
 
 test('Step 7.5 フェンス: スクリプトの非ゼロ終了が伝播し、後続の対象へ進まない', () => {
-  const r = runFence({ plan: [`o/r 12 20 ${H1}`, `o/r 13 20 ${H1}`], exitCode: 7 })
+  const r = runFence({ plan: [`o/r 1 12 20 ${H1}`, `o/r 1 13 20 ${H1}`], exitCode: 7 })
   assert.equal(r.status, 7)
   assert.equal(r.calls.length, 1)
 })
 
 test('Step 7.5 フェンス: 不正な計画の要素（ハッシュの欠落・桁違い・大文字・余分な列を含む）・スクリプト不在は起動前に止まる', () => {
+  // ルートの列を足す前の形（ルートの欠落）は、どれも列が 1 つ足りないか値の位置がずれて止まる
+  for (const bad of [
+    'o/r 1', 'o/r 1 12', 'o/r 1 12 20', 'o/r 1 12 none', `o/r 12 20 ${H1}`, `o/r 12 none ${H1}`, `o/r 0 12 20 ${H1}`, `o/r 01 12 20 ${H1}`,
+    `o/r x 12 20 ${H1}`, `o/r $(id) 12 20 ${H1}`, `o/r 1;id 12 20 ${H1}`, `o/r -1 12 20 ${H1}`, `o/r 1 12 20 ${H1} extra`, `o/r 1 none 20 ${H1}`,
+  ]) {
+    const r = runFence({ plan: [bad] })
+    assert.notEqual(r.status, 0, JSON.stringify(bad))
+    assert.deepEqual(r.calls, [], JSON.stringify(bad))
+  }
   for (const bad of [
     'o/r', 'o/r 12', 'o/r 12 ', 'o/r x 20', 'o/r 12 20', 'o/r 12 none', `o/r 12 20 ${H1.slice(1)}`, `o/r 12 20 ${H1}0`, `o/r 12 20 ${H1.toUpperCase()}`,
     `o/r 12 20 ${H1} extra`, `o/r 12 20;id ${H1}`, `o/r 12 $(id) ${H1}`, `o/r 0 20 ${H1}`, `o/r 12 20,,21 ${H1}`, `o/r 12; touch pwned 20 ${H1}`,
@@ -304,14 +323,14 @@ test('Step 7.5 フェンス: 不正な計画の要素（ハッシュの欠落・
     assert.notEqual(r.status, 0, JSON.stringify(bad))
     assert.deepEqual(r.calls, [], JSON.stringify(bad))
   }
-  const missing = runFence({ plan: [`o/r 12 20 ${H1}`], omitScript: true })
+  const missing = runFence({ plan: [`o/r 1 12 20 ${H1}`], omitScript: true })
   assert.equal(missing.status, 1)
 })
 
 test('Step 7.5 フェンス: 計画の要素の $(...) は展開されず、検証で止まる（単一引用符）', () => {
   const dir = trackTmp(mkdtempSync(join(tmpdir(), 'owner-relabel-inject-')))
   const marker = join(dir, 'pwned')
-  const r = runFence({ plan: [`o/r 12 $(touch ${marker}) ${H1}`, `$(touch ${marker})/r 12 20 ${H1}`] })
+  const r = runFence({ plan: [`o/r 1 12 $(touch ${marker}) ${H1}`, `$(touch ${marker})/r 1 12 20 ${H1}`, `o/r $(touch ${marker}) 12 20 ${H1}`] })
   assert.notEqual(r.status, 0)
   assert.deepEqual(r.calls, [])
   assert.ok(!existsSync(marker), '$(...) が実行された')
@@ -323,9 +342,12 @@ contract('Step 2 は対象リポジトリを 1 度だけ求めて提示に含め
   const s2 = step(md, 2)
   assert.match(s2, /対象リポジトリ（`owner\/repo`）は `gh repo view --json nameWithOwner --jq \.nameWithOwner` で 1 度だけ求め（終了コードで成否を判定する）、提示にも含める/)
   assert.match(s2, /`--dry-run` にも Step 7\.5 の適用にも、この同じ値を `--repo` で渡す/)
-  assert.match(s2, /apply-owner-relabel\.sh --issue <n> \(--prereq <n,…> \| --no-prereq-needed\) --dry-run --expect-body-sha256 <表示された BODY_SHA の値> --repo <owner\/repo>/)
+  assert.match(s2, /apply-owner-relabel\.sh --issue <n> --root <Step 1 のルート番号> \(--prereq <n,…> \| --no-prereq-needed\) --dry-run --expect-body-sha256 <表示された BODY_SHA の値> --repo <owner\/repo>/)
   assert.match(s2, /承認はこのリポジトリのこの本文に対するもの/)
+  assert.match(s2, /`--root` には Step 1 で確定したルートの番号を渡し、Step 7\.5 にも同じ番号を渡す/)
 }, [
+  ['--issue <n> --root <Step 1 のルート番号> (--prereq', '--issue <n> (--prereq'],
+  ['`--root` には Step 1 で確定したルートの番号を渡し、Step 7.5 にも同じ番号を渡す', ''],
   ['1 度だけ求め（終了コードで成否を判定する）、提示にも含める', '求める'],
   ['`--dry-run` にも Step 7.5 の適用にも、この同じ値を `--repo` で渡す', '`--dry-run` を実行する'],
   ['--dry-run --expect-body-sha256 <表示された BODY_SHA の値> --repo <owner/repo>', '--dry-run'],
@@ -374,7 +396,7 @@ function runRecipe(body, mutate = (f) => f, { repo = 'o/r', issue = '5' } = {}) 
   const saved = work && existsSync(join(work, 'body.md')) ? readFileSync(join(work, 'body.md'), 'utf8') : null
   // フェンスが呼んだ gh だけを数える（下の --dry-run の呼び出しより前に読む）
   const calls = existsSync(stub.logPath) ? readFileSync(stub.logPath, 'utf8').split('\n').filter(Boolean) : []
-  const dry = spawnSync('bash', [APPLY, '--issue', '5', '--no-prereq-needed', '--dry-run', '--repo', 'o/r'], { encoding: 'utf8', env: { ...process.env, ...stub.env } })
+  const dry = spawnSync('bash', [APPLY, '--issue', '5', '--root', '1', '--no-prereq-needed', '--dry-run', '--repo', 'o/r'], { encoding: 'utf8', env: { ...process.env, ...stub.env } })
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, work, sha, saved, calls, dry: /body_sha256=([0-9a-f]{64})/.exec(dry.stdout)?.[1] }
 }
 
@@ -506,6 +528,42 @@ contract('Step 7.5 は除去の gh issue edit が非ゼロでも読み直し、�
   ['読み直せなければ付け直して exit 9', '読み直せなければ exit 8'],
 ])
 
+contract('Step 7.5 は除去が非ゼロでラベルが残って見えたらもう 1 回取り直してから exit 8 とし、再実行の前に実際のラベルを確かめると書く', (md) => {
+  const s = step(md, '7.5')
+  assert.match(s, /ラベルが残って見えたときは、反映の遅れを除くため少し待ってもう 1 回だけ取り直してから exit 8 と判定する。exit 8 の再実行の前には、`gh issue view` で実際のラベルを確かめる（遅れて外れていることがある）/)
+  // 検証節: ラベルが残る issue の内訳に exit 8・9 の状態があり、終了コード表と同じ区分で書く
+  assert.match(md, /何も書かずに止まった〔exit 1〜5・11〕・本文を書いたがラベルに触れなかった〔exit 6・7〕・除去を試みたが 2 回取り直しても残っていた〔exit 8〕・除去が成功扱いなのに残っていた〔exit 9〕・除去後の再確認で付け直した〔exit 5・9〕/)
+  assert.match(md, /exit 8 は除去が遅れて反映されることがあるので、実際のラベルを確かめてから再実行を決める/)
+  assert.match(md, /`--no-prereq-needed` でラベルが既に無く本文が承認時と違った exit 5 は、ラベルは元から外れていて付け直さない/)
+  const header = readFileSync(join(ROOT, 'skills', 'update-issue-tree', 'scripts', 'apply-owner-relabel.sh'), 'utf8').split('\nset -euo')[0]
+  assert.match(header, /^# {3}6 本文の編集に失敗/m)
+  assert.match(header, /^# {3}7 読み直しで前提を確認できなかった/m)
+  assert.match(header, /^# {3}9 除去が成功扱いなのに除去後も owner:human が残っている/m)
+}, [
+  ['もう 1 回だけ取り直してから exit 8 と判定する', 'exit 8 と判定する'],
+  ['exit 8 の再実行の前には、`gh issue view` で実際のラベルを確かめる（遅れて外れていることがある）', ''],
+  ['・除去を試みたが 2 回取り直しても残っていた〔exit 8〕', ''],
+  ['・除去が成功扱いなのに残っていた〔exit 9〕', ''],
+  ['〔exit 6・7〕', '〔exit 6〕'],
+  ['exit 8 は除去が遅れて反映されることがあるので、実際のラベルを確かめてから再実行を決める。', ''],
+  ['ラベルは元から外れていて付け直さない', 'ラベルを付け直す'],
+])
+
+contract('Step 2 は判定を付け替え後のツリーで行い、ツリー外の前提を止める理由と再判定の手順を書く', (md) => {
+  const s2 = step(md, 2)
+  assert.match(s2, /判定は、Step 3〜5 で行う付け替え・孤児の再配置・新 Phase 親の新設を反映した後のツリー（祖先と Phase）で行う（Step 7\.5 はそれらの後に適用するため）/)
+  assert.match(s2, /その組も Step 7\.5 のスクリプトが付け替え後の実ツリーで同じ規則を判定し直し、効かなければ exit 11 で適用せず止まるので、Step 9 の要確認事項に載せる/)
+  assert.match(s2, /ツリー外の前提（祖先の連なりにルートが無い issue）も、スクリプトは exit 11 で止める。同じ実行の Phase の順で効くかをスクリプトで確かめられないためで、人の作業はツリー内に置く運用である。ツリー外の前提が要るときは、前提の issue をツリーに入れてから（Step 4 の孤児の再配置等）再判定する/)
+  assert.match(s2, /`--root` で渡した Step 1 のルートが対象と前提の祖先の連なりにあることを確かめ、そのルートの直下の祖先を Phase として/)
+  assert.doesNotMatch(md, /対象の最上位の祖先をルートとみなし/)
+}, [
+  ['付け替え・孤児の再配置・新 Phase 親の新設を反映した後のツリー', '現在のツリー'],
+  ['付け替え後の実ツリーで同じ規則を判定し直し、', ''],
+  ['同じ実行の Phase の順で効くかをスクリプトで確かめられないためで、', ''],
+  ['前提の issue をツリーに入れてから（Step 4 の孤児の再配置等）再判定する', '前提を外す'],
+  ['`--root` で渡した Step 1 のルートが対象と前提の祖先の連なりにあることを確かめ、そのルートの直下の祖先を Phase として', '対象の最上位の祖先をルートとみなし'],
+])
+
 // ---- Phase ゲートで外れる前提 ----
 
 contract('Step 2 は対象より後ろの Phase の前提と Phase を確定できない前提を使わず、phaseGate を使わない実行でも同じに扱う', (md) => {
@@ -570,8 +628,8 @@ contract('Step 2 は前提として効かない番号（対象自身・祖先・
   assert.match(s2, /\*\*前提として効かない番号は、前提に使わない。\*\* `implement-issue-tree` は祖先（親・その上）への依存を無視し、依存の循環を見つけると循環を作る依存の辺を外す/)
   assert.match(s2, /適用計画に入れないで理由（対象自身・祖先・循環）を添えて提案のみとして Step 9 に載せる。祖先は Step 1 のツリーマップの親子関係で求める/)
   assert.match(s2, /\n- 対象自身、対象の祖先（Step 1 のツリーで対象の上にある Phase 親・ルートを含む）\n/)
-  assert.match(s2, /\n- 対象を待つ issue（前提の本文が対象を依存に挙げている、前提の子孫や前提が待つ issue を辿ると対象か対象の祖先に着く、など推移的な循環を含む）\n/)
-  assert.match(s2, /推移的な循環は辿らないので、この判定で除く/)
+  assert.match(s2, /\n- 対象を待つ issue（前提の本文が対象を依存に挙げている、前提の子孫や前提が待つ issue を辿ると対象か対象の祖先に着く、など推移的な循環を含む）。前提が待つ issue には、`phaseGate` による待機（前提の Phase より前の Phase の全ノードを待つ）を含めて辿る。例: 対象 T の前提 Q が、前の Phase の X をこの待機で待ち、X の本文が T を依存に挙げていると、T → Q → X → T の循環になり、保護される待機の辺ではなく前提の辺の方が外れうる\n/)
+  assert.match(s2, /推移的な循環（`phaseGate` の待機を含む）は辿らないので、この判定で除く/)
   assert.match(s2, /依存でない言及（[^\n]*）でも止まる。その場合は前提の本文から対象への言及を除くか、ラベルを残す/)
   assert.match(s2, /exit 11（前提が依存として効かない）なら、その組を適用計画に入れず、stderr の理由を添えて提案のみにする/)
   // 子を持つ issue の除去は、子の全件のラベルを確かめた場合だけ
@@ -583,7 +641,10 @@ contract('Step 2 は前提として効かない番号（対象自身・祖先・
   ['適用計画に入れないで理由（対象自身・祖先・循環）を添えて提案のみとして', '適用計画に入れて'],
   ['- 対象自身、対象の祖先（', '- 対象自身（'],
   ['、など推移的な循環を含む）', '）'],
-  ['推移的な循環は辿らないので、この判定で除く', '推移的な循環も辿る'],
+  ['推移的な循環（`phaseGate` の待機を含む）は辿らないので、この判定で除く', '推移的な循環も辿る'],
+  ['前提が待つ issue には、`phaseGate` による待機（前提の Phase より前の Phase の全ノードを待つ）を含めて辿る。', ''],
+  ['T → Q → X → T の循環になり', 'T → Q の辺になり'],
+  ['（`phaseGate` の待機を含む）は辿らない', 'は辿らない'],
   ['前提の本文から対象への言及を除くか、ラベルを残す', '前提を外す'],
   ['exit 11（前提が依存として効かない）なら、その組を適用計画に入れず、', 'exit 11 なら、'],
   ['確かめられなければ維持 |', '確かめられなければ除去 |'],
@@ -810,13 +871,13 @@ contract('Step 7.5 は、このスクリプトの承認は実行側で止めら�
   const s = step(md, '7.5')
   assert.match(s, /このスクリプトの承認は実行側では止められない/)
   assert.match(s, /どちらも `--expect-body-sha256 <対象提示時の body_sha256>` を渡す/)
-  assert.match(s, /要素は '<owner\/repo> <issue> <前提にする issue>\[,<前提にする issue>…\] <body-sha256>' か\n# '<owner\/repo> <issue> none <body-sha256>'/)
+  assert.match(s, /要素は '<owner\/repo> <root> <issue> <前提にする issue>\[,<前提にする issue>…\] <body-sha256>' か\n# '<owner\/repo> <root> <issue> none <body-sha256>'/)
   assert.doesNotMatch(s, /PreToolUse|hook/i, 'ツール名・機構名を書かない')
 }, [
   ['このスクリプトの承認は実行側では止められない', ''],
   ['どちらも `--expect-body-sha256 <対象提示時の body_sha256>` を渡す', ''],
-  ["'<owner/repo> <issue> none <body-sha256>'", "'<issue> none <body-sha256>'"],
-  ["'<owner/repo> <issue> <前提にする issue>", "'<issue> <前提にする issue>"],
+  ["'<owner/repo> <root> <issue> none <body-sha256>'", "'<owner/repo> <issue> none <body-sha256>'"],
+  ["'<owner/repo> <root> <issue> <前提にする issue>", "'<owner/repo> <issue> <前提にする issue>"],
 ])
 
 test('description に発火語があり、frontmatter が YAML として 1,024 文字以内で解釈できる', () => {

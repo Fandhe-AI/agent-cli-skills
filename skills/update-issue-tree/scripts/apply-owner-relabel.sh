@@ -10,8 +10,8 @@
 #                         しまわないよう、前提（人手 issue への依存）を本文へ書いてからラベルを外す。
 #                         順序は 1 プロセスの中で固定する:
 #         1. 対象の本文を取得し、承認時のハッシュと照合し、前提の宣言が無い番号を確認する。前提が依存として
-#            効くこと（対象の祖先でない・前提の Phase が対象の Phase と同じか前・前提の本文が対象を参照していない）を
-#            確かめ、効かなければ止める（exit 11）
+#            効くこと（対象の祖先でない・対象と前提が --root のルートの下にある・前提の Phase が対象の Phase と
+#            同じか前・前提の本文が対象を参照していない）を確かめ、効かなければ止める（exit 11）
 #         2. 編集の直前に本文を再取得し、取得時と一致しなければ止める（並行編集の検知）
 #         3. `## 前提` 節へ追記して本文を書く（既存の行は 1 行も削らない・宣言済みの番号は足さない）
 #         4. 本文を読み直し、書いた本文（CR の有無と末尾の改行の差を除く）と一致し全前提が宣言されていることを確認する
@@ -21,13 +21,16 @@
 #         6. 5 の読み直しで本文が違えば owner:human を付け直し、付いたことを読み直して確かめてから exit 5 で止める
 #            （成功扱いにしない）。5 の取得とラベルの解析が失敗したときは、短い間隔（OWNER_RELABEL_RETRY_WAIT 秒。
 #            既定 1。0 以上の整数）をあけて 1 回だけ再試行し、それでも確認できなければ同じ付け直しを試みて exit 9 で止める。
-#            付け直せない・付いたことを確認できないときは、どちらも exit 10（ラベルが外れたまま）
+#            付け直せない・付いたことを確認できないときは、どちらも exit 10（ラベルが外れたまま）。除去の gh issue edit が
+#            非ゼロで、読み直すとラベルが残って見えるときは、同じ間隔をあけてもう 1 回だけ取り直してから判定する
+#            （外れていれば上の確認へ進み、残っていれば exit 8、取得・判定できなければ付け直して exit 9）
 #       2〜4 のどれかが失敗したときは 5 へ進まず非ゼロで止める。前提が宣言済みなら本文は書かない。
 #   --no-prereq-needed    受け入れ条件に人の行為が無く、人の作業の結果も入力に使わない issue。本文は
 #                         編集せず（ハッシュの照合のためにだけ取得する）、open の issue であること・PR でないこと・
 #                         owner:human があることを確かめてラベルだけを外し、（除去が非ゼロでも）読み直して、外れたことと
 #                         本文のハッシュが承認時と一致することを確認する（不一致なら上の 6 と同じく付け直して exit 5）。
-#                         ラベルが既に無ければ何も書かず unchanged（owner:joint だけなら exit 2）。
+#                         ラベルが既に無ければ本文のハッシュだけを承認時と照合し、一致すれば何も書かず unchanged、
+#                         違えば付け直さずに exit 5（owner:joint だけなら exit 2）。
 #                         使ってよいかの判定（入力に人の結果が無いか）は SKILL.md Step 2 の責務で、
 #                         このスクリプトは判定しない。迷う場合は維持へ倒す。
 #
@@ -36,9 +39,12 @@
 #   取り出した逐語のバイト列の SHA-256）。--dry-run に --expect-body-sha256 を併せて渡すと、同じ照合を
 #   --dry-run でも行い、不一致なら exit 5（Step 2 が判定に使った本文のハッシュを渡し、判定と承認の本文を一致させる）。
 #   --dry-run 以外では --expect-body-sha256 が必須で、書き込みや
-#   ラベル除去の前に現在の本文のハッシュと比べ、不一致なら何も変更せず exit 5。ラベルが既に無く本文も
-#   目的の状態（変更するものが無い）なら、書き込みでは照合せず unchanged で終わる（--dry-run は照合する）。
-#   exit 8 の後に再実行する場合: --prereq で本文を編集済みなら本文が変わっているので exit 5 になる。
+#   ラベル除去の前に現在の本文のハッシュと比べ、不一致なら何も変更せず exit 5。--prereq でラベルが既に無く前提も
+#   宣言済み（変更するものが無い）なら、書き込みでは照合せず unchanged で終わる（--dry-run は照合する）。前提の追記に
+#   成功した後の本文は承認時と違うのが正常で、ここで照合すると承認済みの計画の再実行が止まるため。--no-prereq-needed は
+#   本文を変えないので、ラベルが既に無くても照合する（不一致は付け直さずに exit 5）。
+#   exit 8 の後に再実行する場合: 再実行の前に実際のラベルを確かめる（除去が遅れて反映され、外れていることがある）。
+#   --prereq で本文を編集済みなら本文が変わっているので exit 5 になる。
 #   その場合は --dry-run・提案・承認からやり直す（古いハッシュを流用しない）。本文を編集していない
 #   exit 8（--no-prereq-needed、前提が宣言済みの --prereq）は同じ承認のまま再実行できる。
 #
@@ -51,9 +57,15 @@
 #   前提を足してラベルを外した issue は、そのランから前提もラベルも見えず、前提を待たずに実装されうる。実行中のランは
 #   このスクリプトから検知できないので、SKILL.md Step 7.5 の実行条件（同じツリーのランが動いていないこと）で防ぐ。
 #   循環の検査は直接の循環（前提の本文が対象を指す）と祖先と Phase の順だけで、推移的な循環（前提 → 別の issue → 対象、前提の子孫が
-#   対象を指す等）は辿らない。SKILL.md Step 2 の判定で提案のみにする。
-#   Phase の順は、対象の最上位の祖先をルートとみなして求める。implement-issue-tree をそれ以外（部分木の issue）から
-#   起動すると Phase の単位が変わり、この判定と一致しないことがある。SKILL.md Step 2 は Step 1 のルートで同じ規則を判定する。
+#   対象を指す等）は辿らない。phaseGate の待機を含む形も辿らない: 対象 T の前提 Q が、Q の Phase より前の Phase にある X を
+#   phaseGate で待ち、X の本文が T を依存に挙げていると、T → Q → X → T の循環になり、ゲートの辺（Q → X）が保護されるので
+#   前提の辺（T → Q）が外れうる。どれも SKILL.md Step 2 の判定（前提が待つ issue に phaseGate の待機を含めて辿る）で提案のみにする。
+#   --root のルートが、implement-issue-tree を実際に起動するときの parent と同じかは、このスクリプトから検査できない。ランを
+#   別の issue（部分木の issue やルートの親）から起動すると Phase の単位が変わり、この判定と一致しない。SKILL.md は Step 1 の
+#   ルートを Step 2 の --dry-run と Step 7.5 の適用の両方へ渡す。
+#   対象が子を持つ Phase 親（ルート直下の単位そのもの）のときは、後ろの Phase の前提も実際には効く（phaseGate の待機は
+#   前の単位の Phase 親自身を含まず、その子孫だけを待つので循環にならない）。それでも後ろの Phase の前提として exit 11 で
+#   止める（止める必要の無い前提まで止めるが、安全側に倒れるので変えない）。
 #
 # 対象外（変えない）:
 #   - 外すラベルは owner:human だけ。owner:joint は付け外しせず、owner:joint だけが付いた issue は
@@ -62,24 +74,29 @@
 #     だけ扱い、標準出力・標準エラーへ出さない。
 #
 # 使い方:
-#   apply-owner-relabel.sh --issue <n> (--prereq <n>[,<n>…] | --no-prereq-needed)
+#   apply-owner-relabel.sh --issue <n> --root <n> (--prereq <n>[,<n>…] | --no-prereq-needed)
 #                          (--expect-body-sha256 <hex> | --dry-run) [--repo <owner/name>]
-#   --issue / --prereq は正整数（^[1-9][0-9]*$）。--prereq は前提にする issue の番号で、対象自身は指定できない。
+#   --issue / --root / --prereq は正整数（^[1-9][0-9]*$）。--prereq は前提にする issue の番号で、対象自身は指定できない。
+#   --root はツリーのルート（SKILL.md Step 1 で確定したルート）の番号で、両経路・--dry-run でも必須（欠落・空・値の無い
+#   --root は API 呼び出し前に exit 1）。--no-prereq-needed では形式だけを検証し、木は辿らない（Phase を判定しない）。
 #   --prereq と --no-prereq-needed はちょうど一方が必須（両方・どちらも無しは API 呼び出し前に exit 1）。
 #   --repo は --issue と --prereq の所在リポジトリ（owner/name。各要素は . と .. だけにできない）。
 #   省略時は実行の頭で `gh repo view` により 1 度だけ解決し、API パスと gh issue edit の --repo に同じ値を使う。
 #   応答の number と repository_url が対象と一致しなければ exit 2（読み直しでの不一致は、その段の終了コード）。
 #   --repo を明示した場合は空の値も検証する（空はカレントのリポジトリへ倒さず exit 1。値の無い --repo も exit 1）。
-#   --prereq では対象と前提の parent_issue_url を辿って祖先を求める（同じリポジトリの親だけ。最大 40 段）。対象の
-#   最上位の祖先をルート、ルート直下の祖先（自身がルート直下なら自身）を Phase とし、ルートの sub_issues の並び
-#   （全ページ。同じリポジトリの要素だけ）で前提の Phase が対象の Phase と同じか前であることを確かめる。
+#   --prereq では対象と前提の parent_issue_url を辿って祖先を求める（同じリポジトリの親だけ。最大 40 段。--root の
+#   ルートに着いたらそれより上は辿らない）。対象と前提のどちらも祖先の連なりにルートがあることを求め、ルート直下の
+#   祖先（自身がルート直下なら自身）を Phase とし、ルートの sub_issues の並び（全ページ。同じリポジトリの要素だけ）で
+#   前提の Phase が対象の Phase と同じか前であることを確かめる。祖先の連なりにルートが無い前提（ツリー外の前提）は
+#   exit 11 で止める。同じランの Phase の順で効くかをこのスクリプトで確かめられないためで、人の作業はツリー内に置く
+#   運用である。ツリー外の前提が要るときは、前提の issue をツリーに入れてから再判定する。
 #   --dry-run は取得・検証（--prereq では本文の生成まで）を行い、書き込みをしない。--expect-body-sha256 を
 #   併せて渡した場合はそれも照合する。
 #
 # 終了コード（stdout の `result=` 行は result=<applied|unchanged|dry-run> issue=<n> prereqs=<a,b|none> body=<…> label=<…>。
 #   --no-prereq-needed では prereqs=none・body=unchanged。--dry-run では続けて最終行に body_sha256=<hex>）:
 #   0 成功（unchanged は本文もラベルも既に目的の状態）
-#   1 引数エラー（API 呼び出し前。経路の指定が 0 個または 2 個、--expect-body-sha256 の欠落・形式不正を含む）
+#   1 引数エラー（API 呼び出し前。経路の指定が 0 個または 2 個、--root・--expect-body-sha256 の欠落・形式不正を含む）
 #   2 前提不備（gh / jq / sha256 の計算手段の不在・未認証・取得失敗・repo と番号の不一致・PR・open でない・
 #     前提にする issue が無い・ラベルの形式の異常・owner:human が無く前提も未宣言
 #     〔--no-prereq-needed では owner:joint だけが付いている〕・対象の祖先を確定できない〔親が別リポジトリ・
@@ -88,30 +105,34 @@
 #   3 追記後の本文が 65,536 文字を超える。何も書き込まない
 #   4 本文の構造の不整合（コードフェンス・HTML コメントが閉じていない・`## 前提` が複数・LF を伴わない CR・NUL）。
 #     何も書き込まない
-#   5 本文が承認時と違う（ハッシュ不一致）、または並行編集を検知。何も書き込まない。ただし除去後の再確認で本文の
+#   5 本文が承認時と違う（ハッシュ不一致。--no-prereq-needed でラベルが既に無いときも照合し、付け直さない）、または
+#     並行編集を検知。何も書き込まない。ただし除去後の再確認で本文の
 #     不一致を検知した場合は、owner:human を付け直し、付いたことを読み直して確認したうえで止まる（その間に外す除去は
 #     済んでいるので、ラベルは元の状態に戻っている。本文は編集済みのことがある）
 #   6 本文の編集に失敗（ラベルは外していない。本文の実状態を確認する）
 #   7 読み直しで前提を確認できなかった・書いた本文と一致しない（本文は編集済みのことがある。ラベルは外していない）
-#   8 ラベルの除去に失敗し、取り直して owner:human が残っていることを確かめた（--prereq で編集済みなら本文は
-#     変わっている。上の再実行の扱いに従う）。除去が非ゼロでも外れていれば成功時と同じ確認へ進み（不一致は exit 5）、
-#     取り直せなければ付け直して exit 9（付け直せなければ exit 10）
-#   9 除去後も owner:human が残っている（付け直しは試みない）、または除去後の確認の取得・判定が 1 回の再試行でも
-#     失敗し、本文を確認できないので owner:human を付け直した（付いたことは確認済み。本文は未確認。ラベルと本文の
+#   8 ラベルの除去に失敗し、取り直して owner:human が残っていることを確かめた（残って見えたら OWNER_RELABEL_RETRY_WAIT 秒
+#     あけてもう 1 回だけ取り直し、2 回とも残っていた。--prereq で編集済みなら本文は変わっている。再実行の前に実際の
+#     ラベルを確かめ、上の再実行の扱いに従う）。除去が非ゼロでも外れていれば（2 回目の取り直しで外れた場合を含む）
+#     成功時と同じ確認へ進み（不一致は exit 5）、取り直せなければ付け直して exit 9（付け直せなければ exit 10）
+#   9 除去が成功扱いなのに除去後も owner:human が残っている（付け直しは試みない）、または除去後の確認の取得・判定が
+#     1 回の再試行でも失敗し（除去が非ゼロで残って見えた後の 2 回目の取り直しの失敗を含む）、本文を確認できないので
+#     owner:human を付け直した（付いたことは確認済み。本文は未確認。ラベルと本文の
 #     実状態を確認し、--dry-run・提案・承認からやり直す）
 #  10 除去後の再確認で本文の不一致を検知した、または除去後の確認ができなかったが、owner:human を付け直せなかった・
 #     付いたことを確認できなかった（ラベルが外れたままのことがある。直ちに手で付け直す。本文は出力しない）
 #  11 前提が依存として効かない。前提が対象の祖先（implement-issue-tree は祖先への依存を無視する）、前提の Phase が対象の
 #     Phase より後ろ（phaseGate: true のランは後ろの Phase から前の Phase へ待機の辺を足して保護し、循環を解くときに
-#     前提の辺の方を外す。phaseGate を使わないランでも同じに扱う）、Phase の順を確定できない（対象に親が無い・前提が
-#     同じルートの下に無い・前提の祖先の構造が異常・Phase がルートの一覧に無い）、または前提の本文が
+#     前提の辺の方を外す。phaseGate を使わないランでも同じに扱う）、Phase の順を確定できない（対象か前提の祖先の
+#     連なりに --root のルートが無い〔ツリー外の前提を含む〕・前提の祖先の構造が異常・Phase がルートの一覧に無い）、または前提の本文が
 #     対象を参照している（`#` の後の 0 埋めを許す対象の番号・対象の題名のタスク ID・同じ親の下での「前の工程」「前段」。
 #     対象 → 前提 → 対象の循環になり、implement-issue-tree が依存の辺を外しうる）。何も書き込まない。適用せず提案のみにする。
 #     参照は依存かどうかを問わず止める（「結果は #<対象> で使う」のような依存でない言及でも止まる。fail-closed）。
 #     使うには前提の本文から対象への言及を除くか、ラベルを残す。後ろの Phase の前提は、人の作業の issue を対象と同じか
-#     前の Phase へ移すか、ラベルを残す
+#     前の Phase へ移すか、ラベルを残す。ツリー外の前提は、前提の issue をツリーに入れてから再判定する
 #
-# このスクリプトは単体実行用であり source しない。待機（sleep）は除去後の確認の再試行の 1 回だけ。
+# このスクリプトは単体実行用であり source しない。待機（sleep）は除去後の確認の再試行と、除去が非ゼロでラベルが残って
+# 見えたときの取り直しだけで、1 回の実行で合わせて最大 2 回（既定で最大 2 秒）。
 set -euo pipefail
 
 MAX_BODY=65536
@@ -127,11 +148,11 @@ die() {
 }
 
 usage() {
-  echo "使い方: apply-owner-relabel.sh --issue <n> (--prereq <n>[,<n>…] | --no-prereq-needed) (--expect-body-sha256 <hex> | --dry-run) [--repo <owner/name>]" >&2
+  echo "使い方: apply-owner-relabel.sh --issue <n> --root <n> (--prereq <n>[,<n>…] | --no-prereq-needed) (--expect-body-sha256 <hex> | --dry-run) [--repo <owner/name>]" >&2
 }
 
 # ---- 引数検証（API 未実行） ----
-ISSUE="" PREREQ_ARG="" REPO="" HAVE_REPO=0 DRY=0 HAVE_PREREQ=0 NO_PREREQ=0 EXPECT="" HAVE_EXPECT=0
+ISSUE="" ROOT_ARG="" PREREQ_ARG="" REPO="" HAVE_REPO=0 DRY=0 HAVE_PREREQ=0 NO_PREREQ=0 EXPECT="" HAVE_EXPECT=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run)
@@ -142,13 +163,14 @@ while [[ $# -gt 0 ]]; do
       NO_PREREQ=1
       shift
       ;;
-    --issue | --prereq | --repo | --expect-body-sha256)
+    --issue | --root | --prereq | --repo | --expect-body-sha256)
       [[ $# -ge 2 ]] || {
         usage
         die 1 "$1 に値がない"
       }
       case "$1" in
         --issue) ISSUE="$2" ;;
+        --root) ROOT_ARG="$2" ;;
         --prereq)
           PREREQ_ARG="$2"
           HAVE_PREREQ=1
@@ -172,6 +194,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ "${ISSUE}" =~ ^[1-9][0-9]*$ ]] || die 1 "--issue は正整数で指定する"
+[[ "${ROOT_ARG}" =~ ^[1-9][0-9]*$ ]] || die 1 "--root は正整数で指定する（SKILL.md Step 1 で確定したルートの番号。省略できない）"
+ROOT="${ROOT_ARG}"
 if [[ "${HAVE_PREREQ}" -eq 1 && "${NO_PREREQ}" -eq 1 ]]; then
   usage
   die 1 "--prereq と --no-prereq-needed は同時に指定できない"
@@ -246,7 +270,8 @@ if [[ "${HAVE_REPO}" -eq 0 ]]; then
   valid_repo "${REPO}" || die 2 "解決したリポジトリ名の形式が不正"
 fi
 API_BASE="repos/${REPO}/issues"
-GH_REPO=(--repo "${REPO}")
+# gh issue edit に渡す --repo（gh の環境変数 GH_REPO と同じ名前を避ける）
+GH_REPO_ARGS=(--repo "${REPO}")
 
 # fetch_issue <n> <出力先 JSON>。応答が対象の issue（number と repository_url が一致）であることまで確かめる。
 fetch_issue() {
@@ -306,7 +331,7 @@ same_normalized() {
 # （ラベルが外れたままのことがある）。本文は出力しない。
 relabel_and_die() {
   local code="$1" why="$2" t5="${WORK}/target5.json"
-  gh issue edit "${ISSUE}" "${GH_REPO[@]}" --add-label "${LABEL}" > /dev/null \
+  gh issue edit "${ISSUE}" "${GH_REPO_ARGS[@]}" --add-label "${LABEL}" > /dev/null \
     || die 10 "${why}。${LABEL} の付け直しに失敗した。ラベルが外れたままになっている。直ちに手で付け直す"
   fetch_issue "${ISSUE}" "${t5}" || die 10 "${why}。付け直し後の確認を取得できない。ラベルが外れたままの可能性がある。実状態を確認し、必要なら手で付け直す"
   label_present "${t5}" || die 10 "${why}。付け直し後のラベルを判定できない。ラベルが外れたままの可能性がある。実状態を確認し、必要なら手で付け直す"
@@ -330,17 +355,28 @@ fetch_after_removal() {
 #   取り直し・判定ができない → owner:human を付け直して exit 9（付け直せなければ exit 10）
 remove_and_check() {
   local fail_msg="$1" out="$2" rm_rc=0
-  gh issue edit "${ISSUE}" "${GH_REPO[@]}" --remove-label "${LABEL}" > /dev/null || rm_rc=$?
+  gh issue edit "${ISSUE}" "${GH_REPO_ARGS[@]}" --remove-label "${LABEL}" > /dev/null || rm_rc=$?
   if ! fetch_after_removal "${out}"; then
     if [[ "${rm_rc}" -ne 0 ]]; then
       relabel_and_die 9 "ラベルの除去が非ゼロ（${rm_rc}）で終わり、実状態の確認も 1 回の再試行で取得・判定できない"
     fi
     relabel_and_die 9 "除去後の確認を 1 回の再試行でも取得・判定できない"
   fi
-  if [[ "${LP}" -eq 1 ]]; then
-    [[ "${rm_rc}" -eq 0 ]] || die 8 "${fail_msg}（取り直して ${LABEL} が残っていることを確認した）"
-    die 9 "除去後も ${LABEL} が残っている。ラベルの実状態を確認する"
+  if [[ "${LP}" -eq 1 && "${rm_rc}" -ne 0 ]]; then
+    # 除去が非ゼロで、取り直すとラベルが残って見える。反映が遅れて残って見えるだけのことがあるので、短い間隔をあけて
+    # もう 1 回だけ取り直してから判定する（待ちは fetch_after_removal の再試行と合わせて最大 2 回）。取り直しは別の
+    # ファイルへ取り、成功したときだけ差し替える（gh api の失敗で out を切り詰めない）。
+    sleep "${RETRY_WAIT}"
+    if ! fetch_issue "${ISSUE}" "${WORK}/recheck.json" || ! label_present "${WORK}/recheck.json"; then
+      relabel_and_die 9 "ラベルの除去が非ゼロ（${rm_rc}）で終わり、取り直すと残って見えたが、もう 1 回の取り直しを取得・判定できない"
+    fi
+    if [[ "${LP}" -eq 1 ]]; then
+      die 8 "${fail_msg}（2 回取り直して ${LABEL} が残っていることを確認した。再実行の前に実際のラベルを確かめる）"
+    fi
+    mv -f "${WORK}/recheck.json" "${out}"
+    return 0
   fi
+  [[ "${LP}" -eq 0 ]] || die 9 "除去後も ${LABEL} が残っている。ラベルの実状態を確認する"
   return 0
 }
 
@@ -378,8 +414,12 @@ if [[ "${NO_PREREQ}" -eq 1 ]]; then
     if [[ "${LP}" -eq 1 ]]; then
       die 2 "#${ISSUE} に ${LABEL} が付いていない（owner:joint は自動で外さない。分割は提案のみ）。何も変更しない"
     fi
+    # ラベルが既に無くても本文は照合する（exit 8 の後に遅れて外れた等。本文が承認時と違うまま unchanged で終えると、
+    # 承認していない本文の issue を見過ごす）。不一致なら付け直さずに止める（外した経緯をこのスクリプトは知らない）。
+    if [[ "${HAVE_EXPECT}" -eq 1 && "${BODY_SHA}" != "${EXPECT}" ]]; then
+      die 5 "#${ISSUE} の ${LABEL} は既に外れているが、本文が承認時から変わっている（ハッシュ不一致）。付け直さない。何も変更しない。ラベルと本文の実状態を確かめ、--dry-run・提案・承認からやり直す"
+    fi
     if [[ "${DRY}" -eq 1 ]]; then
-      check_hash "${BODY_SHA}"
       emit dry-run unchanged absent
     else
       emit unchanged unchanged absent
@@ -427,6 +467,8 @@ parent_of() {
 # 祖先の深さの上限（Phase 親・ルートを含む実際のツリーの段数より十分に大きい）
 MAX_DEPTH=40
 # walk_ancestors <起点の番号> <起点の JSON>。親を辿り、ANC に祖先を近い順の空白区切りで入れる（親なしは空）。
+# --root のルートに着いたらそこで止める（ルートより上はツリーの外で、取得の失敗や別リポジトリの親で判定を止めない）。
+# ルートに着かなければ最上位まで辿る（呼び出し側が「ルートの下に無い」として止める）。
 # 返り値: 0 確定 / 2 祖先の取得失敗 / 3 構造の異常（親が別リポジトリ・parent_issue_url の形式の違い・循環・深すぎる）。
 # 失敗の理由は ANC_WHY（題名・本文は含めない）。取得した祖先は WORK に置き、対象と前提で同じ祖先を取り直さない。
 ANC="" ANC_WHY=""
@@ -450,6 +492,7 @@ walk_ancestors() {
     fi
     seen="${seen}${par},"
     ANC="${ANC}${ANC:+ }${par}"
+    [[ "${par}" != "${ROOT}" ]] || return 0
     cur="${WORK}/ancestor_${par}.json"
     if [[ ! -f "${cur}" ]]; then
       fetch_issue "${par}" "${cur}" || {
@@ -474,34 +517,33 @@ done
 # ---- 前提が Phase ゲートで外れないか（後ろの Phase の前提は、implement-issue-tree の phaseGate で外される） ----
 # phaseGate: true のランは、ルート直下の単位（Phase 親か子を持たない issue）を sub_issues の並び順に直列化し、
 # 後ろの単位の部分木の全ノードから前の単位の子孫へ待機の辺を足す。循環を解くときはこの辺を保護し、本文由来の
-# dependsOn の辺を外す（dev/implement-issue-tree/scripts/implement-issue-tree.src.js の buildPhaseGateEdges と
-# selectRemovableCycleEdge）。対象（前の Phase）が前提（後ろの Phase）を待つと、前提 → 対象のゲートの辺と循環になり、
-# 足した前提の方が外れて、ラベルを外した対象が人の結果を待たずに着手される。そこで前提の Phase が対象の Phase と
-# 同じか前の場合だけ適用し、後ろなら exit 11。phaseGate を使わないランでも同じに扱う（実行時の引数はここから見えない）。
-# Phase は「ルート直下の祖先（自身がルート直下なら自身）」、ルートは対象の最上位の祖先とする。Phase の順を確定できない
-# （対象に親が無い・前提が同じルートの下に無い・前提の祖先の構造が異常・Phase がルートの一覧に無い）ときも exit 11
-# （fail-closed で提案のみ）。取得の失敗・応答の形式の違いは exit 2。
-# ランをルート以外（部分木）から起動すると Phase の単位が変わり、この判定と一致しないことがある（残余リスク）。
+# dependsOn の辺を外す（skills/implement-issue-tree/SKILL.md の「引数」表の phaseGate の行）。対象（前の Phase）が
+# 前提（後ろの Phase）を待つと、前提 → 対象のゲートの辺と循環になり、足した前提の方が外れて、ラベルを外した対象が
+# 人の結果を待たずに着手される。そこで前提の Phase が対象の Phase と同じか前の場合だけ適用し、後ろなら exit 11。
+# phaseGate を使わないランでも同じに扱う（実行時の引数はここから見えない）。
+# ルートは --root の番号（SKILL.md Step 1 で確定したルート）、Phase は「祖先の連なりでそのルートの直下にある祖先（自身が
+# ルート直下なら自身）」とする。対象の最上位の祖先をルートとみなさない（ルートがさらに別の issue の sub-issue だと、
+# Phase を 1 段上で判定して後ろの Phase の前提を通してしまう）。Phase の順を確定できない（対象か前提の祖先の連なりに
+# ルートが無い・前提の祖先の構造が異常・Phase がルートの一覧に無い）ときも exit 11（fail-closed で提案のみ）。
+# 取得の失敗・応答の形式の違いは exit 2。
 
-# phase_of <自身の番号> <祖先の空白区切り（近い順）>。TOP に最上位の祖先（親なしは空）、PHASE にルート直下の祖先を入れる。
-TOP="" PHASE=""
+# phase_of <自身の番号> <祖先の空白区切り（近い順）>。祖先の連なりにルートがあれば、PHASE にルート直下の祖先（自身が
+# ルート直下なら自身）を入れて 0 を返す。無ければ（ルートの下に無い）PHASE を空にして 1 を返す。
+PHASE=""
 phase_of() {
-  local self="$1" list="$2" n
-  local -a a=()
-  TOP="" PHASE=""
-  [[ -n "${list}" ]] || return 0
-  read -r -a a <<< "${list}"
-  n=${#a[@]}
-  TOP="${a[$((n - 1))]}"
-  if [[ "${n}" -ge 2 ]]; then
-    PHASE="${a[$((n - 2))]}"
-  else
-    PHASE="${self}"
-  fi
+  local prev="$1" a
+  PHASE=""
+  for a in $2; do
+    if [[ "${a}" == "${ROOT}" ]]; then
+      PHASE="${prev}"
+      return 0
+    fi
+    prev="${a}"
+  done
+  return 1
 }
-phase_of "${ISSUE}" "${TARGET_ANC}"
-[[ -n "${TOP}" ]] || die 11 "#${ISSUE} に親が無く、ルートと Phase を確定できない。Phase ゲートで前提が外れないと確かめられないので、適用せず提案のみにする"
-ROOT="${TOP}"
+phase_of "${ISSUE}" "${TARGET_ANC}" \
+  || die 11 "対象 #${ISSUE} の祖先の連なりにルート #${ROOT} が無く（ルートの下に無い）、Phase を確定できない。Phase ゲートで前提が外れないと確かめられないので、適用せず提案のみにする"
 TARGET_PHASE="${PHASE}"
 
 # ルートの sub_issues を全ページ取得し、同じリポジトリの要素の番号を並び順に 1 行 1 件で書く（state で絞らない。
@@ -536,8 +578,10 @@ for p in ${PREREQS}; do
     2) die 2 "前提にする #${p} の祖先を確定できない（${ANC_WHY}）。何も書かない" ;;
     *) die 11 "前提にする #${p} の Phase を確定できない（${ANC_WHY}）。適用せず提案のみにする" ;;
   esac
-  phase_of "${p}" "${ANC}"
-  [[ "${TOP}" == "${ROOT}" ]] || die 11 "前提にする #${p} が対象と同じルート #${ROOT} の下に無く、Phase の順を確定できない。適用せず提案のみにする"
+  # ツリー外の前提は止める: 同じランの Phase の順で効くかをここで確かめられない。人の作業はツリー内に置く運用で、
+  # ツリー外の前提が要るときは、その issue をツリーに入れてから再判定する
+  phase_of "${p}" "${ANC}" \
+    || die 11 "前提にする #${p} の祖先の連なりにルート #${ROOT} が無く（ツリー外）、Phase の順を確定できない。前提の issue をツリーに入れてから再判定する。適用せず提案のみにする"
   ppos=$(pos_of "${PHASE}")
   [[ -n "${ppos}" ]] || die 11 "前提にする #${p} の Phase #${PHASE} がルート #${ROOT} の sub_issues に無く、Phase の順を確定できない。適用せず提案のみにする"
   [[ "${ppos}" -le "${TARGET_POS}" ]] || die 11 "前提にする #${p} は対象 #${ISSUE} より後ろの Phase にある（ルート #${ROOT} の並びで #${PHASE} が #${TARGET_PHASE} より後ろ）。implement-issue-tree の phaseGate では前提の辺が外されるので、前提として効かない。適用せず提案のみにする"
@@ -615,7 +659,7 @@ if [[ "${NEED_EDIT}" -eq 1 ]]; then
   fetch_issue "${ISSUE}" "${T2}" || die 5 "編集直前の再取得に失敗した。編集しない"
   body_of "${T2}" "${BODY2}" || die 5 "編集直前の本文を取り出せない。編集しない"
   cmp -s "${BODY1}" "${BODY2}" || die 5 "取得後に本文が変更された（並行編集）。編集しない。--dry-run・提案・承認からやり直す"
-  gh issue edit "${ISSUE}" "${GH_REPO[@]}" --body-file "${OUT_FILE}" > /dev/null \
+  gh issue edit "${ISSUE}" "${GH_REPO_ARGS[@]}" --body-file "${OUT_FILE}" > /dev/null \
     || die 6 "本文の編集に失敗した。ラベルは外していない。本文の実状態を確認する"
 fi
 
