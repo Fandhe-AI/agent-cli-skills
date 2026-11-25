@@ -34,8 +34,7 @@
 #                        番号の書き違いで読めないときに直す先は、その前提を書いた人手 issue の本文の ## 前提
 #   表の並びは実行時の着手の可否とは条件が違う。open なルート自身・ツリー内の自分の祖先（Phase 親など）・ルートの祖先を前提に書いた
 #   人手 issue は表では完了待ちに並ぶ（自分の祖先は waiting_on、ルート自身とルートの祖先は waiting_outside に出る）が、implement-issue-tree は
-#   その前提を待たない。待つ側に倒れ得るのはルートの祖先だけで、祖先の連なりを確かめられなかったときである（ルート自身とツリー内の
-#   祖先は、取得したツリーの親子関係で見分ける）。
+#   その前提を待たない。
 #   このスクリプトは祖先かどうかを見分けず、ツリー内の open な前提を waiting_on へ、それ以外の open な前提を waiting_outside へ出す。
 #   advances は依存で到達できる後続の数で、close した直後に着手できるようになる数ではない（人手 issue → A → B なら、close
 #   した直後も B は A の完了を待つ。A に別の未完了の前提があれば、着手できるようになる issue が 0 件でも advances は 2）。
@@ -44,7 +43,7 @@
 #
 # 出力（stdout）: 人手 issue ごとに 1 行の JSON {"number":n,"title":"…","advances":k,"waiting_on":[…],"waiting_outside":[…]} を、
 #   waiting_on と waiting_outside がどちらも空のもの → どちらかが空でないもの、その中で advances の多い順、同じなら番号の小さい順に出し、最後に
-#   result=ok root=<n> open=<ツリーの open issue 数> humans=<人手 issue 数> を出す（humans=0 なら JSON の行は無い）。
+#   result=ok root=<n> open=<ツリーの open issue 数> humans=<人手 issue 数> repo=<渡された --repo のまま> を出す（humans=0 なら JSON の行は無い）。
 #   title は tree-lib.sh の CELL で変換した題名（表のセルへそのまま入れられる）。失敗時は stdout に何も出さない。
 #
 # 終了コード: 0 数えた / 1 引数の誤り（gh は呼ばない）/ 2 前提不備（gh・jq が無い、スクリプトの symlink を実体まで辿れない、
@@ -294,4 +293,4 @@ if [[ -n "${RESULT}" ]]; then
   HUMANS=$(printf '%s\n' "${RESULT}" | jq -s 'length') || die 3 "人手 issue の行を数えられません。"
   printf '%s\n' "${RESULT}"
 fi
-echo "result=ok root=${ROOT_NUMBER} open=${OPEN_COUNT} humans=${HUMANS}"
+echo "result=ok root=${ROOT_NUMBER} open=${OPEN_COUNT} humans=${HUMANS} repo=${REPO}"

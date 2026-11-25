@@ -36,6 +36,8 @@ const bundledJq = () => wrapJq(readFileSync(FILTER_FILE, 'utf8').replace(/\n$/, 
 const BASH_IN_PATH = spawnSync('bash', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim()
 const BASHES = [BASH_IN_PATH, ...(existsSync('/bin/bash') && BASH_IN_PATH !== '/bin/bash' ? ['/bin/bash'] : [])]
 
+// run の既定と状態ファイルのヘッダ（HEADER）の repo。最終行は渡された --repo をそのまま出す
+const LAST_REPO = 'repo=github.com/o/r'
 const ROOT = 100
 const PHASE = 150
 
@@ -129,7 +131,7 @@ for (const bash of BASHES) {
         { number: 205, title: 'chore: 人が承認する', advances: 1, waiting_on: [], waiting_outside: [] },
         { number: 202, title: 'chore: 人が鍵を登録する', advances: 2, waiting_on: [201], waiting_outside: [] },
       ])
-      assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2`)
+      assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
       // 読み取りだけ（GET の api 以外を呼ばない）
       for (const a of ghCalls(ctx)) {
         assert.equal(a[0], 'api', `api 以外を呼んだ: ${a.join(' ')}`)
@@ -164,7 +166,7 @@ test('(b) 推移の後続は重複なしで数え、closed は数えず経由も
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(r.rows, [{ number: 301, title: 'chore: 人の作業', advances: 5, waiting_on: [], waiting_outside: [] }])
     // open は 301 302 304 305 306 307 308 309 310 と Phase 親
-    assert.equal(r.last, `result=ok root=${ROOT} open=10 humans=1`)
+    assert.equal(r.last, `result=ok root=${ROOT} open=10 humans=1 ${LAST_REPO}`)
     // ツリー外の issue は読まない
     assert.ok(!ghCalls(ctx).some((a) => a.some((x) => /issues\/(399|398)(\/|$)/.test(x))), 'ツリー外の issue を読んだ')
   } finally { cleanup(ctx) }
@@ -229,7 +231,7 @@ test('(c6) ルート自身の人手ラベルは表に載せない（implement-is
     const r = run(ctx)
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(r.rows.map((x) => x.number), [471])
-    assert.equal(r.last, `result=ok root=${ROOT} open=2 humans=1`)
+    assert.equal(r.last, `result=ok root=${ROOT} open=2 humans=1 ${LAST_REPO}`)
   } finally { cleanup(ctx) }
 })
 
@@ -292,7 +294,7 @@ test('(f) 人手 issue が 0 件なら行を出さず、最終行の humans=0 �
     const r = run(ctx)
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(r.rows, [])
-    assert.deepEqual(r.lines, [`result=ok root=${ROOT} open=2 humans=0`])
+    assert.deepEqual(r.lines, [`result=ok root=${ROOT} open=2 humans=0 ${LAST_REPO}`])
   } finally { cleanup(ctx) }
 })
 
@@ -428,7 +430,7 @@ for (const bash of BASHES) {
       const r = run(ctx, { bash })
       assert.equal(r.status, 0, r.stderr)
       assert.deepEqual(r.rows, [{ number: 1101, title: 'chore: 2 ページ目の人', advances: 1, waiting_on: [], waiting_outside: [] }])
-      assert.equal(r.last, `result=ok root=${ROOT} open=3 humans=1`)
+      assert.equal(r.last, `result=ok root=${ROOT} open=3 humans=1 ${LAST_REPO}`)
       const pagesOf = (n) => ghCalls(ctx).filter((a) => a.some((x) => x.startsWith(`repos/o/r/issues/${n}/sub_issues?`))).length
       assert.ok(ghCalls(ctx).some((a) => a.includes(`repos/o/r/issues/${PHASE}/sub_issues?per_page=100&page=2`)), '2 ページ目を読んでいない')
       assert.equal(pagesOf(PHASE), 2)
@@ -455,6 +457,7 @@ test('(j) GHES（host:port）でもホストとリポジトリを明示して読
     const r = run(ctx, { args: ['--root', String(ROOT), '--repo', 'ghe.example.com:8443/org/app'] })
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(r.rows.map((x) => x.number), [205, 202])
+    assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2 repo=ghe.example.com:8443/org/app`)
   } finally { cleanup(ctx) }
 })
 
@@ -612,7 +615,7 @@ test('(x2) ツリー外の前提が 300 件でも数え、すべてを waiting_o
     const r = run(ctx)
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(r.rows, [{ number: H, title: 'chore: 人', advances: 0, waiting_on: [], waiting_outside: outs }])
-    assert.equal(r.last, `result=ok root=${ROOT} open=1 humans=1`)
+    assert.equal(r.last, `result=ok root=${ROOT} open=1 humans=1 ${LAST_REPO}`)
   } finally { cleanup(ctx) }
 })
 
@@ -703,7 +706,7 @@ test('(n3) 環境に TREE_LIB_LOADED=1 があっても tree-lib.sh を読み込�
     const r = run(ctx, { extraEnv: { TREE_LIB_LOADED: '1' } })
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(r.rows.map((x) => [x.number, x.advances, x.waiting_on]), [[205, 1, []], [202, 2, [201]]])
-    assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2`)
+    assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
   } finally { cleanup(ctx) }
 })
 
@@ -840,7 +843,7 @@ test('(r) Step 7 のフェンスは実物の human-blockers.sh（skills/ の配�
     assert.equal(r.status, 0, r.stderr)
     const lines = r.stdout.split('\n').filter(Boolean)
     assert.deepEqual(lines.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l).number), [205, 202])
-    assert.equal(lines[lines.length - 1], `result=ok root=${ROOT} open=7 humans=2`)
+    assert.equal(lines[lines.length - 1], `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
     const calls = ghCalls(ctx)
     assert.ok(calls.length > 0, '偽 gh が呼ばれていない')
     for (const a of calls) {
@@ -894,7 +897,7 @@ for (const [name, spec] of [
         assert.equal(r.status, 0, r.stderr)
         const { rows, last } = parse(r.stdout)
         assert.deepEqual(brief(rows), THREE_BRIEF)
-        assert.equal(last, `result=ok root=${ROOT} open=7 humans=2`)
+        assert.equal(last, `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
         for (const m of marks) assert.ok(!existsSync(m), `囮の declared-deps.sh を実行した: ${m}`)
         const used = filterArgs(ctx)
         assert.equal(used.length, 7, 'open な issue ごとに依存を 1 回ずつ読んでいない')
@@ -917,7 +920,7 @@ test('(v) 作業ディレクトリ（skills/・.agents/skills/・.claude/skills/
     })
     const r = run(ctx, { script: join(ctx.dir, 'trusted', 'skills', 'create-issue-tree', 'scripts', 'human-blockers.sh'), cwd: join(ctx.dir, 'work') })
     assert.equal(r.status, 0, r.stderr)
-    assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2`)
+    assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
     for (const m of marks) assert.ok(!existsSync(m), `囮の declared-deps.sh を実行した: ${m}`)
     // 呼び出しの形: すべて GET の api で、依存を読む呼び出しの --jq は同梱のフィルタ（末尾の改行 1 つを除く）を本文の形の検査で包んだもの
     const calls = ghCalls(ctx)
@@ -1170,7 +1173,7 @@ for (const [name, n, raw, rows, humans] of [
       const r = run(ctx)
       assert.equal(r.status, 0, r.stderr)
       assert.deepEqual(brief(r.rows), rows)
-      assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=${humans}`)
+      assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=${humans} ${LAST_REPO}`)
     } finally { cleanup(ctx) }
   })
 }
@@ -1201,7 +1204,7 @@ for (const bash of BASHES) {
         const r = run(ctx, { script: 'skills/create-issue-tree/scripts/human-blockers.sh', cwd: ctx.dir, bash, extraEnv: { CDPATH: cdpath } })
         assert.equal(r.status, 0, r.stderr)
         assert.deepEqual(brief(r.rows), THREE_BRIEF)
-        assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2`)
+        assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
         for (const m of marks) assert.ok(!existsSync(m), 'CDPATH の先の tree-lib.sh を読んだ')
         const used = filterArgs(ctx)
         assert.equal(used.length, 7)
@@ -1220,7 +1223,7 @@ test('(B2) CDPATH=. の環境でも、Step 7 のフェンス経由（相対パ�
     assert.equal(r.status, 0, r.stderr)
     const { rows, last } = parse(r.stdout)
     assert.deepEqual(brief(rows), THREE_BRIEF)
-    assert.equal(last, `result=ok root=${ROOT} open=7 humans=2`)
+    assert.equal(last, `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
   } finally { cleanup(ctx) }
 })
 
@@ -1232,7 +1235,7 @@ test('(B3) GREP_OPTIONS があっても人手 issue の数は変わらない', (
     const r = run(ctx, { extraEnv: { GREP_OPTIONS: '-v' } })
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(brief(r.rows), THREE_BRIEF)
-    assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2`)
+    assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
   } finally { cleanup(ctx) }
 })
 
@@ -1263,7 +1266,7 @@ test('(D) HOME に ascii_downcase を差し替える ~/.jq があっても、人
     const r = run(ctx)
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(brief(r.rows), THREE_BRIEF)
-    assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2`)
+    assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
   } finally { cleanup(ctx) }
 })
 
@@ -1278,7 +1281,7 @@ for (const bash of BASHES) {
       const r = run(ctx, { bash, extraEnv: { GH_FORCE_TTY: '1', CLICOLOR_FORCE: '1', GH_DEBUG: 'api', DEBUG: '1', NO_COLOR: '', SHELLOPTS: 'xtrace', FAKE_ENV_LOG: envLog } })
       assert.equal(r.status, 0, r.stderr)
       assert.deepEqual(brief(r.rows), THREE_BRIEF)
-      assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2`)
+      assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
       const seen = readFileSync(envLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
       assert.ok(seen.length > 0 && seen.length === ghCalls(ctx).length, '偽 gh の呼び出しごとに環境が記録されていない')
       const want = Object.fromEntries(GH_ENV_KEYS.map((k) => [k, k === 'NO_COLOR' ? '1' : null]))
@@ -1306,7 +1309,7 @@ for (const bash of BASHES) {
         const r = run(ctx, { bash, script: link, scriptEnv: fn })
         assert.equal(r.status, 0, r.stderr)
         assert.deepEqual(brief(r.rows), THREE_BRIEF)
-        assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2`)
+        assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
         assert.ok(!existsSync(mark), `export された ${name} の関数を呼んだ`)
       } finally { cleanup(ctx) }
     })
@@ -1350,7 +1353,7 @@ test('(H) Step 7 のフェンスは zsh で評価しても実物の human-blocke
     assert.equal(r.status, 0, r.stderr)
     const { rows, last } = parse(r.stdout)
     assert.deepEqual(brief(rows), THREE_BRIEF)
-    assert.equal(last, `result=ok root=${ROOT} open=7 humans=2`)
+    assert.equal(last, `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
     assert.ok(ghCalls(ctx).length > 0, '偽 gh が呼ばれていない')
   } finally { cleanup(ctx) }
 })
@@ -1367,14 +1370,14 @@ test('(H2) SKILL.md の bash フェンスは zsh の特殊な変数（status・p
 })
 
 // exit 3 の行は、ツリー外の前提の state の形も止める理由に挙げ、読めない前提の直す先（人手 issue の本文の ## 前提）と
-// implement-issue-tree との違い（向こうは待つ側に倒す）を案内する。次のアクションは readyNow が 0 のときの片付けを案内する
+// implement-issue-tree との違い（向こうは待つ側に倒す）を案内する。次のアクションは readyNow が 0 なら本実行しないと案内する
 test('(I) Step 7 の exit 3 の行と次のアクションは、ツリー外の前提の扱いと readyNow が 0 のときの案内を書く', () => {
   const row = exitRow(3)
   assert.match(row, /ツリー外の前提の応答で state が open でも closed でもない/)
   assert.match(row, /ツリー外の前提が読めない（削除・番号違いなど）ときは、直す先はその前提を書いた人手 issue の本文の `## 前提`/)
   assert.match(row, /implement-issue-tree は読めない前提を open として待つが、このスクリプトは止める/)
   const md = readFileSync(SKILL_MD, 'utf8')
-  assert.match(md, /^- 着手できる issue が無いとき: 見積りの `startable\.readyNow` が 0 なら、本実行の前に `blocked` の内訳[^\n]*を確かめ、人の作業か前提の状態を片付ける/m)
+  assert.match(md, /^- 着手できる issue が無いとき: `startable\.readyNow` が 0 なら本実行せず、返り値の原因を上の参照先に従って解消する$/m)
   const sh = readFileSync(SCRIPT, 'utf8')
   assert.match(sh, /^# +implement-issue-tree は state を読めないツリー外の前提を open として待つ側に倒して実行を続けるが、$/m)
 })

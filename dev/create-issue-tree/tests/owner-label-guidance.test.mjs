@@ -172,31 +172,18 @@ test('create-phase-issues.sh は依存を本文末尾の ## 前提 節に行頭 
   }
 })
 
-contract('完了レポートの次のアクションに skipLabels の案内がある', (md) => {
-  const report = report7(md)
-  const next = report.slice(report.indexOf('### 次のアクション'))
-  assert.ok(report.includes('### 次のアクション'), '次のアクション見出しが無い')
-  // 見積り（dryRun）の行も skipLabels に触れるので、owner:joint の案内の文面は実装消化の行で見る
-  const line = next.split('\n').find((l) => l.startsWith('- 実装消化: ') && l.includes('skipLabels'))
-  assert.ok(line, 'skipLabels の案内が無い')
-  assert.ok(line.includes('owner:human'), 'skipLabels の案内に owner:human が無い')
-  assert.ok(line.includes('owner:joint'), 'skipLabels の案内に owner:joint が無い')
-  assert.match(line, /skipLabels: \["owner:human","owner:joint"\]/)
-  // #905: owner:joint は新規に発行しないので「使った場合」ではなく、既存ツリーに残る場合として案内する
-  assert.match(line, /`owner:human` を使った場合と、ツリーに既存の `owner:joint` が残る場合は `skipLabels/)
-  assert.doesNotMatch(line, /`owner:joint` を使った場合/)
-  // #905: スクリプトは owner:joint のラベルをもう作らないので、使ったことの無いリポジトリでは implement-issue-tree が
-  // 存在しないラベルとして警告する。固定値のまま渡し、その警告は想定どおりで無害と添える
-  assert.match(line, /`owner:joint` を一度も使っていないリポジトリにはこのラベルが無く、implement-issue-tree が存在しないラベルとして警告する（`skippedLabels\.absent`）が、想定どおりで無害である（ツリーに既存の `owner:joint` を取りこぼさないために固定で渡す）$/)
+contract('完了レポートの次のアクションは skipLabels を両ラベル固定で条件なしに渡す', (md) => {
+  const next = next7(md)
+  assert.ok(next[0].includes('・`skipLabels: ["owner:human","owner:joint"]`・'), '見積りの行に skipLabels の固定値が無い')
+  assert.doesNotMatch(next.join('\n'), /使った場合|残る場合|を付ける/, 'skipLabels に条件が付いている')
+  assert.match(next[2], /リポジトリに無いラベルの警告（`skippedLabels\.absent`）は両ラベルとも無害である$/)
 }, [
-  ['が、想定どおりで無害である（ツリーに既存の', 'ので、`skipLabels` から `owner:joint` を外す（ツリーに既存の'],
+  ['・`skipLabels: ["owner:human","owner:joint"]`・', '・'],
+  ['・`skipLabels: ["owner:human","owner:joint"]`・', '・`skipLabels: ["owner:joint"]`・'],
+  ['・`skipLabels: ["owner:human","owner:joint"]`・', '・`skipLabels: ["owner:human"]`・'],
+  ['を渡す。人の作業の表と同じ', 'を渡す。`skipLabels` は `owner:human` を使った場合に限る。人の作業の表と同じ'],
+  ['（`skippedLabels.absent`）は両ラベルとも無害である', '（`skippedLabels.absent`）が出たら `skipLabels` から外す'],
   ['（`skippedLabels.absent`）', ''],
-  ['（ツリーに既存の `owner:joint` を取りこぼさないために固定で渡す）', ''],
-  ['が残る場合は `skipLabels: ["owner:human","owner:joint"]`', 'が残る場合は `labels`'],
-  // #905: 既存ツリーに残る owner:joint を待たせる案内を消す
-  ['`owner:human` を使った場合と、ツリーに既存の `owner:joint` が残る場合は', '`owner:human` を使った場合は'],
-  ['skipLabels: ["owner:human","owner:joint"]`（待ち', 'skipLabels: ["owner:joint"]`（待ち'],
-  ['skipLabels: ["owner:human","owner:joint"]`（待ち', 'skipLabels: ["owner:human"]`（待ち'],
   ['### 次のアクション', '### 次の案内'],
 ])
 
@@ -217,6 +204,13 @@ function counter7(md) {
   return f[0].body
 }
 const prose7 = (md) => step(md, 7).replace(/```[\s\S]*?```/g, '')
+// 次のアクションの見出しより後の行
+function next7(md) {
+  const r = report7(md)
+  const at = r.indexOf('### 次のアクション\n')
+  assert.ok(at >= 0, '次のアクションの見出しが無い')
+  return r.slice(at).split('\n').slice(1)
+}
 // 終了コード表の exit <code> の行（prose7 の結果から取り出す）
 function exitRow7(p, code) {
   const rows = p.split('\n').filter((l) => l.startsWith(`| ${code} | `))
@@ -232,16 +226,18 @@ function humanSec(md) {
   return r.slice(at, r.indexOf('### 次のアクション'))
 }
 
-contract('完了レポートの人の作業の表は issue・やること・依存する後続 issue 数・前提の列で、前提待ちが分かる見出しと 0 件・未計測の文言を持つ', (md) => {
+contract('完了レポートの人の作業の表は issue・やること・依存する後続 issue 数・前提の列で、前提待ちが分かる見出しを持ち、0 件・未計測の文言は終了コード表が持つ', (md) => {
   const sec = humanSec(md)
   const rows = sec.split('\n').filter((l) => l.startsWith('|'))
   assert.equal(rows[0], '| issue | やること | 依存する後続 issue 数 | 前提 |')
   assert.match(rows[1], /^\|-+\|-+\|-+\|-+\|$/)
   assert.match(rows[2], /^\| #N \| （[^|]+） \| N 件 \| #A の完了待ち \|$/)
-  // humans=0 はスクリプトが数えた事実（人手ラベル付きの open issue が 0 件）だけを書き、着手の可否は dryRun の見積りに任せる
-  assert.match(sec, /human-blockers\.sh の出力が humans=0 なら、表の代わりに「人手ラベル付きの open issue は 0 件」と書く〔着手できるとは書かない。着手の可否と件数は次のアクションの見積りで確かめる〕/)
+  // 雛形のフェンスに指示文を置かない（節は見出しと表だけ）。0 件・未計測の書き方は終了コード表が持つ
+  assert.equal(sec.split('\n').filter(Boolean).length, 4, '人の作業の節に見出しと表以外の行がある')
   assert.doesNotMatch(step(md, 7), /そのまま実行できる|人の作業なし/, '着手できると読める 0 件の文言が Step 7 に残っている')
-  assert.match(sec, /終了コードが 0 でなければ、表の代わりに「未計測（理由）」と書く/)
+  const codes = prose7(md)
+  assert.match(exitRow7(codes, 0), /0 なら「人手ラベル付きの open issue は 0 件」（着手の可否と件数は書かない） \|$/)
+  for (const c of [1, 2, 3]) assert.match(exitRow7(codes, c), /\| 「未計測（[^」]+）」[^|]*\|$/)
   // 表の書き方: スクリプトの出力順・列と出力の対応・前提の書き方・題名は CELL 済みでそのまま
   const p = prose7(md)
   assert.match(p, /表は human-blockers\.sh の出力順に 1 行ずつ書く。`issue` は `number`、`やること` は `title`、`依存する後続 issue 数` は\n`advances`、`前提` は `waiting_on` と `waiting_outside` がどちらも空なら `-` とする。`waiting_on` があれば `#A の完了待ち`\n（複数なら `#A・#B の完了待ち`）、`waiting_outside` があれば `#C の完了待ち（ツリー外）`（複数なら `#C・#D の完了待ち（ツリー外）`）とし、\n両方あれば `、` で続ける（`waiting_on` に入るのは準備の issue とは限らないので「準備」と書かない）。/)
@@ -252,9 +248,8 @@ contract('完了レポートの人の作業の表は issue・やること・依�
   ['| issue | やること | 依存する後続 issue 数 | 前提 |', '| issue | やること | close すると進む issue 数 | 前提 |'],
   ['| #A の完了待ち |', '|'],
   ['| #A の完了待ち |', '| 準備 #A の完了待ち |'],
-  ['「人手ラベル付きの open issue は 0 件」と書く〔着手できるとは書かない。', '「人の作業なし。そのまま実行できる」と書く〔'],
-  ['〔着手できるとは書かない。着手の可否と件数は次のアクションの見積りで確かめる〕', ''],
-  ['終了コードが 0 でなければ、表の代わりに「未計測（理由）」と書く', '終了コードが 0 でなければ、表の代わりに「人手ラベル付きの open issue は 0 件」と書く'],
+  ['| N 件 | #A の完了待ち |\n', '| N 件 | #A の完了待ち |\n\n（humans=0 なら表の代わりに「人手ラベル付きの open issue は 0 件」と書く）\n'],
+  ['「未計測（状態ファイルを読めない等の理由）」', '「人手ラベル付きの open issue は 0 件」'],
   ['（着手の可否と件数は書かない） |', '（そのまま実行できる） |'],
   ['表は human-blockers.sh の出力順に 1 行ずつ書く', '表は後続 issue 数の多い順に並べ直して書く'],
   ['`waiting_on` と `waiting_outside` がどちらも空なら `-` とする', '`waiting_on` が空なら `-` とする'],
@@ -293,9 +288,9 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
   // 欠落を空の値で埋めて数えない形の検査（ラベル・本文）が exit 3 の行にある
   assert.match(exitRow7(p, 3), /番号・state・題名・ラベル〔配列で、各要素の `name` が文字列〕の型が違う sub-issue、本文〔`body`〕が無い・文字列でも null でもない issue。欠落を空の値で埋めて数えない。/)
   assert.match(p, /0 以外の終了を「人手ラベル付きの open issue は 0 件」として書かない（人手 issue があるかどうか分からないため）。/)
-  // humans=0 は人手ラベルの件数の事実だけで、着手できることではない。humans=0 でも dryRun の readyNow で確かめてから実行する
+  // humans=0 は人手ラベルの件数の事実だけで、着手できることではない。humans=0 でも見積りで確かめる
   assert.match(p, /`humans=0` が示すのは、ツリーの open issue に人手ラベル（`owner:human` か、ツリーに既存の `owner:joint`）付きのものが無いことだけである。\nほかの issue が未完了の前提を待っていれば、今すぐ着手できる issue が 0 件のこともある。/)
-  assert.match(p, /着手の可否と件数は、`humans=0` のときも\n次のアクションの見積り（`dryRun: true` の `startable\.readyNow`）で確かめてから実装消化を実行する。/)
+  assert.match(p, /着手の可否と件数は、`humans=0` のときも\n次のアクションの見積りで確かめる。\n/)
   // スクリプトの終了コードと SKILL.md の表が食い違わない（コメント行は除く）
   const sh = readFileSync(join(dirname(SKILL_MD), 'scripts', 'human-blockers.sh'), 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
   for (const c of ['1', '2', '3']) assert.match(sh, new RegExp(`die ${c} `), `スクリプトに exit ${c} が無い`)
@@ -324,7 +319,7 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
   ['付きのものが無いことだけである。', '付きのものが無いので、そのまま実行できる。'],
   ['今すぐ着手できる issue が 0 件のこともある。', ''],
   ['`humans=0` のときも\n次のアクション', '`humans=0` でなければ\n次のアクション'],
-  ['（`dryRun: true` の `startable.readyNow`）で確かめてから実装消化', '（`dryRun: true` の `startable.count`）で確かめてから実装消化'],
+  ['`humans=0` のときも\n次のアクションの見積りで確かめる。', '`humans=0` ならそのまま実装消化を実行する。'],
   ['失敗した issue を依存なしとして数え続けない', '失敗した issue は依存なしとして数える'],
 ])
 
@@ -338,8 +333,9 @@ contract('依存する後続 issue 数の定義は実際のフィルタ（依存
   // 到達できる後続の数であって、close した直後に着手できるようになる数ではない（推移の例と 0 件でも数える例）
   assert.match(p, /この数は依存で到達できる後続の数で、人手 issue を close した直後に着手できるようになる数ではない。人手 issue → A → B なら、\nclose した直後も B は A の完了を待つ。A に別の未完了の前提があれば、着手できるようになる issue が 0 件でもこの数は 2 になる。/)
   assert.match(p, /また宣言された依存だけを数えるため、implement-issue-tree の実行時（エージェントによる依存の抽出や `phaseGate`）には\n後続がもっと多いことがある。/)
-  // 今すぐ着手できる件数は dryRun の startable.readyNow で確かめる（startable.count は下流を含む実行全体の見込み）
-  assert.match(p, /今すぐ着手できる件数は、次のアクションの見積り（`dryRun: true` の `startable\.readyNow`）で確かめる。/)
+  // 今すぐ着手できる件数は見積りで確かめる（確かめる値 startable.readyNow は次のアクションの行だけが持つ）
+  assert.match(p, /今すぐ着手できる件数は、次のアクションの見積りで確かめる。/)
+  assert.doesNotMatch(p, /readyNow|startable/)
   assert.match(p, /人手 issue を close すると、それを前提に持つ後続のうち、ほかの前提も済んだものが着手できる状態になる。/)
   assert.match(p, /`--root` で継ぎ足した場合も、既存の Phase を含む\nツリー全体を数える/)
   assert.match(p, /実行中の\n`implement-issue-tree` のランが close を検知すれば着手し、ランが終わっていれば次の実行で着手する/)
@@ -376,9 +372,9 @@ contract('依存する後続 issue 数の定義は実際のフィルタ（依存
   ['人手 issue を close した直後に着手できるようになる数ではない。', '人手 issue を close すると着手できるようになる数の下限である。'],
   ['着手できるようになる issue が 0 件でもこの数は 2 になる。', '着手できるようになる issue は 0 件と数える。'],
   ['後続がもっと多いことがある。', 'もっと多く進むことがある。'],
-  ['今すぐ着手できる件数は、次のアクションの見積り（`dryRun: true` の `startable.readyNow`）で確かめる。', ''],
-  ['（`dryRun: true` の `startable.readyNow`）', '（この表の数）'],
-  ['（`dryRun: true` の `startable.readyNow`）', '（`dryRun: true` の `startable.count`）'],
+  ['今すぐ着手できる件数は、次のアクションの見積りで確かめる。', ''],
+  ['今すぐ着手できる件数は、次のアクションの見積りで', '今すぐ着手できる件数は、この表の数で'],
+  ['今すぐ着手できる件数は、次のアクションの見積りで', '今すぐ着手できる件数は、次のアクションの見積り（`startable.count`）で'],
   ['ほかの前提も済んだものが着手できる状態になる。', 'すべてが着手できる状態になる。'],
   ['（同じなら番号の小さい順）', ''],
   ['未完了の前提（ツリー内・ツリー外のどちらか）が無いもの', '未完了のツリー内の前提が無いもの'],
@@ -388,54 +384,62 @@ contract('依存する後続 issue 数の定義は実際のフィルタ（依存
 
 // 次のアクションは、呼び出し方（渡す引数）・確かめる値・参照先だけを持つ。implement-issue-tree の返り値の意味はここに写さない
 // （写すと、向こうの文面が変わるたびにこちらが食い違う）。読み方は implement-issue-tree の文書へ誘導する
-contract('次のアクションの見積りは dryRun・skipLabels・repo を渡して startable.readyNow で確かめ、実装消化は dryRun だけを外し、返り値の意味を写さない', (md) => {
-  const r = report7(md)
-  const next = r.slice(r.indexOf('### 次のアクション')).split('\n')
-  const e = next.find((l) => l.startsWith('- 見積り: '))
-  const none = next.find((l) => l.startsWith('- 着手できる issue が無いとき: '))
-  const x = next.find((l) => l.startsWith('- 実装消化: '))
-  assert.ok(e && none && x, '次のアクションの見積り・着手できないとき・実装消化の行が揃っていない')
-  assert.ok(next.indexOf(e) < next.indexOf(x), '見積りの行が実装消化の行より前に無い')
-  assert.ok(e.includes('`dryRun: true`・`skipLabels`・`repo` を渡す'), '見積りの行が dryRun: true・skipLabels・repo を渡すと書いていない')
-  assert.ok(e.includes('`startable.readyNow` で確かめる'), '見積りの行が startable.readyNow で確かめると書いていない')
-  assert.ok(e.includes('実際の `host/owner/repo` をこの行に書き、host を除いた `owner/repo` を渡す'), '見積りの行に repo の実際の値を書き、host を除いて渡すと書いていない')
-  assert.ok(e.includes('人の作業の表を数えたのと同じリポジトリ'), '見積りの行が人の作業の表と同じリポジトリを使うと書いていない')
-  assert.ok(e.includes('ホストは `repo` では固定されない'), '見積りの行にホストが固定されない旨が無い')
-  assert.ok(e.includes('`references/report-format.md` に従う'), '見積りの行に返り値の読み方の参照が無い')
-  assert.ok(x.includes('`repo` を含め、見積りと同じ引数から `dryRun` だけを外す'), '実装消化の行が見積りと同じ引数（repo を含む）から dryRun だけを外すと書いていない')
-  assert.ok(x.includes('`startable.readyNow` を確かめてから（人手ラベル付きの open issue が 0 件でも省かない）'), '実装消化の行が readyNow の確認を省かないと書いていない')
-  assert.match(none, /`startable\.readyNow` が 0 なら、本実行の前に `blocked` の内訳を確かめ/)
-  assert.match(prose7(md), /0 件でも `skipLabels` は付けたままでよい（実行対象への影響は見積りで確かめる）/)
-  // 返り値の意味の写しを戻さない
-  assert.doesNotMatch(next.join('\n'), /startable\.count|skippedLabels\.(unknown|matched)|`first`|`outOfTree`|`downstream`/)
+// 言い換え・反転を部分一致が素通りさせるので、3 行とも行の完全一致で固定する
+const NEXT_ACTIONS = [
+  '- 見積り: implement-issue-tree スキルに、ルート issue 番号・`dryRun: true`・`skipLabels: ["owner:human","owner:joint"]`・`repo: "<owner/repo>"`（待ち一覧をルートへ通知するなら `notifyBlocked: true` も）を渡す。人の作業の表と同じリポジトリ（`<host/owner/repo>`）の checkout で、`GH_REPO`・`GH_HOST` が別を指していない環境で実行する（`repo` だけでは一部の読み書きを束縛できない。`repo` は origin の host が github.com のときだけ渡す）。着手の可否と件数は `startable.readyNow` で確かめる。返り値の読み方は implement-issue-tree スキルの SKILL.md（`dryRun` の行と対象外ラベルを待つ項）と `references/report-format.md` に従う',
+  '- 着手できる issue が無いとき: `startable.readyNow` が 0 なら本実行せず、返り値の原因を上の参照先に従って解消する',
+  '- 実装消化: 見積りの `startable.readyNow` を確かめてから（人手ラベル付きの open issue が 0 件でも省かない）、見積りと同じ checkout・環境で、同じ引数から `dryRun` だけを外して実行する。リポジトリに無いラベルの警告（`skippedLabels.absent`）は両ラベルとも無害である',
+]
+// 雛形の外: プレースホルダの値の作り方（雛形のフェンスには指示文を置かない）
+const PLACEHOLDER_RULE = '\n見積りの行の `<host/owner/repo>` には human-blockers.sh の最終行の `repo=` の値を、`<owner/repo>` にはそこから host を除いた値を書き、\n終了コードが 0 でなく値を読めないときは、見積り・着手できる issue が無いとき・実装消化の 3 行を書かない。\n'
+
+contract('次のアクションの見積り・着手できる issue が無いとき・実装消化の 3 行は文面を固定し、値の作り方は雛形の外に書き、参照先が実在する', (md) => {
+  const next = next7(md)
+  assert.deepEqual(next.slice(0, 3), NEXT_ACTIONS)
+  // 3 行の後ろに別の案内を足して条件を打ち消さない
+  assert.deepEqual(next.slice(3).filter(Boolean).map((l) => l.split(': ')[0]), ['- ツリー更新'])
+  assert.ok(prose7(md).includes(PLACEHOLDER_RULE), 'プレースホルダの値の作り方が無い')
   // 参照先が実在する（隣に implement-issue-tree があるときだけ）
   const iit = join(dirname(SKILL_MD), '..', 'implement-issue-tree')
   if (existsSync(join(iit, 'SKILL.md'))) {
     const rows = readFileSync(join(iit, 'SKILL.md'), 'utf8').split('\n')
-    assert.ok(rows.some((l) => l.startsWith('| `dryRun` |')), 'implement-issue-tree の引数表に dryRun が無い')
-    assert.ok(rows.some((l) => l.startsWith('| `repo` |')), 'implement-issue-tree の引数表に repo が無い')
+    for (const a of ['dryRun', 'skipLabels', 'notifyBlocked', 'repo']) {
+      assert.equal(rows.filter((l) => l.startsWith(`| \`${a}\` |`)).length, 1, `implement-issue-tree の引数表に ${a} の行が無い`)
+    }
+    assert.ok(rows.find((l) => l.startsWith('| `dryRun` |')).includes('`readyNow`'), 'dryRun の行に readyNow が無い')
     assert.ok(rows.some((l) => l.startsWith('- **対象外ラベルを待つ（')), 'implement-issue-tree に対象外ラベルを待つ項が無い')
     const rf = join(iit, 'references', 'report-format.md')
     assert.ok(existsSync(rf), 'implement-issue-tree の references/report-format.md が無い')
     assert.ok(readFileSync(rf, 'utf8').includes('readyNow'), 'report-format.md に readyNow が無い')
   }
+  // repo を args から読む実装がある（上流のリポジトリでだけ照らす）
+  const src = join(dirname(SKILL_MD), '..', '..', 'dev', 'implement-issue-tree', 'scripts', 'implement-issue-tree.src.js')
+  if (existsSync(src)) assert.ok(readFileSync(src, 'utf8').includes("argOf('repo')"), "implement-issue-tree に argOf('repo') が無い")
 }, [
-  ['`dryRun: true`・`skipLabels`・`repo` を渡す', '`dryRun`・`skipLabels`・`repo` を渡す'],
-  ['`dryRun: true`・`skipLabels`・`repo` を渡す', '`dryRun: true`・`repo` を渡す'],
-  ['`dryRun: true`・`skipLabels`・`repo` を渡す', '`dryRun: true`・`skipLabels` を渡す'],
-  ['`startable.readyNow` で確かめる。', '`startable.count` で確かめる。'],
-  ['`startable.readyNow` で確かめる。', '`startable.readyNow` で確かめる。`startable.count` は下流を含む。'],
-  ['実際の `host/owner/repo` をこの行に書き、host を除いた', '`owner/repo` を'],
-  ['人の作業の表を数えたのと同じリポジトリ', '集計と同じリポジトリ'],
-  ['ホストは `repo` では固定されない', ''],
-  ['（`repo` を含め、見積りと同じ引数から `dryRun` だけを外す）', '（`dryRun` だけを外す）'],
-  ['本実行の前に `blocked` の内訳を確かめ', '本実行する'],
-  ['（実行対象への影響は見積りで確かめる）', '（ラベルで外す issue が無いだけで、実行の対象は変わらない）'],
+  ['に、ルート issue 番号・`dryRun: true`', 'に、`dryRun: true`'],
+  ['ルート issue 番号・`dryRun: true`・', 'ルート issue 番号・'],
+  ['・`repo: "<owner/repo>"`（待ち一覧', '（待ち一覧'],
+  ['（待ち一覧をルートへ通知するなら `notifyBlocked: true` も）', ''],
+  ['同じリポジトリ（`<host/owner/repo>`）の checkout で、', '同じリポジトリ（`<host/owner/repo>`）でなくてよい checkout で、'],
+  ['人の作業の表と同じリポジトリ（`<host/owner/repo>`）の checkout で、`GH_REPO`・`GH_HOST` が別を指していない環境で実行する', '実行する'],
+  ['`GH_REPO`・`GH_HOST` が別を指していない環境で', '任意の環境で'],
+  ['（`repo` だけでは一部の読み書きを束縛できない。', '（`repo` を渡せばどこで実行してもよい。'],
+  ['`repo` は origin の host が github.com のときだけ渡す', '`repo` は常に渡す'],
+  ['着手の可否と件数は `startable.readyNow` で確かめる。', '着手の可否と件数は `startable.count` で確かめる。'],
+  ['着手の可否と件数は `startable.readyNow` で確かめる。', '着手の可否と件数は `startable.readyNow` で確かめる。`startable.count` は下流を含む。'],
+  ['（`dryRun` の行と対象外ラベルを待つ項）', ''],
+  ['返り値の原因を上の参照先に従って解消する', '返り値の原因を確かめて本実行する'],
+  ['0 なら本実行せず、', '0 でも、'],
   ['（人手ラベル付きの open issue が 0 件でも省かない）', ''],
+  ['見積りと同じ checkout・環境で、同じ引数から', '任意の引数から'],
+  ['- ツリー更新: ', '- 補足: 見積りは省いてよい\n- ツリー更新: '],
+  ['human-blockers.sh の最終行の `repo=` の値を、', 'カレントのリポジトリを、'],
+  ['にはそこから host を除いた値を書き、', 'にも同じ値を書き、'],
+  ['の 3 行を書かない。', 'の 3 行を書く。'],
 ])
 
 contract('表の並びは実行時の着手の可否とは条件が違い、ルート自身・自分の祖先・ルートの祖先の前提を implement-issue-tree は待たないと、Step 7 とスクリプトの冒頭コメントに書く', (md) => {
-  const sentence = /表の並びは実行時の着手の可否とは条件が違う。open なルート自身・ツリー内の自分の祖先（Phase 親など）・ルートの祖先を前提に書いた\n(?:# {3})?人手 issue は表では完了待ちに並ぶ（自分の祖先は `?waiting_on`?、ルート自身とルートの祖先は `?waiting_outside`? に出る）が、implement-issue-tree は\n(?:# {3})?その前提を待たない。待つ側に倒れ得るのはルートの祖先だけで、祖先の連なりを確かめられなかったときである（ルート自身とツリー内の\n(?:# {3})?祖先は、取得したツリーの親子関係で見分ける）。/
+  const sentence = /表の並びは実行時の着手の可否とは条件が違う。open なルート自身・ツリー内の自分の祖先（Phase 親など）・ルートの祖先を前提に書いた\n(?:# {3})?人手 issue は表では完了待ちに並ぶ（自分の祖先は `?waiting_on`?、ルート自身とルートの祖先は `?waiting_outside`? に出る）が、implement-issue-tree は\n(?:# {3})?その前提を待たない。\n/
   assert.match(prose7(md), sentence)
   const sh = readFileSync(join(dirname(SKILL_MD), 'scripts', 'human-blockers.sh'), 'utf8')
   const head = sh.slice(0, sh.indexOf('\nunset -f '))
@@ -454,8 +458,7 @@ contract('表の並びは実行時の着手の可否とは条件が違い、ル�
   ['open なルート自身・ツリー内の自分の祖先（Phase 親など）・ルートの祖先を', 'ルートの祖先を'],
   ['人手 issue は表では完了待ちに並ぶ（', '人手 issue は表に出ない（'],
   ['自分の祖先は `waiting_on`、', '自分の祖先は `waiting_outside`、'],
-  ['その前提を待たない。待つ側に', 'その前提を待つ。待つ側に'],
-  ['待つ側に倒れ得るのはルートの祖先だけで、', '待つ側に倒れ得るのはどれも同じで、'],
+  ['その前提を待たない。\n', 'その前提を待つ。\n'],
 ])
 
 contract('sandbox 節は Step 7 のスクリプトが読み取りだけで、書き込みもファイルの作成もしないと書く', (md) => {
@@ -1148,7 +1151,8 @@ contract('新規起票では owner:joint を発行せず、既存ツリーの ow
   // Step 1・Step 4・Step 7・注意事項で owner:joint に触れる文は、新規に発行しない旨・spec の値の拒否・既存ツリーに残るものの
   // 扱いだけ。行ではなく文（「。」と改行で区切る）ごとに見る（1 行の箇条に許される文と並べて「付けてよい」を足しても通さない）
   for (const [name, text] of [['Step 1', step(md, 1)], ['Step 4', step(md, 4)], ['Step 7', step(md, 7)], ['注意事項', section(md, /^## 注意事項/)]]) {
-    for (const s of text.split(/[。\n]/).filter((x) => x.includes('owner:joint'))) {
+    // 待たせるラベルとして渡す固定の引数（次のアクションの見積り）は発行ではないので、文面ごと除いてから見る
+    for (const s of text.split('`skipLabels: ["owner:human","owner:joint"]`').join('').split(/[。\n]/).filter((x) => x.includes('owner:joint'))) {
       assert.match(s, /新規に発行し(ない|せず)|新規には発行しない|既存ツリーに残る|ツリーに既存の|を拒否する/, `${name} に新規の発行に読める owner:joint がある: ${s.slice(0, 60)}`)
     }
   }
@@ -1163,7 +1167,7 @@ contract('新規起票では owner:joint を発行せず、既存ツリーの ow
   assert.match(section(md, /^## よくある失敗/), /`owner:joint` の 1 issue として spec に書き、spec が拒否される \| Step 1 のとおり準備 → 人の作業（`owner:human`）→ 反映の 3 段の子 issue に分け、`depends_on` で繋ぐ \|/)
 }, [
   ['"owner": "owner:human"', '"owner": "owner:joint"'],
-  ['`owner:human` を使った場合と、ツリーに既存の `owner:joint` が残る場合は', '`owner:human` / `owner:joint` を使った場合は'],
+  ['・`skipLabels: ["owner:human","owner:joint"]`・', '・`skipLabels: ["owner:human","owner:joint"]`（`owner:joint` を付けてよい）・'],
   ['人手タスクは `owner:human` ラベルで区別し', '人手タスクは `owner:human` / `owner:joint` ラベルで区別し'],
   ['（既存ツリーに残る `owner:joint` は同じ `skipLabels` で待たせる）', ''],
   ['（既存ツリーに残る `owner:joint` も同じ `skipLabels` で待たせる。', '（'],
