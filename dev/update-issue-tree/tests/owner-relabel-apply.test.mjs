@@ -1867,6 +1867,8 @@ test('--children: 子の owner:joint も承認時の印と照合する（付い�
     assert.equal(r.status, 1, `${v}: ${r.stderr}`)
     assert.deepEqual(r.log, [], v)
   }
+  // 使い方の表示と冒頭コメントの使い方も同じ印の形
+  assert.equal(readFileSync(SCRIPT, 'utf8').split('--children <n>[:human][:joint][,<n>[:human][:joint]…]').length - 1, 2)
   const b = { bash: '/bin/bash' }
   assert.equal(run(withChildren('30:human,31:joint'), { body: 'x\n' }, kids(mixed), b).status, 0)
   assert.equal(run(withChildren('30:human,31:joint'), { body: 'x\n' }, kids([kid(30), kid(31, [])]), b).status, 14)

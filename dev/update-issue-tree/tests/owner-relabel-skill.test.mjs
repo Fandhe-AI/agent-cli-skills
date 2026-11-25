@@ -893,8 +893,8 @@ contract('Step 7.5 は承認の直後に適用し、その間に編集とラン�
   assert.deepEqual(list, [
     'dryRun の直前か直後に読み直した対象の本文から足した `- #N` が消えている',
     '返り値の `skippedLabels.unknown` が空でない',
-    '足した前提が `skippedLabels.matched` に無い',
-    '対象が `startable.first` にある',
+    '足した前提のうち open のものが `skippedLabels.matched` に無い',
+    '足した前提に open のものがあるのに対象が `startable.first` にある',
     'ログに足した前提を無視する行（`#<対象> の dependsOn #<足した前提> `〔番号の直後が空白〕と `無視する` を含む行）がある',
   ])
   assert.match(para, /どれにも当たらなくても「辺が残っている」とは報告せず、「異常は検出されなかった（辺そのものは確認できない）」と Step 9 に載せる/)
@@ -919,8 +919,10 @@ contract('Step 7.5 は承認の直後に適用し、その間に編集とラン�
   ['次のランを起動せず報告し、`owner:human` を付け直すかをユーザーに確認する', '報告する'],
   ['dryRun の直前か直後に読み直した対象の本文から足した `- #N` が消えている、', ''],
   ['返り値の `skippedLabels.unknown` が空でない、', ''],
-  ['足した前提が `skippedLabels.matched` に無い、', ''],
-  ['対象が `startable.first` にある、', ''],
+  ['足した前提のうち open のものが `skippedLabels.matched` に無い、', ''],
+  ['足した前提に open のものがあるのに対象が `startable.first` にある、', ''],
+  ['足した前提のうち open のものが', '足した前提が'],
+  ['足した前提に open のものがあるのに対象が', '対象が'],
   ['、ログに足した前提を無視する行（`#<対象> の dependsOn #<足した前提> `〔番号の直後が空白〕と `無視する` を含む行）がある', ''],
   ['dependsOn #<足した前提> `〔番号の直後が空白〕', 'dependsOn #`'],
   ['「辺が残っている」とは報告せず、', ''],

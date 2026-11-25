@@ -68,7 +68,7 @@
 #   どれも通る）。このスクリプトは適用時に依存の全体を辿り直さないので、その循環は検知できず、ラベルを外した後に
 #   implement-issue-tree が循環を解くときに T の前提の辺を外し、人の結果を待たず着手しうる。SKILL.md Step 7.5 が、承認の
 #   直後に適用し、その間に同じツリーの本文の編集・ランを並行させないこと、適用後に implement-issue-tree の
-#   dryRun: true で異常（足した宣言が消えた・前提が対象外ラベルで待っていない・依存を無視するログ等）を探すことで補う
+#   dryRun: true で異常（足した宣言が消えた・open の前提が対象外ラベルで待っていない・依存を無視するログ等）を探すことで補う
 #   （dryRun は対象から前提への辺を返さないので、辺が残っていることの確認にはならない）。
 #   --children を渡さない呼び出し（--prereq を含む）は子を取得せず、対象を取得したときの sub_issues_summary.total だけを見る
 #   （1 以上は exit 14、項目が無い・形が違えば exit 13）。どちらの確認も、確認とラベルの除去の間の子の変化は検知できない
@@ -88,7 +88,7 @@
 #     だけ扱い、標準出力・標準エラーへ出さない。
 #
 # 使い方:
-#   apply-owner-relabel.sh --issue <n> --root <n> (--prereq <n>[,<n>…] | --no-prereq-needed [--children <n>[:human][,<n>[:human]…]])
+#   apply-owner-relabel.sh --issue <n> --root <n> (--prereq <n>[,<n>…] | --no-prereq-needed [--children <n>[:human][:joint][,<n>[:human][:joint]…]])
 #                          (--expect-body-sha256 <hex> | --dry-run) [--repo <owner/name>]
 #   --children は子を持つ issue（受け入れ条件が子の完了の集約だけの親）を --no-prereq-needed で外すときの、承認時の
 #   子の集合（番号のカンマ区切り。承認時に owner:human を持っていた子は `:human`、owner:joint を持っていた子は `:joint` を
@@ -196,7 +196,7 @@ die() {
 }
 
 usage() {
-  echo "使い方: apply-owner-relabel.sh --issue <n> --root <n> (--prereq <n>[,<n>…] | --no-prereq-needed [--children <n>[:human][,<n>[:human]…]]) (--expect-body-sha256 <hex> | --dry-run) [--repo <owner/name>]" >&2
+  echo "使い方: apply-owner-relabel.sh --issue <n> --root <n> (--prereq <n>[,<n>…] | --no-prereq-needed [--children <n>[:human][:joint][,<n>[:human][:joint]…]]) (--expect-body-sha256 <hex> | --dry-run) [--repo <owner/name>]" >&2
 }
 
 # ---- 引数検証（API 未実行） ----
