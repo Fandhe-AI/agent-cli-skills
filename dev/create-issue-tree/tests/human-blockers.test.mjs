@@ -451,6 +451,21 @@ test('(i) 題名は CELL の変換（| と & と < > とバッククォート・
   } finally { cleanup(ctx) }
 })
 
+for (const [name, title, want] of [
+  ['リンク', 'chore: [text](https://example.com/x)', (o, c) => `chore: ${o}text${c}(https://example.com/x)`],
+  ['画像', 'chore: ![alt](https://example.com/x.png)', (o, c) => `chore: !${o}alt${c}(https://example.com/x.png)`],
+  ['参照リンク', 'chore: [ref][id]', (o, c) => `chore: ${o}ref${c}${o}id${c}`],
+]) {
+  test(`(i2) 題名の Markdown の${name}の記法は、[ と ] を文字参照にして出す`, () => {
+    const ctx = setup(treeDb([issue(902, { title, labels: ['owner:human'] })]))
+    try {
+      const r = run(ctx)
+      assert.equal(r.status, 0, r.stderr)
+      assert.equal(r.rows[0].title, want(`&${ref(91)};`, `&${ref(93)};`))
+    } finally { cleanup(ctx) }
+  })
+}
+
 test('(j) GHES（host:port）でもホストとリポジトリを明示して読む', () => {
   const ctx = setup({ ...THREE_STAGE(), repo: { host: 'ghe.example.com:8443', slug: 'org/app' } })
   try {
@@ -1370,14 +1385,12 @@ test('(H2) SKILL.md の bash フェンスは zsh の特殊な変数（status・p
 })
 
 // exit 3 の行は、ツリー外の前提の state の形も止める理由に挙げ、読めない前提の直す先（人手 issue の本文の ## 前提）と
-// implement-issue-tree との違い（向こうは待つ側に倒す）を案内する。次のアクションは readyNow が 0 なら本実行しないと案内する
-test('(I) Step 7 の exit 3 の行と次のアクションは、ツリー外の前提の扱いと readyNow が 0 のときの案内を書く', () => {
+// implement-issue-tree との違い（向こうは待つ側に倒す）を案内する
+test('(I) Step 7 の exit 3 の行は、ツリー外の前提の扱いを書く', () => {
   const row = exitRow(3)
   assert.match(row, /ツリー外の前提の応答で state が open でも closed でもない/)
   assert.match(row, /ツリー外の前提が読めない（削除・番号違いなど）ときは、直す先はその前提を書いた人手 issue の本文の `## 前提`/)
   assert.match(row, /implement-issue-tree は読めない前提を open として待つが、このスクリプトは止める/)
-  const md = readFileSync(SKILL_MD, 'utf8')
-  assert.match(md, /^- 着手できる issue が無いとき: `startable\.readyNow` が 0 なら本実行せず、返り値の原因を上の参照先に従って解消する$/m)
   const sh = readFileSync(SCRIPT, 'utf8')
   assert.match(sh, /^# +implement-issue-tree は state を読めないツリー外の前提を open として待つ側に倒して実行を続けるが、$/m)
 })
