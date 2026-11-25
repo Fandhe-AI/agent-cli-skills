@@ -448,9 +448,8 @@ contract('前提条件に jq と shasum / sha256sum を書き、Step 2 のフェ
   assert.ok(check >= 0, 'gh と jq の確認が無い')
   assert.ok(f.includes('command -v "${TOOL}" > /dev/null 2>&1 || { echo "エラー: ${TOOL} が見つからない'), '不足したツールを名指ししない')
   assert.ok(f.includes('echo "エラー: shasum も sha256sum も見つからない'), 'ハッシュの計算手段の不足を名指ししない')
-  // 確認は取得（mktemp・gh api）より前で、引数の検証より後
-  assert.ok(check < f.indexOf('WORK=$(mktemp -d)') && check < f.indexOf('gh api'), 'CLI の確認が取得より後にある')
-  assert.ok(f.indexOf('[[ ! "${ISSUE_NUMBER}" =~') < check, '引数の検証より前に CLI を確かめている')
+  // 確認はフェンスの先頭（引数の代入・検証と取得〔mktemp・gh api〕より前）
+  assert.ok(check < f.indexOf("REPO_SLUG='") && check < f.indexOf('WORK=$(mktemp -d)') && check < f.indexOf('gh api'), 'CLI の確認がフェンスの先頭に無い')
 }, [
   ['`jq` と、`shasum` または `sha256sum` のどちらかがあること', '`gh` があること'],
   ['先頭で `command -v` により確かめ、無ければ不足しているツールを名指しして止まる', '確かめる'],

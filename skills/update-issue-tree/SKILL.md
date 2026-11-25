@@ -194,18 +194,7 @@ Step 3 / Step 4 の exit 6・7・11 の後に再実行する際も再確認す�
 「除去」「除去 + 前提追記」の各 issue は、判定に使う本文を次の手順で取り出し、そのハッシュを `--dry-run` へ渡す（判定した本文とスクリプトが照合する本文を同じバイト列にするため、`$(...)`・`echo`・`gh issue view --jq .body` は使わない）。対象リポジトリ（`owner/repo`）は `gh repo view --json nameWithOwner --jq .nameWithOwner` で 1 度だけ求め（終了コードで成否を判定する）、提示にも含める。
 
 ```bash
-# 値は単一引用符で書く。書く前に ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$（各要素は . と .. だけにできない）と ^[1-9][0-9]*$ を確かめ、
-# 合わなければ実行しない。フェンス内でも同じ検証をし、合わなければ gh を呼ばずに止まる
-REPO_SLUG='<owner/repo>'
-ISSUE_NUMBER='<対象の issue 番号>'
-REPO_OWNER="${REPO_SLUG%%/*}"
-REPO_NAME="${REPO_SLUG#*/}"
-if [[ ! "${REPO_SLUG}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || [[ "${REPO_OWNER}" == "." || "${REPO_OWNER}" == ".." || "${REPO_NAME}" == "." || "${REPO_NAME}" == ".." ]] \
-  || [[ ! "${ISSUE_NUMBER}" =~ ^[1-9][0-9]*$ ]]; then
-  echo "エラー: REPO_SLUG は owner/name、ISSUE_NUMBER は正整数で書く。取得しない" >&2
-  exit 1
-fi
-# 必要な CLI を取得の前に確かめる（無ければ不足しているツールを名指しして止まる。何も取得しない）
+# 必要な CLI をフェンスの先頭で確かめる（無ければ不足しているツールを名指しして止まる。何も取得しない）
 for TOOL in gh jq; do
   command -v "${TOOL}" > /dev/null 2>&1 || { echo "エラー: ${TOOL} が見つからない。インストールしてから実行する。取得しない" >&2; exit 1; }
 done
@@ -215,6 +204,17 @@ elif command -v sha256sum > /dev/null 2>&1; then
   SHA_TOOL=sha256sum
 else
   echo "エラー: shasum も sha256sum も見つからない。どちらかをインストールしてから実行する。取得しない" >&2
+  exit 1
+fi
+# 値は単一引用符で書く。書く前に ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$（各要素は . と .. だけにできない）と ^[1-9][0-9]*$ を確かめ、
+# 合わなければ実行しない。フェンス内でも同じ検証をし、合わなければ gh を呼ばずに止まる
+REPO_SLUG='<owner/repo>'
+ISSUE_NUMBER='<対象の issue 番号>'
+REPO_OWNER="${REPO_SLUG%%/*}"
+REPO_NAME="${REPO_SLUG#*/}"
+if [[ ! "${REPO_SLUG}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || [[ "${REPO_OWNER}" == "." || "${REPO_OWNER}" == ".." || "${REPO_NAME}" == "." || "${REPO_NAME}" == ".." ]] \
+  || [[ ! "${ISSUE_NUMBER}" =~ ^[1-9][0-9]*$ ]]; then
+  echo "エラー: REPO_SLUG は owner/name、ISSUE_NUMBER は正整数で書く。取得しない" >&2
   exit 1
 fi
 WORK=$(mktemp -d) || exit 1
