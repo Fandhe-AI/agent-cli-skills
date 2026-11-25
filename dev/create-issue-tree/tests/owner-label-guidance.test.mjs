@@ -386,16 +386,18 @@ contract('依存する後続 issue 数の定義は実際のフィルタ（依存
 // （写すと、向こうの文面が変わるたびにこちらが食い違う）。読み方は implement-issue-tree の文書へ誘導する
 // 言い換え・反転を部分一致が素通りさせるので、3 行とも行の完全一致で固定する
 const NEXT_ACTIONS = [
-  '- 見積り: implement-issue-tree スキルに、ルート issue 番号・`dryRun: true`・`skipLabels: ["owner:human","owner:joint"]`・`repo: "<owner/repo>"`（待ち一覧をルートへ通知するなら `notifyBlocked: true` も）を渡す。人の作業の表と同じリポジトリ（`<host/owner/repo>`）の checkout で、`GH_REPO`・`GH_HOST` が別を指していない環境で実行する（`repo` だけでは一部の読み書きを束縛できない。`repo` は origin の host が github.com のときだけ渡す）。着手の可否と件数は `startable.readyNow` で確かめる。返り値の読み方は implement-issue-tree スキルの SKILL.md（`dryRun` の行と対象外ラベルを待つ項）と `references/report-format.md` に従う',
+  '- 見積り: implement-issue-tree スキルに、ルート issue 番号・`dryRun: true`・`skipLabels: ["owner:human","owner:joint"]`・`repo: "<owner/repo>"` を渡す。人の作業の表と同じリポジトリ（`<host/owner/repo>`）の checkout で、`GH_REPO`・`GH_HOST` が別を指していない環境で実行する（`repo` だけでは一部の読み書きを束縛できない）。着手の可否と件数は `startable.readyNow` で確かめる。返り値の読み方は implement-issue-tree スキルの SKILL.md（`dryRun` の行と対象外ラベルを待つ項）と `references/report-format.md` に従う',
   '- 着手できる issue が無いとき: `startable.readyNow` が 0 なら本実行せず、返り値の原因を上の参照先に従って解消する',
   '- 実装消化: 見積りの `startable.readyNow` を確かめてから（人手ラベル付きの open issue が 0 件でも省かない）、見積りと同じ checkout・環境で、同じ引数から `dryRun` だけを外して実行する。リポジトリに無いラベルの警告（`skippedLabels.absent`）は両ラベルとも無害である',
 ]
 // 雛形の外: プレースホルダの値の作り方（雛形のフェンスには指示文を置かない）
-const PLACEHOLDER_RULE = '\n見積りの行の `<host/owner/repo>` には human-blockers.sh の最終行の `repo=` の値を、`<owner/repo>` にはそこから host を除いた値を書き、\n終了コードが 0 でなく値を読めないときは、見積り・着手できる issue が無いとき・実装消化の 3 行を書かない。\n'
+const PLACEHOLDER_RULE = '\n見積りの行の `<host/owner/repo>` には human-blockers.sh の最終行の `repo=` の値を、`<owner/repo>` にはそこから host を除いた値を書き、\n終了コードが 0 でなく値を読めないとき、または `repo=` の host が `github.com` でないときは、見積り・着手できる issue が無いとき・実装消化の 3 行を書かず、代わりにレポートへ「次のアクションは書かない（理由）」と一言書く。\n'
 
 contract('次のアクションの見積り・着手できる issue が無いとき・実装消化の 3 行は文面を固定し、値の作り方は雛形の外に書き、参照先が実在する', (md) => {
   const next = next7(md)
   assert.deepEqual(next.slice(0, 3), NEXT_ACTIONS)
+  // 見積りは投稿せず readyNow が 0 なら本実行もしないので、届かない通知は案内しない
+  assert.doesNotMatch(next.join('\n'), /notifyBlocked/, 'この節に届かない通知の案内がある')
   // 3 行の後ろに別の案内を足して条件を打ち消さない
   assert.deepEqual(next.slice(3).filter(Boolean).map((l) => l.split(': ')[0]), ['- ツリー更新'])
   assert.ok(prose7(md).includes(PLACEHOLDER_RULE), 'プレースホルダの値の作り方が無い')
@@ -403,7 +405,7 @@ contract('次のアクションの見積り・着手できる issue が無いと
   const iit = join(dirname(SKILL_MD), '..', 'implement-issue-tree')
   if (existsSync(join(iit, 'SKILL.md'))) {
     const rows = readFileSync(join(iit, 'SKILL.md'), 'utf8').split('\n')
-    for (const a of ['dryRun', 'skipLabels', 'notifyBlocked', 'repo']) {
+    for (const a of ['dryRun', 'skipLabels', 'repo']) {
       assert.equal(rows.filter((l) => l.startsWith(`| \`${a}\` |`)).length, 1, `implement-issue-tree の引数表に ${a} の行が無い`)
     }
     assert.ok(rows.find((l) => l.startsWith('| `dryRun` |')).includes('`readyNow`'), 'dryRun の行に readyNow が無い')
@@ -418,13 +420,13 @@ contract('次のアクションの見積り・着手できる issue が無いと
 }, [
   ['に、ルート issue 番号・`dryRun: true`', 'に、`dryRun: true`'],
   ['ルート issue 番号・`dryRun: true`・', 'ルート issue 番号・'],
-  ['・`repo: "<owner/repo>"`（待ち一覧', '（待ち一覧'],
-  ['（待ち一覧をルートへ通知するなら `notifyBlocked: true` も）', ''],
+  ['・`repo: "<owner/repo>"` を渡す。', ' を渡す。'],
+  ['`repo: "<owner/repo>"` を渡す。', '`repo: "<owner/repo>"`（待ち一覧をルートへ通知するなら `notifyBlocked: true` も）を渡す。'],
   ['同じリポジトリ（`<host/owner/repo>`）の checkout で、', '同じリポジトリ（`<host/owner/repo>`）でなくてよい checkout で、'],
   ['人の作業の表と同じリポジトリ（`<host/owner/repo>`）の checkout で、`GH_REPO`・`GH_HOST` が別を指していない環境で実行する', '実行する'],
   ['`GH_REPO`・`GH_HOST` が別を指していない環境で', '任意の環境で'],
-  ['（`repo` だけでは一部の読み書きを束縛できない。', '（`repo` を渡せばどこで実行してもよい。'],
-  ['`repo` は origin の host が github.com のときだけ渡す', '`repo` は常に渡す'],
+  ['（`repo` だけでは一部の読み書きを束縛できない）', '（`repo` を渡せばどこで実行してもよい）'],
+  ['（`repo` だけでは一部の読み書きを束縛できない）', '（`repo` だけでは一部の読み書きを束縛できない。`repo` は origin の host が github.com のときだけ渡す）'],
   ['着手の可否と件数は `startable.readyNow` で確かめる。', '着手の可否と件数は `startable.count` で確かめる。'],
   ['着手の可否と件数は `startable.readyNow` で確かめる。', '着手の可否と件数は `startable.readyNow` で確かめる。`startable.count` は下流を含む。'],
   ['（`dryRun` の行と対象外ラベルを待つ項）', ''],
@@ -435,7 +437,13 @@ contract('次のアクションの見積り・着手できる issue が無いと
   ['- ツリー更新: ', '- 補足: 見積りは省いてよい\n- ツリー更新: '],
   ['human-blockers.sh の最終行の `repo=` の値を、', 'カレントのリポジトリを、'],
   ['にはそこから host を除いた値を書き、', 'にも同じ値を書き、'],
-  ['の 3 行を書かない。', 'の 3 行を書く。'],
+  ['の 3 行を書かず、', 'の 3 行を書き、'],
+  // GHES: host が github.com でないときの条件を落とす・条件の host を変える
+  ['、または `repo=` の host が `github.com` でないとき', ''],
+  ['`repo=` の host が `github.com` でないとき', '`repo=` の host が `github.example` でないとき'],
+  ['`repo=` の host が `github.com` でないとき', '`repo=` の host が `github.com` のとき'],
+  // 書かないときの一言
+  ['、代わりにレポートへ「次のアクションは書かない（理由）」と一言書く', ''],
 ])
 
 contract('表の並びは実行時の着手の可否とは条件が違い、ルート自身・自分の祖先・ルートの祖先の前提を implement-issue-tree は待たないと、Step 7 とスクリプトの冒頭コメントに書く', (md) => {
