@@ -4,7 +4,7 @@ description: >
   既存の GitHub Issue ツリーを棚卸し・更新するスキル。「ツリーを棚卸しして」「イシューツリーを更新して」「トラッキング issue を整理して」で使用。
   ルートのトラッキング issue 番号を受け取り、sub_issues API でツリー全体を再帰取得 → closed 親下の残置 open issue 付け替え・孤児の再配置・新 Phase 親の新設・phase ラベル同期 →
   ルート issue 本文は既存本文を保持し、Phase 別表・棚卸し履歴の管理ブロックのみ更新する。
-  「owner ラベルを見直して」「人手ラベルを再判定して」で owner ラベルの再判定（提案のみ）にも対応。
+  棚卸しの中で owner ラベルの再判定（提案のみ）も行う。「owner ラベルを見直して」「人手ラベルを再判定して」でも棚卸し全体を実行する。
   ツリー新規作成は create-issue-tree、実装消化は implement-issue-tree を参照。
 model: opus
 user-invocable: true
@@ -187,10 +187,13 @@ Step 3 / Step 4 の exit 6・7・11 の後に再実行する際も再確認す�
 
 「除去 + 前提追記」の前提にする番号は、次をすべて満たすものに限る。満たす番号が無ければ維持にする。
 
-- open で `owner:human` か `owner:joint` が付いている、または `state_reason` が `completed` で閉じている（closed の前提は `completed` で閉じたものだけを結果が出たとみなす。`state` と `state_reason` は `gh api repos/{owner}/{repo}/issues/<n>` の応答で読む）
-- Step 1 のツリーの中にあり、対象自身・対象の祖先ではなく、対象より後ろの Phase に無い（`implement-issue-tree` は祖先への依存を無視し、`phaseGate: true` では後ろの Phase の issue を待つ前提が外れる）
+- open で `owner:human` か `owner:joint` が付いている、または `state_reason` が `completed` で閉じている（closed の前提は `completed` で閉じたものだけを結果が出たとみなす。`state` と `state_reason` は `gh api repos/{owner}/{repo}/issues/<n>` の応答で読み、取得できなければ維持にする）
+- Step 1 のツリーの中にあり、対象自身・対象の祖先ではなく、対象より後ろの Phase に無い（Phase の前後はルート直下の sub-issues のリスト順で見る。`phase:N` ラベルの番号順ではない。`implement-issue-tree` は祖先への依存を無視し、`phaseGate: true` では後ろの Phase の issue を待つ前提が外れる）
 - 循環を作らない。既存の依存（本文の依存宣言・親子・`phaseGate` の待機）に、この回に提案する前提の辺をすべて足した依存グラフで循環を見る。確かめられなければ維持（`implement-issue-tree` は循環を作る辺を外す。同じ提案の中で T1→Q1 と T2→Q2 を足すと、既存の Q1→T2・Q2→T1 と合わせて循環する）
 - 同じ提案で `owner:human` を外す issue ではない
+- 同じ提案で分割を提案する issue（`owner:joint` の全件と、`owner:human` や子を持つ issue で分割を提案するもの）ではない。分割を適用すると元の issue が close され、`implement-issue-tree` は closed を完了とみなして人の段より先に後続へ着手するため。この issue の結果を使う対象は維持にする
+
+「除去 + 前提追記」の提案には、対象の本文に「人の作業の結果」節を足すことも含める（足すのは人で、このスキルは書かない）。節には、前提の人手 issue の assignee が書いたコメントのうち 1 行目が `結果:` で始まる最新の 1 件だけを結果として読み、読めない・無い・`結果: 成功` でない場合は推測で埋めずに作業を止めて報告する、と書く（前提が close されても結果が無ければ止めるため）。
 
 **承認された対象を Step 3 / Step 4 が読む 2 つの計画配列へ落とす。** 配列は必ず宣言する
 （対象 0 件でも空配列として宣言する）。未宣言のまま Step 3 / Step 4 へ進むと
@@ -742,8 +745,9 @@ fi
 
 ### 要確認事項（自動配置できなかった issue）
 - #N: タイトル — 確認理由
-- owner ラベルの再判定（提案のみ。ラベルと本文は変更していない）: 維持 N 件・除去 N 件・除去 + 前提追記 N 件（#N: 前提 #M・根拠）・子を持つ issue N 件（除去 N 件 / 維持 N 件 / 分割の提案 N 件）・分割の提案 N 件（#N: 根拠）
-- 人が適用するときは、前提を `## 前提` に足してから `owner:human` を外す。同じツリーの implement-issue-tree のランが動いていないときに行う
+- owner ラベルの再判定（提案のみ。ラベルと本文は変更していない）: 維持 N 件・除去 N 件（#N: 根拠）・除去 + 前提追記 N 件（#N: 前提 #M・根拠）・子を持つ issue N 件（除去 N 件（#N: 根拠） / 維持 N 件 / 分割の提案 N 件）・分割の提案 N 件（#N: 根拠）
+- 人が適用するときは、前提を `## 前提` に足し、「人の作業の結果」節を本文に足してから `owner:human` を外す。同じツリーの implement-issue-tree のランが動いていないときに行う
+- 前提は `## 前提` 見出しの下に `- #M` だけを書く（同じ行に参照・関連などの語を書かない。見出しは `## 前提` ちょうど）
 - 退避ブロック（`<details>`）の確認 / Step 8 の exit 5・6・7（該当時）
 ```
 
