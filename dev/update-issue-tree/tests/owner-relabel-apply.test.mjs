@@ -237,10 +237,10 @@ test('祖先を確定できない（別リポジトリの親・解析できな�
   const deep = run(ARGS, { body: 'x\n', targetExtra: PARENT(100), others })
   assert.equal(deep.status, 2, deep.stderr)
   nothingWritten(deep)
-  // 陽性対照: 40 段ちょうどなら辿り切って適用する
-  const o40 = { 20: {} }
+  // 陽性対照: 40 段ちょうどなら辿り切って適用する（番号 139 をルートにし、前提はその直下の前の Phase）
+  const o40 = { 20: PARENT(139) }
   for (let i = 100; i < 139; i++) o40[i] = PARENT(i + 1)
-  o40[139] = {}
+  o40[139] = { parent_issue_url: null }
   const ok = run(ARGS, { body: 'x\n', targetExtra: PARENT(100), others: o40 })
   assert.equal(ok.status, 0, ok.stderr)
 })
@@ -276,7 +276,7 @@ test('前提の本文が対象のタスク ID・前の工程で対象を指し�
   assert.match(prev.stderr, /前の工程/)
   nothingWritten(prev)
   // 陽性対照: 親が違えば前の工程は対象を指さない・題名にタスク ID が無ければ ID の照合をしない
-  const other = run(ARGS, { body: 'x\n', targetExtra: PARENT(30), others: { 20: { ...PARENT(31), body: '前の工程の結果を使う\n' }, 30: {} } })
+  const other = run(ARGS, { body: 'x\n', targetExtra: PARENT(30), others: { 20: { ...PARENT(31), body: '前の工程の結果を使う\n' }, 30: {}, 31: {} } })
   assert.equal(other.status, 0, other.stderr)
   const noId = run(ARGS, { body: 'x\n', targetExtra: { title: '手順書を作る' }, others: { 20: { body: 'AB-1 の完了後に行う\n' } } })
   assert.equal(noId.status, 0, noId.stderr)
@@ -374,15 +374,19 @@ test('/bin/bash（3.2）でも同じ結果になる', () => {
   assert.match(r.stdout, /result=applied/)
 })
 
+// 既定のツリー（ルートは番号 1、Phase は番号 2、その下に対象・前提）で、Phase の順を確かめるための取得。前提の祖先は対象の祖先と同じなので取り直さない
+const PHASE_GETS = ['api repos/o/r/issues/2', 'api repos/o/r/issues/1', 'api repos/o/r/issues/1/sub_issues?per_page=100&page=1']
+
 test('--prereq 経路の呼び出し順序は固定（前提の取得 → 本文の取得 → 再取得 → 編集 → 読み直し → 除去 → 確認）', () => {
   const r = run(ARGS, { body: 'x\n' })
   assert.equal(r.status, 0, r.stderr)
-  assert.deepEqual(trace(r.log), ['GET5', 'GET20', 'GET5', 'EDIT', 'GET5', 'REMOVE', 'GET5'])
+  // 前提の取得の後に、対象の祖先（Phase の番号 2・ルートの番号 1）とルートの sub_issues を取得して Phase の順を確かめる
+  assert.deepEqual(trace(r.log), ['GET5', 'GET20', ...PHASE_GETS, 'GET5', 'EDIT', 'GET5', 'REMOVE', 'GET5'])
 })
 
 test('--prereq 経路は前提の宣言済みなら編集を挟まず、順序は 取得 → 前提 → 読み直し → 除去 → 確認', () => {
   const r = run(ARGS, { body: '## 前提\n\n- #20\n' })
-  assert.deepEqual(trace(r.log), ['GET5', 'GET20', 'GET5', 'REMOVE', 'GET5'])
+  assert.deepEqual(trace(r.log), ['GET5', 'GET20', ...PHASE_GETS, 'GET5', 'REMOVE', 'GET5'])
 })
 
 // ---- --no-prereq-needed ----
@@ -952,4 +956,195 @@ test('冒頭コメントに終了コード 10・除去後の再確認・条件�
   assert.match(header, /対象の祖先を確定できない〔親が別リポジトリ/)
   assert.match(header, /`## 前提` が複数・LF を伴わない CR・NUL）/)
   assert.match(header, /推移的な循環（前提 → 別の issue → 対象、前提の子孫が\n# +対象を指す等）は辿らない/)
+})
+
+// ---- Phase ゲートで外れる前提（後ろの Phase の前提）・Phase の順を確定できない前提 ----
+// implement-issue-tree の phaseGate: true は、ルート直下の後ろの単位の部分木から前の単位の子孫へ待機の辺を足し、
+// 循環を解くときはその辺を保護して本文由来の dependsOn を外す。対象（前の Phase）→ 前提（後ろの Phase）の前提は
+// 外されるので、適用せず提案のみ（exit 11）。phaseGate を使わない実行でも同じに扱う。
+// 既定のツリーはルート 1 → Phase 2 → 対象 5・前提 20/21（スタブの createIssueStub を参照）。
+const PH = (n) => ({ parent_issue_url: `https://api.github.com/repos/o/r/issues/${n}` })
+
+test('前提が対象より後ろの Phase にある → exit 11、--dry-run でも書き込みでも何も書かない（ルートの sub_issues の順で比べる）', () => {
+  // 対象は Phase 2、前提は Phase 3。ルートの並びは 2 → 3
+  const later = { body: 'x\n', targetExtra: PH(2), others: { 3: PH(1), 20: PH(3) }, subs: { 1: [2, 3] } }
+  for (const extra of [[], ['--dry-run']]) {
+    const r = run([...ARGS, ...extra], later)
+    assert.equal(r.status, 11, `${extra}: ${r.stderr}`)
+    assert.match(r.stderr, /後ろの Phase/)
+    nothingWritten(r)
+  }
+  // 前提がルート直下の単位（子を持たない Phase）そのものでも、後ろなら同じ
+  const leaf = run(ARGS, { body: 'x\n', others: { 20: PH(1) }, subs: { 1: [2, 20] } })
+  assert.equal(leaf.status, 11, leaf.stderr)
+  nothingWritten(leaf)
+  // 陽性対照: 並びを逆にすれば（前提が前の Phase）適用する
+  const earlier = run(ARGS, { ...later, subs: { 1: [3, 2] } })
+  assert.equal(earlier.status, 0, earlier.stderr)
+  assert.ok(earlier.log.some((l) => /^api repos\/o\/r\/issues\/1\/sub_issues\?per_page=100&page=1$/.test(l)), 'ルートの sub_issues を取得していない')
+  const leafEarlier = run(ARGS, { body: 'x\n', others: { 20: PH(1) }, subs: { 1: [20, 2] } })
+  assert.equal(leafEarlier.status, 0, leafEarlier.stderr)
+  // 陽性対照: 同じ Phase（既定のツリー）なら適用する。対象がルート直下の単位そのものでも、前提が前なら適用する
+  assert.equal(run(ARGS, { body: 'x\n' }).status, 0)
+  const unit = run(ARGS, { body: 'x\n', targetExtra: PH(1), others: { 20: PH(1) }, subs: { 1: [20, 5] } })
+  assert.equal(unit.status, 0, unit.stderr)
+  const unitLater = run(ARGS, { body: 'x\n', targetExtra: PH(1), others: { 20: PH(1) }, subs: { 1: [5, 20] } })
+  assert.equal(unitLater.status, 11, unitLater.stderr)
+})
+
+test('複数の前提のうち 1 件でも後ろの Phase なら exit 11（全件を確かめる）', () => {
+  const r = run(['--issue', '5', '--prereq', '20,21'], { body: 'x\n', targetExtra: PH(2), others: { 3: PH(1), 20: PH(2), 21: PH(3) }, subs: { 1: [2, 3] } })
+  assert.equal(r.status, 11, r.stderr)
+  assert.match(r.stderr, /#21/)
+  nothingWritten(r)
+})
+
+test('Phase の順を確定できない（対象に親が無い・前提が別のルート・Phase がルートの一覧に無い・別リポジトリの同番号）→ exit 11、何も書かない', () => {
+  const cases = [
+    ['対象に親が無い（対象がルート）', { targetExtra: { parent_issue_url: null } }],
+    ['前提に親が無い（ツリー外）', { others: { 20: { parent_issue_url: null } } }],
+    ['前提が別のルートの下', { others: { 20: PH(9), 9: { parent_issue_url: null } } }],
+    ['対象の Phase がルートの一覧に無い', { subs: { 1: [] } }],
+    ['前提の Phase がルートの一覧に無い', { others: { 3: PH(1), 20: PH(3) }, subs: { 1: [2] } }],
+    ['前提の祖先の連なりが循環', { others: { 20: PH(30), 30: PH(31), 31: PH(30) } }],
+    ['前提の親が別リポジトリ', { others: { 20: { parent_issue_url: 'https://api.github.com/repos/x/y/issues/2' } } }],
+  ]
+  for (const [name, fx] of cases) {
+    const r = run(ARGS, { body: 'x\n', ...fx })
+    assert.equal(r.status, 11, `${name}: ${r.stderr}`)
+    assert.match(r.stderr, /Phase/, name)
+    nothingWritten(r)
+  }
+  // 別リポジトリの同じ番号の sub-issue は、ルートの一覧の要素として数えない
+  const cross = run(ARGS, { body: 'x\n' }, (s) => s.set('subs_1.json', JSON.stringify([{ number: 2, repository_url: 'https://api.github.com/repos/x/y' }])))
+  assert.equal(cross.status, 11, cross.stderr)
+  nothingWritten(cross)
+})
+
+test('前提の祖先・ルートの sub_issues を取得できない・応答の形式が違う → exit 2、何も書かない', () => {
+  const cases = [
+    ['前提の親の取得失敗', { others: { 20: PH(31) } }, null],
+    ['sub_issues の取得失敗', {}, (s) => s.flag('subs_1.fail')],
+    ['sub_issues が配列でない', {}, (s) => s.set('subs_1.json', '{"message":"x"}')],
+    ['sub_issues の要素の番号が数でない', {}, (s) => s.set('subs_1.json', '[{"number":"2","repository_url":"https://api.github.com/repos/o/r"}]')],
+  ]
+  for (const [name, fx, setup] of cases) {
+    const r = run(ARGS, { body: 'x\n', ...fx }, setup)
+    assert.equal(r.status, 2, `${name}: ${r.stderr}`)
+    nothingWritten(r)
+  }
+})
+
+test('ルートの sub_issues はページを送って全件から探す（100 件の次のページにある Phase）', () => {
+  const page1 = JSON.stringify(Array.from({ length: 100 }, (_, i) => ({ number: 1000 + i, repository_url: 'https://api.github.com/repos/o/r' })))
+  const r = run(ARGS, { body: 'x\n' }, (s) => { s.set('subs_1.json', page1); s.set('subs_1.p2.json', JSON.stringify([{ number: 2, repository_url: 'https://api.github.com/repos/o/r' }])) })
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(r.log.some((l) => /sub_issues\?per_page=100&page=2$/.test(l)), '2 ページ目を取得していない')
+  // 陽性対照: 2 ページ目が無ければ Phase が見つからず exit 11
+  const none = run(ARGS, { body: 'x\n' }, (s) => s.set('subs_1.json', page1))
+  assert.equal(none.status, 11, none.stderr)
+})
+
+test('/bin/bash（3.2）でも、後ろの Phase の前提は exit 11、前の Phase なら適用する', () => {
+  const bash = '/bin/bash'
+  const fx = { body: 'x\n', targetExtra: PH(2), others: { 3: PH(1), 20: PH(3) } }
+  assert.equal(run(ARGS, { ...fx, subs: { 1: [2, 3] } }, null, { bash }).status, 11)
+  assert.equal(run(ARGS, { ...fx, subs: { 1: [3, 2] } }, null, { bash }).status, 0)
+})
+
+// ---- ラベル除去の gh issue edit が非ゼロでも、実状態を取り直して照合する ----
+// GitHub 側で除去が反映された後に通信が切れると、非ゼロでもラベルは外れている。取り直してラベルの有無を見る。
+const REMOVE_FAIL = [
+  { name: '--prereq（編集あり）', args: ARGS, body: '手順書\n', k: 4, changed: `${SECRET}\n${WRITTEN('手順書\n')}` },
+  { name: '--prereq（宣言済み）', args: ARGS, body: '## 前提\n\n- #20\n', k: 3, changed: `${SECRET}\n## 前提\n\n- #20\n` },
+  { name: '--no-prereq-needed', args: NOPRE, body: '手順書\n', k: 2, changed: `${SECRET}\n手順書\n` },
+]
+
+test('除去が非ゼロでもラベルが外れていれば、成功時と同じ確認へ進み exit 0（3 経路）', () => {
+  for (const { name, args, body } of REMOVE_FAIL) {
+    const r = run(args, { body }, (s) => s.flag('label.failafter'))
+    assert.equal(r.status, 0, `${name}: ${r.stderr}`)
+    assert.match(r.stdout, /result=applied .* label=removed/, name)
+    assert.equal(count(r.log, REMOVE), 1, name)
+    assert.equal(count(r.log, ADD), 0, `${name}: 付け直さない`)
+    assert.deepEqual(r.labels, [], name)
+  }
+})
+
+test('除去が非ゼロでラベルが外れ、本文が変わっていれば付け直して exit 5（3 経路・本文は出さない）', () => {
+  for (const { name, args, body, k, changed } of REMOVE_FAIL) {
+    const r = run(args, { body }, (s) => { s.flag('label.failafter'); s.set(`get_${k}.body`, changed) })
+    assert.equal(r.status, 5, `${name}: ${r.stderr}`)
+    assert.equal(count(r.log, ADD), 1, `${name}: 付け直した`)
+    assert.deepEqual(r.labels, ['owner:human'], name)
+    assert.ok(!r.stderr.includes(SECRET) && !r.stdout.includes(SECRET), `${name}: 本文を出力しない`)
+  }
+})
+
+test('除去が非ゼロで取り直しも失敗 → 付け直して exit 9、付け直せなければ exit 10（3 経路）', () => {
+  for (const { name, args, body, k } of REMOVE_FAIL) {
+    const base = (s) => { s.flag('label.failafter'); s.flag(`get_${k}.fail`); s.flag(`get_${k + 1}.fail`) }
+    const r = run(args, { body }, base)
+    assert.equal(r.status, 9, `${name}: ${r.stderr}`)
+    assert.equal(count(r.log, ADD), 1, `${name}: 付け直した`)
+    assert.deepEqual(r.labels, ['owner:human'], name)
+    const addFail = run(args, { body }, (s) => { base(s); s.flag('label.addfail') })
+    assert.equal(addFail.status, 10, `${name}: ${addFail.stderr}`)
+    assert.deepEqual(addFail.labels, [], name)
+    assert.match(addFail.stderr, /ラベルが外れたまま/, name)
+    // 除去が反映されずに非ゼロで、取り直しも失敗した場合も同じく付け直しを試みる（ラベルが残っていれば付いたと確認できる）
+    const stillOn = run(args, { body }, (s) => { s.flag('label.fail'); s.flag(`get_${k}.fail`); s.flag(`get_${k + 1}.fail`) })
+    assert.equal(stillOn.status, 9, `${name}: ${stillOn.stderr}`)
+    assert.deepEqual(stillOn.labels, ['owner:human'], name)
+  }
+})
+
+test('除去が非ゼロでラベルが残っている → 取り直して確かめたうえで exit 8（付け直さない・3 経路）', () => {
+  for (const { name, args, body } of REMOVE_FAIL) {
+    const r = run(args, { body }, (s) => s.flag('label.fail'))
+    assert.equal(r.status, 8, `${name}: ${r.stderr}`)
+    assert.equal(count(r.log, ADD), 0, name)
+    assert.deepEqual(r.labels, ['owner:human'], name)
+    // 除去の後に対象を取り直している
+    const gets = r.log.map((l, i) => [l, i]).filter(([l]) => /^api .*\/issues\/5$/.test(l))
+    assert.ok(gets[gets.length - 1][1] > idx(r.log, REMOVE), `${name}: 除去の後に取り直していない`)
+  }
+})
+
+test('/bin/bash（3.2）でも、除去が非ゼロで外れていれば exit 0、残っていれば exit 8', () => {
+  const bash = '/bin/bash'
+  assert.equal(run(NOPRE, { body: 'x\n' }, (s) => s.flag('label.failafter'), { bash }).status, 0)
+  assert.equal(run(ARGS, { body: 'x\n' }, (s) => s.flag('label.failafter'), { bash }).status, 0)
+  assert.equal(run(NOPRE, { body: 'x\n' }, (s) => s.flag('label.fail'), { bash }).status, 8)
+})
+
+// ---- 空の --repo ----
+
+test('明示された空の --repo・値の無い --repo は API 呼び出し前に exit 1（カレントのリポジトリへ倒さない）', () => {
+  for (const args of [
+    ['--issue', '5', '--no-prereq-needed', '--repo', ''],
+    ['--issue', '5', '--prereq', '20', '--repo', ''],
+    ['--issue', '5', '--no-prereq-needed', '--repo', '', '--dry-run'],
+    ['--issue', '5', '--no-prereq-needed', '--dry-run', '--repo'],
+    ['--issue', '5', '--prereq', '20', '--dry-run', '--repo'],
+  ]) {
+    const r = run(args, { body: 'x\n' })
+    assert.equal(r.status, 1, `${JSON.stringify(args)}: ${r.stderr}`)
+    assert.deepEqual(r.log, [], `${JSON.stringify(args)}: gh を呼んだ`)
+  }
+  // 陽性対照: --repo を省略すればカレントで解決する（gh repo view を呼ぶ）
+  const omitted = run(['--issue', '5', '--no-prereq-needed', '--dry-run'], { body: 'x\n' })
+  assert.equal(omitted.status, 0, omitted.stderr)
+  assert.ok(omitted.log.some((l) => l.startsWith('repo view')))
+})
+
+test('冒頭コメントに後ろの Phase の exit 11・除去が非ゼロのときの取り直し・明示した空の --repo を書く', () => {
+  const header = readFileSync(SCRIPT, 'utf8').split('\nset -euo')[0]
+  assert.match(header, /前提の Phase が対象の\n# +Phase より後ろ（phaseGate: true のランは後ろの Phase から前の Phase へ待機の辺を足して保護し/)
+  assert.match(header, /phaseGate を使わないランでも同じに扱う/)
+  assert.match(header, /Phase の順を確定できない（対象に親が無い・前提が\n# +同じルートの下に無い/)
+  assert.match(header, /^# {3}8 ラベルの除去に失敗し、取り直して owner:human が残っていることを確かめた/m)
+  assert.match(header, /除去が非ゼロでも外れていれば成功時と同じ確認へ進み/)
+  assert.match(header, /--repo を明示した場合は空の値も検証する/)
+  assert.match(header, /implement-issue-tree をそれ以外（部分木の issue）から\n# +起動すると Phase の単位が変わり/)
 })

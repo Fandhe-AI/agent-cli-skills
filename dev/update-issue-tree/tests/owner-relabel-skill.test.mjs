@@ -10,7 +10,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -437,6 +437,96 @@ contract('Step 2 は本文を逐語で取り出して判定し、そのハッシ
   ['[[ ! "${ISSUE_NUMBER}" =~ ^[1-9][0-9]*$ ]]; then\n  echo "エラー: REPO_SLUG', '[[ -z "${ISSUE_NUMBER}" ]]; then\n  echo "エラー: REPO_SLUG'],
 ])
 
+// ---- Step 2 の CLI 前提（jq と shasum / sha256sum）----
+
+contract('前提条件に jq と shasum / sha256sum を書き、Step 2 のフェンスが先頭で command -v により確かめる', (md) => {
+  const pre = md.slice(md.indexOf('## 前提条件'), md.indexOf('## フロー'))
+  assert.match(pre, /`jq` と、`shasum` または `sha256sum` のどちらかがあること/)
+  assert.match(pre, /先頭で `command -v` により確かめ、無ければ不足しているツールを名指しして止まる/)
+  const f = fenceOf(step(md, 2))
+  const check = f.indexOf('for TOOL in gh jq; do')
+  assert.ok(check >= 0, 'gh と jq の確認が無い')
+  assert.ok(f.includes('command -v "${TOOL}" > /dev/null 2>&1 || { echo "エラー: ${TOOL} が見つからない'), '不足したツールを名指ししない')
+  assert.ok(f.includes('echo "エラー: shasum も sha256sum も見つからない'), 'ハッシュの計算手段の不足を名指ししない')
+  // 確認は取得（mktemp・gh api）より前で、引数の検証より後
+  assert.ok(check < f.indexOf('WORK=$(mktemp -d)') && check < f.indexOf('gh api'), 'CLI の確認が取得より後にある')
+  assert.ok(f.indexOf('[[ ! "${ISSUE_NUMBER}" =~') < check, '引数の検証より前に CLI を確かめている')
+}, [
+  ['`jq` と、`shasum` または `sha256sum` のどちらかがあること', '`gh` があること'],
+  ['先頭で `command -v` により確かめ、無ければ不足しているツールを名指しして止まる', '確かめる'],
+  ['for TOOL in gh jq; do', 'for TOOL in gh; do'],
+  ['echo "エラー: shasum も sha256sum も見つからない', 'echo "エラー: 見つからない'],
+])
+
+// PATH を「指定したコマンドだけを置いたディレクトリ」と偽 gh に限って Step 2 のフェンスを実行する。
+// コマンドはシステムのディレクトリからだけ探す（実物の gh が入りうる Homebrew 等の場所を PATH に入れない）。gh は偽 gh だけ。
+const SYS_DIRS = ['/bin', '/usr/bin', '/sbin', '/usr/sbin']
+const sysPath = (name) => SYS_DIRS.map((d) => join(d, name)).find((p) => existsSync(p))
+const BASE_TOOLS = ['bash', 'mktemp', 'rm', 'cut', 'cat', 'grep', 'mv', 'cp']
+function runRecipeWith(tools, body = 'x') {
+  assert.ok(!tools.includes('gh'), '実物の gh を置かない')
+  const stub = createIssueStub({ target: 5, body })
+  const bin = trackTmp(mkdtempSync(join(tmpdir(), 'owner-relabel-bin-')))
+  for (const t of [...BASE_TOOLS, ...tools]) symlinkSync(sysPath(t), join(bin, t))
+  const fence = fenceOf(step(MD, 2)).replace("REPO_SLUG='<owner/repo>'", "REPO_SLUG='o/r'").replace("ISSUE_NUMBER='<対象の issue 番号>'", "ISSUE_NUMBER='5'")
+  const tmp = trackTmp(mkdtempSync(join(tmpdir(), 'owner-relabel-recipe-')))
+  writeFileSync(join(tmp, 'block.sh'), fence)
+  const r = spawnSync(sysPath('bash'), ['block.sh'], { cwd: tmp, encoding: 'utf8', env: { PATH: `${stub.dir}:${bin}`, STUB_DIR: stub.dir, TMPDIR: tmp } })
+  const work = /^WORK=(.*)$/m.exec(r.stdout)?.[1]
+  if (work && /^\/[^\n]*\/tmp\.[A-Za-z0-9]+$/.test(work) && existsSync(work)) trackTmp(work)
+  const calls = existsSync(stub.logPath) ? readFileSync(stub.logPath, 'utf8').split('\n').filter(Boolean) : []
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr, work, sha: /^BODY_SHA=(.*)$/m.exec(r.stdout)?.[1], calls }
+}
+const HAVE_SYS = [...BASE_TOOLS, 'jq', 'shasum', 'sha256sum'].every((t) => sysPath(t))
+
+test('Step 2 のフェンス: jq・shasum / sha256sum が無ければ名指しして止まり、gh を呼ばず WORK も作らない', { skip: !HAVE_SYS && 'システムのディレクトリに必要なコマンドが無い' }, () => {
+  const noJq = runRecipeWith(['shasum', 'sha256sum'])
+  assert.notEqual(noJq.status, 0)
+  assert.match(noJq.stderr, /jq が見つからない/)
+  assert.deepEqual(noJq.calls, [], 'gh を呼んだ')
+  assert.equal(noJq.work, undefined)
+  const noSha = runRecipeWith(['jq'])
+  assert.notEqual(noSha.status, 0)
+  assert.match(noSha.stderr, /shasum も sha256sum も見つからない/)
+  assert.deepEqual(noSha.calls, [], 'gh を呼んだ')
+  assert.equal(noSha.work, undefined)
+  // 陽性対照: どちらか一方があれば取り出し、ハッシュは本文の SHA-256 に一致する
+  for (const tools of [['jq', 'shasum'], ['jq', 'sha256sum']]) {
+    const ok = runRecipeWith(tools, 'x\n')
+    assert.equal(ok.status, 0, `${tools}: ${ok.stderr}`)
+    assert.equal(ok.sha, sha256('x\n'), `${tools}`)
+    assert.ok(ok.calls.some((l) => l.startsWith('api repos/o/r/issues/5')), `${tools}: gh を呼んでいない`)
+  }
+})
+
+contract('Step 7.5 は除去の gh issue edit が非ゼロでも読み直し、残れば exit 8・外れていれば同じ確認・読み直せなければ付け直すと書く', (md) => {
+  assert.match(md, /除去の `gh issue edit` が非ゼロで終わっても（[^）]*）同じく読み直し、ラベルが残っていれば exit 8、外れていれば成功時と同じ確認へ進み、読み直せなければ付け直して exit 9（付け直せなければ exit 10）で止まる/)
+}, [
+  ['が非ゼロで終わっても（', 'が非ゼロで終われば（'],
+  ['ラベルが残っていれば exit 8、外れていれば成功時と同じ確認へ進み', 'exit 8 で止まり'],
+  ['読み直せなければ付け直して exit 9', '読み直せなければ exit 8'],
+])
+
+// ---- Phase ゲートで外れる前提 ----
+
+contract('Step 2 は対象より後ろの Phase の前提と Phase を確定できない前提を使わず、phaseGate を使わない実行でも同じに扱う', (md) => {
+  const s2 = step(md, 2)
+  assert.match(s2, /- 対象より後ろの Phase にある issue。Phase はルート直下の祖先（自身がルート直下なら自身）で、Phase の順はルートの sub_issues の並び順で決まる/)
+  assert.match(s2, /前提に使えるのは、対象と同じ Phase か前の Phase にある issue だけ/)
+  assert.match(s2, /循環を解くときはその辺が保護されるので、前の Phase の対象が後ろの Phase の人手 issue を待つ前提の方が外れる/)
+  assert.match(s2, /`phaseGate` を使わない実行でも同じに扱う/)
+  assert.match(s2, /前提か対象の Phase を確定できない（[^）]*）ものも前提にしない/)
+  assert.match(s2, /スクリプトも祖先・後ろの Phase・Phase を確定できない前提/)
+  assert.match(md, /前提として効かない番号（対象自身・祖先・循環・後ろの Phase・Phase を確定できない、exit 11 を含む）/)
+}, [
+  ['- 対象より後ろの Phase にある issue。', '- 対象と別の Phase にある issue。'],
+  ['前提に使えるのは、対象と同じ Phase か前の Phase にある issue だけ', '前提にはどの Phase の issue も使える'],
+  ['`phaseGate` を使わない実行でも同じに扱う', '`phaseGate` を使わない実行では適用してよい'],
+  ['ものも前提にしない', 'ものは前提にしてよい'],
+  ['スクリプトも祖先・後ろの Phase・Phase を確定できない前提', 'スクリプトも祖先'],
+  ['循環・後ろの Phase・Phase を確定できない、exit 11 を含む', '循環、exit 11 を含む'],
+])
+
 contract('Step 2 は番号をリポジトリ（repository_url）との組で扱い、適用先と異なるものは提案のみにする', (md) => {
   const s2 = step(md, 2)
   assert.match(s2, /番号は取得結果の `repository_url`（`owner\/repo`）との組で扱い、対象 issue と前提のどちらかが適用先リポジトリ（下で求める `owner\/repo`。大文字小文字は区別しない）と異なるものは、適用計画に入れず提案のみとして Step 9 に載せる/)
@@ -462,7 +552,7 @@ contract('Step 9 の報告に owner ラベルの除去件数と再判定の内�
   const s9 = step(md, 9)
   assert.match(s9, /\| owner ラベルの除去（前提追記なし \/ 前提追記つき） \| N 件 \/ N 件 \|/)
   assert.match(s9, /owner ラベルの再判定: 維持 N 件・除去 N 件・除去 \+ 前提追記 N 件・子を持つ issue N 件（除去 N 件 \/ 維持 N 件 \/ 分割の提案 N 件）（適用済み N 件 \/ 未承認 N 件）・分割の提案 N 件/)
-  assert.match(s9, /前提として効かない番号（対象自身・祖先・循環、exit 11 を含む）で提案のみにした issue N 件/)
+  assert.match(s9, /前提として効かない番号（対象自身・祖先・循環・後ろの Phase・Phase を確定できない、exit 11 を含む）で提案のみにした issue N 件/)
   assert.match(s9, /Step 7 の分解で `owner:human` を残した分解元 N 件/)
   assert.doesNotMatch(s9, /人手対応待ち（ラベルは変更しない）/)
 }, [
@@ -472,7 +562,7 @@ contract('Step 9 の報告に owner ラベルの除去件数と再判定の内�
   ['・分割の提案 N 件', ''],
   ['・子を持つ issue N 件（除去 N 件 / 維持 N 件 / 分割の提案 N 件）', ''],
   ['/ 維持 N 件 / 分割の提案', '/ 分割の提案'],
-  ['（対象自身・祖先・循環、exit 11 を含む）', ''],
+  ['（対象自身・祖先・循環・後ろの Phase・Phase を確定できない、exit 11 を含む）', ''],
   ['Step 7 の分解で `owner:human` を残した分解元 N 件', ''],
 ])
 

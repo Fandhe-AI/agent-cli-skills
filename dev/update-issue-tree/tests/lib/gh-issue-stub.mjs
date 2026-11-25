@@ -12,6 +12,9 @@
 //   get_<k>.body     対象の k 回目の取得だけが返す本文（並行編集・読み直しの再現。k は 1 始まり）
 //   readback.body    本文の書き込み後の取得が返す本文（書いたはずの前提が確認できない状況の再現）
 //   edit.fail / label.fail / label.stuck / fetch_<n>.fail / get_<k>.fail  各失敗の再現（label.stuck は除去が成功扱いで実は消えない）
+//   label.failafter  --remove-label がラベルを消したうえで非ゼロを返す（反映後に通信が切れた状況の再現。label.fail は消さずに非ゼロ）
+//   subs_<n>.json / subs_<n>.fail  `gh api .../issues/<n>/sub_issues?per_page=100&page=<k>` の応答（1 ページ目。k ページ目は subs_<n>.p<k>.json、無ければ []）と失敗。
+//                  sub_issues の取得は対象の取得回数（get.count）に数えない
 //   get_<k>.labelsbad  対象の k 回目の取得だけ labels が配列でない応答（jq の異常終了の再現）
 //   edit_body.mutate   --body-file の書き込みで、書いた本文に "<!-- x -->\n" を足して保存する（読み直しの不一致の再現）
 //   label.addfail / label.addstuck  --add-label の失敗と、成功扱いで実は付かない状況の再現（除去後の本文の不一致で付け直す経路）
@@ -63,6 +66,7 @@ case "$1" in
             grep -vxF "$2" "\${D}/labels" > "\${D}/labels.new" || true
             mv "\${D}/labels.new" "\${D}/labels"
           fi
+          [[ -f "\${D}/label.failafter" ]] && exit 1
           shift 2
           ;;
         *) exit 1 ;;
@@ -72,6 +76,18 @@ case "$1" in
     ;;
   api)
     path="$2"
+    case "\${path}" in
+      */sub_issues'?'*)
+        sp="\${path%%/sub_issues*}"
+        sn="\${sp##*/}"
+        [[ -f "\${D}/subs_\${sn}.fail" ]] && exit 1
+        case "\${path}" in
+          *"&page=1") cat "\${D}/subs_\${sn}.json" 2>/dev/null || echo '[]' ;;
+          *) cat "\${D}/subs_\${sn}.p\${path##*page=}.json" 2>/dev/null || echo '[]' ;;
+        esac
+        exit 0
+        ;;
+    esac
     n="\${path##*/}"
     [[ -f "\${D}/fetch_\${n}.fail" ]] && exit 1
     base="\${D}/issue_\${n}.json"
@@ -114,6 +130,12 @@ exit 1
  * @param {boolean} [fixture.isPr] 対象を PR として返す
  * @param {object} [fixture.targetExtra] 対象の基底 JSON へ足す（number・repository_url の食い違いの再現）
  * @param {Object<number, object>} [fixture.others] 前提にする issue の番号 → 追加フィールド（既定は open の issue）
+ * @param {Object<number, number[]>} [fixture.subs] 親の番号 → sub_issues の並び（省略した親は、親がその番号の issue を番号の昇順で並べる）
+ *
+ * 既定のツリー: ルート（番号 1）→ Phase（番号 2）→ 対象と others。対象と others は、追加フィールドに parent_issue_url の
+ * キーが無ければ番号 2 の子になる（キーがあればその値。null なら親なし）。番号 1・2 は others に書けば上書きできる。
+ * apply-owner-relabel.sh の --prereq は前提と対象の Phase（ルート直下の祖先）を求めて順を比べるので、
+ * 既定は同じ Phase に置き、Phase を確定できる形にする。
  */
 export function createIssueStub(fixture) {
   const f = { body: '', labels: ['owner:human'], state: 'open', isPr: false, others: {}, targetExtra: {}, ...fixture }
@@ -129,12 +151,26 @@ export function createIssueStub(fixture) {
   put('target', String(f.target))
   put('body.cur', f.body)
   put('labels', f.labels.map((l) => `${l}\n`).join(''))
-  put(
-    `issue_${f.target}.json`,
-    JSON.stringify({ number: f.target, state: f.state, repository_url: REPO_URL, ...(f.isPr ? { pull_request: { url: 'x' } } : {}), ...f.targetExtra }),
-  )
-  for (const [n, extra] of Object.entries(f.others)) {
-    put(`issue_${n}.json`, JSON.stringify({ number: Number(n), state: 'open', repository_url: REPO_URL, ...extra }))
+  const parentUrl = (n) => `${REPO_URL}/issues/${n}`
+  const withParent = (extra) => ('parent_issue_url' in extra ? {} : { parent_issue_url: parentUrl(2) })
+  const others = { 1: { parent_issue_url: null }, 2: { parent_issue_url: parentUrl(1) }, ...f.others }
+  const issues = {
+    [f.target]: { number: f.target, state: f.state, repository_url: REPO_URL, ...(f.isPr ? { pull_request: { url: 'x' } } : {}), ...withParent(f.targetExtra), ...f.targetExtra },
+  }
+  for (const [n, extra] of Object.entries(others)) {
+    if (Number(n) === f.target) continue
+    issues[n] = { number: Number(n), state: 'open', repository_url: REPO_URL, ...withParent(extra), ...extra }
+  }
+  for (const [n, json] of Object.entries(issues)) put(`issue_${n}.json`, JSON.stringify(json))
+  // sub_issues の並び（親ごと）。fixture.subs が無い親は、親がその番号の issue を番号の昇順で並べる
+  const byParent = {}
+  for (const json of Object.values(issues)) {
+    const m = typeof json.parent_issue_url === 'string' ? /\/issues\/(\d+)$/.exec(json.parent_issue_url) : null
+    if (m) (byParent[m[1]] ??= []).push(json.number)
+  }
+  for (const [p, list] of Object.entries({ ...byParent, ...(f.subs ?? {}) })) {
+    const order = f.subs?.[p] ?? [...list].sort((a, b) => a - b)
+    put(`subs_${p}.json`, JSON.stringify(order.map((n) => ({ number: n, repository_url: REPO_URL }))))
   }
 
   return {
