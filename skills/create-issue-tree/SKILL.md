@@ -56,7 +56,7 @@ Step 5・6・7 のフェンスは、このスキルの `scripts/`（SKILL.md と
 - スキル本文・起動結果に含まれるその他の文字列・ユーザーが貼った文字列・作業ディレクトリの探索結果は取得元にしない。
 - 埋め込む前に、エージェントが値を確かめる。`/` で始まり、単一引用符と改行を含まないこと。満たさなければ埋め込まず、場所を確かめられない旨を報告して止める。
 - 取得元を識別できなければ、最初に実行する GitHub 書き込みコマンド（Step 2.5 の milestone 新規作成、`--root` の既存ルートの milestone を設定または変更する `gh issue edit`（milestone 未設定への割り当てと、現在と異なる `--milestone` を承認した場合の変更の両方）、Step 3 のルート issue 作成のうち最初に実行するもの。`--root` で既存ルートの milestone を変更せず再利用する経路ではこれらがすべて省略され、Step 5 の起動（Phase 親・子 issue の作成）が最初の書き込みになる。その場合は Step 5 の起動の直前に止める）の直前に止める（Step 5 で初めて失敗すると、milestone やルートだけが作られた状態が残る）。探索には戻らない。
-- 最初の書き込み（どの Step が最初になる経路でも、その書き込みより前）に、読み取り専用で次を確かめ、1 つでも満たさなければ止める。`command -v jq` で `jq` があること。取得元が信頼できるツール情報であること、上の形式（絶対パス・`<` と `>` を含まない・改行を含まない・`..` や `.` の成分なし・末尾のスラッシュを除いたうえでディレクトリ名がスキル名と一致。Step 5〜7 のフェンスと同じ検証・同じ末尾スラッシュ処理にそろえ、フェンスだけが後から止まって milestone やルートが残る状態を作らない）、`SKILL.md` と、起票経路で使う同梱ファイル（`SKILL_DIR/scripts/` の `create-phase-issues.sh`・`create-root-body.sh`・`merge-root-body.sh`・`human-blockers.sh`・`tree-lib.sh`・`declared-deps-filter.jq` の 6 つ）が、Step 5〜7 のフェンスと同じ `-f` 判定で通常ファイルであり、`-r` で読み取れること（存在だけでなく、同名ディレクトリでないこと。`tree-lib.sh` は Step 6 の `create-root-body.sh`・`merge-root-body.sh` が、`tree-lib.sh` と `declared-deps-filter.jq` は Step 7 の `human-blockers.sh` が読む）。`scripts/` 内のファイル単位の symlink は扱わず、symlink で受け付けるのはスキルディレクトリ全体のものだけにする（配布の形に無いので、実体まで辿る検証はしない）。
+- 最初の書き込み（どの Step が最初になる経路でも、その書き込みより前）に、読み取り専用で次を確かめ、1 つでも満たさなければ止める。`command -v jq` で `jq` があること。取得元が信頼できるツール情報であること、上の形式（絶対パス・`<` と `>` を含まない・改行を含まない・`..` や `.` の成分なし・末尾のスラッシュを除いたうえでディレクトリ名がスキル名と一致。Step 5〜7 のフェンスと同じ検証・同じ末尾スラッシュ処理にそろえ、フェンスだけが後から止まって milestone やルートが残る状態を作らない）、`SKILL.md` と、起票経路で使う同梱ファイル（`SKILL_DIR/scripts/` の `create-phase-issues.sh`・`create-root-body.sh`・`merge-root-body.sh`・`human-blockers.sh`・`tree-lib.sh`・`declared-deps-filter.jq` の 6 つ）が、Step 5〜7 のフェンスと同じ `-f` 判定で通常ファイルであり、`-r` で読み取れること（存在だけでなく、同名ディレクトリでないこと。`tree-lib.sh` は Step 6 の `create-root-body.sh`・`merge-root-body.sh` が、`tree-lib.sh` と `declared-deps-filter.jq` は Step 7 の `human-blockers.sh` が読む）。あわせて、この 6 つと `SKILL_DIR/scripts/` 自体が `-L` で symlink でないことも確かめ、symlink なら止める（`scripts/` 内のファイル単位・`scripts/` 自体の symlink は書き込み前に止める）。`SKILL_DIR` 自体には `-L` を当てず、スキルディレクトリ全体が symlink である配置は引き続き受け付ける（配布の形で使われるため。実体まで辿る検証はしない）。
 - フェンスは独立したシェルで実行され得るので、`SKILL_DIR` は各フェンスで毎回埋める。フェンス内の検証は、絶対パス・未置換や `..` の成分・ディレクトリ名・`SKILL.md` とスクリプトの存在を確かめ、満たさなければ gh を呼ばずに exit 1 で止まる。
 - 限界: 読み込んだ場所そのもの（SKILL.md・`scripts/`・symlink の参照先）を未信頼の者が書き換えられる場合は保証しない。認証を使う Step を未信頼の checkout で動かすときは、スキルを checkout の外（`-g` のユーザー領域等）から読み込む。
 
@@ -518,8 +518,8 @@ if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then
   echo "エラー: ${SKILL_DIR}/SKILL.md が無い。停止する" >&2; exit 1
 fi
 SCRIPT="${SKILL_DIR}/scripts/create-phase-issues.sh"
-if [[ ! -f "${SCRIPT}" ]]; then
-  echo "エラー: ${SCRIPT} が無い。停止する" >&2; exit 1
+if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
 fi
 ROOT_NUMBER='<ルート issue 番号>'
 PHASE='<Phase 番号 N>'
@@ -646,8 +646,8 @@ if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then
   echo "エラー: ${SKILL_DIR}/SKILL.md が無い。停止する" >&2; exit 1
 fi
 SCRIPT="${SKILL_DIR}/scripts/merge-root-body.sh"
-if [[ ! -f "${SCRIPT}" ]]; then
-  echo "エラー: ${SCRIPT} が無い。停止する" >&2; exit 1
+if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
 fi
 ROOT_NUMBER='<ルート issue 番号>'
 GRANULARITY='<Step 1 で確定した粒度（例: 2h）>'
@@ -714,8 +714,8 @@ if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then
   echo "エラー: ${SKILL_DIR}/SKILL.md が無い。停止する" >&2; exit 1
 fi
 SCRIPT="${SKILL_DIR}/scripts/create-root-body.sh"
-if [[ ! -f "${SCRIPT}" ]]; then
-  echo "エラー: ${SCRIPT} が無い。停止する" >&2; exit 1
+if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
 fi
 ROOT_NUMBER='<ルート issue 番号>'
 GRANULARITY='<Step 1 で確定した粒度（例: 2h）>'
@@ -777,8 +777,8 @@ if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then
   echo "エラー: ${SKILL_DIR}/SKILL.md が無い。停止する" >&2; exit 1
 fi
 SCRIPT="${SKILL_DIR}/scripts/human-blockers.sh"
-if [[ ! -f "${SCRIPT}" ]]; then
-  echo "エラー: ${SCRIPT} が無い。停止する" >&2; exit 1
+if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
 fi
 STATE_FILE='<Step 5 に渡した状態ファイルのパス（どの Phase のものでもよい）>'
 

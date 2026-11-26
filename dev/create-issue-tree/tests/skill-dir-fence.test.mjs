@@ -217,7 +217,7 @@ for (const missing of ['tree-lib.sh', 'declared-deps-filter.jq']) {
   })
 }
 
-test('(h) SKILL.md の事前検証は SKILL_DIR/scripts の 6 ファイルを -f と -r で確かめ、ファイル単位の symlink は扱わないと明記する', () => {
+test('(h) SKILL.md の事前検証は SKILL_DIR/scripts の 6 ファイルを -f・-r・-L で確かめ、ファイル単位の symlink は書き込み前に止めると明記する', () => {
   const md = readFileSync(SKILL_MD, 'utf8')
   const line = md.split('\n').find((l) => l.startsWith('- 最初の書き込み（どの Step が最初になる経路でも'))
   assert.ok(line, '事前検証の行が見つからない')
@@ -227,6 +227,8 @@ test('(h) SKILL.md の事前検証は SKILL_DIR/scripts の 6 ファイルを -f
   }
   assert.match(line, /`-f` 判定で通常ファイル/)
   assert.match(line, /`-r` で読み取れる/)
-  assert.match(line, /ファイル単位の symlink は扱わず/)
+  assert.match(line, /`-L` で symlink でないこと/)
+  assert.match(line, /ファイル単位・`scripts\/` 自体の symlink は書き込み前に止める/)
+  assert.match(line, /`SKILL_DIR` 自体には `-L` を当てず/)
   assert.doesNotMatch(line, /readlink/)
 })
