@@ -10,7 +10,10 @@
 //     `gh api "repos/{owner}/{repo}"` の応答で決め `gh repo view` を使わない・3 レイアウト・update-issue-tree だけの個別導入
 //     （create-issue-tree の囮のスクリプトは実行しない）・PATH の bash と /bin/bash 3.2・zsh（zsh が無ければ skip）
 //   - 報告の雛形に待ち行列と 2 つの区分・数えたリポジトリ・定義の文があり、定義の区間が create-issue-tree と逐語で一致する。
-//     「戻る issue 数」の定義（足す前提がすべて閉じ済みなら戻る、open の前提を含めば前提が閉じれば戻る）がある
+//     「戻る issue 数」の定義（足す前提がすべて閉じ済みなら戻る、open の前提を含めば前提が閉じれば戻る）があり、定義と雛形の行が
+//     skipLabels で owner ラベルを対象外にする運用での見込みだと書く（skipLabels は任意で既定では未指定のため）
+//   - Step 2 の (a)（確認を省く明示が無い非対話実行）は書き込まずに Step 9 の読み取りだけの集計と報告へ進み、書き込みの手順の
+//     欄を「未実施」と書く。Step 2・Step 9 の冒頭・雛形・雛形の後の説明・検証で揃っている
 // 契約の検査は「md を受けて壊れていれば throw する関数」にし、実物では通ること、崩した文字列（メモリ上のみ）では失敗することを
 // 同じテストで確かめる。実物の gh と認証に届かないよう、偽 gh を PATH の先頭に置いて `command -v gh` で確かめ、HOME・GH_CONFIG_DIR を
 // 一時ディレクトリにし、トークン系の環境変数とシェルの起動ファイル（BASH_ENV・ENV）を渡さない。
@@ -556,7 +559,7 @@ contract('報告の雛形に人手の待ち行列があり、前提が済んだ�
   assert.deepEqual(lines.slice(rest + 1, rest + 4), [HEADER, '|-------|---------|----------------------|------|', '| #N | （人手 issue の題名） | N 件 | #A の完了待ち |'])
   assert.ok(lines.includes('- 別リポジトリの sub-issue とその配下は数えていない'))
   assert.ok(lines.includes('- 数えたリポジトリ: <host>/<owner>/<repo>（最終行の repo= の値）'), '数えたリポジトリ（最終行の repo=）の行が無い')
-  assert.ok(lines.includes('- 再判定の提案を適用すると自動実装へ戻る issue: N 件（#N）・前提が閉じれば戻る issue: N 件（#N: 前提 #M）'))
+  assert.ok(lines.includes('- 再判定の提案を適用すると自動実装へ戻る issue: N 件（#N）・前提が閉じれば戻る issue: N 件（#N: 前提 #M）（`skipLabels: ["owner:human","owner:joint"]` で回す運用での見込み）'), '戻る issue 数の行（skipLabels の運用での見込みの注記つき）が無い')
   // 着手できる数と読める言い回し・返り値の欄の名前を Step 9 に書かない（create-issue-tree の Step 7 と同じ）
   assert.doesNotMatch(step(md, 9), /すると進む|進む数|進む issue|readyNow|startable/)
   // 列は create-issue-tree の完了レポートの人の作業の表と同じ
@@ -572,6 +575,7 @@ contract('報告の雛形に人手の待ち行列があり、前提が済んだ�
   ['| N 件 | #A の完了待ち |', '| N 件 | - |'],
   ['- 別リポジトリの sub-issue とその配下は数えていない\n', ''],
   ['・前提が閉じれば戻る issue: N 件（#N: 前提 #M）', ''],
+  ['（#N: 前提 #M）（`skipLabels: ["owner:human","owner:joint"]` で回す運用での見込み）', '（#N: 前提 #M）'],
   ['### 人手の待ち行列（前提が済んだものから）', '### 人手の待ち行列'],
 ])
 
@@ -664,7 +668,13 @@ contract('定義の区間は Step 9 にあり、到達できる後続の数で�
 
 contract('「適用すると自動実装へ戻る issue 数」は除去（子を持つ issue の除去を含む）と、足す前提がすべて閉じ済みの除去 + 前提追記の和で、open の前提を含む除去 + 前提追記は「前提が閉じれば戻る」に数え、提案が無ければ書かない', (md) => {
   const p = prose9(md)
-  assert.match(p, /\*\*適用すると自動実装へ戻る issue 数\*\*は、Step 2 の owner ラベルの再判定の提案のうち「除去」（「子を持つ issue」の除去を含む）の件数と、\n「除去 \+ 前提追記」のうち足す前提がすべて閉じ済み（`state_reason` が `completed`）のものの件数の和である。/)
+  assert.match(p, /\*\*適用すると自動実装へ戻る issue 数\*\*は、Step 2 の owner ラベルの再判定の提案のうち「除去」（「子を持つ issue」の除去を含む）の件数と、\n「除去 \+ 前提追記」のうち足す前提がすべて閉じ済み（`state_reason` が `completed`）のものの件数の和で、/)
+  // skipLabels で owner ラベルを対象外にする運用での見込みであること（skipLabels は任意で既定では未指定）。表記は Step 2 と同じ
+  assert.match(p, /のものの件数の和で、`implement-issue-tree` を Step 2 と同じく\n`skipLabels: \["owner:human","owner:joint"\]` 付きで回す運用での見込みである。/)
+  assert.match(p, /`skipLabels` は任意で既定では指定されないので、owner ラベルを\n対象外にしていない実行では、ラベルを外しても自動実装の対象かどうかは変わらない。/)
+  assert.match(p, /報告の行にも、この運用での見込みであることを書き添える（雛形の行の末尾の括弧書き）。/)
+  assert.ok(report9(md).includes('（#N: 前提 #M）（`skipLabels: ["owner:human","owner:joint"]` で回す運用での見込み）\n'), '雛形の戻る issue 数の行に skipLabels の運用での見込みの注記が無い')
+  assert.match(step(md, 2), /`implement-issue-tree` を `skipLabels: \["owner:human","owner:joint"\]` 付きで呼ぶと、ラベル付きの issue は自動実装の対象外になる。/)
   assert.match(p, /「除去 \+ 前提追記」のうち足す前提に open のもの（`owner:human` の付いた人手 issue）を 1 つでも含むものは、`owner:human` を外してもその前提が\n閉じるまで着手されないので、別に数えて「前提が閉じれば戻る」と書く（`前提 #M` には足す前提のうち open のものを書く）。/)
   assert.match(p, /open と閉じ済みは、Step 2 の判定（Step 8 の前のやり直しを含む）で読んだ `state` と `state_reason` で分ける。/)
   // 2 つの区分の定義（戻る / 前提が閉じれば戻る）が食い違わない
@@ -680,7 +690,11 @@ contract('「適用すると自動実装へ戻る issue 数」は除去（子を
   for (const k of ['| 除去（人の結果を使わない） |', '| 除去 + 前提追記 |', '| 子を持つ issue |']) assert.ok(s2.includes(k), `Step 2 の判定の表に ${k} が無い`)
   assert.match(s2, /open で `owner:human` が付いている、または `state_reason` が `completed` で閉じている/)
 }, [
-  ['の件数と、\n「除去 + 前提追記」のうち足す前提がすべて閉じ済み（`state_reason` が `completed`）のものの件数の和である。', 'の件数で、「除去 + 前提追記」は含めない。'],
+  ['の件数と、\n「除去 + 前提追記」のうち足す前提がすべて閉じ済み（`state_reason` が `completed`）のものの件数の和で、', 'の件数で、「除去 + 前提追記」は含めない。'],
+  ['付きで回す運用での見込みである。', '付きで回したときの数である。'],
+  ['`skipLabels: ["owner:human","owner:joint"]` 付きで回す運用', '`skipLabels` 付きで回す運用'],
+  ['`skipLabels` は任意で既定では指定されないので、owner ラベルを\n対象外にしていない実行では、ラベルを外しても自動実装の対象かどうかは変わらない。', ''],
+  ['報告の行にも、この運用での見込みであることを書き添える（雛形の行の末尾の括弧書き）。', ''],
   ['足す前提がすべて閉じ済み（`state_reason` が `completed`）', '足す前提が 1 つでも閉じ済み'],
   ['を 1 つでも含むものは、', 'をすべて含むものは、'],
   ['別に数えて「前提が閉じれば戻る」と書く', '同じ数に含める'],
@@ -690,4 +704,43 @@ contract('「適用すると自動実装へ戻る issue 数」は除去（子を
   ['この提案で足す open の前提が閉じるまで着手されないことである。', 'すぐに着手されることである。'],
   ['ほかに未完了の前提（本文に既にある前提など）があればその完了を待つ', 'すぐに着手される'],
   ['の提案がどちらも 0 件なら、この行は書かない。', 'の提案がどちらも 0 件なら「0 件」と書く。'],
+])
+
+// ---- Step 2 の (a)（確認を省く明示が無い非対話実行）の報告 ----
+
+contract('Step 2 の (a) は書き込まずに Step 9 の読み取りだけの集計と報告へ進み、書き込みの手順の欄を「未実施」と書く（Step 2・Step 9・雛形・検証で揃う）', (md) => {
+  const s2 = step(md, 2)
+  const a = s2.slice(s2.indexOf('- (a) '), s2.indexOf('- (b) '))
+  assert.match(a, /書き込みを一切せず、棚卸し対象と確認事項を報告して止める。以降の手順（Step 3〜8）へ進まない。/)
+  assert.match(a, /報告は Step 9 の雛形で書き、Step 9 の人手の待ち行列の集計（読み取りだけで、GitHub へは書き込まない）はこの場合も行う。/)
+  assert.match(a, /報告のうち書き込みの手順（Step 3〜8）の欄は「未実施」と書く。/)
+  const p = prose9(md)
+  assert.match(p, /Step 2 の \(a\) で Step 3〜8 へ進まなかった場合も、このフェンスは読み取りだけなので\nStep 2 の後に実行し、Step 9 の雛形で報告する（書き込みの手順〔Step 3〜8〕の欄は「未実施」と書く。/)
+  assert.match(p, /棚卸しの書き込みは Step 8 までで済んでいる。Step 2 の \(a\) では書き込みをしていない）。/)
+  assert.match(p, /Step 2 の \(a\) で Step 3〜8 へ進まなかった場合は、書き込みの手順の欄（「棚卸し実施内容」の各件数と「ルート本文の更新結果」の `result`・`migration`）に\n「未実施」と書く（`0 件` や `unchanged` と書かない。書き込みの手順を 1 つも実行していないことを示すため）。/)
+  assert.match(p, /「未実施」は \(a\) の場合だけに使う\n（Step 2 の \(b\) でスキップした付け替えは、下の集計規則のとおり `reassign-sub-issue\.sh` を呼んでいないので `result=` 行が無く件数に含めず、\n対象を要確認事項に書く）。/)
+  // (b) の件数の根拠になる既存の集計規則（result= 行から数える）
+  assert.match(p, /`reassign-sub-issue\.sh` を呼んだ回数分の `result=` 行（`reassigned` \/ `posted-only`）から集計する。/)
+  // 雛形は書き込みの手順の欄に「未実施」を選べる（Phase 別サマリー・待ち行列は (a) でも書けるので付けない）
+  const r = report9(md)
+  for (const op of ['closed 親下の残置 issue 付け替え', '孤児 issue の再配置', 'phase ラベル同期', '新 Phase 親の新設', '粒度基準超 issue の sub-issue 分解']) {
+    assert.ok(r.includes(`| ${op} | N 件 / 未実施 |\n`), `棚卸し実施内容の ${op} に「未実施」が無い`)
+  }
+  assert.ok(r.includes('- result: updated / unchanged / 未実施、migration: none / phase-plan-archived / inserted / 未実施\n'), 'ルート本文の更新結果に「未実施」が無い')
+  assert.doesNotMatch(r, /\| Phase 1 \| #N \| N 件 \/ 未実施 \|/)
+  // 検証も (a) では書き込みの確認をしない
+  const v = md.slice(md.indexOf('\n## 検証\n'), md.indexOf('\n## よくある失敗\n'))
+  assert.match(v, /- Step 2 の \(a\) で Step 3〜8 へ進まなかった場合は、GitHub へ何も書いていないことと、報告の書き込みの手順の欄が「未実施」であることを確認する（下の書き込みの確認は行わない）/)
+}, [
+  ['はこの場合も行う。', 'は行わない。'],
+  ['報告のうち書き込みの手順（Step 3〜8）の欄は「未実施」と書く。', ''],
+  ['このフェンスは読み取りだけなので\nStep 2 の後に実行し', 'このフェンスは実行せず'],
+  ['。Step 2 の (a) では書き込みをしていない）。', '）。'],
+  ['| 孤児 issue の再配置 | N 件 / 未実施 |', '| 孤児 issue の再配置 | N 件 |'],
+  ['- result: updated / unchanged / 未実施、', '- result: updated / unchanged、'],
+  ['inserted / 未実施\n', 'inserted\n'],
+  ['「未実施」と書く（`0 件` や `unchanged` と書かない。', '`unchanged` と書く（'],
+  ['（Step 2 の (b) でスキップした付け替えは、下の集計規則のとおり', '（Step 2 の (b) でスキップした付け替えも「未実施」と書き、下の集計規則のとおり'],
+  ['書き込みの手順を 1 つも実行していないことを示すため', '実行して変化が無かった結果と区別するため'],
+  ['であることを確認する（下の書き込みの確認は行わない）', 'であることを確認する'],
 ])
