@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { trackTmp } from './lib/tmp-track.mjs'
+import { fillSkillDir } from './lib/skill-dir.mjs'
 
 const SKILL_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'update-issue-tree')
 const MD = readFileSync(join(SKILL_DIR, 'SKILL.md'), 'utf8')
@@ -31,7 +32,7 @@ const only = (key) => FENCES.filter((f) => f.includes(key))
 const CASES = [
   ['Step 3（付け替え）', only('reassign_one')[0], 'REASSIGN_PLAN=("123 1 2")\nORPHAN_PLAN=()\n', 'reassign'],
   ['Step 4（孤児の再配置）', only('reassign_one')[1], 'REASSIGN_PLAN=()\nORPHAN_PLAN=("456 3")\n', 'reassign'],
-  ['Step 8（ルート本文）', only('UPDATE_ROOT_BODY=')[0],
+  ['Step 8（ルート本文）', only('/scripts/update-root-body.sh"')[0],
     'export ROOT_NUMBER=1 GRANULARITY=2h REASSIGNED_COUNT=0 ORPHAN_COUNT=0 LABEL_SYNC_COUNT=0 NEW_PHASE_COUNT=0 SPLIT_COUNT=0\n',
     'update-root-body.sh'],
 ]
@@ -42,8 +43,12 @@ function sandbox(kind, code) {
   mkdirSync(bin)
   writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$*" >> "${join(dir, 'gh.log')}"\nexit 99\n`)
   chmodSync(join(bin, 'gh'), 0o755)
-  const sd = join(dir, 'skills', 'update-issue-tree', 'scripts')
+  // #948: スクリプトは作業ディレクトリ（dir/work）の外の SKILL_DIR（dir/trusted/update-issue-tree）に置く
+  const skillDir = join(dir, 'trusted', 'update-issue-tree')
+  const sd = join(skillDir, 'scripts')
   mkdirSync(sd, { recursive: true })
+  mkdirSync(join(dir, 'work'))
+  writeFileSync(join(skillDir, 'SKILL.md'), '# stub\n')
   const stub = `echo result=stub\nexit ${code}\n`
   if (kind === 'reassign') {
     copyFileSync(join(SKILL_DIR, 'scripts', 'reassign-lib.sh'), join(sd, 'reassign-lib.sh'))
@@ -51,13 +56,13 @@ function sandbox(kind, code) {
   } else {
     writeFileSync(join(sd, kind), stub)
   }
-  return { dir, bin }
+  return { dir, bin, skillDir }
 }
 
 function runZsh(fence, pre, kind, code) {
-  const { dir, bin } = sandbox(kind, code)
-  const r = spawnSync(ZSH, ['-f', '-c', pre + fence], {
-    cwd: dir,
+  const { dir, bin, skillDir } = sandbox(kind, code)
+  const r = spawnSync(ZSH, ['-f', '-c', pre + fillSkillDir(fence, skillDir)], {
+    cwd: join(dir, 'work'),
     encoding: 'utf8',
     env: { PATH: `${bin}:/usr/bin:/bin`, GH_TOKEN: '', GITHUB_TOKEN: '', HOME: dir },
     timeout: 10000,

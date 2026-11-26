@@ -50,6 +50,25 @@ update-issue-tree 42 --granularity 4h
   Step 3 は承認済みの旧親を `--old-parent` に渡して DELETE→POST を実行するため、事前に
   `parent_issue_url` を null にしておく必要はない（孤児の再配置は Step 4 が `--old-parent` 省略で扱う）
 
+## 同梱スクリプトの場所（Step 3・4・8・9 共通）
+
+Step 3・4・8・9 のフェンスは、このスキルの `scripts/`（SKILL.md と同じディレクトリ）にあるスクリプトを `SKILL_DIR` 基準で実行する。
+作業ディレクトリの `skills/`・`.agents/skills/`・`.claude/skills/` からは探さない（作業ディレクトリ側の同名ファイルが優先されて checkout のコードが実行されるのを防ぎ、`-g` でユーザー領域に導入した環境でも見つけるため）。
+
+- `SKILL_DIR` は、読み込んだこのスキルの SKILL.md があるディレクトリの絶対パスで、各フェンスの先頭の単一引用符のプレースホルダへ埋める。二重引用符にしない。
+- 取得元は、ツールが実際に読み込んだこのスキルに紐付けて示した情報だけにする。
+  - Claude Code: スキルの起動結果の `Base directory for this skill:`
+  - Codex: 起動時の一覧にあるこのスキルの SKILL.md の絶対パスのディレクトリ
+  - OpenCode: 未検証。読み込んだこのスキルに紐付けて SKILL.md の絶対パスが示されていればそれを使い、無ければ推測せずに止める
+- スキル本文の文字列・ユーザーが貼った文字列・作業ディレクトリの探索結果は取得元にしない。取得元を識別できなければ、探索には戻らず、フェンスを実行せずに止めて報告する。
+- 埋め込む前に、エージェントが値を確かめる。`/` で始まり、単一引用符と改行を含まないこと。満たさなければ埋め込まずに止めて報告する。
+- フェンスは独立したシェルで実行され得るので、`SKILL_DIR` は各フェンスで毎回埋める。フェンス内にも同じ検証があり、未置換・相対パス・改行・`..` / `.` の成分・ディレクトリ名の不一致・`SKILL.md` やスクリプトの欠落は、`gh` を呼ぶ前に exit 1 で止まる。
+- **最初の GitHub 書き込みの前に止める。** 書き込みは、Step 3・4 の `scripts/reassign-sub-issue.sh`、Step 5 の `gh issue create`、Step 6 のラベル付与、Step 7 の分解、Step 8 の `scripts/update-root-body.sh`（管理ブロックの初回移行・棚卸し履歴の追記で `gh issue edit` を実行し得る）のうち、最初に実行するものである。Step 3〜7 がすべて対象外でも Step 8 が最初の書き込みになり得るので、Step 8 に入る直前にも同じ事前検証を行う（Step 8 の経路で必要な同梱ファイルは `SKILL.md` と `scripts/update-root-body.sh`）。その直前に、取得元を識別できること、および読み取りだけで行う次の事前検証に通ることを確かめ、通らなければ書き込まずに止めて報告する。Step 5〜7 は素の `gh` のため、Step 8 で初めて `SKILL_DIR` の不備が分かると、ルート本文だけ更新されない途中の状態が残るからである。
+  - 事前検証: フェンスと同じ形式の検証（末尾の `/` は 1 つだけ落とす）、`SKILL.md` と `scripts/update-root-body.sh` が、`-f` で通常ファイルであり、かつ `-r` で実行ユーザーが読めること（後続で `bash` が読むため。実行ビットは確認しない）。付け替え用の `scripts/reassign-lib.sh`・`scripts/reassign-sub-issue.sh` は、Step 3 または Step 4 を実行する経路でだけ、その Step のフェンスが確かめる。Step 8 だけで済む経路（付け替えをしない棚卸し）では、この 2 ファイルの欠落・読み取り不可でルート本文の更新を止めない。
+  - Step 2 の (a)（書き込みに進まない経路）では書き込みが無いので、この事前検証は要らない。
+  - `human-blockers.sh` が読む `tree-lib.sh`・`declared-deps-filter.jq` は、スクリプト自身が実体のディレクトリ基準で確かめる（不備は `human-blockers.sh` 内のツリー取得の前に exit 2 となり、Step 9 の報告は「未計測」になる。ただし Step 9 のフェンスは `human-blockers.sh` を起動する前に対象リポジトリを決めるため `gh api "repos/{owner}/{repo}"` を呼ぶので、同梱ファイルの検証で防げるのはスクリプト内のツリー取得だけで、フェンスによる対象リポジトリの読み取りは先に行われる）。Step 9 は読み取りだけなので事前検証には含めない（`human-blockers.sh` 自体の欠落も Step 9 のフェンスが exit 1 で検出し、報告を「未計測」にする。Step 8 までの更新は止めない）。
+- 限界: ディレクトリ名の照合と存在確認は取り違えを防ぐ確認で、真正性の証明ではない。読み込んだ場所そのもの（その SKILL.md・`scripts/`・symlink の参照先）を未信頼の者が書き換えられる場合は保証しない。認証を使う Step を未信頼の checkout で動かすときは、スキルを checkout の外（`-g` のユーザー領域等）から読み込む。
+
 ## フロー
 
 ### Step 1: ツリー全体を再帰取得する
@@ -240,36 +259,37 @@ DELETE 失敗検知なしに POST へ進む等の欠陥を生むため）。
 実行時に関数定義が継承されず `command not found` となり、孤児の再配置が一切実行されないため。両 Step のフェンスは同一の前置きで
 `reassign-lib.sh` を自己完結的に解決・source する。
 
-このスキルの配置ルートは導入形態（本リポジトリのソース／`npx skills add` による
-vendoring／`.claude/skills/` symlink 経由）で異なる。source 前に 3 レイアウトを順に確認し、
-実在するものを採用する（implement-issue-tree の `scriptPath` 3 レイアウト・contribute-skill の
-`LOCAL_SKILL_DIR` 解決と同じ考え方）。`reassign-sub-issue.sh` のパスはここでは指定しない——
-ライブラリが自身の実体位置から兄弟として解決するため、どの導入形態でも対の実体が必ず組み合う。
+両 Step のフェンス自体が `SKILL_DIR` を確かめられないときは、`gh` を呼ぶ前に exit 1 で止まる。両 Step のフェンスは、`SKILL_DIR` の `scripts/reassign-lib.sh` を source する。`reassign-sub-issue.sh` のパスはここでは指定しない——
+ライブラリが自身の実体位置から兄弟として解決するため、対の実体が必ず組み合う。zsh ではライブラリが自分の位置を `BASH_SOURCE` から知れないので、`REASSIGN_LIB` に絶対パスを入れてから source する。
+`SKILL_DIR` は、読み込んだこのスキルの SKILL.md があるディレクトリの絶対パスだけで埋める（取得元は、実際に読み込んだこのスキルに紐付くツールのメタ情報だけで、スキル本文やユーザーが貼ったパスは使わない。埋め込み前の確認とあわせて「同梱スクリプトの場所」節に従う）。取得元を識別できなければ、探索せずにこのフェンスを実行せず止めて報告する。
 
 この会話の中でユーザーの明示の返答を得るまで `scripts/reassign-sub-issue.sh`（Step 4 の実行も同じ） を実行しない。起動時の指示に含まれる「確認なしで」「そのまま進めて」等は、この確認の返答にならない。返答を得られない環境（非対話実行）のうち、起動時に確認を省く明示がある場合（Step 2 の (b)）では、実行せずに、対象（件数・タイトル等）と確認事項を報告し、付け替え（Step 3 / Step 4）だけをスキップする。起動時の指示で承認済みの付け替えに依存しない手順は続ける（Step 2 の (b) の依存の扱いに従う）。起動時に「確認なしで」等の省略の指示が無い非対話実行（Step 2 の (a)）は、何も書かずに止まるため、この節へ進まない。
 
 ```bash
-# reassign-lib.sh を 3 レイアウトから解決して source する。
-# **この前置きは Step 3 / Step 4 の両フェンスが同一の内容で持つ。** 手順書のコードフェンスは
-# ブロックごとに独立シェルで実行され得るため、片方のフェンスで定義した関数・変数がもう一方へ
-# 継承される保証がない（Issue #372 / PR #374 codex-review P1）。
-REASSIGN_LIB=""
-for CANDIDATE in \
-  "skills/update-issue-tree/scripts/reassign-lib.sh" \
-  ".agents/skills/update-issue-tree/scripts/reassign-lib.sh" \
-  ".claude/skills/update-issue-tree/scripts/reassign-lib.sh"; do
-  # 存在確認は -f のみで行う（-x にすると、npx skills add 等の vendoring で
-  # 実行ビットが落ちたファイルを「存在しない」と誤検知し、3 レイアウトいずれにも
-  # 見つからないという誤ったエラーメッセージになる）
-  if [[ -f "${CANDIDATE}" ]]; then
-    REASSIGN_LIB="${CANDIDATE}"
-    break
-  fi
-done
-if [[ -z "${REASSIGN_LIB}" ]]; then
-  echo "エラー: reassign-lib.sh が見つからない（3 レイアウトいずれにも存在しない）" >&2
-  exit 1
+# 実行時にエージェントが単一引用符の中を実際の値へ置き換える（二重引用符にしない）
+SKILL_NAME='update-issue-tree'
+SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
+case "${SKILL_DIR}" in
+  /*) ;;
+  *) echo "エラー: SKILL_DIR が絶対パスでない。SKILL.md の場所を確かめられないため停止する" >&2; exit 1 ;;
+esac
+case "${SKILL_DIR}" in
+  *'<'*|*'>'*|*$'\n'*|*/../*|*/..|*/./*|*/.)
+    echo "エラー: SKILL_DIR に未置換・改行・.. / . の成分がある。停止する" >&2; exit 1 ;;
+esac
+SKILL_DIR="${SKILL_DIR%/}"
+if [[ "${SKILL_DIR##*/}" != "${SKILL_NAME}" ]]; then
+  echo "エラー: SKILL_DIR のディレクトリ名が ${SKILL_NAME} と一致しない。停止する" >&2; exit 1
 fi
+if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then
+  echo "エラー: ${SKILL_DIR}/SKILL.md が無い。停止する" >&2; exit 1
+fi
+SCRIPT="${SKILL_DIR}/scripts/reassign-lib.sh"
+if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
+fi
+# zsh では BASH_SOURCE が空になるので、ライブラリは REASSIGN_LIB を自分のパスとして使う
+REASSIGN_LIB="${SCRIPT}"
 # ライブラリは対の reassign-sub-issue.sh の存在まで確認したうえで、reassign_one /
 # require_plan_array と REASSIGN_SCRIPT を定義する。欠落していれば非ゼロを返すので中断する。
 # このフェンスで set -euo pipefail を使ってはならない（理由は reassign-lib.sh 冒頭のコメント参照。
@@ -466,29 +486,33 @@ Phase が不明な issue はタイトル・本文を読んで判断し、判断�
 
 **このフェンスは Step 3 の実行結果に依存せず単体で実行できる。** フェンスは独立シェルで
 実行され得るため、Step 3 が定義した関数・変数を継承しない前提で書く。前置きは Step 3 と同一である。
+`SKILL_DIR` は、読み込んだこのスキルの SKILL.md があるディレクトリの絶対パスだけで埋める（取得元は、実際に読み込んだこのスキルに紐付くツールのメタ情報だけで、スキル本文やユーザーが貼ったパスは使わない。埋め込み前の確認とあわせて「同梱スクリプトの場所」節に従う）。取得元を識別できなければ、探索せずにこのフェンスを実行せず止めて報告する。
 
 ```bash
-# reassign-lib.sh を 3 レイアウトから解決して source する。
-# **この前置きは Step 3 / Step 4 の両フェンスが同一の内容で持つ。** 手順書のコードフェンスは
-# ブロックごとに独立シェルで実行され得るため、片方のフェンスで定義した関数・変数がもう一方へ
-# 継承される保証がない（Issue #372 / PR #374 codex-review P1）。
-REASSIGN_LIB=""
-for CANDIDATE in \
-  "skills/update-issue-tree/scripts/reassign-lib.sh" \
-  ".agents/skills/update-issue-tree/scripts/reassign-lib.sh" \
-  ".claude/skills/update-issue-tree/scripts/reassign-lib.sh"; do
-  # 存在確認は -f のみで行う（-x にすると、npx skills add 等の vendoring で
-  # 実行ビットが落ちたファイルを「存在しない」と誤検知し、3 レイアウトいずれにも
-  # 見つからないという誤ったエラーメッセージになる）
-  if [[ -f "${CANDIDATE}" ]]; then
-    REASSIGN_LIB="${CANDIDATE}"
-    break
-  fi
-done
-if [[ -z "${REASSIGN_LIB}" ]]; then
-  echo "エラー: reassign-lib.sh が見つからない（3 レイアウトいずれにも存在しない）" >&2
-  exit 1
+# 実行時にエージェントが単一引用符の中を実際の値へ置き換える（二重引用符にしない）
+SKILL_NAME='update-issue-tree'
+SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
+case "${SKILL_DIR}" in
+  /*) ;;
+  *) echo "エラー: SKILL_DIR が絶対パスでない。SKILL.md の場所を確かめられないため停止する" >&2; exit 1 ;;
+esac
+case "${SKILL_DIR}" in
+  *'<'*|*'>'*|*$'\n'*|*/../*|*/..|*/./*|*/.)
+    echo "エラー: SKILL_DIR に未置換・改行・.. / . の成分がある。停止する" >&2; exit 1 ;;
+esac
+SKILL_DIR="${SKILL_DIR%/}"
+if [[ "${SKILL_DIR##*/}" != "${SKILL_NAME}" ]]; then
+  echo "エラー: SKILL_DIR のディレクトリ名が ${SKILL_NAME} と一致しない。停止する" >&2; exit 1
 fi
+if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then
+  echo "エラー: ${SKILL_DIR}/SKILL.md が無い。停止する" >&2; exit 1
+fi
+SCRIPT="${SKILL_DIR}/scripts/reassign-lib.sh"
+if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
+fi
+# zsh では BASH_SOURCE が空になるので、ライブラリは REASSIGN_LIB を自分のパスとして使う
+REASSIGN_LIB="${SCRIPT}"
 # ライブラリは対の reassign-sub-issue.sh の存在まで確認したうえで、reassign_one /
 # require_plan_array と REASSIGN_SCRIPT を定義する。欠落していれば非ゼロを返すので中断する。
 # このフェンスで set -euo pipefail を使ってはならない（理由は reassign-lib.sh 冒頭のコメント参照。
@@ -676,33 +700,40 @@ exit 5 で止まる。変更が無ければ `result=unchanged` で編集しな�
 - 代入例（値は実績に置き換える）: `ROOT_NUMBER=254 GRANULARITY=2h REASSIGNED_COUNT=1 ORPHAN_COUNT=0 LABEL_SYNC_COUNT=3 NEW_PHASE_COUNT=0 SPLIT_COUNT=0`
   を `export` 付きでフェンス先頭に置く
 
-各コードフェンスは独立したシェルで実行され得るため、このフェンスは Step 3 / Step 4 と同形に
-スクリプトを 3 レイアウトから自己完結的に解決する。件数の変数が未設定なら起動前に停止する。
+各コードフェンスは独立したシェルで実行され得るため、このフェンスは `SKILL_DIR` から自己完結的にスクリプトを求める。
+`SKILL_DIR` は、読み込んだこのスキルの SKILL.md があるディレクトリの絶対パスだけで埋める（取得元は、実際に読み込んだこのスキルに紐付くツールのメタ情報だけで、スキル本文やユーザーが貼ったパスは使わない。埋め込み前の確認とあわせて「同梱スクリプトの場所」節に従う）。取得元を識別できなければ、探索せずにこのフェンスを実行せず止めて報告する。件数の変数が未設定なら起動前に停止する。
 
 ```bash
+# 実行時にエージェントが単一引用符の中を実際の値へ置き換える（二重引用符にしない）
+SKILL_NAME='update-issue-tree'
+SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
+case "${SKILL_DIR}" in
+  /*) ;;
+  *) echo "エラー: SKILL_DIR が絶対パスでない。SKILL.md の場所を確かめられないため停止する" >&2; exit 1 ;;
+esac
+case "${SKILL_DIR}" in
+  *'<'*|*'>'*|*$'\n'*|*/../*|*/..|*/./*|*/.)
+    echo "エラー: SKILL_DIR に未置換・改行・.. / . の成分がある。停止する" >&2; exit 1 ;;
+esac
+SKILL_DIR="${SKILL_DIR%/}"
+if [[ "${SKILL_DIR##*/}" != "${SKILL_NAME}" ]]; then
+  echo "エラー: SKILL_DIR のディレクトリ名が ${SKILL_NAME} と一致しない。停止する" >&2; exit 1
+fi
+if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then
+  echo "エラー: ${SKILL_DIR}/SKILL.md が無い。停止する" >&2; exit 1
+fi
+SCRIPT="${SKILL_DIR}/scripts/update-root-body.sh"
+if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
+fi
+
 # Step 1〜7 の確定値。未設定ならここで停止する（プレースホルダーを本文へ流さない）
 : "${ROOT_NUMBER:?}" "${GRANULARITY:?}" "${REASSIGNED_COUNT:?}" "${ORPHAN_COUNT:?}" \
   "${LABEL_SYNC_COUNT:?}" "${NEW_PHASE_COUNT:?}" "${SPLIT_COUNT:?}"
 
-UPDATE_ROOT_BODY=""
-for CANDIDATE in \
-  "skills/update-issue-tree/scripts/update-root-body.sh" \
-  ".agents/skills/update-issue-tree/scripts/update-root-body.sh" \
-  ".claude/skills/update-issue-tree/scripts/update-root-body.sh"; do
-  # 存在確認は -f のみ（vendoring で実行ビットが落ちても bash 経由で起動できる）
-  if [[ -f "${CANDIDATE}" ]]; then
-    UPDATE_ROOT_BODY="${CANDIDATE}"
-    break
-  fi
-done
-if [[ -z "${UPDATE_ROOT_BODY}" ]]; then
-  echo "エラー: update-root-body.sh が見つからない（3 レイアウトいずれにも存在しない）" >&2
-  exit 1
-fi
-
 # echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする
 rc=0
-bash "${UPDATE_ROOT_BODY}" \
+bash "${SCRIPT}" \
   --root "${ROOT_NUMBER}" --granularity "${GRANULARITY}" \
   --reassigned "${REASSIGNED_COUNT}" --orphans "${ORPHAN_COUNT}" \
   --labels "${LABEL_SYNC_COUNT}" --new-phases "${NEW_PHASE_COUNT}" \
@@ -718,7 +749,7 @@ fi
 | exit | 意味 | 本文の変更 |
 |------|------|-----------|
 | 0 | 成功（updated のみ変更あり） | updated のみ |
-| 1 | 引数エラー（件数のプレースホルダー残りを含む） | なし |
+| 1 | 引数エラー（件数のプレースホルダー残りを含む）、またはこのフェンスが `SKILL_DIR` を確かめられない（`gh` を呼ばない） | なし |
 | 2 | 前提不備（gh / jq 不在・未認証・ルート取得失敗・ルートが PR） | なし |
 | 3 | ツリー取得失敗・深さ超過（8 段）・表の行数不一致・65,536 文字超 | なし |
 | 4 | 管理マーカーの不整合、または本文のコードフェンスが閉じていない | なし |
@@ -734,6 +765,7 @@ fi
 報告の人手の待ち行列は、このスキルの `scripts/human-blockers.sh`（SKILL.md と同じディレクトリ）で数える（読み取りだけで、GitHub へは書き込まない）。
 通常は Step 8 の後に実行し、Step 3〜7 で移した issue を含むツリー全体を数える。Step 2 の (a) で Step 3〜8 へ進まなかった場合も、このフェンスは読み取りだけなので
 Step 2 の後に実行し、Step 9 の雛形で報告する（書き込みの手順〔Step 3〜8〕の欄は「未実施」と書く。雛形の後の説明を参照）。
+`SKILL_DIR` は、読み込んだこのスキルの SKILL.md があるディレクトリの絶対パスだけで埋める（取得元は、実際に読み込んだこのスキルに紐付くツールのメタ情報だけで、スキル本文やユーザーが貼ったパスは使わない。埋め込み前の確認とあわせて「同梱スクリプトの場所」節に従う）。取得元を識別できなければ、探索せずにこのフェンスを実行せず止めて報告する。
 ルートは Step 1 で確定した番号を単一引用符のプレースホルダで示し、エージェントは置き換える前にも同じ形式（`^[1-9][0-9]*$`）を確かめ、
 合わなければこのフェンスを実行せず引数の誤りとして報告して止める。対象リポジトリは、Step 1〜8 と同じ `gh api "repos/{owner}/{repo}"`
 （gh の `{owner}/{repo}` の解決と、`gh api` の既定のホスト）の応答の `full_name` と `html_url` から決め、`<host>/<owner>/<repo>` の形を
@@ -746,28 +778,34 @@ Step 2 の後に実行し、Step 9 の雛形で報告する（書き込みの手
 
 ```bash
 # 実行時にエージェントが単一引用符の中を実際の値へ置き換える（二重引用符にしない）。GitHub へは書き込まない
+SKILL_NAME='update-issue-tree'
+SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
+case "${SKILL_DIR}" in
+  /*) ;;
+  *) echo "エラー: SKILL_DIR が絶対パスでない。SKILL.md の場所を確かめられないため停止する" >&2; exit 1 ;;
+esac
+case "${SKILL_DIR}" in
+  *'<'*|*'>'*|*$'\n'*|*/../*|*/..|*/./*|*/.)
+    echo "エラー: SKILL_DIR に未置換・改行・.. / . の成分がある。停止する" >&2; exit 1 ;;
+esac
+SKILL_DIR="${SKILL_DIR%/}"
+if [[ "${SKILL_DIR##*/}" != "${SKILL_NAME}" ]]; then
+  echo "エラー: SKILL_DIR のディレクトリ名が ${SKILL_NAME} と一致しない。停止する" >&2; exit 1
+fi
+if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then
+  echo "エラー: ${SKILL_DIR}/SKILL.md が無い。停止する" >&2; exit 1
+fi
+SCRIPT="${SKILL_DIR}/scripts/human-blockers.sh"
+if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
+fi
+
 ROOT_NUMBER='<ルート issue 番号（Step 1 で確定した値）>'
 
 # jq と gh はこのフェンス自身も使う。無ければスクリプトの前提不備と同じ exit 2 にする（引数の不正の exit 1 と分ける）
 command -v jq >/dev/null 2>&1 || { echo "エラー: jq が見つからない" >&2; exit 2; }
 command -v gh >/dev/null 2>&1 || { echo "エラー: gh が見つからない" >&2; exit 2; }
 [[ "${ROOT_NUMBER}" =~ ^[1-9][0-9]*$ ]] || { echo "エラー: ROOT_NUMBER は正整数にする" >&2; exit 1; }
-
-HUMAN_BLOCKERS=""
-for CANDIDATE in \
-  "skills/update-issue-tree/scripts/human-blockers.sh" \
-  ".agents/skills/update-issue-tree/scripts/human-blockers.sh" \
-  ".claude/skills/update-issue-tree/scripts/human-blockers.sh"; do
-  # 存在確認は -f のみ（vendoring で実行ビットが落ちても bash 経由で起動できる）
-  if [[ -f "${CANDIDATE}" ]]; then
-    HUMAN_BLOCKERS="${CANDIDATE}"
-    break
-  fi
-done
-if [[ -z "${HUMAN_BLOCKERS}" ]]; then
-  echo "エラー: human-blockers.sh が見つからない（3 レイアウトいずれにも存在しない）" >&2
-  exit 1
-fi
 
 # 対象リポジトリは Step 1〜8 と同じ gh api の {owner}/{repo} の解決と既定のホストで読む（gh repo view は使わない）。
 # host は応答の html_url のホスト。応答は非信頼データなので、host/owner/repo の形を確かめてから渡す
@@ -788,7 +826,7 @@ REPO=$(printf '%s' "${REPO_JSON}" | jq -rs '
 # echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする。終了コードの変数を status にしない
 # （zsh では読み取り専用で、代入するとシェルごと終わる）。BASH_ENV（非対話の bash が起動時に読み込むファイル）は外して起動する
 rc=0
-env -u BASH_ENV bash "${HUMAN_BLOCKERS}" --root "${ROOT_NUMBER}" --repo "${REPO}" || rc=$?
+env -u BASH_ENV bash "${SCRIPT}" --root "${ROOT_NUMBER}" --repo "${REPO}" || rc=$?
 if (( rc != 0 )); then
   echo "exit=${rc}" >&2
   exit "${rc}"
@@ -811,7 +849,7 @@ open のもの（スクリプトが `issues/<N>` を読んで state を確かめ
 | exit | 意味 | 報告の人手の待ち行列の節 |
 |------|------|------------------------|
 | 0 | 数えた | `humans=` が 1 以上なら 2 つの区分の表、0 なら「人手ラベル付きの open issue は 0 件」（着手の可否と件数は書かない） |
-| 1 | 引数の不正（`ROOT_NUMBER` のプレースホルダの置き忘れ・形式の誤り）、`human-blockers.sh` が見つからない | 「未計測（引数の誤り等の理由）」 |
+| 1 | 引数の不正（`ROOT_NUMBER` のプレースホルダの置き忘れ・形式の誤り）、またはこのフェンスが `SKILL_DIR` を確かめられない（`SKILL.md`・`human-blockers.sh` が無い場合を含む。`gh` を呼ばない） | 「未計測（引数の誤り等の理由）」 |
 | 2 | 前提不備（`jq`・`gh` が無い〔このフェンスが先に確かめる〕、スクリプトの symlink を実体まで辿れない、`tree-lib.sh` を読み込めない・`list_subs` か `CELL` を定義していない、同梱の `scripts/declared-deps-filter.jq` が無い・読めない・空・壊れている〔`gh` を呼ぶ前に試しの入力で確かめる〕） | 「未計測（理由）」 |
 | 3 | GitHub の読み取りか jq の失敗（対象リポジトリの決定〔`gh api "repos/{owner}/{repo}"` の失敗・応答の形が違う〕、ルート・ツリー・issue・ツリー外の前提の取得、依存の抽出、`issues/<N>` の応答が対象リポジトリの issue と確かめられない〔別リポジトリ（移管された issue・改名や移管でリダイレクトされたルート）、番号が違う、PR〕、sub-issue・issue の応答の形が違う。欠落を空の値で埋めて数えない。失敗した issue を依存なしとして数え続けない。詳細は `scripts/human-blockers.sh` の冒頭コメント） | 「未計測（取得に失敗した）」。原因を直してフェンスを再実行してよい。ツリー外の前提が読めない（削除・番号違いなど）ときは、直す先はその前提を書いた人手 issue の本文の `## 前提` |
 
@@ -989,6 +1027,7 @@ gh api "repos/{owner}/{repo}/issues/${PHASE_NUMBER}/sub_issues" \
 - ツリー更新後は implement-issue-tree が post-order DFS で正しく消化できる構造になっているか確認する
 - Step 3 / Step 4 の付け替え処理は `scripts/reassign-sub-issue.sh` を使う。SKILL.md 本文へ素の `gh api` DELETE/POST を書き戻さない（状態変数の受け渡しがコードフェンス境界で壊れるクラスの欠陥に戻るため。詳細は `scripts/reassign-sub-issue.sh` 冒頭コメントを参照）
 - Step 8 は `scripts/update-root-body.sh` を使う。`gh issue edit --body` でルート本文全体を書き戻さない（手書きの本文が消えるため。詳細は `scripts/update-root-body.sh` 冒頭コメントを参照）。誤更新時は GitHub の本文編集履歴から復元できる
+- 同梱スクリプトは `SKILL_DIR` 基準で実行し、作業ディレクトリの 3 レイアウトを探索する形に戻さない（理由は「同梱スクリプトの場所」節を参照）
 
 ## sandbox 環境での実行
 
