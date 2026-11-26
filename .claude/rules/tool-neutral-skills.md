@@ -133,7 +133,7 @@ if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then
 fi
 SCRIPT="${SKILL_DIR}/scripts/select-target.sh"
 if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
-  echo "エラー: ${SCRIPT} が無い。停止する" >&2; exit 1
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
 fi
 bash "${SCRIPT}" --root .
 ```

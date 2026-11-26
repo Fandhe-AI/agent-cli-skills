@@ -162,7 +162,7 @@ for (const fx of FENCES) {
       ['末尾が //', `${good.dir}//`, /ディレクトリ名/],
       ['ディレクトリ名の不一致', join(t, 'other'), /ディレクトリ名/],
       ['SKILL.md が無い', noMd, /update-issue-tree\/SKILL\.md が無い。停止する/],
-      ['スクリプトが無い', noScript, new RegExp(`scripts/${script.replace('.', '\\.')} が無い。停止する`)],
+      ['スクリプトが無い', noScript, new RegExp(`scripts/${script.replace('.', '\\.')} が無い、または読めない。停止する`)],
     ]
     for (const [label, value, msg] of cases) {
       const r = run(sb, fx, value)
@@ -184,7 +184,7 @@ for (const fx of FENCES) {
     try {
       const r = run(sb, fx, dir)
       assert.equal(r.status, 1, `status=${r.status} ${r.stderr}`)
-      assert.match(r.stderr, /が無い。停止する/)
+      assert.match(r.stderr, /が無い、または読めない。停止する/)
       assert.ok(!existsSync(mark), 'スクリプトを実行した')
       assert.deepEqual(ghLog(sb), [], 'gh を呼んだ')
     } finally {

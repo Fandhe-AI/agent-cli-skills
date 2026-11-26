@@ -317,7 +317,7 @@ for (const { label, block } of cases) {
     try {
       const r = runBlock(block, tmp)
       assert.equal(r.status, 1)
-      assert.match(r.stderr, /reassign-lib\.sh が無い。停止する/)
+      assert.match(r.stderr, /reassign-lib\.sh が無い、または読めない。停止する/)
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }

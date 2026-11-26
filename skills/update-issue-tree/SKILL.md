@@ -286,7 +286,7 @@ if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then
 fi
 SCRIPT="${SKILL_DIR}/scripts/reassign-lib.sh"
 if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
-  echo "エラー: ${SCRIPT} が無い。停止する" >&2; exit 1
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
 fi
 # zsh では BASH_SOURCE が空になるので、ライブラリは REASSIGN_LIB を自分のパスとして使う
 REASSIGN_LIB="${SCRIPT}"
@@ -509,7 +509,7 @@ if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then
 fi
 SCRIPT="${SKILL_DIR}/scripts/reassign-lib.sh"
 if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
-  echo "エラー: ${SCRIPT} が無い。停止する" >&2; exit 1
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
 fi
 # zsh では BASH_SOURCE が空になるので、ライブラリは REASSIGN_LIB を自分のパスとして使う
 REASSIGN_LIB="${SCRIPT}"
@@ -724,7 +724,7 @@ if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then
 fi
 SCRIPT="${SKILL_DIR}/scripts/update-root-body.sh"
 if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
-  echo "エラー: ${SCRIPT} が無い。停止する" >&2; exit 1
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
 fi
 
 # Step 1〜7 の確定値。未設定ならここで停止する（プレースホルダーを本文へ流さない）
@@ -797,7 +797,7 @@ if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then
 fi
 SCRIPT="${SKILL_DIR}/scripts/human-blockers.sh"
 if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
-  echo "エラー: ${SCRIPT} が無い。停止する" >&2; exit 1
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
 fi
 
 ROOT_NUMBER='<ルート issue 番号（Step 1 で確定した値）>'

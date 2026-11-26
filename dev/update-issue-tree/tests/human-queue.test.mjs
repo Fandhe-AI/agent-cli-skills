@@ -417,7 +417,7 @@ test('Step 9 のフェンスはプレースホルダの置き忘れ・ルート�
   const marks = plantDecoys(ctx)
   const r = runFence(ctx, fill(step9Fence(), ROOT, ctx.skillDir))
   assert.equal(r.status, 1, r.stderr)
-  assert.match(r.stderr, /human-blockers\.sh が無い。停止する/)
+  assert.match(r.stderr, /human-blockers\.sh が無い、または読めない。停止する/)
   for (const m of marks) assert.ok(!existsSync(m), `囮を実行した: ${m}`)
   assert.deepEqual(ghCalls(ctx), [], 'スクリプトが無いのに gh を呼んだ')
 })
