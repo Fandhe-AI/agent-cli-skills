@@ -347,6 +347,36 @@ class CheckToolNeutralTest(unittest.TestCase):
         self.assertEqual(counts(proc), (1, 0, 0, 0), proc.stdout)
         self.assertNotIn("o.sh", proc.stdout)
 
+    def test_layout_quoted_list_continuation_fence(self) -> None:
+        # 引用の中のリスト項目の続きの行にあるフェンスも、引用 → リストの順で外して開始として扱う。
+        body = "> 100. step\n>\n>      ```bash\n>      bash skills/a/scripts/x.sh\n>      ```\n"
+        self.skill("a", CLEAN_BODY + body)
+        self.assertEqual(counts(run(self.root, "--strict")), (1, 0, 0, 0))
+
+    def test_layout_html_comment_hides_fence_marks(self) -> None:
+        # 複数行の HTML コメントの中のフェンス記号は開始にならず、後の本物のフェンスを閉じ行と誤認しない。
+        body = "<!--\n```bash\n-->\n\n```\nbash skills/a/scripts/x.sh\n```\n"
+        self.skill("a", CLEAN_BODY + body)
+        self.assertEqual(counts(run(self.root, "--strict")), (1, 0, 0, 0))
+
+    def test_layout_indented_container_marker_is_code(self) -> None:
+        # 段落と空行の後の 4 桁字下げの「> ```」「- ```」は字下げコードであり、フェンスではない。
+        for marker in ("> ```bash", "- ```bash"):
+            self.skill("a", CLEAN_BODY + "段落\n\n    " + marker + "\n本文: bash skills/a/scripts/x.sh\n")
+            self.assertEqual(counts(run(self.root, "--strict")), (0, 0, 0, 0), marker)
+
+    def test_layout_allowlist_trailing_pipe_and_cr(self) -> None:
+        # 許可行の内容末尾の「|」を落とさず、行末の CR だけを正規化する。
+        line = "cat x.txt | bash skills/a/scripts/x.sh |"
+        self.skill("a", CLEAN_BODY + "```bash\n" + line + "\n```\n")
+        h = self.block_hashes()[0]
+        env = self.pending_file(f"949|skills/a/SKILL.md|{h}|{line}")
+        self.assertEqual(counts(self.run_with(env, "--strict")), (0, 0, 0, 1))
+        f = self.root / "pending-cr.txt"
+        f.write_bytes(f"949|skills/a/SKILL.md|{h}|{line}\r\n".encode())
+        proc = self.run_with({"TOOL_NEUTRAL_PENDING_FILE": str(f)}, "--strict")
+        self.assertEqual(counts(proc), (0, 0, 0, 1))
+
     def test_layout_multiple_paths_per_line(self) -> None:
         line = "cp skills/a/scripts/x.sh skills/a/scripts/y.sh"
         self.skill("a", CLEAN_BODY + "```bash\n" + line + "\n```\n")

@@ -48,7 +48,21 @@ MARKER='<!-- tool-neutral: allow -->'
 PENDING_FILE="${TOOL_NEUTRAL_PENDING_FILE:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tool-neutral-script-layout-pending.txt}"
 [ -f "${PENDING_FILE}" ] || { echo "check-tool-neutral: 許可リストが無い: ${PENDING_FILE}" >&2; exit 2; }
 SCRIPT_LAYOUT_PENDING="$(cat "${PENDING_FILE}")" || { echo "check-tool-neutral: 許可リストを読めない" >&2; exit 2; }
-SCRIPT_LAYOUT_PENDING="${SCRIPT_LAYOUT_PENDING//$'\r'/}"
+# 行末の CR だけを正規化する（走査側の行も行末の CR だけを外す。行の途中の CR は内容として残す）。
+SCRIPT_LAYOUT_PENDING="$(printf '%s\n' "${SCRIPT_LAYOUT_PENDING}" | sed 's/'"$(printf '\r')"'$//')" || { echo "check-tool-neutral: 許可リストの正規化に失敗" >&2; exit 2; }
+
+# 許可行を pissue / ppath / phash / ptext へ分ける。先頭 3 区切りだけで分け、4 番目（行の内容）は
+# 行末まで残す（IFS の read だと内容末尾の「|」が落ちる）。
+split_pending() {
+  local rest="$1"
+  pissue="${rest%%|*}"
+  if [ "${pissue}" = "${rest}" ]; then ppath=""; phash=""; ptext=""; return 0; fi
+  rest="${rest#*|}"; ppath="${rest%%|*}"
+  if [ "${ppath}" = "${rest}" ]; then phash=""; ptext=""; return 0; fi
+  rest="${rest#*|}"; phash="${rest%%|*}"
+  if [ "${phash}" = "${rest}" ]; then ptext=""; return 0; fi
+  ptext="${rest#*|}"
+}
 TAB="$(printf '\t')"
 NL='
 '
@@ -194,9 +208,11 @@ while IFS= read -r dir; do
       }
       # 引用（> ）とリスト項目（- * + 1. 1)）の先頭記号を出現順に外し、
       # 外したコンテナを順に ct（q = 引用・l = リスト）・cw（リストの内容幅）・nc へ積む。
+      # 各コンテナの記号は、その時点の残りで字下げ 0〜3 桁のときだけ記号として扱う
+      # （4 桁以上は字下げコードブロック）。呼び出し時点の積み（nc）へ追記する。
       function open_body(s,   m, rest, k, len) {
-        nc = 0
         while (1) {
+          if (indent(s) > 3) break
           if (match(s, /^[ \t]*>[ \t]?/)) {
             nc++; ct[nc] = "q"; cw[nc] = 0; s = substr(s, RLENGTH + 1)
           } else if (match(s, /^[ \t]*([-*+]|[0-9]+[.)])([ \t]|$)/)) {
@@ -216,14 +232,15 @@ while IFS= read -r dir; do
       }
       # 積んだコンテナを開いたときと同じ順序で 1 行へ当てて外す。
       # 引用の記号が無い・リストの字下げが足りない行は、そのコンテナが終わった行（gone = 1）。
+      # 終わったコンテナ以降は積みから外し、そこまで外した残りを返す。
       function walk(s,   i) {
         gone = 0
         for (i = 1; i <= nc; i++) {
           if (ct[i] == "q") {
             if (match(s, /^[ \t]*>[ \t]?/)) s = substr(s, RLENGTH + 1)
-            else { gone = 1; return s }
+            else { gone = 1; nc = i - 1; return s }
           } else if (s !~ /^[ \t]*$/) {
-            if (indent(s) < cw[i]) { gone = 1; return s }
+            if (indent(s) < cw[i]) { gone = 1; nc = i - 1; return s }
             s = strip_cols(s, cw[i])
           }
         }
@@ -238,16 +255,15 @@ while IFS= read -r dir; do
       { line = $0; sub(/\r$/, "", line) }
       infence { body = walk(line); if (gone) { flush(NR - 1); infence = 0 } }
       !infence {
-        body = open_body(line)
-        # コンテナの記号が無い行でも、直前のリスト項目が続いていればその内容幅を外す。
-        if (nc == 0 && ow > 0 && line !~ /^[ \t]*$/) {
-          if (indent(line) >= ow) { nc = 1; ct[1] = "l"; cw[1] = ow; body = strip_cols(line, ow) }
-          else ow = 0
-        }
-        if (nc > 0) {
-          pure = 1; sum = 0
-          for (i = 1; i <= nc; i++) { if (ct[i] == "q") pure = 0; else sum += cw[i] }
-          ow = pure ? sum : 0
+        # HTML コメントのブロックの中ではフェンス記号を数えない（--> を含む行で終わる）。
+        if (inhtml) { if (index(line, "-->") > 0) inhtml = 0; next }
+        # 直前の行までのコンテナを引き継いで続きの行として外し、そのうえで新しい記号を積む。
+        body = walk(line)
+        body = open_body(body)
+        if (indent(body) <= 3 && body ~ /^[ \t]*<!--/) {
+          hr = body; sub(/^[ \t]*<!--/, "", hr)
+          if (index(hr, "-->") == 0) inhtml = 1
+          next
         }
         # 開始フェンスもコンテナを除いた位置で字下げ 0〜3 桁だけ（閉じ行と同じ規則）。
         if (indent(body) <= 3 && match(body, /^[ \t]*(```+|~~~+)/)) {
@@ -284,7 +300,8 @@ while IFS= read -r dir; do
       lhash="$(block_sha256 "${file}" "${bstart}" "${bend}")" || die "指紋の計算に失敗: ${file}"
       pending_issue=""
       pidx=0
-      while IFS='|' read -r pissue ppath phash ptext; do
+      while IFS= read -r pline; do
+        split_pending "${pline}"
         pidx=$((pidx + 1))
         [ -n "${pissue}" ] || continue
         # 許可行 1 行は 1 出現だけを消費する（使用済みの行は再利用しない）。
@@ -349,7 +366,8 @@ EOT_FILES
 
   # 許可リストにあるのに一致が無い行 = 直したのに行を外し忘れている。
   pidx=0
-  while IFS='|' read -r pissue ppath phash ptext; do
+  while IFS= read -r pline; do
+    split_pending "${pline}"
     pidx=$((pidx + 1))
     [ -n "${pissue}" ] || continue
     case "${ppath}" in "skills/${skill}/"*) ;; *) continue ;; esac
