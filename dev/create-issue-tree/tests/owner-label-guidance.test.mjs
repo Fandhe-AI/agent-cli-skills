@@ -338,12 +338,12 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
   ['失敗した issue を依存なしとして数え続けない', '失敗した issue は依存なしとして数える'],
 ])
 
-contract('依存する後続 issue 数の定義は実際のフィルタ（依存の見出し節の行頭 #N と Depends on #N。関連・参考の行は除く）に合わせ、着手できる数ではなく到達できる後続の数と書き、着手できる件数は dryRun で確かめると案内する', (md) => {
+contract('依存する後続 issue 数の定義は実際のフィルタ（依存の見出し節の行頭 #N と Depends on #N。関連・参考の行の行頭 #N は除き、Depends on は参考の行でも数え、否定形は除く）に合わせ、着手できる数ではなく到達できる後続の数と書き、着手できる件数は dryRun で確かめると案内する', (md) => {
   const p = prose7(md)
   assert.match(p, /\*\*依存する後続 issue 数\*\*（`advances`）は、その人手 issue へ直接・間接に依存する open issue（推移的な後続）の重複なしの数である。/)
   assert.match(p, /依存は、このスキルに同梱した `scripts\/declared-deps-filter\.jq` で、各 open issue の本文から読む（中身は同じ版の implement-issue-tree の\n`scripts\/declared-deps\.sh --print-filter` の出力の写しで、依存の読み方は同じ版の implement-issue-tree と同じ。スキルを個別に更新すると、\n導入済みの implement-issue-tree と版がずれて読み方が違い得る。/)
   assert.match(p, /スクリプトはほかのスキルの\nスクリプトを探すことも実行することもしないので、create-issue-tree だけを導入した配置でも数える）/)
-  assert.match(p, /依存の見出し節（`## 前提`・`## 依存`・`## Depends on` 等）の\n行頭の `#N` と、本文の `Depends on #N`・`blocked by #N` である（見出し節の中でも「関連」「参考」等を含む行の `#N` は依存にしない）/)
+  assert.match(p, /依存の見出し節（`## 前提`・`## 依存`・`## Depends on` 等）の\n行頭の `#N` と、本文の `Depends on #N`・`blocked by #N` である。見出し節の行頭の `#N` は、「関連」「参考」等を含む行では依存にしない。\n`Depends on #N`・`blocked by #N` は、行に「関連」「参考」等があっても依存として数える（`not`・`no longer`・`never`・`n't` が直前〔間の英単語は 1 語まで〕にある否定形は数えない）。/)
   assert.match(p, /closed の issue とツリー外の issue（別リポジトリの\nissue・ルートの子孫でない issue）は辺にせず、経由もしない（ツリーは closed の issue の下も辿る）/)
   // 到達できる後続の数であって、close した直後に着手できるようになる数ではない（推移の例と 0 件でも数える例）
   assert.match(p, /この数は依存で到達できる後続の数で、人手 issue を close した直後に着手できるようになる数ではない。人手 issue → A → B なら、\nclose した直後も B は A の完了を待つ。A に別の未完了の前提があれば、着手できるようになる issue が 0 件でもこの数は 2 になる。/)
@@ -371,6 +371,11 @@ contract('依存する後続 issue 数の定義は実際のフィルタ（依存
   assert.deepEqual(deps(`## 依存\n\n- ${ref(4)}\n`), [4], '別の依存の見出し')
   assert.deepEqual(deps(`## 概要\n\nDepends on ${ref(6)} を先に。\n`), [6], '見出し節の外の Depends on')
   assert.deepEqual(deps(`## 前提\n\n- ${ref(8)}（関連）\n- ${ref(2)}（参考）\n`), [], '関連・参考の行')
+  // 除外語は行頭の #N にだけ効き、Depends on・blocked by は参考の行でも数える。否定形（間の英単語は 1 語まで）は数えない
+  assert.deepEqual(deps(`## 前提\n\n- 参考: Depends on ${ref(12)}\n- ${ref(5)} 参考\n`), [12], '参考の行の Depends on と行頭 #N')
+  assert.deepEqual(deps(`## 概要\n\n関連: blocked by ${ref(7)}\n`), [7], '関連の行の blocked by')
+  assert.deepEqual(deps(`## 概要\n\nnot depends on ${ref(9)}\nnot yet blocked by ${ref(10)}\nNo longer blocked by ${ref(11)}\n`), [], '否定形')
+  assert.deepEqual(deps(`## 概要\n\nnot really truly depends on ${ref(13)}\n`), [13], '否定語との間に英単語 2 語')
   assert.deepEqual(deps(`## 概要\n\n- ${ref(9)}\n`), [], '依存の見出し節の外の行頭 #N')
 }, [
   ['（推移的な後続）の重複なしの数である。', '（直接の後続）の数である。'],
@@ -381,7 +386,9 @@ contract('依存する後続 issue 数の定義は実際のフィルタ（依存
   ['スキルを個別に更新すると、\n導入済みの implement-issue-tree と版がずれて読み方が違い得る。', ''],
   ['スクリプトはほかのスキルの\nスクリプトを探すことも実行することもしない', 'スクリプトは同じ配布元の implement-issue-tree の\nスクリプトを探して実行する'],
   ['create-issue-tree だけを導入した配置でも数える', 'create-issue-tree だけを導入した配置では数えない'],
-  ['（見出し節の中でも「関連」「参考」等を含む行の `#N` は依存にしない）', ''],
+  ['見出し節の行頭の `#N` は、「関連」「参考」等を含む行では依存にしない。', ''],
+  ['行に「関連」「参考」等があっても依存として数える', '行に「関連」「参考」等があれば依存にしない'],
+  ['（`not`・`no longer`・`never`・`n\'t` が直前〔間の英単語は 1 語まで〕にある否定形は数えない）', ''],
   ['行頭の `#N` と、本文の `Depends on #N`・`blocked by #N` である', '行頭の `#N` である'],
   ['は辺にせず、経由もしない（ツリーは', 'も辺にする（ツリーは'],
   ['人手 issue を close した直後に着手できるようになる数ではない。', '人手 issue を close すると着手できるようになる数の下限である。'],

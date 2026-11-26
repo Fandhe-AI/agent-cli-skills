@@ -782,20 +782,24 @@ fi
 | 2 | 前提不備（`jq` が無い〔このフェンスが先に確かめる〕、`gh` が無い、スクリプトの symlink を実体まで辿れない、`tree-lib.sh` を読み込めない・`list_subs` か `CELL` を定義していない、同梱の `scripts/declared-deps-filter.jq` が無い・読めない・空・壊れている〔`gh` を呼ぶ前に試しの入力で確かめる〕） | 「未計測（理由）」 |
 | 3 | GitHub の読み取りか jq の失敗（ルート・ツリー・issue・ツリー外の前提の取得、依存の抽出、`repository_url` が無い・文字列でない・API の URL の形式でない sub-issue、ツリー外の前提の応答で state が open でも closed でもない、ツリー外の前提が PR（issue の番号を書く）、`issues/<N>`（ルート・ツリー内の issue・ツリー外の前提）の応答が対象リポジトリの issue と確かめられない〔`repository_url` が無い・形式が違う・別リポジトリ（移管された issue・改名や移管でリダイレクトされたルート）、番号が違う、ルート・ツリー内の issue が PR、応答が 1 件のオブジェクトでない〕、番号・state・題名・ラベル〔配列で、各要素の `name` が文字列〕の型が違う sub-issue、本文〔`body`〕が無い・文字列でも null でもない issue。欠落を空の値で埋めて数えない。失敗した issue を依存なしとして数え続けない） | 「未計測（取得に失敗した）」。原因を直してフェンスを再実行してよい。ツリー外の前提が読めない（削除・番号違いなど）ときは、直す先はその前提を書いた人手 issue の本文の `## 前提`（implement-issue-tree は読めない前提を open として待つが、このスクリプトは止める） |
 
+<!-- human-queue-count:start -->
 0 以外の終了を「人手ラベル付きの open issue は 0 件」として書かない（人手 issue があるかどうか分からないため）。
 `humans=0` が示すのは、ツリーの open issue に人手ラベル（`owner:human` か、ツリーに既存の `owner:joint`）付きのものが無いことだけである。
 ほかの issue が未完了の前提を待っていれば、今すぐ着手できる issue が 0 件のこともある。着手の可否と件数は、`humans=0` のときも
 implement-issue-tree の `dryRun: true` の結果で確かめる。
 
 **依存する後続 issue 数**（`advances`）は、その人手 issue へ直接・間接に依存する open issue（推移的な後続）の重複なしの数である。
+<!-- human-queue-count:end -->
 依存は、このスキルに同梱した `scripts/declared-deps-filter.jq` で、各 open issue の本文から読む（中身は同じ版の implement-issue-tree の
 `scripts/declared-deps.sh --print-filter` の出力の写しで、依存の読み方は同じ版の implement-issue-tree と同じ。スキルを個別に更新すると、
 導入済みの implement-issue-tree と版がずれて読み方が違い得る。スクリプトはほかのスキルの
 スクリプトを探すことも実行することもしないので、create-issue-tree だけを導入した配置でも数える）。読むのは、依存の見出し節（`## 前提`・`## 依存`・`## Depends on` 等）の
-行頭の `#N` と、本文の `Depends on #N`・`blocked by #N` である（見出し節の中でも「関連」「参考」等を含む行の `#N` は依存にしない）。
+行頭の `#N` と、本文の `Depends on #N`・`blocked by #N` である。見出し節の行頭の `#N` は、「関連」「参考」等を含む行では依存にしない。
+`Depends on #N`・`blocked by #N` は、行に「関連」「参考」等があっても依存として数える（`not`・`no longer`・`never`・`n't` が直前〔間の英単語は 1 語まで〕にある否定形は数えない）。
 フィルタには兄弟のタスク ID の表を渡さないので、タスク ID や「前の工程」で書いた依存は数えない（このスキルが起票する本文は
 これらの表現を拒否する）。依存の辺は open でツリー内の issue どうしだけで、closed の issue とツリー外の issue（別リポジトリの
 issue・ルートの子孫でない issue）は辺にせず、経由もしない（ツリーは closed の issue の下も辿る）。
+<!-- human-queue-reach:start -->
 ツリー外の前提（`waiting_outside`）は人手 issue 自身の待ちを前提の列に出すためだけに読み、後続 issue 数には効かない。
 この数は依存で到達できる後続の数で、人手 issue を close した直後に着手できるようになる数ではない。人手 issue → A → B なら、
 close した直後も B は A の完了を待つ。A に別の未完了の前提があれば、着手できるようになる issue が 0 件でもこの数は 2 になる。
@@ -803,6 +807,7 @@ close した直後も B は A の完了を待つ。A に別の未完了の前提
 後続がもっと多いことがある。今すぐ着手できる件数は、implement-issue-tree の `dryRun: true` の結果で確かめる。
 人手 issue を close すると、それを前提に持つ後続のうち、ほかの前提も済んだものが着手できる状態になる。実行中の
 `implement-issue-tree` のランが close を検知すれば着手し、ランが終わっていれば次の実行で着手する。
+<!-- human-queue-reach:end -->
 
 ```
 ## create-issue-tree 完了レポート
