@@ -114,7 +114,7 @@ esac
 SKILL_DIR="${SKILL_DIR%/}"
 [[ "${SKILL_DIR##*/}" == "${SKILL_NAME}" ]] || { echo "エラー: ディレクトリ名が ${SKILL_NAME} でない" >&2; exit 1; }
 [[ -f "${SKILL_DIR}/SKILL.md" ]] || { echo "エラー: ${SKILL_DIR}/SKILL.md が無い" >&2; exit 1; }
-FM_NAME="$(awk '{sub(/\r$/,"")} NR==1{if($0!="---")exit;next} $0=="---"{c=1;exit} !f&&/^name:/{v=$0;sub(/^name:[ \t]*/,"",v);if(v~/^"/){sub(/^"/,"",v);sub(/".*$/,"",v)}else if(v~/^\047/){sub(/^\047/,"",v);sub(/\047.*$/,"",v)}else{sub(/[ \t]+#.*$/,"",v);sub(/[ \t]+$/,"",v)};n=v;f=1} END{if(c)print n}' "${SKILL_DIR}/SKILL.md")" \
+FM_NAME="$(awk '{sub(/\r$/,"")} NR==1{if($0!="---")exit;next} $0=="---"{c=1;exit} !f&&/^name:/{v=$0;sub(/^name:[ \t]*/,"",v);if(v~/^"/){sub(/^"/,"",v);if(!sub(/"([ \t]+#.*)?[ \t]*$/,"",v))v="\001"}else if(v~/^\047/){sub(/^\047/,"",v);if(!sub(/\047([ \t]+#.*)?[ \t]*$/,"",v))v="\001"}else{sub(/[ \t]+#.*$/,"",v);sub(/[ \t]+$/,"",v)};n=v;f=1} END{if(c)print n}' "${SKILL_DIR}/SKILL.md")" \
   || { echo "エラー: SKILL.md を読めない" >&2; exit 1; }
 [[ "${FM_NAME}" == "${SKILL_NAME}" ]] || { echo "エラー: SKILL.md の name が ${SKILL_NAME} でない" >&2; exit 1; }
 SCRIPT="${SKILL_DIR}/scripts/select-target.sh"

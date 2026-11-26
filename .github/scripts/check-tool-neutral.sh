@@ -62,9 +62,9 @@ die() {
 block_sha256() {
   local sum
   if command -v shasum >/dev/null 2>&1; then
-    sum="$(sed -n "${2},${3}p" "$1" | tr -d '\r' | shasum -a 256)" || return 1
+    sum="$(sed -n "${2},${3}p" "$1" | awk '{ sub(/\r$/, ""); print }' | shasum -a 256)" || return 1
   else
-    sum="$(sed -n "${2},${3}p" "$1" | tr -d '\r' | sha256sum)" || return 1
+    sum="$(sed -n "${2},${3}p" "$1" | awk '{ sub(/\r$/, ""); print }' | sha256sum)" || return 1
   fi
   printf '%s' "${sum%% *}"
 }
@@ -165,27 +165,6 @@ while IFS= read -r dir; do
     # 開始フェンスの記号と長さを覚え、同じ記号で同じ長さ以上の閉じ行でだけ抜ける。
     # 閉じ忘れたフェンスはファイル末尾まで中として扱う（検出が増える側に倒す）。
     layout_lines="$(awk '
-      # 引用（> ）とリスト項目（- * + 1. 1)）の先頭記号を外した本体を返す。
-      # あわせて、引用の段数 qd と、引用より前・後のリスト内容の字下げ幅 lpre・lpost を数える。
-      function open_body(s) {
-        qd = 0; lpre = 0; lpost = 0
-        while (1) {
-          if (match(s, /^[ \t]*>[ \t]?/)) { s = substr(s, RLENGTH + 1); qd++ }
-          else if (match(s, /^[ \t]*([-*+]|[0-9]+[.)])[ \t]+/)) {
-            if (qd == 0) lpre += RLENGTH; else lpost += RLENGTH
-            s = substr(s, RLENGTH + 1)
-          }
-          else break
-        }
-        return s
-      }
-      # 開始時と同じ段数 qd だけ引用記号を外す（それ以上の > は本文なので外さない）。
-      function strip_quote(s,   i) {
-        for (i = 0; i < qd; i++) {
-          if (match(s, /^[ \t]*>[ \t]?/)) s = substr(s, RLENGTH + 1)
-        }
-        return s
-      }
       function indent(s,   i, w, c) {
         w = 0
         for (i = 1; i <= length(s); i++) {
@@ -196,15 +175,59 @@ while IFS= read -r dir; do
         }
         return w
       }
-      # 開いたフェンスを含む引用・リストが、この行で終わったか。
-      function ended(s,   i) {
-        if (lpre > 0 && s !~ /^[ \t]*$/ && indent(s) < lpre) return 1
-        for (i = 0; i < qd; i++) {
-          if (match(s, /^[ \t]*>[ \t]?/)) s = substr(s, RLENGTH + 1)
-          else return 1
+      function colwidth(s,   i, w) {
+        w = 0
+        for (i = 1; i <= length(s); i++) w += (substr(s, i, 1) == "\t") ? 4 : 1
+        return w
+      }
+      # 先頭から w 桁分の空白（タブは 4 桁）を外す。
+      function strip_cols(s, w,   i, c, ch) {
+        i = 1; c = 0
+        while (i <= length(s) && c < w) {
+          ch = substr(s, i, 1)
+          if (ch == " ") c++
+          else if (ch == "\t") c += 4
+          else break
+          i++
         }
-        if (lpost > 0 && s !~ /^[ \t]*$/ && indent(s) < lpost) return 1
-        return 0
+        return substr(s, i)
+      }
+      # 引用（> ）とリスト項目（- * + 1. 1)）の先頭記号を出現順に外し、
+      # 外したコンテナを順に ct（q = 引用・l = リスト）・cw（リストの内容幅）・nc へ積む。
+      function open_body(s,   m, rest, k, len) {
+        nc = 0
+        while (1) {
+          if (match(s, /^[ \t]*>[ \t]?/)) {
+            nc++; ct[nc] = "q"; cw[nc] = 0; s = substr(s, RLENGTH + 1)
+          } else if (match(s, /^[ \t]*([-*+]|[0-9]+[.)])([ \t]|$)/)) {
+            m = RLENGTH
+            rest = substr(s, m + 1)
+            k = 0
+            if (rest !~ /^[ \t]*$/) {
+              len = 0
+              while (substr(rest, len + 1, 1) ~ /[ \t]/) len++
+              if (len <= 3) k = len
+            }
+            nc++; ct[nc] = "l"; cw[nc] = colwidth(substr(s, 1, m + k))
+            s = substr(s, m + k + 1)
+          } else break
+        }
+        return s
+      }
+      # 積んだコンテナを開いたときと同じ順序で 1 行へ当てて外す。
+      # 引用の記号が無い・リストの字下げが足りない行は、そのコンテナが終わった行（gone = 1）。
+      function walk(s,   i) {
+        gone = 0
+        for (i = 1; i <= nc; i++) {
+          if (ct[i] == "q") {
+            if (match(s, /^[ \t]*>[ \t]?/)) s = substr(s, RLENGTH + 1)
+            else { gone = 1; return s }
+          } else if (s !~ /^[ \t]*$/) {
+            if (indent(s) < cw[i]) { gone = 1; return s }
+            s = strip_cols(s, cw[i])
+          }
+        }
+        return s
       }
       # ブロック（開始行から閉じ行の直前まで）の範囲 bs..be を各行に付けて出す。
       # 内容の指紋（SHA-256）は呼び出し側が範囲から計算し、許可リストをブロックへ結び付ける。
@@ -213,10 +236,21 @@ while IFS= read -r dir; do
         nh = 0
       }
       { line = $0; sub(/\r$/, "", line) }
-      infence && ended(line) { flush(NR - 1); infence = 0 }
+      infence { body = walk(line); if (gone) { flush(NR - 1); infence = 0 } }
       !infence {
         body = open_body(line)
-        if (match(body, /^[ \t]*(```+|~~~+)/)) {
+        # コンテナの記号が無い行でも、直前のリスト項目が続いていればその内容幅を外す。
+        if (nc == 0 && ow > 0 && line !~ /^[ \t]*$/) {
+          if (indent(line) >= ow) { nc = 1; ct[1] = "l"; cw[1] = ow; body = strip_cols(line, ow) }
+          else ow = 0
+        }
+        if (nc > 0) {
+          pure = 1; sum = 0
+          for (i = 1; i <= nc; i++) { if (ct[i] == "q") pure = 0; else sum += cw[i] }
+          ow = pure ? sum : 0
+        }
+        # 開始フェンスもコンテナを除いた位置で字下げ 0〜3 桁だけ（閉じ行と同じ規則）。
+        if (indent(body) <= 3 && match(body, /^[ \t]*(```+|~~~+)/)) {
           run = substr(body, RSTART, RLENGTH); gsub(/[ \t]/, "", run)
           rest = substr(body, RSTART + RLENGTH)
           # バッククォートのフェンスは情報文字列にバッククォートを含められない（同じ行で閉じるインラインコード）。
@@ -226,16 +260,22 @@ while IFS= read -r dir; do
         }
       }
       infence {
-        # 閉じフェンスは同じコンテナ内で字下げが 0〜3 桁（リスト内ならその内容幅 + 3 桁）の行だけ。
-        body = strip_quote(line)
-        if (indent(body) <= 3 + (qd == 0 ? lpre : lpost) && match(body, /^[ \t]*(```+|~~~+)[ \t]*$/)) {
+        # 閉じフェンスは同じコンテナ内で字下げが 0〜3 桁の行だけ。
+        if (indent(body) <= 3 && match(body, /^[ \t]*(```+|~~~+)[ \t]*$/)) {
           run = substr(body, RSTART, RLENGTH); gsub(/[ \t]/, "", run)
           if (substr(run, 1, 1) == fch && length(run) >= flen) { flush(NR - 1); infence = 0; next }
         }
       }
-      infence && line ~ /(^|[[:space:]"\047=(;&|`<>])(\.\/)?(\.agents\/|\.claude\/)?skills\/[a-z0-9][a-z0-9-]*\/scripts\// {
-        t = line; sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
-        nh++; hl[nh] = NR; ht[nh] = t
+      infence {
+        # 1 行に対象パスが複数あれば、一致ごとに 1 出現として数える。
+        n = 0; s = line
+        while (match(s, /(^|[[:space:]"\047=(;&|`<>])(\.\/)?(\.agents\/|\.claude\/)?skills\/[a-z0-9][a-z0-9-]*\/scripts\//)) {
+          n++; s = "\001" substr(s, RSTART + RLENGTH)
+        }
+        if (n > 0) {
+          t = line; sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+          for (j = 0; j < n; j++) { nh++; hl[nh] = NR; ht[nh] = t }
+        }
       }
       END { if (infence) flush(NR) }
     ' "${file}")" || die "awk が失敗: ${file}"

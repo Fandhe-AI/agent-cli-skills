@@ -323,6 +323,51 @@ class CheckToolNeutralTest(unittest.TestCase):
         self.assertEqual(counts(proc), (2, 0, 0, 0), proc.stdout)
         self.assertNotIn("out.sh", proc.stdout)
 
+    def test_layout_quote_list_quote_order(self) -> None:
+        # 引用の中のリストがさらに引用を含む。開いた順に外して閉じ行を判定する。
+        body = (
+            CLEAN_BODY
+            + "> - > ```bash\n>   > bash skills/a/scripts/x.sh\n>   > ```\n"
+            + "外: bash skills/a/scripts/out.sh\n"
+        )
+        self.skill("a", body)
+        proc = run(self.root, "--strict")
+        self.assertEqual(counts(proc), (1, 0, 0, 0), proc.stdout)
+        self.assertNotIn("out.sh", proc.stdout)
+
+    def test_fence_open_indent_limit(self) -> None:
+        # トップレベルの 4 桁字下げはコードであり、フェンスの開始ではない。
+        top = "    ```bash\n本文: bash skills/a/scripts/x.sh\n    ```\n"
+        self.skill("a", CLEAN_BODY + top)
+        # リスト項目の内容の外側から 4 桁以上の字下げもコード。内側 0〜3 桁なら開始になり、同じ規則で閉じる。
+        code = "- x\n\n      ```bash\n      keep\n      ```\n"
+        real = "- y\n\n    ```bash\n    bash skills/b/scripts/x.sh\n    ```\n"
+        self.skill("b", CLEAN_BODY + code + real + "外: bash skills/b/scripts/o.sh\n")
+        proc = run(self.root, "--strict")
+        self.assertEqual(counts(proc), (1, 0, 0, 0), proc.stdout)
+        self.assertNotIn("o.sh", proc.stdout)
+
+    def test_layout_multiple_paths_per_line(self) -> None:
+        line = "cp skills/a/scripts/x.sh skills/a/scripts/y.sh"
+        self.skill("a", CLEAN_BODY + "```bash\n" + line + "\n```\n")
+        self.assertEqual(counts(run(self.root, "--strict")), (2, 0, 0, 0))
+        h = self.block_hashes()[0]
+        env = self.pending_file(f"949|skills/a/SKILL.md|{h}|{line}")
+        self.assertEqual(counts(self.run_with(env, "--strict")), (1, 0, 0, 1))
+        env = self.pending_file(f"949|skills/a/SKILL.md|{h}|{line}\n949|skills/a/SKILL.md|{h}|{line}")
+        self.assertEqual(counts(self.run_with(env, "--strict")), (0, 0, 0, 2))
+
+    def test_layout_allowlist_mid_line_cr_changes_block(self) -> None:
+        # 行の途中の CR はブロックの指紋に残る。行末の CR だけが正規化される。
+        d = self.root / "skills" / "a"
+        d.mkdir(parents=True)
+        mk = lambda mid: (CLEAN_BODY + "```bash\nbash skills/a/scripts/x.sh\necho a" + mid + "b\n```\n").encode()
+        (d / "SKILL.md").write_bytes(mk(""))
+        h1 = self.block_hashes()[0]
+        (d / "SKILL.md").write_bytes(mk("\r"))
+        h2 = self.block_hashes()[0]
+        self.assertNotEqual(h1, h2)
+
     def test_layout_after_shell_separator(self) -> None:
         lines = "echo a;bash skills/a/scripts/x.sh\ntrue&&bash skills/a/scripts/y.sh\ncat f|bash skills/a/scripts/z.sh\n"
         lines += "echo `bash skills/a/scripts/w.sh`\necho $(bash skills/a/scripts/v.sh)\nbash \"${SKILL_DIR}/scripts/ok.sh\"\n"
@@ -415,6 +460,15 @@ class CheckToolNeutralTest(unittest.TestCase):
         (mid / "SKILL.md").write_text('---\nname: upd"ate-docs\n---\n')
         (mid / "scripts" / "select-target.sh").write_text('#!/bin/bash\necho ran > "$SENTINEL"\n')
 
+        noclose = base / "nc2" / "update-docs"
+        (noclose / "scripts").mkdir(parents=True)
+        (noclose / "SKILL.md").write_text("---\nname: 'update-docs\n---\n")
+        (noclose / "scripts" / "select-target.sh").write_text('#!/bin/bash\necho ran > "$SENTINEL"\n')
+        noclose_d = base / "nc3" / "update-docs"
+        (noclose_d / "scripts").mkdir(parents=True)
+        (noclose_d / "SKILL.md").write_text('---\nname: "update-docs x\n---\n')
+        (noclose_d / "scripts" / "select-target.sh").write_text('#!/bin/bash\necho ran > "$SENTINEL"\n')
+
         for ok in (str(good), str(good) + "/", str(link), str(quoted)):
             rc, ran = exec_with(ok)
             self.assertEqual((rc, ran), (0, True), ok)
@@ -431,6 +485,8 @@ class CheckToolNeutralTest(unittest.TestCase):
             str(noscript),
             str(unclosed),
             str(mid),
+            str(noclose),
+            str(noclose_d),
             str(good) + "\nx",
         ]
         for value in bad:
