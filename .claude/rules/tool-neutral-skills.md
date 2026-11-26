@@ -197,7 +197,7 @@ bash .github/scripts/check-tool-neutral.sh --strict
 
 同梱スクリプトの cwd 相対探索（`script-layout-search`）: コードフェンスの中（`~~~` も同じ。閉じ忘れはファイル末尾まで中）に、`skills/<名>/scripts/`・`.agents/skills/<名>/scripts/`・`.claude/skills/<名>/scripts/` が行頭・空白・引用符・`=`・`(` の直後から現れると検出する（`${SKILL_DIR}/scripts/`・`~/.claude/skills/...` は一致しない）。照合付きの探索かを機械的に判定できないため、出現そのものを違反とする。`<!-- tool-neutral: allow -->` は効かせない。
 
-許可リストの運用: `.github/scripts/tool-neutral-script-layout-pending.txt` に「issue番号|ファイル|行の内容（前後の空白を除く）」を 1 出現 1 行で持つ。ファイルと行の内容が両方一致する出現だけを `violations` に数えず `pending` に数え、`(pending #番号)` を付けて出す。一覧に無い出現は（移行中のスキルでも）違反に数える。直す issue が自分の行だけを消す。スキルが存在するのに一致しない行は `stale script-layout allowlist (#番号)` として `violations` に数える（外し忘れで CI が落ちる）。結果行は `TOOL_NEUTRAL_RESULT violations=N missing_sandbox=M allowed=K pending=P`（P は情報用）。
+許可リストの運用: `.github/scripts/tool-neutral-script-layout-pending.txt` に「issue番号|ファイル|ブロックの指紋|行の内容（前後の空白を除く）」を 1 出現 1 行で持つ。指紋はコードブロック全体の内容から決まり、違反の出力の `(block <指紋>)` で分かる。ファイル・指紋・行の内容がすべて一致する出現だけを `violations` に数えず `pending` に数え、`(pending #番号)` を付けて出す。一覧に無い出現は（移行中のスキルでも）違反に数える。直す issue が自分の行だけを消す。スキルが存在するのに一致しない行は `stale script-layout allowlist (#番号)` として `violations` に数える（外し忘れで CI が落ちる）。結果行は `TOOL_NEUTRAL_RESULT violations=N missing_sandbox=M allowed=K pending=P`（P は情報用）。
 
 検査から外すのは適用外の 3 件（implement-issue-tree・init-claude・update-claude）だけで、init/update-codex・opencode は検査する。
 

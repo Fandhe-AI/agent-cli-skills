@@ -158,7 +158,7 @@ class CheckToolNeutralTest(unittest.TestCase):
         proc = run(self.root, "--strict")
         self.assertEqual(proc.returncode, 1, proc.stdout)
         self.assertEqual(counts(proc), (3, 0, 0, 0))
-        self.assertRegex(proc.stdout, r"skills/a/SKILL\.md:\d+: script-layout-search\n")
+        self.assertRegex(proc.stdout, r"skills/a/SKILL\.md:\d+: script-layout-search \(block \d+\)\n")
 
     def test_layout_source_form(self) -> None:
         body = CLEAN_BODY + "```bash\nsource .claude/skills/a/scripts/reassign-lib.sh\n```\n"
@@ -216,6 +216,11 @@ class CheckToolNeutralTest(unittest.TestCase):
             env={**os.environ, **env},
         )
 
+    def block_hashes(self) -> list[str]:
+        # 許可リストを空にして実行し、違反の出力に載るコードブロックの指紋を出現順に得る。
+        proc = self.run_with(self.pending_file())
+        return re.findall(r"script-layout-search \(block (\d+)\)", proc.stdout)
+
     LOOP_LINES = (
         "skills/a/scripts/x.sh \\",
         ".agents/skills/a/scripts/x.sh \\",
@@ -224,7 +229,7 @@ class CheckToolNeutralTest(unittest.TestCase):
 
     def test_layout_allowlist_pending(self) -> None:
         self.skill("a", CLEAN_BODY + LOOP_BASH)
-        env = self.pending_file(*(f"949|skills/a/SKILL.md|{t}" for t in self.LOOP_LINES))
+        env = self.pending_file(*(f"949|skills/a/SKILL.md|{self.block_hashes()[0]}|{t}" for t in self.LOOP_LINES))
         proc = self.run_with(env, "--strict")
         self.assertEqual(proc.returncode, 0, proc.stdout)
         self.assertEqual(counts(proc), (0, 0, 0, 3))
@@ -233,20 +238,20 @@ class CheckToolNeutralTest(unittest.TestCase):
     def test_layout_allowlist_new_match_is_violation(self) -> None:
         # 許可済みの行があっても、同じスキルに混ざった新しい出現は違反に数える。
         self.skill("a", CLEAN_BODY + LOOP_BASH + "```bash\nbash skills/a/scripts/new.sh\n```\n")
-        env = self.pending_file(*(f"949|skills/a/SKILL.md|{t}" for t in self.LOOP_LINES))
+        env = self.pending_file(*(f"949|skills/a/SKILL.md|{self.block_hashes()[0]}|{t}" for t in self.LOOP_LINES))
         proc = self.run_with(env, "--strict")
         self.assertEqual(proc.returncode, 1, proc.stdout)
         self.assertEqual(counts(proc), (1, 0, 0, 3))
 
     def test_layout_allowlist_stale(self) -> None:
         self.skill("a", CLEAN_BODY)  # 直したのに許可行が残っている
-        env = self.pending_file("949|skills/a/SKILL.md|bash skills/a/scripts/x.sh")
+        env = self.pending_file("949|skills/a/SKILL.md|0|bash skills/a/scripts/x.sh")
         proc = self.run_with(env, "--strict")
         self.assertEqual(proc.returncode, 1, proc.stdout)
         self.assertEqual(counts(proc), (1, 0, 0, 0))
         self.assertIn("skills/a/SKILL.md: stale script-layout allowlist (#949)", proc.stdout)
         # スキルのディレクトリが無ければ報告しない
-        env = self.pending_file("949|skills/zzz/SKILL.md|bash skills/zzz/scripts/x.sh")
+        env = self.pending_file("949|skills/zzz/SKILL.md|0|bash skills/zzz/scripts/x.sh")
         self.assertEqual(counts(self.run_with(env, "--strict")), (0, 0, 0, 0))
 
     def test_layout_allowlist_consumes_one_per_occurrence(self) -> None:
@@ -254,11 +259,11 @@ class CheckToolNeutralTest(unittest.TestCase):
         line = "bash skills/a/scripts/x.sh"
         two = "```bash\n" + line + "\n" + line + "\n```\n"
         self.skill("a", CLEAN_BODY + two)
-        env = self.pending_file(f"949|skills/a/SKILL.md|{line}")
+        env = self.pending_file(f"949|skills/a/SKILL.md|{self.block_hashes()[0]}|{line}")
         proc = self.run_with(env, "--strict")
         self.assertEqual(proc.returncode, 1, proc.stdout)
         self.assertEqual(counts(proc), (1, 0, 0, 1))
-        env = self.pending_file(*(f"949|skills/a/SKILL.md|{line}",) * 3)
+        env = self.pending_file(*(f"949|skills/a/SKILL.md|{self.block_hashes()[0]}|{line}",) * 3)
         proc = self.run_with(env, "--strict")
         self.assertEqual(counts(proc), (1, 0, 0, 2), proc.stdout)
         self.assertIn("stale script-layout allowlist", proc.stdout)
@@ -267,6 +272,36 @@ class CheckToolNeutralTest(unittest.TestCase):
         self.skill("a", CLEAN_BODY + "> ```bash\n> bash skills/a/scripts/x.sh\n> ```\n")
         self.skill("b", CLEAN_BODY + "- ```bash\n  bash skills/b/scripts/x.sh\n  ```\n外: bash skills/b/scripts/o.sh\n")
         proc = run(self.root, "--strict")
+        self.assertEqual(counts(proc), (2, 0, 0, 0), proc.stdout)
+
+    def test_layout_container_end_closes_fence(self) -> None:
+        # 引用・リストの終了でフェンスを閉じ、直後のトップレベルのフェンスを開始として扱う。
+        quote = (
+            "> ```bash\n> echo q\n\n"
+            "```bash\nbash skills/a/scripts/x.sh\n```\n"
+            "外: bash skills/a/scripts/o.sh\n"
+        )
+        self.skill("a", CLEAN_BODY + quote)
+        listed = (
+            "- ```bash\n  echo l\n\n"
+            "```bash\nbash skills/b/scripts/x.sh\n```\n"
+        )
+        self.skill("b", CLEAN_BODY + listed)
+        proc = run(self.root, "--strict")
+        self.assertEqual(counts(proc), (2, 0, 0, 0), proc.stdout)
+        self.assertNotIn("o.sh", proc.stdout)
+
+    def test_layout_allowlist_bound_to_block(self) -> None:
+        # 同じ行の内容でも、別のコードブロックへ移した出現は許可行に一致しない。
+        line = "bash skills/a/scripts/x.sh"
+        self.skill("a", CLEAN_BODY + "```bash\n" + line + "\n```\n")
+        h = self.block_hashes()[0]
+        env = self.pending_file(f"949|skills/a/SKILL.md|{h}|{line}")
+        self.assertEqual(counts(self.run_with(env, "--strict")), (0, 0, 0, 1))
+        self.skill("a", CLEAN_BODY + "```sh\necho moved\n" + line + "\n```\n")
+        env = self.pending_file(f"949|skills/a/SKILL.md|{h}|{line}")
+        proc = self.run_with(env, "--strict")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
         self.assertEqual(counts(proc), (2, 0, 0, 0), proc.stdout)
 
     def test_layout_inline_code_is_not_fence(self) -> None:
@@ -378,11 +413,17 @@ class CheckToolNeutralTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout)
         v, m, _a, pending = counts(proc)
         self.assertEqual((v, m), (0, 0))
-        listed = [
-            ln
-            for ln in (SCRIPT.parent / "tool-neutral-script-layout-pending.txt").read_text().splitlines()
-            if ln.strip()
-        ]
+        # 検査本体と同じく、実在する対象スキル（除外・SKILL.md 無しを除く）の行だけを数える。
+        excluded = {"implement-issue-tree", "init-claude", "update-claude"}
+        listed = []
+        for ln in (SCRIPT.parent / "tool-neutral-script-layout-pending.txt").read_text().splitlines():
+            if not ln.strip():
+                continue
+            path = ln.split("|", 2)[1]
+            parts = path.split("/")
+            name = parts[1] if len(parts) > 1 and parts[0] == "skills" else ""
+            if name and name not in excluded and (REPO_ROOT / "skills" / name / "SKILL.md").is_file():
+                listed.append(ln)
         self.assertEqual(pending, len(listed))
 
 

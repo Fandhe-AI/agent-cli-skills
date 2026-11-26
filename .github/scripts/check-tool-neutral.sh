@@ -17,8 +17,8 @@
 #      信頼済みのスキルを別の場所から読んでいても checkout のコードが実行されるため。
 #      照合付きの探索かを機械的に判定できないので、cwd 相対パスの出現そのものを検出する。
 #      正しい書き方は SKILL.md のディレクトリ基準（.claude/rules/tool-neutral-skills.md）。
-#      許可リスト（tool-neutral-script-layout-pending.txt。1 行 =「issue番号|ファイル|行の内容」）に
-#      ファイルと行の内容（前後の空白を除く）の両方が一致する出現だけを pending に数え、
+#      許可リスト（tool-neutral-script-layout-pending.txt。1 行 =「issue番号|ファイル|ブロックの指紋|行の内容」）に
+#      ファイル・コードブロック全体の指紋・行の内容（前後の空白を除く）のすべてが一致する出現だけを pending に数え、
 #      それ以外の出現は violations に数える（移行中のスキルに新しい出現が混ざっても止まる）。
 #      スキルが存在するのに一致しない許可行は stale として violations に数える
 #      （直した issue が自分の行を外す）。別の一覧は環境変数 TOOL_NEUTRAL_PENDING_FILE で指す。
@@ -43,7 +43,7 @@ export LC_ALL=C
 # 適用されるため検査する（.claude/rules/tool-neutral-skills.md「適用範囲と例外」）。
 EXCLUDED="implement-issue-tree init-claude update-claude"
 MARKER='<!-- tool-neutral: allow -->'
-# script-layout-search の許可リスト（1 行 =「issue番号|ファイル|行の内容」。内容は前後の空白を除く）。
+# script-layout-search の許可リスト（1 行 =「issue番号|ファイル|ブロックの指紋|行の内容」。内容は前後の空白を除く。指紋はコードブロック全体の内容から決まり、違反の出力の「(block <指紋>)」で分かる）。
 # 兄弟 issue が自分の行だけを消すので、1 出現ごとに 1 行にする（コンフリクトを避ける）。
 PENDING_FILE="${TOOL_NEUTRAL_PENDING_FILE:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tool-neutral-script-layout-pending.txt}"
 [ -f "${PENDING_FILE}" ] || { echo "check-tool-neutral: 許可リストが無い: ${PENDING_FILE}" >&2; exit 2; }
@@ -148,8 +148,6 @@ while IFS= read -r dir; do
     die "sandbox 見出しの grep が exit ${rc}: ${dir}/SKILL.md"
   fi
 
-  skill_layout_hits=0
-
   while IFS= read -r file; do
     [ -n "${file}" ] || continue
     # コードフェンスの中の cwd 相対な同梱スクリプトの探索（行番号と行の内容を得る）。
@@ -157,10 +155,15 @@ while IFS= read -r dir; do
     # 閉じ忘れたフェンスはファイル末尾まで中として扱う（検出が増える側に倒す）。
     layout_lines="$(awk '
       # 引用（> ）とリスト項目（- * + 1. 1)）の先頭記号を外した本体を返す。
-      function strip_open(s) {
+      # あわせて、引用の段数 qd と、引用より前・後のリスト内容の字下げ幅 lpre・lpost を数える。
+      function open_body(s) {
+        qd = 0; lpre = 0; lpost = 0
         while (1) {
-          if (match(s, /^[ \t]*>[ \t]?/)) s = substr(s, RLENGTH + 1)
-          else if (match(s, /^[ \t]*([-*+]|[0-9]+[.)])[ \t]+/)) s = substr(s, RLENGTH + 1)
+          if (match(s, /^[ \t]*>[ \t]?/)) { s = substr(s, RLENGTH + 1); qd++ }
+          else if (match(s, /^[ \t]*([-*+]|[0-9]+[.)])[ \t]+/)) {
+            if (qd == 0) lpre += RLENGTH; else lpost += RLENGTH
+            s = substr(s, RLENGTH + 1)
+          }
           else break
         }
         return s
@@ -169,40 +172,73 @@ while IFS= read -r dir; do
         while (match(s, /^[ \t]*>[ \t]?/)) s = substr(s, RLENGTH + 1)
         return s
       }
+      function indent(s,   i, w, c) {
+        w = 0
+        for (i = 1; i <= length(s); i++) {
+          c = substr(s, i, 1)
+          if (c == " ") w++
+          else if (c == "\t") w += 4
+          else break
+        }
+        return w
+      }
+      # 開いたフェンスを含む引用・リストが、この行で終わったか。
+      function ended(s,   i) {
+        if (lpre > 0 && s !~ /^[ \t]*$/ && indent(s) < lpre) return 1
+        for (i = 0; i < qd; i++) {
+          if (match(s, /^[ \t]*>[ \t]?/)) s = substr(s, RLENGTH + 1)
+          else return 1
+        }
+        if (lpost > 0 && s !~ /^[ \t]*$/ && indent(s) < lpost) return 1
+        return 0
+      }
+      # ブロック（開始行から閉じ行の直前まで）の内容の指紋。許可リストをブロックへ結び付ける。
+      function hash_line(s,   i) {
+        for (i = 1; i <= length(s); i++) h = (h * 131 + ord[substr(s, i, 1)]) % 2147483629
+        h = (h * 131 + 10) % 2147483629
+      }
+      function flush(   i) {
+        for (i = 1; i <= nh; i++) print hl[i] "\t" h "\t" ht[i]
+        nh = 0
+      }
+      BEGIN { for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i }
       { line = $0; sub(/\r$/, "", line) }
+      infence && ended(line) { flush(); infence = 0 }
       !infence {
-        body = strip_open(line)
+        body = open_body(line)
         if (match(body, /^[ \t]*(```+|~~~+)/)) {
           run = substr(body, RSTART, RLENGTH); gsub(/[ \t]/, "", run)
           rest = substr(body, RSTART + RLENGTH)
           # バッククォートのフェンスは情報文字列にバッククォートを含められない（同じ行で閉じるインラインコード）。
           if (substr(run, 1, 1) == "`" && index(rest, "`") > 0) next
-          fch = substr(run, 1, 1); flen = length(run); infence = 1; next
+          fch = substr(run, 1, 1); flen = length(run); infence = 1; h = 0; nh = 0
+          hash_line(line); next
         }
       }
       infence {
         body = strip_quote(line)
         if (match(body, /^[ \t]*(```+|~~~+)[ \t]*$/)) {
           run = substr(body, RSTART, RLENGTH); gsub(/[ \t]/, "", run)
-          if (substr(run, 1, 1) == fch && length(run) >= flen) { infence = 0; next }
+          if (substr(run, 1, 1) == fch && length(run) >= flen) { flush(); infence = 0; next }
         }
+        hash_line(line)
       }
       infence && line ~ /(^|[[:space:]"\047=(])(\.\/)?(\.agents\/|\.claude\/)?skills\/[a-z0-9][a-z0-9-]*\/scripts\// {
         t = line; sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
-        print NR "\t" t
+        nh++; hl[nh] = NR; ht[nh] = t
       }
+      END { if (infence) flush() }
     ' "${file}")" || die "awk が失敗: ${file}"
-    while IFS="${TAB}" read -r ln ltext; do
+    while IFS="${TAB}" read -r ln lhash ltext; do
       [ -n "${ln}" ] || continue
-      skill_layout_hits=$((skill_layout_hits + 1))
       pending_issue=""
       pidx=0
-      while IFS='|' read -r pissue ppath ptext; do
+      while IFS='|' read -r pissue ppath phash ptext; do
         pidx=$((pidx + 1))
         [ -n "${pissue}" ] || continue
         # 許可行 1 行は 1 出現だけを消費する（使用済みの行は再利用しない）。
         case "${used_pending}" in *"${NL}${pidx}${NL}"*) continue ;; esac
-        if [ "${ppath}" = "${file}" ] && [ "${ptext}" = "${ltext}" ]; then
+        if [ "${ppath}" = "${file}" ] && [ "${phash}" = "${lhash}" ] && [ "${ptext}" = "${ltext}" ]; then
           pending_issue="${pissue}"
           used_pending="${used_pending}${pidx}${NL}"
           break
@@ -214,7 +250,7 @@ EOT_PENDING
         out="${out}${file}:${ln}: script-layout-search (pending #${pending_issue})${NL}"
         pending=$((pending + 1))
       else
-        out="${out}${file}:${ln}: script-layout-search${NL}"
+        out="${out}${file}:${ln}: script-layout-search (block ${lhash})${NL}"
         violations=$((violations + 1))
       fi
     done <<EOT_LAYOUT
@@ -262,7 +298,7 @@ EOT_FILES
 
   # 許可リストにあるのに一致が無い行 = 直したのに行を外し忘れている。
   pidx=0
-  while IFS='|' read -r pissue ppath ptext; do
+  while IFS='|' read -r pissue ppath phash ptext; do
     pidx=$((pidx + 1))
     [ -n "${pissue}" ] || continue
     case "${ppath}" in "skills/${skill}/"*) ;; *) continue ;; esac
