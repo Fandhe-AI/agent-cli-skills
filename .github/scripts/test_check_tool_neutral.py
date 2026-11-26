@@ -20,6 +20,7 @@ import os
 import pathlib
 import re
 import shutil
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -172,6 +173,8 @@ class SkillDirCanonicalFenceTest(unittest.TestCase):
             d = self.cwd / lay / "update-docs" / "scripts"
             d.mkdir(parents=True)
             (d / "select-target.sh").write_text('echo decoy >> "$DECOY"\n')
+            # SKILL.md を持つ有効な同名スキルとして置く（存在条件で作業ディレクトリ側を選ぶ回帰を検出する）
+            (d.parent / "SKILL.md").write_text("---\nname: update-docs\n---\n")
         self.sentinel = self.tmp / "sentinel"
         self.decoy = self.tmp / "decoy"
 
@@ -184,7 +187,7 @@ class SkillDirCanonicalFenceTest(unittest.TestCase):
         return d
 
     def run_fence(self, value: str) -> subprocess.CompletedProcess:
-        code = self.fence().replace(PLACEHOLDER, "'" + value + "'")
+        code = self.fence().replace(PLACEHOLDER, shlex.quote(value))
         env = dict(os.environ, SENTINEL=str(self.sentinel), DECOY=str(self.decoy))
         return subprocess.run([self.shell, "-c", code], cwd=self.cwd, env=env,
                               capture_output=True, text=True, check=False)
