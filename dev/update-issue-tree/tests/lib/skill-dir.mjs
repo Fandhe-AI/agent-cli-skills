@@ -43,6 +43,7 @@ export function makeSkillDir(base, scripts = {}, { skillMd = true, name = 'updat
   return dir
 }
 
+const shq = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`
 // フェンスの SKILL_DIR='<…>' を 1 か所だけ実際の値で置き換える。
 export function fillSkillDir(src, dir) {
   if (dir.includes("'")) throw new Error('SKILL_DIR に単一引用符は入れられない')
@@ -61,7 +62,7 @@ export function plantDecoys(cwd, scriptNames) {
     for (const n of scriptNames) {
       const mark = join(cwd, `DECOY-RAN-${base.replace(/\W/g, '_')}-${n}`)
       marks.push(mark)
-      writeFileSync(join(dir, 'scripts', n), `#!/usr/bin/env bash\n: > ${JSON.stringify(mark)}\nexit 0\n`)
+      writeFileSync(join(dir, 'scripts', n), `#!/usr/bin/env bash\n: > ${shq(mark)}\nexit 0\n`)
     }
   }
   return marks

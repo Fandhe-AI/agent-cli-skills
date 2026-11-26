@@ -37,10 +37,11 @@ const FENCES = [
 ]
 const step9Fill = (f) => f.replace(/^ROOT_NUMBER='<[^'\n]*>'$/m, "ROOT_NUMBER='100'")
 
+const shq = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`
 // スキルディレクトリの中身。Step 3・4 は実物の reassign-lib.sh と、呼ばれたら印を書くスタブ
 function install(base, script, { name = 'update-issue-tree' } = {}) {
   const mark = join(base, `RAN-${name.replace(/\W/g, '_')}-${script}`)
-  const stub = `#!/usr/bin/env bash\n: > ${JSON.stringify(mark)}\necho stub-ran\nexit 0\n`
+  const stub = `#!/usr/bin/env bash\n: > ${shq(mark)}\necho stub-ran\nexit 0\n`
   if (script === 'reassign-lib.sh') {
     const dir = makeSkillDir(base, { 'reassign-lib.sh': { copyFrom: join(SCRIPTS_SRC, 'reassign-lib.sh') }, 'reassign-sub-issue.sh': stub }, { name })
     return { dir, mark }
@@ -54,7 +55,7 @@ function sandbox() {
   for (const d of [bin, join(dir, 'home'), join(dir, 'ghconf'), join(dir, 'work'), join(dir, 'trusted')]) mkdirSync(d)
   const log = join(dir, 'gh.log')
   // 呼ばれたら記録する。Step 9 が対象リポジトリを決める 1 回だけは答える（それ以外は失敗）
-  writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$*" >> "${log}"\nif [ "$1 $2" = "api repos/{owner}/{repo}" ]; then echo '{"full_name":"o/r","html_url":"https://github.com/o/r"}'; exit 0; fi\nexit 1\n`)
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$*" >> ${shq(log)}\nif [ "$1 $2" = "api repos/{owner}/{repo}" ]; then echo '{"full_name":"o/r","html_url":"https://github.com/o/r"}'; exit 0; fi\nexit 1\n`)
   chmodSync(join(bin, 'gh'), 0o755)
   return { dir, bin, log, work: join(dir, 'work') }
 }
