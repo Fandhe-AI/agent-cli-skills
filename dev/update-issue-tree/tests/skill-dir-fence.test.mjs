@@ -37,6 +37,20 @@ const FENCES = [
 ]
 const step9Fill = (f) => f.replace(/^ROOT_NUMBER='<[^'\n]*>'$/m, "ROOT_NUMBER='100'")
 
+// mode 000 のファイルを実行ユーザーが読めてしまう環境（root 等）か
+function canReadDespiteMode() {
+  const d = mkdtempSync(join(tmpdir(), 'uit-rd-'))
+  try {
+    const f = join(d, 'f')
+    writeFileSync(f, 'x')
+    chmodSync(f, 0o000)
+    try { readFileSync(f); return true } catch { return false }
+  } finally {
+    chmodSync(join(d, 'f'), 0o644)
+    spawnSync('rm', ['-rf', d])
+  }
+}
+
 const shq = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`
 // スキルディレクトリの中身。Step 3・4 は実物の reassign-lib.sh と、呼ばれたら印を書くスタブ
 function install(base, script, { name = 'update-issue-tree' } = {}) {
@@ -160,6 +174,22 @@ for (const fx of FENCES) {
     }
     // 対照: 正しい SKILL_DIR では通る
     assert.equal(run(sb, fx, good.dir).status, 0)
+  })
+
+  test(`${name}: スクリプトが存在しても読めなければ exit 1 で止まり gh を呼ばない`, { skip: (!runnable(name) && 'jq が無い') || (canReadDespiteMode() && '権限で読めてしまう環境（root 等）') }, () => {
+    const sb = sandbox()
+    const { dir, mark } = install(join(sb.dir, 'trusted'), script)
+    const target = join(dir, 'scripts', script)
+    chmodSync(target, 0o000)
+    try {
+      const r = run(sb, fx, dir)
+      assert.equal(r.status, 1, `status=${r.status} ${r.stderr}`)
+      assert.match(r.stderr, /が無い。停止する/)
+      assert.ok(!existsSync(mark), 'スクリプトを実行した')
+      assert.deepEqual(ghLog(sb), [], 'gh を呼んだ')
+    } finally {
+      chmodSync(target, 0o644)
+    }
   })
 
   test(`${name}: zsh でも SKILL_DIR のスクリプトを実行し、不備は exit 1 で止まる`, { skip: (!ZSH && 'zsh が無い') || (!runnable(name) && 'jq が無い') }, () => {
