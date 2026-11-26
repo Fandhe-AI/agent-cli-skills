@@ -32,6 +32,7 @@ import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { fillSkillDir, makeSkillDir } from './lib/skill-dir.mjs'
 
 const SKILL_MD = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'update-issue-tree', 'SKILL.md')
 
@@ -53,16 +54,18 @@ function extractReassignBlocks() {
   return blocks
 }
 
-// 両フェンスの 3 レイアウト解決ループの第一候補と一致させる。
-const SCRIPTS_RELATIVE = join('skills', 'update-issue-tree', 'scripts')
-const STUB_RELATIVE = join(SCRIPTS_RELATIVE, 'reassign-sub-issue.sh')
-const LIB_RELATIVE = join(SCRIPTS_RELATIVE, 'reassign-lib.sh')
+// #948: スクリプトは作業ディレクトリ（tmp/work）の外の SKILL_DIR（tmp/trusted/update-issue-tree）に置き、
+// フェンスの SKILL_DIR プレースホルダへ埋めて実行する。作業ディレクトリ側は探索しない。
+const skillDirOf = (tmp) => join(tmp, 'trusted', 'update-issue-tree')
+const STUB_RELATIVE = join('trusted', 'update-issue-tree', 'scripts', 'reassign-sub-issue.sh')
+const LIB_RELATIVE = join('trusted', 'update-issue-tree', 'scripts', 'reassign-lib.sh')
 const LIB_SOURCE = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'update-issue-tree', 'scripts', 'reassign-lib.sh')
 
 // 出荷される実体の reassign-lib.sh を tmp レイアウトへ複製する。テスト用の写しを作らないのは、
 // ライブラリ自身の解決ロジック（自分の実体位置から兄弟の reassign-sub-issue.sh を導出する）
 // までを実測対象に含めるため。写しを使うと解決バグがテストを落とせなくなる。
 function installLib(tmp) {
+  makeSkillDir(join(tmp, 'trusted'))
   const dest = join(tmp, LIB_RELATIVE)
   mkdirSync(dirname(dest), { recursive: true })
   copyFileSync(LIB_SOURCE, dest)
@@ -112,9 +115,13 @@ function prelude({
 // **フェンスの前に SKILL.md 由来のコードを一切前置しない。** 前置すると「Step 4 が単体で
 // 実行できない」という実運用上の欠陥をテストが隠す（PR #374 P1 第 3 ラウンドの指摘そのもの）。
 // 前置するのは計画配列の宣言（Step 2 の成果物に相当）だけに限る。
-function runBlock(block, cwd, preludeOpts) {
+function runBlock(block, tmp, preludeOpts) {
+  // SKILL.md だけは常に置く（スクリプトの欠落と SKILL.md の欠落を取り違えないため）
+  makeSkillDir(join(tmp, 'trusted'))
+  const cwd = join(tmp, 'work')
+  mkdirSync(cwd, { recursive: true })
   const file = join(cwd, 'block.sh')
-  writeFileSync(file, `${prelude(preludeOpts)}\n${block}`)
+  writeFileSync(file, `${prelude(preludeOpts)}\n${fillSkillDir(block, skillDirOf(tmp))}`)
   // env を最小化して実行環境の偶発的な変数を拾わないようにする（Issue #335 レビュー指摘）。
   const r = spawnSync('bash', [file], {
     cwd,
@@ -301,16 +308,16 @@ test('Step3: cross-repository 親を飛ばして残りの件も処理する（�
 })
 
 // 未検出パスは reassign-lib.sh への切り出しで 2 通りに分かれた。両方を塞ぐ——
-// (a) ライブラリ自体が 3 レイアウトいずれにも無い、(b) ライブラリはあるが対の
+// (a) ライブラリ自体が SKILL_DIR の scripts/ に無い、(b) ライブラリはあるが対の
 // reassign-sub-issue.sh が欠落している。(b) を落とすと、source は成功して
 // REASSIGN_SCRIPT が実在しないパスを指したままループへ進む形の退行を検出できない。
 for (const { label, block } of cases) {
-  test(`${label}: reassign-lib.sh が 3 レイアウトいずれにも無ければ exit 1（未検出パス (a)）`, () => {
+  test(`${label}: SKILL_DIR に reassign-lib.sh が無ければ exit 1（未検出パス (a)）`, () => {
     const tmp = mkdtempSync(join(tmpdir(), 'update-issue-tree-block-'))
     try {
       const r = runBlock(block, tmp)
       assert.equal(r.status, 1)
-      assert.match(r.stderr, /reassign-lib\.sh が見つからない/)
+      assert.match(r.stderr, /reassign-lib\.sh が無い、または読めない。停止する/)
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }
@@ -355,8 +362,13 @@ test('Step4: Step 3 のコードを前置せず単体で実行でき、スクリ
 // どちらかのフェンスが再び関数を定義し始めたら、もう一方がそれに依存する構成へ戻り得る。
 test('両フェンスが reassign-lib.sh を自己完結的に source し、共有関数を自前定義していない（PR #374 P1 第3R）', () => {
   for (const { label, block } of cases) {
-    assert.match(block, /source "\$\{REASSIGN_LIB\}"/, `${label}: ライブラリの source が必要`)
-    assert.match(block, /reassign-lib\.sh"/, `${label}: 3 レイアウト解決の候補列挙が必要`)
+    assert.match(
+      block,
+      /REASSIGN_LIB="\$\{SCRIPT\}"[\s\S]*source "\$\{REASSIGN_LIB\}"/,
+      `${label}: SCRIPT 経由の絶対パスを REASSIGN_LIB に入れてから source する`,
+    )
+    assert.match(block, /SCRIPT="\$\{SKILL_DIR\}\/scripts\/reassign-lib\.sh"/, `${label}: SKILL_DIR 基準の解決が必要`)
+    assert.doesNotMatch(block, /for CANDIDATE/, `${label}: 3 レイアウトの探索は置かない`)
     assert.doesNotMatch(
       block,
       /^(reassign_one|require_plan_array)\(\) \{/m,

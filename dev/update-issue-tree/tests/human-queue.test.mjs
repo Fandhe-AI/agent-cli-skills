@@ -7,8 +7,8 @@
 //     （skip するのはリポジトリのルートに skills/ が無い配置だけ。このリポジトリでは skip せず、正本が無ければ失敗する）
 //   - Step 9 のフェンスを SKILL.md から取り出し、偽 gh（lib/fake-gh-repo.cjs。`gh api "repos/{owner}/{repo}"` だけを答え、ほかは
 //     dev/create-issue-tree/tests/lib/fake-gh.cjs へ渡す）で実行する。正常・人手 0 件・取得失敗で止まる・対象リポジトリは
-//     `gh api "repos/{owner}/{repo}"` の応答で決め `gh repo view` を使わない・応答の JSON 値が 1 つのオブジェクトでなければ止まる・3 レイアウト・update-issue-tree だけの個別導入
-//     （create-issue-tree の囮のスクリプトは実行しない）・PATH の bash と /bin/bash 3.2・zsh（zsh が無ければ skip）
+//     `gh api "repos/{owner}/{repo}"` の応答で決め `gh repo view` を使わない・応答の JSON 値が 1 つのオブジェクトでなければ止まる・SKILL_DIR 基準（作業ディレクトリの 3 レイアウトに置いた囮・create-issue-tree の囮は実行しない）・
+//     ユーザー領域・symlink のスキルディレクトリ・update-issue-tree だけの個別導入・PATH の bash と /bin/bash 3.2・zsh（zsh が無ければ skip）
 //   - 報告の雛形に待ち行列と 2 つの区分・数えたリポジトリ・定義の文があり、定義の区間が create-issue-tree と逐語で一致する。
 //     依存の読み方の説明が同梱のフィルタの挙動と合い、create-issue-tree の同じ文と一致する。
 //     「戻る issue 数」の定義（足す前提がすべて閉じ済みなら戻る、open の前提を含めば前提が閉じれば戻る、子を持つ issue の除去は
@@ -27,6 +27,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { trackTmp } from './lib/tmp-track.mjs'
+import { canonicalBlock, fillSkillDir, makeSkillDir, plantDecoys as plantUitDecoys } from './lib/skill-dir.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = join(HERE, '..', '..', '..')
@@ -185,9 +186,11 @@ function report9(md) {
 }
 const prose9 = (md) => step(md, 9).replace(/```[\s\S]*?```/g, '')
 const PLACEHOLDER_RE = /^ROOT_NUMBER='<[^'\n]*>'$/m
-const fill = (fence, root) => {
+// skillDir を渡さなければ SKILL_DIR のプレースホルダは埋めない（置き忘れの検査用）
+const fill = (fence, root, skillDir) => {
   assert.match(fence, PLACEHOLDER_RE)
-  return fence.replace(PLACEHOLDER_RE, `ROOT_NUMBER='${root}'`)
+  const f = fence.replace(PLACEHOLDER_RE, `ROOT_NUMBER='${root}'`)
+  return skillDir === undefined ? f : fillSkillDir(f, skillDir)
 }
 
 // 契約を 1 つ登録する。実物は通り、mutations の各 [from, to] で失敗する
@@ -229,9 +232,10 @@ const LAST = (open, humans) => `result=ok root=${ROOT} open=${open} humans=${hum
 function setup(db) {
   const dir = trackTmp(mkdtempSync(join(tmpdir(), 'uit-hq-')))
   const bin = join(dir, 'bin')
-  for (const d of [bin, join(dir, 'home'), join(dir, 'ghconf'), join(dir, 'tmp')]) mkdirSync(d)
+  // work は作業ディレクトリ。SKILL_DIR（trusted/update-issue-tree）はその外に置く（#948）
+  for (const d of [bin, join(dir, 'home'), join(dir, 'ghconf'), join(dir, 'tmp'), join(dir, 'work')]) mkdirSync(d)
   writeFileSync(join(bin, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_GH}" "$@"\n`, { mode: 0o755 })
-  const ctx = { dir, bin, dbPath: join(dir, 'db.json'), logPath: join(dir, 'gh.log') }
+  const ctx = { dir, bin, skillDir: join(dir, 'trusted', 'update-issue-tree'), dbPath: join(dir, 'db.json'), logPath: join(dir, 'gh.log') }
   writeFileSync(ctx.dbPath, JSON.stringify(db))
   writeFileSync(ctx.logPath, '')
   return ctx
@@ -245,28 +249,34 @@ function env(ctx, path) {
   }
   return { ...e, PATH: path ?? `${ctx.bin}:${process.env.PATH}`, HOME: join(ctx.dir, 'home'), GH_CONFIG_DIR: join(ctx.dir, 'ghconf'), TMPDIR: join(ctx.dir, 'tmp'), FAKE_DB: ctx.dbPath, FAKE_LOG: ctx.logPath, GH_TOKEN: '', GITHUB_TOKEN: '' }
 }
-// フェンスを ctx.dir（作業ディレクトリ）で実行する。shell は [実行ファイル, ...引数]。偽 gh を指していることを確かめてから動かす
+// フェンスを ctx.dir/work（作業ディレクトリ）で実行する。shell は [実行ファイル, ...引数]。偽 gh を指していることを確かめてから動かす
 function runFence(ctx, script, { shell = [BASH_IN_PATH, '-c'], path } = {}) {
   const e = env(ctx, path)
   const which = spawnSync(BASH_IN_PATH, ['-c', 'command -v gh'], { encoding: 'utf8', env: e }).stdout.trim()
   assert.equal(which, join(ctx.bin, 'gh'), `gh が偽 gh を指していない: ${which}`)
-  const r = spawnSync(shell[0], [...shell.slice(1), script], { cwd: ctx.dir, encoding: 'utf8', env: e, timeout: 60000 })
+  const r = spawnSync(shell[0], [...shell.slice(1), script], { cwd: join(ctx.dir, 'work'), encoding: 'utf8', env: e, timeout: 60000 })
   if (r.error) throw r.error
   const lines = r.stdout.split('\n').filter(Boolean)
   return { ...r, last: lines[lines.length - 1] ?? '', rows: lines.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)) }
 }
-// update-issue-tree の写し（このスキルの scripts/）を <base>/update-issue-tree/scripts/ に置く
-function placeUit(ctx, base) {
-  const sd = join(ctx.dir, base, 'update-issue-tree', 'scripts')
-  mkdirSync(sd, { recursive: true })
-  for (const f of COPIED) copyFileSync(join(UIT_SCRIPTS, f), join(sd, f))
-  return sd
+// update-issue-tree の写し（このスキルの scripts/）を作業ディレクトリの外の SKILL_DIR に置き、SKILL.md も置く。SKILL_DIR を返す
+function placeUit(ctx, skillDir = ctx.skillDir) {
+  const scripts = {}
+  for (const f of COPIED) scripts[f] = { copyFrom: join(UIT_SCRIPTS, f) }
+  makeSkillDir(dirname(skillDir), scripts)
+  return skillDir
 }
-// create-issue-tree の囮: 3 レイアウトの create-issue-tree/scripts/human-blockers.sh に、実行されたら印を書いて 0 で終えるスクリプトを置く
+// SKILL_DIR にスタブの human-blockers.sh だけを置く（SKILL.md も置く）
+function placeStub(ctx, body) {
+  return makeSkillDir(dirname(ctx.skillDir), { 'human-blockers.sh': body })
+}
+// 作業ディレクトリ（ctx.dir/work）の 3 レイアウトに置く囮。create-issue-tree の human-blockers.sh と、
+// update-issue-tree の同名スクリプト（SKILL.md 付き）の両方。実行されたら印を書く。印の一覧を返す
 function plantDecoys(ctx) {
-  const marks = []
+  const work = join(ctx.dir, 'work')
+  const marks = plantUitDecoys(work, COPIED)
   for (const [i, base] of ['skills', '.agents/skills', '.claude/skills'].entries()) {
-    const sd = join(ctx.dir, base, 'create-issue-tree', 'scripts')
+    const sd = join(work, base, 'create-issue-tree', 'scripts')
     mkdirSync(sd, { recursive: true })
     const mark = join(ctx.dir, `decoy-${i}`)
     marks.push(mark)
@@ -295,8 +305,8 @@ function assertReadOnly(ctx) {
 for (const bash of BASHES) {
   test(`Step 9 のフェンスは写しの human-blockers.sh を gh api repos/{owner}/{repo} の host/owner/repo とルートで呼び、人手 issue を前提の済んだもの → 残るものの順に数える [${bash}]`, { skip: runSkip }, () => {
     const ctx = setup(THREE_STAGE())
-    placeUit(ctx, 'skills')
-    const r = runFence(ctx, fill(step9Fence(), ROOT), { shell: [bash, '-c'] })
+    placeUit(ctx)
+    const r = runFence(ctx, fill(step9Fence(), ROOT, ctx.skillDir), { shell: [bash, '-c'] })
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(brief(r.rows), THREE_BRIEF)
     assert.equal(r.last, LAST(7, 2))
@@ -311,8 +321,8 @@ test('Step 9 のフェンスは GHES（host:port）の対象リポジトリで�
   const db = THREE_STAGE()
   db.repo = { host: 'ghe.example.test:8443', slug: 'Org/Repo.x' }
   const ctx = setup(db)
-  placeUit(ctx, 'skills')
-  const r = runFence(ctx, fill(step9Fence(), ROOT))
+  placeUit(ctx)
+  const r = runFence(ctx, fill(step9Fence(), ROOT, ctx.skillDir))
   assert.equal(r.status, 0, r.stderr)
   assert.deepEqual(brief(r.rows), THREE_BRIEF)
   assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2 repo=ghe.example.test:8443/Org/Repo.x`)
@@ -329,18 +339,16 @@ for (const [name, repo, repoView] of [
     db.repo = repo
     db.repoView = JSON.stringify(repoView)
     const ctx = setup(db)
-    const sd = join(ctx.dir, 'skills', 'update-issue-tree', 'scripts')
-    mkdirSync(sd, { recursive: true })
     // 渡された引数だけを出すスクリプト（「写しの終了コード（0・2・3）をそのまま返し」のテストと同じ形）で、--repo の値を直接見る
-    writeFileSync(join(sd, 'human-blockers.sh'), `printf 'ARGS'; printf ' %s' "$@"; printf '\\n'\n`)
-    const r = runFence(ctx, fill(step9Fence(), ROOT))
+    placeStub(ctx, `printf 'ARGS'; printf ' %s' "$@"; printf '\\n'\n`)
+    const r = runFence(ctx, fill(step9Fence(), ROOT, ctx.skillDir))
     assert.equal(r.status, 0, r.stderr)
     assert.equal(r.stdout, `ARGS --root ${ROOT} --repo ${repo.host}/${repo.slug}\n`, 'gh api repos/{owner}/{repo} の host/owner/repo を渡していない')
     assert.ok(!ghCalls(ctx).some((a) => a[0] === 'repo'), 'gh repo view を呼んだ')
     // 実物の写しでも、gh api 側のリポジトリで数える（gh repo view 側の値で読むと偽 gh が別リポジトリとして拒否する）
     const ctx2 = setup(db)
-    placeUit(ctx2, 'skills')
-    const r2 = runFence(ctx2, fill(step9Fence(), ROOT))
+    placeUit(ctx2)
+    const r2 = runFence(ctx2, fill(step9Fence(), ROOT, ctx2.skillDir))
     assert.equal(r2.status, 0, r2.stderr)
     assert.deepEqual(brief(r2.rows), THREE_BRIEF)
     assert.equal(r2.last, `result=ok root=${ROOT} open=7 humans=2 repo=${repo.host}/${repo.slug}`)
@@ -350,8 +358,8 @@ for (const [name, repo, repoView] of [
 
 test('Step 9 のフェンスは人手 issue が 0 件なら行を出さず humans=0 で終える', { skip: runSkip }, () => {
   const ctx = setup(NO_HUMANS())
-  placeUit(ctx, 'skills')
-  const r = runFence(ctx, fill(step9Fence(), ROOT))
+  placeUit(ctx)
+  const r = runFence(ctx, fill(step9Fence(), ROOT, ctx.skillDir))
   assert.equal(r.status, 0, r.stderr)
   assert.deepEqual(r.rows, [])
   // open はルートの子孫の open issue 数（Phase 親 150 と 201・202）
@@ -375,8 +383,8 @@ for (const [name, mutate, called] of [
     const db = THREE_STAGE()
     mutate(db)
     const ctx = setup(db)
-    placeUit(ctx, 'skills')
-    const r = runFence(ctx, fill(step9Fence(), ROOT))
+    placeUit(ctx)
+    const r = runFence(ctx, fill(step9Fence(), ROOT, ctx.skillDir))
     assert.equal(r.status, 3, r.stderr)
     assert.equal(r.stdout, '', '失敗でも stdout に出した')
     assert.match(r.stderr, /exit=3|対象リポジトリ/)
@@ -385,33 +393,40 @@ for (const [name, mutate, called] of [
   })
 }
 
-test('Step 9 のフェンスはプレースホルダの置き忘れ・ルートの形式の誤り・スクリプトの欠落で exit 1 にし、gh を呼ばない（スクリプトを探してから対象リポジトリを決める）', { skip: runSkip }, () => {
-  for (const [name, fence, place] of [
-    ['プレースホルダの置き忘れ', step9Fence(), true],
-    ['ルートが正整数でない', fill(step9Fence(), '1;id'), true],
-    ['ルートが 0 で始まる', fill(step9Fence(), '0100'), true],
+test('Step 9 のフェンスはプレースホルダの置き忘れ・ルートの形式の誤り・SKILL_DIR の不備・スクリプトの欠落で exit 1 にし、gh を呼ばない（スクリプトを探してから対象リポジトリを決める）', { skip: runSkip }, () => {
+  for (const [name, mk] of [
+    ['ROOT_NUMBER の置き忘れ', (ctx) => fillSkillDir(step9Fence(), ctx.skillDir)],
+    ['SKILL_DIR の置き忘れ', (ctx) => fill(step9Fence(), ROOT)],
+    ['ルートが正整数でない', (ctx) => fill(step9Fence(), '1;id', ctx.skillDir)],
+    ['ルートが 0 で始まる', (ctx) => fill(step9Fence(), '0100', ctx.skillDir)],
+    ['SKILL_DIR が相対パス（作業ディレクトリの囮を指す）', (ctx) => fill(step9Fence(), ROOT, 'skills/update-issue-tree')],
+    ['SKILL_DIR のディレクトリ名が違う', (ctx) => fill(step9Fence(), ROOT, join(ctx.dir, 'trusted', 'create-issue-tree'))],
   ]) {
     const ctx = setup(THREE_STAGE())
-    if (place) placeUit(ctx, 'skills')
-    const r = runFence(ctx, fence)
+    placeUit(ctx)
+    const marks = plantDecoys(ctx)
+    mkdirSync(join(ctx.dir, 'trusted', 'create-issue-tree'), { recursive: true })
+    const r = runFence(ctx, mk(ctx))
     assert.equal(r.status, 1, `${name}: ${r.stderr}`)
     assert.deepEqual(ghCalls(ctx), [], `${name}: gh を呼んだ`)
+    for (const m of marks) assert.ok(!existsSync(m), `${name}: 囮を実行した: ${m}`)
   }
-  // スクリプトが 3 レイアウトのどこにも無い（create-issue-tree の囮だけがある）。囮は実行しない
+  // SKILL_DIR に human-blockers.sh が無い（作業ディレクトリの囮だけがある）。囮は実行しない
   const ctx = setup(THREE_STAGE())
+  makeSkillDir(dirname(ctx.skillDir), {})
   const marks = plantDecoys(ctx)
-  const r = runFence(ctx, fill(step9Fence(), ROOT))
+  const r = runFence(ctx, fill(step9Fence(), ROOT, ctx.skillDir))
   assert.equal(r.status, 1, r.stderr)
-  assert.match(r.stderr, /human-blockers\.sh が見つからない/)
-  for (const m of marks) assert.ok(!existsSync(m), `create-issue-tree の human-blockers.sh を実行した: ${m}`)
+  assert.match(r.stderr, /human-blockers\.sh が無い、または読めない。停止する/)
+  for (const m of marks) assert.ok(!existsSync(m), `囮を実行した: ${m}`)
   assert.deepEqual(ghCalls(ctx), [], 'スクリプトが無いのに gh を呼んだ')
 })
 
 test('Step 9 のフェンスは jq が無い PATH ではフェンス自身が exit 2 で止め、gh を呼ばない', { skip: runSkip }, () => {
   const ctx = setup(THREE_STAGE())
-  placeUit(ctx, 'skills')
+  placeUit(ctx)
   // PATH は偽 gh だけ（bash は絶対パスで起動する）
-  const r = runFence(ctx, fill(step9Fence(), ROOT), { path: ctx.bin })
+  const r = runFence(ctx, fill(step9Fence(), ROOT, ctx.skillDir), { path: ctx.bin })
   assert.equal(r.status, 2, r.stderr)
   assert.match(r.stderr, /jq が見つからない/)
   assert.deepEqual(ghCalls(ctx), [])
@@ -420,54 +435,53 @@ test('Step 9 のフェンスは jq が無い PATH ではフェンス自身が ex
 test('Step 9 のフェンスは写しの終了コード（0・2・3）をそのまま返し、非ゼロでは exit= を stderr に出す', { skip: runSkip }, () => {
   for (const code of [0, 2, 3]) {
     const ctx = setup(THREE_STAGE())
-    const sd = join(ctx.dir, 'skills', 'update-issue-tree', 'scripts')
-    mkdirSync(sd, { recursive: true })
-    writeFileSync(join(sd, 'human-blockers.sh'), `printf 'ARGS'; printf ' %s' "$@"; printf '\\n'; exit ${code}\n`)
-    const r = runFence(ctx, fill(step9Fence(), ROOT))
+    placeStub(ctx, `printf 'ARGS'; printf ' %s' "$@"; printf '\\n'; exit ${code}\n`)
+    const r = runFence(ctx, fill(step9Fence(), ROOT, ctx.skillDir))
     assert.equal(r.status, code, r.stderr)
     assert.equal(r.stdout, `ARGS --root ${ROOT} --repo github.com/o/r\n`)
     if (code !== 0) assert.match(r.stderr, new RegExp(`exit=${code}`))
   }
 })
 
-// 3 レイアウト。どれも create-issue-tree の囮（3 レイアウトすべて）を置き、実行しないことを確かめる
-for (const base of ['skills', '.agents/skills', '.claude/skills']) {
-  test(`Step 9 のフェンスは ${base} の update-issue-tree の写しで数え、create-issue-tree の human-blockers.sh は実行しない`, { skip: runSkip }, () => {
-    const ctx = setup(THREE_STAGE())
-    const marks = plantDecoys(ctx)
-    placeUit(ctx, base)
-    const r = runFence(ctx, fill(step9Fence(), ROOT))
-    assert.equal(r.status, 0, r.stderr)
-    assert.deepEqual(brief(r.rows), THREE_BRIEF)
-    assert.equal(r.last, LAST(7, 2))
-    for (const m of marks) assert.ok(!existsSync(m), `create-issue-tree の human-blockers.sh を実行した: ${m}`)
-  })
-}
+// 作業ディレクトリの 3 レイアウトに、update-issue-tree の同名の囮と create-issue-tree の囮を置いても、SKILL_DIR の写しで数え、囮は実行しない
+test('Step 9 のフェンスは作業ディレクトリの 3 レイアウトの囮（update-issue-tree・create-issue-tree）を実行せず、SKILL_DIR の写しで数える', { skip: runSkip }, () => {
+  const ctx = setup(THREE_STAGE())
+  const marks = plantDecoys(ctx)
+  placeUit(ctx)
+  const r = runFence(ctx, fill(step9Fence(), ROOT, ctx.skillDir))
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(brief(r.rows), THREE_BRIEF)
+  assert.equal(r.last, LAST(7, 2))
+  assert.equal(marks.length, 3 * COPIED.length + 3)
+  for (const m of marks) assert.ok(!existsSync(m), `囮を実行した: ${m}`)
+})
 
 // 個別導入: update-issue-tree だけを置いた配置（create-issue-tree はどこにも無い）。写しの 3 ファイルだけで数える
 for (const [name, build] of [
-  ['.agents/skills にだけ実体があり、.claude/skills にその symlink がある', (ctx) => {
-    placeUit(ctx, '.agents/skills')
-    mkdirSync(join(ctx.dir, '.claude', 'skills'), { recursive: true })
-    symlinkSync('../../.agents/skills/update-issue-tree', join(ctx.dir, '.claude', 'skills', 'update-issue-tree'))
+  ['.agents/skills にだけ実体があり、.claude/skills にその symlink がある（SKILL_DIR は symlink 側）', (ctx) => {
+    const real = placeUit(ctx, join(ctx.dir, 'proj', '.agents', 'skills', 'update-issue-tree'))
+    mkdirSync(join(ctx.dir, 'proj', '.claude', 'skills'), { recursive: true })
+    const link = join(ctx.dir, 'proj', '.claude', 'skills', 'update-issue-tree')
+    symlinkSync('../../.agents/skills/update-issue-tree', link)
+    assert.ok(existsSync(join(real, 'SKILL.md')))
+    return link
   }],
-  ['.claude/skills にだけ実体がある', (ctx) => { placeUit(ctx, '.claude/skills') }],
+  ['ユーザー領域（HOME の .agents/skills。-g 相当）', (ctx) => placeUit(ctx, join(ctx.dir, 'home', '.agents', 'skills', 'update-issue-tree'))],
 ]) {
-  test(`個別導入（${name}）: フェンス経由でも、別の作業ディレクトリから .claude/skills のパスで直接起動しても数える`, { skip: runSkip }, () => {
+  test(`個別導入（${name}）: フェンス経由でも、別の作業ディレクトリから直接起動しても数える`, { skip: runSkip }, () => {
     const ctx = setup(THREE_STAGE())
-    build(ctx)
-    assert.ok(!existsSync(join(ctx.dir, 'skills')), 'skills/ がある')
+    const skillDir = build(ctx)
     for (const base of ['skills', '.agents/skills', '.claude/skills']) {
-      assert.ok(!existsSync(join(ctx.dir, base, 'create-issue-tree')), `${base}/create-issue-tree がある`)
+      assert.ok(!existsSync(join(ctx.dir, 'work', base)), `作業ディレクトリに ${base} がある`)
     }
-    const r = runFence(ctx, fill(step9Fence(), ROOT))
+    const r = runFence(ctx, fill(step9Fence(), ROOT, skillDir))
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(brief(r.rows), THREE_BRIEF)
     assert.equal(r.last, LAST(7, 2))
     const other = join(ctx.dir, 'elsewhere')
     mkdirSync(other)
     const e = env(ctx)
-    const script = join(ctx.dir, '.claude', 'skills', 'update-issue-tree', 'scripts', 'human-blockers.sh')
+    const script = join(skillDir, 'scripts', 'human-blockers.sh')
     const d = spawnSync(BASH_IN_PATH, [script, '--root', String(ROOT), '--repo', 'github.com/o/r'], { cwd: other, encoding: 'utf8', env: e, timeout: 60000 })
     assert.equal(d.status, 0, d.stderr)
     assert.equal(d.stdout.split('\n').filter(Boolean).pop(), LAST(7, 2))
@@ -476,8 +490,8 @@ for (const [name, build] of [
 
 test('Step 9 のフェンスは zsh で評価しても写しの human-blockers.sh まで届いて数える', { skip: runSkip || (!ZSH && 'zsh が無い') }, () => {
   const ctx = setup(THREE_STAGE())
-  placeUit(ctx, 'skills')
-  const r = runFence(ctx, fill(step9Fence(), ROOT), { shell: [ZSH, '-f', '-c'] })
+  placeUit(ctx)
+  const r = runFence(ctx, fill(step9Fence(), ROOT, ctx.skillDir), { shell: [ZSH, '-f', '-c'] })
   assert.doesNotMatch(r.stderr, /read-only variable/)
   assert.equal(r.status, 0, r.stderr)
   assert.deepEqual(brief(r.rows), THREE_BRIEF)
@@ -486,9 +500,11 @@ test('Step 9 のフェンスは zsh で評価しても写しの human-blockers.s
 
 // ---- Step 9 のフェンスの字面 ----
 
-contract('Step 9 のフェンスはルートだけをプレースホルダにし、jq・gh・形式を確かめ、update-issue-tree の 3 レイアウトを探して BASH_ENV を外して起動する', (md) => {
+contract('Step 9 のフェンスは SKILL_DIR とルートだけをプレースホルダにし、正規形で SKILL_DIR を確かめ、jq・gh・形式を確かめ、BASH_ENV を外して SKILL_DIR のスクリプトを起動する', (md) => {
   const f = step9Fence(md)
-  assert.equal([...f.matchAll(/^([A-Z_]+)='<[^'\n]*>'$/gm)].length, 1, 'プレースホルダは ROOT_NUMBER だけ')
+  assert.deepEqual([...f.matchAll(/^([A-Z_]+)='<[^'\n]*>'$/gm)].map((m) => m[1]).sort(), ['ROOT_NUMBER', 'SKILL_DIR'], 'プレースホルダは SKILL_DIR と ROOT_NUMBER だけ')
+  assert.ok(f.includes(canonicalBlock('human-blockers.sh')), '規約の正規形（SKILL_DIR の検証）と逐語で一致しない')
+  assert.ok(f.indexOf(canonicalBlock('human-blockers.sh')) < f.indexOf('command -v jq'), 'SKILL_DIR の検証が jq・gh の確認より前に無い')
   assert.match(f, PLACEHOLDER_RE)
   assert.match(f, /^\[\[ "\$\{ROOT_NUMBER\}" =~ \^\[1-9\]\[0-9\]\*\$ \]\] \|\| \{ echo "[^"]+" >&2; exit 1; \}$/m)
   const jqAt = f.search(/^command -v jq >\/dev\/null 2>&1 \|\| \{ echo "エラー: jq が見つからない" >&2; exit 2; \}$/m)
@@ -501,9 +517,9 @@ contract('Step 9 のフェンスはルートだけをプレースホルダにし
   const fcode = f.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
   assert.doesNotMatch(fcode, /\brepo view\b|nameWithOwner/, 'gh repo view で対象リポジトリを決めている')
   assert.match(f, /^\[\[ "\$\{REPO\}" =~ \^\[A-Za-z0-9\.-\]\+\(:\[0-9\]\{1,5\}\)\?\/\[A-Za-z0-9_-\]\+\/\[A-Za-z0-9\._-\]\+\$ \]\] \\$/m)
-  for (const l of ['skills/', '.agents/skills/', '.claude/skills/']) assert.ok(f.includes(`"${l}update-issue-tree/scripts/human-blockers.sh"`), `探索に ${l} が無い`)
+  assert.doesNotMatch(f, /for CANDIDATE|\.agents\/skills\/update-issue-tree|\.claude\/skills\/update-issue-tree|"skills\/update-issue-tree/, '作業ディレクトリの 3 レイアウトを探している')
   assert.doesNotMatch(f, /create-issue-tree|implement-issue-tree|declared-deps\.sh/, 'ほかのスキルを探している')
-  assert.match(f, /^env -u BASH_ENV bash "\$\{HUMAN_BLOCKERS\}" --root "\$\{ROOT_NUMBER\}" --repo "\$\{REPO\}" \|\| rc=\$\?$/m)
+  assert.match(f, /^env -u BASH_ENV bash "\$\{SCRIPT\}" --root "\$\{ROOT_NUMBER\}" --repo "\$\{REPO\}" \|\| rc=\$\?$/m)
   assert.match(f, /exit "\$\{rc\}"/)
   assert.doesNotMatch(f, /(^|[^A-Za-z0-9_])status=/m, 'zsh では status が読み取り専用')
   // 数え方のロジック（gh api・依存の読み方）を SKILL.md に書き戻さない。gh api は対象リポジトリを決める 1 回だけ
@@ -517,9 +533,10 @@ contract('Step 9 のフェンスはルートだけをプレースホルダにし
   ["ROOT_NUMBER='<", 'ROOT_NUMBER="<'],
   ['[[ "${ROOT_NUMBER}" =~ ^[1-9][0-9]*$ ]]', '[[ -n "${ROOT_NUMBER}" ]]'],
   ['command -v gh >/dev/null 2>&1 || { echo "エラー: gh が見つからない" >&2; exit 2; }', ''],
-  ['  ".agents/skills/update-issue-tree/scripts/human-blockers.sh" \\\n', ''],
-  ['"skills/update-issue-tree/scripts/human-blockers.sh"', '"skills/create-issue-tree/scripts/human-blockers.sh"'],
-  ['env -u BASH_ENV bash "${HUMAN_BLOCKERS}"', 'bash "${HUMAN_BLOCKERS}"'],
+  ["SKILL_NAME='update-issue-tree'", "SKILL_NAME='create-issue-tree'"],
+  ['SCRIPT="${SKILL_DIR}/scripts/human-blockers.sh"', 'SCRIPT="${SKILL_DIR}/scripts/declared-deps.sh"'],
+  ['  *\'<\'*|*\'>\'*|*$\'\\n\'*|*/../*|*/..|*/./*|*/.)', '  *\'<\'*|*\'>\'*|*$\'\\n\'*|*/./*|*/.)'],
+  ['env -u BASH_ENV bash "${SCRIPT}"', 'bash "${SCRIPT}"'],
   ['--root "${ROOT_NUMBER}" --repo "${REPO}" || rc=$?', '--root "${ROOT_NUMBER}" --repo "${REPO}" || true'],
 ])
 
