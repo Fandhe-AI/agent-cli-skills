@@ -24,7 +24,7 @@ npx skills add Fandhe-AI/agent-cli-skills --all
 
 ## Claude Code・Codex・OpenCode での使い方
 
-スキルは 3 ツールのどれで読んでも同じ手順で動くように書いている（規約は [tool-neutral-skills.md](./.claude/rules/tool-neutral-skills.md)）。違うのは配置場所・起動の仕方・引数の渡し方・承認の書き方だけである。ただし同梱スクリプトを使うスキルは、読み込んだ SKILL.md の絶対パス（`SKILL_DIR`）を起動結果や一覧から取得できることが前提になる。Claude Code と Codex は取得できる。OpenCode は取得元が未検証のため、絶対パスが出ていれば使い、出ていなければ推測せず、同梱スクリプトを実行する Step の前で停止して報告する。
+スキルは 3 ツールのどれで読んでも同じ手順で動くように書いている（規約は [tool-neutral-skills.md](./.claude/rules/tool-neutral-skills.md)）。違うのは配置場所・起動の仕方・引数の渡し方・承認の書き方だけである。ただし同梱スクリプトを使うスキルのうち、規約の正規形へ移行済みのものは、読み込んだ SKILL.md があるディレクトリ（SKILL.md ファイル自体ではなくその親ディレクトリ）の絶対パス（`SKILL_DIR`）を、ツールが読み込んだスキルに紐付けて提示する情報から取得できることが前提になる。Claude Code と Codex は取得できる。OpenCode は取得元が未検証のため、絶対パスが出ていれば使い、出ていなければ推測せず、同梱スクリプトを実行する Step の前で停止して報告する（移行前のスキルには適用しない）。
 
 | 項目 | Claude Code | Codex | OpenCode |
 |------|-------------|-------|----------|
