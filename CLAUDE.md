@@ -78,7 +78,7 @@ dev/                                  -- 開発専用（配布物 skills/ の外
   update-codex/
     tests/                            -- node:test 回帰テスト（asset-sync・codex-hooks-merge・version-pin）
   update-docs/
-    tests/                            -- node:test 回帰テスト（select-target の選択と無変更・agents-section の追記・差し替え・unchanged・停止条件・フェンス・32768 バイト境界・init-codex との往復、SKILL.md Step 0 のフェンス）
+    tests/                            -- node:test 回帰テスト（select-target の選択と無変更・agents-section の追記・差し替え・unchanged・停止条件・フェンス・32768 バイト境界・init-codex との往復、SKILL.md Step 0 のフェンス〔SKILL_DIR 基準・作業ディレクトリの囮を実行しない・ユーザー領域と symlink・不備は exit 1〕）
   update-issue-tree/
     tests/                            -- node:test 回帰テスト（DELETE 失敗時に POST が呼ばれないこと、Step 8 の既存本文保持・移行・冪等・並行編集検知・マーカー不整合停止等・タイトルの文字参照変換〔create-issue-tree の CELL と同じ出力〕・旧形式の書き直し・create-issue-tree の --root 再マージとの往復〔相手のスキルが無ければ skip〕）、owner ラベルの再判定（判定基準の create-issue-tree との一致・SKILL.md の契約）、人手の待ち行列（写しと create-issue-tree の正本のバイト一致・Step 9 のフェンスを偽 gh で実行〔正常・0 件・取得失敗で停止・対象リポジトリは gh api の {owner}/{repo} で決める・SKILL_DIR 基準・作業ディレクトリの囮を実行しない・ユーザー領域・zsh〕・雛形の 2 区分と定義の区間の一致・戻る issue 数の定義）、スクリプトを起動する 4 フェンスの SKILL_DIR 基準の検査〔skill-dir-fence: 正規形との逐語一致・囮を実行しない・ユーザー領域と symlink・不備は gh を呼ばず exit 1〕と zsh でも流す検査（zsh が無ければ skip）、lib/ に gh スタブ（作る一時ディレクトリは tmp-track.mjs でプロセス終了時に消す）
   update-opencode/

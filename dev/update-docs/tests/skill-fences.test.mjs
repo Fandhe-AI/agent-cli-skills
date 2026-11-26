@@ -1,15 +1,17 @@
 // skill-fences.test.mjs — SKILL.md Step 0 のコードフェンスが実際に動くことの回帰テスト。
 //
-// 検証する契約: スキルを 3 レイアウト（skills/・.agents/skills/・.claude/skills/）のどこへ置いても、
-// Step 0 の 2 つのフェンスが scripts/ を見つけて、更新対象の選択と AGENTS.md の区間の書き込みを行う。
-// 見つからなければ非 0 で止まる。SKILL.md から抜き出したフェンスを、そのまま実行する。
-import { describe, it } from 'node:test'
+// 検証する契約: Step 0 の 2 つのフェンスは、SKILL_DIR（読み込んだ SKILL.md のディレクトリ）の scripts/ だけを
+// 実行する。作業ディレクトリの 3 レイアウトに同名の囮があっても実行せず、ユーザー領域・空白・symlink の
+// スキルディレクトリでも動く。SKILL_DIR が不正・スクリプトが無ければ書く前に exit 1 で止まる。
+// SKILL.md から抜き出したフェンスの SKILL_DIR 行だけを埋めて実行する。
+import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { canonicalPrefix, fillSkillDir, safeTmpBase, makeSkillDir, plantDecoys } from './lib/skill-dir.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SKILL_DIR = join(HERE, '..', '..', '..', 'skills', 'update-docs')
@@ -25,17 +27,31 @@ const fences = [...step0.matchAll(/```bash\n([\s\S]*?)\n```/g)].map((m) => m[1])
 const START = '<!-- agent-cli-skills:update-docs:start -->'
 const END = '<!-- agent-cli-skills:update-docs:end -->'
 
-function makeRepo(layout) {
-  const root = mkdtempSync(join(tmpdir(), 'update-docs-fence-test-'))
-  if (layout) {
-    const dest = join(root, layout, 'update-docs')
-    mkdirSync(dest, { recursive: true })
-    cpSync(join(SKILL_DIR, 'scripts'), join(dest, 'scripts'), { recursive: true })
-  }
+// 作業ディレクトリ（root）と信頼済みのスキルディレクトリ（その外）を作る。作業ディレクトリには 3 レイアウトの
+// 囮を置き、どのテストでも囮が実行されないことを run() が確かめる。第 1 引数が null なら scripts/ の無い
+// スキルディレクトリにする。後始末は after() で行う。
+const parents = []
+const skillDirOf = new Map()
+const marksOf = new Map()
+after(() => { for (const p of parents) rmSync(p, { recursive: true, force: true }) })
+
+function makeRepo(layout, opts = {}) {
+  const parent = mkdtempSync(join(safeTmpBase(), 'update-docs-fence-test-'))
+  parents.push(parent)
+  const root = join(parent, 'work')
+  mkdirSync(root)
+  mkdirSync(join(parent, 'marks'))
+  marksOf.set(root, plantDecoys(root, join(parent, 'marks')))
+  skillDirOf.set(root, makeSkillDir(join(parent, 'trusted'), layout === null ? { scripts: [] } : opts))
   return root
 }
 
-const run = (bash, root, script) => spawnSync(bash, ['-c', script], { cwd: root, encoding: 'utf8' })
+const fill = (root, script, dir = skillDirOf.get(root)) => (script.includes("SKILL_DIR='<") ? fillSkillDir(script, dir) : script)
+const run = (bash, root, script, dir) => {
+  const r = spawnSync(bash, ['-c', fill(root, script, dir)], { cwd: root, encoding: 'utf8' })
+  for (const m of marksOf.get(root) ?? []) assert.equal(existsSync(m), false, `作業ディレクトリの囮が実行された: ${m}`)
+  return r
+}
 
 describe('SKILL.md Step 0 のフェンス', () => {
   it('Step 0 に 2 つの bash フェンス（選択・書き込み）がある', () => {
@@ -44,9 +60,21 @@ describe('SKILL.md Step 0 のフェンス', () => {
     assert.match(fences[1], /agents-section\.sh/)
   })
 
-  for (const bash of BASHES) for (const layout of ['skills', '.agents/skills', '.claude/skills']) {
-    it(`[${bash}] ${layout} に置いたスキルで、AGENTS.md だけのリポジトリを選択して区間を書ける`, () => {
-      const root = makeRepo(layout)
+  it('両フェンスが規約の正規形を含み、3 レイアウト探索や dirname 解決を含まない', () => {
+    assert.ok(fences[0].includes(canonicalPrefix('select-target.sh')))
+    assert.ok(fences[1].includes(canonicalPrefix('agents-section.sh')))
+    // 検証の 1 行を崩した prefix とは一致しない（照合が空振りしていない）
+    assert.ok(!fences[0].includes(canonicalPrefix('select-target.sh').replace('*/../*|', '')))
+    for (const f of fences) {
+      for (const bad of ['for CANDIDATE', 'skills/update-docs/scripts', '.agents/skills/update-docs', '.claude/skills/update-docs', 'dirname "${AGENTS_SECTION}"']) {
+        assert.ok(!f.includes(bad), bad)
+      }
+    }
+  })
+
+  for (const bash of BASHES) {
+    it(`[${bash}] SKILL_DIR 基準で、AGENTS.md だけのリポジトリを選択して区間を書ける（作業ディレクトリの囮は実行されない）`, () => {
+      const root = makeRepo('skills')
       try {
         const original = '# AGENTS.md\n\n## 1. セキュリティ観点\n\n- 項目\n'
         writeFileSync(join(root, 'AGENTS.md'), original)
@@ -242,14 +270,14 @@ describe('SKILL.md Step 0 のフェンス', () => {
       }
     })
 
-    it(`[${bash}] スクリプトがどのレイアウトにも無ければ非 0 で止まる`, () => {
+    it(`[${bash}] SKILL_DIR にスクリプトが無ければ非 0 で止まる（囮があっても探しに行かない）`, () => {
       const root = makeRepo(null)
       try {
         writeFileSync(join(root, 'AGENTS.md'), '# a\n')
         for (const f of fences) {
           const r = run(bash, root, f)
-          assert.notEqual(r.status, 0)
-          assert.match(r.stderr, /見つからない/)
+          assert.equal(r.status, 1)
+          assert.match(r.stderr, /が無い/)
         }
       } finally {
         rmSync(root, { recursive: true, force: true })
@@ -380,6 +408,73 @@ describe('SKILL.md Step 1 / Step 2 のフェンス', () => {
       } finally {
         rmSync(root, { recursive: true, force: true })
       }
+    })
+  }
+})
+
+// ---- SKILL_DIR の解決（囮の不実行・配置・拒否） ----
+const section = '## Current Skills (1)\n\nfoo\n'
+const prepare = (root) => {
+  writeFileSync(join(root, 'AGENTS.md'), '# AGENTS.md\n')
+  mkdirSync(join(root, '_'), { recursive: true })
+  writeFileSync(join(root, '_', 'update-docs-section.md'), section)
+}
+
+describe('SKILL_DIR の解決', () => {
+  for (const bash of BASHES) {
+    it(`[${bash}] ユーザー領域・空白を含むパス・symlink のスキルディレクトリでも選択と書き込みができる`, () => {
+      const root = makeRepo('skills')
+      const parent = dirname(root)
+      const real = makeSkillDir(join(parent, 'real'))
+      mkdirSync(join(parent, 'link'))
+      symlinkSync(real, join(parent, 'link', 'update-docs'))
+      const cases = {
+        home: makeSkillDir(join(parent, 'home', '.agents', 'skills')),
+        space: makeSkillDir(join(parent, 'my skills')),
+        symlink: join(parent, 'link', 'update-docs'),
+      }
+      for (const [name, dir] of Object.entries(cases)) {
+        prepare(root)
+        const sel = run(bash, root, fences[0], dir)
+        assert.equal(sel.status, 0, `${name}: ${sel.stderr}`)
+        assert.equal(sel.stdout.trim().split('\n').pop(), 'UPDATE_DOCS_TARGET agents')
+        const w = run(bash, root, fences[1], dir)
+        assert.equal(w.status, 0, `${name}: ${w.stderr}`)
+        assert.equal(w.stdout.trim().split('\n').pop(), 'UPDATE_DOCS_SECTION_RESULT appended')
+      }
+    })
+
+    it(`[${bash}] 不正な SKILL_DIR は exit 1 で止まり、AGENTS.md も区間の中身のファイルも変えない`, () => {
+      const root = makeRepo('skills')
+      const parent = dirname(root)
+      const good = skillDirOf.get(root)
+      const noMd = makeSkillDir(join(parent, 'nomd'), { skillMd: false })
+      const other = makeSkillDir(join(parent, 'x'), { name: 'other' })
+      const bad = [
+        '<このスキルの SKILL.md があるディレクトリの絶対パス>',
+        'skills/update-docs', './skills/update-docs', 'update-docs',
+        `${good}/..`, `${dirname(good)}/../trusted/update-docs`, `${dirname(good)}/./update-docs`, `${good}/.`,
+        `${good}\nx`, `${good}<`, `${good}>`, `${good}//`,
+        other, noMd,
+      ]
+      for (const dir of bad) {
+        prepare(root)
+        for (const f of fences) {
+          const r = run(bash, root, f, dir)
+          assert.equal(r.status, 1, `${JSON.stringify(dir)}: ${r.stderr}`)
+          assert.match(r.stderr, /エラー/)
+        }
+        assert.equal(readFileSync(join(root, 'AGENTS.md'), 'utf8'), '# AGENTS.md\n')
+        assert.equal(readFileSync(join(root, '_', 'update-docs-section.md'), 'utf8'), section)
+      }
+      // 片方のスクリプトだけ欠けた SKILL_DIR。select-target.sh が無ければ書き込み前に止まる。
+      const noSel = makeSkillDir(join(parent, 'nosel'), { scripts: ['agents-section.sh'] })
+      const noSec = makeSkillDir(join(parent, 'nosec'), { scripts: ['select-target.sh'] })
+      prepare(root)
+      assert.equal(run(bash, root, fences[0], noSel).status, 1)
+      assert.equal(run(bash, root, fences[1], noSel).status, 1)
+      assert.equal(run(bash, root, fences[1], noSec).status, 1)
+      assert.equal(readFileSync(join(root, 'AGENTS.md'), 'utf8'), '# AGENTS.md\n')
     })
   }
 })
