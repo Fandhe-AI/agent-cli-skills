@@ -23,7 +23,7 @@ test('reassign-sub-issue.sh が読めなければ source は非ゼロで止ま�
   try {
     for (const f of ['reassign-lib.sh', 'reassign-sub-issue.sh']) copyFileSync(join(src, f), join(d, f))
     chmodSync(join(d, 'reassign-sub-issue.sh'), 0o000)
-    const r = spawnSync('bash', ['-c', `REASSIGN_LIB='${d}/reassign-lib.sh'; source "$REASSIGN_LIB" || exit 1; echo reached`], { encoding: 'utf8' })
+    const r = spawnSync('bash', ['-c', 'REASSIGN_LIB="$1/reassign-lib.sh"; source "$REASSIGN_LIB" || exit 1; echo reached', 'bash', d], { encoding: 'utf8' })
     assert.equal(r.status, 1, r.stderr)
     assert.match(r.stderr, /を読めない/)
     assert.doesNotMatch(r.stdout, /reached/)

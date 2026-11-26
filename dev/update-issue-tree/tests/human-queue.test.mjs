@@ -395,7 +395,7 @@ for (const [name, mutate, called] of [
 
 test('Step 9 のフェンスはプレースホルダの置き忘れ・ルートの形式の誤り・SKILL_DIR の不備・スクリプトの欠落で exit 1 にし、gh を呼ばない（スクリプトを探してから対象リポジトリを決める）', { skip: runSkip }, () => {
   for (const [name, mk] of [
-    ['ROOT_NUMBER の置き忘れ', (ctx) => step9Fence().replace(/^SKILL_DIR='[^'\n]*'$/m, `SKILL_DIR='${ctx.skillDir}'`)],
+    ['ROOT_NUMBER の置き忘れ', (ctx) => fillSkillDir(step9Fence(), ctx.skillDir)],
     ['SKILL_DIR の置き忘れ', (ctx) => fill(step9Fence(), ROOT)],
     ['ルートが正整数でない', (ctx) => fill(step9Fence(), '1;id', ctx.skillDir)],
     ['ルートが 0 で始まる', (ctx) => fill(step9Fence(), '0100', ctx.skillDir)],

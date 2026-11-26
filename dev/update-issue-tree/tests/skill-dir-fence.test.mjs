@@ -18,7 +18,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { trackTmp } from './lib/tmp-track.mjs'
-import { SCRIPTS_SRC, SKILL_MD, canonicalBlock, makeSkillDir, plantDecoys } from './lib/skill-dir.mjs'
+import { SCRIPTS_SRC, SKILL_MD, canonicalBlock, fillSkillDir, makeSkillDir, plantDecoys } from './lib/skill-dir.mjs'
 
 const MD = readFileSync(SKILL_MD, 'utf8')
 const ALL = [...MD.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]).filter((f) => f.includes("SKILL_NAME='update-issue-tree'"))
@@ -77,7 +77,7 @@ const ghLog = (sb) => (existsSync(sb.log) ? readFileSync(sb.log, 'utf8').split('
 
 function run(sb, [name, fence, pre], skillDirValue, { shell = ['bash', '-c'] } = {}) {
   let f = name === 'Step 9' ? step9Fill(fence) : fence
-  f = f.replace(/^SKILL_DIR='[^']*'$/m, () => `SKILL_DIR='${skillDirValue}'`)
+  f = fillSkillDir(f, skillDirValue)
   const e = { PATH: `${sb.bin}:${process.env.PATH}`, HOME: join(sb.dir, 'home'), GH_CONFIG_DIR: join(sb.dir, 'ghconf'), GH_TOKEN: '', GITHUB_TOKEN: '' }
   const w = spawnSync('bash', ['-c', 'command -v gh'], { encoding: 'utf8', env: e }).stdout.trim()
   assert.equal(w, join(sb.bin, 'gh'), '偽 gh を指していない')
