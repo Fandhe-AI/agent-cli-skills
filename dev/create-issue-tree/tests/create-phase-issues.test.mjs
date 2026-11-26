@@ -48,6 +48,13 @@ function newDb(extra = {}) {
   }
 }
 
+// depends_on_issues が指すツリー外の既存 issue を db に足す（newDb の issues を置き換えない。既定の DB には入れない:
+// issue の件数・milestone を全件で見るテストがあるため）
+function withIssues(d, nums, extra = {}) {
+  for (const n of nums) d.issues[String(n)] = { number: n, title: `chore: 既存 ${n}`, body: '', labels: [], milestone: null, state: 'open', ...extra }
+  return d
+}
+
 function setup(db = newDb()) {
   const dir = mkdtempSync(join(tmpdir(), 'cpi-'))
   const bin = join(dir, 'bin')
@@ -206,7 +213,7 @@ function depsOf(body) {
 }
 
 test('(d) 複数の依存はすべて末尾の ## 前提 の行頭 - #N に出て、implement-issue-tree の依存抽出がその番号だけを拾う', () => {
-  const ctx = setup()
+  const ctx = setup(withIssues(newDb(), [9999, 77, 5]))
   try {
     const fenced = '## 概要\n\n````md\n```\n## 前提\n- #9\n```\n````\n\n~~~\n## 前提\n- #8\n~~~\n\n## 前提条件\n\n- #7 の画面\n'
     const spec = {
@@ -327,7 +334,7 @@ test('(e1) 小数・指数の表記の issue 番号は child・sub とも gh を
     } finally { cleanup(ctx) }
   }
   // 対照: 同じ位置の整数表記は通り、本文には - #N だけが出る
-  const ctx = setup()
+  const ctx = setup(withIssues(newDb(), [5, 7]))
   try {
     const r = run(ctx, { spec: `{${P},"children":[{"title":"feat: A","body":"a"},{"title":"feat: B","body":"b","depends_on":["c0"],"depends_on_issues":[5],"subs":[${sub(',"depends_on":["c1.s0"],"depends_on_issues":[7]')}]}]}` })
     assert.equal(r.status, 0, r.stderr)
@@ -838,7 +845,7 @@ test('(n) SKILL.md の Step 4・Step 5 に題名・本文をシェルへ埋め�
   // spec の例は実際にスクリプトの検証を通る
   const json = [...stepSection(md, 4).matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1])
   assert.equal(json.length, 1)
-  const ctx = setup()
+  const ctx = setup(withIssues(newDb(), [123]))
   try {
     writeFileSync(ctx.spec, json[0])
     const r = run(ctx)
@@ -952,7 +959,7 @@ const KEY_SPEC = () => ({
 
 test('(q) sub の depends_on に書いた先行する child は、その作成時の番号で ## 前提 に出る。親には依存を書かない', () => {
   for (const bash of BASHES) {
-    const ctx = setup()
+    const ctx = setup(withIssues(newDb(), [42]))
     try {
       const r = run(ctx, { spec: KEY_SPEC(), bash })
       assert.equal(r.status, 0, r.stderr)
@@ -986,7 +993,7 @@ test('(q2) 廃止した depends_on_children（child・sub とも）は新しい�
     } finally { cleanup(ctx) }
   }
   // 作成済みの sub の依存を変えた再実行は食い違いとして止める
-  const ctx = setup()
+  const ctx = setup(withIssues(newDb(), [42]))
   try {
     assert.equal(run(ctx, { spec: KEY_SPEC() }).status, 0)
     const changed = KEY_SPEC()
@@ -1088,7 +1095,7 @@ test('(p2) 受け付けた本文は、実物の抽出（兄弟の表つき）で
       },
     ],
   }
-  const ctx = setup()
+  const ctx = setup(withIssues(newDb(), [42]))
   try {
     const r = run(ctx, { spec })
     assert.equal(r.status, 0, r.stderr)
@@ -1355,7 +1362,7 @@ test('(v) 依存の表: 参照元（末端の child・sub を持つ child・sub�
     for (const k of order.slice(1)) if (!from.has(k)) assert.ok(!byTitle(d, refTitle(k)).body.includes('## 前提'), `${k} に依存が付いた`)
   }
   // 1 回の実行
-  const ctx = setup()
+  const ctx = setup(withIssues(newDb(), [42]))
   try {
     const r = run(ctx, { spec })
     assert.equal(r.status, 0, r.stderr)
@@ -1369,7 +1376,7 @@ test('(v) 依存の表: 参照元（末端の child・sub を持つ child・sub�
   const firstSubRow = cells.find((c) => c.from.includes('.s')).from
   for (const stopAt of [cells[0].from, firstSubRow]) {
     const k = order.indexOf(stopAt) + 1
-    const ctx2 = setup(newDb({ fail: { create: [k] } }))
+    const ctx2 = setup(withIssues(newDb({ fail: { create: [k] } }), [42]))
     try {
       const first = run(ctx2, { spec })
       assert.equal(first.status, 3, `${stopAt}: ${first.stderr}`)
@@ -2186,4 +2193,165 @@ test('(al) 検証のフェンスは状態ファイルの番号の重複（別の
       assert.match(v.stdout, new RegExp(`^不一致: .*#${to}`, 'm'), name)
     }
   } finally { cleanup(ctx) }
+})
+
+// ---- depends_on_issues の参照先の確認（最初の書き込みより前）----
+// spec の検証は番号の形しか見ないので、PR の番号を書いても起票・紐付けが通り、`## 前提` に PR が載っていた（Step 7 の
+// 人の作業の表は前提が PR だと止まる）。スクリプトは最初の書き込みの前に参照先を 1 件ずつ読み、対象リポジトリの issue
+// （PR ではない。open・closed は問わない）でなければ、その番号を書いた要素のパスを出して止める
+
+// 参照先の spec: 同じ番号を child と sub の 2 か所に書く（取得が 1 回であることと、パスが両方出ることを見る）
+const DEP_SPEC = (n) => ({
+  phase: { ...PHASE },
+  children: [
+    node('feat: A', { depends_on_issues: [n] }),
+    node('feat: 親 B', { subs: [node('feat: b0'), node('feat: b1', { depends_on_issues: [n] })] }),
+  ],
+})
+const DEP_PATHS = ['children[0].depends_on_issues', 'children[1].subs[1].depends_on_issues']
+const issueGets = (ctx, n) => ghCalls(ctx).filter((a) => a[0] === 'api' && a.includes(`repos/o/r/issues/${n}`)).length
+const assertNoWrites = (ctx, r, name) => {
+  assert.deepEqual(writes(ctx), [], `${name}: 書き込んだ`)
+  assert.deepEqual(db(ctx).ops, [], `${name}: 作成・紐付けした`)
+  assert.ok(!existsSync(ctx.state), `${name}: 状態ファイルを作った`)
+  assert.ok(!existsSync(`${ctx.state}.lock`), `${name}: ロックが残った`)
+  assert.deepEqual(r.leftovers, [], `${name}: 一時ファイルが残った`)
+}
+const EXT = 77
+
+test('(dep1) depends_on_issues の参照先が PR・別リポジトリなら、書き込み 0 件で exit 1 にし、その番号を書いた要素のパスをすべて出す', () => {
+  for (const bash of BASHES) {
+    for (const [name, extra, why] of [
+      ['PR', { pr: true }, /PR である/],
+      ['別リポジトリ', { raw: { repository_url: 'https://api.github.com/repos/o/other' } }, /対象リポジトリの issue ではない/],
+      ['repository_url が無い', { rawOmit: ['repository_url'] }, /対象リポジトリの issue ではない/],
+    ]) {
+      const ctx = setup(withIssues(newDb(), [EXT], extra))
+      try {
+        const r = run(ctx, { spec: DEP_SPEC(EXT), bash })
+        assert.equal(r.status, 1, `${name} [${bash}]: ${r.stderr}`)
+        for (const p of DEP_PATHS) assert.ok(r.stderr.includes(p), `${name}: ${p} が出ていない: ${r.stderr}`)
+        assert.match(r.stderr, new RegExp(`#${EXT} は`), name)
+        assert.match(r.stderr, why, name)
+        assert.match(r.stderr, /書き込みは行っていません/, name)
+        assert.equal(issueGets(ctx, EXT), 1, `${name}: 同じ番号を 2 回以上読んだ`)
+        assertNoWrites(ctx, r, name)
+      } finally { cleanup(ctx) }
+    }
+  }
+})
+
+test('(dep2) depends_on_issues の参照先を読めない（存在しない・取得の失敗）、応答の形が崩れている（番号の食い違い・number が無い）なら、書き込み 0 件で exit 3', () => {
+  for (const bash of BASHES) {
+    for (const [name, mk, why] of [
+      ['存在しない番号', () => newDb(), /読めません/],
+      ['取得の失敗', () => withIssues(newDb({ fail: { issueGet: [EXT] } }), [EXT]), /読めません/],
+      ['応答の番号の食い違い', () => withIssues(newDb({ fail: { issueWrongNumber: [EXT] } }), [EXT]), /応答の番号が違う/],
+      ['応答の number が無い', () => withIssues(newDb(), [EXT], { rawOmit: ['number'] }), /応答の番号が違う/],
+    ]) {
+      const ctx = setup(mk())
+      try {
+        const r = run(ctx, { spec: DEP_SPEC(EXT), bash })
+        assert.equal(r.status, 3, `${name} [${bash}]: ${r.stderr}`)
+        for (const p of DEP_PATHS) assert.ok(r.stderr.includes(p), `${name}: ${p} が出ていない: ${r.stderr}`)
+        assert.match(r.stderr, new RegExp(`#${EXT} `), name)
+        assert.match(r.stderr, why, name)
+        assert.match(r.stderr, /書き込みは行っていません/, name)
+        assert.equal(issueGets(ctx, EXT), 1, `${name}: 同じ番号を 2 回以上読んだ`)
+        assertNoWrites(ctx, r, name)
+      } finally { cleanup(ctx) }
+    }
+  }
+})
+
+test('(dep3) 参照先の応答が JSON でない・配列なら、書き込み 0 件で exit 3（判定できない値は中止側に倒す）', () => {
+  // 偽 gh の応答を差し替えるため、issues/<EXT> の GET だけを横取りして固定の文字列を返す（横取りした呼び出しはログに残らない）
+  for (const [name, body] of [['JSON でない', 'not json'], ['配列', '[]'], ['空', '']]) {
+    const ctx = setup(withIssues(newDb(), [EXT]))
+    try {
+      writeFileSync(join(ctx.bin, 'gh'), `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = "repos/o/r/issues/${EXT}" ]; then printf '%s' '${body}'; exit 0; fi\ndone\nexec "${process.execPath}" "${FAKE_GH}" "$@"\n`, { mode: 0o755 })
+      const r = run(ctx, { spec: DEP_SPEC(EXT) })
+      assert.equal(r.status, 3, `${name}: ${r.stderr}`)
+      for (const p of DEP_PATHS) assert.ok(r.stderr.includes(p), `${name}: ${p} が出ていない: ${r.stderr}`)
+      assert.match(r.stderr, /書き込みは行っていません/, name)
+      assertNoWrites(ctx, r, name)
+    } finally { cleanup(ctx) }
+  }
+})
+
+test('(dep4) 対照: 参照先が open・closed の issue なら従来どおり作成し、## 前提 に出る。同じ番号の取得は 1 回', () => {
+  for (const bash of BASHES) {
+    for (const state of ['open', 'closed']) {
+      const ctx = setup(withIssues(newDb(), [EXT], { state }))
+      try {
+        const r = run(ctx, { spec: DEP_SPEC(EXT), bash })
+        assert.equal(r.status, 0, `${state} [${bash}]: ${r.stderr}`)
+        const d = db(ctx)
+        assert.ok(byTitle(d, 'feat: A').body.endsWith(`\n## 前提\n\n- #${EXT}\n`), state)
+        assert.ok(byTitle(d, 'feat: b1').body.endsWith(`\n## 前提\n\n- #${EXT}\n`), state)
+        assert.equal(issueGets(ctx, EXT), 1, `${state}: 同じ番号を 2 回以上読んだ`)
+        // 参照先の確認は最初の書き込みより前
+        const calls = ghCalls(ctx)
+        const firstWrite = calls.findIndex((a) => (a[0] === 'label' && a[1] === 'create') || (a[0] === 'issue' && a[1] === 'create'))
+        const get = calls.findIndex((a) => a[0] === 'api' && a.includes(`repos/o/r/issues/${EXT}`))
+        assert.ok(get >= 0 && get < firstWrite, `${state}: 参照先の確認が書き込みより後`)
+        assert.equal(r.lastLine, `result=created root=${ROOT} phase=1 phase_number=${byTitle(d, PHASE.title).number} children=2`)
+      } finally { cleanup(ctx) }
+    }
+  }
+})
+
+test('(dep5) 再開: 途中で止まった後に参照先が PR になっていれば、これから作る要素の分だけで止め（新たな書き込み 0 件で exit 1）、その要素の spec を直せば進む', () => {
+  for (const bash of BASHES) {
+    // 5 回目の作成（feat: b1）で止める（作成順は Phase 親 → A → 親 B → b0 → b1）。depends_on_issues を持つ A は作成済みで
+    // 状態ファイルにあり、b1 は未作成。再開で確かめるのは b1 の分だけ
+    const ctx = setup(withIssues(newDb({ fail: { create: [5] } }), [EXT]))
+    try {
+      const first = run(ctx, { spec: DEP_SPEC(EXT), bash })
+      assert.equal(first.status, 3, first.stderr)
+      assert.match(readFileSync(ctx.state, 'utf8'), /"key":"c0"/, '前提: A は作成済み')
+      const stateBefore = readFileSync(ctx.state, 'utf8')
+      const opsBefore = db(ctx).ops.length
+      patchDb(ctx, (d) => { d.fail = {}; d.issues[String(EXT)].pr = true })
+      writeFileSync(ctx.logPath, '')
+      const r = run(ctx, { bash })
+      assert.equal(r.status, 1, r.stderr)
+      assert.ok(r.stderr.includes(DEP_PATHS[1]), `${DEP_PATHS[1]} が出ていない: ${r.stderr}`)
+      assert.ok(!r.stderr.includes(DEP_PATHS[0]), `作成済みの ${DEP_PATHS[0]} まで確かめた: ${r.stderr}`)
+      assert.match(r.stderr, /PR である/)
+      assert.deepEqual(writes(ctx), [], '再開で書き込んだ')
+      assert.equal(db(ctx).ops.length, opsBefore, '再開で作成・紐付けした')
+      assert.equal(readFileSync(ctx.state, 'utf8'), stateBefore, '状態ファイルを変えた')
+      assert.ok(!existsSync(`${ctx.state}.lock`), 'ロックが残った')
+      // 未作成の b1 の spec は直せる。PR の番号を外せば、同じ状態ファイルで最後まで進む
+      const fixed = DEP_SPEC(EXT)
+      delete fixed.children[1].subs[1].depends_on_issues
+      writeFileSync(ctx.logPath, '')
+      const again = run(ctx, { spec: fixed, bash })
+      assert.equal(again.status, 0, again.stderr)
+      assert.equal(issueGets(ctx, EXT), 0, '作成済みの要素の分を読んだ')
+      assert.equal(byTitle(db(ctx), 'feat: b1').body, node('feat: b1').body)
+    } finally { cleanup(ctx) }
+  }
+})
+
+test('(dep6) 再開: depends_on_issues を持つ要素がすべて作成済みなら、参照先を読まない（後から読めなくなっても再開が進む）', () => {
+  for (const bash of BASHES) {
+    // 3 回目の作成（親 B）で止める。depends_on_issues を持つのは作成済みの A だけ
+    const spec = DEP_SPEC(EXT)
+    delete spec.children[1].subs[1].depends_on_issues
+    const ctx = setup(withIssues(newDb({ fail: { create: [3] } }), [EXT]))
+    try {
+      const first = run(ctx, { spec, bash })
+      assert.equal(first.status, 3, first.stderr)
+      assert.equal(issueGets(ctx, EXT), 1, '前提: 1 回目は A の分を読んだ')
+      assert.ok(byTitle(db(ctx), 'feat: A').body.endsWith(`\n## 前提\n\n- #${EXT}\n`), '前提: A は作成済み')
+      // 参照先を消す（偽 gh は 404 を返す）。作成済みの A の spec は変えられないので、確かめ直すと再開が進めなくなる
+      patchDb(ctx, (d) => { d.fail = {}; delete d.issues[String(EXT)] })
+      writeFileSync(ctx.logPath, '')
+      const r = run(ctx, { bash })
+      assert.equal(r.status, 0, r.stderr)
+      assert.equal(issueGets(ctx, EXT), 0, '作成済みの要素の分を読んだ')
+    } finally { cleanup(ctx) }
+  }
 })
