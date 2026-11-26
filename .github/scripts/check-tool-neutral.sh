@@ -17,14 +17,16 @@
 #      信頼済みのスキルを別の場所から読んでいても checkout のコードが実行されるため。
 #      照合付きの探索かを機械的に判定できないので、cwd 相対パスの出現そのものを検出する。
 #      正しい書き方は SKILL.md のディレクトリ基準（.claude/rules/tool-neutral-skills.md）。
-#      直す issue 番号つきの許可リスト（SCRIPT_LAYOUT_PENDING）にあるスキルの一致は
-#      violations に数えず pending に数える。許可リストにあるのに一致が 0 件のスキルは
-#      stale として violations に数える（直した issue が自分の行を外す）。
+#      許可リスト（tool-neutral-script-layout-pending.txt。1 行 =「issue番号|ファイル|行の内容」）に
+#      ファイルと行の内容（前後の空白を除く）の両方が一致する出現だけを pending に数え、
+#      それ以外の出現は violations に数える（移行中のスキルに新しい出現が混ざっても止まる）。
+#      スキルが存在するのに一致しない許可行は stale として violations に数える
+#      （直した issue が自分の行を外す）。別の一覧は環境変数 TOOL_NEUTRAL_PENDING_FILE で指す。
 # 境界: 節の中身の妥当性は見ない（レビューで見る）。除外スキルは検査しない。
 # 許可: 行内に <!-- tool-neutral: allow --> がある行は違反に数えず allowed に数える。
 # 出力: 違反ごとに「<相対パス>:<行>: <検出語>」、欠落ごとに「<相対パス>: missing sandbox section」、
 #   一致ごとに「<相対パス>:<行>: script-layout-search」（許可リストにあれば末尾に
-#   「(pending #<番号>)」）、stale ごとに「skills/<名>: stale script-layout allowlist (#<番号>)」、
+#   「(pending #<番号>)」）、stale ごとに「<相対パス>: stale script-layout allowlist (#<番号>)」、
 #   最後に TOOL_NEUTRAL_RESULT violations=<N> missing_sandbox=<M> allowed=<K> pending=<P>。
 # 終了コード: 既定（警告モード）は 0。--strict は N+M >= 1 で 1。
 #   使い方の誤りと、grep / find / awk 自体の失敗は 2（検出なしに倒さない = fail-closed）。
@@ -41,13 +43,12 @@ export LC_ALL=C
 # 適用されるため検査する（.claude/rules/tool-neutral-skills.md「適用範囲と例外」）。
 EXCLUDED="implement-issue-tree init-claude update-claude"
 MARKER='<!-- tool-neutral: allow -->'
-# script-layout-search の許可リスト。1 行 =「スキル名 #issue番号」。
-# 兄弟 issue が自分の行だけを消すので、スキル名ごとに 1 行にする（コンフリクトを避ける）。
-SCRIPT_LAYOUT_PENDING='
-create-issue-tree #947
-update-issue-tree #948
-update-docs #949
-'
+# script-layout-search の許可リスト（1 行 =「issue番号|ファイル|行の内容」。内容は前後の空白を除く）。
+# 兄弟 issue が自分の行だけを消すので、1 出現ごとに 1 行にする（コンフリクトを避ける）。
+PENDING_FILE="${TOOL_NEUTRAL_PENDING_FILE:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tool-neutral-script-layout-pending.txt}"
+[ -f "${PENDING_FILE}" ] || { echo "check-tool-neutral: 許可リストが無い: ${PENDING_FILE}" >&2; exit 2; }
+SCRIPT_LAYOUT_PENDING="$(cat "${PENDING_FILE}")" || { echo "check-tool-neutral: 許可リストを読めない" >&2; exit 2; }
+SCRIPT_LAYOUT_PENDING="${SCRIPT_LAYOUT_PENDING//$'\r'/}"
 TAB="$(printf '\t')"
 NL='
 '
@@ -146,28 +147,46 @@ while IFS= read -r dir; do
     die "sandbox 見出しの grep が exit ${rc}: ${dir}/SKILL.md"
   fi
 
-  # 許可リストの issue 番号（無ければ空）。
-  pending_issue=""
-  while IFS=' ' read -r pname pissue; do
-    [ "${pname}" = "${skill}" ] && pending_issue="${pissue}"
-  done <<EOT_PENDING
-${SCRIPT_LAYOUT_PENDING}
-EOT_PENDING
+  skill_matched="${NL}"
   skill_layout_hits=0
 
   while IFS= read -r file; do
     [ -n "${file}" ] || continue
-    # コードフェンスの中の cwd 相対な同梱スクリプトの探索（行番号を得る）。
+    # コードフェンスの中の cwd 相対な同梱スクリプトの探索（行番号と行の内容を得る）。
+    # 開始フェンスの記号と長さを覚え、同じ記号で同じ長さ以上の閉じ行でだけ抜ける。
     # 閉じ忘れたフェンスはファイル末尾まで中として扱う（検出が増える側に倒す）。
     layout_lines="$(awk '
-      /^[ \t]*(```|~~~)/ { infence = !infence; next }
-      infence && /(^|[[:space:]"\047=(])(\.\/)?(\.agents\/|\.claude\/)?skills\/[a-z0-9][a-z0-9-]*\/scripts\// { print NR }
+      { line = $0; sub(/\r$/, "", line) }
+      !infence && match(line, /^[ \t]*(```+|~~~+)/) {
+        run = substr(line, RSTART, RLENGTH); gsub(/[ \t]/, "", run)
+        fch = substr(run, 1, 1); flen = length(run); infence = 1; next
+      }
+      infence && match(line, /^[ \t]*(```+|~~~+)[ \t]*$/) {
+        run = substr(line, RSTART, RLENGTH); gsub(/[ \t]/, "", run)
+        if (substr(run, 1, 1) == fch && length(run) >= flen) infence = 0
+        next
+      }
+      infence && line ~ /(^|[[:space:]"\047=(])(\.\/)?(\.agents\/|\.claude\/)?skills\/[a-z0-9][a-z0-9-]*\/scripts\// {
+        t = line; sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+        print NR "\t" t
+      }
     ' "${file}")" || die "awk が失敗: ${file}"
-    while IFS= read -r ln; do
+    while IFS="${TAB}" read -r ln ltext; do
       [ -n "${ln}" ] || continue
       skill_layout_hits=$((skill_layout_hits + 1))
+      pending_issue=""
+      while IFS='|' read -r pissue ppath ptext; do
+        [ -n "${pissue}" ] || continue
+        if [ "${ppath}" = "${file}" ] && [ "${ptext}" = "${ltext}" ]; then
+          pending_issue="${pissue}"
+          skill_matched="${skill_matched}${pissue}|${ppath}|${ptext}${NL}"
+          break
+        fi
+      done <<EOT_PENDING
+${SCRIPT_LAYOUT_PENDING}
+EOT_PENDING
       if [ -n "${pending_issue}" ]; then
-        out="${out}${file}:${ln}: script-layout-search (pending ${pending_issue})${NL}"
+        out="${out}${file}:${ln}: script-layout-search (pending #${pending_issue})${NL}"
         pending=$((pending + 1))
       else
         out="${out}${file}:${ln}: script-layout-search${NL}"
@@ -216,11 +235,20 @@ EOT_TERMS
 ${files}
 EOT_FILES
 
-  # 許可リストにあるのに一致が無い = 直したのに行を外し忘れている。
-  if [ -n "${pending_issue}" ] && [ "${skill_layout_hits}" -eq 0 ]; then
-    out="${out}skills/${skill}: stale script-layout allowlist (${pending_issue})${NL}"
-    violations=$((violations + 1))
-  fi
+  # 許可リストにあるのに一致が無い行 = 直したのに行を外し忘れている。
+  while IFS='|' read -r pissue ppath ptext; do
+    [ -n "${pissue}" ] || continue
+    case "${ppath}" in "skills/${skill}/"*) ;; *) continue ;; esac
+    case "${skill_matched}" in
+      *"${NL}${pissue}|${ppath}|${ptext}${NL}"*) ;;
+      *)
+        out="${out}${ppath}: stale script-layout allowlist (#${pissue})${NL}"
+        violations=$((violations + 1))
+        ;;
+    esac
+  done <<EOT_STALE
+${SCRIPT_LAYOUT_PENDING}
+EOT_STALE
 done <<EOT_DIRS
 ${skill_dirs}
 EOT_DIRS

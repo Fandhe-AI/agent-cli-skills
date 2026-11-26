@@ -202,20 +202,74 @@ class CheckToolNeutralTest(unittest.TestCase):
         proc = run(self.root, "--strict")
         self.assertEqual(counts(proc)[0], 1, proc.stdout)
 
+    def pending_file(self, *lines: str) -> dict:
+        f = self.root / "pending.txt"
+        f.write_text("".join(line + "\n" for line in lines))
+        return {"TOOL_NEUTRAL_PENDING_FILE": str(f)}
+
+    def run_with(self, env: dict, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [BASH, str(SCRIPT), *args, str(self.root)],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={**os.environ, **env},
+        )
+
+    LOOP_LINES = (
+        "skills/a/scripts/x.sh \\",
+        ".agents/skills/a/scripts/x.sh \\",
+        ".claude/skills/a/scripts/x.sh; do",
+    )
+
     def test_layout_allowlist_pending(self) -> None:
-        self.skill("update-docs", CLEAN_BODY + LOOP_BASH)
-        proc = run(self.root, "--strict")
+        self.skill("a", CLEAN_BODY + LOOP_BASH)
+        env = self.pending_file(*(f"949|skills/a/SKILL.md|{t}" for t in self.LOOP_LINES))
+        proc = self.run_with(env, "--strict")
         self.assertEqual(proc.returncode, 0, proc.stdout)
         self.assertEqual(counts(proc), (0, 0, 0, 3))
         self.assertIn("script-layout-search (pending #949)", proc.stdout)
 
+    def test_layout_allowlist_new_match_is_violation(self) -> None:
+        # 許可済みの行があっても、同じスキルに混ざった新しい出現は違反に数える。
+        self.skill("a", CLEAN_BODY + LOOP_BASH + "```bash\nbash skills/a/scripts/new.sh\n```\n")
+        env = self.pending_file(*(f"949|skills/a/SKILL.md|{t}" for t in self.LOOP_LINES))
+        proc = self.run_with(env, "--strict")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(counts(proc), (1, 0, 0, 3))
+
     def test_layout_allowlist_stale(self) -> None:
-        self.skill("update-docs", CLEAN_BODY)  # 直したのに許可リストが残っている
-        proc = run(self.root, "--strict")
+        self.skill("a", CLEAN_BODY)  # 直したのに許可行が残っている
+        env = self.pending_file("949|skills/a/SKILL.md|bash skills/a/scripts/x.sh")
+        proc = self.run_with(env, "--strict")
         self.assertEqual(proc.returncode, 1, proc.stdout)
         self.assertEqual(counts(proc), (1, 0, 0, 0))
-        self.assertIn("skills/update-docs: stale script-layout allowlist (#949)", proc.stdout)
-        self.assertNotIn("create-issue-tree", proc.stdout)  # ディレクトリが無ければ報告しない
+        self.assertIn("skills/a/SKILL.md: stale script-layout allowlist (#949)", proc.stdout)
+        # スキルのディレクトリが無ければ報告しない
+        env = self.pending_file("949|skills/zzz/SKILL.md|bash skills/zzz/scripts/x.sh")
+        self.assertEqual(counts(self.run_with(env, "--strict")), (0, 0, 0, 0))
+
+    def test_fence_length_and_char(self) -> None:
+        # 4 個のフェンスの中の 3 個の行や、異なる記号の行は閉じにならない。
+        body = (
+            CLEAN_BODY
+            + "````md\n```bash\nbash skills/a/scripts/x.sh\n```\nbash skills/a/scripts/y.sh\n````\n"
+            + "~~~bash\n```\nbash skills/a/scripts/z.sh\n~~~\n"
+            + "外: bash skills/a/scripts/out.sh\n"
+        )
+        self.skill("a", body)
+        proc = run(self.root, "--strict")
+        self.assertEqual(counts(proc), (3, 0, 0, 0), proc.stdout)
+        self.assertNotIn("out.sh", proc.stdout)
+
+    def test_crlf_skill_md(self) -> None:
+        d = self.root / "skills" / "a"
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_bytes(
+            (CLEAN_BODY + "```bash\nbash skills/a/scripts/x.sh\n```\n").replace("\n", "\r\n").encode()
+        )
+        proc = run(self.root, "--strict")
+        self.assertEqual(counts(proc), (1, 0, 0, 0), proc.stdout)
 
     def test_canonical_fence_behaviour(self) -> None:
         text = RULE.read_text()
@@ -287,7 +341,8 @@ class CheckToolNeutralTest(unittest.TestCase):
             rc, ran = exec_with(value)
             self.assertEqual((rc, ran), (1, False), repr(value))
 
-    def test_real_repo_is_clean_with_expected_pending(self) -> None:
+    def test_real_repo_matches_live_allowlist(self) -> None:
+        # 実リポジトリは稼働中の許可リストと整合している（行の追加・削除に依存しない）。
         proc = subprocess.run(
             [BASH, str(SCRIPT), "--strict", str(REPO_ROOT)],
             capture_output=True,
@@ -297,9 +352,12 @@ class CheckToolNeutralTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout)
         v, m, _a, pending = counts(proc)
         self.assertEqual((v, m), (0, 0))
-        self.assertGreater(pending, 0)
-        names = set(re.findall(r"^skills/([^/]+)/.*script-layout-search \(pending", proc.stdout, re.MULTILINE))
-        self.assertEqual(names, {"create-issue-tree", "update-issue-tree", "update-docs"})
+        listed = [
+            ln
+            for ln in (SCRIPT.parent / "tool-neutral-script-layout-pending.txt").read_text().splitlines()
+            if ln.strip()
+        ]
+        self.assertEqual(pending, len(listed))
 
 
 if __name__ == "__main__":

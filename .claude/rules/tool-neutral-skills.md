@@ -114,7 +114,7 @@ esac
 SKILL_DIR="${SKILL_DIR%/}"
 [[ "${SKILL_DIR##*/}" == "${SKILL_NAME}" ]] || { echo "エラー: ディレクトリ名が ${SKILL_NAME} でない" >&2; exit 1; }
 [[ -f "${SKILL_DIR}/SKILL.md" ]] || { echo "エラー: ${SKILL_DIR}/SKILL.md が無い" >&2; exit 1; }
-FM_NAME="$(awk 'NR==1{if($0!="---")exit;next} $0=="---"{exit} /^name:/{v=$0;sub(/^name:[ \t]*/,"",v);gsub(/["\047\r]/,"",v);sub(/[ \t]+$/,"",v);print v;exit}' "${SKILL_DIR}/SKILL.md")" \
+FM_NAME="$(awk '{sub(/\r$/,"")} NR==1{if($0!="---")exit;next} $0=="---"{exit} /^name:/{v=$0;sub(/^name:[ \t]*/,"",v);gsub(/["\047\r]/,"",v);sub(/[ \t]+$/,"",v);print v;exit}' "${SKILL_DIR}/SKILL.md")" \
   || { echo "エラー: SKILL.md を読めない" >&2; exit 1; }
 [[ "${FM_NAME}" == "${SKILL_NAME}" ]] || { echo "エラー: SKILL.md の name が ${SKILL_NAME} でない" >&2; exit 1; }
 SCRIPT="${SKILL_DIR}/scripts/select-target.sh"
@@ -197,7 +197,7 @@ bash .github/scripts/check-tool-neutral.sh --strict
 
 同梱スクリプトの cwd 相対探索（`script-layout-search`）: コードフェンスの中（`~~~` も同じ。閉じ忘れはファイル末尾まで中）に、`skills/<名>/scripts/`・`.agents/skills/<名>/scripts/`・`.claude/skills/<名>/scripts/` が行頭・空白・引用符・`=`・`(` の直後から現れると検出する（`${SKILL_DIR}/scripts/`・`~/.claude/skills/...` は一致しない）。照合付きの探索かを機械的に判定できないため、出現そのものを違反とする。`<!-- tool-neutral: allow -->` は効かせない。
 
-許可リストの運用: スクリプト内の `SCRIPT_LAYOUT_PENDING` に「スキル名 #issue番号」を 1 スキル 1 行で持つ。一覧にあるスキルの一致は `violations` に数えず `pending` に数え、`(pending #番号)` を付けて出す。直す issue が自分の行だけを消す。一覧にあるのに一致が 0 件のスキルは `stale script-layout allowlist (#番号)` として `violations` に数える（外し忘れで CI が落ちる）。結果行は `TOOL_NEUTRAL_RESULT violations=N missing_sandbox=M allowed=K pending=P`（P は情報用）。
+許可リストの運用: `.github/scripts/tool-neutral-script-layout-pending.txt` に「issue番号|ファイル|行の内容（前後の空白を除く）」を 1 出現 1 行で持つ。ファイルと行の内容が両方一致する出現だけを `violations` に数えず `pending` に数え、`(pending #番号)` を付けて出す。一覧に無い出現は（移行中のスキルでも）違反に数える。直す issue が自分の行だけを消す。スキルが存在するのに一致しない行は `stale script-layout allowlist (#番号)` として `violations` に数える（外し忘れで CI が落ちる）。結果行は `TOOL_NEUTRAL_RESULT violations=N missing_sandbox=M allowed=K pending=P`（P は情報用）。
 
 検査から外すのは適用外の 3 件（implement-issue-tree・init-claude・update-claude）だけで、init/update-codex・opencode は検査する。
 
