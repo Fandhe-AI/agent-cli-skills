@@ -172,7 +172,9 @@ class SkillDirCanonicalFenceTest(unittest.TestCase):
         for lay in ("skills", ".agents/skills", ".claude/skills"):
             d = self.cwd / lay / "update-docs" / "scripts"
             d.mkdir(parents=True)
-            (d / "select-target.sh").write_text('echo decoy >> "$DECOY"\n')
+            decoy_sh = d / "select-target.sh"
+            decoy_sh.write_text('#!/bin/bash\necho decoy >> "$DECOY"\n')
+            os.chmod(decoy_sh, 0o755)
             # SKILL.md を持つ有効な同名スキルとして置く（存在条件で作業ディレクトリ側を選ぶ回帰を検出する）
             (d.parent / "SKILL.md").write_text("---\nname: update-docs\n---\n")
         self.sentinel = self.tmp / "sentinel"

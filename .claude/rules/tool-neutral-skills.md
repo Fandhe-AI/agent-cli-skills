@@ -108,7 +108,7 @@ paths:
 - 信頼の範囲:
   - 保証すること: ツールが読み込んだスキルとして示した場所の隣の `scripts/` だけを実行し、作業ディレクトリ側の同名ファイルへすり替わらないこと（#929 の脅威）。
   - 保証しないこと: 読み込んだ場所そのものを未信頼の者が書き換えられる場合（その場所の SKILL.md・`scripts/`・symlink の参照先）と、読み込みから実行までの間の差し替え。その場所を書き換えられる者は SKILL.md の手順自体も書き換えられるので、同梱スクリプトの信頼はその SKILL.md の信頼と同じとする。symlink の解決先は照合しない（`realpath` 等で実体を確かめない）。
-  - 認証を使う Step を未信頼の checkout で動かす場合は、スキルを checkout の外（`-g` のユーザー領域等）から読み込む。
+  - 認証を使う Step を未信頼の checkout で動かす場合は、スキルを checkout の外（`-g` のユーザー領域等）から読み込み、symlink のリンク先を含めて SKILL.md と `scripts/` が未信頼の checkout から変更できない場所にあることを前提とする。
 - 移行: create-issue-tree・update-issue-tree・update-docs の既存のフェンスは #947〜#949 で正規形に直す。機械的な検出は、その後に #951 で足す。
 - 正規形（下のマーカー区間のフェンスを `.github/scripts/test_check_tool_neutral.py` が抜き出して実行する。`SKILL_NAME` とスクリプト名はスキルごとに直す）:
 
