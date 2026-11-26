@@ -182,17 +182,13 @@ for (const script of SCRIPTS) {
   })
 }
 
-// Step 7 の依存ファイル（tree-lib.sh・declared-deps-filter.jq）は human-blockers.sh の symlink を辿った実体のディレクトリ基準で読まれる。
-// SKILL.md の事前検証もその基準にそろえてあること（実体側のみは通し、リンク側のみは止める）を、実スクリプトの挙動と文面で確かめる。
+// Step 7 の依存ファイル（tree-lib.sh・declared-deps-filter.jq）は SKILL_DIR/scripts/ 直下のものだけを読む。
+// SKILL.md の事前検証もこの 6 ファイルの固定の一覧にそろえてあること（無ければ起票前に止める）を、実スクリプトの挙動と文面で確かめる。
 const REAL_SCRIPTS = join(dirname(SKILL_MD), 'scripts')
-function layout(dir, { real, link }) {
+const PREFLIGHT_FILES = ['create-phase-issues.sh', 'create-root-body.sh', 'merge-root-body.sh', 'human-blockers.sh', 'tree-lib.sh', 'declared-deps-filter.jq']
+function layout(dir, files) {
   const skill = makeSkillDir(join(dir, 'skill'), {})
-  const realDir = join(dir, 'real')
-  mkdirSync(realDir)
-  copyFileSync(join(REAL_SCRIPTS, 'human-blockers.sh'), join(realDir, 'human-blockers.sh'))
-  for (const f of real) copyFileSync(join(REAL_SCRIPTS, f), join(realDir, f))
-  for (const f of link) copyFileSync(join(REAL_SCRIPTS, f), join(skill, 'scripts', f))
-  symlinkSync(join(realDir, 'human-blockers.sh'), join(skill, 'scripts', 'human-blockers.sh'))
+  for (const f of files) copyFileSync(join(REAL_SCRIPTS, f), join(skill, 'scripts', f))
   return skill
 }
 function runReal(skill, work) {
@@ -201,27 +197,36 @@ function runReal(skill, work) {
   return { r, ghCalled: existsSync(log) }
 }
 
-test('(f) 依存ファイルが実体側のみ: 前提不備（exit 2）にならず gh の読み取りへ進む', () => {
+test('(f) 依存ファイルが SKILL_DIR/scripts に揃っている: 前提不備（exit 2）にならず gh の読み取りへ進む', () => {
   sandbox((dir, work) => {
-    const skill = layout(dir, { real: ['tree-lib.sh', 'declared-deps-filter.jq'], link: [] })
+    const skill = layout(dir, ['human-blockers.sh', 'tree-lib.sh', 'declared-deps-filter.jq'])
     const { r, ghCalled } = runReal(skill, work)
     assert.notEqual(r.status, 2, r.stderr)
     assert.ok(ghCalled)
   })
 })
 
-test('(g) 依存ファイルがリンク側のみ: 前提不備（exit 2）で止まり gh を呼ばない', () => {
-  sandbox((dir, work) => {
-    const skill = layout(dir, { real: [], link: ['tree-lib.sh', 'declared-deps-filter.jq'] })
-    const { r, ghCalled } = runReal(skill, work)
-    assert.equal(r.status, 2, r.stderr)
-    assert.ok(!ghCalled)
+for (const missing of ['tree-lib.sh', 'declared-deps-filter.jq']) {
+  test(`(g) ${missing} が SKILL_DIR/scripts に無い: 前提不備（exit 2）で止まり gh を呼ばない`, () => {
+    sandbox((dir, work) => {
+      const skill = layout(dir, ['human-blockers.sh', 'tree-lib.sh', 'declared-deps-filter.jq'].filter((f) => f !== missing))
+      const { r, ghCalled } = runReal(skill, work)
+      assert.equal(r.status, 2, r.stderr)
+      assert.ok(!ghCalled)
+    })
   })
-})
+}
 
-test('(h) SKILL.md の事前検証は依存ファイルを symlink 解決後の実体のディレクトリ基準で確かめると明記する', () => {
+test('(h) SKILL.md の事前検証は SKILL_DIR/scripts の 6 ファイルを -f と -r で確かめ、ファイル単位の symlink は扱わないと明記する', () => {
   const md = readFileSync(SKILL_MD, 'utf8')
-  assert.match(md, /`readlink` で 1 段ずつ実体まで辿り/)
-  assert.match(md, /実体のディレクトリにある `tree-lib\.sh` と `declared-deps-filter\.jq`/)
-  assert.match(md, /リンク側にだけある配置は/)
+  const line = md.split('\n').find((l) => l.startsWith('- 最初の書き込み（どの Step が最初になる経路でも'))
+  assert.ok(line, '事前検証の行が見つからない')
+  for (const f of PREFLIGHT_FILES) {
+    assert.ok(line.includes(`\`${f}\``), `事前検証に ${f} が無い`)
+    assert.ok(existsSync(join(REAL_SCRIPTS, f)), `同梱ファイルが実在しない: ${f}`)
+  }
+  assert.match(line, /`-f` 判定で通常ファイル/)
+  assert.match(line, /`-r` で読み取れる/)
+  assert.match(line, /ファイル単位の symlink は扱わず/)
+  assert.doesNotMatch(line, /readlink/)
 })
