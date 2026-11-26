@@ -46,7 +46,8 @@
 # 出力（stdout）: 人手 issue ごとに 1 行の JSON {"number":n,"title":"…","advances":k,"waiting_on":[…],"waiting_outside":[…]} を、
 #   waiting_on と waiting_outside がどちらも空のもの → どちらかが空でないもの、その中で advances の多い順、同じなら番号の小さい順に出し、最後に
 #   result=ok root=<n> open=<ツリーの open issue 数> humans=<人手 issue 数> repo=<渡された --repo のまま> を出す（humans=0 なら JSON の行は無い）。
-#   title は tree-lib.sh の CELL で変換し、[ と ] も文字参照にした題名（表のセルへそのまま入れられる）。失敗時は stdout に何も出さない。
+#   title は tree-lib.sh の CELL で変換し、[ と ] も文字参照にし、裸の URL の自動リンクを消す変換（`://` の : と www. の . を文字参照）も
+#   した題名（表のセルへそのまま入れられる。残る制約: メールアドレスは文字参照にしても mailto のリンクになる。外部サイトへの遷移ではないので許容）。失敗時は stdout に何も出さない。
 #
 # 終了コード: 0 数えた / 1 引数の誤り（gh は呼ばない）/ 2 前提不備（gh・jq が無い、スクリプトの symlink を実体まで辿れない、
 #              tree-lib.sh を読み込めない・読み込んだ tree-lib.sh が list_subs か CELL を定義していない、同梱の
@@ -307,8 +308,9 @@ PROG_BODY='
   | sort_by([(if (.waiting_on | length) + (.waiting_outside | length) == 0 then 0 else 1 end), -.advances, .number])
   | .[]'
 # 題名が表の中でリンク・画像にならないよう、CELL の変換の後に [ と ] も文字参照にする（CELL は update-issue-tree と揃える契約が
-# あるので変えない）
-TITLE_CELL="${CELL}"' | gsub("\\["; "&#91;") | gsub("\\]"; "&#93;")'
+# あるので変えない）。裸の URL も GFM の自動リンクでクリックできてしまうので、scheme の : を（直後が // のときだけ）&#58; に、
+# 大文字小文字を問わない www の . を &#46; にして自動リンクを消す（題名の他の : と . は読みやすさのため変えない）
+TITLE_CELL="${CELL}"' | gsub("\\["; "&#91;") | gsub("\\]"; "&#93;") | gsub(":(?=//)"; "&#58;") | gsub("(?<w>[Ww][Ww][Ww])\\."; "\(.w)&#46;")'
 RESULT=$({ printf '%s\n' "${NODES}"; printf '%s\n' "${OUTSIDE_JSON}"; printf '%s' "${DEPS}"; } \
     | jq -c -s "def cell: ${TITLE_CELL}; ${HUMAN_DEF} ${PROG_BODY}") \
   || die 3 "人手 issue の数え上げに失敗しました。"

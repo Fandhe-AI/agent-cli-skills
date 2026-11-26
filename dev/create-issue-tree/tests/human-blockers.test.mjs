@@ -471,8 +471,8 @@ test('(i) 題名は CELL の変換（| と & と < > とバッククォート・
 })
 
 for (const [name, title, want] of [
-  ['リンク', 'chore: [text](https://example.com/x)', (o, c) => `chore: ${o}text${c}(https://example.com/x)`],
-  ['画像', 'chore: ![alt](https://example.com/x.png)', (o, c) => `chore: !${o}alt${c}(https://example.com/x.png)`],
+  ['リンク', 'chore: [text](https://example.com/x)', (o, c) => `chore: ${o}text${c}(https&#58;//example.com/x)`],
+  ['画像', 'chore: ![alt](https://example.com/x.png)', (o, c) => `chore: !${o}alt${c}(https&#58;//example.com/x.png)`],
   ['参照リンク', 'chore: [ref][id]', (o, c) => `chore: ${o}ref${c}${o}id${c}`],
 ]) {
   test(`(i2) 題名の Markdown の${name}の記法は、[ と ] を文字参照にして出す`, () => {
@@ -481,6 +481,23 @@ for (const [name, title, want] of [
       const r = run(ctx)
       assert.equal(r.status, 0, r.stderr)
       assert.equal(r.rows[0].title, want(`&${ref(91)};`, `&${ref(93)};`))
+    } finally { cleanup(ctx) }
+  })
+}
+
+for (const [name, title, want] of [
+  ['https', 'chore: https://x.example/y', 'chore: https&#58;//x.example/y'],
+  ['大文字の HTTP', 'chore: HTTP://a.b', 'chore: HTTP&#58;//a.b'],
+  ['www', 'chore: www.example.com', 'chore: www&#46;example.com'],
+  ['大文字の WWW', 'chore: WWW.Example.com', 'chore: WWW&#46;Example.com'],
+  ['scheme の無い : と通常の .（変換しない）', 'feat(x): 題名 v1.2 a:b', 'feat(x): 題名 v1.2 a:b'],
+]) {
+  test(`(i3) 題名の裸の URL（${name}）は自動リンクにならない形へ文字参照で変換する`, () => {
+    const ctx = setup(treeDb([issue(903, { title, labels: ['owner:human'] })]))
+    try {
+      const r = run(ctx)
+      assert.equal(r.status, 0, r.stderr)
+      assert.equal(r.rows[0].title, want)
     } finally { cleanup(ctx) }
   })
 }
