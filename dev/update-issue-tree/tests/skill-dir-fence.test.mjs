@@ -146,8 +146,8 @@ for (const fx of FENCES) {
       ['山括弧', `${t}/<a>/update-issue-tree`, formatMsg],
       ['末尾が //', `${good.dir}//`, /ディレクトリ名/],
       ['ディレクトリ名の不一致', join(t, 'other'), /ディレクトリ名/],
-      ['SKILL.md が無い', join(noMd, 'update-issue-tree'), /SKILL\.md が無い/],
-      ['スクリプトが無い', join(noScript, 'update-issue-tree'), /が無い。停止する/],
+      ['SKILL.md が無い', noMd, /update-issue-tree\/SKILL\.md が無い。停止する/],
+      ['スクリプトが無い', noScript, new RegExp(`scripts/${script.replace('.', '\\.')} が無い。停止する`)],
     ]
     for (const [label, value, msg] of cases) {
       const r = run(sb, fx, value)

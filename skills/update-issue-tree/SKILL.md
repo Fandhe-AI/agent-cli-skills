@@ -64,9 +64,9 @@ Step 3・4・8・9 のフェンスは、このスキルの `scripts/`（SKILL.md
 - 埋め込む前に、エージェントが値を確かめる。`/` で始まり、単一引用符と改行を含まないこと。満たさなければ埋め込まずに止めて報告する。
 - フェンスは独立したシェルで実行され得るので、`SKILL_DIR` は各フェンスで毎回埋める。フェンス内にも同じ検証があり、未置換・相対パス・改行・`..` / `.` の成分・ディレクトリ名の不一致・`SKILL.md` やスクリプトの欠落は、`gh` を呼ぶ前に exit 1 で止まる。
 - **最初の GitHub 書き込みの前に止める。** 書き込みは、Step 3・4 の `scripts/reassign-sub-issue.sh`、Step 5 の `gh issue create`、Step 6 のラベル付与、Step 7 の分解のうち、最初に実行するものである。その直前に、取得元を識別できること、および読み取りだけで行う次の事前検証に通ることを確かめ、通らなければ書き込まずに止めて報告する。Step 5〜7 は素の `gh` のため、Step 8 で初めて `SKILL_DIR` の不備が分かると、ルート本文だけ更新されない途中の状態が残るからである。
-  - 事前検証: フェンスと同じ形式の検証（末尾の `/` は 1 つだけ落とす）、`SKILL.md` と `scripts/reassign-lib.sh`・`scripts/reassign-sub-issue.sh`・`scripts/update-root-body.sh`・`scripts/human-blockers.sh` が、`-f` で通常ファイルであること。
+  - 事前検証: フェンスと同じ形式の検証（末尾の `/` は 1 つだけ落とす）、`SKILL.md` と `scripts/reassign-lib.sh`・`scripts/reassign-sub-issue.sh`・`scripts/update-root-body.sh` が、`-f` で通常ファイルであること。
   - Step 2 の (a)（書き込みに進まない経路）では書き込みが無いので、この事前検証は要らない。
-  - `human-blockers.sh` が読む `tree-lib.sh`・`declared-deps-filter.jq` は、スクリプト自身が実体のディレクトリ基準で確かめる（不備は `gh` を呼ぶ前に exit 2 となり、Step 9 の報告は「未計測」になる）。Step 9 は読み取りだけなので事前検証には含めない。
+  - `human-blockers.sh` が読む `tree-lib.sh`・`declared-deps-filter.jq` は、スクリプト自身が実体のディレクトリ基準で確かめる（不備は `gh` を呼ぶ前に exit 2 となり、Step 9 の報告は「未計測」になる）。Step 9 は読み取りだけなので事前検証には含めない（`human-blockers.sh` 自体の欠落も Step 9 のフェンスが exit 1 で検出し、報告を「未計測」にする。Step 8 までの更新は止めない）。
 - 限界: ディレクトリ名の照合と存在確認は取り違えを防ぐ確認で、真正性の証明ではない。読み込んだ場所そのもの（その SKILL.md・`scripts/`・symlink の参照先）を未信頼の者が書き換えられる場合は保証しない。認証を使う Step を未信頼の checkout で動かすときは、スキルを checkout の外（`-g` のユーザー領域等）から読み込む。
 
 ## フロー
