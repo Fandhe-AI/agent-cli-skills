@@ -7,10 +7,12 @@
 //     （skip するのはリポジトリのルートに skills/ が無い配置だけ。このリポジトリでは skip せず、正本が無ければ失敗する）
 //   - Step 9 のフェンスを SKILL.md から取り出し、偽 gh（lib/fake-gh-repo.cjs。`gh api "repos/{owner}/{repo}"` だけを答え、ほかは
 //     dev/create-issue-tree/tests/lib/fake-gh.cjs へ渡す）で実行する。正常・人手 0 件・取得失敗で止まる・対象リポジトリは
-//     `gh api "repos/{owner}/{repo}"` の応答で決め `gh repo view` を使わない・3 レイアウト・update-issue-tree だけの個別導入
+//     `gh api "repos/{owner}/{repo}"` の応答で決め `gh repo view` を使わない・応答の JSON 値が 1 つのオブジェクトでなければ止まる・3 レイアウト・update-issue-tree だけの個別導入
 //     （create-issue-tree の囮のスクリプトは実行しない）・PATH の bash と /bin/bash 3.2・zsh（zsh が無ければ skip）
 //   - 報告の雛形に待ち行列と 2 つの区分・数えたリポジトリ・定義の文があり、定義の区間が create-issue-tree と逐語で一致する。
-//     「戻る issue 数」の定義（足す前提がすべて閉じ済みなら戻る、open の前提を含めば前提が閉じれば戻る）があり、定義と雛形の行が
+//     依存の読み方の説明が同梱のフィルタの挙動と合い、create-issue-tree の同じ文と一致する。
+//     「戻る issue 数」の定義（足す前提がすべて閉じ済みなら戻る、open の前提を含めば前提が閉じれば戻る、子を持つ issue の除去は
+//     親のクローズ検証が戻る）があり、定義と雛形の行が
 //     skipLabels で owner ラベルを対象外にする運用での見込みだと書く（skipLabels は任意で既定では未指定のため）
 //   - Step 2 の (a)（確認を省く明示が無い非対話実行）は書き込まずに Step 9 の読み取りだけの集計と報告へ進み、書き込みの手順の
 //     欄を「未実施」と書く。Step 2・Step 9 の冒頭・雛形・雛形の後の説明・検証で揃っている
@@ -275,6 +277,8 @@ function plantDecoys(ctx) {
 const brief = (rows) => rows.map((x) => [x.number, x.advances, x.waiting_on, x.waiting_outside])
 const THREE_BRIEF = [[205, 1, [], []], [202, 2, [201], []]]
 const REPO_CALL = ['api', 'repos/{owner}/{repo}']
+// gh api repos/{owner}/{repo} の正しい応答の最小形（フェンスが読むのは full_name と html_url だけ）
+const REPO_OK = { full_name: 'o/r', html_url: 'https://github.com/o/r' }
 // スクリプト（human-blockers.sh）が gh を呼んだか（スクリプトの呼び出しはどれも --hostname を明示する）
 const scriptCalled = (ctx) => ghCalls(ctx).some((a) => a[0] === 'api' && a.includes('--hostname'))
 function assertReadOnly(ctx) {
@@ -361,6 +365,11 @@ for (const [name, mutate, called] of [
   ['gh api repos/{owner}/{repo} の応答の形が違う（html_url が full_name と食い違う）', (db) => { db.repoApi = JSON.stringify({ full_name: 'o/r', html_url: 'https://github.com/x/y' }) }, false],
   ['gh api repos/{owner}/{repo} の応答に余分なパスがある', (db) => { db.repoApi = JSON.stringify({ full_name: 'o/r', html_url: 'https://github.com/o/r/extra' }) }, false],
   ['gh api repos/{owner}/{repo} の応答に full_name が無い', (db) => { db.repoApi = JSON.stringify({ html_url: 'https://github.com/o/r' }) }, false],
+  // 応答の JSON 値は 1 つに限る（jq は値ごとに結果を出すので、正しい値の後に欠けた値が続くと前者の結果だけが残り得る）
+  ['gh api repos/{owner}/{repo} の応答に JSON 値が 2 つある（正しいオブジェクトの後に欠けたオブジェクト）', (db) => { db.repoApi = `${JSON.stringify(REPO_OK)}\n${JSON.stringify({ html_url: 'https://github.com/o/r' })}` }, false],
+  ['gh api repos/{owner}/{repo} の応答に JSON 値が 2 つある（どちらも正しいオブジェクト）', (db) => { db.repoApi = `${JSON.stringify(REPO_OK)}\n${JSON.stringify(REPO_OK)}` }, false],
+  ['gh api repos/{owner}/{repo} の応答が空', (db) => { db.repoApi = '' }, false],
+  ['gh api repos/{owner}/{repo} の応答が配列', (db) => { db.repoApi = JSON.stringify([REPO_OK]) }, false],
 ]) {
   test(`Step 9 のフェンスは${name}で exit 3 にし、人手 issue の行も 0 件の最終行も出さない`, { skip: runSkip }, () => {
     const db = THREE_STAGE()
@@ -559,7 +568,7 @@ contract('報告の雛形に人手の待ち行列があり、前提が済んだ�
   assert.deepEqual(lines.slice(rest + 1, rest + 4), [HEADER, '|-------|---------|----------------------|------|', '| #N | （人手 issue の題名） | N 件 | #A の完了待ち |'])
   assert.ok(lines.includes('- 別リポジトリの sub-issue とその配下は数えていない'))
   assert.ok(lines.includes('- 数えたリポジトリ: <host>/<owner>/<repo>（最終行の repo= の値）'), '数えたリポジトリ（最終行の repo=）の行が無い')
-  assert.ok(lines.includes('- 再判定の提案を適用すると自動実装へ戻る issue: N 件（#N）・前提が閉じれば戻る issue: N 件（#N: 前提 #M）（`skipLabels: ["owner:human","owner:joint"]` で回す運用での見込み）'), '戻る issue 数の行（skipLabels の運用での見込みの注記つき）が無い')
+  assert.ok(lines.includes('- 再判定の提案を適用すると自動実装へ戻る issue: N 件（#N）・前提が閉じれば戻る issue: N 件（#N: 前提 #M）・親のクローズ検証が戻る issue: N 件（#N）（`skipLabels: ["owner:human","owner:joint"]` で回す運用での見込み）'), '戻る issue 数の行（skipLabels の運用での見込みの注記つき）が無い')
   // 着手できる数と読める言い回し・返り値の欄の名前を Step 9 に書かない（create-issue-tree の Step 7 と同じ）
   assert.doesNotMatch(step(md, 9), /すると進む|進む数|進む issue|readyNow|startable/)
   // 列は create-issue-tree の完了レポートの人の作業の表と同じ
@@ -575,7 +584,8 @@ contract('報告の雛形に人手の待ち行列があり、前提が済んだ�
   ['| N 件 | #A の完了待ち |', '| N 件 | - |'],
   ['- 別リポジトリの sub-issue とその配下は数えていない\n', ''],
   ['・前提が閉じれば戻る issue: N 件（#N: 前提 #M）', ''],
-  ['（#N: 前提 #M）（`skipLabels: ["owner:human","owner:joint"]` で回す運用での見込み）', '（#N: 前提 #M）'],
+  ['（#N）（`skipLabels: ["owner:human","owner:joint"]` で回す運用での見込み）', '（#N）'],
+  ['・親のクローズ検証が戻る issue: N 件（#N）', ''],
   ['### 人手の待ち行列（前提が済んだものから）', '### 人手の待ち行列'],
 ])
 
@@ -650,6 +660,31 @@ test('定義の区間はどちらかを崩すと不一致になる（検査が�
   }
 })
 
+// 依存の読み方の説明（定義の区間の外）。除外語は見出し節の行頭の #N にだけ効き、Depends on・blocked by は参考の行でも数え、
+// 否定形だけは数えない。説明の文が同梱のフィルタの挙動と合い、create-issue-tree の同じ文と一致する
+const DEPS_RULE = '行頭の `#N` と、本文の `Depends on #N`・`blocked by #N` である。見出し節の行頭の `#N` は、「関連」「参考」等を含む行では依存にしない。\n' +
+  '`Depends on #N`・`blocked by #N` は、行に「関連」「参考」等があっても依存として数える（`not`・`no longer`・`never`・`n\'t` が直前〔間の英単語は 1 語まで〕にある否定形は数えない）。\n'
+contract('依存の読み方の説明は同梱のフィルタの挙動（除外語は見出し節の行頭の #N にだけ効き、Depends on は参考の行でも数え、否定形は除く）と合う', (md) => {
+  assert.ok(prose9(md).includes(DEPS_RULE), '依存の読み方の説明が実際のフィルタの挙動と違う')
+  assert.doesNotMatch(prose9(md), /見出し節の中でも「関連」「参考」等を含む行の `#N` は依存にしない/)
+  const f = readFileSync(join(UIT_SCRIPTS, 'declared-deps-filter.jq'), 'utf8')
+  const deps = (body) => {
+    const r = spawnSync('jq', ['-c', f], { input: JSON.stringify({ number: 7, body }), encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    return JSON.parse(r.stdout).deps
+  }
+  assert.deepEqual(deps(`## 前提\n\n- ${ref(3)}\n- ${ref(5)} 参考\n- 参考: Depends on ${ref(12)}\n`), [3, 12], '行頭の #N は参考の行で除き、Depends on は数える')
+  assert.deepEqual(deps(`## 概要\n\n関連: blocked by ${ref(7)}\nnot depends on ${ref(9)}\nnot yet blocked by ${ref(10)}\n`), [7], '関連の行の blocked by は数え、否定形は数えない')
+}, [
+  ['見出し節の行頭の `#N` は、「関連」「参考」等を含む行では依存にしない。', '見出し節の中でも「関連」「参考」等を含む行の `#N` は依存にしない。'],
+  ['行に「関連」「参考」等があっても依存として数える', '行に「関連」「参考」等があれば依存にしない'],
+], { skip: HAS_JQ ? false : 'jq が無い' })
+
+test('依存の読み方の説明は create-issue-tree の Step 7 の同じ文と一致する', { skip: CIT_SKIP }, () => {
+  assert.ok(HAS_CIT, `正本の ${CIT_MD} が無い（この配置では一致の検査を skip しない）`)
+  assert.ok(step(readFileSync(CIT_MD, 'utf8'), 7).includes(DEPS_RULE), 'create-issue-tree の依存の読み方の説明が update-issue-tree と違う')
+})
+
 contract('定義の区間は Step 9 にあり、到達できる後続の数で着手できる数ではないことと dryRun の案内を持つ（create-issue-tree が無い配置でも確かめる）', (md) => {
   const c = region(md, 'human-queue-count')
   const r = region(md, 'human-queue-reach')
@@ -666,14 +701,14 @@ contract('定義の区間は Step 9 にあり、到達できる後続の数で�
 
 // ---- 再判定の提案を適用すると自動実装へ戻る issue 数 ----
 
-contract('「適用すると自動実装へ戻る issue 数」は除去（子を持つ issue の除去を含む）と、足す前提がすべて閉じ済みの除去 + 前提追記の和で、open の前提を含む除去 + 前提追記は「前提が閉じれば戻る」に数え、提案が無ければ書かない', (md) => {
+contract('「適用すると自動実装へ戻る issue 数」は除去（子を持つ issue の除去は含めない）と、足す前提がすべて閉じ済みの除去 + 前提追記の和で、open の前提を含む除去 + 前提追記は「前提が閉じれば戻る」に、子を持つ issue の除去は「親のクローズ検証が戻る」に数え、提案が無ければ書かない', (md) => {
   const p = prose9(md)
-  assert.match(p, /\*\*適用すると自動実装へ戻る issue 数\*\*は、Step 2 の owner ラベルの再判定の提案のうち「除去」（「子を持つ issue」の除去を含む）の件数と、\n「除去 \+ 前提追記」のうち足す前提がすべて閉じ済み（`state_reason` が `completed`）のものの件数の和で、/)
+  assert.match(p, /\*\*適用すると自動実装へ戻る issue 数\*\*は、Step 2 の owner ラベルの再判定の提案のうち「除去」（「子を持つ issue」の除去は含めない）の件数と、\n「除去 \+ 前提追記」のうち足す前提がすべて閉じ済み（`state_reason` が `completed`）のものの件数の和で、/)
   // skipLabels で owner ラベルを対象外にする運用での見込みであること（skipLabels は任意で既定では未指定）。表記は Step 2 と同じ
   assert.match(p, /のものの件数の和で、`implement-issue-tree` を Step 2 と同じく\n`skipLabels: \["owner:human","owner:joint"\]` 付きで回す運用での見込みである。/)
   assert.match(p, /`skipLabels` は任意で既定では指定されないので、owner ラベルを\n対象外にしていない実行では、ラベルを外しても自動実装の対象かどうかは変わらない。/)
   assert.match(p, /報告の行にも、この運用での見込みであることを書き添える（雛形の行の末尾の括弧書き）。/)
-  assert.ok(report9(md).includes('（#N: 前提 #M）（`skipLabels: ["owner:human","owner:joint"]` で回す運用での見込み）\n'), '雛形の戻る issue 数の行に skipLabels の運用での見込みの注記が無い')
+  assert.ok(report9(md).includes('・親のクローズ検証が戻る issue: N 件（#N）（`skipLabels: ["owner:human","owner:joint"]` で回す運用での見込み）\n'), '雛形の戻る issue 数の行に skipLabels の運用での見込みの注記が無い')
   assert.match(step(md, 2), /`implement-issue-tree` を `skipLabels: \["owner:human","owner:joint"\]` 付きで呼ぶと、ラベル付きの issue は自動実装の対象外になる。/)
   assert.match(p, /「除去 \+ 前提追記」のうち足す前提に open のもの（`owner:human` の付いた人手 issue）を 1 つでも含むものは、`owner:human` を外してもその前提が\n閉じるまで着手されないので、別に数えて「前提が閉じれば戻る」と書く（`前提 #M` には足す前提のうち open のものを書く）。/)
   assert.match(p, /open と閉じ済みは、Step 2 の判定（Step 8 の前のやり直しを含む）で読んだ `state` と `state_reason` で分ける。/)
@@ -681,7 +716,13 @@ contract('「適用すると自動実装へ戻る issue 数」は除去（子を
   assert.match(p, /「戻る」は、提案を適用すると `skipLabels` の対象から外れ、この提案で足す前提の完了を待たずに自動実装の対象になることである。/)
   assert.match(p, /「前提が閉じれば戻る」は、`skipLabels` の対象からは外れるが、この提案で足す open の前提が閉じるまで着手されないことである。/)
   assert.match(p, /どちらも、ほかに未完了の前提（本文に既にある前提など）があればその完了を待つ/)
-  assert.match(p, /「除去」と「除去 \+ 前提追記」の提案がどちらも 0 件なら、この行は書かない。/)
+  // 子を持つ issue の除去は親自身のクローズ検証だけが戻る（skipLabels は子孫へ継承されず、子の実装は元から対象）
+  assert.match(p, /「子を持つ issue」の除去は、この数にも「前提が閉じれば戻る」にも含めず、別に数えて「親のクローズ検証が戻る」と書く。/)
+  assert.match(p, /`skipLabels` は付けた issue\n本人にだけ効き、子孫へは継承されないので、子の実装は親のラベルに関係なく元から自動実装の対象である。/)
+  assert.match(p, /子がすべて閉じた後の親自身のクローズ検証だけで、子の実装が新たに対象になるわけではない。/)
+  assert.match(p, /「親のクローズ検証が戻る」の区分は、「子を持つ issue」の除去の提案が 0 件なら\n書かない。/)
+  assert.match(p, /「除去」・「除去 \+ 前提追記」・「子を持つ issue」の除去の提案がすべて 0 件なら、この行は書かない。/)
+  assert.doesNotMatch(p, /（「子を持つ issue」の除去を含む）/)
   assert.match(p, /このスキルはラベルを変えない。/)
   // 古い定義（除去 + 前提追記をすべて「前提が閉じれば戻る」に数える）が残っていない
   assert.doesNotMatch(p, /「除去 \+ 前提追記」は含めない|「除去 \+ 前提追記」は `owner:human` を外しても足した前提が閉じるまで着手されないので/)
@@ -698,12 +739,17 @@ contract('「適用すると自動実装へ戻る issue 数」は除去（子を
   ['足す前提がすべて閉じ済み（`state_reason` が `completed`）', '足す前提が 1 つでも閉じ済み'],
   ['を 1 つでも含むものは、', 'をすべて含むものは、'],
   ['別に数えて「前提が閉じれば戻る」と書く', '同じ数に含める'],
+  ['（「子を持つ issue」の除去は含めない）', '（「子を持つ issue」の除去を含む）'],
+  ['別に数えて「親のクローズ検証が戻る」と書く', '「戻る」に数える'],
+  ['子の実装は親のラベルに関係なく元から自動実装の対象である。', '子の実装も親のラベルを外すと対象になる。'],
+  ['「子を持つ issue」の除去の提案が 0 件なら\n書かない。', '「子を持つ issue」の除去の提案が 0 件でも 0 件と書く。'],
+  ['「除去」・「除去 + 前提追記」・「子を持つ issue」の除去の提案がすべて 0 件なら', '「除去」と「除去 + 前提追記」の提案がどちらも 0 件なら'],
   ['（`前提 #M` には足す前提のうち open のものを書く）', ''],
   ['open と閉じ済みは、Step 2 の判定（Step 8 の前のやり直しを含む）で読んだ `state` と `state_reason` で分ける。\n', ''],
   ['この提案で足す前提の完了を待たずに自動実装の対象になることである。', 'この提案で足す前提が閉じれば自動実装の対象になることである。'],
   ['この提案で足す open の前提が閉じるまで着手されないことである。', 'すぐに着手されることである。'],
   ['ほかに未完了の前提（本文に既にある前提など）があればその完了を待つ', 'すぐに着手される'],
-  ['の提案がどちらも 0 件なら、この行は書かない。', 'の提案がどちらも 0 件なら「0 件」と書く。'],
+  ['の提案がすべて 0 件なら、この行は書かない。', 'の提案がすべて 0 件なら「0 件」と書く。'],
 ])
 
 // ---- Step 2 の (a)（確認を省く明示が無い非対話実行）の報告 ----

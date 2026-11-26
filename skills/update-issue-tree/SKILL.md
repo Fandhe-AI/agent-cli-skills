@@ -774,12 +774,14 @@ fi
 # （owner の _ は Enterprise Managed Users の login。host は名前と任意のポート）。形の検査は PATH の jq で行う（gh の --jq に載せない）
 REPO_JSON=$(gh api "repos/{owner}/{repo}") \
   || { echo "エラー: 対象リポジトリを決められない（gh api repos/{owner}/{repo} が失敗）" >&2; exit 3; }
-REPO=$(printf '%s' "${REPO_JSON}" | jq -r '
+# 応答は -s で 1 つの配列として読み、JSON 値がちょうど 1 つのオブジェクトのときだけ検査する（値ごとに読むと、正しい値の後に欠けた値が続いても前者の結果だけが残る）
+REPO=$(printf '%s' "${REPO_JSON}" | jq -rs '
+  if length != 1 or (.[0] | type) != "object" then "" else .[0] |
   (.full_name // "") as $s
   | ([.html_url | strings | capture("^https://(?<h>[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?)/(?<s>[^/]+/[^/]+)$")] | .[0]) as $c
   | if ($s | type) == "string" and ($s | test("^[A-Za-z0-9]([A-Za-z0-9_-]{0,62}[A-Za-z0-9])?/[A-Za-z0-9._-]{1,100}$"))
       and ($s | test("/\\.{1,2}$") | not) and $c != null and (($c.s | ascii_downcase) == ($s | ascii_downcase))
-    then "\($c.h)/\($s)" else "" end' 2>/dev/null) || REPO=''
+    then "\($c.h)/\($s)" else "" end end' 2>/dev/null) || REPO=''
 [[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
   || { echo "エラー: gh api repos/{owner}/{repo} の応答から対象リポジトリ（host/owner/repo）を読めない" >&2; exit 3; }
 
@@ -825,7 +827,8 @@ implement-issue-tree の `dryRun: true` の結果で確かめる。
 <!-- human-queue-count:end -->
 依存は、このスキルに同梱した `scripts/declared-deps-filter.jq` で、各 open issue の本文から読む（中身は同じ版の implement-issue-tree の
 `scripts/declared-deps.sh --print-filter` の出力の写し）。読むのは、依存の見出し節（`## 前提`・`## 依存`・`## Depends on` 等）の
-行頭の `#N` と、本文の `Depends on #N`・`blocked by #N` である（見出し節の中でも「関連」「参考」等を含む行の `#N` は依存にしない）。
+行頭の `#N` と、本文の `Depends on #N`・`blocked by #N` である。見出し節の行頭の `#N` は、「関連」「参考」等を含む行では依存にしない。
+`Depends on #N`・`blocked by #N` は、行に「関連」「参考」等があっても依存として数える（`not`・`no longer`・`never`・`n't` が直前〔間の英単語は 1 語まで〕にある否定形は数えない）。
 タスク ID や「前の工程」で書いた依存は数えない。依存の辺は open でツリー内の issue どうしだけで、closed の issue とツリー外の issue（別リポジトリの
 issue・ルートの子孫でない issue）は辺にせず、経由もしない（ツリーは closed の issue の下も辿る）。
 このスキルは人が書いた既存のツリーを読むので、「T2 の完了後」のようにタスク ID で書いた前提は `waiting_on` にも `waiting_outside` にも入らず、
@@ -876,7 +879,7 @@ close した直後も B は A の完了を待つ。A に別の未完了の前提
 
 - 別リポジトリの sub-issue とその配下は数えていない
 - 数えたリポジトリ: <host>/<owner>/<repo>（最終行の repo= の値）
-- 再判定の提案を適用すると自動実装へ戻る issue: N 件（#N）・前提が閉じれば戻る issue: N 件（#N: 前提 #M）（`skipLabels: ["owner:human","owner:joint"]` で回す運用での見込み）
+- 再判定の提案を適用すると自動実装へ戻る issue: N 件（#N）・前提が閉じれば戻る issue: N 件（#N: 前提 #M）・親のクローズ検証が戻る issue: N 件（#N）（`skipLabels: ["owner:human","owner:joint"]` で回す運用での見込み）
 
 ### 要確認事項（自動配置できなかった issue）
 - #N: タイトル — 確認理由
@@ -908,7 +911,7 @@ Step 2 の (a) で Step 3〜8 へ進まなかった場合は、書き込みの�
 exit 0 なら（`humans=0` のときも）、その下に最終行の `repo=` の値を「数えたリポジトリ: <値>」と書き換えずに書く（Step 1〜8 で読み書きした
 リポジトリと同じかを人が確かめられるようにするため）。0 以外の終了では最終行が無いので、この行は書かない。
 
-**適用すると自動実装へ戻る issue 数**は、Step 2 の owner ラベルの再判定の提案のうち「除去」（「子を持つ issue」の除去を含む）の件数と、
+**適用すると自動実装へ戻る issue 数**は、Step 2 の owner ラベルの再判定の提案のうち「除去」（「子を持つ issue」の除去は含めない）の件数と、
 「除去 + 前提追記」のうち足す前提がすべて閉じ済み（`state_reason` が `completed`）のものの件数の和で、`implement-issue-tree` を Step 2 と同じく
 `skipLabels: ["owner:human","owner:joint"]` 付きで回す運用での見込みである。`skipLabels` は任意で既定では指定されないので、owner ラベルを
 対象外にしていない実行では、ラベルを外しても自動実装の対象かどうかは変わらない。報告の行にも、この運用での見込みであることを書き添える（雛形の行の末尾の括弧書き）。
@@ -918,7 +921,11 @@ open と閉じ済みは、Step 2 の判定（Step 8 の前のやり直しを含�
 「戻る」は、提案を適用すると `skipLabels` の対象から外れ、この提案で足す前提の完了を待たずに自動実装の対象になることである。
 「前提が閉じれば戻る」は、`skipLabels` の対象からは外れるが、この提案で足す open の前提が閉じるまで着手されないことである。
 どちらも、ほかに未完了の前提（本文に既にある前提など）があればその完了を待つ（着手の可否と件数は implement-issue-tree の `dryRun: true` の結果で確かめる）。
-どちらも提案を人が適用した場合の見込みで、このスキルはラベルを変えない。「除去」と「除去 + 前提追記」の提案がどちらも 0 件なら、この行は書かない。
+「子を持つ issue」の除去は、この数にも「前提が閉じれば戻る」にも含めず、別に数えて「親のクローズ検証が戻る」と書く。`skipLabels` は付けた issue
+本人にだけ効き、子孫へは継承されないので、子の実装は親のラベルに関係なく元から自動実装の対象である。親のラベルを外して対象に戻るのは、
+子がすべて閉じた後の親自身のクローズ検証だけで、子の実装が新たに対象になるわけではない。
+いずれも提案を人が適用した場合の見込みで、このスキルはラベルを変えない。「親のクローズ検証が戻る」の区分は、「子を持つ issue」の除去の提案が 0 件なら
+書かない。「除去」・「除去 + 前提追記」・「子を持つ issue」の除去の提案がすべて 0 件なら、この行は書かない。
 
 「closed 親下の残置 issue 付け替え」「孤児 issue の再配置」の件数は、Step 3 / Step 4 で
 `reassign-sub-issue.sh` を呼んだ回数分の `result=` 行（`reassigned` / `posted-only`）から集計する。

@@ -794,7 +794,8 @@ implement-issue-tree の `dryRun: true` の結果で確かめる。
 `scripts/declared-deps.sh --print-filter` の出力の写しで、依存の読み方は同じ版の implement-issue-tree と同じ。スキルを個別に更新すると、
 導入済みの implement-issue-tree と版がずれて読み方が違い得る。スクリプトはほかのスキルの
 スクリプトを探すことも実行することもしないので、create-issue-tree だけを導入した配置でも数える）。読むのは、依存の見出し節（`## 前提`・`## 依存`・`## Depends on` 等）の
-行頭の `#N` と、本文の `Depends on #N`・`blocked by #N` である（見出し節の中でも「関連」「参考」等を含む行の `#N` は依存にしない）。
+行頭の `#N` と、本文の `Depends on #N`・`blocked by #N` である。見出し節の行頭の `#N` は、「関連」「参考」等を含む行では依存にしない。
+`Depends on #N`・`blocked by #N` は、行に「関連」「参考」等があっても依存として数える（`not`・`no longer`・`never`・`n't` が直前〔間の英単語は 1 語まで〕にある否定形は数えない）。
 フィルタには兄弟のタスク ID の表を渡さないので、タスク ID や「前の工程」で書いた依存は数えない（このスキルが起票する本文は
 これらの表現を拒否する）。依存の辺は open でツリー内の issue どうしだけで、closed の issue とツリー外の issue（別リポジトリの
 issue・ルートの子孫でない issue）は辺にせず、経由もしない（ツリーは closed の issue の下も辿る）。
