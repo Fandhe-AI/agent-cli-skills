@@ -32,6 +32,8 @@ const JQ_HEAD = 'if type == "object" and has("body") and ((.body | type) == "str
 const JQ_TAIL = ') + {repository_url, pr: has("pull_request")}) else error("issue の本文の形が想定外（body が無い・文字列でも null でもない）") end'
 const wrapJq = (f) => `${JQ_HEAD}${f}${JQ_TAIL}`
 const bundledJq = () => wrapJq(readFileSync(FILTER_FILE, 'utf8').replace(/\n$/, ''))
+// sub_issues を辿る前にルート自身を読む呼び出しの --jq（ルートが対象リポジトリの issue で PR でないことを照合する）
+const ROOT_JQ = '{number, pr: has("pull_request"), repository_url}'
 
 const BASH_IN_PATH = spawnSync('bash', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim()
 const BASHES = [BASH_IN_PATH, ...(existsSync('/bin/bash') && BASH_IN_PATH !== '/bin/bash' ? ['/bin/bash'] : [])]
@@ -174,6 +176,15 @@ test('(b) 推移の後続は重複なしで数え、closed は数えず経由も
 
 // issues/<n> の GET の回数（ツリー外の前提を何度読んだか）
 const issueReads = (ctx, n) => ghCalls(ctx).filter((a) => a.includes(`repos/o/r/issues/${n}`)).length
+// ルートの照合の読み取り（issues/<root> を ROOT_JQ で読む呼び出し）の位置と、最初の sub_issues の読み取りの位置
+const isRootRead = (a, slug = 'o/r') => a.includes(`repos/${slug}/issues/${ROOT}`) && a[a.indexOf('--jq') + 1] === ROOT_JQ
+const isSubsRead = (a) => a.some((x) => /\/sub_issues\?/.test(String(x)))
+function assertRootReadFirst(ctx, slug = 'o/r') {
+  const calls = ghCalls(ctx)
+  assert.equal(calls.filter((a) => isRootRead(a, slug)).length, 1, 'ルートの照合の読み取りが 1 回でない')
+  assert.ok(isRootRead(calls[0], slug), `最初の呼び出しがルートの照合でない: ${JSON.stringify(calls[0])}`)
+  assert.ok(calls.some(isSubsRead), 'sub_issues を読んでいない')
+}
 
 test('(c) 未完了の前提は、open でツリー内のものを waiting_on に、open なツリー外のものを waiting_outside に出す（closed は内外とも・自分自身は出さない）。owner:joint も人手として数える', () => {
   const ctx = setup(treeDb([
@@ -212,16 +223,22 @@ test('(c2) ツリー外の前提だけが残る人手も「前提あり」の組
   } finally { cleanup(ctx) }
 })
 
-test('(c5) 祖先かどうかは見分けない: ツリー内の自分の祖先（Phase 親）は waiting_on に、ルート自身とルートの祖先は waiting_outside に出す', () => {
-  const ctx = setup(treeDb([
-    issue(461, { title: 'chore: 人', labels: ['owner:human'], body: needs(PHASE, ROOT, 496) }),
-  ], { extra: [issue(496, { title: 'chore: ルートの親' })], links: { 496: [ROOT] } }))
-  try {
-    const r = run(ctx)
-    assert.equal(r.status, 0, r.stderr)
-    assert.deepEqual(r.rows, [{ number: 461, title: 'chore: 人', advances: 0, waiting_on: [PHASE], waiting_outside: [ROOT, 496] }])
-  } finally { cleanup(ctx) }
-})
+for (const bash of BASHES) {
+  test(`(c5) 祖先かどうかは見分けない: ツリー内の自分の祖先（Phase 親）は waiting_on に、ルート自身とルートの祖先は waiting_outside に出す [${bash}]`, () => {
+    const ctx = setup(treeDb([
+      issue(461, { title: 'chore: 人', labels: ['owner:human'], body: needs(PHASE, ROOT, 496) }),
+    ], { extra: [issue(496, { title: 'chore: ルートの親' })], links: { 496: [ROOT] } }))
+    try {
+      const r = run(ctx, { bash })
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(r.rows, [{ number: 461, title: 'chore: 人', advances: 0, waiting_on: [PHASE], waiting_outside: [ROOT, 496] }])
+      // ルートは最初に照合で 1 回、ツリー外の前提として 2b でもう 1 回読む（2b の中では番号ごとに 1 回）
+      assertRootReadFirst(ctx)
+      assert.equal(issueReads(ctx, ROOT), 2)
+      assert.equal(issueReads(ctx, 496), 1)
+    } finally { cleanup(ctx) }
+  })
+}
 
 test('(c6) ルート自身の人手ラベルは表に載せない（implement-issue-tree の実行キューとは範囲が違う）', () => {
   const db = treeDb([issue(471, { title: 'chore: 人', labels: ['owner:human'] })])
@@ -509,6 +526,7 @@ test('(j) GHES（host:port）でもホストとリポジトリを明示して読
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(r.rows.map((x) => x.number), [205, 202])
     assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2 repo=ghe.example.com:8443/org/app`)
+    assertRootReadFirst(ctx, 'org/app')
   } finally { cleanup(ctx) }
 })
 
@@ -828,9 +846,11 @@ function layout(ctx, { cit, decoys = [], links = [] }) {
   return marks
 }
 // 偽 gh のログのうち、open な issue の依存を読む呼び出し（issues/<n> に同梱のフィルタを付けたもの）の --jq の値。
-// sub_issues とツリー外の前提の state（--jq '{number, state}'）は除く
+// sub_issues・ルートの照合（isRootRead。どのリポジトリでもルートの番号を ROOT_JQ で読むもの）・ツリー外の前提の state
+// （--jq '{number, state, …}'）は除く。ルートの照合が 1 回だけ最初にあることは assertRootReadFirst で別に確かめる
 const filterArgs = (ctx) => ghCalls(ctx)
   .filter((a) => /^repos\/[^/]+\/[^/]+\/issues\/[0-9]+$/.test(a.find((x) => x.startsWith('repos/')) ?? '') && a.includes('--jq'))
+  .filter((a) => !(a.some((x) => new RegExp(`^repos/[^/]+/[^/]+/issues/${ROOT}$`).test(x)) && a[a.indexOf('--jq') + 1] === ROOT_JQ))
   .map((a) => a[a.indexOf('--jq') + 1])
   .filter((j) => !j.startsWith('{number, state'))
 const parse = (stdout) => {
@@ -982,6 +1002,7 @@ test('(v) 作業ディレクトリ（skills/・.agents/skills/・.claude/skills/
     const used = filterArgs(ctx)
     assert.equal(used.length, 7)
     for (const j of used) assert.equal(j, bundledJq())
+    assertRootReadFirst(ctx)
   } finally { cleanup(ctx) }
 })
 
@@ -1468,9 +1489,10 @@ test('(J2) ツリー外の前提が PR でない issue なら従来どおり数�
 })
 
 // issues/<n> は要求した番号の応答とは限らない。別リポジトリへ移管された issue は、GitHub が移管先へリダイレクトして移管先の
-// 応答を返す（移管先の番号が偶然同じこともある）。ツリー外の前提（state を読む）とツリー内の本文（依存を読む）の両方で、
-// 応答の repository_url と番号を照合し、対象リポジトリの issue と確かめられなければ exit 3 で止める。偽 gh の getRaw・getOmit は
-// issues/<n> の GET にだけ効く（sub_issues の要素は変えないので、list_subs の除外で先に落ちずに、この照合まで届く）
+// 応答を返す（移管先の番号が偶然同じこともある）。ルート自身・ツリー外の前提（state を読む）・ツリー内の本文（依存を読む）の
+// どれでも、応答の repository_url と番号を照合し、対象リポジトリの issue と確かめられなければ exit 3 で止める。偽 gh の getRaw・
+// getOmit・getRepeat は issues/<n> の GET にだけ効く（sub_issues の要素は変えないので、list_subs の除外で先に落ちずに、この照合まで
+// 届く）。getRepeat は --jq の出力を繰り返す・空にする（--jq の前の応答を変えると --jq 自身が先に失敗するため）
 const BAD_GET = [
   ['別リポジトリの応答（番号は同じ）', { getRaw: { repository_url: 'https://api.github.com/repos/x/y' } }, /別リポジトリ x\/y の issue/],
   ['別リポジトリの応答（移管で番号も違う）', { getRaw: { repository_url: 'https://api.github.com/repos/x/y', number: 7 } }, /別リポジトリ x\/y の issue/],
@@ -1479,68 +1501,184 @@ const BAD_GET = [
   ['repository_url が null の応答', { getRaw: { repository_url: null } }, /repository_url が無い・文字列でない/],
   ['repository_url が API の URL でない応答', { getRaw: { repository_url: 'https://github.com/o/r' } }, /repository_url が API の URL の形式でない/],
   ['repository_url の後ろに余分なパスがある応答', { getRaw: { repository_url: 'https://api.github.com/repos/o/r/x' } }, /repository_url が API の URL の形式でない/],
+  ['2 件の値が続く応答', { getRepeat: 2 }, /応答が 1 件のオブジェクトでない/],
+  ['空の応答', { getRepeat: 0 }, /応答が 1 件のオブジェクトでない/],
 ]
-for (const [name, tweak, want] of BAD_GET) {
-  test(`(K) ツリー外の前提の${name}は、対象リポジトリの前提として数えずに exit 3 で止まり、番号を示して行を出さない`, () => {
-    const db = treeDb([issue(461, { title: 'chore: 人', labels: ['owner:human'], body: needs(499) })], { extra: [issue(499, { state: 'closed' })] })
-    Object.assign(db.issues[499], tweak)
-    const ctx = setup(db)
-    try {
-      const r = run(ctx)
-      assert.equal(r.status, 3, r.stderr)
-      assert.equal(r.stdout, '', '止まったのに出力した')
-      assert.match(r.stderr, new RegExp(`ツリー外の前提 ${ref(499)} の応答を github\\.com/o/r の issue ${ref(499)} と確かめられません`))
-      assert.match(r.stderr, want)
-      assert.equal(issueReads(ctx, 499), 1)
-    } finally { cleanup(ctx) }
-  })
-  test(`(K2) ツリー内の issue の本文の取得で${name}は、依存なしとして続けずに exit 3 で止まり、番号を示して行を出さない`, () => {
-    const db = THREE_STAGE()
-    Object.assign(db.issues[203], tweak)
-    const ctx = setup(db)
-    try {
-      const r = run(ctx)
-      assert.equal(r.status, 3, r.stderr)
-      assert.equal(r.stdout, '', '止まったのに出力した')
-      assert.match(r.stderr, new RegExp(`${ref(203)} の応答を github\\.com/o/r の issue ${ref(203)} と確かめられません`))
-      assert.match(r.stderr, want)
-    } finally { cleanup(ctx) }
-  })
+for (const bash of BASHES) {
+  for (const [name, tweak, want] of BAD_GET) {
+    test(`(K) ツリー外の前提の${name}は、対象リポジトリの前提として数えずに exit 3 で止まり、番号を示して行を出さない [${bash}]`, () => {
+      const db = treeDb([issue(461, { title: 'chore: 人', labels: ['owner:human'], body: needs(499) })], { extra: [issue(499, { state: 'closed' })] })
+      Object.assign(db.issues[499], tweak)
+      const ctx = setup(db)
+      try {
+        const r = run(ctx, { bash })
+        assert.equal(r.status, 3, r.stderr)
+        assert.equal(r.stdout, '', '止まったのに出力した')
+        assert.match(r.stderr, new RegExp(`ツリー外の前提 ${ref(499)} の応答を github\\.com/o/r の issue ${ref(499)} と確かめられません`))
+        assert.match(r.stderr, want)
+        assert.equal(issueReads(ctx, 499), 1)
+      } finally { cleanup(ctx) }
+    })
+    test(`(K2) ツリー内の issue の本文の取得で${name}は、依存なしとして続けずに exit 3 で止まり、番号を示して行を出さない [${bash}]`, () => {
+      const db = THREE_STAGE()
+      Object.assign(db.issues[203], tweak)
+      const ctx = setup(db)
+      try {
+        const r = run(ctx, { bash })
+        assert.equal(r.status, 3, r.stderr)
+        assert.equal(r.stdout, '', '止まったのに出力した')
+        assert.match(r.stderr, new RegExp(`${ref(203)} の応答を github\\.com/o/r の issue ${ref(203)} と確かめられません`))
+        assert.match(r.stderr, want)
+      } finally { cleanup(ctx) }
+    })
+    test(`(L) ルート自身の${name}は、sub-issues を辿らずに exit 3 で止まり、ルートの番号を示して行を出さない [${bash}]`, () => {
+      const db = THREE_STAGE()
+      Object.assign(db.issues[ROOT], tweak)
+      const ctx = setup(db)
+      try {
+        const r = run(ctx, { bash })
+        assert.equal(r.status, 3, r.stderr)
+        assert.equal(r.stdout, '', '止まったのに出力した')
+        assert.match(r.stderr, new RegExp(`ルート ${ref(ROOT)} の応答を github\\.com/o/r の issue ${ref(ROOT)} と確かめられません`))
+        assert.match(r.stderr, want)
+        assert.deepEqual(ghCalls(ctx).map((a) => isRootRead(a)), [true], 'ルートの照合のほかに読んだ')
+      } finally { cleanup(ctx) }
+    })
+  }
+
+  // PR の判定はどの経路も has("pull_request")（欄があれば値が null でも PR として止める側に倒す）
+  for (const [name, pr] of [['pull_request の値がある', { url: 'https://api.github.com/repos/o/r/pulls/1' }], ['pull_request が null の', null]]) {
+    test(`(K2b) ツリー内の issue の本文の取得で ${name} PR の応答が返れば exit 3 で止まり、行を出さない [${bash}]`, () => {
+      const db = THREE_STAGE()
+      db.issues[203].getRaw = { pull_request: pr }
+      const ctx = setup(db)
+      try {
+        const r = run(ctx, { bash })
+        assert.equal(r.status, 3, r.stderr)
+        assert.equal(r.stdout, '')
+        assert.match(r.stderr, new RegExp(`${ref(203)} の応答を github\\.com/o/r の issue ${ref(203)} と確かめられません（PR である`))
+      } finally { cleanup(ctx) }
+    })
+    test(`(K2c) ツリー外の前提に ${name} PR の応答が返れば exit 3 で止まり、行を出さない [${bash}]`, () => {
+      const db = treeDb([issue(461, { title: 'chore: 人', labels: ['owner:human'], body: needs(499) })], { extra: [issue(499)] })
+      db.issues[499].getRaw = { pull_request: pr }
+      const ctx = setup(db)
+      try {
+        const r = run(ctx, { bash })
+        assert.equal(r.status, 3, r.stderr)
+        assert.equal(r.stdout, '')
+        assert.match(r.stderr, new RegExp(`人手 issue ${ref(461)} の前提 ${ref(499)} は PR です`))
+      } finally { cleanup(ctx) }
+    })
+    test(`(L2) ルート自身に ${name} PR の応答が返れば、sub-issues を辿らずに exit 3 で止まる [${bash}]`, () => {
+      const db = THREE_STAGE()
+      db.issues[ROOT].getRaw = { pull_request: pr }
+      const ctx = setup(db)
+      try {
+        const r = run(ctx, { bash })
+        assert.equal(r.status, 3, r.stderr)
+        assert.equal(r.stdout, '')
+        assert.match(r.stderr, new RegExp(`ルート ${ref(ROOT)} の応答を github\\.com/o/r の issue ${ref(ROOT)} と確かめられません（PR である`))
+        assert.deepEqual(ghCalls(ctx).map((a) => isRootRead(a)), [true], 'ルートの照合のほかに読んだ')
+      } finally { cleanup(ctx) }
+    })
+  }
+
+  // ルートの取得の失敗（502・404）も、空のツリーとして続けずに exit 3
+  for (const [name, edit] of [['取得の失敗', (db) => { db.fail = { issueGet: [ROOT] } }], ['404（存在しない番号）', (db) => { delete db.issues[ROOT] }]]) {
+    test(`(L3) ルート自身の${name}は、sub-issues を辿らずに exit 3 で止まり、ルートの番号を示す [${bash}]`, () => {
+      const db = THREE_STAGE()
+      edit(db)
+      const ctx = setup(db)
+      try {
+        const r = run(ctx, { bash })
+        assert.equal(r.status, 3, r.stderr)
+        assert.equal(r.stdout, '')
+        assert.match(r.stderr, new RegExp(`ルート ${ref(ROOT)} を取得できません`))
+        assert.deepEqual(ghCalls(ctx).map((a) => isRootRead(a)), [true], 'ルートの照合のほかに読んだ')
+      } finally { cleanup(ctx) }
+    })
+  }
+
+  // リポジトリの改名・ルートの移管で、sub_issues の読み取りがリダイレクトされて全要素が別リポジトリになる。ルートの照合が無いと
+  // list_subs が全部落として open=0 humans=0 の成功になる（「人手 issue は 0 件」の誤った報告）。ルートの応答も同じリダイレクトで
+  // 別リポジトリになるので、ルートの照合で止める。対照として、ルートが対象リポジトリの issue なら同じ sub_issues で 0 件と数える
+  for (const redirected of [true, false]) {
+    test(`(L4) ルートの sub-issues がすべて別リポジトリの要素のとき、ルートの応答が${redirected ? '別リポジトリなら exit 3 で止まる' : '対象リポジトリなら 0 件と数える'} [${bash}]`, () => {
+      const db = treeDb([], {
+        foreignSubs: { [ROOT]: [{ number: 150, title: 'feat(phase-1): 基盤', state: 'open', labels: [], slug: 'x/new' }, { number: 151, title: 'chore: 人', state: 'open', labels: ['owner:human'], slug: 'x/new' }] },
+      })
+      db.links = {}
+      if (redirected) db.issues[ROOT].getRaw = { repository_url: 'https://api.github.com/repos/x/new' }
+      const ctx = setup(db)
+      try {
+        const r = run(ctx, { bash })
+        if (redirected) {
+          assert.equal(r.status, 3, r.stderr)
+          assert.equal(r.stdout, '', '止まったのに出力した')
+          assert.match(r.stderr, new RegExp(`ルート ${ref(ROOT)} の応答を github\\.com/o/r の issue ${ref(ROOT)} と確かめられません（別リポジトリ x/new の issue`))
+          assert.ok(!ghCalls(ctx).some(isSubsRead), 'ルートを確かめる前に sub_issues を読んだ')
+        } else {
+          assert.equal(r.status, 0, r.stderr)
+          assert.deepEqual(r.lines, [`result=ok root=${ROOT} open=0 humans=0 ${LAST_REPO}`])
+          assertRootReadFirst(ctx)
+        }
+      } finally { cleanup(ctx) }
+    })
+  }
+
+  // 照合は大小を区別せず、GHES の /api/v3 の URL も通す（host は比べない）。ルート・ツリー内の本文・ツリー外の前提の応答を、
+  // 大小の違う repository_url に差し替えても従来どおり数える（2b の正常経路を PATH の bash と /bin/bash 3.2 で通す）
+  for (const [name, repo, args, url] of [
+    ['github.com で owner/repo の大小が違う', undefined, ['--root', String(ROOT), '--repo', 'github.com/o/r'], 'https://api.github.com/repos/O/R'],
+    ['GHES（host:port・/api/v3）で全体の大小が違う', { host: 'ghe.example.com:8443', slug: 'org/app' }, ['--root', String(ROOT), '--repo', 'ghe.example.com:8443/org/app'], 'HTTPS://GHE.EXAMPLE.COM:8443/API/V3/REPOS/Org/App'],
+  ]) {
+    test(`(K3) ${name} repository_url の応答は対象リポジトリの issue として数える [${bash}]`, () => {
+      const db = treeDb([
+        issue(461, { title: 'chore: 人', labels: ['owner:human'], body: needs(499) }),
+        issue(462, { body: needs(461) }),
+      ], { extra: [issue(499)], repo })
+      for (const n of [ROOT, 461, 462, 499]) db.issues[n].getRaw = { repository_url: url }
+      const ctx = setup(db)
+      try {
+        const r = run(ctx, { args, bash })
+        assert.equal(r.status, 0, r.stderr)
+        assert.deepEqual(r.rows, [{ number: 461, title: 'chore: 人', advances: 1, waiting_on: [], waiting_outside: [499] }])
+        assert.equal(r.last, `result=ok root=${ROOT} open=3 humans=1 repo=${args[3]}`)
+        assertRootReadFirst(ctx, repo ? repo.slug : 'o/r')
+      } finally { cleanup(ctx) }
+    })
+  }
 }
 
-test('(K2b) ツリー内の issue の本文の取得で PR の応答が返れば exit 3 で止まり、行を出さない', () => {
-  const db = THREE_STAGE()
-  db.issues[203].getRaw = { pull_request: { url: 'https://api.github.com/repos/o/r/pulls/203' } }
-  const ctx = setup(db)
-  try {
-    const r = run(ctx)
-    assert.equal(r.status, 3, r.stderr)
-    assert.equal(r.stdout, '')
-    assert.match(r.stderr, new RegExp(`${ref(203)} の応答を github\\.com/o/r の issue ${ref(203)} と確かめられません（PR である`))
-  } finally { cleanup(ctx) }
+// 照合の正規表現は tree-lib.sh の list_subs（sub_issues の要素）の写し。両者の形式の検査と owner/repo の比べ方が一致することを
+// 字面で確かめる（tree-lib.sh は create-root-body.sh・merge-root-body.sh と共有するので、共通化せずに写しの一致を見る）
+test('(K4) human-blockers.sh の照合と tree-lib.sh の list_subs は、repository_url の形式の正規表現と owner/repo の比べ方が同じ', () => {
+  const RE = /test\("(\\\\Ahttps\?:[^"]*\\\\z)"; "([a-z]*)"\)/g
+  const CMP = /ascii_downcase \| split\("\/"\) \| \.\[-2:\] \| join\("\/"\)\)? (==|!=) \(\$slug \| ascii_downcase\)/g
+  const pick = (file) => {
+    const t = readFileSync(join(SCRIPTS, file), 'utf8')
+    const res = [...t.matchAll(RE)].map((m) => [m[1], m[2]])
+    const cmps = [...t.matchAll(CMP)]
+    assert.equal(res.length, 1, `${file} の repository_url の正規表現が 1 つでない`)
+    assert.equal(cmps.length, 1, `${file} の owner/repo の比べ方が 1 つでない`)
+    return res[0]
+  }
+  const lib = pick('tree-lib.sh')
+  const hb = pick('human-blockers.sh')
+  assert.deepEqual(hb, lib, 'human-blockers.sh の照合の正規表現が tree-lib.sh の list_subs と違う')
+  assert.equal(lib[1], 'i')
+  // 字面の一致に加えて、判定も同じであることを PATH の jq で確かめる（同じ URL の組で、同じ真偽になる）
+  const urls = ['https://api.github.com/repos/o/r', 'HTTPS://GHE.EXAMPLE.COM:8443/API/V3/REPOS/Org/App', 'https://github.com/o/r',
+    'https://api.github.com/repos/o/r/x', 'https://api.github.com/repos/o', 'https://api.github.com/repos/o/r\n', 'x\nhttps://api.github.com/repos/o/r', '']
+  const judge = (re) => {
+    const r = spawnSync('jq', ['-c', '--arg', 're', re[0].replace(/\\\\/g, '\\'), '--arg', 'f', re[1], 'map(test($re; $f))'], { input: JSON.stringify(urls), encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    return JSON.parse(r.stdout)
+  }
+  assert.deepEqual(judge(hb), judge(lib))
+  assert.deepEqual(judge(lib), [true, true, false, false, false, false, false, false])
 })
-
-// 照合は大小を区別せず、GHES の /api/v3 の URL も通す（host は比べない）。ツリー内の本文・ツリー外の前提の両方の応答を、
-// 大小の違う repository_url に差し替えても従来どおり数える
-for (const [name, repo, args, url] of [
-  ['github.com で owner/repo の大小が違う', undefined, ['--root', String(ROOT), '--repo', 'github.com/o/r'], 'https://api.github.com/repos/O/R'],
-  ['GHES（host:port・/api/v3）で全体の大小が違う', { host: 'ghe.example.com:8443', slug: 'org/app' }, ['--root', String(ROOT), '--repo', 'ghe.example.com:8443/org/app'], 'HTTPS://GHE.EXAMPLE.COM:8443/API/V3/REPOS/Org/App'],
-]) {
-  test(`(K3) ${name} repository_url の応答は対象リポジトリの issue として数える`, () => {
-    const db = treeDb([
-      issue(461, { title: 'chore: 人', labels: ['owner:human'], body: needs(499) }),
-      issue(462, { body: needs(461) }),
-    ], { extra: [issue(499)], repo })
-    for (const n of [461, 462, 499]) db.issues[n].getRaw = { repository_url: url }
-    const ctx = setup(db)
-    try {
-      const r = run(ctx, { args })
-      assert.equal(r.status, 0, r.stderr)
-      assert.deepEqual(r.rows, [{ number: 461, title: 'chore: 人', advances: 1, waiting_on: [], waiting_outside: [499] }])
-      assert.equal(r.last, `result=ok root=${ROOT} open=3 humans=1 repo=${args[3]}`)
-    } finally { cleanup(ctx) }
-  })
-}
 
 // 呼び出し元の関数で、スクリプトが使う組み込みを差し替えられない。印を書く関数を export して起動し、呼ばれないことと数が
 // 変わらないことを見る。関数が bash に取り込まれることは probe で確かめる。通る経路を作れる名前だけを対象にする

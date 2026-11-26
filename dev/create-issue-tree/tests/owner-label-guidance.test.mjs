@@ -297,8 +297,8 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
   assert.doesNotMatch(p, /同じ配布元|混在配置もこの exit/)
   // 欠落を空の値で埋めて数えない形の検査（ラベル・本文）が exit 3 の行にある
   assert.match(exitRow7(p, 3), /番号・state・題名・ラベル〔配列で、各要素の `name` が文字列〕の型が違う sub-issue、本文〔`body`〕が無い・文字列でも null でもない issue。欠落を空の値で埋めて数えない。/)
-  // 個別の issue の応答（ツリー外の前提・ツリー内の本文）を対象リポジトリの issue と照合できなければ止める（移管のリダイレクト）
-  assert.match(exitRow7(p, 3), /`issues\/<N>` の応答が対象リポジトリの issue と確かめられない〔`repository_url` が無い・形式が違う・別リポジトリ（移管された issue）、番号が違う、ツリー内の issue が PR〕/)
+  // 個別の issue の応答（ルート・ツリー内の本文・ツリー外の前提）を対象リポジトリの issue と照合できなければ止める（移管・改名のリダイレクト）
+  assert.match(exitRow7(p, 3), /`issues\/<N>`（ルート・ツリー内の issue・ツリー外の前提）の応答が対象リポジトリの issue と確かめられない〔`repository_url` が無い・形式が違う・別リポジトリ（移管された issue・改名や移管でリダイレクトされたルート）、番号が違う、ルート・ツリー内の issue が PR、応答が 1 件のオブジェクトでない〕/)
   assert.match(p, /0 以外の終了を「人手ラベル付きの open issue は 0 件」として書かない（人手 issue があるかどうか分からないため）。/)
   // humans=0 は人手ラベルの件数の事実だけで、着手できることではない。humans=0 でも dryRun の結果で確かめる
   assert.match(p, /`humans=0` が示すのは、ツリーの open issue に人手ラベル（`owner:human` か、ツリーに既存の `owner:joint`）付きのものが無いことだけである。\nほかの issue が未完了の前提を待っていれば、今すぐ着手できる issue が 0 件のこともある。/)

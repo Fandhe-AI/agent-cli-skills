@@ -41,6 +41,8 @@
 // {name} への変換をせずにそのまま出す）。
 // issue の getRaw・getOmit は raw・rawOmit と同じ形で、issues/<n> の GET の応答にだけ効く（sub_issues の要素は変えない。
 // 移管のリダイレクトで別リポジトリ・別番号の応答が返る場合など、個別の取得の経路だけの再現用）。
+// issue の getRepeat（0 以上の整数）は、issues/<n> の GET の --jq の出力をその回数だけ繰り返す（0 なら空。応答が 1 件の
+// オブジェクトでない場合の再現用。--jq の前の応答を変えると --jq 自身が先に失敗し、その後段の照合まで届かないため）。
 // db.delayMs があれば gh repo view の応答前にその時間だけ待つ（並行実行のテスト用）。
 // db.createDelay = {k, ms, when: 'before' | 'after'} があれば、k 回目の issue create で、作る前（before）か、作って保存した
 // 後・URL を出す前（after）にその時間だけ待つ（作成の最中にシグナルを送るテスト用）。
@@ -131,11 +133,11 @@ if (argv[0] === 'api') {
   const path = rest.find((a, i) => !a.startsWith('-') && !['--method', '-F', '--hostname', '--jq'].includes(rest[i - 1]))
   const jqExpr = opt(rest, '--jq')
   // 応答を出す。--jq があれば PATH の jq に通す（jq の失敗は gh と同じく非ゼロ）
-  const out = (text) => {
+  const out = (text, repeat) => {
     if (jqExpr.length === 0) { process.stdout.write(text); process.exit(0) }
     const r = spawnSync('jq', ['-c', '-r', jqExpr[0]], { input: text, encoding: 'utf8' })
     if (r.status !== 0) fail(`jq: ${r.stderr}`)
-    process.stdout.write(r.stdout)
+    process.stdout.write(repeat === undefined ? r.stdout : r.stdout.repeat(repeat))
     process.exit(0)
   }
   const prefix = `repos/${repo.slug}/`
@@ -200,7 +202,7 @@ if (argv[0] === 'api') {
     const i = db.issues[m[1]]
     Object.assign(v, i.getRaw || {})
     for (const k of i.getOmit || []) delete v[k]
-    out(JSON.stringify(v))
+    out(JSON.stringify(v), i.getRepeat)
   }
   fail(`unexpected api call: ${method} ${p}`)
 }
