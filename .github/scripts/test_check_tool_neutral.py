@@ -264,6 +264,38 @@ class SkillDirCanonicalFenceTest(unittest.TestCase):
         d = self.mk(self.tmp / "n2" / "update-docs", script=False)
         self.reject(str(d), "select-target.sh が無い")
 
+    def test_reject_skill_md_symlink_to_other_tree(self) -> None:
+        # SKILL.md だけが信頼済みの配布物への symlink で、scripts/ は別の場所（checkout 側）にある。
+        trusted = self.mk(self.tmp / "trusted" / "update-docs")
+        d = self.tmp / "checkout" / "update-docs"
+        (d / "scripts").mkdir(parents=True)
+        (d / "scripts" / "select-target.sh").write_text('echo ran >> "$SENTINEL"\n')
+        (d / "SKILL.md").symlink_to(trusted / "SKILL.md")
+        self.reject(str(d), "同じスキルディレクトリに属さない")
+
+    def test_reject_script_symlink_to_other_tree(self) -> None:
+        other = self.mk(self.tmp / "other" / "update-docs")
+        d = self.mk(self.tmp / "mix" / "update-docs", script=False)
+        (d / "scripts" / "select-target.sh").symlink_to(other / "scripts" / "select-target.sh")
+        self.reject(str(d), "同じスキルディレクトリに属さない")
+
+    def test_reject_without_realpath(self) -> None:
+        # realpath が使えない環境では停止する。PATH から realpath を外した bin だけを渡す。
+        bindir = self.tmp / "nobin"
+        bindir.mkdir()
+        for name in ("dirname", "basename", "cat", "env"):
+            src = shutil.which(name)
+            if src:
+                (bindir / name).symlink_to(src)
+        code = self.fence().replace(PLACEHOLDER, shlex.quote(str(self.good)))
+        # builtin の command -v は PATH を見るので、realpath が無ければ停止する。
+        env = dict(os.environ, PATH=str(bindir), SENTINEL=str(self.sentinel), DECOY=str(self.decoy))
+        proc = subprocess.run([shutil.which(self.shell) or self.shell, "-c", code], cwd=self.cwd, env=env,
+                              capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn("realpath が無く", proc.stderr)
+        self.assertFalse(self.sentinel.exists())
+
 
 @unittest.skipUnless(shutil.which("zsh"), "zsh が無い")
 class SkillDirCanonicalFenceZshTest(SkillDirCanonicalFenceTest):
