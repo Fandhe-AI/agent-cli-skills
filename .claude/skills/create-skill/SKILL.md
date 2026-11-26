@@ -165,7 +165,7 @@ CLAUDE.md のスキル一覧・構造ツリーを更新するには:
 - **ディレクトリ名と name の一致**: frontmatter の `name:` はディレクトリ名と完全一致させる
 - **`#` を含む description**: YAML コメント扱いを防ぐためクォートで囲む（`.claude/rules/description-style.md` 参照）
 - **スクリプト同梱時の命名**: スキルにスクリプトを同梱する場合はディレクトリ名を `scripts/`（複数形）に統一する（`script/` は使用しない）
-- **update-docs の実行**: スキル追加後は必ず `/update-docs` で `CLAUDE.md` を最新化する
+- **update-docs の実行**: スキル追加後は必ず `/update-docs` で `CLAUDE.md` を最新化する。update-docs が読み込んだ SKILL.md の場所（`SKILL_DIR`）を確かめられずに Step 0 で止まった場合は、指示ファイルの更新を未完了として報告する
 - **委譲の連鎖**: `skill-author` が別の Agent をさらに委譲する場合がある。承認フローが必要なスキルは事前に要件を確認する
 
 ## 関連
