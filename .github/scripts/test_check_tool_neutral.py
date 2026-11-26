@@ -249,6 +249,32 @@ class CheckToolNeutralTest(unittest.TestCase):
         env = self.pending_file("949|skills/zzz/SKILL.md|bash skills/zzz/scripts/x.sh")
         self.assertEqual(counts(self.run_with(env, "--strict")), (0, 0, 0, 0))
 
+    def test_layout_allowlist_consumes_one_per_occurrence(self) -> None:
+        # 許可行 1 行は 1 出現だけを消費する。同じ内容の行が増えれば超過分は違反、減れば余りは stale。
+        line = "bash skills/a/scripts/x.sh"
+        two = "```bash\n" + line + "\n" + line + "\n```\n"
+        self.skill("a", CLEAN_BODY + two)
+        env = self.pending_file(f"949|skills/a/SKILL.md|{line}")
+        proc = self.run_with(env, "--strict")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(counts(proc), (1, 0, 0, 1))
+        env = self.pending_file(*(f"949|skills/a/SKILL.md|{line}",) * 3)
+        proc = self.run_with(env, "--strict")
+        self.assertEqual(counts(proc), (1, 0, 0, 2), proc.stdout)
+        self.assertIn("stale script-layout allowlist", proc.stdout)
+
+    def test_layout_fence_in_quote_and_list(self) -> None:
+        self.skill("a", CLEAN_BODY + "> ```bash\n> bash skills/a/scripts/x.sh\n> ```\n")
+        self.skill("b", CLEAN_BODY + "- ```bash\n  bash skills/b/scripts/x.sh\n  ```\n外: bash skills/b/scripts/o.sh\n")
+        proc = run(self.root, "--strict")
+        self.assertEqual(counts(proc), (2, 0, 0, 0), proc.stdout)
+
+    def test_layout_inline_code_is_not_fence(self) -> None:
+        self.skill("a", CLEAN_BODY + "```bash skills/a/scripts/x.sh``` と書く。\n外: bash skills/a/scripts/o.sh\n")
+        proc = run(self.root, "--strict")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertEqual(counts(proc), (0, 0, 0, 0))
+
     def test_fence_length_and_char(self) -> None:
         # 4 個のフェンスの中の 3 個の行や、異なる記号の行は閉じにならない。
         body = (

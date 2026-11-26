@@ -119,6 +119,7 @@ fi
 # --- 対象ファイルの検査 ---
 violations=0
 missing=0
+used_pending="${NL}"   # 消費済みの許可行の番号（1 行 1 出現）。
 allowed_lines="${NL}"   # 許可された行の「ファイル:行」。同じ行の複数語は 1 件に数える。
 allowed=0
 pending=0
@@ -147,7 +148,6 @@ while IFS= read -r dir; do
     die "sandbox 見出しの grep が exit ${rc}: ${dir}/SKILL.md"
   fi
 
-  skill_matched="${NL}"
   skill_layout_hits=0
 
   while IFS= read -r file; do
@@ -156,15 +156,36 @@ while IFS= read -r dir; do
     # 開始フェンスの記号と長さを覚え、同じ記号で同じ長さ以上の閉じ行でだけ抜ける。
     # 閉じ忘れたフェンスはファイル末尾まで中として扱う（検出が増える側に倒す）。
     layout_lines="$(awk '
-      { line = $0; sub(/\r$/, "", line) }
-      !infence && match(line, /^[ \t]*(```+|~~~+)/) {
-        run = substr(line, RSTART, RLENGTH); gsub(/[ \t]/, "", run)
-        fch = substr(run, 1, 1); flen = length(run); infence = 1; next
+      # 引用（> ）とリスト項目（- * + 1. 1)）の先頭記号を外した本体を返す。
+      function strip_open(s) {
+        while (1) {
+          if (match(s, /^[ \t]*>[ \t]?/)) s = substr(s, RLENGTH + 1)
+          else if (match(s, /^[ \t]*([-*+]|[0-9]+[.)])[ \t]+/)) s = substr(s, RLENGTH + 1)
+          else break
+        }
+        return s
       }
-      infence && match(line, /^[ \t]*(```+|~~~+)[ \t]*$/) {
-        run = substr(line, RSTART, RLENGTH); gsub(/[ \t]/, "", run)
-        if (substr(run, 1, 1) == fch && length(run) >= flen) infence = 0
-        next
+      function strip_quote(s) {
+        while (match(s, /^[ \t]*>[ \t]?/)) s = substr(s, RLENGTH + 1)
+        return s
+      }
+      { line = $0; sub(/\r$/, "", line) }
+      !infence {
+        body = strip_open(line)
+        if (match(body, /^[ \t]*(```+|~~~+)/)) {
+          run = substr(body, RSTART, RLENGTH); gsub(/[ \t]/, "", run)
+          rest = substr(body, RSTART + RLENGTH)
+          # バッククォートのフェンスは情報文字列にバッククォートを含められない（同じ行で閉じるインラインコード）。
+          if (substr(run, 1, 1) == "`" && index(rest, "`") > 0) next
+          fch = substr(run, 1, 1); flen = length(run); infence = 1; next
+        }
+      }
+      infence {
+        body = strip_quote(line)
+        if (match(body, /^[ \t]*(```+|~~~+)[ \t]*$/)) {
+          run = substr(body, RSTART, RLENGTH); gsub(/[ \t]/, "", run)
+          if (substr(run, 1, 1) == fch && length(run) >= flen) { infence = 0; next }
+        }
       }
       infence && line ~ /(^|[[:space:]"\047=(])(\.\/)?(\.agents\/|\.claude\/)?skills\/[a-z0-9][a-z0-9-]*\/scripts\// {
         t = line; sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
@@ -175,11 +196,15 @@ while IFS= read -r dir; do
       [ -n "${ln}" ] || continue
       skill_layout_hits=$((skill_layout_hits + 1))
       pending_issue=""
+      pidx=0
       while IFS='|' read -r pissue ppath ptext; do
+        pidx=$((pidx + 1))
         [ -n "${pissue}" ] || continue
+        # 許可行 1 行は 1 出現だけを消費する（使用済みの行は再利用しない）。
+        case "${used_pending}" in *"${NL}${pidx}${NL}"*) continue ;; esac
         if [ "${ppath}" = "${file}" ] && [ "${ptext}" = "${ltext}" ]; then
           pending_issue="${pissue}"
-          skill_matched="${skill_matched}${pissue}|${ppath}|${ptext}${NL}"
+          used_pending="${used_pending}${pidx}${NL}"
           break
         fi
       done <<EOT_PENDING
@@ -236,11 +261,13 @@ ${files}
 EOT_FILES
 
   # 許可リストにあるのに一致が無い行 = 直したのに行を外し忘れている。
+  pidx=0
   while IFS='|' read -r pissue ppath ptext; do
+    pidx=$((pidx + 1))
     [ -n "${pissue}" ] || continue
     case "${ppath}" in "skills/${skill}/"*) ;; *) continue ;; esac
-    case "${skill_matched}" in
-      *"${NL}${pissue}|${ppath}|${ptext}${NL}"*) ;;
+    case "${used_pending}" in
+      *"${NL}${pidx}${NL}"*) ;;
       *)
         out="${out}${ppath}: stale script-layout allowlist (#${pissue})${NL}"
         violations=$((violations + 1))
