@@ -26,11 +26,26 @@ SCRIPT = pathlib.Path(__file__).resolve().parent / "check-tool-neutral.sh"
 BASH = os.environ.get("TOOL_NEUTRAL_BASH", "bash")
 MARKER = "<!-- tool-neutral: allow -->"
 RESULT_RE = re.compile(
-    r"^TOOL_NEUTRAL_RESULT violations=(\d+) missing_sandbox=(\d+) allowed=(\d+)$",
+    r"^TOOL_NEUTRAL_RESULT violations=(\d+) missing_sandbox=(\d+) allowed=(\d+)"
+    r" pending=(\d+)$",
     re.MULTILINE,
 )
 
 CLEAN_BODY = "# 手順\n\n## sandbox 環境での実行\n\n許可された範囲で実行する。\n"
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+RULE = REPO_ROOT / ".claude" / "rules" / "tool-neutral-skills.md"
+
+LOOP_BASH = (
+    "```bash\n"
+    "for CANDIDATE in \\\n"
+    "  skills/a/scripts/x.sh \\\n"
+    "  .agents/skills/a/scripts/x.sh \\\n"
+    "  .claude/skills/a/scripts/x.sh; do\n"
+    '  [ -f "${CANDIDATE}" ] && { bash "${CANDIDATE}"; break; }\n'
+    "done\n"
+    "```\n"
+)
 
 
 def run(root: pathlib.Path, *args: str) -> subprocess.CompletedProcess:
@@ -42,10 +57,10 @@ def run(root: pathlib.Path, *args: str) -> subprocess.CompletedProcess:
     )
 
 
-def counts(proc: subprocess.CompletedProcess) -> tuple[int, int, int]:
+def counts(proc: subprocess.CompletedProcess) -> tuple[int, int, int, int]:
     m = RESULT_RE.search(proc.stdout)
     assert m, f"結果行が無い: stdout={proc.stdout!r} stderr={proc.stderr!r}"
-    return int(m.group(1)), int(m.group(2)), int(m.group(3))
+    return int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
 
 
 class CheckToolNeutralTest(unittest.TestCase):
@@ -71,7 +86,7 @@ class CheckToolNeutralTest(unittest.TestCase):
         self.skill("b", CLEAN_BODY + "dummy-agent に渡す\n", ref="subagent_type: x\n")
         strict = run(self.root, "--strict")
         self.assertEqual(strict.returncode, 1, strict.stdout)
-        v, m, a = counts(strict)
+        v, m, a, _p = counts(strict)
         self.assertGreaterEqual(v, 3)
         self.assertIn("skills/b/SKILL.md:", strict.stdout)
         self.assertIn(": dummy-agent", strict.stdout)
@@ -83,14 +98,14 @@ class CheckToolNeutralTest(unittest.TestCase):
         self.skill("a", CLEAN_BODY + f"例: AskUserQuestion {MARKER}\n")
         proc = run(self.root, "--strict")
         self.assertEqual(proc.returncode, 0, proc.stdout)
-        self.assertEqual(counts(proc), (0, 0, 1))
+        self.assertEqual(counts(proc), (0, 0, 1, 0))
 
     def test_3_excluded_skill(self) -> None:
         self.skill("a", CLEAN_BODY)
         self.skill("init-claude", "Agent ツール subagent_type\n")  # sandbox 節も無い
         proc = run(self.root, "--strict")
         self.assertEqual(proc.returncode, 0, proc.stdout)
-        self.assertEqual(counts(proc), (0, 0, 0))
+        self.assertEqual(counts(proc), (0, 0, 0, 0))
 
     def test_3b_setup_skills_are_checked(self) -> None:
         # init/update-codex・opencode は自分の対象ツール名を書いてよいだけで、
@@ -100,14 +115,14 @@ class CheckToolNeutralTest(unittest.TestCase):
         self.skill("update-opencode-x", "# 手順\n")  # 名前の前方一致で除外されないこと
         proc = run(self.root, "--strict")
         self.assertEqual(proc.returncode, 1, proc.stdout)
-        self.assertEqual(counts(proc), (4, 1, 0))
+        self.assertEqual(counts(proc), (4, 1, 0, 0))
         self.assertIn("skills/init-codex/SKILL.md:", proc.stdout)
 
     def test_4_missing_sandbox(self) -> None:
         self.skill("a", "# 手順\n\n本文のみ\n")
         proc = run(self.root, "--strict")
         self.assertEqual(proc.returncode, 1, proc.stdout)
-        self.assertEqual(counts(proc), (0, 1, 0))
+        self.assertEqual(counts(proc), (0, 1, 0, 0))
         self.assertIn("skills/a/SKILL.md: missing sandbox section", proc.stdout)
 
     def test_5_usage_errors(self) -> None:
@@ -121,20 +136,170 @@ class CheckToolNeutralTest(unittest.TestCase):
         self.skill("a", CLEAN_BODY + lines)
         proc = run(self.root, "--strict")
         self.assertEqual(proc.returncode, 1, proc.stdout)
-        self.assertEqual(counts(proc), (4, 0, 0))
+        self.assertEqual(counts(proc), (4, 0, 0, 0))
         for term in ('isolation: "worktree"', "Bash ツール", "Claude が", "Claude は"):
             self.assertIn(f": {term}\n", proc.stdout)
 
         self.skill("a", CLEAN_BODY + "Claude Code が実行する\nClaude Code は読む\n")
         ok = run(self.root, "--strict")
         self.assertEqual(ok.returncode, 0, ok.stdout)
-        self.assertEqual(counts(ok), (0, 0, 0))
+        self.assertEqual(counts(ok), (0, 0, 0, 0))
 
     def test_clean_repo(self) -> None:
         self.skill("a", CLEAN_BODY)
         proc = run(self.root, "--strict")
         self.assertEqual(proc.returncode, 0, proc.stdout)
-        self.assertEqual(counts(proc), (0, 0, 0))
+        self.assertEqual(counts(proc), (0, 0, 0, 0))
+
+    # --- script-layout-search（同梱スクリプトの cwd 相対探索） ---
+
+    def test_layout_loop_detected(self) -> None:
+        self.skill("a", CLEAN_BODY + LOOP_BASH)
+        proc = run(self.root, "--strict")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(counts(proc), (3, 0, 0, 0))
+        self.assertRegex(proc.stdout, r"skills/a/SKILL\.md:\d+: script-layout-search\n")
+
+    def test_layout_source_form(self) -> None:
+        body = CLEAN_BODY + "```bash\nsource .claude/skills/a/scripts/reassign-lib.sh\n```\n"
+        self.skill("a", body)
+        proc = run(self.root, "--strict")
+        self.assertEqual(counts(proc), (1, 0, 0, 0))
+
+    def test_layout_one_liners_and_reference(self) -> None:
+        self.skill("a", CLEAN_BODY + "```bash\nbash skills/a/scripts/x.sh\nbash ./.claude/skills/a/scripts/x.sh\n```\n")
+        self.skill("b", CLEAN_BODY, ref="```bash\nX=\"skills/b/scripts/y.sh\"\n```\n")
+        proc = run(self.root, "--strict")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(counts(proc), (3, 0, 0, 0))
+        self.assertIn("skills/b/references/r.md:", proc.stdout)
+
+    def test_layout_indented_and_unclosed_fence(self) -> None:
+        self.skill("a", CLEAN_BODY + "- 手順\n\n   ```bash\n   bash skills/a/scripts/x.sh\n   ```\n")
+        self.skill("b", CLEAN_BODY + "~~~bash\nbash skills/b/scripts/x.sh\n")  # 閉じ忘れ
+        proc = run(self.root, "--strict")
+        self.assertEqual(counts(proc), (2, 0, 0, 0))
+
+    def test_layout_negatives(self) -> None:
+        canonical = (
+            "```bash\n"
+            'SKILL_DIR=\'/x/y\'\n'
+            'bash "${SKILL_DIR}/scripts/x.sh"\n'
+            'ls ~/.claude/skills/a/scripts/\n'
+            'ls "${ORIG_DIR}/.agents/skills/a/scripts/"\n'
+            "```\n"
+        )
+        prose = "本文では skills/a/scripts/x.sh と書いてよい（フェンスの外）。\n"
+        self.skill("a", CLEAN_BODY + canonical + prose)
+        self.skill("implement-issue-tree", "```bash\nbash skills/x/scripts/y.sh\n```\n")  # 除外
+        proc = run(self.root, "--strict")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertEqual(counts(proc), (0, 0, 0, 0))
+
+    def test_layout_allow_marker_does_not_apply(self) -> None:
+        body = CLEAN_BODY + f"```bash\nbash skills/a/scripts/x.sh {MARKER}\n```\n"
+        self.skill("a", body)
+        proc = run(self.root, "--strict")
+        self.assertEqual(counts(proc)[0], 1, proc.stdout)
+
+    def test_layout_allowlist_pending(self) -> None:
+        self.skill("update-docs", CLEAN_BODY + LOOP_BASH)
+        proc = run(self.root, "--strict")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertEqual(counts(proc), (0, 0, 0, 3))
+        self.assertIn("script-layout-search (pending #949)", proc.stdout)
+
+    def test_layout_allowlist_stale(self) -> None:
+        self.skill("update-docs", CLEAN_BODY)  # 直したのに許可リストが残っている
+        proc = run(self.root, "--strict")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(counts(proc), (1, 0, 0, 0))
+        self.assertIn("skills/update-docs: stale script-layout allowlist (#949)", proc.stdout)
+        self.assertNotIn("create-issue-tree", proc.stdout)  # ディレクトリが無ければ報告しない
+
+    def test_canonical_fence_behaviour(self) -> None:
+        text = RULE.read_text()
+        m = re.search(
+            r"<!-- script-dir-canonical:begin -->\n```bash\n(.*?)```\n<!-- script-dir-canonical:end -->",
+            text,
+            re.DOTALL,
+        )
+        self.assertTrue(m, "規約に正規形のフェンスが無い")
+        fence = m.group(1)
+        placeholder = "'<このスキルの SKILL.md があるディレクトリの絶対パス>'"
+        self.assertIn(placeholder, fence)
+
+        base = self.root / "base dir"  # 空白を含むパス
+        good = base / "update-docs"
+        (good / "scripts").mkdir(parents=True)
+        (good / "SKILL.md").write_text("---\nname: update-docs\n---\n")
+        (good / "scripts" / "select-target.sh").write_text('#!/bin/bash\necho ran > "$SENTINEL"\n')
+        badname = base / "update-docs-x" / "update-docs"
+        (badname / "scripts").mkdir(parents=True)
+        (badname / "SKILL.md").write_text("---\nname: other\n---\n")
+        (badname / "scripts" / "select-target.sh").write_text('#!/bin/bash\necho ran > "$SENTINEL"\n')
+        noskill = base / "ns" / "update-docs"
+        (noskill / "scripts").mkdir(parents=True)
+        (noskill / "scripts" / "select-target.sh").write_text('#!/bin/bash\necho ran > "$SENTINEL"\n')
+        noscript = base / "nsc" / "update-docs"
+        noscript.mkdir(parents=True)
+        (noscript / "SKILL.md").write_text("---\nname: update-docs\n---\n")
+        linkdir = self.root / "links"
+        linkdir.mkdir()
+        (linkdir / "ok").mkdir()
+        link = linkdir / "ok" / "update-docs"
+        os.symlink(good, link)
+        wrongdir = linkdir / "wrong"
+        os.symlink(good, wrongdir)
+
+        sentinel = self.root / "sentinel"
+
+        def exec_with(value: str) -> tuple[int, bool]:
+            sentinel.unlink(missing_ok=True)
+            script = fence.replace(placeholder, "'" + value + "'")
+            proc = subprocess.run(
+                [BASH, "-c", script],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=self.root,
+                env={**os.environ, "SENTINEL": str(sentinel)},
+            )
+            return proc.returncode, sentinel.exists()
+
+        for ok in (str(good), str(good) + "/", str(link)):
+            rc, ran = exec_with(ok)
+            self.assertEqual((rc, ran), (0, True), ok)
+        # 未置換・相対・.. や . の成分・ディレクトリ名の不一致・SKILL.md 無し・name 不一致・スクリプト無し・改行
+        bad = [
+            "<このスキルの SKILL.md があるディレクトリの絶対パス>",
+            "update-docs",
+            "./update-docs",
+            str(good) + "/../update-docs",
+            str(good) + "/.",
+            str(wrongdir),
+            str(noskill),
+            str(badname),
+            str(noscript),
+            str(good) + "\nx",
+        ]
+        for value in bad:
+            rc, ran = exec_with(value)
+            self.assertEqual((rc, ran), (1, False), repr(value))
+
+    def test_real_repo_is_clean_with_expected_pending(self) -> None:
+        proc = subprocess.run(
+            [BASH, str(SCRIPT), "--strict", str(REPO_ROOT)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        v, m, _a, pending = counts(proc)
+        self.assertEqual((v, m), (0, 0))
+        self.assertGreater(pending, 0)
+        names = set(re.findall(r"^skills/([^/]+)/.*script-layout-search \(pending", proc.stdout, re.MULTILINE))
+        self.assertEqual(names, {"create-issue-tree", "update-issue-tree", "update-docs"})
 
 
 if __name__ == "__main__":

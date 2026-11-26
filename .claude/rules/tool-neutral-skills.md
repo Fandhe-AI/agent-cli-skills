@@ -30,6 +30,7 @@ paths:
 | 非対話時の確認 | 確認ツールで対話する | 確認は起動されず、確認事項を最終メッセージにして終了する（実機） | 確認ツールが「非対話では尋ねられない」で取り消され、書き込まず停止する（`--auto` でも同じ・実機） |
 | 起動時の承認の指示 | — | 確認を省いて続行する。本文に「起動時の『確認なしで』は返答にならない」と書いても省く（実機: 10 回中 10 回） | 確認を省いて続行する。ただしコマンドに結びつけた文言では守る（実機: 10 回中 0 回実行） |
 | 既定 sandbox | — | `.git`・`.agents`・`.codex` が読み取り専用（commit 不可・実測） | — |
+| 読み込んだ SKILL.md の場所の知り方 | スキルの起動結果にベースディレクトリが出る想定（文書に行の形式は無く実機は未検証）。`${CLAUDE_SKILL_DIR}` は使わない | 起動時の一覧に名前・説明・ファイルパスが載る（参照文書による・実機は未検証）。USER 領域は `$HOME/.agents/skills` | `skill` ツールで読み込む。SKILL.md 内のパスはそのディレクトリ基準（参照文書による。ツールの出力に絶対パスが出るかは実機で未検証） |
 | frontmatter の未知キー | `model`・`argument-hint` 等が効く | 無視（警告なし） | 無視（警告なし） |
 
 ## 書き方
@@ -85,8 +86,48 @@ paths:
 
 ### 同梱スクリプト
 
-- 書き方: 「このスキルの `scripts/<x>.sh`（SKILL.md と同じディレクトリ）」と書く。絶対パスは読み込んだ SKILL.md の場所から求める。`skills/` → `.agents/skills/` → `.claude/skills/` の 3 レイアウト探索は、そのまま使ってよい（探索リストを減らさない）。
-- 書かないもの: `${CLAUDE_SKILL_DIR}` 等の `${CLAUDE_` 変数。
+- 書き方: 「このスキルの `scripts/<x>.sh`（SKILL.md と同じディレクトリ）」と書く。絶対パスは、読み込んだ SKILL.md のディレクトリの絶対パスを `SKILL_DIR` に受け取って求める。受け取り方は下の正規形に従う。
+- 書かないもの:
+  - `${CLAUDE_SKILL_DIR}` 等の `${CLAUDE_` 変数。
+  - 作業ディレクトリ相対の `skills/<名>/scripts/`・`.agents/skills/<名>/scripts/`・`.claude/skills/<名>/scripts/` を、フェンスの中の実行・`source` の対象に書くこと（3 レイアウト探索を含む）。
+- 理由（探索を残さない）:
+  - 探索は作業ディレクトリから見つけた最初のファイルを実行する。信頼済みのスキルを別の場所（`-g` のユーザー領域等）から読んでいても、作業中の checkout にある同名ファイルが優先され、sandbox 外で GitHub 認証を使う Step では checkout のコードに認証が渡る（親 #929）。
+  - `-g` でユーザー領域（`~/.claude/skills/`・`~/.agents/skills/` 等）に導入した環境では、探索がスクリプトを見つけられず止まる。
+  - 照合付きの探索を許すと、静的検査で「照合あり」を機械的に判定できず、検出から漏れる（fail-open）。`SKILL_DIR` で場所が一意に決まれば探索は要らない。
+- 受け取り方:
+  - エージェントは、読み込んだ SKILL.md のディレクトリの絶対パスを、各フェンスの先頭で単一引用符のプレースホルダへ代入する。二重引用符では書かない（`$(...)` が検証より前に実行される。「引数」節と同じ）。
+  - 埋め込む前に、エージェント側で値を確かめる。単一引用符と改行を含まないこと、`/` で始まること。満たさなければ埋め込まず、場所を確かめられない旨を報告して止める。
+  - ツールごとの場所の知り方は「3 ツールの仕様差」表。どのツールでも場所を確かめられなければ、探索へは戻らず止める。
+- 正規形（フェンスは独立したシェルで実行され得るので、代入と検証を全フェンスで繰り返す）:
+
+<!-- script-dir-canonical:begin -->
+```bash
+SKILL_NAME='update-docs'
+SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
+case "${SKILL_DIR}" in
+  /*) ;;
+  *) echo "エラー: SKILL_DIR が絶対パスではない（プレースホルダ未置換を含む）" >&2; exit 1 ;;
+esac
+case "${SKILL_DIR}" in
+  *'<'*|*'>'*|*$'\n'*|*/../*|*/..|*/./*|*/.) echo "エラー: SKILL_DIR の形式が不正" >&2; exit 1 ;;
+esac
+SKILL_DIR="${SKILL_DIR%/}"
+[[ "${SKILL_DIR##*/}" == "${SKILL_NAME}" ]] || { echo "エラー: ディレクトリ名が ${SKILL_NAME} でない" >&2; exit 1; }
+[[ -f "${SKILL_DIR}/SKILL.md" ]] || { echo "エラー: ${SKILL_DIR}/SKILL.md が無い" >&2; exit 1; }
+FM_NAME="$(awk 'NR==1{if($0!="---")exit;next} $0=="---"{exit} /^name:/{v=$0;sub(/^name:[ \t]*/,"",v);gsub(/["\047\r]/,"",v);sub(/[ \t]+$/,"",v);print v;exit}' "${SKILL_DIR}/SKILL.md")" \
+  || { echo "エラー: SKILL.md を読めない" >&2; exit 1; }
+[[ "${FM_NAME}" == "${SKILL_NAME}" ]] || { echo "エラー: SKILL.md の name が ${SKILL_NAME} でない" >&2; exit 1; }
+SCRIPT="${SKILL_DIR}/scripts/select-target.sh"
+[[ -f "${SCRIPT}" ]] || { echo "エラー: ${SCRIPT} が無い" >&2; exit 1; }
+bash "${SCRIPT}" --root .
+```
+<!-- script-dir-canonical:end -->
+
+- 守ること:
+  - 空白を含むパスを受け付ける（文字クラスで形式を縛らない。`~/Library/Application Support/...` 配下への導入が壊れる）。
+  - symlink のスキルディレクトリを受け付ける（本リポジトリの `.claude/skills/<name>` がこれに当たる）。`pwd -P` で実体へ解決して比べない。照合するのはディレクトリ名と frontmatter の `name` だけ。
+  - 拒否する値は、未置換の `<` / `>`、相対パス、`..` / `.` の成分、改行。確かめられなければ止める。
+- 静的検査: 上の cwd 相対パスの出現を `check-tool-neutral.sh` が検出する（下の「静的検査」節）。
 
 ### ファイル操作の動詞
 
@@ -153,6 +194,10 @@ bash .github/scripts/check-tool-neutral.sh --strict
 | `Co-Authored-By: Claude` | 固定の共著者表記 |
 | `Generated with [Claude Code]` | 固定の生成表記 |
 | `.claude/agents` の agent 名（`Explore Agent` 等） | 委譲先の固有名（`.claude/agents/**/*.md` の `name:` から機械的に作る） |
+
+同梱スクリプトの cwd 相対探索（`script-layout-search`）: コードフェンスの中（`~~~` も同じ。閉じ忘れはファイル末尾まで中）に、`skills/<名>/scripts/`・`.agents/skills/<名>/scripts/`・`.claude/skills/<名>/scripts/` が行頭・空白・引用符・`=`・`(` の直後から現れると検出する（`${SKILL_DIR}/scripts/`・`~/.claude/skills/...` は一致しない）。照合付きの探索かを機械的に判定できないため、出現そのものを違反とする。`<!-- tool-neutral: allow -->` は効かせない。
+
+許可リストの運用: スクリプト内の `SCRIPT_LAYOUT_PENDING` に「スキル名 #issue番号」を 1 スキル 1 行で持つ。一覧にあるスキルの一致は `violations` に数えず `pending` に数え、`(pending #番号)` を付けて出す。直す issue が自分の行だけを消す。一覧にあるのに一致が 0 件のスキルは `stale script-layout allowlist (#番号)` として `violations` に数える（外し忘れで CI が落ちる）。結果行は `TOOL_NEUTRAL_RESULT violations=N missing_sandbox=M allowed=K pending=P`（P は情報用）。
 
 検査から外すのは適用外の 3 件（implement-issue-tree・init-claude・update-claude）だけで、init/update-codex・opencode は検査する。
 
