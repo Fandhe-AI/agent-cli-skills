@@ -2355,3 +2355,192 @@ test('(dep6) 再開: depends_on_issues を持つ要素がすべて作成済み�
     } finally { cleanup(ctx) }
   }
 })
+
+// 偽 gh の前に挟む shim: 呼ばれるたびに stdin を読み切ってから偽 gh へ渡す（stdin を読む gh の再現。ループの本体の gh が
+// here-string の残りの行を食べると、確認が先頭の 1 件で黙って終わる）
+const drainStdinGh = (ctx) => writeFileSync(join(ctx.bin, 'gh'), `#!/bin/sh\ncat >/dev/null\nexec "${process.execPath}" "${FAKE_GH}" "$@"\n`, { mode: 0o755 })
+
+test('(dep7) 番号を 2 種類書くと 2 つとも確かめる: 正常な番号 → PR の番号の順でも PR で止まり、両方を 1 回ずつ読む（stdin を読む gh でも同じ）', () => {
+  for (const bash of BASHES) {
+    for (const drain of [false, true]) {
+      const name = `${drain ? 'stdin を読む gh' : '偽 gh'} [${bash}]`
+      // 確かめる順は番号の昇順（5 → 77）。先頭の 5 だけ読んで抜ける退行では 77 の PR を見逃す
+      const ctx = setup(withIssues(withIssues(newDb(), [5]), [EXT], { pr: true }))
+      try {
+        if (drain) drainStdinGh(ctx)
+        const r = run(ctx, { spec: { phase: { ...PHASE }, children: [node('feat: A', { depends_on_issues: [5, EXT] })] }, bash })
+        assert.equal(r.status, 1, `${name}: ${r.stderr}`)
+        assert.ok(r.stderr.includes(`spec: children[0].depends_on_issues: #${EXT} は`), `${name}: PR の番号のパスが出ていない: ${r.stderr}`)
+        assert.match(r.stderr, /PR である/, name)
+        assert.ok(!r.stderr.includes('#5 '), `${name}: 正常な番号で止まった: ${r.stderr}`)
+        assert.equal(issueGets(ctx, 5), 1, `${name}: #5 を 1 回読んでいない`)
+        assert.equal(issueGets(ctx, EXT), 1, `${name}: #${EXT} を 1 回読んでいない`)
+        assertNoWrites(ctx, r, name)
+      } finally { cleanup(ctx) }
+    }
+  }
+})
+
+test('(dep7b) 再開時の状態ファイルの番号の照合も、stdin を読む gh で途中で抜けずに全件を照合して進む', () => {
+  for (const bash of BASHES) {
+    // 4 回目の作成（b0）で止める。状態ファイルには Phase 親・A・親 B の 3 件が記録される
+    const ctx = setup(withIssues(newDb({ fail: { create: [4] } }), [EXT]))
+    try {
+      const first = run(ctx, { spec: DEP_SPEC(EXT), bash })
+      assert.equal(first.status, 3, first.stderr)
+      const keys = readFileSync(ctx.state, 'utf8').split('\n').filter(Boolean).slice(1).map((l) => JSON.parse(l).key)
+      assert.deepEqual(keys, ['phase', 'c0', 'c1'], '前提: 3 件が記録されている')
+      patchDb(ctx, (d) => { d.fail = {} })
+      drainStdinGh(ctx)
+      writeFileSync(ctx.logPath, '')
+      const r = run(ctx, { bash })
+      assert.equal(r.status, 0, `[${bash}]: ${r.stderr}`)
+      const d = db(ctx)
+      // 記録した 3 件をすべて読んで照合した（Phase 親・A・親 B）
+      for (const t of [PHASE.title, 'feat: A', 'feat: 親 B']) {
+        assert.ok(ghCalls(ctx).some((a) => a[0] === 'api' && a.includes(`repos/o/r/issues/${byTitle(d, t).number}`)), `${t} を照合していない`)
+      }
+    } finally { cleanup(ctx) }
+  }
+})
+
+test('(dep8) 判定は PR → 別リポジトリ → 番号の食い違いの順: 移管された issue（別リポジトリ・別の番号）は exit 1、番号も repository_url も無い応答も exit 1', () => {
+  for (const bash of BASHES) {
+    for (const [name, extra, code, why] of [
+      ['移管された issue', { raw: { number: 9123, repository_url: 'https://api.github.com/repos/o/other' } }, 1, /対象リポジトリの issue ではない/],
+      ['番号の違う PR', { pr: true, raw: { number: 9124 } }, 1, /PR である/],
+      ['number も repository_url も無い', { rawOmit: ['number', 'repository_url'] }, 1, /repository_url が無い/],
+      // 対照: 対象リポジトリの issue で番号だけが違う応答は、判定できない側（exit 3）のまま
+      ['対象リポジトリで番号だけ違う', { raw: { number: 9125 } }, 3, /応答の番号が違う/],
+    ]) {
+      const ctx = setup(withIssues(newDb(), [EXT], extra))
+      try {
+        const r = run(ctx, { spec: DEP_SPEC(EXT), bash })
+        assert.equal(r.status, code, `${name} [${bash}]: ${r.stderr}`)
+        for (const p of DEP_PATHS) assert.ok(r.stderr.includes(p), `${name}: ${p} が出ていない: ${r.stderr}`)
+        assert.match(r.stderr, why, name)
+        assertNoWrites(ctx, r, name)
+      } finally { cleanup(ctx) }
+    }
+  }
+})
+
+test('(dep9) 1 つの要素に同じ番号を 2 回書いてもパスは 1 回だけ出し、パスは spec の順（children[2] → children[10]）に並ぶ', () => {
+  const children = Array.from({ length: 11 }, (_, i) => node(`feat: C${i}`))
+  children[2].depends_on_issues = [EXT, EXT]
+  children[10].depends_on_issues = [EXT]
+  const ctx = setup(withIssues(newDb(), [EXT], { pr: true }))
+  try {
+    const r = run(ctx, { spec: { phase: { ...PHASE }, children } })
+    assert.equal(r.status, 1, r.stderr)
+    assert.ok(r.stderr.includes(`spec: children[2].depends_on_issues・children[10].depends_on_issues: #${EXT} は`), r.stderr)
+    assert.equal(r.stderr.split('children[2].depends_on_issues').length - 1, 1, `パスが重複した: ${r.stderr}`)
+    assert.equal(issueGets(ctx, EXT), 1)
+    assertNoWrites(ctx, r, 'dep9')
+  } finally { cleanup(ctx) }
+})
+
+test('(dep10) depends_on_issues にルート・番号の決まっている Phase 親（探索・--phase-number・状態ファイル）を書くと、書き込み 0 件で exit 1', () => {
+  for (const bash of BASHES) {
+    // ルート
+    {
+      const ctx = setup()
+      try {
+        const r = run(ctx, { spec: DEP_SPEC(ROOT), bash })
+        assert.equal(r.status, 1, `ルート [${bash}]: ${r.stderr}`)
+        for (const p of DEP_PATHS) assert.ok(r.stderr.includes(p), `ルート: ${p} が出ていない: ${r.stderr}`)
+        assert.match(r.stderr, new RegExp(`#${ROOT} はルートです`))
+        assertNoWrites(ctx, r, 'ルート')
+      } finally { cleanup(ctx) }
+    }
+    // 探索で決まった既存の Phase 親（#1002）と、--phase-number で指定した Phase 親（#1005）
+    for (const [name, mk, extraArgs, n] of [
+      ['探索', () => treeWithPhases(5, 2), [], 1002],
+      ['--phase-number', () => treeWithPhases(10, 7), ['--phase-number', '1005'], 1005],
+    ]) {
+      const ctx = setup(mk())
+      try {
+        writeFileSync(ctx.spec, JSON.stringify(DEP_SPEC(n)))
+        const r = run(ctx, { bash, args: ['--root', String(ROOT), '--phase', '1', '--spec', ctx.spec, '--state', ctx.state, ...extraArgs] })
+        assert.equal(r.status, 1, `${name} [${bash}]: ${r.stderr}`)
+        for (const p of DEP_PATHS) assert.ok(r.stderr.includes(p), `${name}: ${p} が出ていない: ${r.stderr}`)
+        assert.match(r.stderr, new RegExp(`#${n} はこの Phase の親です`), name)
+        assertNoWrites(ctx, r, name)
+      } finally { cleanup(ctx) }
+    }
+    // 対照: ルート直下の Phase 親以外の issue（#1001）は祖先ではないので通る
+    {
+      const ctx = setup(treeWithPhases(5, 2))
+      try {
+        const r = run(ctx, { spec: DEP_SPEC(1001), bash })
+        assert.equal(r.status, 0, `対照 [${bash}]: ${r.stderr}`)
+        assert.ok(byTitle(db(ctx), 'feat: A').body.endsWith('\n## 前提\n\n- #1001\n'))
+      } finally { cleanup(ctx) }
+    }
+    // 状態ファイル: 新設した Phase 親の番号は初回には無いので比べず、再開ではこれから作る要素の分で止める
+    {
+      const ctx = setup(newDb({ fail: { create: [2] } }))
+      try {
+        const spec = { phase: { ...PHASE }, children: [node('feat: A'), node('feat: B')] }
+        const first = run(ctx, { spec, bash })
+        assert.equal(first.status, 3, first.stderr)
+        const phaseNumber = byTitle(db(ctx), PHASE.title).number
+        const stateBefore = readFileSync(ctx.state, 'utf8')
+        const opsBefore = db(ctx).ops.length
+        patchDb(ctx, (d) => { d.fail = {} })
+        writeFileSync(ctx.logPath, '')
+        spec.children[1].depends_on_issues = [phaseNumber]
+        const r = run(ctx, { spec, bash })
+        assert.equal(r.status, 1, `状態ファイル [${bash}]: ${r.stderr}`)
+        assert.ok(r.stderr.includes('children[1].depends_on_issues'), r.stderr)
+        assert.match(r.stderr, new RegExp(`#${phaseNumber} はこの Phase の親です`))
+        assert.deepEqual(writes(ctx), [], '再開で書き込んだ')
+        assert.equal(db(ctx).ops.length, opsBefore, '再開で作成・紐付けした')
+        assert.equal(readFileSync(ctx.state, 'utf8'), stateBefore, '状態ファイルを変えた')
+        assert.ok(!existsSync(`${ctx.state}.lock`), 'ロックが残った')
+      } finally { cleanup(ctx) }
+    }
+  }
+})
+
+test('(dep11) repository_url は GHES（/api/v3/repos/…）・大小の違いでも対象リポジトリと判定し、gh が stdout にエラー本文を出して非ゼロで終われば exit 3', () => {
+  // GHES: 偽 gh の repository_url は https://<host>/api/v3/repos/<slug>
+  {
+    const ctx = setup(withIssues(newDb({ repo: { host: 'ghe.example.com', slug: 'acme/app' } }), [EXT]))
+    try {
+      const r = run(ctx, { spec: DEP_SPEC(EXT) })
+      assert.equal(r.status, 0, `GHES: ${r.stderr}`)
+      assert.equal(ghCalls(ctx).filter((a) => a[0] === 'api' && a.includes(`repos/acme/app/issues/${EXT}`)).length, 1)
+      assert.ok(byTitle(db(ctx), 'feat: A').body.endsWith(`\n## 前提\n\n- #${EXT}\n`))
+    } finally { cleanup(ctx) }
+    // 対照: 同じ GHES の別リポジトリは止める
+    const ctx2 = setup(withIssues(newDb({ repo: { host: 'ghe.example.com', slug: 'acme/app' } }), [EXT], { raw: { repository_url: 'https://ghe.example.com/api/v3/repos/acme/other' } }))
+    try {
+      const r = run(ctx2, { spec: DEP_SPEC(EXT) })
+      assert.equal(r.status, 1, `GHES の別リポジトリ: ${r.stderr}`)
+      assert.match(r.stderr, /対象リポジトリの issue ではない/)
+      assertNoWrites(ctx2, r, 'GHES の別リポジトリ')
+    } finally { cleanup(ctx2) }
+  }
+  // 大小の違い（GitHub はリポジトリ名の大小を区別しない）
+  {
+    const ctx = setup(withIssues(newDb(), [EXT], { raw: { repository_url: 'https://api.github.com/repos/O/R' } }))
+    try {
+      const r = run(ctx, { spec: DEP_SPEC(EXT) })
+      assert.equal(r.status, 0, `大小の違い: ${r.stderr}`)
+    } finally { cleanup(ctx) }
+  }
+  // gh api は HTTP のエラーで応答本文（JSON）を stdout に出して非ゼロで終わる。本文を issue として判定せず、読めないとして止める
+  {
+    const ctx = setup(withIssues(newDb(), [EXT]))
+    try {
+      const errBody = '{"message":"Not Found","documentation_url":"https://docs.github.com/rest/issues/issues","status":"404"}'
+      writeFileSync(join(ctx.bin, 'gh'), `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = "repos/o/r/issues/${EXT}" ]; then printf '%s' '${errBody}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi\ndone\nexec "${process.execPath}" "${FAKE_GH}" "$@"\n`, { mode: 0o755 })
+      const r = run(ctx, { spec: DEP_SPEC(EXT) })
+      assert.equal(r.status, 3, `stdout のエラー本文: ${r.stderr}`)
+      for (const p of DEP_PATHS) assert.ok(r.stderr.includes(p), `${p} が出ていない: ${r.stderr}`)
+      assert.match(r.stderr, new RegExp(`#${EXT} を github\\.com/o/r の issue として読めません`))
+      assertNoWrites(ctx, r, 'stdout のエラー本文')
+    } finally { cleanup(ctx) }
+  }
+})

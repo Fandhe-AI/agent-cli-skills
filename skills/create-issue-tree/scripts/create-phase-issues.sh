@@ -81,8 +81,10 @@
 #   - ラベル（phase:N と spec が使う owner ラベル）は最初の issue 作成より前に確保する。確保できなければ issue を作らない。
 #   - milestone を付ける場合は、open な milestone に同じ題名（完全一致）があることを最初の書き込みの前に確かめる。
 #   - depends_on_issues の番号は、最初の書き込みの前に重複を除いて 1 件ずつ読み、対象リポジトリの issue（PR ではない。
-#     open・closed は問わない）であることを確かめる。対象は状態ファイルに記録の無い（この実行で作る）要素の分で、
-#     どの要素もそれを作る実行で先に確かめる（この検査より前の版で作った要素は確かめられていない）。
+#     open・closed は問わない）であることを確かめる。ルートと確定済みの Phase 親（状態ファイル・--phase-number・探索で
+#     決まった番号）は祖先なので読む前に拒否する（Phase 親を新設する初回の実行では番号が無いので比べない）。
+#     対象は状態ファイルに記録の無い（この実行で作る）要素の分で、どの要素もそれを作る実行で先に確かめる
+#     （この検査より前の版で作った要素は確かめられていない）。
 #   - 再利用する Phase 親の milestone は未設定のときだけ spec の値を設定し、別の値が付いていれば上書きしない。
 #   - 一時ファイルと自分が取ったロックは成否によらず削除する（trap は mktemp・ロックより先に登録）。
 #   - ルートは対象リポジトリの確定直後、最初の書き込みより前に読み、open な issue（PR ではない）でなければ止める
@@ -93,10 +95,12 @@
 # 終了コード: 0 完了 / 1 引数・spec・状態ファイルの不正、ロックが既にある、状態ファイルと対象リポジトリの食い違い、
 #            ルートが open な issue でない（closed・PR）、Phase 親が不適（指定した親・状態ファイルの親が閉じている・
 #            ルート直下に無い）、状態ファイルの番号が実物と合わない（題名の違い・closed・PR・別リポジトリ）、milestone が
-#            open で実在しない、depends_on_issues の番号が PR・別リポジトリの issue（この実行では GitHub へ書き込んでいない）/
+#            open で実在しない、depends_on_issues の番号が PR・別リポジトリの issue（repository_url の無い応答を含む）・
+#            ルート・確定済みの Phase 親（この実行では GitHub へ書き込んでいない）/
 #            2 前提不備（gh・jq が使えない）/
 #            3 GitHub 操作の失敗（対象リポジトリの確定・読み取り〔depends_on_issues の番号を読めない・応答の形が崩れている
-#              場合を含む。このときは書き込み前〕・ラベル・作成・番号の抽出・紐付け・状態ファイルへの追記。
+#              〔対象リポジトリの issue だが番号が違う等〕場合を含む。このときは書き込み前〕・ラベル・作成・番号の抽出・紐付け・
+#              状態ファイルへの追記。
 #              途中まで作成済みのことがあるので、同じ spec と状態ファイルで再実行する。作成と記録の間の失敗は下記）/
 #            129・130・143 HUP・INT・TERM で中断（途中まで作成済みのことがある。issue の作成中だった場合は下記）。
 # 成功時の stdout 最終行: result=created root=<n> phase=<N> phase_number=<n> children=<k>。エラーは stderr へ出す。
@@ -698,9 +702,13 @@ fi
 if [[ "${STATE_EXISTS}" == 1 ]]; then
   RECORDS=$(jq -rs '.[1:][] | select(.key != "phase" or .created == true) | "\(.key) \(.number)"' "${STATE}") \
     || die 1 "状態ファイルの記録を読めません: ${STATE}"
+  # ループの本体は here-string を stdin として継ぐので、gh には </dev/null を渡す（stdin を読む版の gh が残りの行を
+  # 食べると、照合が途中で黙って終わる）。照合した件数を記録の行数と突き合わせ、途中で抜けたら止める
+  R_EXPECT=$(awk 'NF { n++ } END { print n + 0 }' <<<"${RECORDS}") || die 1 "状態ファイルの記録を数えられません: ${STATE}"
+  R_DONE=0
   while read -r R_KEY R_NUM; do
     [[ -n "${R_KEY}" ]] || continue
-    R_JSON=$(get_issue "${R_NUM}") \
+    R_JSON=$(get_issue "${R_NUM}" </dev/null) \
       || die 3 "状態ファイルの ${R_KEY} → #${R_NUM} を読めません。書き込みは行っていません。"
     R_WHY=$({ printf '%s' "${R_JSON}"; } | jq -r --arg k "${R_KEY}" --arg slug "${REPO_SLUG}" --slurpfile sp "${SPEC_SNAP}" "${JQ_DEFS}"'
       def trim: sub("^[ \t\r\n]+"; "") | sub("[ \t\r\n]+$"; "");
@@ -715,7 +723,10 @@ if [[ "${STATE_EXISTS}" == 1 ]]; then
       || die 3 "状態ファイルの ${R_KEY} → #${R_NUM} の内容を読めません。書き込みは行っていません。"
     [[ -z "${R_WHY}" ]] \
       || die 1 "状態ファイルの ${R_KEY} → #${R_NUM} が実物と合いません: ${R_WHY}。書き込みは行っていません。番号の打ち間違いなら状態ファイルの行を正しい番号に直し、作られていなかったならその行を消して再実行する。"
+    R_DONE=$((R_DONE + 1))
   done <<<"${RECORDS}"
+  [[ "${R_DONE}" == "${R_EXPECT}" ]] \
+    || die 3 "状態ファイルの番号の照合が途中で終わりました（${R_DONE}/${R_EXPECT} 件）。書き込みは行っていません。"
 fi
 
 # milestone を付ける場合は、open な milestone に同じ題名があることを書き込みの前に確かめる（無ければ issue の作成が
@@ -743,7 +754,11 @@ fi
 # 確かめるのは状態ファイルに記録の無い（この実行で作る）要素の分だけ。本文の `## 前提` を書くのは作成時だけなので、
 # どの要素もそれを作る実行で先に確かめられている。作成済みの要素の分は確かめ直さない（後から参照先が読めなくなっても、
 # 作成済みの要素の spec は状態ファイルの照合で変えられないため、確かめ直すと再開が進めなくなる）。
-# 番号は重複を除いて 1 回ずつ読み、止めるときはその番号を書いた spec の要素のパスをすべて出す
+# 番号は重複を除いて 1 回ずつ読み、止めるときはその番号を書いた spec の要素のパスをすべて出す（1 つの要素に同じ番号を
+# 2 回書いてもパスは 1 回。要素の中で重複を落としてから group_by〔安定〕で束ねるので、パスは spec の順に並ぶ）。
+# ルートと確定済みの Phase 親（状態ファイル・--phase-number・探索で決まった番号）は、読む前に spec の誤りとして止める
+# （子孫が祖先を前提にすると、祖先は子孫が済むまで閉じないので implement-issue-tree が進まなくなる。Phase 親を新設する
+# 初回の実行ではその番号はまだ無いので比べない）
 if [[ "${STATE_EXISTS}" == 1 ]]; then
   DONE_KEYS=$(jq -cs '[.[1:][] | .key]' "${STATE}") || die 1 "状態ファイルの記録を読めません: ${STATE}"
 else
@@ -754,22 +769,34 @@ DEP_REFS=$(jq -r --argjson created "${DONE_KEYS}" '[.children | to_entries[] | .
       ((if has("subs") then .subs else [] end) | to_entries[]
         | {k: "c\($i).s\(.key)", p: "children[\($i)].subs[\(.key)]", n: (.value | if has("depends_on_issues") then .depends_on_issues else [] end)}))
     | select(.k as $k | any($created[]; . == $k) | not)
-    | .p as $p | .n[] | {n: ., p: $p}]
+    | .p as $p | (.n | unique)[] | {n: ., p: $p}]
   | group_by(.n)[] | "\(.[0].n) \(map("\(.p).depends_on_issues") | join("・"))"' "${SPEC_SNAP}") \
   || die 3 "spec の depends_on_issues を読めません（jq の異常終了）。書き込みは行っていません。"
+# ループの本体は here-string を stdin として継ぐので、gh には </dev/null を渡す。確かめた件数を番号の行数と突き合わせ、
+# 途中で抜けたら（残りの番号を確かめないまま書き込みへ進まないよう）止める
+D_EXPECT=$(awk 'NF { n++ } END { print n + 0 }' <<<"${DEP_REFS}") \
+  || die 3 "spec の depends_on_issues の番号を数えられません。書き込みは行っていません。"
+D_DONE=0
 while read -r D_NUM D_PATHS; do
   [[ -n "${D_NUM}" ]] || continue
   [[ "${D_NUM}" =~ ^[1-9][0-9]*$ ]] \
     || die 3 "spec: ${D_PATHS}: 番号 ${D_NUM} を読めません。書き込みは行っていません。"
-  D_JSON=$(get_issue "${D_NUM}") \
+  [[ "${D_NUM}" != "${ROOT_NUMBER}" ]] \
+    || die 1 "spec: ${D_PATHS}: #${D_NUM} はルートです。書き込みは行っていません。ルート・Phase 親（祖先）は子孫の前提にできない（祖先は子孫が済むまで閉じないので implement-issue-tree が進まなくなる）。depends_on_issues から外す。"
+  [[ -z "${PHASE_NUMBER}" || "${D_NUM}" != "${PHASE_NUMBER}" ]] \
+    || die 1 "spec: ${D_PATHS}: #${D_NUM} はこの Phase の親です。書き込みは行っていません。ルート・Phase 親（祖先）は子孫の前提にできない（祖先は子孫が済むまで閉じないので implement-issue-tree が進まなくなる）。depends_on_issues から外す。"
+  D_JSON=$(get_issue "${D_NUM}" </dev/null) \
     || die 3 "spec: ${D_PATHS}: #${D_NUM} を ${REPO} の issue として読めません（存在しない番号・権限・通信の失敗）。書き込みは行っていません。番号の誤りなら spec を直して再実行する。"
-  # 結果は「ok」か「<種別> <理由>」。種別 pr・foreign は spec の誤り（exit 1）、shape は応答を判定できない（exit 3）
+  # 結果は「ok」か「<種別> <理由>」。種別 pr・foreign は spec の誤り（exit 1）、shape は応答を判定できない（exit 3）。
+  # 判定は PR → 別リポジトリ → 番号の食い違いの順（別リポジトリへ移管された issue は、gh が移管先へのリダイレクトを辿って
+  # 別の番号の応答を返すので、番号より先にリポジトリを見て spec の誤りとして扱う）。repository_url の無い・文字列でない
+  # 応答は、状態ファイルの番号の照合と同じく対象リポジトリの issue と確かめられないとして foreign にする
   D_WHY=$({ printf '%s' "${D_JSON}"; } | jq -r --argjson n "${D_NUM}" --arg slug "${REPO_SLUG}" '
     if type != "object" then "shape issue として読めない"
-    elif (.number | type) != "number" or .number != $n then "shape 応答の番号が違う（\(.number | tojson)）"
     elif has("pull_request") then "pr PR である（issue ではない）"
-    elif ((.repository_url // "") | type) != "string" or ((.repository_url // "") | ascii_downcase | endswith("/repos/" + ($slug | ascii_downcase)) | not)
+    elif (.repository_url | type) != "string" or (.repository_url | ascii_downcase | endswith("/repos/" + ($slug | ascii_downcase)) | not)
     then "foreign 対象リポジトリの issue ではない（\(.repository_url // "repository_url が無い" | tostring)）"
+    elif (.number | type) != "number" or .number != $n then "shape 応答の番号が違う（\(.number | tojson)）"
     else "ok" end' 2>/dev/null) \
     || die 3 "spec: ${D_PATHS}: #${D_NUM} の応答を読めません（JSON でない等）。書き込みは行っていません。"
   case "${D_WHY}" in
@@ -780,7 +807,10 @@ while read -r D_NUM D_PATHS; do
       die 3 "spec: ${D_PATHS}: #${D_NUM} の応答を判定できません（${D_WHY#* }）。書き込みは行っていません。" ;;
     *) die 3 "spec: ${D_PATHS}: #${D_NUM} の判定結果を読めません。書き込みは行っていません。" ;;
   esac
+  D_DONE=$((D_DONE + 1))
 done <<<"${DEP_REFS}"
+[[ "${D_DONE}" == "${D_EXPECT}" ]] \
+  || die 3 "depends_on_issues の参照先の確認が途中で終わりました（${D_DONE}/${D_EXPECT} 件）。書き込みは行っていません。"
 
 # ---- 書き込みの開始: 状態ファイルのヘッダ・ラベル ----
 if [[ "${STATE_EXISTS}" == 0 ]]; then
