@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { canonicalBlock, makeSkillDir, fillSkillDir, plantDecoys } from './lib/skill-dir.mjs'
 
@@ -127,24 +127,32 @@ for (const script of SCRIPTS) {
       mkdirSync(join(other, 'scripts'), { recursive: true })
       writeFileSync(join(other, 'SKILL.md'), 'x')
       writeFileSync(join(other, 'scripts', script), STUB)
+      // 形式チェックだけが拒否理由になるよう、成分や文字を含むうえで他の条件（名前・SKILL.md・スクリプト）を満たす実在の配置を用意する
+      const dotdot = `${dirname(good)}/../${basename(dirname(good))}/create-issue-tree`
+      const nlBase = join(dir, 'nl\nx')
+      const nl = makeSkillDir(nlBase, { [script]: STUB })
+      const angle = makeSkillDir(join(dir, '<x>'), { [script]: STUB })
+      for (const p of [dotdot, nl, angle]) assert.ok(existsSync(join(p, 'SKILL.md')) && existsSync(join(p, 'scripts', script)), `実在の配置でない: ${p}`)
+      const formatCases = new Set(['.. の成分（実在の配置）', '改行（実在の配置）', '山括弧（実在の配置）'])
       const cases = [
         ['未置換', null],
         ['相対パス', 'create-issue-tree'],
         ['./ 始まり', './create-issue-tree'],
         ['cwd 相対の囮', 'skills/create-issue-tree'],
-        ['.. の成分', `${good}/../trusted/create-issue-tree`],
+        ['.. の成分（実在の配置）', dotdot],
         ['. の成分', `${dir}/./trusted/create-issue-tree`],
         ['末尾が ..', `${good}/..`],
-        ['改行', `${good}\n`],
+        ['改行（実在の配置）', nl],
         ['末尾の // （ディレクトリ名が空）', `${good}//`],
         ['ディレクトリ名の不一致', other],
         ['SKILL.md が無い', noSkillMd],
         ['スクリプトが無い', noScript],
-        ['山括弧', '/tmp/<x>/create-issue-tree'],
+        ['山括弧（実在の配置）', angle],
       ]
       for (const [name, value] of cases) {
         const r = run(script, value, work)
         assert.equal(r.status, 1, `${name}: ${r.stderr}`)
+        if (formatCases.has(name)) assert.match(r.stderr, /未置換・改行・\.\. \/ \. の成分/, `${name}: 形式チェックで拒否されていない: ${r.stderr}`)
         assert.doesNotMatch(r.stdout, /ARGS/, `${name}: スクリプトを起動した`)
       }
       for (const m of marks) assert.ok(!existsSync(m), `囮を実行した: ${m}`)
