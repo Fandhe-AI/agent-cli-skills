@@ -39,6 +39,8 @@
 // issue の raw（{欄: 値}）は、issues/<n> と sub_issues の要素の応答でその欄を値のまま置き換え、rawOmit（[欄]）はその欄を
 // 応答から消す（labels の null・false・欠落、body の欠落のように、実物から外れた形の応答の再現用。labels の値は
 // {name} への変換をせずにそのまま出す）。
+// issue の getRaw・getOmit は raw・rawOmit と同じ形で、issues/<n> の GET の応答にだけ効く（sub_issues の要素は変えない。
+// 移管のリダイレクトで別リポジトリ・別番号の応答が返る場合など、個別の取得の経路だけの再現用）。
 // db.delayMs があれば gh repo view の応答前にその時間だけ待つ（並行実行のテスト用）。
 // db.createDelay = {k, ms, when: 'before' | 'after'} があれば、k 回目の issue create で、作る前（before）か、作って保存した
 // 後・URL を出す前（after）にその時間だけ待つ（作成の最中にシグナルを送るテスト用）。
@@ -195,6 +197,9 @@ if (argv[0] === 'api') {
     if (has(db.fail.issueGet, Number(m[1]))) fail(`HTTP 502: injected issue failure #${m[1]}`)
     const v = view(m[1])
     if (has(db.fail.issueWrongNumber, Number(m[1]))) v.number += 1
+    const i = db.issues[m[1]]
+    Object.assign(v, i.getRaw || {})
+    for (const k of i.getOmit || []) delete v[k]
     out(JSON.stringify(v))
   }
   fail(`unexpected api call: ${method} ${p}`)

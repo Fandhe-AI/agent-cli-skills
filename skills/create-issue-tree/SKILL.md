@@ -344,7 +344,7 @@ echo "WORK_DIR=${WORK_DIR}"
 | `title` / `body` | 題名（空・改行・256 文字超は不可）と本文（空・60000 文字超は不可） |
 | `owner` | `""`（省略と同じ）/ `"owner:human"` のどちらか。`"owner:joint"` は新規に発行しないので書かない（スクリプトが拒否する。人とエージェントの作業が混ざるタスクは Step 1 の 3 段に分ける） |
 | `depends_on` | 依存する spec 内の要素のパス（`"c<i>"` は `children[i]`、`"c<i>.s<j>"` は `children[i].subs[j]`）。child・sub のどちらにも書け、作成順で自分より先に作られる要素だけを指せる（下の「依存の書き方」） |
-| `depends_on_issues` | 依存する既存 issue の番号（ツリー外の issue や、先に起票した別 Phase の issue）。対象リポジトリの issue に限る（PR の番号は Step 5 で止まる）。ルートと Phase 親（祖先）の番号は書かない（祖先は子孫が済むまで閉じないので implement-issue-tree が進まなくなる。Phase 親の番号が決まっている実行〔既存の Phase 親を使う・新設した Phase 親で再開する〕では Step 5 で止まる） |
+| `depends_on_issues` | 依存する既存 issue の番号（ツリー外の issue や、先に起票した別 Phase の issue）。対象リポジトリの issue に限る（PR の番号は Step 5 で止まる）。ルートと Phase 親（祖先）の番号は書かない（implement-issue-tree は祖先〔ルート・Phase 親〕への依存を無視するので、前提に書いても完了条件として効かない。Phase 親の番号が決まっている実行〔既存の Phase 親を使う・新設した Phase 親で再開する〕では Step 5 で止まる） |
 | `subs` | 粒度基準（既定 2h・`--granularity`）を超える child の sub-issue。sub の下にはさらに分解しない |
 
 `depends_on` / `depends_on_issues` と `subs` は、省略したときだけ空の配列とみなす。
@@ -409,7 +409,7 @@ sub-issue を持つ child に owner を書いた spec はスクリプトが拒�
 `depends_on` のパスは状態ファイルのキーと同じ書き方で、spec 内のどの要素を指すかを 1 つの形で表す。スクリプトは
 Phase 親 → `c0` → `c0.s0` → `c0.s1` → … → `c1` → `c1.s0` → … の順に作るので、指せるのはこの順で自分より前の要素
 （先行する child とその sub-issue、同じ親の先行する sub-issue）だけである。自分自身・後に作る要素（child から自分の sub-issue を含む）・存在しない要素
-（範囲外、sub-issue の無い child の `.s<j>`）・sub-issue から自分の親 child は、gh を呼ぶ前に拒否する。添字の整数
+（範囲外、sub-issue の無い child の `.s<j>`）・sub-issue から自分の親 child（祖先。implement-issue-tree は祖先への依存を無視するので、書いても完了条件として効かない）は、gh を呼ぶ前に拒否する。添字の整数
 （`[0]`）や廃止した `depends_on_children` も、新しい書き方を示して拒否する。
 
 | 書く要素 | 指せる例（上の spec） | 指せない例 |
@@ -462,7 +462,7 @@ API キーの登録〔`"c0"`〕を、2 つの sub-issue がそれぞれ `depends
 gh を 1 回も呼ばずに止まる。続けて、最初の書き込みの前に `depends_on_issues` の番号を重複を除いて 1 件ずつ読み、
 対象リポジトリの issue（PR ではない。open・closed は問わない）でなければ、その番号を書いた spec の要素のパスを出して
 止まる（再実行では、状態ファイルに記録の無いこれから作る要素の分を確かめる）。ルートの番号と、Phase 親の番号が決まっている場合（既存の Phase 親を使う・新設した Phase 親で再開する）のその番号も、
-祖先を前提にした spec の誤りとして同じく止まる。通ったら `phase:N` ラベルと spec が使う owner ラベルを確保し、下から順に
+祖先を前提にした spec の誤りとして同じく止まる（implement-issue-tree は祖先への依存を無視するので、前提に書いても完了条件として効かない）。通ったら `phase:N` ラベルと spec が使う owner ラベルを確保し、下から順に
 起票・紐付けする（child を作る → その sub-issue を作って child へ紐付ける → child を Phase 親へ紐付ける →
 全 child が済んでから、新設した Phase 親をルートへ紐付ける）。途中で止まっても、子の揃っていない Phase 親や
 child はルートから辿れる位置に出ない。
@@ -529,7 +529,7 @@ fi
 | exit | 意味 | GitHub への書き込み |
 |------|------|-------------------|
 | 0 | 全件を起票・紐付けし、Phase 親がルートに紐付いた | あり |
-| 1 | 引数・spec・状態ファイルの不正（不正の一覧を stderr に出す。状態ファイルがシンボリックリンク・グループと他者の権限を外せない場合を含む）、ルートが open な issue でない（closed・PR）、状態ファイルが spec・引数と食い違う、状態ファイルのロックが既にある、状態ファイルのリポジトリが今回の対象リポジトリと違う、`PHASE_NUMBER_ARG` がルート直下の open な issue でない、状態ファイルの Phase 親が閉じられた・ルートから外された、Phase 親が無いのに spec に `phase` が無い、状態ファイルの番号が別の要素・ルートと重なる、状態ファイルの番号の issue が実物と合わない（題名が spec と違う・closed・PR・別リポジトリ）、`milestone` が open な milestone に無い、`depends_on_issues` の番号が PR・別リポジトリの issue（`repository_url` の無い応答も 1）・ルート・番号の決まっている Phase 親（既存の親を使う・新設した親で再開する） | なし |
+| 1 | 引数・spec・状態ファイルの不正（不正の一覧を stderr に出す。状態ファイルがシンボリックリンク・グループと他者の権限を外せない場合を含む）、ルートが open な issue でない（closed・PR）、状態ファイルが spec・引数と食い違う、状態ファイルのロックが既にある、状態ファイルのリポジトリが今回の対象リポジトリと違う、`PHASE_NUMBER_ARG` がルート直下の open な issue でない、状態ファイルの Phase 親が閉じられた・ルートから外された、Phase 親が無いのに spec に `phase` が無い、状態ファイルの番号が別の要素・ルートと重なる、状態ファイルの番号の issue が実物と合わない（題名が spec と違う・closed・PR・別リポジトリ）、`milestone` が open な milestone に無い、`depends_on_issues` の番号が PR・別リポジトリの issue（`repository_url` の無い応答も 1）・ルート・番号の決まっている Phase 親（既存の親を使う・新設した親で再開する。implement-issue-tree は祖先への依存を無視するので、前提に書いても完了条件として効かない） | なし |
 | 2 | 前提不備（`gh`・`jq` が無い） | なし |
 | 3 | GitHub 操作の失敗（対象リポジトリの確定・読み取り・ラベルの確保・issue 作成・番号の抽出・紐付け・状態ファイルへの追記）。`depends_on_issues` の番号を読めない（存在しない番号を含む）・応答の形が崩れている（対象リポジトリの issue だが番号が違う等）場合も 3 で、このときは書き込む前に止まる | 途中まであり得る |
 | 129 / 130 / 143 | HUP / INT / TERM で中断した。issue の作成中だった場合は、番号が分かれば状態ファイルへ記録して記録したことを stderr に書き、分からなければ下の表の `"number":0` の行を出す | 途中まであり得る |
@@ -765,7 +765,7 @@ fi
 （`repo` は渡した `--repo` の値そのまま）。人手 issue は
 ツリー内の open な issue のうち、`owner:human` か、ツリーに既存の `owner:joint` が付いたもの（ラベル名は大小を区別しない）。別リポジトリの sub-issue とその配下は辿らず、数えない（配下に対象リポジトリの issue があっても同じ）。
 `waiting_on` はその人手 issue 自身の前提のうち open でツリー内のもの、`waiting_outside` はツリー外（ルートの子孫でない同じ
-リポジトリの issue）で open のもの。ツリー外の前提はスクリプトが `issues/<N>` を読んで state を確かめる（読めなければ exit 3）。
+リポジトリの issue）で open のもの。ツリー外の前提はスクリプトが `issues/<N>` を読んで state を確かめる（読めなければ exit 3）。ツリー外の前提とツリー内の issue の本文を読む応答は、`repository_url` が対象リポジトリ（大小を区別しない・GHES の `/api/v3` も通る）で番号が求めた番号と一致することも確かめ、確かめられなければ exit 3 にする（別リポジトリへ移管された issue は移管先の応答が返るため、前提なし・依存なしとして続けない）。
 並びは、未完了の前提（ツリー内・ツリー外のどちらか）が無いもの → 有るもの、その中で依存する後続 issue 数の多い順（同じなら番号の小さい順）。
 表の並びは実行時の着手の可否とは条件が違う。open なルート自身・ツリー内の自分の祖先（Phase 親など）・ルートの祖先を前提に書いた
 人手 issue は表では完了待ちに並ぶ（自分の祖先は `waiting_on`、ルート自身とルートの祖先は `waiting_outside` に出る）が、implement-issue-tree は
@@ -778,7 +778,7 @@ fi
 | 0 | 数えた | `humans=` が 1 以上なら表、0 なら「人手ラベル付きの open issue は 0 件」（着手の可否と件数は書かない） |
 | 1 | 状態ファイル・引数の不正、`human-blockers.sh` が見つからない | 「未計測（状態ファイルを読めない等の理由）」 |
 | 2 | 前提不備（`jq` が無い〔このフェンスが先に確かめる〕、`gh` が無い、スクリプトの symlink を実体まで辿れない、`tree-lib.sh` を読み込めない・`list_subs` か `CELL` を定義していない、同梱の `scripts/declared-deps-filter.jq` が無い・読めない・空・壊れている〔`gh` を呼ぶ前に試しの入力で確かめる〕） | 「未計測（理由）」 |
-| 3 | GitHub の読み取りか jq の失敗（ツリー・issue・ツリー外の前提の取得、依存の抽出、`repository_url` が無い・文字列でない・API の URL の形式でない sub-issue、ツリー外の前提の応答で state が open でも closed でもない、ツリー外の前提が PR（issue の番号を書く）、番号・state・題名・ラベル〔配列で、各要素の `name` が文字列〕の型が違う sub-issue、本文〔`body`〕が無い・文字列でも null でもない issue。欠落を空の値で埋めて数えない。失敗した issue を依存なしとして数え続けない） | 「未計測（取得に失敗した）」。原因を直してフェンスを再実行してよい。ツリー外の前提が読めない（削除・番号違いなど）ときは、直す先はその前提を書いた人手 issue の本文の `## 前提`（implement-issue-tree は読めない前提を open として待つが、このスクリプトは止める） |
+| 3 | GitHub の読み取りか jq の失敗（ツリー・issue・ツリー外の前提の取得、依存の抽出、`repository_url` が無い・文字列でない・API の URL の形式でない sub-issue、ツリー外の前提の応答で state が open でも closed でもない、ツリー外の前提が PR（issue の番号を書く）、`issues/<N>` の応答が対象リポジトリの issue と確かめられない〔`repository_url` が無い・形式が違う・別リポジトリ（移管された issue）、番号が違う、ツリー内の issue が PR〕、番号・state・題名・ラベル〔配列で、各要素の `name` が文字列〕の型が違う sub-issue、本文〔`body`〕が無い・文字列でも null でもない issue。欠落を空の値で埋めて数えない。失敗した issue を依存なしとして数え続けない） | 「未計測（取得に失敗した）」。原因を直してフェンスを再実行してよい。ツリー外の前提が読めない（削除・番号違いなど）ときは、直す先はその前提を書いた人手 issue の本文の `## 前提`（implement-issue-tree は読めない前提を open として待つが、このスクリプトは止める） |
 
 0 以外の終了を「人手ラベル付きの open issue は 0 件」として書かない（人手 issue があるかどうか分からないため）。
 `humans=0` が示すのは、ツリーの open issue に人手ラベル（`owner:human` か、ツリーに既存の `owner:joint`）付きのものが無いことだけである。

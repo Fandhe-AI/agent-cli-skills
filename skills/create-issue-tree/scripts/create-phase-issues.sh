@@ -82,7 +82,8 @@
 #   - milestone を付ける場合は、open な milestone に同じ題名（完全一致）があることを最初の書き込みの前に確かめる。
 #   - depends_on_issues の番号は、最初の書き込みの前に重複を除いて 1 件ずつ読み、対象リポジトリの issue（PR ではない。
 #     open・closed は問わない）であることを確かめる。ルートと確定済みの Phase 親（状態ファイル・--phase-number・探索で
-#     決まった番号）は祖先なので読む前に拒否する（Phase 親を新設する初回の実行では番号が無いので比べない）。
+#     決まった番号）は祖先なので読む前に拒否する（implement-issue-tree は祖先〔ルート・Phase 親〕への依存を無視するので、前提に書いても完了条件として効かない。
+#     Phase 親を新設する初回の実行では番号が無いので比べない）。
 #     対象は状態ファイルに記録の無い（この実行で作る）要素の分で、どの要素もそれを作る実行で先に確かめる
 #     （この検査より前の版で作った要素は確かめられていない）。
 #   - 再利用する Phase 親の milestone は未設定のときだけ spec の値を設定し、別の値が付いていれば上書きしない。
@@ -346,7 +347,7 @@ def chk_owner($p):
     then ["\($p).owner: \"\" / \"owner:human\" のどちらかにする"] else [] end;
 # depends_on: 要素のパスの配列。$self は自分の位置（refpos と同じ形）、$root は spec 全体。
 # 指せるのは作成順で自分より先に作られる要素（同じ親の先行 sub・先行する child とその sub）だけ。sub から自分の親 child は
-# 作成順では先だが祖先なので拒否する（implement-issue-tree は sub を持つ child を実装せず、sub が親を待つと進まない）
+# 作成順では先だが祖先なので拒否する（implement-issue-tree は祖先への依存を無視するので、書いても完了条件として効かない）
 # 参照先の child の sub-issue の数。参照先そのものが不正（オブジェクトでない・subs が配列でない）なら 0 とみなし、
 # jq を止めずに「spec に無い要素」として一覧へ出す（参照先の不正は参照先の位置でも別に報告される）
 def nsub_safe: if type == "object" and ((.subs // []) | type) == "array" then (.subs // [] | length) else 0 end;
@@ -357,7 +358,7 @@ def chk_deps($p; $self; $root):
     | if $q == null then "\($p).depends_on: \($r | tojson) は要素のパス（\"c<i>\" / \"c<i>.s<j>\"。例 \"c0\"・\"c1.s0\"）ではない（整数の添字は使えない）"
       elif $q[0] >= ($root.children | length) or ($q[1] >= 0 and $q[1] >= ($root.children[$q[0]] | nsub_safe))
       then "\($p).depends_on: \($r | tojson) は spec に無い要素"
-      elif $q[0] == $self[0] and $q[1] == -1 and $self[1] >= 0 then "\($p).depends_on: \($r | tojson) は自分の親 child（祖先）は指せない"
+      elif $q[0] == $self[0] and $q[1] == -1 and $self[1] >= 0 then "\($p).depends_on: \($r | tojson) は自分の親 child（祖先）は指せない（implement-issue-tree は祖先への依存を無視するので、書いても完了条件として効かない）"
       elif ($q < $self | not) then "\($p).depends_on: \($r | tojson) は自分か、作成順で自分より後に作られる要素（自己参照・前方参照・自分の sub）"
       else empty end]
   end;
@@ -757,7 +758,7 @@ fi
 # 番号は重複を除いて 1 回ずつ読み、止めるときはその番号を書いた spec の要素のパスをすべて出す（1 つの要素に同じ番号を
 # 2 回書いてもパスは 1 回。要素の中で重複を落としてから group_by〔安定〕で束ねるので、パスは spec の順に並ぶ）。
 # ルートと確定済みの Phase 親（状態ファイル・--phase-number・探索で決まった番号）は、読む前に spec の誤りとして止める
-# （子孫が祖先を前提にすると、祖先は子孫が済むまで閉じないので implement-issue-tree が進まなくなる。Phase 親を新設する
+# （implement-issue-tree は祖先〔ルート・Phase 親〕への依存を無視するので、前提に書いても完了条件として効かない。Phase 親を新設する
 # 初回の実行ではその番号はまだ無いので比べない）
 if [[ "${STATE_EXISTS}" == 1 ]]; then
   DONE_KEYS=$(jq -cs '[.[1:][] | .key]' "${STATE}") || die 1 "状態ファイルの記録を読めません: ${STATE}"
@@ -782,9 +783,9 @@ while read -r D_NUM D_PATHS; do
   [[ "${D_NUM}" =~ ^[1-9][0-9]*$ ]] \
     || die 3 "spec: ${D_PATHS}: 番号 ${D_NUM} を読めません。書き込みは行っていません。"
   [[ "${D_NUM}" != "${ROOT_NUMBER}" ]] \
-    || die 1 "spec: ${D_PATHS}: #${D_NUM} はルートです。書き込みは行っていません。ルート・Phase 親（祖先）は子孫の前提にできない（祖先は子孫が済むまで閉じないので implement-issue-tree が進まなくなる）。depends_on_issues から外す。"
+    || die 1 "spec: ${D_PATHS}: #${D_NUM} はルートです。書き込みは行っていません。ルート・Phase 親（祖先）は子孫の前提にできない（implement-issue-tree は祖先〔ルート・Phase 親〕への依存を無視するので、前提に書いても完了条件として効かない）。depends_on_issues から外す。"
   [[ -z "${PHASE_NUMBER}" || "${D_NUM}" != "${PHASE_NUMBER}" ]] \
-    || die 1 "spec: ${D_PATHS}: #${D_NUM} はこの Phase の親です。書き込みは行っていません。ルート・Phase 親（祖先）は子孫の前提にできない（祖先は子孫が済むまで閉じないので implement-issue-tree が進まなくなる）。depends_on_issues から外す。"
+    || die 1 "spec: ${D_PATHS}: #${D_NUM} はこの Phase の親です。書き込みは行っていません。ルート・Phase 親（祖先）は子孫の前提にできない（implement-issue-tree は祖先〔ルート・Phase 親〕への依存を無視するので、前提に書いても完了条件として効かない）。depends_on_issues から外す。"
   D_JSON=$(get_issue "${D_NUM}" </dev/null) \
     || die 3 "spec: ${D_PATHS}: #${D_NUM} を ${REPO} の issue として読めません（存在しない番号・権限・通信の失敗）。書き込みは行っていません。番号の誤りなら spec を直して再実行する。"
   # 結果は「ok」か「<種別> <理由>」。種別 pr・foreign は spec の誤り（exit 1）、shape は応答を判定できない（exit 3）。

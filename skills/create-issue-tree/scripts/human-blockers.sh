@@ -18,8 +18,11 @@
 #   2. 依存: open な issue ごとに issues/<n> を読み、同梱の declared-deps-filter.jq（下の「依存の抽出フィルタ」）を
 #      gh api --jq で通した deps を使う。フィルタは本文の欠落・false を空の本文として読むので、フィルタへ渡す前に同じ --jq の
 #      中で本文の形を確かめる（body が有り、文字列か null。GitHub は空の本文を null で返す）。それ以外は exit 3。
+#      同じ応答の repository_url と pull_request の有無も --jq の出力に足し、応答が対象リポジトリの issue（repository_url が
+#      API の URL の形式で owner/repo が --repo と一致する。大小を区別しない・GHES の /api/v3 も通る・host は比べない）で、
+#      番号が依頼した番号と一致し、PR でないことを確かめる。確かめられなければ exit 3（下の「個別の issue の応答の照合」）。
 #      issues/<n> の経路では本文を gh の --jq の中だけで読み、シェルの変数にも出力にも入れない（変数に入るのは
-#      {number, deps, sig}）。1 の sub_issues の応答は本文を含んだまま変数（SUBS）に入るが、NODES へ移すのは番号・state・
+#      {number, deps, sig, repository_url, pr}）。1 の sub_issues の応答は本文を含んだまま変数（SUBS）に入るが、NODES へ移すのは番号・state・
 #      題名・ラベルだけで、本文は出力しない。
 #   3. 辺: deps のうち、open でツリー内の issue（自分以外）だけを辺にする。closed・ツリー外の issue は辺にせず、経由もしない。
 #   4. 人手 issue: open で owner:human か owner:joint のラベル（大小を区別しない）を持つ issue。
@@ -27,7 +30,9 @@
 #      waiting_on      = その issue 自身の deps のうち open でツリー内のもの（自分を除く。昇順）
 #      waiting_outside = その issue 自身の deps のうちツリー外（closed を含むツリーのどの issue でもない）で open のもの（昇順）。
 #                        state は issues/<n>（--repo と同じリポジトリ。本文の #N は同じリポジトリを指す）を番号ごとに 1 回読んで
-#                        確かめる。取得に失敗したら前提なしとせず exit 3。別リポジトリの参照（owner/repo#N）は依存の抽出が
+#                        確かめる。取得に失敗したら前提なしとせず exit 3。応答の repository_url と番号も 2 と同じく照合し、
+#                        対象リポジトリの issue と確かめられなければ exit 3（別リポジトリへ移管された issue は、GitHub が移管先へ
+#                        リダイレクトして移管先の応答を返す。移管先の番号が偶然同じでも、対象リポジトリの前提として数えない）。別リポジトリの参照（owner/repo#N）は依存の抽出が
 #                        拾わないので対象外。ツリー外の issue は辺にしないので advances には効かない。
 #                        implement-issue-tree は state を読めないツリー外の前提を open として待つ側に倒して実行を続けるが、
 #                        このスクリプトは止める（表の前提の列を、確かめていない値で埋めないため）。削除された issue・
@@ -42,6 +47,13 @@
 #   した直後も B は A の完了を待つ。A に別の未完了の前提があれば、着手できるようになる issue が 0 件でも advances は 2）。
 #   宣言された依存だけを数えるので、implement-issue-tree の実行時（エージェントによる依存の抽出や phaseGate）には後続が
 #   もっと多いことがある。着手できる件数は implement-issue-tree の dryRun の見積りで確かめる。
+#   個別の issue の応答の照合（2 と 2b で共有する REPO_DEF）: issues/<n> は要求した番号の応答とは限らない（移管された issue は
+#   リダイレクトで別リポジトリの issue を返す）ので、repository_url → 番号の順に照合する（移管では番号も変わるのが普通なので、
+#   先にリポジトリを見て理由を「別リポジトリ」と示す）。repository_url の形式の検査と owner/repo の比べ方は tree-lib.sh の
+#   list_subs と同じ。host は比べない（gh api --hostname で読む先を決めているうえ、API の host は github.com では
+#   api.github.com、GHES では <host>/api/v3 のように --repo の host と字面が違う）。照合に失敗したら、どの経路でも
+#   前提なし・依存なしとして続けずに exit 3。ルート自身の issues/<root> は読まない（sub_issues の親にするだけで、その応答には
+#   親を識別する欄が無いので、ここでは照合できない）。
 #
 # 出力（stdout）: 人手 issue ごとに 1 行の JSON {"number":n,"title":"…","advances":k,"waiting_on":[…],"waiting_outside":[…]} を、
 #   waiting_on と waiting_outside がどちらも空のもの → どちらかが空でないもの、その中で advances の多い順、同じなら番号の小さい順に出し、最後に
@@ -54,7 +66,8 @@
 #              declared-deps-filter.jq が無い・読めない・空・壊れている〔試しの入力で jq が失敗する・出力の形が違う〕。gh は呼ばない）/
 #            3 GitHub の読み取りか jq の失敗（ツリー・issue・ツリー外の前提の取得、フィルタの適用、フィルタ・ツリー外の前提・
 #              sub-issue〔repository_url が無い・文字列でない・API の URL の形式でない、番号・state・題名・ラベルの型が違う〕・
-#              issue の本文〔body が無い・文字列でも null でもない〕の応答が想定の形でない。失敗した issue を依存なし・前提なし・
+#              issue の本文〔body が無い・文字列でも null でもない〕の応答が想定の形でない、issues/<n> の応答が対象リポジトリの
+#              issue と確かめられない〔repository_url が無い・形式が違う・別リポジトリ、番号が違う、ツリー内の issue が PR〕。失敗した issue を依存なし・前提なし・
 #              人手でないとして続けない）
 #   エラーは stderr へ出す。
 #
@@ -67,7 +80,8 @@
 #   ため、他スキルのスクリプトを探すことも実行することもやめた。
 #   写しは 1 行の jq と末尾の改行 1 つで、コメントを入れない（jq が評価するフィルタが正本と同じになるように）。読み込みのコマンド
 #   置換が末尾の改行を落とすので、gh api --jq へ渡す文字列は、--print-filter の出力から末尾の改行 1 つを除いたものを、本文の形を
-#   確かめる固定の if … then ( と ) else error(…) end で包んだもの（DEPS_JQ）になる。形の正しい応答ではフィルタの評価は変わらない。
+#   確かめる固定の if … then (( と ) + {repository_url, pr: has("pull_request")}) else error(…) end で包んだもの（DEPS_JQ）になる。
+#   形の正しい応答ではフィルタの評価は変わらず、出力に照合用の repository_url と pr が足されるだけ（本文は出さない）。
 #   正本は上流（Fandhe-AI/agent-cli-skills）の skills/implement-issue-tree/scripts/lib/declared-deps-lib.sh で、正本が変わると上流の
 #   dev/create-issue-tree/tests/human-blockers.test.mjs の一致テストが落ちる。そのときは手で書き写さず、上流のリポジトリ根で次を実行して
 #   作り直す（--print-filter は gh を呼ばない）:
@@ -177,8 +191,10 @@ FILTER_FILE="${SCRIPT_DIR}/declared-deps-filter.jq"
 FILTER=$(cat "${FILTER_FILE}") || die 2 "同梱の依存の抽出フィルタ ${FILTER_FILE} を読めません。数えません。"
 [[ -n "${FILTER}" ]] || die 2 "同梱の依存の抽出フィルタ ${FILTER_FILE} が空です。数えません。"
 # フィルタは本文を (.body // "") で読み、欠落・false を空の本文にしてしまう。gh 内蔵の jq が読むのと同じ応答で本文の形を確かめて
-# からフィルタへ渡す（body が有り、文字列か null。GitHub は空の本文を null で返す）。フィルタの中身は変えない
-DEPS_JQ="if type == \"object\" and has(\"body\") and ((.body | type) == \"string\" or .body == null) then (${FILTER}) else error(\"issue の本文の形が想定外（body が無い・文字列でも null でもない）\") end"
+# からフィルタへ渡す（body が有り、文字列か null。GitHub は空の本文を null で返す）。フィルタの中身は変えない。
+# フィルタの出力へ同じ応答の repository_url と pull_request の有無を足し、後段（PATH の jq）で REPO_DEF により照合する
+# （照合は --arg で slug を渡したいので gh の --jq の中ではしない。gh api の --jq には変数を渡せない）
+DEPS_JQ="if type == \"object\" and has(\"body\") and ((.body | type) == \"string\" or .body == null) then ((${FILTER}) + {repository_url, pr: has(\"pull_request\")}) else error(\"issue の本文の形が想定外（body が無い・文字列でも null でもない）\") end"
 # 壊れたフィルタ（構文の誤り・出力の形の違い）を gh の --jq で初めて失敗させず、ここで前提不備として止める。入力は gh api の
 # issues/<n> の応答のうちフィルタが読む number と body だけの小さな issue（本文が空なので依存は無い）で、出力が
 # {number: 1, deps: []} を含む 1 件のオブジェクトであることを確かめる。本番と同じ DEPS_JQ（本文の形の検査で包んだもの）で通す。
@@ -187,6 +203,19 @@ PROBE=$(printf '%s' '{"number":1,"body":""}' | jq -c "${DEPS_JQ}" 2>/dev/null) \
   || die 2 "同梱の依存の抽出フィルタ ${FILTER_FILE} が壊れています（試しの入力で jq が失敗）。数えません。"
 printf '%s\n' "${PROBE}" | jq -e -s 'length == 1 and (.[0] | type) == "object" and .[0].number == 1 and .[0].deps == []' >/dev/null 2>&1 \
   || die 2 "同梱の依存の抽出フィルタ ${FILTER_FILE} が壊れています（試しの入力の出力が {number, deps} の形でない）。数えません。"
+
+# issues/<n> の応答（オブジェクト 1 件）が対象リポジトリの issue かを確かめる（冒頭コメントの「個別の issue の応答の照合」）。
+# 結果は "ok" か理由。形式の正規表現は tree-lib.sh の list_subs と同じで、owner/repo は文字列で比べる（slug を正規表現へ
+# 埋め込まない）。理由に出す owner/repo は形式の検査を通った値だけ（応答の値をそのまま出さない）
+# shellcheck disable=SC2016  # jq の $ 変数
+REPO_DEF='def repo_why($slug):
+    .repository_url as $u
+    | if ($u | type) != "string" then "repository_url が無い・文字列でない"
+      elif ($u | test("\\Ahttps?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/(api/v3/)?repos/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+\\z"; "i")) | not
+      then "repository_url が API の URL の形式でない"
+      elif ($u | ascii_downcase | split("/") | .[-2:] | join("/")) != ($slug | ascii_downcase)
+      then "別リポジトリ \($u | split("/") | .[-2:] | join("/")) の issue（移管された issue の可能性がある）"
+      else "ok" end;'
 
 # ---- 1. ツリー（ルートの子孫。対象リポジトリの要素だけ・closed の下も辿る）----
 # NODES は [{number, state, title, labels（小文字）}]。SEEN は読んだ番号を空白で挟んで持つ（同じ issue を 2 度読まない）
@@ -224,7 +253,20 @@ DEPS=''
 for N in ${OPEN_NUMS}; do
   OUT=$(gh api --hostname "${HOST}" "repos/${SLUG}/issues/${N}" --jq "${DEPS_JQ}") \
     || die 3 "#${N} の依存を取り出せません（gh か jq の失敗、本文の形が想定外）。依存なしとして続けません。"
-  # 出力は {number, deps, sig} の 1 件だけで、number が依頼した番号、deps が正整数の配列であること
+  # 応答が対象リポジトリの issue #N であること（repository_url → 番号 → PR でないの順。冒頭コメントの「個別の issue の応答の照合」）
+  # shellcheck disable=SC2016  # jq の $ 変数
+  WHY=$(printf '%s\n' "${OUT}" | jq -r -s --argjson n "${N}" --arg slug "${SLUG}" "${REPO_DEF}"'
+      if length != 1 or (.[0] | type) != "object" then "応答が 1 件のオブジェクトでない"
+      else .[0] | repo_why($slug) as $w
+        | if $w != "ok" then $w
+          elif (.number | type) != "number" or .number != $n then "応答の番号が違う"
+          elif .pr != false then "PR である（issue ではない）"
+          else "ok" end end') \
+    || die 3 "#${N} の応答を ${REPO} の issue として照合できません（jq の失敗）。依存なしとして続けません。"
+  [[ "${WHY}" == "ok" ]] \
+    || die 3 "#${N} の応答を ${REPO} の issue #${N} と確かめられません（${WHY:-判定結果が空}）。依存なしとして続けません。"
+  # 出力は {number, deps, sig, repository_url, pr} の 1 件だけで、number が依頼した番号、deps が正整数の配列であること
+  # （repository_url と pr は上の WHY で照合済み。以降は number と deps だけを持つ）
   LINE=$(printf '%s\n' "${OUT}" | jq -c -s --argjson n "${N}" '
       if length == 1 and (.[0] | type) == "object" and .[0].number == $n and (.[0].deps | type) == "array"
           and all(.[0].deps[]; type == "number" and . == floor and . > 0)
@@ -253,8 +295,20 @@ for N in ${OUTSIDE_NUMS}; do
   [[ "${N}" =~ ^[1-9][0-9]*$ ]] || die 3 "ツリー外の前提の番号が正整数ではありません。"
   # issues/<n> は PR も返す。PR は state だけを読むと「ツリー外の open な issue の完了待ち」として表に出るので、pull_request の
   # 有無も同じ呼び出しで読み、PR なら止める（読み取りは番号ごとに 1 回のまま）
-  OUT=$(gh api --hostname "${HOST}" "repos/${SLUG}/issues/${N}" --jq '{number, state, pr: (.pull_request != null)}') \
+  # repository_url も同じ呼び出しで読み、番号より先に対象リポジトリの issue であることを確かめる（移管された issue は
+  # リダイレクトで移管先の応答になる。冒頭コメントの「個別の issue の応答の照合」）
+  OUT=$(gh api --hostname "${HOST}" "repos/${SLUG}/issues/${N}" --jq '{number, state, pr: (.pull_request != null), repository_url}') \
     || die 3 "ツリー外の前提 #${N} の state を取得できません。前提なしとして続けません。"
+  # shellcheck disable=SC2016  # jq の $ 変数
+  WHY=$(printf '%s\n' "${OUT}" | jq -r -s --argjson n "${N}" --arg slug "${SLUG}" "${REPO_DEF}"'
+      if length != 1 or (.[0] | type) != "object" then "応答が 1 件のオブジェクトでない"
+      else .[0] | repo_why($slug) as $w
+        | if $w != "ok" then $w
+          elif (.number | type) != "number" or .number != $n then "応答の番号が違う"
+          else "ok" end end') \
+    || die 3 "ツリー外の前提 #${N} の応答を ${REPO} の issue として照合できません（jq の失敗）。前提なしとして続けません。"
+  [[ "${WHY}" == "ok" ]] \
+    || die 3 "ツリー外の前提 #${N} の応答を ${REPO} の issue #${N} と確かめられません（${WHY:-判定結果が空}）。前提なしとして続けません。移管・削除された issue なら、その前提を書いた人手 issue の本文の \`## 前提\` を直してください。"
   LINE=$(printf '%s\n' "${OUT}" | jq -c -s --argjson n "${N}" '
       if length == 1 and (.[0] | type) == "object" and .[0].number == $n and (.[0].state == "open" or .[0].state == "closed")
         and (.[0].pr == true or .[0].pr == false)
