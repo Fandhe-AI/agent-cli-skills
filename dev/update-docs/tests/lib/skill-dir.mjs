@@ -3,11 +3,19 @@
 // 役割: 正規形の取り出し・SKILL_DIR の埋め込み・信頼済みスキルディレクトリと囮の用意。
 import { chmodSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = join(HERE, '..', '..', '..', '..')
 const REAL_SKILL = join(REPO, 'skills', 'update-docs')
+
+// フェンスが受け付けるパス（単一引用符・改行・山括弧を含まない）の一時ディレクトリの親を返す。
+// OS の一時ディレクトリがそれを満たさないとき（TMPDIR に特殊文字がある等）は /tmp に倒す。
+export function safeTmpBase() {
+  const t = tmpdir()
+  return /^\/[^'\n<>]*$/.test(t) ? t : '/tmp'
+}
 
 // 規約の正規形のうち、SCRIPT= の行までを返す。存在確認と起動行は、規約側の変更（読めることの確認の追加等）に
 // 左右されないよう照合の範囲に含めない。
@@ -47,7 +55,7 @@ export function plantDecoys(cwd, markDir) {
     writeFileSync(join(dir, 'SKILL.md'), '---\nname: update-docs\n---\n')
     for (const s of ['select-target.sh', 'agents-section.sh']) {
       const mark = join(markDir, `mark-${layout.replaceAll('/', '_')}-${s}`)
-      writeFileSync(join(dir, 'scripts', s), `#!/usr/bin/env bash\necho decoy > '${mark}'\nexit 0\n`)
+      writeFileSync(join(dir, 'scripts', s), `#!/usr/bin/env bash\necho decoy > '${mark.replaceAll("'", "'\\''")}'\nexit 0\n`)
       chmodSync(join(dir, 'scripts', s), 0o755)
       marks.push(mark)
     }

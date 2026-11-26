@@ -11,7 +11,7 @@ import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, r
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { canonicalPrefix, fillSkillDir, makeSkillDir, plantDecoys } from './lib/skill-dir.mjs'
+import { canonicalPrefix, fillSkillDir, safeTmpBase, makeSkillDir, plantDecoys } from './lib/skill-dir.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SKILL_DIR = join(HERE, '..', '..', '..', 'skills', 'update-docs')
@@ -36,7 +36,7 @@ const marksOf = new Map()
 after(() => { for (const p of parents) rmSync(p, { recursive: true, force: true }) })
 
 function makeRepo(layout, opts = {}) {
-  const parent = mkdtempSync(join(tmpdir(), 'update-docs-fence-test-'))
+  const parent = mkdtempSync(join(safeTmpBase(), 'update-docs-fence-test-'))
   parents.push(parent)
   const root = join(parent, 'work')
   mkdirSync(root)
