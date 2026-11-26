@@ -287,6 +287,14 @@ class SkillDirCanonicalFenceTest(unittest.TestCase):
         (d / "scripts" / "select-target.sh").symlink_to(d / "other" / "select-target.sh")
         self.reject(str(d), "同じスキルディレクトリに属さない")
 
+    def test_reject_script_symlink_target_ending_in_newline(self) -> None:
+        # リンク先のファイル名が改行で終わると、素のコマンド置換では末尾改行が落ち別の同名ファイルを指す。
+        d = self.mk(self.tmp / "nl" / "update-docs", script=False)
+        (d / "scripts" / "select-target.sh\n").write_text('echo ran >> "$SENTINEL"\n')
+        (d / "scripts" / "select-target.sh").symlink_to("select-target.sh\n")
+        # 改行なしの同名ファイルは別に存在させる（誤って解決されると通ってしまう構成）
+        self.reject(str(d), "改行")
+
     def test_reject_without_realpath(self) -> None:
         # realpath が使えない環境では停止する。PATH から realpath を外した bin だけを渡す。
         bindir = self.tmp / "nobin"
