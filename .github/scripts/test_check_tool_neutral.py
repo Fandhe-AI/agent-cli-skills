@@ -10,6 +10,7 @@ bash スクリプトを subprocess で実行して終了コードと結果行を
 
 使う bash は環境変数 ``TOOL_NEUTRAL_BASH``（既定 ``bash``）で切り替える。
 macOS の /bin/bash（3.2）と PATH 上の bash 5 の両方で通すための口。
+規約 tool-neutral-skills.md の「同梱スクリプト」正規形のフェンスも抜き出して実行する。
 標準ライブラリの unittest のみを使う。
 """
 
@@ -18,6 +19,8 @@ from __future__ import annotations
 import os
 import pathlib
 import re
+import shutil
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -135,6 +138,138 @@ class CheckToolNeutralTest(unittest.TestCase):
         proc = run(self.root, "--strict")
         self.assertEqual(proc.returncode, 0, proc.stdout)
         self.assertEqual(counts(proc), (0, 0, 0))
+
+
+RULE = SCRIPT.parent.parent.parent / ".claude/rules/tool-neutral-skills.md"
+CANON_RE = re.compile(
+    r"<!-- script-dir-canonical:begin -->\n```bash\n(.*?)```\n<!-- script-dir-canonical:end -->",
+    re.DOTALL,
+)
+PLACEHOLDER = "'<このスキルの SKILL.md があるディレクトリの絶対パス>'"
+
+
+class SkillDirCanonicalFenceTest(unittest.TestCase):
+    """規約の正規形フェンスを実行し、受理と拒否を確かめる。"""
+
+    shell = BASH
+
+    @classmethod
+    def fence(cls) -> str:
+        found = CANON_RE.findall(RULE.read_text(encoding="utf-8"))
+        assert len(found) == 1, f"正規形の区間が 1 つでない: {len(found)}"
+        assert PLACEHOLDER in found[0]
+        return found[0]
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = pathlib.Path(self._tmp.name).resolve()
+        self.cwd = self.tmp / "cwd"
+        self.cwd.mkdir()
+        self.good = self.tmp / "base dir" / "update-docs"
+        self.mk(self.good)
+        # 作業ディレクトリ側の囮（3 レイアウト）。実行されてはならない。
+        for lay in ("skills", ".agents/skills", ".claude/skills"):
+            d = self.cwd / lay / "update-docs" / "scripts"
+            d.mkdir(parents=True)
+            decoy_sh = d / "select-target.sh"
+            decoy_sh.write_text('#!/bin/bash\necho decoy >> "$DECOY"\n')
+            os.chmod(decoy_sh, 0o755)
+            # SKILL.md を持つ有効な同名スキルとして置く（存在条件で作業ディレクトリ側を選ぶ回帰を検出する）
+            (d.parent / "SKILL.md").write_text("---\nname: update-docs\n---\n")
+        self.sentinel = self.tmp / "sentinel"
+        self.decoy = self.tmp / "decoy"
+
+    def mk(self, d: pathlib.Path, skill_md: bool = True, script: bool = True) -> pathlib.Path:
+        (d / "scripts").mkdir(parents=True)
+        if skill_md:
+            (d / "SKILL.md").write_text("---\nname: other\n---\n")
+        if script:
+            (d / "scripts" / "select-target.sh").write_text('echo ran >> "$SENTINEL"\n')
+        return d
+
+    def run_fence(self, value: str) -> subprocess.CompletedProcess:
+        code = self.fence().replace(PLACEHOLDER, shlex.quote(value))
+        env = dict(os.environ, SENTINEL=str(self.sentinel), DECOY=str(self.decoy))
+        return subprocess.run([self.shell, "-c", code], cwd=self.cwd, env=env,
+                              capture_output=True, text=True, check=False)
+
+    def accept(self, value: str) -> None:
+        proc = self.run_fence(value)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(self.sentinel.exists())
+        self.assertFalse(self.decoy.exists())
+
+    def reject(self, value: str, msg: str) -> None:
+        proc = self.run_fence(value)
+        self.assertEqual(proc.returncode, 1, (value, proc.stdout, proc.stderr))
+        self.assertIn(msg, proc.stderr, value)
+        self.assertFalse(self.sentinel.exists(), value)
+        self.assertFalse(self.decoy.exists(), value)
+
+    def test_accept_space_path(self) -> None:
+        self.accept(str(self.good))
+
+    def test_accept_trailing_slash(self) -> None:
+        self.accept(str(self.good) + "/")
+
+    def test_accept_symlink_dir(self) -> None:
+        link = self.tmp / "links" / "ok" / "update-docs"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(self.good)
+        self.accept(str(link))
+
+    def test_accept_hidden_dir(self) -> None:
+        self.accept(str(self.mk(self.tmp / "home" / ".agents" / "skills" / "update-docs")))
+
+    def test_accept_ignores_frontmatter_name(self) -> None:
+        # good の SKILL.md は name: other。frontmatter を解析しないことの固定。
+        self.accept(str(self.good))
+
+    def test_reject_placeholder_and_relative(self) -> None:
+        self.reject("<このスキルの SKILL.md があるディレクトリの絶対パス>", "絶対パスでない")
+        self.reject("update-docs", "絶対パスでない")
+        self.reject("./update-docs", "絶対パスでない")
+
+    def test_reject_angle_brackets(self) -> None:
+        self.reject("/x/<y>/update-docs", "未置換")
+        self.reject("/x/<y/update-docs", "未置換")
+        self.reject("/x/y>/update-docs", "未置換")
+
+    def test_reject_dot_components(self) -> None:
+        g = str(self.good)
+        parent = str(self.good.parent)
+        self.reject(f"{parent}/../base dir/update-docs", "成分")
+        self.reject(f"{g}/..", "成分")
+        self.reject(f"{parent}/./update-docs", "成分")
+        self.reject(f"{g}/.", "成分")
+
+    def test_reject_newline(self) -> None:
+        self.mk(self.tmp / "a\nb" / "update-docs")
+        self.reject(str(self.tmp / "a\nb" / "update-docs"), "改行")
+
+    def test_reject_double_trailing_slash(self) -> None:
+        self.reject(str(self.good) + "//", "一致しない")
+
+    def test_reject_name_mismatch(self) -> None:
+        self.reject(str(self.mk(self.tmp / "x" / "other-skill")), "一致しない")
+        wrong = self.tmp / "links" / "wrong"
+        wrong.parent.mkdir(parents=True)
+        wrong.symlink_to(self.good)
+        self.reject(str(wrong), "一致しない")
+
+    def test_reject_missing_skill_md(self) -> None:
+        d = self.mk(self.tmp / "n1" / "update-docs", skill_md=False)
+        self.reject(str(d), "SKILL.md が無い")
+
+    def test_reject_missing_script(self) -> None:
+        d = self.mk(self.tmp / "n2" / "update-docs", script=False)
+        self.reject(str(d), "select-target.sh が無い")
+
+
+@unittest.skipUnless(shutil.which("zsh"), "zsh が無い")
+class SkillDirCanonicalFenceZshTest(SkillDirCanonicalFenceTest):
+    shell = "zsh"
 
 
 if __name__ == "__main__":
