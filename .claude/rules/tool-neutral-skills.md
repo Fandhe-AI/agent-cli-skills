@@ -114,7 +114,7 @@ esac
 SKILL_DIR="${SKILL_DIR%/}"
 [[ "${SKILL_DIR##*/}" == "${SKILL_NAME}" ]] || { echo "エラー: ディレクトリ名が ${SKILL_NAME} でない" >&2; exit 1; }
 [[ -f "${SKILL_DIR}/SKILL.md" ]] || { echo "エラー: ${SKILL_DIR}/SKILL.md が無い" >&2; exit 1; }
-FM_NAME="$(awk '{sub(/\r$/,"")} NR==1{if($0!="---")exit;next} $0=="---"{exit} /^name:/{v=$0;sub(/^name:[ \t]*/,"",v);gsub(/["\047\r]/,"",v);sub(/[ \t]+$/,"",v);print v;exit}' "${SKILL_DIR}/SKILL.md")" \
+FM_NAME="$(awk '{sub(/\r$/,"")} NR==1{if($0!="---")exit;next} $0=="---"{c=1;exit} !f&&/^name:/{v=$0;sub(/^name:[ \t]*/,"",v);if(v~/^"/){sub(/^"/,"",v);sub(/".*$/,"",v)}else if(v~/^\047/){sub(/^\047/,"",v);sub(/\047.*$/,"",v)}else{sub(/[ \t]+#.*$/,"",v);sub(/[ \t]+$/,"",v)};n=v;f=1} END{if(c)print n}' "${SKILL_DIR}/SKILL.md")" \
   || { echo "エラー: SKILL.md を読めない" >&2; exit 1; }
 [[ "${FM_NAME}" == "${SKILL_NAME}" ]] || { echo "エラー: SKILL.md の name が ${SKILL_NAME} でない" >&2; exit 1; }
 SCRIPT="${SKILL_DIR}/scripts/select-target.sh"
@@ -127,6 +127,7 @@ bash "${SCRIPT}" --root .
   - 空白を含むパスを受け付ける（文字クラスで形式を縛らない。`~/Library/Application Support/...` 配下への導入が壊れる）。
   - symlink のスキルディレクトリを受け付ける（本リポジトリの `.claude/skills/<name>` がこれに当たる）。`pwd -P` で実体へ解決して比べない。照合するのはディレクトリ名と frontmatter の `name` だけ。
   - 拒否する値は、未置換の `<` / `>`、相対パス、`..` / `.` の成分、改行。確かめられなければ止める。
+- `name` の読み方: frontmatter の閉じ `---` がある場合だけ、最初の `name:` の値を取る。外側の引用符（`"` または `'`）を 1 組だけ外し、引用符なしの値は末尾の ` # コメント` と空白を落とす。閉じ `---` が無い frontmatter は name なしとして止める。
 - 静的検査: 上の cwd 相対パスの出現を `check-tool-neutral.sh` が検出する（下の「静的検査」節）。
 
 ### ファイル操作の動詞

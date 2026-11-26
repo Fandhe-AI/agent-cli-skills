@@ -158,7 +158,7 @@ class CheckToolNeutralTest(unittest.TestCase):
         proc = run(self.root, "--strict")
         self.assertEqual(proc.returncode, 1, proc.stdout)
         self.assertEqual(counts(proc), (3, 0, 0, 0))
-        self.assertRegex(proc.stdout, r"skills/a/SKILL\.md:\d+: script-layout-search \(block \d+\)\n")
+        self.assertRegex(proc.stdout, r"skills/a/SKILL\.md:\d+: script-layout-search \(block [0-9a-f]{64}\)\n")
 
     def test_layout_source_form(self) -> None:
         body = CLEAN_BODY + "```bash\nsource .claude/skills/a/scripts/reassign-lib.sh\n```\n"
@@ -219,7 +219,7 @@ class CheckToolNeutralTest(unittest.TestCase):
     def block_hashes(self) -> list[str]:
         # 許可リストを空にして実行し、違反の出力に載るコードブロックの指紋を出現順に得る。
         proc = self.run_with(self.pending_file())
-        return re.findall(r"script-layout-search \(block (\d+)\)", proc.stdout)
+        return re.findall(r"script-layout-search \(block ([0-9a-f]{64})\)", proc.stdout)
 
     LOOP_LINES = (
         "skills/a/scripts/x.sh \\",
@@ -310,6 +310,26 @@ class CheckToolNeutralTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout)
         self.assertEqual(counts(proc), (0, 0, 0, 0))
 
+    def test_fence_close_needs_container_and_indent(self) -> None:
+        # 4 桁以上の字下げの ``` は閉じにならない。引用の段数を超える > を含む行も閉じにならない。
+        body = (
+            CLEAN_BODY
+            + "```bash\n    ```\nbash skills/a/scripts/x.sh\n```\n"
+            + "> ```bash\n> > ```\n> bash skills/a/scripts/y.sh\n> ```\n"
+            + "外: bash skills/a/scripts/out.sh\n"
+        )
+        self.skill("a", body)
+        proc = run(self.root, "--strict")
+        self.assertEqual(counts(proc), (2, 0, 0, 0), proc.stdout)
+        self.assertNotIn("out.sh", proc.stdout)
+
+    def test_layout_after_shell_separator(self) -> None:
+        lines = "echo a;bash skills/a/scripts/x.sh\ntrue&&bash skills/a/scripts/y.sh\ncat f|bash skills/a/scripts/z.sh\n"
+        lines += "echo `bash skills/a/scripts/w.sh`\necho $(bash skills/a/scripts/v.sh)\nbash \"${SKILL_DIR}/scripts/ok.sh\"\n"
+        self.skill("a", CLEAN_BODY + "```bash\n" + lines + "```\n")
+        proc = run(self.root, "--strict")
+        self.assertEqual(counts(proc), (5, 0, 0, 0), proc.stdout)
+
     def test_fence_length_and_char(self) -> None:
         # 4 個のフェンスの中の 3 個の行や、異なる記号の行は閉じにならない。
         body = (
@@ -382,7 +402,20 @@ class CheckToolNeutralTest(unittest.TestCase):
             )
             return proc.returncode, sentinel.exists()
 
-        for ok in (str(good), str(good) + "/", str(link)):
+        quoted = base / "q" / "update-docs"
+        (quoted / "scripts").mkdir(parents=True)
+        (quoted / "SKILL.md").write_text("---\nname: 'update-docs' # 注釈\n---\n")
+        (quoted / "scripts" / "select-target.sh").write_text('#!/bin/bash\necho ran > "$SENTINEL"\n')
+        unclosed = base / "uc" / "update-docs"
+        (unclosed / "scripts").mkdir(parents=True)
+        (unclosed / "SKILL.md").write_text("---\nname: update-docs\n")
+        (unclosed / "scripts" / "select-target.sh").write_text('#!/bin/bash\necho ran > "$SENTINEL"\n')
+        mid = base / "mq" / "update-docs"
+        (mid / "scripts").mkdir(parents=True)
+        (mid / "SKILL.md").write_text('---\nname: upd"ate-docs\n---\n')
+        (mid / "scripts" / "select-target.sh").write_text('#!/bin/bash\necho ran > "$SENTINEL"\n')
+
+        for ok in (str(good), str(good) + "/", str(link), str(quoted)):
             rc, ran = exec_with(ok)
             self.assertEqual((rc, ran), (0, True), ok)
         # 未置換・相対・.. や . の成分・ディレクトリ名の不一致・SKILL.md 無し・name 不一致・スクリプト無し・改行
@@ -396,6 +429,8 @@ class CheckToolNeutralTest(unittest.TestCase):
             str(noskill),
             str(badname),
             str(noscript),
+            str(unclosed),
+            str(mid),
             str(good) + "\nx",
         ]
         for value in bad:

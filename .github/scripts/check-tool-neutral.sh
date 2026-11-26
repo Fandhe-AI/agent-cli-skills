@@ -58,6 +58,17 @@ die() {
   exit 2
 }
 
+# ファイルの bs〜be 行（CR 除去後）の SHA-256（16 進 64 桁）。衝突耐性のある指紋で許可済みブロックを結び付ける。
+block_sha256() {
+  local sum
+  if command -v shasum >/dev/null 2>&1; then
+    sum="$(sed -n "${2},${3}p" "$1" | tr -d '\r' | shasum -a 256)" || return 1
+  else
+    sum="$(sed -n "${2},${3}p" "$1" | tr -d '\r' | sha256sum)" || return 1
+  fi
+  printf '%s' "${sum%% *}"
+}
+
 strict=0
 root_arg=""
 for arg in "$@"; do
@@ -168,8 +179,11 @@ while IFS= read -r dir; do
         }
         return s
       }
-      function strip_quote(s) {
-        while (match(s, /^[ \t]*>[ \t]?/)) s = substr(s, RLENGTH + 1)
+      # 開始時と同じ段数 qd だけ引用記号を外す（それ以上の > は本文なので外さない）。
+      function strip_quote(s,   i) {
+        for (i = 0; i < qd; i++) {
+          if (match(s, /^[ \t]*>[ \t]?/)) s = substr(s, RLENGTH + 1)
+        }
         return s
       }
       function indent(s,   i, w, c) {
@@ -192,18 +206,14 @@ while IFS= read -r dir; do
         if (lpost > 0 && s !~ /^[ \t]*$/ && indent(s) < lpost) return 1
         return 0
       }
-      # ブロック（開始行から閉じ行の直前まで）の内容の指紋。許可リストをブロックへ結び付ける。
-      function hash_line(s,   i) {
-        for (i = 1; i <= length(s); i++) h = (h * 131 + ord[substr(s, i, 1)]) % 2147483629
-        h = (h * 131 + 10) % 2147483629
-      }
-      function flush(   i) {
-        for (i = 1; i <= nh; i++) print hl[i] "\t" h "\t" ht[i]
+      # ブロック（開始行から閉じ行の直前まで）の範囲 bs..be を各行に付けて出す。
+      # 内容の指紋（SHA-256）は呼び出し側が範囲から計算し、許可リストをブロックへ結び付ける。
+      function flush(endline,   i) {
+        for (i = 1; i <= nh; i++) print hl[i] "\t" bs "\t" endline "\t" ht[i]
         nh = 0
       }
-      BEGIN { for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i }
       { line = $0; sub(/\r$/, "", line) }
-      infence && ended(line) { flush(); infence = 0 }
+      infence && ended(line) { flush(NR - 1); infence = 0 }
       !infence {
         body = open_body(line)
         if (match(body, /^[ \t]*(```+|~~~+)/)) {
@@ -211,26 +221,27 @@ while IFS= read -r dir; do
           rest = substr(body, RSTART + RLENGTH)
           # バッククォートのフェンスは情報文字列にバッククォートを含められない（同じ行で閉じるインラインコード）。
           if (substr(run, 1, 1) == "`" && index(rest, "`") > 0) next
-          fch = substr(run, 1, 1); flen = length(run); infence = 1; h = 0; nh = 0
-          hash_line(line); next
+          fch = substr(run, 1, 1); flen = length(run); infence = 1; nh = 0; bs = NR
+          next
         }
       }
       infence {
+        # 閉じフェンスは同じコンテナ内で字下げが 0〜3 桁（リスト内ならその内容幅 + 3 桁）の行だけ。
         body = strip_quote(line)
-        if (match(body, /^[ \t]*(```+|~~~+)[ \t]*$/)) {
+        if (indent(body) <= 3 + (qd == 0 ? lpre : lpost) && match(body, /^[ \t]*(```+|~~~+)[ \t]*$/)) {
           run = substr(body, RSTART, RLENGTH); gsub(/[ \t]/, "", run)
-          if (substr(run, 1, 1) == fch && length(run) >= flen) { flush(); infence = 0; next }
+          if (substr(run, 1, 1) == fch && length(run) >= flen) { flush(NR - 1); infence = 0; next }
         }
-        hash_line(line)
       }
-      infence && line ~ /(^|[[:space:]"\047=(])(\.\/)?(\.agents\/|\.claude\/)?skills\/[a-z0-9][a-z0-9-]*\/scripts\// {
+      infence && line ~ /(^|[[:space:]"\047=(;&|`<>])(\.\/)?(\.agents\/|\.claude\/)?skills\/[a-z0-9][a-z0-9-]*\/scripts\// {
         t = line; sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
         nh++; hl[nh] = NR; ht[nh] = t
       }
-      END { if (infence) flush() }
+      END { if (infence) flush(NR) }
     ' "${file}")" || die "awk が失敗: ${file}"
-    while IFS="${TAB}" read -r ln lhash ltext; do
+    while IFS="${TAB}" read -r ln bstart bend ltext; do
       [ -n "${ln}" ] || continue
+      lhash="$(block_sha256 "${file}" "${bstart}" "${bend}")" || die "指紋の計算に失敗: ${file}"
       pending_issue=""
       pidx=0
       while IFS='|' read -r pissue ppath phash ptext; do
