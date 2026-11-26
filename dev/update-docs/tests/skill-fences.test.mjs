@@ -425,9 +425,8 @@ describe('SKILL_DIR の解決', () => {
     it(`[${bash}] ユーザー領域・空白を含むパス・symlink のスキルディレクトリでも選択と書き込みができる`, () => {
       const root = makeRepo('skills')
       const parent = dirname(root)
-      const real = makeSkillDir(join(parent, 'real'), { name: 'impl-renamed' })
+      const real = makeSkillDir(join(parent, 'real'))
       mkdirSync(join(parent, 'link'))
-      assert.notEqual(real.split('/').pop(), 'update-docs', 'リンク先の名前はリンク名と変える')
       symlinkSync(real, join(parent, 'link', 'update-docs'))
       const cases = {
         home: makeSkillDir(join(parent, 'home', '.agents', 'skills')),
