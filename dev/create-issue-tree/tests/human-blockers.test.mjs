@@ -1443,6 +1443,25 @@ test('(H) Step 7 のフェンスは zsh で評価しても実物の human-blocke
   } finally { cleanup(ctx) }
 })
 
+// 偽の値を返す jq という名前のシェル関数があっても、Step 7 の抽出は外部 jq の結果を使う（bash と zsh の両方）。
+// 裸の jq を呼ぶと関数が先に当たり、repo が不正になって exit 1 で止まるか、偽の値で数える
+for (const [label, sh] of [['bash', BASH_IN_PATH], ['zsh', ZSH]]) {
+  test(`(H3) ${label}: jq という名前のシェル関数があっても、Step 7 の抽出は外部 jq の結果を使う`, { skip: !sh && 'zsh が無い' }, () => {
+    const ctx = setup(THREE_STAGE())
+    try {
+      symlinkSync(join(REPO, 'skills'), join(ctx.dir, 'skills'))
+      writeFileSync(join(ctx.dir, 'state.jsonl'), `${HEADER}\n`)
+      const e = env(ctx)
+      const pre = `jq() { echo FAKE_JQ_CALLED >&2; echo 'github.com/fake/fake'; }\n`
+      const args = label === 'zsh' ? ['-f', '-c'] : ['-c']
+      const r = spawnSync(sh, [...args, pre + fill(step7Fence(), 'state.jsonl')], { cwd: ctx.dir, encoding: 'utf8', env: e })
+      assert.doesNotMatch(r.stderr, /FAKE_JQ_CALLED/, '関数の jq が呼ばれた')
+      assert.equal(r.status, 0, r.stderr)
+      assert.equal(parse(r.stdout).last, `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
+    } finally { cleanup(ctx) }
+  })
+}
+
 // SKILL.md のどのフェンスも、zsh で読み取り専用・特殊な意味を持つ変数へ代入しない（Step 5・6 のフェンスも zsh で評価され得る）
 test('(H2) SKILL.md の bash フェンスは zsh の特殊な変数（status・pipestatus・path・argv 等）へ代入しない', () => {
   const md = readFileSync(SKILL_MD, 'utf8')

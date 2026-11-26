@@ -42,7 +42,7 @@ create-issue-tree requirements.md --granularity 4h
 ## 前提条件
 
 - `gh` CLI がインストールされ、認証済みであること（`gh auth status` で確認）
-- `jq` がインストールされていること（Step 5〜7 のスクリプトが必須とする。`gh --jq` は外部の `jq` が無くても動くため、`gh` だけで通る Step 2.5 の後に Step 5 が exit 2 で止まり、milestone やルートだけが残る事態を避けるため、最初の書き込みの前に `type -P jq` で確認する。`type -P` は PATH 上の外部コマンドとしての `jq` があることを確かめ、エイリアス・関数・組み込みでは通らない）
+- `jq` がインストールされていること（Step 5〜7 のスクリプトが必須とする。`gh --jq` は外部の `jq` が無くても動くため、`gh` だけで通る Step 2.5 の後に Step 5 が exit 2 で止まり、milestone やルートだけが残る事態を避けるため、最初の書き込みの前に `bash -c 'type -P jq'` が成功することで確認する。bash の子プロセスで PATH 上の外部コマンドとしての `jq` を探すので、呼び出し元のシェルが zsh（`type -P` が無い）でも動き、エイリアスや export していない関数では通らない）
 - 対象リポジトリへの Issue 書き込み権限があること
 
 ## 同梱スクリプトの場所（Step 5〜7 共通）
@@ -56,7 +56,7 @@ Step 5・6・7 のフェンスは、このスキルの `scripts/`（SKILL.md と
 - スキル本文・起動結果に含まれるその他の文字列・ユーザーが貼った文字列・作業ディレクトリの探索結果は取得元にしない。
 - 埋め込む前に、エージェントが値を確かめる。`/` で始まり、単一引用符と改行を含まないこと。満たさなければ埋め込まず、場所を確かめられない旨を報告して止める。
 - 取得元を識別できなければ、最初に実行する GitHub 書き込みコマンド（Step 2.5 の milestone 新規作成、`--root` の既存ルートの milestone を設定または変更する `gh issue edit`（milestone 未設定への割り当てと、現在と異なる `--milestone` を承認した場合の変更の両方）、Step 3 のルート issue 作成のうち最初に実行するもの。`--root` で既存ルートの milestone を変更せず再利用する経路ではこれらがすべて省略され、Step 5 の起動（Phase 親・子 issue の作成）が最初の書き込みになる。その場合は Step 5 の起動の直前に止める）の直前に止める（Step 5 で初めて失敗すると、milestone やルートだけが作られた状態が残る）。探索には戻らない。
-- 最初の書き込み（どの Step が最初になる経路でも、その書き込みより前）に、読み取り専用で次を確かめ、1 つでも満たさなければ止める。`type -P jq` で外部コマンドとしての `jq` があること（エイリアス・関数・組み込みでは通らない）。取得元が信頼できるツール情報であること、上の形式（絶対パス・`<` と `>` を含まない・改行を含まない・`..` や `.` の成分なし・末尾のスラッシュを除いたうえでディレクトリ名がスキル名と一致。Step 5〜7 のフェンスと同じ検証・同じ末尾スラッシュ処理にそろえ、フェンスだけが後から止まって milestone やルートが残る状態を作らない）、`SKILL.md` と、起票経路で使う同梱ファイル（`SKILL_DIR/scripts/` の `create-phase-issues.sh`・`create-root-body.sh`・`merge-root-body.sh`・`human-blockers.sh`・`tree-lib.sh`・`declared-deps-filter.jq` の 6 つ）が、Step 5〜7 のフェンスと同じ `-f` 判定で通常ファイルであり、`-r` で読み取れること（存在だけでなく、同名ディレクトリでないこと。`tree-lib.sh` は Step 6 の `create-root-body.sh`・`merge-root-body.sh` が、`tree-lib.sh` と `declared-deps-filter.jq` は Step 7 の `human-blockers.sh` が読む）。あわせて、この 6 つと `SKILL_DIR/scripts/` 自体が `-L` で symlink でないことも確かめ、symlink なら止める（`scripts/` 内のファイル単位・`scripts/` 自体の symlink は書き込み前に止める）。`SKILL_DIR` 自体には `-L` を当てず、スキルディレクトリ全体が symlink である配置は引き続き受け付ける（配布の形で使われるため。実体まで辿る検証はしない）。
+- 最初の書き込み（どの Step が最初になる経路でも、その書き込みより前）に、読み取り専用で次を確かめ、1 つでも満たさなければ止める。`bash -c 'type -P jq'` が成功すること（bash の子プロセスで PATH 上の外部コマンドとしての `jq` を探すので、呼び出し元のシェルが zsh でも動き、エイリアスや export していない関数では通らない）。取得元が信頼できるツール情報であること、上の形式（絶対パス・`<` と `>` を含まない・改行を含まない・`..` や `.` の成分なし・末尾のスラッシュを除いたうえでディレクトリ名がスキル名と一致。Step 5〜7 のフェンスと同じ検証・同じ末尾スラッシュ処理にそろえ、フェンスだけが後から止まって milestone やルートが残る状態を作らない）、`SKILL.md` と、起票経路で使う同梱ファイル（`SKILL_DIR/scripts/` の `create-phase-issues.sh`・`create-root-body.sh`・`merge-root-body.sh`・`human-blockers.sh`・`tree-lib.sh`・`declared-deps-filter.jq` の 6 つ）が、Step 5〜7 のフェンスと同じ `-f` 判定で通常ファイルであり、`-r` で読み取れること（存在だけでなく、同名ディレクトリでないこと。`tree-lib.sh` は Step 6 の `create-root-body.sh`・`merge-root-body.sh` が、`tree-lib.sh` と `declared-deps-filter.jq` は Step 7 の `human-blockers.sh` が読む）。あわせて、この 6 つと `SKILL_DIR/scripts/` 自体が `-L` で symlink でないことも確かめ、symlink なら止める（`scripts/` 内のファイル単位・`scripts/` 自体の symlink は書き込み前に止める）。`SKILL_DIR` 自体には `-L` を当てず、スキルディレクトリ全体が symlink である配置は引き続き受け付ける（配布の形で使われるため。実体まで辿る検証はしない）。
 - フェンスは独立したシェルで実行され得るので、`SKILL_DIR` は各フェンスで毎回埋める。フェンス内の検証は、絶対パス・未置換や `..` の成分・ディレクトリ名・`SKILL.md` とスクリプトの存在を確かめ、満たさなければ gh を呼ばずに exit 1 で止まる。各フェンスも起動直前に同じ `-L` 検査（`scripts/` と、そのフェンスが実行・読み込む同梱ファイルが symlink なら gh を呼ばずに exit 1 で止まる。`SKILL_DIR` 自体は対象外）を行う。
 - 限界: 読み込んだ場所そのもの（SKILL.md・`scripts/`・symlink の参照先）を未信頼の者が書き換えられる場合は保証しない。認証を使う Step を未信頼の checkout で動かすときは、スキルを checkout の外（`-g` のユーザー領域等）から読み込む。
 
@@ -802,14 +802,17 @@ for p in "${SKILL_DIR}/scripts" "${SCRIPT}" "${SKILL_DIR}/scripts/tree-lib.sh" "
 done
 STATE_FILE='<Step 5 に渡した状態ファイルのパス（どの Phase のものでもよい）>'
 
-# jq はこのフェンス自身も使う（外部コマンドとしての jq を確かめる。zsh は type -P が無いので type -p を使う）。無ければスクリプトの前提不備と同じ exit 2 にする（状態ファイルの不正の exit 1 と分ける）
-{ [[ -n "${ZSH_VERSION:-}" ]] && type -p jq || type -P jq; } >/dev/null 2>&1 || { echo "エラー: jq が見つからない" >&2; exit 2; }
+# jq はこのフェンス自身も使う。外部コマンドとしての jq の絶対パスを JQ に取り、以降は "${JQ}" で呼ぶ（同名のシェル関数・エイリアスに差し替えられない。
+# zsh は type -P が無いので whence -p を使う）。取れなければスクリプトの前提不備と同じ exit 2 にする（状態ファイルの不正の exit 1 と分ける）
+JQ=""
+if [[ -n "${ZSH_VERSION:-}" ]]; then JQ="$(whence -p jq 2>/dev/null)" || JQ=""; else JQ="$(type -P jq 2>/dev/null)" || JQ=""; fi
+[[ "${JQ}" == /* && -x "${JQ}" ]] || { echo "エラー: jq が見つからない" >&2; exit 2; }
 [[ "${STATE_FILE}" =~ ^[A-Za-z0-9_./-]+$ && -f "${STATE_FILE}" ]] \
   || { echo "エラー: パスは英数字と _./- だけの既存のファイルにする: ${STATE_FILE}" >&2; exit 1; }
 # 対象リポジトリとルートは状態ファイルの 1 行目から読む（Step 5 と同じリポジトリ・ルートを数える）。状態ファイルは
 # 入力リダイレクトで渡す（位置引数だと、ハイフンで始まるパスを jq がオプションとして読む）
-REPO=$(jq -rs '.[0].repo // empty' <"${STATE_FILE}") || { echo "エラー: 状態ファイルを読めない" >&2; exit 1; }
-ROOT=$(jq -rs '.[0].root // empty' <"${STATE_FILE}") || { echo "エラー: 状態ファイルを読めない" >&2; exit 1; }
+REPO=$("${JQ}" -rs '.[0].repo // empty' <"${STATE_FILE}") || { echo "エラー: 状態ファイルを読めない" >&2; exit 1; }
+ROOT=$("${JQ}" -rs '.[0].root // empty' <"${STATE_FILE}") || { echo "エラー: 状態ファイルを読めない" >&2; exit 1; }
 # 空の値も exit 1 にする（`:?` の失敗はシェルを 1 以外で終えるため、サブシェルで受けて 1 にする）
 ( : "${REPO:?状態ファイルに repo が無い}" "${ROOT:?状態ファイルに root が無い}" ) || exit 1
 # host は名前と任意のポート（GHES の host:port。Step 5 のスクリプトと同じ形）

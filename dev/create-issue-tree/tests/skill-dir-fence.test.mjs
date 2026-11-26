@@ -86,7 +86,8 @@ function sandbox(fn) {
 test('(e) 事前検証: Step 5 起動が最初の書き込みになる経路と jq の確認を明記する', () => {
   const md = readFileSync(SKILL_MD, 'utf8')
   assert.match(md, /Step 5 の起動（Phase 親・子 issue の作成）が最初の書き込みになる/)
-  assert.match(md, /`type -P jq`/)
+  assert.match(md, /`bash -c 'type -P jq'` が成功すること/)
+  assert.doesNotMatch(md, /`type -P jq` で/)
   assert.doesNotMatch(md, /command -v jq/)
   assert.match(md, /- `jq` がインストールされていること/)
 })

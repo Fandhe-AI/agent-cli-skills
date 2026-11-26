@@ -275,13 +275,17 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
   // プレースホルダは SKILL_DIR と STATE_FILE だけ（SKILL_NAME='create-issue-tree' は <…> の形ではないので数えない）
   assert.deepEqual([...f.matchAll(/^([A-Z_]+)='<[^'\n]*>'$/gm)].map((m) => m[1]), ['SKILL_DIR', 'STATE_FILE'])
   // 状態ファイルは入力リダイレクトで渡す（位置引数だと、ハイフンで始まるパスを jq がオプションとして読む。挙動は human-blockers.test.mjs の (p2)）
-  assert.match(f, /REPO=\$\(jq -rs '\.\[0\]\.repo \/\/ empty' <"\$\{STATE_FILE\}"\)/)
-  assert.match(f, /ROOT=\$\(jq -rs '\.\[0\]\.root \/\/ empty' <"\$\{STATE_FILE\}"\)/)
+  assert.match(f, /REPO=\$\("\$\{JQ\}" -rs '\.\[0\]\.repo \/\/ empty' <"\$\{STATE_FILE\}"\)/)
+  assert.match(f, /ROOT=\$\("\$\{JQ\}" -rs '\.\[0\]\.root \/\/ empty' <"\$\{STATE_FILE\}"\)/)
   assert.doesNotMatch(f, /\bjq\b[^\n]*' "\$\{STATE_FILE\}"/, 'jq に状態ファイルを位置引数で渡している')
+  // 確かめた外部 jq の絶対パスを使う。コメント以外に裸の jq の呼び出しを残さない（同名のシェル関数に差し替えられるため）
+  const code = f.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
+  assert.doesNotMatch(code.replace(/whence -p jq|type -P jq/g, ''), /(^|\$\(|`|[|;&]\s*)jq\s/m, 'フェンスに裸の jq の呼び出しが残っている')
   assert.match(f, /^\( : "\$\{REPO:\?[^}]+\}" "\$\{ROOT:\?[^}]+\}" \) \|\| exit 1$/m)
   // jq が無ければ、フェンス自身の jq の失敗（exit 1）より先に exit 2 で止める（終了コード表の exit 2 と揃える）
-  const jqAt = f.search(/^\{ \[\[ -n "\$\{ZSH_VERSION:-\}" \]\] && type -p jq \|\| type -P jq; \} >\/dev\/null 2>&1 \|\| \{ echo "エラー: jq が見つからない" >&2; exit 2; \}$/m)
-  assert.ok(jqAt >= 0 && jqAt < f.indexOf('jq -rs'), 'jq の確認が最初の jq の前に無い')
+  assert.match(f, /^if \[\[ -n "\$\{ZSH_VERSION:-\}" \]\]; then JQ="\$\(whence -p jq 2>\/dev\/null\)" \|\| JQ=""; else JQ="\$\(type -P jq 2>\/dev\/null\)" \|\| JQ=""; fi$/m)
+  const jqAt = f.search(/^\[\[ "\$\{JQ\}" == \/\* && -x "\$\{JQ\}" \]\] \|\| \{ echo "エラー: jq が見つからない" >&2; exit 2; \}$/m)
+  assert.ok(jqAt >= 0 && jqAt < f.indexOf('"${JQ}" -rs'), 'jq の確認が最初の jq の前に無い')
   // スクリプトは作業ディレクトリを探さず、規約の正規形（SKILL_DIR を検証して SCRIPT を求める）と逐語で一致する
   assert.ok(f.includes(canonicalBlock('human-blockers.sh')), '正規形のブロックと一致しない')
   assert.doesNotMatch(f, /for CANDIDATE|skills\/create-issue-tree\/scripts/, '作業ディレクトリの探索が残っている')
@@ -326,15 +330,16 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
   ['bash "${SCRIPT}" --root "${ROOT}" --repo "${REPO}" || rc=$?', 'bash "${SCRIPT}" --root "${ROOT}" --repo "${REPO}" || true'],
   ['env -u BASH_ENV bash "${SCRIPT}"', 'bash "${SCRIPT}"'],
   ['  exit "${rc}"', '  exit "${status}"'],
-  ["REPO=$(jq -rs '.[0].repo // empty' <\"${STATE_FILE}\")", "REPO=$(gh repo view --json url --jq .url)"],
-  ["ROOT=$(jq -rs '.[0].root // empty' <\"${STATE_FILE}\")", "ROOT=$(jq -rs '.[0].root // empty' \"${STATE_FILE}\")"],
+  ["REPO=$(\"${JQ}\" -rs '.[0].repo // empty' <\"${STATE_FILE}\")", "REPO=$(gh repo view --json url --jq .url)"],
+  ["ROOT=$(\"${JQ}\" -rs '.[0].root // empty' <\"${STATE_FILE}\")", "ROOT=$(\"${JQ}\" -rs '.[0].root // empty' \"${STATE_FILE}\")"],
   ['、同梱の `scripts/declared-deps-filter.jq` が無い・読めない・空・壊れている〔`gh` を呼ぶ前に試しの入力で確かめる〕）', '）'],
   ['・空・壊れている〔`gh` を呼ぶ前に試しの入力で確かめる〕）', '・空）'],
   ['、スクリプトの symlink を実体まで辿れない', ''],
   ['・`list_subs` か `CELL` を定義していない', ''],
   ['| 3 | GitHub の読み取りか jq の失敗', '| 3 | GitHub の読み取りか jq の失敗（同じ配布元に implement-issue-tree が無い）|\n| 4 | x | y |\n| 3 | GitHub の読み取りか jq の失敗'],
   ['前提不備（`jq` が無い〔このフェンスが先に確かめる〕、', '前提不備（'],
-  ['{ [[ -n "${ZSH_VERSION:-}" ]] && type -p jq || type -P jq; } >/dev/null 2>&1 || { echo "エラー: jq が見つからない" >&2; exit 2; }', '{ [[ -n "${ZSH_VERSION:-}" ]] && type -p jq || type -P jq; } >/dev/null 2>&1 || { echo "エラー: jq が見つからない" >&2; exit 1; }'],
+  ['[[ "${JQ}" == /* && -x "${JQ}" ]] || { echo "エラー: jq が見つからない" >&2; exit 2; }', '[[ "${JQ}" == /* && -x "${JQ}" ]] || { echo "エラー: jq が見つからない" >&2; exit 1; }'],
+  ['ROOT=$("${JQ}" -rs', 'ROOT=$(jq -rs'],
   ['0 以外の終了を「人手ラベル付きの open issue は 0 件」として書かない', '0 以外の終了は「人手ラベル付きの open issue は 0 件」として書いてよい'],
   ['0 なら「人手ラベル付きの open issue は 0 件」（着手の可否と件数は書かない）', '0 なら「人の作業なし。そのまま実行できる」'],
   ['、番号・state・題名・ラベル〔配列で、各要素の `name` が文字列〕の型が違う sub-issue', ''],
