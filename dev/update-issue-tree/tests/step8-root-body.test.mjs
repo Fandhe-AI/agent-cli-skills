@@ -12,6 +12,7 @@ import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { fillSkillDir, makeSkillDir } from './lib/skill-dir.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SKILL_MD = join(HERE, '..', '..', '..', 'skills', 'update-issue-tree', 'SKILL.md')
@@ -719,13 +720,16 @@ function step8Fence() {
   return m[1]
 }
 
-test('w: Step 8 フェンスは 3 レイアウト解決で起動し、非ゼロ終了が伝播する', () => {
+test('w: Step 8 フェンスは SKILL_DIR 基準で起動し、非ゼロ終了が伝播する', () => {
   const dir = mkdtempSync(join(tmpdir(), 'step8-fence-'))
   try {
-    const scripts = join(dir, 'skills', 'update-issue-tree', 'scripts')
-    mkdirSync(scripts, { recursive: true })
-    writeFileSync(join(scripts, 'update-root-body.sh'), '#!/usr/bin/env bash\necho "args: $*"\nexit "${STUB_EXIT:-0}"\n')
-    const fence = step8Fence()
+    // #948: スクリプトは作業ディレクトリ（dir/work）の外の SKILL_DIR に置く
+    const skillDir = makeSkillDir(join(dir, 'trusted'), {
+      'update-root-body.sh': '#!/usr/bin/env bash\necho "args: $*"\nexit "${STUB_EXIT:-0}"\n',
+    })
+    const work = join(dir, 'work')
+    mkdirSync(work)
+    const fence = fillSkillDir(step8Fence(), skillDir)
     const base = {
       PATH: process.env.PATH ?? '',
       ROOT_NUMBER: '254',
@@ -736,14 +740,14 @@ test('w: Step 8 フェンスは 3 レイアウト解決で起動し、非ゼロ�
       NEW_PHASE_COUNT: '0',
       SPLIT_COUNT: '0',
     }
-    writeFileSync(join(dir, 'block.sh'), fence)
-    const ok = spawnSync('bash', ['block.sh'], { cwd: dir, encoding: 'utf8', env: base })
+    writeFileSync(join(work, 'block.sh'), fence)
+    const ok = spawnSync('bash', ['block.sh'], { cwd: work, encoding: 'utf8', env: base })
     assert.equal(ok.status, 0, ok.stderr)
     assert.match(ok.stdout, /--root 254 --granularity 2h --reassigned 1 --orphans 2 --labels 3 --new-phases 0 --split 0/)
-    const ng = spawnSync('bash', ['block.sh'], { cwd: dir, encoding: 'utf8', env: { ...base, STUB_EXIT: '5' } })
+    const ng = spawnSync('bash', ['block.sh'], { cwd: work, encoding: 'utf8', env: { ...base, STUB_EXIT: '5' } })
     assert.equal(ng.status, 5)
     const { ROOT_NUMBER: _omit, ...noRoot } = base
-    const miss = spawnSync('bash', ['block.sh'], { cwd: dir, encoding: 'utf8', env: noRoot })
+    const miss = spawnSync('bash', ['block.sh'], { cwd: work, encoding: 'utf8', env: noRoot })
     assert.notEqual(miss.status, 0)
     assert.ok(!miss.stdout.includes('args:'), 'ROOT_NUMBER 未設定なら起動前に停止する')
   } finally {
