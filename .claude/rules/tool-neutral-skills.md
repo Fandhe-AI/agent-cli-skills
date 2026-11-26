@@ -104,7 +104,7 @@ paths:
 - フェンス内の検証（frontmatter は解析しない）:
   - 拒否するもの: 未置換（`<`・`>` を含む）、相対パス、改行、`..` / `.` の成分、ディレクトリ名の不一致、SKILL.md やスクリプトの欠落。末尾の `/` は 1 つだけ落とすので、2 つ以上あるとディレクトリ名が空になり拒否される（fail-closed）。
   - 受け付けるもの: 空白を含むパス、`/.agents/` 等の隠しディレクトリ配下、symlink のスキルディレクトリ。`pwd -P` で実体へ解決せず、照合するのはディレクトリ名だけとする。
-  - 解決先の照合: `realpath` で SKILL.md と実行対象スクリプトの解決先を求め、SKILL.md の親ディレクトリと、スクリプトの `scripts/` の親ディレクトリが一致することを実行前に確認する。SKILL.md だけが信頼済みの配布物への symlink で、`scripts/` が checkout 側にある構成（checkout のコードに認証情報が渡る）を拒否するためで、一致しない場合と `realpath` が使えない場合は停止する（fail-closed）。スキルディレクトリ全体への symlink は、両方が同じ実体へ解決されるので許容する。
+  - 解決先の照合: `realpath` で SKILL.md と実行対象スクリプトの解決先を求め、SKILL.md の親ディレクトリ直下の `scripts/` と、スクリプトの親ディレクトリが一致することを実行前に確認する（同じスキルディレクトリ内の別サブディレクトリを指すリンクも拒否する）。実行するのは照合済みの `REAL_SCRIPT` であり、`SCRIPT` を再解決させない（照合から実行までの間にリンクが差し替わっても別のコードを実行しない）。認証情報を渡す Step では、スキルディレクトリの実体が未信頼側（checkout 等）から書き換えられない配置であることを前提とする。SKILL.md だけが信頼済みの配布物への symlink で、`scripts/` が checkout 側にある構成（checkout のコードに認証情報が渡る）を拒否するためで、一致しない場合と `realpath` が使えない場合は停止する（fail-closed）。スキルディレクトリ全体への symlink は、両方が同じ実体へ解決されるので許容する。
   - 限界: ディレクトリ名の照合・存在確認・解決先の照合は取り違えを防ぐ確認であり、配布物が信頼済みであることの証明ではない。場所の正しさは、エージェントが読み込んだ SKILL.md のパスに依存する。
 - 移行: create-issue-tree・update-issue-tree・update-docs の既存のフェンスは #947〜#949 で正規形に直す。機械的な検出は、その後に #951 で足す。
 - 正規形（下のマーカー区間のフェンスを `.github/scripts/test_check_tool_neutral.py` が抜き出して実行する。`SKILL_NAME` とスクリプト名はスキルごとに直す）:
@@ -137,10 +137,10 @@ if ! command -v realpath >/dev/null 2>&1; then
 fi
 REAL_MD="$(realpath "${SKILL_DIR}/SKILL.md")" && REAL_SCRIPT="$(realpath "${SCRIPT}")" || {
   echo "エラー: SKILL.md またはスクリプトの解決先を求められない。停止する" >&2; exit 1; }
-if [[ "${REAL_MD%/*}" != "${REAL_SCRIPT%/*/*}" ]]; then
+if [[ "${REAL_SCRIPT%/*}" != "${REAL_MD%/*}/scripts" ]]; then
   echo "エラー: SKILL.md と ${SCRIPT##*/} の解決先が同じスキルディレクトリに属さない。停止する" >&2; exit 1
 fi
-bash "${SCRIPT}" --root .
+bash "${REAL_SCRIPT}" --root .
 ```
 <!-- script-dir-canonical:end -->
 

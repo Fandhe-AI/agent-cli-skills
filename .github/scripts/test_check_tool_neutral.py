@@ -279,6 +279,14 @@ class SkillDirCanonicalFenceTest(unittest.TestCase):
         (d / "scripts" / "select-target.sh").symlink_to(other / "scripts" / "select-target.sh")
         self.reject(str(d), "同じスキルディレクトリに属さない")
 
+    def test_reject_script_symlink_to_other_subdir_same_skill(self) -> None:
+        # 同じスキルディレクトリ内でも scripts/ 以外のサブディレクトリを指すリンクは拒否する。
+        d = self.mk(self.tmp / "sub" / "update-docs", script=False)
+        (d / "other").mkdir()
+        (d / "other" / "select-target.sh").write_text('echo ran >> "$SENTINEL"\n')
+        (d / "scripts" / "select-target.sh").symlink_to(d / "other" / "select-target.sh")
+        self.reject(str(d), "同じスキルディレクトリに属さない")
+
     def test_reject_without_realpath(self) -> None:
         # realpath が使えない環境では停止する。PATH から realpath を外した bin だけを渡す。
         bindir = self.tmp / "nobin"
