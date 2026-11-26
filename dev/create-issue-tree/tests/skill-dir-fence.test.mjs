@@ -62,8 +62,16 @@ function sandbox(fn) {
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 
+// 最初の書き込みが Step 5 になる経路（--root で milestone 設定済み）と jq 前提が、SKILL.md の事前検証に明記されていること
+test('(e) 事前検証: Step 5 起動が最初の書き込みになる経路と jq の確認を明記する', () => {
+  const md = readFileSync(SKILL_MD, 'utf8')
+  assert.match(md, /Step 5 の起動（Phase 親・子 issue の作成）が最初の書き込みになる/)
+  assert.match(md, /`command -v jq`/)
+  assert.match(md, /- `jq` がインストールされていること/)
+})
+
 for (const script of SCRIPTS) {
-  test(`(a) ${script}: フェンスの先頭は規約の正規形と逐語で一致し、検証行を 1 行崩すと一致しない`, () => {
+  test(`(a)${script}: フェンスの先頭は規約の正規形と逐語で一致し、検証行を 1 行崩すと一致しない`, () => {
     const f = fenceFor(script)
     const canon = canonicalBlock(script)
     assert.ok(f.includes(canon), '正規形のブロックが逐語で含まれていない')

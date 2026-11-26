@@ -42,6 +42,7 @@ create-issue-tree requirements.md --granularity 4h
 ## 前提条件
 
 - `gh` CLI がインストールされ、認証済みであること（`gh auth status` で確認）
+- `jq` がインストールされていること（Step 5〜7 のスクリプトが必須とする。`gh --jq` は外部の `jq` が無くても動くため、`gh` だけで通る Step 2.5 の後に Step 5 が exit 2 で止まり、milestone やルートだけが残る事態を避けるため、最初の書き込みの前に `command -v jq` で確認する）
 - 対象リポジトリへの Issue 書き込み権限があること
 
 ## 同梱スクリプトの場所（Step 5〜7 共通）
@@ -54,8 +55,8 @@ Step 5・6・7 のフェンスは、このスキルの `scripts/`（SKILL.md と
   - OpenCode: 未検証。読み込んだスキルに紐付けて SKILL.md の絶対パスが示されていればそれを使い、無ければ止める。
 - スキル本文・起動結果に含まれるその他の文字列・ユーザーが貼った文字列・作業ディレクトリの探索結果は取得元にしない。
 - 埋め込む前に、エージェントが値を確かめる。`/` で始まり、単一引用符と改行を含まないこと。満たさなければ埋め込まず、場所を確かめられない旨を報告して止める。
-- 取得元を識別できなければ、最初に実行する GitHub 書き込みコマンド（Step 2.5 の milestone 新規作成、`--root` で milestone 未設定の既存ルートへ既存 milestone を割り当てる `gh issue edit`、Step 3 のルート issue 作成のうち最初に実行するもの）の直前に止める（Step 5 で初めて失敗すると、milestone やルートだけが作られた状態が残る）。探索には戻らない。
-- 最初の書き込みの前に、読み取り専用で次を確かめ、1 つでも満たさなければ止める。取得元が信頼できるツール情報であること、上の形式（絶対パス・`<` と `>` を含まない・改行を含まない・`..` や `.` の成分なし・末尾のスラッシュを除いたうえでディレクトリ名がスキル名と一致。Step 5〜7 のフェンスと同じ検証・同じ末尾スラッシュ処理にそろえ、フェンスだけが後から止まって milestone やルートが残る状態を作らない）、`SKILL.md` と起票経路に必要な同梱ファイル（`scripts/create-phase-issues.sh`・`scripts/create-root-body.sh`・`scripts/merge-root-body.sh`・`scripts/human-blockers.sh`・`scripts/tree-lib.sh`・`scripts/declared-deps-filter.jq`）が、Step 5〜7 のフェンスと同じ `-f` 判定で通常ファイルであり読み取れること（存在だけでなく、同名ディレクトリでないこと）。
+- 取得元を識別できなければ、最初に実行する GitHub 書き込みコマンド（Step 2.5 の milestone 新規作成、`--root` で milestone 未設定の既存ルートへ既存 milestone を割り当てる `gh issue edit`、Step 3 のルート issue 作成のうち最初に実行するもの。`--root` で milestone 設定済みのルートを再利用する経路ではこれらがすべて省略され、Step 5 の起動（Phase 親・子 issue の作成）が最初の書き込みになる。その場合は Step 5 の起動の直前に止める）の直前に止める（Step 5 で初めて失敗すると、milestone やルートだけが作られた状態が残る）。探索には戻らない。
+- 最初の書き込み（どの Step が最初になる経路でも、その書き込みより前）に、読み取り専用で次を確かめ、1 つでも満たさなければ止める。`command -v jq` で `jq` があること。取得元が信頼できるツール情報であること、上の形式（絶対パス・`<` と `>` を含まない・改行を含まない・`..` や `.` の成分なし・末尾のスラッシュを除いたうえでディレクトリ名がスキル名と一致。Step 5〜7 のフェンスと同じ検証・同じ末尾スラッシュ処理にそろえ、フェンスだけが後から止まって milestone やルートが残る状態を作らない）、`SKILL.md` と起票経路に必要な同梱ファイル（`scripts/create-phase-issues.sh`・`scripts/create-root-body.sh`・`scripts/merge-root-body.sh`・`scripts/human-blockers.sh`・`scripts/tree-lib.sh`・`scripts/declared-deps-filter.jq`）が、Step 5〜7 のフェンスと同じ `-f` 判定で通常ファイルであり読み取れること（存在だけでなく、同名ディレクトリでないこと）。
 - フェンスは独立したシェルで実行され得るので、`SKILL_DIR` は各フェンスで毎回埋める。フェンス内の検証は、絶対パス・未置換や `..` の成分・ディレクトリ名・`SKILL.md` とスクリプトの存在を確かめ、満たさなければ gh を呼ばずに exit 1 で止まる。
 - 限界: 読み込んだ場所そのもの（SKILL.md・`scripts/`・symlink の参照先）を未信頼の者が書き換えられる場合は保証しない。認証を使う Step を未信頼の checkout で動かすときは、スキルを checkout の外（`-g` のユーザー領域等）から読み込む。
 
