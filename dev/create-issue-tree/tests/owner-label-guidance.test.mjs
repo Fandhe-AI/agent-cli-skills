@@ -272,8 +272,10 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
   const f = counter7(md)
   assert.match(f, /^STATE_FILE='<[^'\n]*状態ファイル[^'\n]*>'$/m)
   assert.equal([...f.matchAll(/^([A-Z_]+)='<[^'\n]*>'$/gm)].length, 1, 'プレースホルダは STATE_FILE だけ')
-  assert.match(f, /REPO=\$\(jq -rs '\.\[0\]\.repo \/\/ empty' "\$\{STATE_FILE\}"\)/)
-  assert.match(f, /ROOT=\$\(jq -rs '\.\[0\]\.root \/\/ empty' "\$\{STATE_FILE\}"\)/)
+  // 状態ファイルは入力リダイレクトで渡す（位置引数だと、ハイフンで始まるパスを jq がオプションとして読む。挙動は human-blockers.test.mjs の (p2)）
+  assert.match(f, /REPO=\$\(jq -rs '\.\[0\]\.repo \/\/ empty' <"\$\{STATE_FILE\}"\)/)
+  assert.match(f, /ROOT=\$\(jq -rs '\.\[0\]\.root \/\/ empty' <"\$\{STATE_FILE\}"\)/)
+  assert.doesNotMatch(f, /\bjq\b[^\n]*' "\$\{STATE_FILE\}"/, 'jq に状態ファイルを位置引数で渡している')
   assert.match(f, /^\( : "\$\{REPO:\?[^}]+\}" "\$\{ROOT:\?[^}]+\}" \) \|\| exit 1$/m)
   // jq が無ければ、フェンス自身の jq の失敗（exit 1）より先に exit 2 で止める（終了コード表の exit 2 と揃える）
   const jqAt = f.search(/^command -v jq >\/dev\/null 2>&1 \|\| \{ echo "エラー: jq が見つからない" >&2; exit 2; \}$/m)
@@ -315,7 +317,8 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
   ['bash "${HUMAN_BLOCKERS}" --root "${ROOT}" --repo "${REPO}" || rc=$?', 'bash "${HUMAN_BLOCKERS}" --root "${ROOT}" --repo "${REPO}" || true'],
   ['env -u BASH_ENV bash "${HUMAN_BLOCKERS}"', 'bash "${HUMAN_BLOCKERS}"'],
   ['  exit "${rc}"', '  exit "${status}"'],
-  ["REPO=$(jq -rs '.[0].repo // empty' \"${STATE_FILE}\")", "REPO=$(gh repo view --json url --jq .url)"],
+  ["REPO=$(jq -rs '.[0].repo // empty' <\"${STATE_FILE}\")", "REPO=$(gh repo view --json url --jq .url)"],
+  ["ROOT=$(jq -rs '.[0].root // empty' <\"${STATE_FILE}\")", "ROOT=$(jq -rs '.[0].root // empty' \"${STATE_FILE}\")"],
   ['、同梱の `scripts/declared-deps-filter.jq` が無い・読めない・空・壊れている〔`gh` を呼ぶ前に試しの入力で確かめる〕）', '）'],
   ['・空・壊れている〔`gh` を呼ぶ前に試しの入力で確かめる〕）', '・空）'],
   ['、スクリプトの symlink を実体まで辿れない', ''],

@@ -344,7 +344,7 @@ echo "WORK_DIR=${WORK_DIR}"
 | `title` / `body` | 題名（空・改行・256 文字超は不可）と本文（空・60000 文字超は不可） |
 | `owner` | `""`（省略と同じ）/ `"owner:human"` のどちらか。`"owner:joint"` は新規に発行しないので書かない（スクリプトが拒否する。人とエージェントの作業が混ざるタスクは Step 1 の 3 段に分ける） |
 | `depends_on` | 依存する spec 内の要素のパス（`"c<i>"` は `children[i]`、`"c<i>.s<j>"` は `children[i].subs[j]`）。child・sub のどちらにも書け、作成順で自分より先に作られる要素だけを指せる（下の「依存の書き方」） |
-| `depends_on_issues` | 依存する既存 issue の番号（ツリー外の issue や、先に起票した別 Phase の issue）。対象リポジトリの issue に限る（PR の番号は Step 5 で止まる）。ルートと Phase 親（祖先）の番号は書かない（implement-issue-tree は祖先〔ルート・Phase 親〕への依存を無視するので、前提に書いても完了条件として効かない。Phase 親の番号が決まっている実行〔既存の Phase 親を使う・新設した Phase 親で再開する〕では Step 5 で止まる） |
+| `depends_on_issues` | 依存する既存 issue の番号（ツリー外の issue や、先に起票した別 Phase の issue）。対象リポジトリの issue に限る（PR の番号は Step 5 で止まる）。ルート・Phase 親・sub の親 child（祖先）の番号は書かない（implement-issue-tree は祖先〔ルート・Phase 親・親 child〕への依存を無視するので、前提に書いても完了条件として効かない。番号の決まっている祖先は Step 5 で止まる: ルートは常に、Phase 親は既存の親を使う・新設した親で再開する実行で、親 child は作成済みの親 child の下の未作成の sub を再開で起票する実行で） |
 | `subs` | 粒度基準（既定 2h・`--granularity`）を超える child の sub-issue。sub の下にはさらに分解しない |
 
 `depends_on` / `depends_on_issues` と `subs` は、省略したときだけ空の配列とみなす。
@@ -461,8 +461,9 @@ API キーの登録〔`"c0"`〕を、2 つの sub-issue がそれぞれ `depends
 前に spec の全件（型・題名・owner の値・依存のパス・コードフェンス・本文の依存の表現）を検証し、1 つでも不正なら
 gh を 1 回も呼ばずに止まる。続けて、最初の書き込みの前に `depends_on_issues` の番号を重複を除いて 1 件ずつ読み、
 対象リポジトリの issue（PR ではない。open・closed は問わない）でなければ、その番号を書いた spec の要素のパスを出して
-止まる（再実行では、状態ファイルに記録の無いこれから作る要素の分を確かめる）。ルートの番号と、Phase 親の番号が決まっている場合（既存の Phase 親を使う・新設した Phase 親で再開する）のその番号も、
-祖先を前提にした spec の誤りとして同じく止まる（implement-issue-tree は祖先への依存を無視するので、前提に書いても完了条件として効かない）。通ったら `phase:N` ラベルと spec が使う owner ラベルを確保し、下から順に
+止まる（再実行では、状態ファイルに記録の無いこれから作る要素の分を確かめる）。ルートの番号、Phase 親の番号が決まっている場合（既存の Phase 親を使う・新設した Phase 親で再開する）のその番号、
+再開で未作成の sub-issue に書いた、状態ファイルで作成済みの親 child の番号も、祖先を前提にした spec の誤りとして同じく止まる
+（implement-issue-tree は祖先への依存を無視するので、前提に書いても完了条件として効かない。新規実行の親 child はまだ番号が無いので比べない）。通ったら `phase:N` ラベルと spec が使う owner ラベルを確保し、下から順に
 起票・紐付けする（child を作る → その sub-issue を作って child へ紐付ける → child を Phase 親へ紐付ける →
 全 child が済んでから、新設した Phase 親をルートへ紐付ける）。途中で止まっても、子の揃っていない Phase 親や
 child はルートから辿れる位置に出ない。
@@ -529,7 +530,7 @@ fi
 | exit | 意味 | GitHub への書き込み |
 |------|------|-------------------|
 | 0 | 全件を起票・紐付けし、Phase 親がルートに紐付いた | あり |
-| 1 | 引数・spec・状態ファイルの不正（不正の一覧を stderr に出す。状態ファイルがシンボリックリンク・グループと他者の権限を外せない場合を含む）、ルートが open な issue でない（closed・PR）、状態ファイルが spec・引数と食い違う、状態ファイルのロックが既にある、状態ファイルのリポジトリが今回の対象リポジトリと違う、`PHASE_NUMBER_ARG` がルート直下の open な issue でない、状態ファイルの Phase 親が閉じられた・ルートから外された、Phase 親が無いのに spec に `phase` が無い、状態ファイルの番号が別の要素・ルートと重なる、状態ファイルの番号の issue が実物と合わない（題名が spec と違う・closed・PR・別リポジトリ）、`milestone` が open な milestone に無い、`depends_on_issues` の番号が PR・別リポジトリの issue（`repository_url` の無い応答も 1）・ルート・番号の決まっている Phase 親（既存の親を使う・新設した親で再開する。implement-issue-tree は祖先への依存を無視するので、前提に書いても完了条件として効かない） | なし |
+| 1 | 引数・spec・状態ファイルの不正（不正の一覧を stderr に出す。状態ファイルがシンボリックリンク・グループと他者の権限を外せない場合を含む）、ルートが open な issue でない（closed・PR）、状態ファイルが spec・引数と食い違う、状態ファイルのロックが既にある、状態ファイルのリポジトリが今回の対象リポジトリと違う、`PHASE_NUMBER_ARG` がルート直下の open な issue でない、状態ファイルの Phase 親が閉じられた・ルートから外された、Phase 親が無いのに spec に `phase` が無い、状態ファイルの番号が別の要素・ルートと重なる、状態ファイルの番号の issue が実物と合わない（題名が spec と違う・closed・PR・別リポジトリ）、`milestone` が open な milestone に無い、`depends_on_issues` の番号が PR・別リポジトリの issue（`repository_url` の無い応答も 1）・ルート・番号の決まっている Phase 親（既存の親を使う・新設した親で再開する）・sub-issue の作成済みの親 child（再開で未作成の sub-issue に書いた場合。implement-issue-tree は祖先への依存を無視するので、前提に書いても完了条件として効かない） | なし |
 | 2 | 前提不備（`gh`・`jq` が無い） | なし |
 | 3 | GitHub 操作の失敗（対象リポジトリの確定・読み取り・ラベルの確保・issue 作成・番号の抽出・紐付け・状態ファイルへの追記）。`depends_on_issues` の番号を読めない（存在しない番号を含む）・応答の形が崩れている（対象リポジトリの issue だが番号が違う等）場合も 3 で、このときは書き込む前に止まる | 途中まであり得る |
 | 129 / 130 / 143 | HUP / INT / TERM で中断した。issue の作成中だった場合は、番号が分かれば状態ファイルへ記録して記録したことを stderr に書き、分からなければ下の表の `"number":0` の行を出す | 途中まであり得る |
@@ -724,9 +725,10 @@ STATE_FILE='<Step 5 に渡した状態ファイルのパス（どの Phase の�
 command -v jq >/dev/null 2>&1 || { echo "エラー: jq が見つからない" >&2; exit 2; }
 [[ "${STATE_FILE}" =~ ^[A-Za-z0-9_./-]+$ && -f "${STATE_FILE}" ]] \
   || { echo "エラー: パスは英数字と _./- だけの既存のファイルにする: ${STATE_FILE}" >&2; exit 1; }
-# 対象リポジトリとルートは状態ファイルの 1 行目から読む（Step 5 と同じリポジトリ・ルートを数える）
-REPO=$(jq -rs '.[0].repo // empty' "${STATE_FILE}") || { echo "エラー: 状態ファイルを読めない" >&2; exit 1; }
-ROOT=$(jq -rs '.[0].root // empty' "${STATE_FILE}") || { echo "エラー: 状態ファイルを読めない" >&2; exit 1; }
+# 対象リポジトリとルートは状態ファイルの 1 行目から読む（Step 5 と同じリポジトリ・ルートを数える）。状態ファイルは
+# 入力リダイレクトで渡す（位置引数だと、ハイフンで始まるパスを jq がオプションとして読む）
+REPO=$(jq -rs '.[0].repo // empty' <"${STATE_FILE}") || { echo "エラー: 状態ファイルを読めない" >&2; exit 1; }
+ROOT=$(jq -rs '.[0].root // empty' <"${STATE_FILE}") || { echo "エラー: 状態ファイルを読めない" >&2; exit 1; }
 # 空の値も exit 1 にする（`:?` の失敗はシェルを 1 以外で終えるため、サブシェルで受けて 1 にする）
 ( : "${REPO:?状態ファイルに repo が無い}" "${ROOT:?状態ファイルに root が無い}" ) || exit 1
 # host は名前と任意のポート（GHES の host:port。Step 5 のスクリプトと同じ形）
@@ -866,11 +868,12 @@ for P in "${SPEC_FILE}" "${STATE_FILE}"; do
     || { echo "エラー: パスは英数字と _./- だけの既存のファイルにする: ${P}" >&2; exit 1; }
 done
 
-# 対象リポジトリ・ルート・Phase・Phase 親の番号は状態ファイルから読む（Step 5 と同じリポジトリを見る）
-REPO=$(jq -rs '.[0].repo // empty' "${STATE_FILE}") || { echo "エラー: 状態ファイルを読めない" >&2; exit 1; }
-ROOT=$(jq -rs '.[0].root // empty' "${STATE_FILE}") || exit 1
-PHASE=$(jq -rs '.[0].phase // empty' "${STATE_FILE}") || exit 1
-PHASE_NUMBER=$(jq -rs '[.[1:][] | select(.key == "phase") | .number] | first // empty' "${STATE_FILE}") || exit 1
+# 対象リポジトリ・ルート・Phase・Phase 親の番号は状態ファイルから読む（Step 5 と同じリポジトリを見る）。spec・状態ファイルは
+# 入力リダイレクトか --slurpfile の値で渡す（位置引数だと、ハイフンで始まるパスを jq がオプションとして読む）
+REPO=$(jq -rs '.[0].repo // empty' <"${STATE_FILE}") || { echo "エラー: 状態ファイルを読めない" >&2; exit 1; }
+ROOT=$(jq -rs '.[0].root // empty' <"${STATE_FILE}") || exit 1
+PHASE=$(jq -rs '.[0].phase // empty' <"${STATE_FILE}") || exit 1
+PHASE_NUMBER=$(jq -rs '[.[1:][] | select(.key == "phase") | .number] | first // empty' <"${STATE_FILE}") || exit 1
 # host は名前と任意のポート（GHES の host:port。Step 5 のスクリプトと同じ形）
 [[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
   || { echo "エラー: 状態ファイルの対象リポジトリが不正: ${REPO}" >&2; exit 1; }
@@ -883,7 +886,7 @@ SLUG="${REPO#*/}"
 # 1 つの issue は 1 つの要素にだけ記録される。重なりは番号の打ち間違いなので、gh を呼ぶ前に不一致として止める
 DUP=$(jq -rs --argjson root "${ROOT}" '[.[1:][] | select(type == "object")] as $e
   | ($e | group_by(.number) | map(select(length > 1) | "#\(.[0].number) が複数の要素（\(map(.key) | join("・"))）に記録されている") | .[]),
-    ($e[] | select(.number == $root) | "\(.key) #\(.number) がルートと同じ番号")' "${STATE_FILE}") \
+    ($e[] | select(.number == $root) | "\(.key) #\(.number) がルートと同じ番号")' <"${STATE_FILE}") \
   || { echo "エラー: 状態ファイルを読めない" >&2; exit 1; }
 if [[ -n "${DUP}" ]]; then
   printf '%s\n' "${DUP}" | while IFS= read -r L; do printf '不一致: %s\n' "${L}"; done
@@ -912,11 +915,11 @@ printf '%s\n' "${ROOT_SUBS}" | jq -e --argjson n "${PHASE_NUMBER}" --arg pl "pha
 
 ACTUAL=$(subs_of "${PHASE_NUMBER}" | jq -c '{phase: .}') \
   || { echo "エラー: Phase 親 #${PHASE_NUMBER} の sub-issues を読めない" >&2; exit 1; }
-COUNT=$(jq '.children | length' "${SPEC_FILE}") || { echo "エラー: spec を読めない" >&2; exit 1; }
+COUNT=$(jq '.children | length' <"${SPEC_FILE}") || { echo "エラー: spec を読めない" >&2; exit 1; }
 [[ "${COUNT}" =~ ^[0-9]+$ ]] || { echo "エラー: spec の children が不正" >&2; exit 1; }
 for (( I = 0; I < COUNT; I++ )); do
   K="c${I}"
-  N=$(jq -rs --arg k "${K}" '[.[1:][] | select(.key == $k) | .number] | first // empty' "${STATE_FILE}") || exit 1
+  N=$(jq -rs --arg k "${K}" '[.[1:][] | select(.key == $k) | .number] | first // empty' <"${STATE_FILE}") || exit 1
   [[ "${N}" =~ ^[1-9][0-9]*$ ]] || continue   # 番号が無い子は下の比較で不一致として出す
   SUBS=$(subs_of "${N}") || { echo "エラー: ${K} #${N} の sub-issues を読めない" >&2; exit 1; }
   ACTUAL=$(printf '%s\n%s\n' "${ACTUAL}" "${SUBS}" | jq -cs --arg k "${K}" '.[0] + {($k): .[1]}') || exit 1

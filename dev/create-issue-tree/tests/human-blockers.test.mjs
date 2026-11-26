@@ -876,6 +876,19 @@ for (const layout of ['skills', '.agents/skills', '.claude/skills']) {
   })
 }
 
+test('(p2) Step 7 のフェンスは、ハイフンで始まる状態ファイルのパスでも jq にオプションとして渡さずに repo・root を読む', () => {
+  const ctx = setup(THREE_STAGE())
+  try {
+    const sd = join(ctx.dir, 'skills', 'create-issue-tree', 'scripts')
+    mkdirSync(sd, { recursive: true })
+    writeFileSync(join(sd, 'human-blockers.sh'), STUB(0))
+    writeFileSync(join(ctx.dir, '-state.jsonl'), `${HEADER}\n`)
+    const r = runFence(ctx, fill(step7Fence(), '-state.jsonl'))
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stdout, `ARGS --root ${ROOT} --repo github.com/o/r\n`)
+  } finally { cleanup(ctx) }
+})
+
 test('(q) Step 7 のフェンスはプレースホルダの置き忘れ・不正な状態ファイル・スクリプトの欠落で exit 1 にし、スクリプトを呼ばない', () => {
   const cases = [
     ['placeholder', null, true],

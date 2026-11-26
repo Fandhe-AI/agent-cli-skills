@@ -2544,3 +2544,112 @@ test('(dep11) repository_url は GHES（/api/v3/repos/…）・大小の違い�
     } finally { cleanup(ctx) }
   }
 })
+
+// ---- depends_on_issues の祖先: 要素（child・sub）× 祖先（ルート・Phase 親・親 child）× 経路（新規実行・再開）----
+// 新規実行のルート・Phase 親（探索・--phase-number）と再開の child × Phase 親は (dep10)。新規実行の親 child は、まだ作られて
+// おらず番号が無いので対象外。再開では、状態ファイルに作成済みの親 child が記録された未作成の sub が、その番号を
+// depends_on_issues に書けた（depends_on のパスでは拒否していた祖先が、番号では起票され、implement-issue-tree は待たない）
+
+test('(dep12) 再開: 未作成の sub の depends_on_issues に作成済みの親 child の番号を書くと、書き込み 0 件で exit 1 にし、その sub のパスだけを出す。ルート・Phase 親も再開で止まり、別の child の番号は通る', () => {
+  for (const bash of BASHES) {
+    // 作成順は Phase 親 → A → 親 B → b0 → b1 → C。4 回目（b0）で止め、Phase 親・A・親 B を作成済みにする
+    const ctx = setup(newDb({ fail: { create: [4] } }))
+    try {
+      const base = () => ({ phase: { ...PHASE }, children: [node('feat: A'), node('feat: 親 B', { subs: [node('feat: b0'), node('feat: b1')] }), node('feat: C')] })
+      const first = run(ctx, { spec: base(), bash })
+      assert.equal(first.status, 3, first.stderr)
+      const d0 = db(ctx)
+      const nA = byTitle(d0, 'feat: A').number
+      const nB = byTitle(d0, 'feat: 親 B').number
+      const nP = byTitle(d0, PHASE.title).number
+      const stateBefore = readFileSync(ctx.state, 'utf8')
+      assert.match(stateBefore, /"key":"c1"/, '前提: 親 B は作成済み')
+      assert.doesNotMatch(stateBefore, /"key":"c1\.s[01]"/, '前提: b0・b1 は未作成')
+      patchDb(ctx, (d) => { d.fail = {} })
+      const opsBefore = db(ctx).ops.length
+      const stop = (name, mutate, want, paths, absent = []) => {
+        const spec = base()
+        mutate(spec)
+        writeFileSync(ctx.logPath, '')
+        const r = run(ctx, { spec, bash })
+        assert.equal(r.status, 1, `${name} [${bash}]: ${r.stderr}`)
+        for (const p of paths) assert.ok(r.stderr.includes(p), `${name}: ${p} が出ていない: ${r.stderr}`)
+        for (const p of absent) assert.ok(!r.stderr.includes(p), `${name}: 祖先でない ${p} まで出た: ${r.stderr}`)
+        assert.match(r.stderr, want, name)
+        assert.match(r.stderr, /書き込みは行っていません/, name)
+        assert.match(r.stderr, /implement-issue-tree は祖先〔ルート・Phase 親・親 child〕への依存を無視するので、前提に書いても完了条件として効かない/, name)
+        assert.deepEqual(writes(ctx), [], `${name}: 書き込んだ`)
+        assert.equal(db(ctx).ops.length, opsBefore, `${name}: 作成・紐付けした`)
+        assert.equal(readFileSync(ctx.state, 'utf8'), stateBefore, `${name}: 状態ファイルを変えた`)
+        assert.ok(!existsSync(`${ctx.state}.lock`), `${name}: ロックが残った`)
+        assert.deepEqual(r.leftovers, [], `${name}: 一時ファイルが残った`)
+      }
+      const B1 = 'children[1].subs[1].depends_on_issues'
+      stop('sub × 親 child', (s) => { s.children[1].subs[1].depends_on_issues = [nB] }, new RegExp(`#${nB} は親 child（c1）です`), [B1])
+      // 同じ番号を親でない C にも書いても、止める理由に出すのは親 child を指した sub だけ
+      stop('sub × 親 child（親でない C にも同じ番号）', (s) => { s.children[1].subs[1].depends_on_issues = [nB]; s.children[2].depends_on_issues = [nB] },
+        new RegExp(`#${nB} は親 child（c1）です`), [B1], ['children[2].depends_on_issues'])
+      stop('2 つの sub × 親 child', (s) => { s.children[1].subs[0].depends_on_issues = [nB]; s.children[1].subs[1].depends_on_issues = [7, nB] },
+        new RegExp(`#${nB} は親 child（c1）です`), ['children[1].subs[0].depends_on_issues', B1])
+      stop('sub × ルート', (s) => { s.children[1].subs[1].depends_on_issues = [ROOT] }, new RegExp(`#${ROOT} はルートです`), [B1])
+      stop('child × ルート', (s) => { s.children[2].depends_on_issues = [ROOT] }, new RegExp(`#${ROOT} はルートです`), ['children[2].depends_on_issues'])
+      stop('sub × Phase 親', (s) => { s.children[1].subs[1].depends_on_issues = [nP] }, new RegExp(`#${nP} はこの Phase の親です`), [B1])
+      // 対照: sub に別の child（A）の番号、親でない C に親 B の番号を書けば祖先ではないので通り、## 前提 に出る
+      const ok = base()
+      ok.children[1].subs[1].depends_on_issues = [nA]
+      ok.children[2].depends_on_issues = [nB]
+      writeFileSync(ctx.logPath, '')
+      const r = run(ctx, { spec: ok, bash })
+      assert.equal(r.status, 0, `対照 [${bash}]: ${r.stderr}`)
+      const d = db(ctx)
+      assert.ok(byTitle(d, 'feat: b1').body.endsWith(`\n## 前提\n\n- #${nA}\n`), byTitle(d, 'feat: b1').body)
+      assert.ok(byTitle(d, 'feat: C').body.endsWith(`\n## 前提\n\n- #${nB}\n`), byTitle(d, 'feat: C').body)
+      assert.equal(Object.values(d.issues).filter((i) => i.title === 'feat: 親 B').length, 1, '親 B を作り直した')
+    } finally { cleanup(ctx) }
+  }
+})
+
+// ---- 利用者が渡すパスがハイフンで始まる（jq・mkdir・dirname 等にオプションとして解釈させない）----
+
+test('(hy1) --spec・--state がハイフンで始まる相対パスでも起票し、同じパスで再開でき、ロックを消し、権限を外す', () => {
+  for (const bash of BASHES) {
+    // 作成順は Phase 親 → A → B。3 回目（B）で止めて、同じハイフンのパスで再開する
+    const ctx = setup(newDb({ fail: { create: [3] } }))
+    try {
+      const st = join(ctx.dir, '-state.jsonl')
+      writeFileSync(join(ctx.dir, '-spec.json'), JSON.stringify(LEAF_SPEC()))
+      const args = ['--root', String(ROOT), '--phase', '1', '--spec', '-spec.json', '--state', '-state.jsonl']
+      const first = run(ctx, { args, bash })
+      assert.equal(first.status, 3, `[${bash}]: ${first.stderr}`)
+      assert.match(readFileSync(st, 'utf8'), /"key":"c0"/, '前提: A は作成済み')
+      assert.ok(!existsSync(`${st}.lock`), '初回のロックが残った')
+      patchDb(ctx, (d) => { d.fail = {} })
+      chmodSync(st, 0o644)
+      const r = run(ctx, { args, bash })
+      assert.equal(r.status, 0, `[${bash}]: ${r.stderr}`)
+      assert.equal(mode(st), 0o600, 'ハイフンで始まる状態ファイルのグループ・他者の権限を外していない')
+      assert.ok(!existsSync(`${st}.lock`), '再開のロックが残った')
+      assert.deepEqual(r.leftovers, [])
+      const d = db(ctx)
+      for (const t of ['feat: A', 'feat: B']) assert.equal(Object.values(d.issues).filter((i) => i.title === t).length, 1, `${t} を二重に作った`)
+      assert.ok(reachable(d).has(byTitle(d, 'feat: B').number))
+    } finally { cleanup(ctx) }
+  }
+})
+
+test('(hy2) 検証のフェンスは、ハイフンで始まる spec・状態ファイルのパスでも jq にオプションとして渡さずに比べる', () => {
+  const ctx = setup()
+  try {
+    assert.equal(run(ctx, { spec: SUBS_SPEC() }).status, 0)
+    writeFileSync(join(ctx.dir, '-spec.json'), readFileSync(ctx.spec))
+    writeFileSync(join(ctx.dir, '-state.jsonl'), readFileSync(ctx.state))
+    const ok = runVerify(ctx, { SPEC_FILE: '-spec.json', STATE_FILE: '-state.jsonl' })
+    assert.equal(ok.status, 0, ok.stderr + ok.stdout)
+    assert.match(ok.stdout, /^一致: /m)
+    // 陰性: 比較そのものは働く（ラベルを落とせば不一致）
+    patchDb(ctx, (d) => { byTitle(d, 'feat: B').labels = ['owner:human'] })
+    const ng = runVerify(ctx, { SPEC_FILE: '-spec.json', STATE_FILE: '-state.jsonl' })
+    assert.equal(ng.status, 1, ng.stderr + ng.stdout)
+    assert.match(ng.stdout, /^不一致: c1 /m)
+  } finally { cleanup(ctx) }
+})

@@ -81,9 +81,11 @@
 #   - ラベル（phase:N と spec が使う owner ラベル）は最初の issue 作成より前に確保する。確保できなければ issue を作らない。
 #   - milestone を付ける場合は、open な milestone に同じ題名（完全一致）があることを最初の書き込みの前に確かめる。
 #   - depends_on_issues の番号は、最初の書き込みの前に重複を除いて 1 件ずつ読み、対象リポジトリの issue（PR ではない。
-#     open・closed は問わない）であることを確かめる。ルートと確定済みの Phase 親（状態ファイル・--phase-number・探索で
-#     決まった番号）は祖先なので読む前に拒否する（implement-issue-tree は祖先〔ルート・Phase 親〕への依存を無視するので、前提に書いても完了条件として効かない。
-#     Phase 親を新設する初回の実行では番号が無いので比べない）。
+#     open・closed は問わない）であることを確かめる。番号の決まっている祖先は読む前に拒否する（implement-issue-tree は
+#     祖先〔ルート・Phase 親・親 child〕への依存を無視するので、前提に書いても完了条件として効かない）。祖先はルート、確定済みの
+#     Phase 親（状態ファイル・--phase-number・探索で決まった番号）、sub に対しては状態ファイルに作成済みと記録された親 child
+#     （再開で、未作成の sub が親 child の番号を書いた場合）。番号がまだ無い祖先（Phase 親を新設する初回の実行の Phase 親、
+#     新規実行の親 child〔sub より先に同じ実行で作るので、spec を書く時点で番号が無い〕）は比べない。
 #     対象は状態ファイルに記録の無い（この実行で作る）要素の分で、どの要素もそれを作る実行で先に確かめる
 #     （この検査より前の版で作った要素は確かめられていない）。
 #   - 再利用する Phase 親の milestone は未設定のときだけ spec の値を設定し、別の値が付いていれば上書きしない。
@@ -97,7 +99,7 @@
 #            ルートが open な issue でない（closed・PR）、Phase 親が不適（指定した親・状態ファイルの親が閉じている・
 #            ルート直下に無い）、状態ファイルの番号が実物と合わない（題名の違い・closed・PR・別リポジトリ）、milestone が
 #            open で実在しない、depends_on_issues の番号が PR・別リポジトリの issue（repository_url の無い応答を含む）・
-#            ルート・確定済みの Phase 親（この実行では GitHub へ書き込んでいない）/
+#            ルート・確定済みの Phase 親・sub の作成済みの親 child（この実行では GitHub へ書き込んでいない）/
 #            2 前提不備（gh・jq が使えない）/
 #            3 GitHub 操作の失敗（対象リポジトリの確定・読み取り〔depends_on_issues の番号を読めない・応答の形が崩れている
 #              〔対象リポジトリの issue だが番号が違う等〕場合を含む。このときは書き込み前〕・ラベル・作成・番号の抽出・紐付け・
@@ -170,6 +172,11 @@ done
   || die 1 "--phase-number は正整数で指定してください。"
 [[ -n "${SPEC}" ]] || die 1 "--spec がありません。${USAGE}"
 [[ -n "${STATE}" ]] || die 1 "--state がありません。${USAGE}"
+# ハイフンで始まる相対パスは ./ を付けて 1 回だけ正規化する。以降は jq・chmod・dirname・mkdir・rmdir・rm（ロックは
+# <状態ファイル>.lock）に位置引数で渡すので、そのままではオプションとして解釈される（jq は Unknown option、mkdir・dirname は
+# illegal option）。`--` はコマンドと版によって効くか確かでないので頼らない
+[[ "${SPEC}" == -* ]] && SPEC="./${SPEC}"
+[[ "${STATE}" == -* ]] && STATE="./${STATE}"
 [[ -f "${SPEC}" && -r "${SPEC}" ]] || die 1 "spec を読めません: ${SPEC}"
 # 状態ファイルはシンボリックリンクを辿らない（共有の一時ディレクトリで、他人が置いたリンク先へ書き込まないように）
 if [[ -L "${STATE}" ]]; then
@@ -757,13 +764,16 @@ fi
 # 作成済みの要素の spec は状態ファイルの照合で変えられないため、確かめ直すと再開が進めなくなる）。
 # 番号は重複を除いて 1 回ずつ読み、止めるときはその番号を書いた spec の要素のパスをすべて出す（1 つの要素に同じ番号を
 # 2 回書いてもパスは 1 回。要素の中で重複を落としてから group_by〔安定〕で束ねるので、パスは spec の順に並ぶ）。
-# ルートと確定済みの Phase 親（状態ファイル・--phase-number・探索で決まった番号）は、読む前に spec の誤りとして止める
-# （implement-issue-tree は祖先〔ルート・Phase 親〕への依存を無視するので、前提に書いても完了条件として効かない。Phase 親を新設する
-# 初回の実行ではその番号はまだ無いので比べない）
+# 祖先の番号は、読む前に spec の誤りとして止める（implement-issue-tree は祖先〔ルート・Phase 親・親 child〕への依存を無視するので、
+# 前提に書いても完了条件として効かない）。比べるのは番号の決まっている祖先だけ: ルート、確定済みの Phase 親（状態ファイル・
+# --phase-number・探索で決まった番号）、未作成の sub に対しては状態ファイルに作成済みと記録された親 child。Phase 親を新設する
+# 初回の実行の Phase 親と、新規実行（親 child がまだ作られていない）の親 child は番号が無いので比べない
 if [[ "${STATE_EXISTS}" == 1 ]]; then
   DONE_KEYS=$(jq -cs '[.[1:][] | .key]' "${STATE}") || die 1 "状態ファイルの記録を読めません: ${STATE}"
+  DONE_NUMS=$(jq -cs '[.[1:][] | {(.key): .number}] | add // {}' "${STATE}") || die 1 "状態ファイルの記録を読めません: ${STATE}"
 else
   DONE_KEYS='[]'
+  DONE_NUMS='{}'
 fi
 DEP_REFS=$(jq -r --argjson created "${DONE_KEYS}" '[.children | to_entries[] | .key as $i | .value
     | ({k: "c\($i)", p: "children[\($i)]", n: (if has("depends_on_issues") then .depends_on_issues else [] end)},
@@ -773,6 +783,22 @@ DEP_REFS=$(jq -r --argjson created "${DONE_KEYS}" '[.children | to_entries[] | .
     | .p as $p | (.n | unique)[] | {n: ., p: $p}]
   | group_by(.n)[] | "\(.[0].n) \(map("\(.p).depends_on_issues") | join("・"))"' "${SPEC_SNAP}") \
   || die 3 "spec の depends_on_issues を読めません（jq の異常終了）。書き込みは行っていません。"
+ANCESTOR_WHY="ルート・Phase 親・親 child（祖先）は子孫の前提にできない（implement-issue-tree は祖先〔ルート・Phase 親・親 child〕への依存を無視するので、前提に書いても完了条件として効かない）。depends_on_issues から外す。"
+# 未作成の sub の親 child が作成済み（状態ファイルに記録がある）なら、その番号も祖先として読む前に止める。番号で束ねた
+# DEP_REFS では親 child かどうかが要素ごとに違う（別の child の sub・child 自身には祖先でない）ので、要素ごとに照合し、
+# 違反した sub のパスだけを親 child の番号ごとに束ねて出す（パスは spec の順）。親 child が未作成なら番号が無いので比べない
+D_PARENT=$(jq -r --argjson created "${DONE_KEYS}" --argjson m "${DONE_NUMS}" '
+  [.children | to_entries[] | .key as $i | $m["c\($i)"] as $pn | select($pn != null)
+    | (if .value | has("subs") then .value.subs else [] end) | to_entries[]
+    | "c\($i).s\(.key)" as $k | select(any($created[]; . == $k) | not)
+    | select(.value | (if has("depends_on_issues") then .depends_on_issues else [] end) | any(.[]; . == $pn))
+    | {n: $pn, c: "c\($i)", p: "children[\($i)].subs[\(.key)].depends_on_issues"}]
+  | group_by(.n)[] | "\(.[0].n) \(.[0].c) \(map(.p) | join("・"))"' "${SPEC_SNAP}") \
+  || die 3 "spec の depends_on_issues と状態ファイルの親 child の番号を照合できません（jq の異常終了）。書き込みは行っていません。"
+if [[ -n "${D_PARENT}" ]]; then
+  read -r D_NUM D_KEY D_PATHS <<<"${D_PARENT%%$'\n'*}"
+  die 1 "spec: ${D_PATHS}: #${D_NUM} は親 child（${D_KEY}）です。書き込みは行っていません。${ANCESTOR_WHY}"
+fi
 # ループの本体は here-string を stdin として継ぐので、gh には </dev/null を渡す。確かめた件数を番号の行数と突き合わせ、
 # 途中で抜けたら（残りの番号を確かめないまま書き込みへ進まないよう）止める
 D_EXPECT=$(awk 'NF { n++ } END { print n + 0 }' <<<"${DEP_REFS}") \
@@ -783,9 +809,9 @@ while read -r D_NUM D_PATHS; do
   [[ "${D_NUM}" =~ ^[1-9][0-9]*$ ]] \
     || die 3 "spec: ${D_PATHS}: 番号 ${D_NUM} を読めません。書き込みは行っていません。"
   [[ "${D_NUM}" != "${ROOT_NUMBER}" ]] \
-    || die 1 "spec: ${D_PATHS}: #${D_NUM} はルートです。書き込みは行っていません。ルート・Phase 親（祖先）は子孫の前提にできない（implement-issue-tree は祖先〔ルート・Phase 親〕への依存を無視するので、前提に書いても完了条件として効かない）。depends_on_issues から外す。"
+    || die 1 "spec: ${D_PATHS}: #${D_NUM} はルートです。書き込みは行っていません。${ANCESTOR_WHY}"
   [[ -z "${PHASE_NUMBER}" || "${D_NUM}" != "${PHASE_NUMBER}" ]] \
-    || die 1 "spec: ${D_PATHS}: #${D_NUM} はこの Phase の親です。書き込みは行っていません。ルート・Phase 親（祖先）は子孫の前提にできない（implement-issue-tree は祖先〔ルート・Phase 親〕への依存を無視するので、前提に書いても完了条件として効かない）。depends_on_issues から外す。"
+    || die 1 "spec: ${D_PATHS}: #${D_NUM} はこの Phase の親です。書き込みは行っていません。${ANCESTOR_WHY}"
   D_JSON=$(get_issue "${D_NUM}" </dev/null) \
     || die 3 "spec: ${D_PATHS}: #${D_NUM} を ${REPO} の issue として読めません（存在しない番号・権限・通信の失敗）。書き込みは行っていません。番号の誤りなら spec を直して再実行する。"
   # 結果は「ok」か「<種別> <理由>」。種別 pr・foreign は spec の誤り（exit 1）、shape は応答を判定できない（exit 3）。
