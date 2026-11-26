@@ -7,7 +7,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, symlinkSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, symlinkSync, copyFileSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -46,11 +46,31 @@ function fillOthers(src, script, work) {
   })
 }
 
-// 偽の jq・gh が要らないよう、Step 7 のフェンス自身が使う jq だけを PATH に通す（スクリプトはスタブ）
+// 実物の gh と既存認証に届かないよう、HOME・GH_CONFIG_DIR を一時ディレクトリにし、呼び出しを記録する偽 gh を PATH の先頭に置く。
+// フェンスはスクリプト（スタブ）を起動するだけなので、gh は 1 回も呼ばれないはず（呼ばれたら記録が残る）。
+const GH_LOG = 'gh-calls.log'
+function isolatedEnv(work, extraEnv) {
+  const iso = join(work, '..', 'iso')
+  const bin = join(iso, 'bin')
+  mkdirSync(bin, { recursive: true })
+  mkdirSync(join(iso, 'home'), { recursive: true })
+  mkdirSync(join(iso, 'ghconf'), { recursive: true })
+  const log = join(iso, GH_LOG)
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$@" >> '${log}'\nexit 1\n`)
+  chmodSync(join(bin, 'gh'), 0o755)
+  return {
+    log,
+    env: { PATH: `${bin}:${process.env.PATH}`, HOME: join(iso, 'home'), GH_CONFIG_DIR: join(iso, 'ghconf'), ...extraEnv },
+  }
+}
+
 function run(script, skillDirValue, work, extraEnv = {}) {
   const src = fillOthers(fenceFor(script), script, work)
   const filled = skillDirValue === null ? src : fillSkillDir(src, skillDirValue)
-  return spawnSync('bash', ['-c', filled], { cwd: work, encoding: 'utf8', env: { PATH: process.env.PATH, ...extraEnv } })
+  const { log, env } = isolatedEnv(work, extraEnv)
+  const r = spawnSync('bash', ['-c', filled], { cwd: work, encoding: 'utf8', env })
+  assert.ok(!existsSync(log), `フェンスから gh が呼ばれた: ${existsSync(log) ? readFileSync(log, 'utf8') : ''}`)
+  return r
 }
 
 function sandbox(fn) {
@@ -161,3 +181,47 @@ for (const script of SCRIPTS) {
     })
   })
 }
+
+// Step 7 の依存ファイル（tree-lib.sh・declared-deps-filter.jq）は human-blockers.sh の symlink を辿った実体のディレクトリ基準で読まれる。
+// SKILL.md の事前検証もその基準にそろえてあること（実体側のみは通し、リンク側のみは止める）を、実スクリプトの挙動と文面で確かめる。
+const REAL_SCRIPTS = join(dirname(SKILL_MD), 'scripts')
+function layout(dir, { real, link }) {
+  const skill = makeSkillDir(join(dir, 'skill'), {})
+  const realDir = join(dir, 'real')
+  mkdirSync(realDir)
+  copyFileSync(join(REAL_SCRIPTS, 'human-blockers.sh'), join(realDir, 'human-blockers.sh'))
+  for (const f of real) copyFileSync(join(REAL_SCRIPTS, f), join(realDir, f))
+  for (const f of link) copyFileSync(join(REAL_SCRIPTS, f), join(skill, 'scripts', f))
+  symlinkSync(join(realDir, 'human-blockers.sh'), join(skill, 'scripts', 'human-blockers.sh'))
+  return skill
+}
+function runReal(skill, work) {
+  const { log, env } = isolatedEnv(work, {})
+  const r = spawnSync('bash', [join(skill, 'scripts', 'human-blockers.sh'), '--root', '1', '--repo', 'github.com/o/r'], { cwd: work, encoding: 'utf8', env })
+  return { r, ghCalled: existsSync(log) }
+}
+
+test('(f) 依存ファイルが実体側のみ: 前提不備（exit 2）にならず gh の読み取りへ進む', () => {
+  sandbox((dir, work) => {
+    const skill = layout(dir, { real: ['tree-lib.sh', 'declared-deps-filter.jq'], link: [] })
+    const { r, ghCalled } = runReal(skill, work)
+    assert.notEqual(r.status, 2, r.stderr)
+    assert.ok(ghCalled)
+  })
+})
+
+test('(g) 依存ファイルがリンク側のみ: 前提不備（exit 2）で止まり gh を呼ばない', () => {
+  sandbox((dir, work) => {
+    const skill = layout(dir, { real: [], link: ['tree-lib.sh', 'declared-deps-filter.jq'] })
+    const { r, ghCalled } = runReal(skill, work)
+    assert.equal(r.status, 2, r.stderr)
+    assert.ok(!ghCalled)
+  })
+})
+
+test('(h) SKILL.md の事前検証は依存ファイルを symlink 解決後の実体のディレクトリ基準で確かめると明記する', () => {
+  const md = readFileSync(SKILL_MD, 'utf8')
+  assert.match(md, /`readlink` で 1 段ずつ実体まで辿り/)
+  assert.match(md, /実体のディレクトリにある `tree-lib\.sh` と `declared-deps-filter\.jq`/)
+  assert.match(md, /リンク側にだけある配置は/)
+})
