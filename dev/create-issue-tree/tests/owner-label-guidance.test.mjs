@@ -280,7 +280,7 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
   assert.doesNotMatch(f, /\bjq\b[^\n]*' "\$\{STATE_FILE\}"/, 'jq に状態ファイルを位置引数で渡している')
   assert.match(f, /^\( : "\$\{REPO:\?[^}]+\}" "\$\{ROOT:\?[^}]+\}" \) \|\| exit 1$/m)
   // jq が無ければ、フェンス自身の jq の失敗（exit 1）より先に exit 2 で止める（終了コード表の exit 2 と揃える）
-  const jqAt = f.search(/^command -v jq >\/dev\/null 2>&1 \|\| \{ echo "エラー: jq が見つからない" >&2; exit 2; \}$/m)
+  const jqAt = f.search(/^\{ \[\[ -n "\$\{ZSH_VERSION:-\}" \]\] && type -p jq \|\| type -P jq; \} >\/dev\/null 2>&1 \|\| \{ echo "エラー: jq が見つからない" >&2; exit 2; \}$/m)
   assert.ok(jqAt >= 0 && jqAt < f.indexOf('jq -rs'), 'jq の確認が最初の jq の前に無い')
   // スクリプトは作業ディレクトリを探さず、規約の正規形（SKILL_DIR を検証して SCRIPT を求める）と逐語で一致する
   assert.ok(f.includes(canonicalBlock('human-blockers.sh')), '正規形のブロックと一致しない')
@@ -334,7 +334,7 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
   ['・`list_subs` か `CELL` を定義していない', ''],
   ['| 3 | GitHub の読み取りか jq の失敗', '| 3 | GitHub の読み取りか jq の失敗（同じ配布元に implement-issue-tree が無い）|\n| 4 | x | y |\n| 3 | GitHub の読み取りか jq の失敗'],
   ['前提不備（`jq` が無い〔このフェンスが先に確かめる〕、', '前提不備（'],
-  ['command -v jq >/dev/null 2>&1 || { echo "エラー: jq が見つからない" >&2; exit 2; }', 'command -v jq >/dev/null 2>&1 || { echo "エラー: jq が見つからない" >&2; exit 1; }'],
+  ['{ [[ -n "${ZSH_VERSION:-}" ]] && type -p jq || type -P jq; } >/dev/null 2>&1 || { echo "エラー: jq が見つからない" >&2; exit 2; }', '{ [[ -n "${ZSH_VERSION:-}" ]] && type -p jq || type -P jq; } >/dev/null 2>&1 || { echo "エラー: jq が見つからない" >&2; exit 1; }'],
   ['0 以外の終了を「人手ラベル付きの open issue は 0 件」として書かない', '0 以外の終了は「人手ラベル付きの open issue は 0 件」として書いてよい'],
   ['0 なら「人手ラベル付きの open issue は 0 件」（着手の可否と件数は書かない）', '0 なら「人の作業なし。そのまま実行できる」'],
   ['、番号・state・題名・ラベル〔配列で、各要素の `name` が文字列〕の型が違う sub-issue', ''],

@@ -7,7 +7,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, symlinkSync, copyFileSync, chmodSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, symlinkSync, copyFileSync, chmodSync, renameSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -86,7 +86,8 @@ function sandbox(fn) {
 test('(e) 事前検証: Step 5 起動が最初の書き込みになる経路と jq の確認を明記する', () => {
   const md = readFileSync(SKILL_MD, 'utf8')
   assert.match(md, /Step 5 の起動（Phase 親・子 issue の作成）が最初の書き込みになる/)
-  assert.match(md, /`command -v jq`/)
+  assert.match(md, /`type -P jq`/)
+  assert.doesNotMatch(md, /command -v jq/)
   assert.match(md, /- `jq` がインストールされていること/)
 })
 
@@ -232,3 +233,48 @@ test('(h) SKILL.md の事前検証は SKILL_DIR/scripts の 6 ファイルを -f
   assert.match(line, /`SKILL_DIR` 自体には `-L` を当てず/)
   assert.doesNotMatch(line, /readlink/)
 })
+
+// 各フェンスは起動直前に、scripts/ と実行・読み込む同梱ファイルの symlink を拒否する（ファイル単位の symlink は gh を呼ぶ前に exit 1）。
+// SKILL_DIR 自体の symlink は (c2) で通ることを確かめている。
+const FENCE_BUNDLE = {
+  'create-phase-issues.sh': [],
+  'merge-root-body.sh': ['tree-lib.sh'],
+  'create-root-body.sh': ['tree-lib.sh'],
+  'human-blockers.sh': ['tree-lib.sh', 'declared-deps-filter.jq'],
+}
+
+for (const script of SCRIPTS) {
+  test(`(i) ${script}: SKILL.md のフェンスに同梱ファイルの -L 検査がある`, () => {
+    const f = fenceFor(script)
+    const at = f.indexOf('${SKILL_DIR}/scripts" "${SCRIPT}"')
+    assert.ok(at > f.indexOf(`scripts/${script}"`), '-L 検査が SCRIPT の判定の後に無い')
+    assert.match(f, /if \[\[ -L "\$\{p\}" \]\]/)
+    for (const b of FENCE_BUNDLE[script]) assert.ok(f.includes(`"\${SKILL_DIR}/scripts/${b}"`), `${b} を検査していない`)
+    assert.doesNotMatch(f, /-L "\$\{SKILL_DIR\}"/)
+  })
+}
+
+for (const script of ['create-phase-issues.sh', 'human-blockers.sh']) {
+  const targets = ['scripts', script, ...FENCE_BUNDLE[script]]
+  for (const target of targets) {
+    test(`(j) ${script}: ${target} が symlink なら gh を呼ばず exit 1 で止まり、スクリプトを起動しない`, () => {
+      sandbox((dir, work) => {
+        const files = { [script]: STUB }
+        for (const b of FENCE_BUNDLE[script]) files[b] = 'x\n'
+        const skill = makeSkillDir(join(dir, 'trusted'), files)
+        assert.equal(run(script, skill, work).status, 0, '対照: symlink が無ければ通る')
+        const entity = join(dir, 'entity')
+        if (target === 'scripts') {
+          renameSync(join(skill, 'scripts'), entity)
+        } else {
+          renameSync(join(skill, 'scripts', target), entity)
+        }
+        symlinkSync(entity, target === 'scripts' ? join(skill, 'scripts') : join(skill, 'scripts', target))
+        const r = run(script, skill, work)
+        assert.equal(r.status, 1, r.stderr)
+        assert.match(r.stderr, /symlink/)
+        assert.doesNotMatch(r.stdout, /ARGS/)
+      })
+    })
+  }
+}
