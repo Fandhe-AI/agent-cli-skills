@@ -27,6 +27,7 @@ import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, readdirSyn
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { makeSkillDir, fillSkillDir, canonicalBlock, plantDecoys } from './lib/skill-dir.mjs'
 
 const SKILL_MD = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'create-issue-tree', 'SKILL.md')
 
@@ -579,7 +580,7 @@ test('(w) Step 6 の bash フェンスは 2 つの呼び出し用だけで、本
   assert.equal(defs.length, 0, `Step 6 に list_subs 定義が残っている（実際: ${defs.length}）`)
 })
 
-// ---- 探索フェンスの単体実行（スタブスクリプトで引数と終了コードの伝播を確認）----
+// ---- SKILL_DIR 基準の呼び出しフェンスの単体実行（スタブスクリプトで引数と終了コードの伝播を確認）----
 
 // 呼び出しフェンスが単一引用符のプレースホルダで受ける変数。各フェンスは独立したシェルで実行され得るため、
 // 前のフェンスで代入した値や環境変数には頼らない（Issue #918: Step 5 の PHASE_NUMBER が Step 6 へ渡らなかった）
@@ -589,28 +590,27 @@ const FENCE_VARS = {
 }
 
 // values にある変数のプレースホルダを置き換える。values に無い変数はプレースホルダのまま残す（置き換え忘れ）
-function fillFence(script, values) {
+function fillFence(script, values, skillDir = null) {
   let src = invokeFence(script)
   assert.ok(!/^[A-Z_]+="</m.test(src), `${script}: プレースホルダを二重引用符で書いている`)
   const placeholders = [...src.matchAll(/^([A-Z_]+)='<[^'\n]*>'$/gm)].map((m) => m[1])
-  assert.deepEqual(placeholders, FENCE_VARS[script], `${script}: プレースホルダの変数`)
+  assert.deepEqual(placeholders, ['SKILL_DIR', ...FENCE_VARS[script]], `${script}: プレースホルダの変数`)
   for (const name of FENCE_VARS[script]) {
     if (name in values) src = src.replace(new RegExp(`^${name}='<[^'\n]*>'$`, 'm'), `${name}='${values[name]}'`)
   }
-  return src
+  return skillDir === null ? src : fillSkillDir(src, skillDir)
 }
 
 function runInvoke(script, layout, { values = {}, stubExit = '0' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'step6inv-'))
   try {
-    if (layout) {
-      const sd = join(dir, layout, 'create-issue-tree', 'scripts')
-      mkdirSync(sd, { recursive: true })
-      writeFileSync(join(sd, script), '#!/usr/bin/env bash\necho "ARGS $*"\nexit "${STUB_EXIT:-0}"\n')
-    }
+    // スキルは作業ディレクトリ（dir/work）の外に置く。layout は SKILL_DIR の配置の違い（null はスクリプトの無いスキル）
+    const work = join(dir, 'work')
+    mkdirSync(work)
+    const skillDir = makeSkillDir(join(dir, layout ?? 'skills'), layout ? { [script]: '#!/usr/bin/env bash\necho "ARGS $*"\nexit "${STUB_EXIT:-0}"\n' } : {})
     // 値は環境変数では渡さない（フェンスが自分のプレースホルダだけで動くことを確かめる）
-    return spawnSync('bash', ['-c', fillFence(script, values)], {
-      cwd: dir,
+    return spawnSync('bash', ['-c', fillFence(script, values, skillDir)], {
+      cwd: work,
       encoding: 'utf8',
       env: { PATH: process.env.PATH, HOME: process.env.HOME, STUB_EXIT: stubExit },
     })
@@ -625,7 +625,7 @@ const INV_ARGS = {
   'merge-root-body.sh': /ARGS --root 100 --granularity 2h --phase 3 --phase-number 103$/m,
 }
 
-test('(x) 探索フェンスは 3 レイアウトを解決し、プレースホルダの値を引数に渡す', () => {
+test('(x) 呼び出しフェンスは SKILL_DIR の配置（3 通り）を問わず、プレースホルダの値を引数に渡す', () => {
   for (const script of SCRIPTS) {
     for (const layout of ['skills', '.agents/skills', '.claude/skills']) {
       const r = runInvoke(script, layout, { values: INV_VALUES })
@@ -637,7 +637,7 @@ test('(x) 探索フェンスは 3 レイアウトを解決し、プレースホ�
   assert.match(invokeFence('merge-root-body.sh'), /^PHASE_NUMBER='<[^'\n]*phase_number=[^'\n]*>'$/m)
 })
 
-test('(y) 探索フェンスはスクリプトの非ゼロ終了を伝播し、置き換え忘れ・空・不正な形式・不在では起動前に止まる', () => {
+test('(y) 呼び出しフェンスはスクリプトの非ゼロ終了を伝播し、置き換え忘れ・空・不正な形式・不在では起動前に止まる', () => {
   const BAD_VALUES = {
     ROOT_NUMBER: ['', '0', '1 2', '1;id', '$(id)'],
     GRANULARITY: ['', '2', '0h', '2 h', '2h;id'],

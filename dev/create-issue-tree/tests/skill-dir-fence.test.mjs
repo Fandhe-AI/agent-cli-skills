@@ -1,0 +1,147 @@
+// create-issue-tree の Step 5〜7 の呼び出しフェンス（create-phase-issues.sh・merge-root-body.sh・create-root-body.sh・
+// human-blockers.sh）が、読み込んだ SKILL.md の SKILL_DIR 基準でだけスクリプトを求めることを、4 本まとめて検査する（Issue #947）。
+// 守る性質: (a) 規約の正規形と逐語で一致する、(b) 作業ディレクトリの 3 レイアウトに同名の囮があっても実行しない、
+// (c) ユーザー領域（$HOME/.agents/skills/create-issue-tree）の配置でも見つけて実行する、
+// (d) SKILL_DIR を確かめられなければ起動せず exit 1 で止まる。
+// 個別の引数・終了コードは各スクリプトのテスト（create-phase-issues・step6-root-body・human-blockers）が見る。
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { canonicalBlock, makeSkillDir, fillSkillDir, plantDecoys } from './lib/skill-dir.mjs'
+
+const SKILL_MD = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'create-issue-tree', 'SKILL.md')
+const SCRIPTS = ['create-phase-issues.sh', 'merge-root-body.sh', 'create-root-body.sh', 'human-blockers.sh']
+
+// SKILL_NAME を持つフェンス（4 本）をスクリプト名で引く
+function fenceFor(script) {
+  const md = readFileSync(SKILL_MD, 'utf8')
+  const all = [...md.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]).filter((b) => b.includes("SKILL_NAME='create-issue-tree'"))
+  assert.equal(all.length, 4, `SKILL_DIR 基準のフェンスは 4 本（実際: ${all.length}）`)
+  const hit = all.filter((b) => b.includes(`/scripts/${script}"`))
+  assert.equal(hit.length, 1, `${script} のフェンスは 1 本`)
+  return hit[0]
+}
+
+const STUB = '#!/usr/bin/env bash\necho "ARGS $*"\nexit 0\n'
+const STATE_HEADER = JSON.stringify({ repo: 'github.com/o/r', root: 100, phase: 1 })
+
+// スクリプトごとの他のプレースホルダの値（形式検証を通る値）。state は Step 7 が読む状態ファイル
+function fillOthers(src, script, work) {
+  const vals = {
+    ROOT_NUMBER: '100', PHASE: '1', SPEC_FILE: '/tmp/x.spec.json', STATE_FILE: '/tmp/x.state.jsonl',
+    PHASE_NUMBER_ARG: '', GRANULARITY: '2h', PHASE_NUMBER: '101',
+  }
+  if (script === 'human-blockers.sh') {
+    writeFileSync(join(work, 'state.jsonl'), `${STATE_HEADER}\n`)
+    vals.STATE_FILE = 'state.jsonl'
+  }
+  return src.replace(/^([A-Z_]+)='<[^'\n]*>'$/gm, (line, name) => {
+    if (name === 'SKILL_DIR') return line
+    assert.ok(name in vals, `${script}: 想定外のプレースホルダ ${name}`)
+    return `${name}='${vals[name]}'`
+  })
+}
+
+// 偽の jq・gh が要らないよう、Step 7 のフェンス自身が使う jq だけを PATH に通す（スクリプトはスタブ）
+function run(script, skillDirValue, work, extraEnv = {}) {
+  const src = fillOthers(fenceFor(script), script, work)
+  const filled = skillDirValue === null ? src : fillSkillDir(src, skillDirValue)
+  return spawnSync('bash', ['-c', filled], { cwd: work, encoding: 'utf8', env: { PATH: process.env.PATH, ...extraEnv } })
+}
+
+function sandbox(fn) {
+  const dir = mkdtempSync(join(tmpdir(), 'cit-skilldir-'))
+  try {
+    const work = join(dir, 'work')
+    mkdirSync(work)
+    return fn(dir, work)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+}
+
+for (const script of SCRIPTS) {
+  test(`(a) ${script}: フェンスの先頭は規約の正規形と逐語で一致し、検証行を 1 行崩すと一致しない`, () => {
+    const f = fenceFor(script)
+    const canon = canonicalBlock(script)
+    assert.ok(f.includes(canon), '正規形のブロックが逐語で含まれていない')
+    // 探索の残りが無い（作業ディレクトリ相対のスクリプトパスを実行・source しない）
+    assert.doesNotMatch(f, /for CANDIDATE|\.agents\/skills\/create-issue-tree|\.claude\/skills\/create-issue-tree|"skills\/create-issue-tree/)
+    // 空振り対策: 検証の 1 行を崩した写しは一致しない
+    assert.ok(!f.replace('*/../*|', '').includes(canon))
+  })
+
+  test(`(b) ${script}: 作業ディレクトリの 3 レイアウトに同名の囮があっても実行せず、SKILL_DIR 側だけを実行する`, () => {
+    sandbox((dir, work) => {
+      const marks = plantDecoys(work, script)
+      const trusted = makeSkillDir(join(dir, 'trusted'), { [script]: STUB })
+      const r = run(script, trusted, work)
+      assert.equal(r.status, 0, r.stderr)
+      assert.match(r.stdout, /^ARGS /m)
+      assert.ok(!r.stdout.includes('decoy'))
+      for (const m of marks) assert.ok(!existsSync(m), `囮を実行した: ${m}`)
+    })
+  })
+
+  test(`(c) ${script}: ユーザー領域（$HOME/.agents/skills/create-issue-tree）の配置でも見つけて実行する`, () => {
+    sandbox((dir, work) => {
+      const home = join(dir, 'home')
+      const skillDir = makeSkillDir(join(home, '.agents', 'skills'), { [script]: STUB })
+      const r = run(script, skillDir, work, { HOME: home })
+      assert.equal(r.status, 0, r.stderr)
+      assert.match(r.stdout, /^ARGS /m)
+    })
+  })
+
+  test(`(c2) ${script}: 空白を含むパスと symlink のスキルディレクトリでも実行する`, () => {
+    sandbox((dir, work) => {
+      const spaced = makeSkillDir(join(dir, 'with space'), { [script]: STUB })
+      assert.equal(run(script, spaced, work).status, 0)
+      const real = makeSkillDir(join(dir, '.agents', 'skills'), { [script]: STUB })
+      mkdirSync(join(dir, '.claude', 'skills'), { recursive: true })
+      const link = join(dir, '.claude', 'skills', 'create-issue-tree')
+      symlinkSync(real, link)
+      const r = run(script, link, work)
+      assert.equal(r.status, 0, r.stderr)
+      assert.match(r.stdout, /^ARGS /m)
+    })
+  })
+
+  test(`(d) ${script}: SKILL_DIR を確かめられなければ、囮があっても起動せず exit 1 で止まる`, () => {
+    sandbox((dir, work) => {
+      const marks = plantDecoys(work, script)
+      const good = makeSkillDir(join(dir, 'trusted'), { [script]: STUB })
+      const noScript = makeSkillDir(join(dir, 'noscript'), {})
+      const noSkillMd = makeSkillDir(join(dir, 'nomd'), { [script]: STUB }, { skillMd: false })
+      const other = join(dir, 'other-skill')
+      mkdirSync(join(other, 'scripts'), { recursive: true })
+      writeFileSync(join(other, 'SKILL.md'), 'x')
+      writeFileSync(join(other, 'scripts', script), STUB)
+      const cases = [
+        ['未置換', null],
+        ['相対パス', 'create-issue-tree'],
+        ['./ 始まり', './create-issue-tree'],
+        ['cwd 相対の囮', 'skills/create-issue-tree'],
+        ['.. の成分', `${good}/../trusted/create-issue-tree`],
+        ['. の成分', `${dir}/./trusted/create-issue-tree`],
+        ['末尾が ..', `${good}/..`],
+        ['改行', `${good}\n`],
+        ['末尾の // （ディレクトリ名が空）', `${good}//`],
+        ['ディレクトリ名の不一致', other],
+        ['SKILL.md が無い', noSkillMd],
+        ['スクリプトが無い', noScript],
+        ['山括弧', '/tmp/<x>/create-issue-tree'],
+      ]
+      for (const [name, value] of cases) {
+        const r = run(script, value, work)
+        assert.equal(r.status, 1, `${name}: ${r.stderr}`)
+        assert.doesNotMatch(r.stdout, /ARGS/, `${name}: スクリプトを起動した`)
+      }
+      for (const m of marks) assert.ok(!existsSync(m), `囮を実行した: ${m}`)
+      // 対照: 正しい SKILL_DIR なら通る（上の拒否が他の理由で空振りしていない）
+      assert.equal(run(script, good, work).status, 0)
+    })
+  })
+}
