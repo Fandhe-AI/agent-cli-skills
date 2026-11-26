@@ -27,7 +27,7 @@ import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, readdirSyn
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { makeSkillDir, fillSkillDir, canonicalBlock, plantDecoys } from './lib/skill-dir.mjs'
+import { makeSkillDir, fillSkillDir } from './lib/skill-dir.mjs'
 
 const SKILL_MD = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'create-issue-tree', 'SKILL.md')
 

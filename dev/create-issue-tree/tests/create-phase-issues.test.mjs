@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync, appendFileSync, mkdirSync, mkdtempSync, rm
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { makeSkillDir, fillSkillDir, canonicalBlock, plantDecoys } from './lib/skill-dir.mjs'
+import { makeSkillDir, fillSkillDir } from './lib/skill-dir.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = join(HERE, '..', '..', '..')
