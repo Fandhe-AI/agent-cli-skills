@@ -101,24 +101,30 @@ fi
 echo "粒度基準: ${GRANULARITY}（由来: ${GRANULARITY_SOURCE}）"
 
 # ルート直下の sub-issues を取得（ページネーション対応）
+# gh のエラーは stdout に出るため、終了コードと応答の型で判定する。取得できないページがあれば
+# 非ゼロで返す（取得済みのページだけで子の全件とみなすと、子のラベルを見る判定を誤るため）
 fetch_sub_issues() {
   local PARENT="${1}"
   local PAGE=1
   while true; do
     RESULT=$(gh api \
-      "repos/{owner}/{repo}/issues/${PARENT}/sub_issues?per_page=100&page=${PAGE}")
-    echo "${RESULT}"
-    COUNT=$(echo "${RESULT}" | jq 'length')
+      "repos/{owner}/{repo}/issues/${PARENT}/sub_issues?per_page=100&page=${PAGE}") \
+      || { echo "エラー: #${PARENT} の sub-issues（${PAGE} ページ目）を取得できない。中止する。" >&2; return 1; }
+    COUNT=$(printf '%s' "${RESULT}" | jq -e 'if type == "array" then length else error("not an array") end') \
+      || { echo "エラー: #${PARENT} の sub-issues（${PAGE} ページ目）の応答が配列でない。中止する。" >&2; return 1; }
+    printf '%s\n' "${RESULT}"
     if [ "${COUNT}" -lt 100 ]; then break; fi
     PAGE=$((PAGE + 1))
   done
 }
 
 # ルートから再帰的にツリーを構築
-fetch_sub_issues "${ROOT_NUMBER}"
+fetch_sub_issues "${ROOT_NUMBER}" || exit 1
 ```
 
 以降の Step は Step 1 で出力された `GRANULARITY` の値を使う（既定 2h と読み替えない）。
+
+子を持つ issue ごとにも同じ `fetch_sub_issues` で子を取得する。1 件でも非ゼロで返れば棚卸しを止める（取得できた分だけでツリーマップを作らない）。
 
 各 issue の `state`（open / closed）・ラベル・タイトルを記録してツリーマップを作成する。
 
@@ -183,9 +189,9 @@ Step 3 / Step 4 の exit 6・7・11 の後に再実行する際も再確認す�
 | 子を持つ issue | 受け入れ条件が子の完了の集約だけなら「除去（人の結果を使わない）」。親自身に人の行為が残るなら「分割」 | 前者は、子を全件取得でき、人の行為に当たる子（`owner:joint` だけの子は数えない）のすべてに `owner:human` が付いていると確かめた場合だけ。確かめられなければ維持 |
 | 分割 | 人とエージェントの作業が混ざる（`owner:joint` は全件ここ）。準備、人の作業、反映の 3 段に分ける案を示す | 分割案だけ |
 
-`implement-issue-tree` を `skipLabels: ["owner:human","owner:joint"]` 付きで呼ぶと、ラベル付きの issue は自動実装の対象外になる。除去は自動実装の対象へ戻すことなので、人の結果を使う issue は前提なしで外す提案をしない。`owner:joint` を外す提案もしない。子の確認は Step 1 のツリーマップの子（100 件を超えればページングした全件）のラベルで行い、取得に失敗した子があれば維持にする。
+`implement-issue-tree` を `skipLabels: ["owner:human","owner:joint"]` 付きで呼ぶと、ラベル付きの issue は自動実装の対象外になる。除去は自動実装の対象へ戻すことなので、人の結果を使う issue は前提なしで外す提案をしない。`owner:joint` を外す提案もしない。子の確認はその親の子のラベルで行う。その親の子を Step 1 で全ページ取得できた（`fetch_sub_issues` が 0 で返った）と確かめられた場合だけ除去を提案し、確かめられなければ維持にする。
 
-「除去 + 前提追記」の前提にする番号は、次をすべて満たすものに限る。満たす番号が無ければ維持にする。
+「除去 + 前提追記」は、対象が入力に使う人の作業の結果をすべて特定でき、そのそれぞれに次をすべて満たす前提の番号を対応付けられる場合だけ提案する。1 つでも対応付けられなければ維持にする。
 
 - open で `owner:human` が付いている、または `state_reason` が `completed` で閉じている（closed の前提は `completed` で閉じたものだけを結果が出たとみなす。`state` と `state_reason` は `gh api repos/{owner}/{repo}/issues/<n>` の応答で読み、取得できなければ維持にする）
 - Step 1 のツリーの中にあり、対象自身・対象の祖先ではなく、対象より後ろの Phase に無い（Phase の前後はルート直下の sub-issues のリスト順で見る。`phase:N` ラベルの番号順ではない。`implement-issue-tree` は祖先への依存を無視し、`phaseGate: true` では後ろの Phase の issue を待つ前提が外れる）
@@ -194,6 +200,8 @@ Step 3 / Step 4 の exit 6・7・11 の後に再実行する際も再確認す�
 - 同じ提案で分割を提案する issue（`owner:joint` の全件と、`owner:human` や子を持つ issue で分割を提案するもの）ではない。分割を適用すると元の issue が close され、`implement-issue-tree` は closed を完了とみなして人の段より先に後続へ着手するため。この issue の結果を使う対象は維持にする
 
 「除去 + 前提追記」の提案には、対象の本文に「人の作業の結果」節を足すことも含める（足すのは人で、このスキルは書かない）。節には、前提の人手 issue の assignee が書いたコメントのうち 1 行目が `結果:` で始まる最新の 1 件だけを結果として読み、読めない・無い・`結果: 成功` でない場合は推測で埋めずに作業を止めて報告する、と書く（前提が close されても結果が無ければ止めるため）。
+
+前提の条件（Phase 順・祖先・循環・子の状態）は、Step 3〜7 を終えた後に Step 1 の手順で取得し直したツリーで確かめ直す（Step 3〜7 で issue が移ると Step 2 の判定は古くなる）。取得し直せない、または確かめられないものは維持に戻してから Step 9 に載せる。
 
 **承認された対象を Step 3 / Step 4 が読む 2 つの計画配列へ落とす。** 配列は必ず宣言する
 （対象 0 件でも空配列として宣言する）。未宣言のまま Step 3 / Step 4 へ進むと
@@ -745,7 +753,7 @@ fi
 
 ### 要確認事項（自動配置できなかった issue）
 - #N: タイトル — 確認理由
-- owner ラベルの再判定（提案のみ。ラベルと本文は変更していない）: 維持 N 件・除去 N 件（#N: 根拠）・除去 + 前提追記 N 件（#N: 前提 #M・根拠）・子を持つ issue N 件（除去 N 件（#N: 根拠） / 維持 N 件 / 分割の提案 N 件）・分割の提案 N 件（#N: 根拠）
+- owner ラベルの再判定（提案のみ。ラベルと本文は変更していない。Step 3〜7 の後に取得し直したツリーで確かめ直した結果）: 維持 N 件（#N: 根拠）・除去 N 件（#N: 根拠）・除去 + 前提追記 N 件（#N: 前提 #M・根拠）・子を持つ issue N 件（除去 N 件（#N: 根拠） / 維持 N 件（#N: 根拠） / 分割の提案 N 件（#N: 根拠））・分割の提案 N 件（#N: 根拠）
 - 人が適用するときは、前提を `## 前提` に足し、「人の作業の結果」節を本文に足してから `owner:human` を外す。同じツリーの implement-issue-tree のランが動いていないときに行う
 - 前提は `## 前提` 見出しの下に `- #M` だけを書く（同じ行に参照・関連などの語を書かない。見出しは `## 前提` ちょうど）
 - 退避ブロック（`<details>`）の確認 / Step 8 の exit 5・6・7（該当時）

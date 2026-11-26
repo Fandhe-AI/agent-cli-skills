@@ -6,12 +6,17 @@
 // 各契約は「md を受けて壊れていれば throw する関数」にし、実物では通ること、契約を崩した文字列（メモリ上のみ。
 // ファイルは書き換えない）では必ず失敗することを同じテストで確かめる。create-issue-tree が同梱されていない
 // 配置（スキルを単体で導入した環境）では、相手との一致を見る検査だけを skip する。
+// 子のラベルを見る判定の前提として、Step 1 の fetch_sub_issues を偽 gh で実行し、2 ページ目の取得失敗や
+// 配列でない応答で非ゼロになり、エラー本文を子として出さないことも確かめる（jq が無ければ skip）。
+// frontmatter の PyYAML 検査は、Python を起動できないか PyYAML を import できない場合だけ skip する。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { trackTmp } from './lib/tmp-track.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const UIT_MD = join(ROOT, 'skills', 'update-issue-tree', 'SKILL.md')
@@ -59,6 +64,92 @@ function contract(name, check, mutations) {
   })
 }
 
+// ---- Step 1 のページ取得 ----
+
+// Step 1 のフェンスから fetch_sub_issues の定義だけを取り出す。
+function fetchFn(md) {
+  const m = /\nfetch_sub_issues\(\) \{\n[\s\S]*?\n\}\n/.exec(step(md, 1))
+  assert.ok(m, 'Step 1 に fetch_sub_issues の定義が無い')
+  return m[0]
+}
+
+const HAS_JQ = spawnSync('/bin/sh', ['-c', 'command -v jq'], { encoding: 'utf8' }).status === 0
+
+// 偽 gh で fetch_sub_issues を実行する。pages は { ページ番号: [本文, 終了コード] }。
+// 偽 gh は本物と同じくエラーの本文も stdout に出し、呼ばれた引数を gh.log へ残す。
+// PATH の先頭に偽 gh を置き、bash は PATH から解決する（PATH=/bin:$PATH なら bash 3.2 で走る）。
+function runFetch(pages) {
+  const dir = trackTmp(mkdtempSync(join(tmpdir(), 'uit-fetch-')))
+  const bin = join(dir, 'bin')
+  mkdirSync(bin)
+  for (const [n, [body, rc]] of Object.entries(pages)) {
+    writeFileSync(join(dir, `${n}.json`), body)
+    writeFileSync(join(dir, `${n}.rc`), String(rc))
+  }
+  writeFileSync(join(bin, 'gh'), [
+    '#!/bin/sh',
+    `D='${dir}'`,
+    'echo "$*" >> "$D/gh.log"',
+    'p=$(printf \'%s\\n\' "$*" | sed -n \'s/.*[?&]page=\\([0-9]*\\).*/\\1/p\')',
+    'if [ ! -f "$D/$p.json" ]; then echo \'{"message":"Not Found"}\'; exit 1; fi',
+    'cat "$D/$p.json"',
+    'exit "$(cat "$D/$p.rc")"',
+    '',
+  ].join('\n'))
+  chmodSync(join(bin, 'gh'), 0o755)
+  const env = { PATH: `${bin}:${process.env.PATH ?? ''}`, GH_TOKEN: '', GITHUB_TOKEN: '', HOME: dir }
+  const which = spawnSync('bash', ['-c', 'command -v gh'], { encoding: 'utf8', env })
+  assert.equal(which.stdout.trim(), join(bin, 'gh'), '偽 gh が PATH の先頭に無い')
+  const r = spawnSync('bash', ['-c', `${fetchFn(MD)}\nfetch_sub_issues 7`], { encoding: 'utf8', env, timeout: 10000 })
+  if (r.error) throw r.error
+  const log = existsSync(join(dir, 'gh.log')) ? readFileSync(join(dir, 'gh.log'), 'utf8').trim().split('\n') : []
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls: log.length }
+}
+
+const items = (from, n) => JSON.stringify(Array.from({ length: n }, (_, i) => ({ number: from + i })))
+const ERR = JSON.stringify({ message: 'Server Error', status: '502' })
+
+test('Step 1: 子が 100 件を超えると 2 ページ目まで取得して終了コード 0', { skip: !HAS_JQ && 'jq が無い' }, () => {
+  const r = runFetch({ 1: [items(1, 100), 0], 2: [items(101, 3), 0] })
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.calls, 2)
+  assert.equal((r.stdout.match(/"number"/g) ?? []).length, 103)
+})
+
+test('Step 1: 2 ページ目の取得に失敗すると非ゼロで止まり、エラー本文を子として出さない', { skip: !HAS_JQ && 'jq が無い' }, () => {
+  const r = runFetch({ 1: [items(1, 100), 0], 2: [ERR, 1] })
+  assert.notEqual(r.status, 0, '取得失敗で止まらない')
+  assert.equal(r.calls, 2)
+  assert.doesNotMatch(r.stdout, /Server Error/)
+  assert.match(r.stderr, /エラー: #7 の sub-issues（2 ページ目）を取得できない/)
+})
+
+test('Step 1: 応答が配列でなければ終了コード 0 でも止まる', { skip: !HAS_JQ && 'jq が無い' }, () => {
+  const r = runFetch({ 1: [items(1, 100), 0], 2: [ERR, 0] })
+  assert.notEqual(r.status, 0, '配列でない応答で止まらない')
+  assert.doesNotMatch(r.stdout, /Server Error/)
+})
+
+test('Step 1: 1 ページ目の取得に失敗すると 1 回で止まる', { skip: !HAS_JQ && 'jq が無い' }, () => {
+  const r = runFetch({ 1: [ERR, 1] })
+  assert.notEqual(r.status, 0)
+  assert.equal(r.calls, 1)
+})
+
+contract('Step 1 は子を持つ issue ごとに同じ関数で取得し、非ゼロで止まる（呼び出し側も止める）', (md) => {
+  const s1 = step(md, 1)
+  assert.match(s1, /\nfetch_sub_issues "\$\{ROOT_NUMBER\}" \|\| exit 1\n/)
+  assert.match(s1, /\n子を持つ issue ごとにも同じ `fetch_sub_issues` で子を取得する。1 件でも非ゼロで返れば棚卸しを止める（取得できた分だけでツリーマップを作らない）。\n/)
+  const fn = fetchFn(md)
+  assert.match(fn, /page=\$\{PAGE\}"\) \\\n {6}\|\| \{ echo "エラー: [^\n]*return 1; \}\n/)
+  assert.match(fn, /jq -e 'if type == "array" then length else error\("not an array"\) end'\) \\\n {6}\|\| \{ echo "エラー: [^\n]*return 1; \}\n/)
+}, [
+  ['fetch_sub_issues "${ROOT_NUMBER}" || exit 1\n', 'fetch_sub_issues "${ROOT_NUMBER}"\n'],
+  ['1 件でも非ゼロで返れば棚卸しを止める（取得できた分だけでツリーマップを作らない）。', '取得に失敗した親は飛ばす。'],
+  ['ページ目）を取得できない。中止する。" >&2; return 1; }', 'ページ目）を取得できない。" >&2; }'],
+  ["jq -e 'if type == \"array\" then length else error(\"not an array\") end'", "jq 'length'"],
+])
+
 // ---- 2 スキル間の一致 ----
 
 test('判定基準の区間が create-issue-tree と逐語で一致する', { skip: !HAS_CIT && 'create-issue-tree が同梱されていない配置' }, () => {
@@ -101,7 +192,7 @@ contract('Step 2 が 5 種類の判定（表の行数と一致）と根拠の提
   assert.match(s2, /\| 子を持つ issue \| 受け入れ条件が子の完了の集約だけなら「除去（人の結果を使わない）」。親自身に人の行為が残るなら「分割」 \| 前者は、子を全件取得でき、人の行為に当たる子（`owner:joint` だけの子は数えない）のすべてに `owner:human` が付いていると確かめた場合だけ。確かめられなければ維持 \|/)
   assert.match(s2, /\| 分割 \|[^\n]*`owner:joint` は全件ここ/)
   assert.match(s2, /人の結果を使う issue は前提なしで外す提案をしない。`owner:joint` を外す提案もしない/)
-  assert.match(s2, /取得に失敗した子があれば維持にする/)
+  assert.match(s2, /子の確認はその親の子のラベルで行う。その親の子を Step 1 で全ページ取得できた（`fetch_sub_issues` が 0 で返った）と確かめられた場合だけ除去を提案し、確かめられなければ維持にする。/)
 }, [
   ['判定は次の 5 種類とし、', '判定は次のとおりとし、'],
   ['判定は次の 5 種類とし、', '判定は次の 4 種類とし、'],
@@ -116,7 +207,8 @@ contract('Step 2 が 5 種類の判定（表の行数と一致）と根拠の提
   ['（`owner:joint` は全件ここ）', ''],
   ['前提なしで外す提案をしない', '前提なしで外してよい'],
   ['`owner:joint` を外す提案もしない', ''],
-  ['取得に失敗した子があれば維持にする', '取得に失敗した子は数えない'],
+  ['その親の子を Step 1 で全ページ取得できた（`fetch_sub_issues` が 0 で返った）と確かめられた場合だけ除去を提案し、', '取得できた子だけで判定し、'],
+  ['確かめられなければ維持にする。', '確かめられなければ取得できた子で判定する。'],
 ])
 
 contract('Step 2 は題名と本文を非信頼データとして扱う', (md) => {
@@ -141,7 +233,8 @@ contract('Step 2 の再判定は提案のみで、ラベルも本文も書き換
 
 contract('前提にできる番号は completed で閉じたものか open の人手 issue に限り、提案する辺をすべて足したグラフで循環を見る', (md) => {
   const s2 = step(md, 2)
-  assert.match(s2, /「除去 \+ 前提追記」の前提にする番号は、次をすべて満たすものに限る。満たす番号が無ければ維持にする。/)
+  assert.match(s2, /「除去 \+ 前提追記」は、対象が入力に使う人の作業の結果をすべて特定でき、そのそれぞれに次をすべて満たす前提の番号を対応付けられる場合だけ提案する。1 つでも対応付けられなければ維持にする。/)
+  assert.match(s2, /\n前提の条件（Phase 順・祖先・循環・子の状態）は、Step 3〜7 を終えた後に Step 1 の手順で取得し直したツリーで確かめ直す（Step 3〜7 で issue が移ると Step 2 の判定は古くなる）。取得し直せない、または確かめられないものは維持に戻してから Step 9 に載せる。\n/)
   assert.match(s2, /\n- open で `owner:human` が付いている、または `state_reason` が `completed` で閉じている（closed の前提は `completed` で閉じたものだけを結果が出たとみなす。`state` と `state_reason` は `gh api repos\/\{owner\}\/\{repo\}\/issues\/<n>` の応答で読み、取得できなければ維持にする）\n/)
   assert.match(s2, /対象より後ろの Phase に無い（Phase の前後はルート直下の sub-issues のリスト順で見る。`phase:N` ラベルの番号順ではない。/)
   assert.match(s2, /\n- Step 1 のツリーの中にあり、対象自身・対象の祖先ではなく、対象より後ろの Phase に無い/)
@@ -159,7 +252,12 @@ contract('前提にできる番号は completed で閉じたものか open の�
   ['（`owner:joint` の全件と、`owner:human` や子を持つ issue で分割を提案するもの）', '（`owner:joint` の全件）'],
   ['対象の本文に「人の作業の結果」節を足すことも含める', '前提だけを足す'],
   ['`結果: 成功` でない場合は推測で埋めずに作業を止めて報告する', '`結果: 成功` でない場合も続ける'],
-  ['満たす番号が無ければ維持にする。', '満たす番号が無ければ前提なしで除去にする。'],
+  ['1 つでも対応付けられなければ維持にする。', '1 つでも対応付けられれば提案する。'],
+  ['対象が入力に使う人の作業の結果をすべて特定でき、そのそれぞれに', ''],
+  ['そのそれぞれに次をすべて満たす前提の番号を対応付けられる場合だけ', '次を満たす前提の番号が 1 つあれば'],
+  ['（Phase 順・祖先・循環・子の状態）', '（循環）'],
+  ['Step 3〜7 を終えた後に Step 1 の手順で取得し直したツリーで確かめ直す', 'Step 1 のツリーで確かめる'],
+  ['取得し直せない、または確かめられないものは維持に戻してから', ''],
   ['`state_reason` が `completed` で閉じている', 'closed である'],
   ['closed の前提は `completed` で閉じたものだけを結果が出たとみなす。', ''],
   ['、対象自身・対象の祖先ではなく', ''],
@@ -171,7 +269,7 @@ contract('前提にできる番号は completed で閉じたものか open の�
 
 contract('Step 9 の報告に再判定の内訳と、人が適用するときの案内（前提が先・ランが動いていないとき）がある', (md) => {
   const s9 = step(md, 9)
-  assert.match(s9, /- owner ラベルの再判定（提案のみ。ラベルと本文は変更していない）: 維持 N 件・除去 N 件（#N: 根拠）・除去 \+ 前提追記 N 件（#N: 前提 #M・根拠）・子を持つ issue N 件（除去 N 件（#N: 根拠） \/ 維持 N 件 \/ 分割の提案 N 件）・分割の提案 N 件（#N: 根拠）/)
+  assert.match(s9, /- owner ラベルの再判定（提案のみ。ラベルと本文は変更していない。Step 3〜7 の後に取得し直したツリーで確かめ直した結果）: 維持 N 件（#N: 根拠）・除去 N 件（#N: 根拠）・除去 \+ 前提追記 N 件（#N: 前提 #M・根拠）・子を持つ issue N 件（除去 N 件（#N: 根拠） \/ 維持 N 件（#N: 根拠） \/ 分割の提案 N 件（#N: 根拠））・分割の提案 N 件（#N: 根拠）\n/)
   const guide = /- 人が適用するときは、前提を `## 前提` に足し、「人の作業の結果」節を本文に足してから `owner:human` を外す。同じツリーの implement-issue-tree のランが動いていないときに行う/
   assert.match(s9, guide)
   assert.match(s9, /- 前提は `## 前提` 見出しの下に `- #M` だけを書く（同じ行に参照・関連などの語を書かない。見出しは `## 前提` ちょうど）/)
@@ -179,10 +277,15 @@ contract('Step 9 の報告に再判定の内訳と、人が適用するときの
   // 適用件数の枠は持たない（適用しないため）
   assert.doesNotMatch(s9, /owner ラベルの除去（/)
 }, [
-  ['（提案のみ。ラベルと本文は変更していない）', ''],
-  ['維持 N 件・除去 N 件（#N: 根拠）・', '維持 N 件・除去 N 件・'],
+  ['（提案のみ。ラベルと本文は変更していない。', '（'],
+  ['。Step 3〜7 の後に取得し直したツリーで確かめ直した結果）', '）'],
+  [': 維持 N 件（#N: 根拠）・', ': 維持 N 件・'],
+  ['・除去 N 件（#N: 根拠）・除去 +', '・除去 N 件・除去 +'],
   ['（除去 N 件（#N: 根拠） / 維持 N 件', '（除去 N 件 / 維持 N 件'],
-  ['・子を持つ issue N 件（除去 N 件（#N: 根拠） / 維持 N 件 / 分割の提案 N 件）', ''],
+  [' / 維持 N 件（#N: 根拠） / ', ' / 維持 N 件 / '],
+  ['分割の提案 N 件（#N: 根拠））', '分割の提案 N 件）'],
+  ['・分割の提案 N 件（#N: 根拠）\n', '・分割の提案 N 件\n'],
+  ['・子を持つ issue N 件（除去 N 件（#N: 根拠） / 維持 N 件（#N: 根拠） / 分割の提案 N 件（#N: 根拠））', ''],
   ['前提を `## 前提` に足し、「人の作業の結果」節を本文に足してから `owner:human` を外す', '`owner:human` を外してから前提を `## 前提` に足す'],
   ['、「人の作業の結果」節を本文に足してから', 'てから'],
   ['`- #M` だけを書く（同じ行に参照・関連などの語を書かない。', '`- #M` を書く（'],
@@ -208,11 +311,29 @@ test('description に発火語があり、frontmatter が YAML として 1,024 �
   for (const w of ['owner ラベルを見直して', '人手ラベルを再判定して', 'ツリーを棚卸しして']) assert.ok(desc.includes(w), w)
   // 値の中に YAML を壊す `#`・`: ` が無い
   assert.ok(!/#| #/.test(block[1]) && !/: /.test(block[1]), '`#` や `: ` を含む')
-  // 実際に YAML として読めること（PyYAML があれば）
-  const py = spawnSync('python3', ['-I', '-c', 'import sys,json\ntry:\n import yaml\nexcept ImportError:\n sys.exit(3)\nprint(json.dumps(yaml.safe_load(sys.stdin.read())))'], { input: fm[1], encoding: 'utf8' })
-  if (py.status === 0) {
-    const parsed = JSON.parse(py.stdout)
-    assert.equal(parsed.name, 'update-issue-tree')
-    assert.ok(parsed.description.includes('人手ラベルを再判定して') && parsed.description.length <= 1024)
-  }
+})
+
+// PyYAML で YAML を読む。import に失敗したら NO_YAML で抜ける（パースの失敗は Python の例外で 1 になり、区別できる）。
+// Python を起動できなければ null を返す。
+const NO_YAML = 3
+function pyLoad(text) {
+  const r = spawnSync('python3', ['-I', '-c', `import sys,json\ntry:\n import yaml\nexcept ImportError:\n sys.exit(${NO_YAML})\nprint(json.dumps(yaml.safe_load(sys.stdin.read())))`], { input: text, encoding: 'utf8' })
+  return r.error ? null : r
+}
+
+test('frontmatter を PyYAML で読める（Python か PyYAML が無い場合だけ skip。パースの失敗は fail）', (t) => {
+  const fm = /^---\n([\s\S]*?)\n---\n/.exec(MD)
+  assert.ok(fm, 'frontmatter が無い')
+  const py = pyLoad(fm[1])
+  if (py === null) return t.skip('python3 を起動できない')
+  if (py.status === NO_YAML) return t.skip('PyYAML を import できない')
+  assert.equal(py.status, 0, `YAML として読めない: ${py.stderr}`)
+  const parsed = JSON.parse(py.stdout)
+  assert.equal(parsed.name, 'update-issue-tree')
+  assert.ok(parsed.description.includes('人手ラベルを再判定して') && parsed.description.length <= 1024)
+  // 構文エラーは skip の終了コードではなく失敗になる（検査が空振りしていない）
+  const broken = pyLoad(`${fm[1]}\n: [`)
+  assert.ok(broken !== null)
+  assert.notEqual(broken.status, 0)
+  assert.notEqual(broken.status, NO_YAML)
 })
