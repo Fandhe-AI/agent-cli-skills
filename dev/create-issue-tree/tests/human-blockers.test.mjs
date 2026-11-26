@@ -1296,16 +1296,21 @@ for (const bash of BASHES) {
   }
 }
 
-test('(B2) CDPATH=. の環境でも、Step 7 のフェンス経由（相対パスでの起動）で数える', () => {
+// フェンスは絶対パスの SKILL_DIR から起動するので、CDPATH の回帰（スクリプト側の unset CDPATH）は
+// 同梱スクリプトを相対パスで直接起動して確かめる。フェンスと同じ引数（--root・--repo）で動かす
+test('(B2) CDPATH=. の環境でも、同梱スクリプトを相対パスで直接起動して数える', () => {
   const ctx = setup(THREE_STAGE())
   try {
     layout(ctx, { cit: 'skills/create-issue-tree' })
-    writeFileSync(join(ctx.dir, 'state.jsonl'), `${HEADER}\n`)
-    const r = runFence(ctx, fill(step7Fence(), 'state.jsonl'), { extraEnv: { CDPATH: '.' } })
+    const r = run(ctx, {
+      script: 'skills/create-issue-tree/scripts/human-blockers.sh',
+      cwd: ctx.dir,
+      args: ['--root', String(ROOT), '--repo', 'github.com/o/r'],
+      extraEnv: { CDPATH: '.' },
+    })
     assert.equal(r.status, 0, r.stderr)
-    const { rows, last } = parse(r.stdout)
-    assert.deepEqual(brief(rows), THREE_BRIEF)
-    assert.equal(last, `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
+    assert.deepEqual(brief(r.rows), THREE_BRIEF)
+    assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
   } finally { cleanup(ctx) }
 })
 

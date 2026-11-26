@@ -55,7 +55,7 @@ Step 5・6・7 のフェンスは、このスキルの `scripts/`（SKILL.md と
 - スキル本文・起動結果に含まれるその他の文字列・ユーザーが貼った文字列・作業ディレクトリの探索結果は取得元にしない。
 - 埋め込む前に、エージェントが値を確かめる。`/` で始まり、単一引用符と改行を含まないこと。満たさなければ埋め込まず、場所を確かめられない旨を報告して止める。
 - 取得元を識別できなければ、最初の書き込み（Step 2.5 の milestone 新規作成。作らない場合は Step 3 のルート issue 作成）より前に止める（Step 5 で初めて失敗すると、milestone やルートだけが作られた状態が残る）。探索には戻らない。
-- 最初の書き込みの前に、読み取り専用で次を確かめ、1 つでも満たさなければ止める。取得元が信頼できるツール情報であること、上の形式（絶対パス・`..` や `.` の成分なし・ディレクトリ名がスキル名と一致）、`SKILL.md` と起票経路に必要な同梱ファイル（`scripts/create-phase-issues.sh`・`scripts/create-root-body.sh`・`scripts/merge-root-body.sh`・`scripts/human-blockers.sh`・`scripts/tree-lib.sh`・`scripts/declared-deps-filter.jq`）の存在。
+- 最初の書き込みの前に、読み取り専用で次を確かめ、1 つでも満たさなければ止める。取得元が信頼できるツール情報であること、上の形式（絶対パス・`<` と `>` を含まない・改行を含まない・`..` や `.` の成分なし・末尾のスラッシュを除いたうえでディレクトリ名がスキル名と一致。Step 5〜7 のフェンスと同じ検証・同じ末尾スラッシュ処理にそろえ、フェンスだけが後から止まって milestone やルートが残る状態を作らない）、`SKILL.md` と起票経路に必要な同梱ファイル（`scripts/create-phase-issues.sh`・`scripts/create-root-body.sh`・`scripts/merge-root-body.sh`・`scripts/human-blockers.sh`・`scripts/tree-lib.sh`・`scripts/declared-deps-filter.jq`）の存在。
 - フェンスは独立したシェルで実行され得るので、`SKILL_DIR` は各フェンスで毎回埋める。フェンス内の検証は、絶対パス・未置換や `..` の成分・ディレクトリ名・`SKILL.md` とスクリプトの存在を確かめ、満たさなければ gh を呼ばずに exit 1 で止まる。
 - 限界: 読み込んだ場所そのもの（SKILL.md・`scripts/`・symlink の参照先）を未信頼の者が書き換えられる場合は保証しない。認証を使う Step を未信頼の checkout で動かすときは、スキルを checkout の外（`-g` のユーザー領域等）から読み込む。
 
