@@ -14,7 +14,11 @@ import { wrapTreeReply } from './lib/signed-output.mjs'
 const isMain = (l) => l === 'plan:issue-tree' || l === 'plan:issue-tree-retry'
 const nonceOf = (p) => /--nonce ([0-9a-z]+)/.exec(p)[1]
 // 署名（sha256）が合わない取得の返却。ホストの封筒の検査で必ず落ちる
-const corrupt = (prompt) => ({ ...wrapTreeReply(prompt, { nodes: buildTree([2]) }), sha256: 'f'.repeat(64) })
+// 取得の返却は envelopeJson（封筒の 1 行 JSON。Issue #893）なので、その中の sha256 を差し替える
+const corrupt = (prompt) => {
+  const r = wrapTreeReply(prompt, { nodes: buildTree([2]) })
+  return { ...r, envelopeJson: JSON.stringify({ ...JSON.parse(r.envelopeJson), sha256: 'f'.repeat(64) }) }
+}
 
 async function run1(args) {
   const journal = []

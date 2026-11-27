@@ -195,6 +195,8 @@ contract('完了レポートの次のアクションに skipLabels の案内が�
   ['skipLabels: ["owner:human","owner:joint"]`（待ち', 'skipLabels: ["owner:joint"]`（待ち'],
   ['skipLabels: ["owner:human","owner:joint"]`（待ち', 'skipLabels: ["owner:human"]`（待ち'],
   ['### 次のアクション', '### 次の案内'],
+  // 案内を兄弟の節へ移す（次のアクションの範囲に限って検査する）
+  ['### 次のアクション\n', '### 次のアクション\n\n### 補足\n'],
 ])
 
 // ---- 完了レポートの人の作業（数え方は scripts/human-blockers.sh。挙動は human-blockers.test.mjs）と dryRun ----
@@ -219,7 +221,10 @@ function next7(md) {
   const r = report7(md)
   const at = r.indexOf('### 次のアクション\n')
   assert.ok(at >= 0, '次のアクションの見出しが無い')
-  return r.slice(at).split('\n').slice(1)
+  const lines = r.slice(at).split('\n').slice(1)
+  // 次の見出しの手前まで（後続の節の行を次のアクションとして数えない）
+  const end = lines.findIndex((l) => /^#{1,3} /.test(l))
+  return end < 0 ? lines : lines.slice(0, end)
 }
 // 終了コード表の exit <code> の行（prose7 の結果から取り出す）
 function exitRow7(p, code) {
@@ -535,7 +540,11 @@ contract('実施者不明で owner:human にした判定は暫定で、起票前
   assert.match(para, /該当 issue とラベル案を起票前のこの確認に含める/)
   assert.match(para, /上記の曖昧な人手タスクの確認/)
   assert.match(para, /非対話実行では、上記のとおり書き込まず報告して止める/)
+  assert.match(para, /（了承の旨だけでは省かない。確認も省略の明示も無い非対話実行では、上記のとおり書き込まず報告して止める）/)
+  assert.doesNotMatch(para, /了承の旨(があれば|で)省/)
 }, [
+  ['（了承の旨だけでは省かない。', '（'],
+  ['了承の旨だけでは省かない', '了承の旨があれば省いてよい'],
   ['実施者を読み取れず `owner:human` にした判定は暫定であり、', '実施者を読み取れず `owner:human` にした判定であり、'],
   ['該当 issue とラベル案を起票前のこの確認に含める', '該当 issue を確認に含める'],
   ['<!-- owner-criteria:end -->', '暫定\n<!-- owner-criteria:end -->'],
@@ -890,6 +899,25 @@ contract('混在タスクは準備 → 人の作業 → 反映の 3 段に分け
   ['準備 → 人の作業（`owner:human`）→ 反映の順に置く', '反映 → 人の作業（`owner:human`）→ 準備の順に置く'],
   // 旧い協働タスクの文を箇条へ戻す
   ['- **混在タスクの分割:** ', '- **混在タスクの分割:** 人とエージェントの協働は `owner:joint` とする。'],
+])
+
+contract('並べる先: Phase ありは各 Phase 親の直下、Phase なしでも Phase 1 の親を設けてその直下に並べ、ルート直下には直接並べない', (md) => {
+  const b = mixedBullet(md)
+  assert.match(b, /並べる先は、Phase を設ける場合は各 Phase 親の直下、/)
+  assert.match(b, /Phase を分けない少数タスクでも Phase 1 の親を 1 つ設けてその直下とする/)
+  assert.match(b, /ルートの直下には直接並べない/)
+  const s2 = step(md, 2)
+  assert.match(s2, /Phase 分割不要）の場合も Phase は 1 つ（Phase 1）にし、ルート → Phase 1 の親 → 子 issue の構成にする/)
+  assert.match(s2, /Step 5 のスクリプトは子 issue を必ず Phase 親の下に作り、ルートへ直接紐付けない/)
+  assert.doesNotMatch(s2, /ルート issue \+ 子 issue の 2 階層構成/)
+  assert.doesNotMatch(md, /ルートの直下に(別の子 issue として)?並べ(る|、)/)
+}, [
+  ['Phase を設ける場合は各 Phase 親の直下、', ''],
+  ['Phase を分けない少数タスクでも Phase 1 の親を 1 つ設けてその直下とする', ''],
+  ['Phase を分けない少数タスクでも Phase 1 の親を 1 つ設けてその直下とする（', 'Phase を分けない少数タスクはルートの直下に並べる（'],
+  ['ルートの直下には直接並べない）', 'ルートの直下に並べる）'],
+  ['の場合も Phase は 1 つ（Phase 1）にし、ルート → Phase 1 の親 → 子 issue の構成にする（Step 5 のスクリプトは子 issue を必ず Phase 親の下に作り、ルートへ直接紐付けない）', 'の場合はルート issue + 子 issue の 2 階層構成にする'],
+  ['（Step 5 のスクリプトは子 issue を必ず Phase 親の下に作り、ルートへ直接紐付けない）。', '。'],
 ])
 
 contract('承認は人の作業の一種で、判断材料 → 承認 → 承認結果を使う作業が 3 段に対応し、起票前に回答できる決定は 3 段にしない', (md) => {

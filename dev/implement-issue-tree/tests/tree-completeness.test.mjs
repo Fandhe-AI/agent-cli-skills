@@ -101,7 +101,7 @@ test('(f) Tree 取得プロンプトは fetch-tree.sh を launcher 経由で 1 �
   assert.match(p, /一字一句そのまま/)
   assert.match(p, /欠落・追加・並べ替え・加工なしで nodes へ写す/)
   assert.match(p, /同じノードを 2 回書かない/)
-  assert.match(p, /観測値のまま StructuredOutput へ転記する/)
+  assert.match(p, /envelopeJson へ文字列として写す/)
   assert.match(p, /failure/)
   // 大きなツリー（Issue #690）: ページ読みはホストがページごとに別のエージェントで行う。取得のプロンプトは封筒だけを写させる
   assert.match(p, /payload\.pages が 2 以上のときは TSV 行が無く、nodes は空配列/)
