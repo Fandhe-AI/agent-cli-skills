@@ -28,7 +28,7 @@ model: sonnet
 
 ### Step 1: 引数を検証する
 
-最初に、読み込んだ本スキルの場所（起動結果の `Base directory for this skill` 等の信頼済みのツール情報）が貢献対象の checkout の外であることを確かめる。checkout 内、または確認できない場合は、以降の検証・clone に進まず、前提条件の移行手順（`-g` でユーザー領域へ導入）を案内して止める。
+最初に、読み込んだ本スキルの場所（Claude Code の起動結果の `Base directory for this skill`、Codex の起動時のスキル一覧が示すパス等、ツールが示す信頼済みの情報）が貢献対象の checkout の外であることを確かめる。checkout 内、または確認できない場合は、以降の検証・clone に進まず、前提条件の移行手順（`-g` でユーザー領域へ導入）を案内して止める。
 
 起動時に渡された文字列を引数（スキル名）とする。空のときは下の候補一覧を示してユーザーに確認する（非対話で得られなければ書き込まずに報告して止める）。シェルの状態は呼び出しごとに消えることがあるため、後続の Step で `SKILL_NAME` を使うときは再代入する。
 
@@ -268,6 +268,28 @@ SCRIPT="${SKILL_DIR}/scripts/skills-contribute.sh"
 if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
   echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
 fi
+# 実体の検証（fail-closed）: -f / -r は symlink をたどるため、SKILL.md とスクリプトの実体が
+# 貢献対象の checkout 内（未信頼）にある、または実体を確定できない場合は実行せず停止する。
+resolve_real() {
+  local p="$1" t d
+  while [[ -L "${p}" ]]; do
+    t="$(readlink "${p}")" || return 1
+    case "${t}" in /*) p="${t}" ;; *) p="${p%/*}/${t}" ;; esac
+  done
+  d="$(cd -P "${p%/*}" 2>/dev/null && pwd -P)" || return 1
+  printf '%s/%s\n' "${d}" "${p##*/}"
+}
+REAL_ROOT="$(cd -P "${ORIG_DIR}" 2>/dev/null && pwd -P)" || REAL_ROOT=""
+for f in "${SKILL_DIR}/SKILL.md" "${SCRIPT}"; do
+  real="$(resolve_real "${f}")" || real=""
+  if [[ -z "${REAL_ROOT}" || -z "${real}" ]]; then
+    echo "エラー: ${f} の実体を確定できない。停止する" >&2; exit 1
+  fi
+  case "${real}" in
+    "${REAL_ROOT}"/*)
+      echo "エラー: ${f} の実体が貢献対象の checkout 内にある（${real}）。前提条件の移行手順（-g でユーザー領域へ導入）を案内して停止する" >&2; exit 1 ;;
+  esac
+done
 
 # ここから先の SKILL_NAME は貢献対象のスキル名（Step 7 以降でも使う）。本スキル自身の名前から戻す。
 SKILL_NAME='<引数のスキル名>'
