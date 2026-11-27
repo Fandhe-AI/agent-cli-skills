@@ -6403,7 +6403,13 @@ const rejectedPrereqs = new Set()
   }
   const states = new Map()
   const reasons = new Map()
-  const closedInTree = collectClosedInTreeDeps(tree.nodes).slice(0, OUT_OF_TREE_DEPS_MAX)
+  const closedAll = collectClosedInTreeDeps(tree.nodes)
+  const closedInTree = closedAll.slice(0, OUT_OF_TREE_DEPS_MAX)
+  if (closedAll.length > closedInTree.length) {
+    // 上限超過分は state を取得できないため、完了と扱わず却下扱いにする（fail-closed）。
+    for (const d of closedAll.slice(OUT_OF_TREE_DEPS_MAX)) rejectedPrereqs.add(d)
+    log(`⚠️ ツリー内の closed な前提が上限 ${OUT_OF_TREE_DEPS_MAX} 件を超えるため、超過分は state を取得せず完了と扱わない（fail-closed）`)
+  }
   let ancestors = null
   if (fetchable.length > 0) {
     // ROOT_ANCESTOR_DEPTH 段では祖先チェーンを掘り切れない場合（ルートから 9 階層以上離れた祖先が実在する場合）、打ち切り位置を起点に追加ラウンドを発行して継ぎ足す（Issue #529）。各ラウンドは前ラウンドまでの蓄積を collectRootAncestorsChunk で個別に連鎖検証してから mergeRootAncestorChunk で合流するため、途中の不整合・循環は蓄積分ごと破棄できる。

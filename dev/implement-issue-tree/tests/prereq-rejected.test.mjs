@@ -140,3 +140,11 @@ test('駆動部: dryRun の blocked に rejectedPrereq の区分が数えられ�
   assert.deepEqual(result.blocked.rejectedPrereq.first, [3])
   assert.equal(result.blocked.count, 2, '3 とその親（ルート）。ルートは下流として数える')
 })
+
+test('駆動部: ツリー内 closed の前提が上限を超えた分は完了と扱わず blocked にする（fail-closed）', async () => {
+  const closed = Array.from({ length: 201 }, (_, i) => mk(i + 2, 'closed'))
+  const nodes = [rootNode(202), ...closed, mk(300, 'open', closed.map((c) => c.number))]
+  const reasons = Object.fromEntries(closed.map((c) => [c.number, ['CLOSED', 'COMPLETED']]))
+  const { result } = await run({ nodes, reasons })
+  assert.deepEqual(result.failures.find((x) => x.issue === 300)?.rejectedPrereqs, [202])
+})

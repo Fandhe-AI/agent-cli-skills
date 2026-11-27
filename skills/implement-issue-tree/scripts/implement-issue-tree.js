@@ -6403,8 +6403,14 @@ log(`⚠️ ツリー外の前提イシューが上限 ${vZ} 件を超えるた�
 }
 const c=new Map()
 const d=new Map()
-const e=o4(Pc.nodes).slice(0,vZ)
-let f=null
+const e=o4(Pc.nodes)
+const f=e.slice(0,vZ)
+if(e.length>f.length){
+
+for(const d of e.slice(vZ))IL.add(d)
+log(`⚠️ ツリー内の closed な前提が上限 ${vZ} 件を超えるため、超過分は state を取得せず完了と扱わない（fail-closed）`)
+}
+let g=null
 if(b.length>0){
 
 let a=_0
@@ -6429,13 +6435,13 @@ break
 }
 a=d.truncatedAt
 }
-f=b
-if(!f)log('⚠️ ルートの祖先チェーンを取得・照合できないため、祖先を除外せずツリー外前提を判定する（待つ側へ倒す）')
+g=b
+if(!g)log('⚠️ ルートの祖先チェーンを取得・照合できないため、祖先を除外せずツリー外前提を判定する（待つ側へ倒す）')
 }
-const g=[...b, ...e]
-if(g.length>0){
+const h=[...b, ...f]
+if(h.length>0){
 const a=[]
-for(let i=0;i<g.length;i+=dH)a.push(g.slice(i,i+dH))
+for(let i=0;i<h.length;i+=dH)a.push(h.slice(i,i+dH))
 await Promise.all(a.map(async(a,b)=>{
 let e=a
 for(let a=1;a<=2&&e.length>0;a++){
@@ -6451,9 +6457,9 @@ log(`⚠️ ツリー外前提の state 取得（チャンク ${b + 1}・${a} �
 }
 }))
 }
-Object.assign(H3,V2(a,c,f,d))
-const h=Jw(e,c,d)
-for(const d of[...H3.rejected, ...h.rejected, ...h.unknown])IL.add(d)
+Object.assign(H3,V2(a,c,g,d))
+const i=Jw(f,c,d)
+for(const d of[...H3.rejected, ...i.rejected, ...i.unknown])IL.add(d)
 if(IL.size>0)log(`closed の前提のうち not planned / duplicate で閉じた（または理由を取得できない）ものは完了と扱わない: ${[...IL].sort((a, b) => a - b).map((d) => `#${d}`).join(', ')}`)
 
 if(H3.ancestors.length>0)log(`ツリー外の前提のうちルートの祖先 ${H3.ancestors.map((d) => `#${d}`).join(', ')} は待たない`)
