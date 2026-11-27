@@ -49,6 +49,10 @@ jobs:
   # 1 job では wall の大半を占めるため、--test-shard でテストファイルを 3 つの job に
   # 分けて並列に流す（matrix は fail-fast: false で全 shard を最後まで流す）。
   # 必須チェック名「JS unit tests」は下の js-tests-complete（集約）が引き継ぐ。
+  # shard の check 名（JS unit tests shard 1/3〜3/3）も、3 shard 化をマージした後に
+  # main の ruleset の required status checks に登録する。shard の数・名前（name と run の
+  # `/3`、matrix の [1, 2, 3]）を変えるときは、先に ruleset から古い名前を外してから変える。
+  # 外さないと古い名前の check が来ないため、その PR も他の open PR もマージできなくなる。
   js-tests:
     name: JS unit tests shard ${{ matrix.shard }}/3
     runs-on: ubuntu-latest
