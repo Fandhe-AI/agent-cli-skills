@@ -2,7 +2,7 @@
 // bash ごとに登録できるよう関数にしてある（tests/declared-deps-script.test.mjs が 1 つ目の bash、
 // tests/declared-deps-alt-bash.test.mjs が 2 つ目以降。fetch-tree-suite と同じ分割）。
 //
-// 1) フィルタの同一性: 切り出し前（origin/main）の src が実行時に組み立てたフィルタ文字列を tests/fixtures/declared-deps-filter-main.txt に
+// 1) フィルタの同一性: 固定した基準のフィルタ文字列（切り出し前の文字列に #940 の変更を足したもの）を tests/fixtures/declared-deps-filter-main.txt に
 //    固定してあり、スクリプトの --print-filter の出力と文字単位で一致することを確かめる（移植でバックスラッシュが半減していないこと）。
 // 2) エスケープに依存する既知の入力（\\b・\\x27・\\x60・\\[・\\]）を、実際のスクリプト経由で実行して期待どおりの結果になることを確かめる。
 // 3) 正常系・--repo・--table・gh の失敗・引数の誤り・--rate-limit・launcher を、偽 gh で実行する。
@@ -27,10 +27,10 @@ const LIB = join(SCRIPTS, 'lib', 'declared-deps-lib.sh')
 const FIXTURE = join(HERE, '..', 'fixtures', 'declared-deps-filter-main.txt')
 const sha = (s) => createHash('sha256').update(s, 'utf8').digest('hex')
 
-// 切り出し前（origin/main の implement-issue-tree.src.js が実行時に組み立てた文字列）の SHA-256。
+// 固定した基準の文字列（切り出し前の文字列から出発し、#940 で HTML コメントの除外を足して更新）の SHA-256。
 // 表なし（declaredDepsJq() を {number, deps} と sig で包んだ全体）と、表ありの 1 例。
-export const MAIN_FILTER_SHA256_EMPTY = '0d960561a65be20bdcb0997b2ecff89807650e41855368f89230b049f2ebb5d7'
-export const MAIN_FILTER_SHA256_SAMPLE = '97c1395600ef7841f32b94fa0d6f12bd5af01e2f4e3c20d56ab9e95c4fa7a0f5'
+export const MAIN_FILTER_SHA256_EMPTY = '7092918432612a7086bd8f18a8b9bcb226556594181dad5669b1076d79991afb'
+export const MAIN_FILTER_SHA256_SAMPLE = '70ae4a0fa8987947a2c9bf0f7ce92e9b244ad857bebf3918e25e2c2ca6c5b6e0'
 export const SAMPLE_TABLE = { f: { 100: [['TASK-97-5', 105], ['TASK-97-6', 106]] }, n: { 106: ['100', 105] } }
 const EMPTY_LITERAL = '{"f":{},"n":{}}'
 
@@ -118,18 +118,18 @@ export function registerDeclaredDepsTests(bash) {
   const label = (name) => `declared-deps.sh [${bash}]: ${name}`
 
   // ---- 1) フィルタの同一性 ----
-  test(label('--print-filter は切り出し前の実行時の文字列と文字単位で一致する（表なし）'), () => {
+  test(label('--print-filter は固定した基準の文字列と文字単位で一致する（表なし）'), () => {
     const stub = makeStub()
     const r = run(bash, stub, ['--print-filter'])
     assert.equal(r.status, 0, r.stderr)
     const main = readFileSync(FIXTURE, 'utf8').replace(/\n$/, '')
     assert.equal(r.stdout, `${main}\n`)
-    assert.equal(sha(main), MAIN_FILTER_SHA256_EMPTY, 'フィクスチャ自体が切り出し前の文字列のまま')
+    assert.equal(sha(main), MAIN_FILTER_SHA256_EMPTY, 'フィクスチャ自体が固定した基準のまま')
     assert.equal(sha(r.stdout.slice(0, -1)), MAIN_FILTER_SHA256_EMPTY)
     assert.equal(stub.calls().length, 0, '--print-filter は gh を呼ばない')
   })
 
-  test(label('--print-filter は表のリテラルだけが切り出し前と違う（表あり）'), () => {
+  test(label('--print-filter は表のリテラルだけが基準と違う（表あり）'), () => {
     const stub = makeStub()
     const literal = JSON.stringify(SAMPLE_TABLE)
     const r = run(bash, stub, ['--print-filter', '--table', literal])
@@ -182,6 +182,15 @@ export function registerDeclaredDepsTests(bash) {
     assert.deepEqual(depsOf(stub, '`Depends on #8` と ``blocked by #9``\nDepends on #12\n'), [12])
     assert.deepEqual(depsOf(stub, '```\nDepends on #10\n```\nDepends on #11\n'), [11])
     assert.deepEqual(depsOf(stub, '~~~\nDepends on #12\n~~~\n'), [])
+  })
+
+  test(label('HTML コメント: 単一行・複数行・コードの中の <!--・閉じていないコメント'), () => {
+    const stub = makeStub()
+    assert.deepEqual(depsOf(stub, 'x\n<!-- Depends on #5 -->\ny\n'), [])
+    assert.deepEqual(depsOf(stub, '<!--\n## 前提\n- #7\n-->\n'), [])
+    assert.deepEqual(depsOf(stub, '`<!--` Depends on #5 `-->`\n'), [5])
+    assert.deepEqual(depsOf(stub, 'Depends on #1\n<!--\nDepends on #2\n'), [1])
+    assert.deepEqual(depsOf(stub, '`example\n<!--\n`\n\nDepends on #5'), [5], '複数行のコードスパンの中の <!-- は開始にしない')
   })
 
   test(label('\\\\[ \\\\]（チェックボックス）: 依存節の - [ ] #N / - [x] #N を拾う'), () => {

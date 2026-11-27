@@ -107,6 +107,41 @@ test('英語見出し・見出しレベル違い・CRLF・末尾コロンを受�
   assert.deepEqual(runFilter('## Blocked by\n#7, #5\n'), [5, 7])
 })
 
+test('HTML コメントの中の依存の表現は数えない（単一行・複数行・同じ行の前後・1 行に複数）', () => {
+  assert.deepEqual(runFilter('x\n<!-- Depends on #5 -->\ny'), [])
+  assert.deepEqual(runFilter('<!--\n## 前提\n- #7\n-->'), [])
+  assert.deepEqual(runFilter('a <!-- x --> Depends on #5'), [5], 'コメントの後ろの文字は抽出する')
+  assert.deepEqual(runFilter('Depends on #3 <!-- Depends on #4 -->'), [3])
+  assert.deepEqual(runFilter('a <!-- Depends on #5 --> b <!-- c --> Depends on #6'), [6])
+  assert.deepEqual(runFilter('<!--\nx\n--> Depends on #10'), [10], '閉じの行の後ろの文字は抽出する')
+})
+
+test('HTML コメントは依存節の状態を壊さず、コメントの中の見出し・項目は節を作らない', () => {
+  assert.deepEqual(runFilter('## 前提\n<!-- 説明 -->\n- #5'), [5])
+  assert.deepEqual(runFilter('## 前提\n<!--\n- #8\n-->\n- #9'), [9])
+  assert.deepEqual(runFilter('<!-- ``` -->\nDepends on #12'), [12], 'コメントの中のフェンス記号は構文にならない')
+  assert.deepEqual(runFilter('Depends on #3\r\n<!-- Depends on #4\r\n-->\r\n'), [3], 'CRLF')
+})
+
+test('コードの中の <!-- はコメントの開始にしない', () => {
+  assert.deepEqual(runFilter('`<!--` Depends on #5 `-->`'), [5])
+  assert.deepEqual(runFilter('```\n<!--\n```\nDepends on #11'), [11])
+  assert.deepEqual(runFilter('~~~\n<!--\n~~~\nDepends on #11'), [11])
+  assert.deepEqual(runFilter('> <!--\nDepends on #2'), [2], '引用行はコメントの開始を検出しない')
+  assert.deepEqual(runFilter('`example\n<!--\n`\n\nDepends on #5'), [5], '複数行のコードスパンの中の <!-- は開始にしない')
+  assert.deepEqual(runFilter('`a\n<!-- Depends on #7 -->\nb`\nDepends on #6'), [6], 'スパンの中のコメントの依存は数えず、後ろは数える')
+  assert.deepEqual(runFilter('`x\n<!-- c --> y` <!-- Depends on #9 -->\nDepends on #3'), [3], 'スパンの後ろの本物のコメントは除く')
+  assert.deepEqual(runFilter('<!-- `example --> <!-- Depends on #5 --> `'), [], 'コメントの中のバッククォートは後ろのコメントの開始を隠さない')
+  assert.deepEqual(runFilter('<!-- ` --> <!-- Depends on #5 -->\nDepends on #3'), [3], 'コメントの中の単独のバッククォート')
+  assert.deepEqual(runFilter('text `\n- <!-- Depends on #5 --> example `'), [], 'リスト項目の開始で前の段落のコードスパンを切る')
+  assert.deepEqual(runFilter('text `\n## <!-- Depends on #5 --> example `'), [], '見出しの開始で前の段落のコードスパンを切る')
+})
+
+test('閉じていないコメントは本文の末尾まで除く（fail-closed にはしない）', () => {
+  assert.deepEqual(runFilter('Depends on #1\n<!--\nDepends on #2\n## 前提\n- #3'), [1])
+  assert.deepEqual(runFilter('Depends on #1 <!-- Depends on #2\nDepends on #3'), [1], '行の途中の開始も同じ')
+})
+
 test('GitHub 流のインライン記法（Depends on #N / Blocked by #N）を節外でも抽出する', () => {
   assert.deepEqual(runFilter('本文\nDepends on #12\nblocked by: #4\nsee #100\n'), [4, 12])
 })
