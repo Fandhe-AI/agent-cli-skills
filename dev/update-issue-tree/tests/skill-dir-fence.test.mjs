@@ -1,5 +1,5 @@
-// skill-dir-fence.test.mjs — Issue #948。update-issue-tree の SKILL.md で同梱スクリプトを起動する 4 本のフェンス
-// （Step 3・4 は reassign-lib.sh を source、Step 8 は update-root-body.sh、Step 9 は human-blockers.sh）が、
+// skill-dir-fence.test.mjs — Issue #948・#907。update-issue-tree の SKILL.md で同梱スクリプトを起動する 5 本のフェンス
+// （Step 3・4 は reassign-lib.sh を source、Step 7.5 は apply-owner-relabel.sh、Step 8 は update-root-body.sh、Step 9 は human-blockers.sh）が、
 // 読み込んだ SKILL.md のディレクトリ（SKILL_DIR）の scripts/ だけを実行することの回帰テスト。
 //
 // 守る性質（規約は .claude/rules/tool-neutral-skills.md「同梱スクリプト」）:
@@ -31,11 +31,17 @@ const REASSIGN = ALL.filter((f) => f.includes('reassign_one'))
 const FENCES = [
   ['Step 3', REASSIGN[0], 'REASSIGN_PLAN=("1 2 3")\nORPHAN_PLAN=()\n', 'reassign-lib.sh'],
   ['Step 4', REASSIGN[1], 'REASSIGN_PLAN=()\nORPHAN_PLAN=("4 5")\n', 'reassign-lib.sh'],
+  ['Step 7.5', ALL.find((f) => f.includes('apply-owner-relabel.sh"')), '', 'apply-owner-relabel.sh'],
   ['Step 8', ALL.find((f) => f.includes('update-root-body.sh"')),
     'export ROOT_NUMBER=1 GRANULARITY=2h REASSIGNED_COUNT=0 ORPHAN_COUNT=0 LABEL_SYNC_COUNT=0 NEW_PHASE_COUNT=0 SPLIT_COUNT=0\n', 'update-root-body.sh'],
   ['Step 9', ALL.find((f) => f.includes('human-blockers.sh"')), '', 'human-blockers.sh'],
 ]
 const step9Fill = (f) => f.replace(/^ROOT_NUMBER='<[^'\n]*>'$/m, "ROOT_NUMBER='100'")
+// Step 7.5 の番号・前提・sha256 のプレースホルダを、通る値（--dry-run）で埋める
+const step75Fill = (f) => f
+  .replace(/^ISSUE_NUMBER='<[^'\n]*>'$/m, "ISSUE_NUMBER='10'")
+  .replace(/^PREREQ_LIST='<[^'\n]*>'$/m, "PREREQ_LIST='20,21'")
+  .replace(/^APPROVED_SHA='<[^'\n]*>'$/m, "APPROVED_SHA=''")
 
 // mode 000 のファイルを実行ユーザーが読めてしまう環境（root 等）か
 function canReadDespiteMode() {
@@ -76,7 +82,7 @@ function sandbox() {
 const ghLog = (sb) => (existsSync(sb.log) ? readFileSync(sb.log, 'utf8').split('\n').filter(Boolean) : [])
 
 function run(sb, [name, fence, pre], skillDirValue, { shell = ['bash', '-c'] } = {}) {
-  let f = name === 'Step 9' ? step9Fill(fence) : fence
+  let f = name === 'Step 9' ? step9Fill(fence) : name === 'Step 7.5' ? step75Fill(fence) : fence
   f = fillSkillDir(f, skillDirValue)
   const e = { PATH: `${sb.bin}:${process.env.PATH}`, HOME: join(sb.dir, 'home'), GH_CONFIG_DIR: join(sb.dir, 'ghconf'), GH_TOKEN: '', GITHUB_TOKEN: '' }
   const w = spawnSync('bash', ['-c', 'command -v gh'], { encoding: 'utf8', env: e }).stdout.trim()
@@ -88,10 +94,10 @@ function run(sb, [name, fence, pre], skillDirValue, { shell = ['bash', '-c'] } =
 
 const runnable = (name) => name !== 'Step 9' || HAS_JQ
 
-test('SKILL.md の同梱スクリプトを起動するフェンスは 4 本（Step 3・4・8・9）で、すべて抽出できる', () => {
-  assert.equal(ALL.length, 4)
+test('SKILL.md の同梱スクリプトを起動するフェンスは 5 本（Step 3・4・7.5・8・9）で、すべて抽出できる', () => {
+  assert.equal(ALL.length, 5)
   for (const [name, fence] of FENCES) assert.equal(typeof fence, 'string', name)
-  assert.equal(new Set(FENCES.map((x) => x[1])).size, 4)
+  assert.equal(new Set(FENCES.map((x) => x[1])).size, 5)
 })
 
 test('各フェンスは規約の正規形と逐語で一致し、作業ディレクトリの 3 レイアウト探索を持たない', () => {
@@ -112,7 +118,7 @@ for (const fx of FENCES) {
   const [name, , , script] = fx
   test(`${name}: SKILL_DIR のスクリプトだけを実行し、作業ディレクトリの囮は実行しない`, { skip: !runnable(name) && 'jq が無い' }, () => {
     const sb = sandbox()
-    const decoys = plantDecoys(sb.work, ['reassign-lib.sh', 'reassign-sub-issue.sh', 'update-root-body.sh', 'human-blockers.sh'])
+    const decoys = plantDecoys(sb.work, ['reassign-lib.sh', 'reassign-sub-issue.sh', 'update-root-body.sh', 'human-blockers.sh', 'apply-owner-relabel.sh'])
     const { dir, mark } = install(join(sb.dir, 'trusted'), script)
     const r = run(sb, fx, dir)
     assert.equal(r.status, 0, r.stderr)
@@ -140,7 +146,7 @@ for (const fx of FENCES) {
 
   test(`${name}: 由来を確かめられない SKILL_DIR は exit 1 で止まり、スクリプトも囮も起動せず gh を呼ばない`, { skip: !runnable(name) && 'jq が無い' }, () => {
     const sb = sandbox()
-    const decoys = plantDecoys(sb.work, ['reassign-lib.sh', 'reassign-sub-issue.sh', 'update-root-body.sh', 'human-blockers.sh'])
+    const decoys = plantDecoys(sb.work, ['reassign-lib.sh', 'reassign-sub-issue.sh', 'update-root-body.sh', 'human-blockers.sh', 'apply-owner-relabel.sh'])
     const t = join(sb.dir, 'trusted')
     const good = install(t, script)
     mkdirSync(join(t, 'x'))
@@ -194,7 +200,7 @@ for (const fx of FENCES) {
 
   test(`${name}: zsh でも SKILL_DIR のスクリプトを実行し、不備は exit 1 で止まる`, { skip: (!ZSH && 'zsh が無い') || (!runnable(name) && 'jq が無い') }, () => {
     const sb = sandbox()
-    const decoys = plantDecoys(sb.work, ['reassign-lib.sh', 'reassign-sub-issue.sh', 'update-root-body.sh', 'human-blockers.sh'])
+    const decoys = plantDecoys(sb.work, ['reassign-lib.sh', 'reassign-sub-issue.sh', 'update-root-body.sh', 'human-blockers.sh', 'apply-owner-relabel.sh'])
     const { dir } = install(join(sb.dir, 'trusted'), script)
     const ok = run(sb, fx, dir, { shell: [ZSH, '-f', '-c'] })
     assert.equal(ok.status, 0, ok.stderr)
@@ -215,10 +221,10 @@ test('SKILL.md に「同梱スクリプトの場所」節があり、最初の G
   const sec = MD.slice(MD.indexOf('## 同梱スクリプトの場所'), MD.indexOf('## フロー'))
   assert.ok(sec.length > 0, '節が無い')
   assert.match(sec, /最初の GitHub 書き込みの前に止める/)
-  for (const s of ['reassign-lib.sh', 'reassign-sub-issue.sh', 'update-root-body.sh', 'human-blockers.sh']) assert.ok(sec.includes(s), `事前検証の対象に ${s} が無い`)
+  for (const s of ['reassign-lib.sh', 'reassign-sub-issue.sh', 'update-root-body.sh', 'human-blockers.sh', 'apply-owner-relabel.sh']) assert.ok(sec.includes(s), `事前検証の対象に ${s} が無い`)
   assert.match(sec, /探索には戻らず/)
-  for (const n of [3, 4, 8, 9]) {
-    const s = MD.slice(MD.indexOf(`### Step ${n}:`), MD.indexOf(`### Step ${n + 1}:`))
+  for (const [n, next] of [[3, 4], [4, 5], ['7.5', 8], [8, 9], [9, 10]]) {
+    const s = MD.slice(MD.indexOf(`### Step ${n}:`), MD.indexOf(`### Step ${next}:`))
     assert.match(s, /同梱スクリプトの場所」節/, `Step ${n} の前置きに取得元の参照が無い`)
   }
 })

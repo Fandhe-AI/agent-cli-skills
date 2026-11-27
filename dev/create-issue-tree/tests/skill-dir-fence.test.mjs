@@ -14,13 +14,13 @@ import { fileURLToPath } from 'node:url'
 import { canonicalBlock, makeSkillDir, fillSkillDir, plantDecoys } from './lib/skill-dir.mjs'
 
 const SKILL_MD = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'create-issue-tree', 'SKILL.md')
-const SCRIPTS = ['create-phase-issues.sh', 'merge-root-body.sh', 'create-root-body.sh', 'human-blockers.sh']
+const SCRIPTS = ['create-phase-issues.sh', 'merge-root-body.sh', 'create-root-body.sh', 'human-blockers.sh', 'list-decision-issues.sh']
 
-// SKILL_NAME を持つフェンス（4 本）をスクリプト名で引く
+// SKILL_NAME を持つフェンス（5 本）をスクリプト名で引く
 function fenceFor(script) {
   const md = readFileSync(SKILL_MD, 'utf8')
   const all = [...md.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]).filter((b) => b.includes("SKILL_NAME='create-issue-tree'"))
-  assert.equal(all.length, 4, `SKILL_DIR 基準のフェンスは 4 本（実際: ${all.length}）`)
+  assert.equal(all.length, 5, `SKILL_DIR 基準のフェンスは 5 本（実際: ${all.length}）`)
   const hit = all.filter((b) => b.includes(`/scripts/${script}"`))
   assert.equal(hit.length, 1, `${script} のフェンスは 1 本`)
   return hit[0]
@@ -185,9 +185,9 @@ for (const script of SCRIPTS) {
 }
 
 // Step 7 の依存ファイル（tree-lib.sh・declared-deps-filter.jq）は SKILL_DIR/scripts/ 直下のものだけを読む。
-// SKILL.md の事前検証もこの 6 ファイルの固定の一覧にそろえてあること（無ければ起票前に止める）を、実スクリプトの挙動と文面で確かめる。
+// SKILL.md の事前検証もこの 7 ファイルの固定の一覧にそろえてあること（無ければ起票前に止める）を、実スクリプトの挙動と文面で確かめる。
 const REAL_SCRIPTS = join(dirname(SKILL_MD), 'scripts')
-const PREFLIGHT_FILES = ['create-phase-issues.sh', 'create-root-body.sh', 'merge-root-body.sh', 'human-blockers.sh', 'tree-lib.sh', 'declared-deps-filter.jq']
+const PREFLIGHT_FILES = ['create-phase-issues.sh', 'create-root-body.sh', 'merge-root-body.sh', 'human-blockers.sh', 'list-decision-issues.sh', 'tree-lib.sh', 'declared-deps-filter.jq']
 function layout(dir, files) {
   const skill = makeSkillDir(join(dir, 'skill'), {})
   for (const f of files) copyFileSync(join(REAL_SCRIPTS, f), join(skill, 'scripts', f))
@@ -219,7 +219,7 @@ for (const missing of ['tree-lib.sh', 'declared-deps-filter.jq']) {
   })
 }
 
-test('(h) SKILL.md の事前検証は SKILL_DIR/scripts の 6 ファイルを -f・-r・-L で確かめ、ファイル単位の symlink は書き込み前に止めると明記する', () => {
+test('(h) SKILL.md の事前検証は SKILL_DIR/scripts の 7 ファイルを -f・-r・-L で確かめ、ファイル単位の symlink は書き込み前に止めると明記する', () => {
   const md = readFileSync(SKILL_MD, 'utf8')
   const line = md.split('\n').find((l) => l.startsWith('- 最初の書き込み（どの Step が最初になる経路でも'))
   assert.ok(line, '事前検証の行が見つからない')
@@ -242,6 +242,7 @@ const FENCE_BUNDLE = {
   'merge-root-body.sh': ['tree-lib.sh'],
   'create-root-body.sh': ['tree-lib.sh'],
   'human-blockers.sh': ['tree-lib.sh', 'declared-deps-filter.jq'],
+  'list-decision-issues.sh': ['tree-lib.sh'],
 }
 
 for (const script of SCRIPTS) {

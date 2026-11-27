@@ -37,7 +37,7 @@ test('差の表', () => {
 test('理由とヒントの文面', () => {
   const d = m.treeEnvelopeFieldDiff(without(PAGES10, 'tsvSha256'))
   assert.equal(m.treeEnvelopeFieldReason(d), 'ツリー取得の封筒の欄が合わない: ページ経路の封筒に tsvSha256 が無い（転記漏れ）')
-  assert.equal(m.treeEnvelopeFieldHint(d), '前回、封筒の tsvSha256（64 桁の hex）を転記し忘れた。payload の欄は全部で 10。1 つも落とさない。')
+  assert.equal(m.treeEnvelopeFieldHint(d), '前回、envelopeJson の封筒から tsvSha256（64 桁の hex）が欠けていた。最終行を 1 文字も変えずに写す（payload の欄は全部で 10）。')
   const u = m.treeEnvelopeFieldDiff(without(BASE8, 'pages'))
   assert.match(m.treeEnvelopeFieldReason(u), /^ツリー取得の封筒の欄が合わない: 封筒に pages が無い/)
   assert.doesNotMatch(m.treeEnvelopeFieldHint(u), /全部で/)
