@@ -12,8 +12,8 @@
 #      Explore Agent。固有名は語として一致させる（部分一致では拾わない）。
 #   2. 各対象スキルの SKILL.md に「sandbox 環境での実行」を含む見出しがあること。
 #   3. 作業ディレクトリ相対の同梱スクリプトのパス（skills/<名>/scripts/・
-#      .agents/skills/<名>/scripts/・.claude/skills/<名>/scripts/）。コードフェンスも
-#      散文も区別せず全行を見る。${SKILL_DIR}/scripts/ と ~/ 始まりは一致しない。
+#      .agents/skills/<名>/scripts/・.claude/skills/<名>/scripts/）。全行を見る。コードフェンスとインラインコードはシェルの語で
+#      絶対パスを除く。${SKILL_DIR}/scripts/ と ~/ 始まりは一致しない。
 # 境界: 節の中身の妥当性は見ない（レビューで見る）。除外スキルは検査しない。
 # 許可: 1 の検出語だけ、行内に <!-- tool-neutral: allow --> がある行を違反に数えず
 #   allowed に数える。3 には効かない（許可リストも持たない）。
@@ -41,17 +41,16 @@ MARKER='<!-- tool-neutral: allow -->'
 # ./ は 1 段だけ許す。././・//・変数前置き等の別表記は対象外（規約に明記）。
 CWD_SCRIPT_RE='(^|[^A-Za-z0-9_./~$}-])(\./)?(\.agents/|\.claude/)?skills/[^/[:space:]]+/scripts/'
 CWD_SCRIPT_LABEL='cwd-relative script path'
-# 引用・エスケープの扱い（絶対パスは空白を含み得るので、内側の空白を開始境界と誤認させない）:
-#   - コードフェンス内の行: シェルの引用境界（引用符・バックスラッシュ）で引数に分け、
-#     / ~ $ で始まる引数は丸ごと伏せる。フェンス内は散文判定をしない。
-#   - フェンス外の行: エスケープされた空白（バックスラッシュ + 空白）は同じ語の一部として扱う。
-#     引用符で囲まれた絶対パスは照合前に取り除く。ただし区間内で cwd 相対パスの前に別の語がある、
-#     または後ろに空白区切りの語が続く区間は散文とみなし、先頭の絶対パス語だけを除いて残りを検査する
-#     （"/opt/tools または skills/x/scripts/a.sh"・"/opt/tools skills/x/scripts/a.sh を使う"）。
-#     scripts/ の直後の語に . が無く後ろに空白が続くとき（"/opt/shared skills/x/scripts/a b.sh"）は
-#     空白入りのファイル名とみなし散文にしない（. を含む完結した語の後ろに空白が続くときだけ散文）。
-#     先頭が ../ の引用済みパスも / ~ $ 始まりと同じく伏せる。
-#   - シェル演算子（; & | < > ( )）は引用・エスケープの外なら引数の境界にする（フェンス内）。
+# コードとして扱う範囲は「コードフェンス」と「インラインコード（バッククォートの区間）」だけで、
+# どちらもシェルの語の切り方（tok）で引数に分ける。散文は引用符の中身を推測しない
+# （語数・拡張子・日本語の有無で絶対パスか文章かを当てない）。
+#   - コード内の引数: 先頭が / ~ $ の引数、先頭が ../ の引数は丸ごと伏せる（絶対パス・親側）。
+#     代入（NAME=値）は右辺の先頭で判定する。引用符で囲まれた空白入りの絶対パスは 1 引数。
+#     引用符の外の空白は引数の境界なので、空白入りの絶対パスは引用して書く。
+#   - バッククォートはコマンド置換として引用の外へ戻し、境界にする（フェンス内）。
+#   - シェル演算子（; & | < > ( )）は引用・エスケープの外なら引数の境界にする。
+#   - 散文（フェンス外・インラインコード外）: エスケープされた空白（バックスラッシュ + 空白）だけ
+#     同じ語の一部として扱い、ほかは何も伏せない。空白入りの絶対パスはインラインコードで書く。
 #   - フェンスは開始時の文字と長さを覚え、同じ文字で同じ長さ以上の閉じ行でだけ閉じる。
 CWD_SKILLS_ERE='(\./)?(\.agents/|\.claude/)?skills/[^/[:space:]]+/scripts/'
 CWD_AWK='
@@ -65,12 +64,14 @@ function tok(s,   n, i, c, nx) {
     c = substr(s, i, 1)
     if (q == "" && (c == " " || c == "\t")) { flush(); out = out c; continue }
     if (q == "" && index(";&|<>()", c) > 0) { flush(); out = out c; continue }
+    if (c == "`" && q != "\047") { flush(); q = ""; out = out c; continue }
     if (c == "\\" && q != "\047") {
       nx = substr(s, i + 1, 1); raw = raw c nx
       if (length(first) < 3) first = first nx
       intok = 1; i++; continue
     }
     intok = 1; raw = raw c
+    if (q == "" && c == "=" && raw ~ /^[A-Za-z_][A-Za-z0-9_]*=$/) { first = ""; continue }
     if (q == "") { if (c == "\"" || c == "\047" || c == "`") { q = c; continue } }
     else if (c == q) { q = ""; continue }
     if (length(first) < 3) first = first c
@@ -92,16 +93,28 @@ function fencerun(s,   m) {
   }
 }
 fence { print tok($0); next }
-{ gsub(/\\ /, "_"); print }
+{
+  n = length($0); res = ""; plain = ""; i = 1
+  while (i <= n) {
+    c = substr($0, i, 1)
+    if (c != "`") { plain = plain c; i++; continue }
+    r = 1; while (substr($0, i + r, 1) == "`") r++
+    ticks = substr($0, i, r); j = i + r; end = 0
+    while (j <= n) {
+      if (substr($0, j, 1) == "`") {
+        k = 1; while (substr($0, j + k, 1) == "`") k++
+        if (k == r) { end = j; break }
+        j += k
+      } else j++
+    }
+    if (!end) { plain = plain substr($0, i); break }
+    gsub(/\\ /, "_", plain); res = res plain ticks; plain = ""
+    res = res tok(substr($0, i + r, end - i - r)) ticks
+    i = end + r
+  }
+  gsub(/\\ /, "_", plain); print res plain
+}
 '
-CWD_QUOTED_ABS_SED=''
-for q in '"' "'" '`'; do
-  CWD_QUOTED_ABS_SED="${CWD_QUOTED_ABS_SED}s@${q}(\.\./[^${q}[:space:]]*|[/~\$][^${q}[:space:]]*)([^${q}]*[[:space:]]${CWD_SKILLS_ERE}[^${q}[:space:].]*\\.[^${q}]*[[:space:]][^${q}]*)${q}@ \\2@g; "
-  CWD_QUOTED_ABS_SED="${CWD_QUOTED_ABS_SED}s@${q}(\.\./[^${q}[:space:]]*|[/~\$][^${q}[:space:]]*)([[:space:]]+[^${q}[:space:]]+[[:space:]]+${CWD_SKILLS_ERE}[^${q}]*)${q}@ \\2@g; "
-done
-for q in '"' "'" '`'; do
-  CWD_QUOTED_ABS_SED="${CWD_QUOTED_ABS_SED}s@${q}(\.\./|[/~\$])[^${q}]*${q}@@g; "
-done
 TAB="$(printf '\t')"
 NL='
 '
@@ -203,8 +216,8 @@ while IFS= read -r dir; do
     [ -n "${file}" ] || continue
     # 3: 許可マーカーを見ない独立した段。grep の exit 2 以上は検出なしに倒さない。
     rc=0
-    cwd_lines="$(awk "${CWD_AWK}" "${file}" | sed -E -e "${CWD_QUOTED_ABS_SED}")" \
-      || die "cwd 相対パスの前処理（awk・sed）が失敗: ${file}"
+    cwd_lines="$(awk "${CWD_AWK}" "${file}")" \
+      || die "cwd 相対パスの前処理（awk）が失敗: ${file}"
     cwd_hits="$(printf '%s\n' "${cwd_lines}" | grep -nE -e "${CWD_SCRIPT_RE}")" || rc=$?
     if [ "${rc}" -eq 0 ]; then
       while IFS= read -r hit; do
