@@ -9,6 +9,7 @@
 #
 # 使い方: create-phase-issues.sh --root <n> --phase <N> --spec <spec.json> --state <状態ファイル>
 #                                [--phase-number <n>] [--milestone <名前>]
+#                                [--repo <host/owner/repo>]
 #   --root          ルート issue 番号（正整数）
 #   --phase         Phase 番号 N（正整数・先頭 0 なし。phase:N ラベル・feat(phase-N): 題名に使う。01 と 1 を別の Phase に
 #                   しないため先頭 0 は拒否する）
@@ -20,6 +21,8 @@
 #                   ルート直下の open で、題名が feat(phase-N): で始まり phase:N ラベルを持つ最初の issue を再利用する
 #   --milestone     付ける milestone 名（任意）。spec の milestone と両方あって値が違えば拒否する。
 #                   SKILL.md はシェルへ自由文字列を埋め込まないため spec の milestone を使う
+#   --repo          SKILL.md Step 0 で確定した対象リポジトリ（任意。host/owner/repo）。この checkout・GH_REPO の解決先
+#                   （gh repo view）と大小を区別せず比べ、違えば書き込み前に拒否する（Step 1〜7 で別のリポジトリへ書かない）
 #
 # spec（JSON。未知のキーは拒否）:
 #   {"milestone": "<名前・任意>",
@@ -79,6 +82,14 @@
 #     依存として拾う表現（依存の見出し・`Depends on #N`・兄弟のタスク ID の完了後・前の工程 等）を持つ spec は拒否する。
 #     抽出規則は implement-issue-tree の scripts/lib/declared-deps-lib.sh の写しを下の jq に持つ（同居しない配置が
 #     あるので source しない。規則を変えたら両方を直す。dev/create-issue-tree/tests が実物と突き合わせる）。
+#   - 状態ファイルで created:false を許すのは phase 行（既存の Phase 親の採用）だけ。子・sub の行は作成の記録（created:true と
+#     spec・subs）に限り、spec との内容比較と実物の照合を素通りさせない（人が編集した状態ファイルを信用しない）。
+#   - 再開時に実物を読む照合（最初の書き込みより前）は、題名・state・PR か・リポジトリに加え、phase:N ラベル（phase 行を含む）、
+#     owner ラベルの集合（子・sub。spec の owner と一致）、本文の `## 前提` の依存の集合（子・sub。depends_on の状態ファイルの番号と
+#     depends_on_issues から作る期待値と一致）を比べる。追加の gh 呼び出しはせず、題名の照合で読んだ応答だけを使う。本文のバイトは
+#     比べないので、人が前提以外を書き足しても止まらない。人が付け替えた場合は実物を spec に戻す。
+#   - --phase-number と、状態ファイルの再利用した Phase 親（created:false）は phase:N ラベルが必須（起票後の検証と条件をそろえる）。
+#     ラベルは自動では付けない（承認を得て利用者が付ける。新しい承認経路を作らない）。
 #   - 再開時は状態ファイルの Phase 親を今回の読み取りで確かめ直す（閉じられた・ルートから外された親へは起票しない）。
 #   - 紐付けの前に親の sub_issues（全ページ）を読み、紐付いていれば POST しない。POST が失敗しても直後に読み直して
 #     紐付いていれば成功とみなす（保存後に応答が途切れた場合）。sub_issues の要素は repository_url の末尾が
@@ -144,7 +155,7 @@ die() {
   exit "${code}"
 }
 
-USAGE='使い方: create-phase-issues.sh --root <n> --phase <N> --spec <spec.json> --state <状態ファイル> [--phase-number <n>] [--milestone <名前>]'
+USAGE='使い方: create-phase-issues.sh --root <n> --phase <N> --spec <spec.json> --state <状態ファイル> [--phase-number <n>] [--milestone <名前>] [--repo <host/owner/repo>]'
 
 ROOT_NUMBER=''
 PHASE=''
@@ -153,9 +164,10 @@ STATE=''
 PHASE_NUMBER_ARG=''
 MILESTONE_ARG=''
 HAVE_MILESTONE_ARG=0
+REPO_ARG=''
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --root | --phase | --spec | --state | --phase-number | --milestone)
+    --root | --phase | --spec | --state | --phase-number | --milestone | --repo)
       [[ $# -ge 2 ]] || die 1 "$1 に値がありません。${USAGE}"
       case "$1" in
         --root) ROOT_NUMBER="$2" ;;
@@ -163,6 +175,7 @@ while [[ $# -gt 0 ]]; do
         --spec) SPEC="$2" ;;
         --state) STATE="$2" ;;
         --phase-number) PHASE_NUMBER_ARG="$2" ;;
+        --repo) REPO_ARG="$2" ;;
         --milestone)
           MILESTONE_ARG="$2"
           HAVE_MILESTONE_ARG=1
@@ -177,6 +190,8 @@ done
 [[ "${PHASE}" =~ ^[1-9][0-9]*$ ]] || die 1 "--phase は先頭 0 の無い正整数で指定してください（01・0 は不可）。${USAGE}"
 [[ -z "${PHASE_NUMBER_ARG}" || "${PHASE_NUMBER_ARG}" =~ ^[1-9][0-9]*$ ]] \
   || die 1 "--phase-number は正整数で指定してください。"
+[[ -z "${REPO_ARG}" || "${REPO_ARG}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
+  || die 1 "--repo は host/owner/repo の形式で指定してください。${USAGE}"
 [[ -n "${SPEC}" ]] || die 1 "--spec がありません。${USAGE}"
 [[ -n "${STATE}" ]] || die 1 "--state がありません。${USAGE}"
 # ハイフンで始まる相対パスは ./ を付けて 1 回だけ正規化する。以降は jq・chmod・dirname・mkdir・rmdir・rm（ロックは
@@ -330,6 +345,11 @@ def elem($k):
     | if $c.j == null then (.children[$c.i | tonumber] | norm)
       else (.children[$c.i | tonumber].subs[$c.j | tonumber] | norm) end
   end;
+# key の issue の本文に `## 前提` として書く依存の番号の集合。作成（create_node）と再開時の本文の照合で同じ式を使う。
+# $m は状態ファイルの {キー: 番号}。depends_on の参照先が $m に無ければ error
+def expdeps($k; $m): elem($k) as $e
+  | if $k == "phase" then [] else [$e.depends_on[] | $m[.]] + $e.depends_on_issues end
+  | if any(.[]; type != "number") then error("依存先の番号が状態ファイルに無い") else unique end;
 # 子（c<i>）の sub の件数。norm は sub を比較に含めないため、状態ファイルへ別に記録して照合する
 def nsubs($k): .children[$k[1:] | tonumber] | arr("subs") | length;
 JQ
@@ -473,6 +493,8 @@ $sp[0] as $s
         or ((.number | type) != "number") or ((.number | tostring | test("^[1-9][0-9]*$")) | not)
         or ((.created | type) != "boolean"))
       | "解析できない行: \(tojson)"])
+    + ([$st[1:][] | select(type == "object" and (.key | type) == "string" and .key != "phase" and .created == false)
+      | "\(.key): created:false は phase 行（既存の Phase 親の採用）だけに許す。子・sub の行は作成の記録（created:true と spec・subs）にする（spec との内容比較と実物の照合を素通りさせないため）"])
     + ([$st[1:][] | select(type == "object") | .key] | group_by(.) | map(select(length > 1) | "同じキーが複数ある: \(.[0])"))
     + ([$st[1:][] | select(type == "object" and (.key | type) == "string" and (.number | type) == "number")]
       | group_by(.number) | map(select((map(.key) | unique | length) > 1)
@@ -521,6 +543,10 @@ REPO=$(printf '%s' "${REPO_JSON}" | jq -r '
     then "\($c.h)/\($s)" else "" end' 2>/dev/null) || REPO=''
 [[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
   || die 3 "gh repo view の応答から対象リポジトリ（host/owner/repo）を読めません。書き込みは行っていません。"
+if [[ -n "${REPO_ARG}" ]]; then
+  jq -en --arg a "${REPO_ARG}" --arg b "${REPO}" '($a | ascii_downcase) == ($b | ascii_downcase)' >/dev/null \
+    || die 1 "--repo ${REPO_ARG}（Step 0 で確定したリポジトリ）と、この checkout・GH_REPO の解決先 ${REPO} が違います。書き込みは行っていません。別のリポジトリへ起票しないよう、確定したリポジトリの checkout で実行し直す。"
+fi
 REPO_HOST="${REPO%%/*}"
 REPO_SLUG="${REPO#*/}"
 echo "対象リポジトリ: ${REPO}"
@@ -645,6 +671,13 @@ esac
 ROOT_SUBS=$(list_subs_in_repo "${ROOT_NUMBER}") \
   || die 3 "ルート #${ROOT_NUMBER} の sub-issues を取得できません。書き込みは行っていません。"
 
+# ルート直下の要素 $1 が phase:N ラベル（大小を区別しない）を持つか。起票時と事後の検証（SKILL.md の検証フェンス）の条件をそろえる
+root_sub_has_phase_label() {
+  printf '%s' "${ROOT_SUBS}" | jq -e --argjson n "$1" --arg p "${PHASE}" \
+    'any(.[]; .number == $n and any(.labels[]?; (.name // "" | ascii_downcase) == "phase:" + $p))' >/dev/null
+}
+PHASE_LABEL_HINT="この親を使うなら、承認を得てから gh issue edit <番号> --add-label phase:${PHASE} --repo ${REPO} でラベルを付けて再実行する（このスクリプトはラベルを付けない）。"
+
 PHASE_NUMBER=$(state_num phase)
 PHASE_CREATED=0
 if [[ -n "${PHASE_NUMBER}" ]]; then
@@ -660,6 +693,11 @@ if [[ -n "${PHASE_NUMBER}" ]]; then
   if [[ -n "${ROOT_STATE}" ]]; then
     [[ "${ROOT_STATE}" == open ]] \
       || die 1 "状態ファイルの Phase 親 #${PHASE_NUMBER} はルート #${ROOT_NUMBER} 直下にあるが open ではありません（${ROOT_STATE}）。書き込みは行っていません。親を開き直すか、新しい状態ファイルで起票し直す。"
+    # 再利用した既存の親（created:false）は phase:N ラベルが必須（新設した親のラベルは実物の照合が見る）
+    if [[ "${PHASE_CREATED}" == 0 ]]; then
+      root_sub_has_phase_label "${PHASE_NUMBER}" \
+        || die 1 "状態ファイルの Phase 親 #${PHASE_NUMBER}（再利用した既存の親）に phase:${PHASE} ラベルがありません。書き込みは行っていません。${PHASE_LABEL_HINT}"
+    fi
   elif [[ "${PHASE_CREATED}" == 0 ]]; then
     die 1 "状態ファイルの Phase 親 #${PHASE_NUMBER}（再利用した既存の親）がルート #${ROOT_NUMBER} の直下にありません（外された）。書き込みは行っていません。"
   else
@@ -675,6 +713,8 @@ elif [[ -n "${PHASE_NUMBER_ARG}" ]]; then
   printf '%s' "${ROOT_SUBS}" | jq -e --argjson n "${PHASE_NUMBER_ARG}" \
     'any(.[]; .number == $n and .state == "open")' >/dev/null \
     || die 1 "--phase-number #${PHASE_NUMBER_ARG} はルート #${ROOT_NUMBER} 直下の open な issue ではありません。"
+  root_sub_has_phase_label "${PHASE_NUMBER_ARG}" \
+    || die 1 "--phase-number #${PHASE_NUMBER_ARG} に phase:${PHASE} ラベルがありません（起票後の検証で必ず不一致になる）。書き込みは行っていません。${PHASE_LABEL_HINT}"
   PHASE_NUMBER="${PHASE_NUMBER_ARG}"
   echo "指定された Phase 親を再利用: #${PHASE_NUMBER}"
 else
@@ -709,6 +749,15 @@ if [[ -n "${PHASE_NUMBER}" && "${PHASE_CREATED}" == 0 && -n "${MILESTONE}" ]]; t
   fi
 fi
 
+# 状態ファイルに記録済みの要素のキーと {キー: 番号}（実物の本文の前提の照合と depends_on_issues の確認で使う）
+if [[ "${STATE_EXISTS}" == 1 ]]; then
+  DONE_KEYS=$(jq -cs '[.[1:][] | .key]' "${STATE}") || die 1 "状態ファイルの記録を読めません: ${STATE}"
+  DONE_NUMS=$(jq -cs '[.[1:][] | {(.key): .number}] | add // {}' "${STATE}") || die 1 "状態ファイルの記録を読めません: ${STATE}"
+else
+  DONE_KEYS='[]'
+  DONE_NUMS='{}'
+fi
+
 # ---- 状態ファイルの番号の実物との照合（最初の書き込みより前）----
 # 状態ファイルの番号は人が足した行（"number":0 の置き換え）のことがあり、打ち間違えると無関係な issue をツリーへ紐付け、
 # 依存の番号にも使ってしまう。spec の要素として作った記録（c<i>・c<i>.s<j>・新設した Phase 親）は、実物が対象リポジトリの
@@ -726,19 +775,28 @@ if [[ "${STATE_EXISTS}" == 1 ]]; then
     [[ -n "${R_KEY}" ]] || continue
     R_JSON=$(get_issue "${R_NUM}" </dev/null) \
       || die 3 "状態ファイルの ${R_KEY} → #${R_NUM} を読めません。書き込みは行っていません。"
-    R_WHY=$({ printf '%s' "${R_JSON}"; } | jq -r --arg k "${R_KEY}" --arg slug "${REPO_SLUG}" --slurpfile sp "${SPEC_SNAP}" "${JQ_DEFS}"'
+    R_WHY=$({ printf '%s' "${R_JSON}"; } | jq -r --arg k "${R_KEY}" --arg slug "${REPO_SLUG}" --arg phase "${PHASE}" --argjson m "${DONE_NUMS}" --slurpfile sp "${SPEC_SNAP}" "${JQ_DEFS}"'
       def trim: sub("^[ \t\r\n]+"; "") | sub("[ \t\r\n]+$"; "");
       ($sp[0] | elem($k).title) as $want
+      | ([.labels[]? | (.name // "") | ascii_downcase]) as $ls
+      | ($sp[0] | if $k == "phase" then [] else (elem($k).owner | if . == "" then [] else [ascii_downcase] end) end) as $wantowner
+      | ($sp[0] | try expdeps($k; $m) catch null) as $wantdeps
       | if type != "object" then "issue として読めない"
         elif has("pull_request") then "PR である"
         elif ((.repository_url // "") | ascii_downcase | endswith("/repos/" + ($slug | ascii_downcase)) | not)
         then "対象リポジトリの issue ではない（\(.repository_url // "repository_url が無い")）"
         elif .state != "open" then "open ではない（\(.state // "不明")）"
         elif ((.title // "") | trim) != ($want | trim) then "題名が spec と違う（実物: \((.title // "") | tojson)・spec: \($want | tojson)）"
+        elif any($ls[]; . == "phase:" + $phase) | not then "phase:\($phase) ラベルが無い（実物のラベル: \($ls | tojson)）"
+        elif $k != "phase" and ([$ls[] | select(startswith("owner:"))] | sort) != $wantowner
+        then "owner ラベルが spec と違う（実物: \([$ls[] | select(startswith("owner:"))] | sort | tojson)・spec: \($wantowner | tojson)）"
+        elif $k != "phase" and $wantdeps == null then "本文の前提の期待値を作れない（depends_on の参照先が状態ファイルに記録されていない）"
+        elif $k != "phase" and (((.body // "") | scanbody | .deps) != ($wantdeps | sort))
+        then "本文の ## 前提 の依存が spec と違う（実物: \((.body // "") | scanbody | .deps | tojson)・期待: \($wantdeps | sort | tojson)）"
         else "" end' 2>/dev/null) \
       || die 3 "状態ファイルの ${R_KEY} → #${R_NUM} の内容を読めません。書き込みは行っていません。"
     [[ -z "${R_WHY}" ]] \
-      || die 1 "状態ファイルの ${R_KEY} → #${R_NUM} が実物と合いません: ${R_WHY}。書き込みは行っていません。番号の打ち間違いなら状態ファイルの行を正しい番号に直し、作られていなかったならその行を消して再実行する。"
+      || die 1 "状態ファイルの ${R_KEY} → #${R_NUM} が実物と合いません: ${R_WHY}。書き込みは行っていません。番号の打ち間違いなら状態ファイルの行を正しい番号に直し、作られていなかったならその行を消して再実行する。人が付け替えたラベル・前提なら実物を spec に戻す。"
     R_DONE=$((R_DONE + 1))
   done <<<"${RECORDS}"
   [[ "${R_DONE}" == "${R_EXPECT}" ]] \
@@ -776,13 +834,6 @@ fi
 # 前提に書いても完了条件として効かない）。比べるのは番号の決まっている祖先だけ: ルート、確定済みの Phase 親（状態ファイル・
 # --phase-number・探索で決まった番号）、未作成の sub に対しては状態ファイルに作成済みと記録された親 child。Phase 親を新設する
 # 初回の実行の Phase 親と、新規実行（親 child がまだ作られていない）の親 child は番号が無いので比べない
-if [[ "${STATE_EXISTS}" == 1 ]]; then
-  DONE_KEYS=$(jq -cs '[.[1:][] | .key]' "${STATE}") || die 1 "状態ファイルの記録を読めません: ${STATE}"
-  DONE_NUMS=$(jq -cs '[.[1:][] | {(.key): .number}] | add // {}' "${STATE}") || die 1 "状態ファイルの記録を読めません: ${STATE}"
-else
-  DONE_KEYS='[]'
-  DONE_NUMS='{}'
-fi
 DEP_REFS=$(jq -r --argjson created "${DONE_KEYS}" '[.children | to_entries[] | .key as $i | .value
     | ({k: "c\($i)", p: "children[\($i)]", n: (if has("depends_on_issues") then .depends_on_issues else [] end)},
       ((if has("subs") then .subs else [] end) | to_entries[]
@@ -824,7 +875,7 @@ while read -r D_NUM D_PATHS; do
   [[ -z "${PHASE_NUMBER}" || "${D_NUM}" != "${PHASE_NUMBER}" ]] \
     || die 1 "spec: ${D_PATHS}: #${D_NUM} はこの Phase の親です。書き込みは行っていません。${ANCESTOR_WHY}"
   D_JSON=$(get_issue "${D_NUM}" </dev/null) \
-    || die 3 "spec: ${D_PATHS}: #${D_NUM} を ${REPO} の issue として読めません（存在しない番号・権限・通信の失敗）。書き込みは行っていません。番号の誤りなら spec を直して再実行する。"
+    || die 3 "spec: ${D_PATHS}: #${D_NUM} を ${REPO} の issue として読めません（存在しない番号・権限・通信の失敗）。書き込みは行っていません。番号の誤りなら spec を直して再実行する（spec の要素なら depends_on にパスで書く）。"
   # 結果は「ok」か「<種別> <理由>」。種別 pr・foreign は spec の誤り（exit 1）、shape は応答を判定できない（exit 3）。
   # 判定は PR → 別リポジトリ → 番号の食い違いの順（別リポジトリへ移管された issue は、gh が移管先へのリダイレクトを辿って
   # 別の番号の応答を返すので、番号より先にリポジトリを見て spec の誤りとして扱う）。repository_url の無い・文字列でない
@@ -917,9 +968,7 @@ create_node() {
   # 状態ファイルのキーと同じ形で、検証で作成順の先行要素に限ってあるので、再開時も前回の記録から引ける
   deps=$(jq -c --arg k "${key}" --slurpfile st "${STATE}" "${JQ_DEFS}"'
     ([$st[1:][] | {(.key): .number}] | add // {}) as $m
-    | elem($k) as $e
-    | if $k == "phase" then [] else [$e.depends_on[] | $m[.]] + $e.depends_on_issues end
-    | if any(.[]; type != "number") then error("依存先の番号が状態ファイルに無い") else unique end' "${SPEC_SNAP}") \
+    | expdeps($k; $m)' "${SPEC_SNAP}") \
     || die 3 "${key} の依存先の番号を組み立てられません。"
   # 本文の 1 行目に起票マーカーと空行を置く（update-issue-tree が起票途中の孤児を黙って Phase へ紐付けないための目印）。
   # ROOT_NUMBER・PHASE は引数検証済みの正整数、key は本スクリプトが作る phase|cI|cI.sJ だけ。#N・依存の語・タスク ID 形を

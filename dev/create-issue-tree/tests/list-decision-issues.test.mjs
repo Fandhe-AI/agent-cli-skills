@@ -46,7 +46,7 @@ function setup(d) {
 }
 const ghCalls = (ctx) => readFileSync(ctx.logPath, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
 
-function run(d, { args = ['--root', String(ROOT)], bash = BASH_IN_PATH, path = true } = {}) {
+function run(d, { args = ['--root', String(ROOT), '--repo', 'github.com/o/r'], bash = BASH_IN_PATH, path = true } = {}) {
   const ctx = setup(d)
   try {
     const e = {}
@@ -159,7 +159,7 @@ test('停止: sub_issues の取得失敗・ラベルの型の崩れ・要素の 
 })
 
 test('停止: 引数が不正なら gh を 1 回も呼ばずに exit 1', () => {
-  for (const args of [[], ['--root', '0'], ['--root', 'abc'], ['--root', '1; echo x'], ['--root', '1', '--root', '2'], ['--x', '1'], ['--root']]) {
+  for (const args of [[], ['--root', '0'], ['--root', 'abc'], ['--root', '1; echo x'], ['--root', '1', '--root', '2'], ['--x', '1'], ['--root'], ['--root', '100'], ['--root', '100', '--repo'], ['--root', '100', '--repo', 'o/r'], ['--root', '100', '--repo', 'github.com/o/r', '--repo', 'github.com/o/r'], ['--root', '100', '--repo', 'github.com/o/..'], ['--root', '100', '--repo', 'github.com/o/r; echo x']]) {
     const r = run(db(), { args })
     assert.equal(r.status, 1, JSON.stringify(args))
     assert.deepEqual(r.calls, [])
@@ -170,4 +170,14 @@ test('停止: gh が無ければ exit 2', () => {
   const r = run(db(), { path: false })
   assert.notEqual(r.status, 0)
   assert.ok([2, 127].includes(r.status) || r.stderr.length > 0)
+})
+
+test('--repo を渡した対象リポジトリだけを読む: gh repo view を呼ばず、別リポジトリを指す --repo はそのリポジトリの API を読む', () => {
+  const ok = run(db())
+  assert.equal(ok.status, 0, ok.stderr)
+  assert.ok(!ok.calls.some((c) => c[0] === 'repo'), 'gh repo view を呼ばない')
+  const other = run(db(), { args: ['--root', String(ROOT), '--repo', 'github.com/x/y'] })
+  assert.notEqual(other.status, 0)
+  assert.equal(other.stdout, '')
+  assert.ok(other.calls.some((c) => c.join(' ').includes('repos/x/y/issues/100')), '--repo の値のリポジトリを読む')
 })

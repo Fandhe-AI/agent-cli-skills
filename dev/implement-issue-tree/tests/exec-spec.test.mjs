@@ -182,6 +182,12 @@ const stages = [
     prompt: async () => m.observeGatePrompt({ mode: 'policy-paths', pr: 7, allow: ['docs/', 'skills/a-b'] }, '方針パス変更', 'n0nce7'),
   },
   {
+    name: 'merge:fix-overlap（observe-pr.sh --mode fix-overlap・--from の sha）',
+    label: 'merge:fix-overlap',
+    script: 'observe-pr.sh', ret: 'envelope', stdin: false,
+    prompt: async () => m.observeGatePrompt({ mode: 'fix-overlap', pr: 7, from: 'b'.repeat(40) }, '同じ行への指摘', 'n0nce8'),
+  },
+  {
     name: 'merge:optin-record（observe-pr.sh --mode optin-record・引用符つきの引数）',
     label: 'merge:optin-record',
     script: 'observe-pr.sh', ret: 'envelope', stdin: false,
@@ -307,7 +313,7 @@ test('全体の流れ: 仕様を持つ呼び出しは対象の label だけで�
   })
   const allowed = [
     /^state:/, /^script-hash-precheck$/, /^plan:issue-tree-release$/, /^free:#/, /^worktree:(absent|sweep|residual-bytes|free-disk-bytes)/,
-    /^detect:external-checks$/, /^plan:skip-labels/, /^merge:(added-files|policy-paths|optin-record)/,
+    /^detect:external-checks$/, /^plan:skip-labels/, /^merge:(added-files|policy-paths|fix-overlap|optin-record)/,
   ]
   const withSpec = ran.filter((c) => specOf(c.prompt) !== null)
   assert.ok(withSpec.length >= 3, `仕様つきの呼び出しが少なすぎる（${withSpec.length}）`)

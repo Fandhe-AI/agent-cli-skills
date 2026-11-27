@@ -85,6 +85,18 @@ export function policyPathsReply(prompt, over = {}) {
   })
 }
 
+// 同じ行への指摘の連鎖ゲート（observe-pr.sh --mode fix-overlap。Issue #910）への正直な応答。コマンドの --pr / --from から入力のハッシュを作る
+// （repo は空の args を前提）。over で重なり・compare の語彙などを差し替えられる
+export function fixOverlapReply(prompt, over = {}) {
+  const pr = /--pr (\d+)/.exec(prompt)[1]
+  const from = /--from ([0-9a-f]{40})/.exec(prompt)[1]
+  const input = ['observe-pr', 'fix-overlap', pr, '', '', '', '', '', '', from].join('\n')
+  return makeEnvelope(nonceOf(prompt), {
+    mode: 'fix-overlap', inputSha256: inputSha256(input), outcome: 'observed', err: 0, state: 'OPEN', headSha: 'c'.repeat(40), compare: 'ahead',
+    newThreads: 0, overlap: 0, truncated: 0, threadIds: [], ...over,
+  })
+}
+
 // ---- repo-scan.sh（外部チェック App の観測・対象外ラベルの取得）----
 // 入力の束縛 inputSha256 は sha256("repo-scan\n" + mode + "\n" + repo + 残りの欄を "\n" で連結)。ホスト・スクリプトの実装とは独立に計算する。
 // skip-labels の残りの欄は [ノード番号のカンマ区切り（--numbers。Issue #807）, ...ラベル]。skipLabelsInputSha256 が組み立てる
