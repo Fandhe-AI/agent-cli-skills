@@ -138,6 +138,12 @@ export function registerHumanResultTests(bash) {
     assert.deepEqual(verdictOf(run(bash, s, base())), { comment: 10, n: 5, verdict: 'success' })
   })
 
+  t('App の login（[bot] 接尾辞）の assignee・書き手は文字種検査で落ちず、結果が読める', () => {
+    const s = makeStub(); s.issue(5, { assignees: ['copilot[bot]'] })
+    s.comments(5, [[cm('copilot[bot]', '結果: 成功', { id: 10 })]])
+    assert.deepEqual(verdictOf(run(bash, s, base())), { comment: 10, n: 5, verdict: 'success' })
+  })
+
   t('assignee でない書き手の新しいコメントは無視され、assignee の結果が残る', () => {
     const s = makeStub(); s.issue(5)
     s.comments(5, [[cm('alice', '結果: 失敗', { id: 10 }), cm('mallory', '結果: 成功', { id: 20 })]])

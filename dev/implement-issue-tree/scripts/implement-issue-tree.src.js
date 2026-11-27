@@ -2247,7 +2247,7 @@ function notifyBlockedPrompt(root, w) {
     `gh issue comment ${root}${repoArg ? ` -R ${repoArg}` : ''} --body "$(cat <<'NBEOF'`,
     '## implement-issue-tree: 待機中の issue',
     ...rows,
-    '前提の close か対象外ラベルの除去の後に再実行すると着手する。',
+    '前提の close か対象外ラベルの除去の後に再実行すると着手する。人の作業の結果待ちは、担当者が新しい「結果: 成功」コメントを付けた後に再実行すると着手する（人の作業の issue は閉じたままでよい）。',
     'NBEOF',
     ')"',
     '成功なら ok: true、失敗なら false。',
