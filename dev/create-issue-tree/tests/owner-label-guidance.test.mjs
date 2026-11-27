@@ -1005,6 +1005,39 @@ contract('混在タスクは準備 → 人の作業 → 反映の 3 段に分け
   ['- **混在タスクの分割:** ', '- **混在タスクの分割:** 人とエージェントの協働は `owner:joint` とする。'],
 ])
 
+contract('反映が粒度基準を超えるときは sub-issue に分け、依存と反映の雛形は各 sub に書き、例の構造も揃う', (md) => {
+  const b = mixedBullet(md)
+  assert.match(b, /反映が粒度基準を超えるときは、反映の子 issue を Phase 親の直下に置いたまま sub-issue に分ける。/)
+  assert.match(b, /人の作業への依存は各 sub-issue の `depends_on` に書き、反映の雛形の節（Step 4）も各 sub-issue の本文に入れる。/)
+  assert.match(b, /反映の子 issue 自身には owner も依存も書かない/)
+  const s4 = step(md, 4)
+  assert.match(s4, /粒度基準を超える反映〔`"c1"`〕を sub-issue に分けたので/)
+  // spec の例: 人の作業へ依存する sub の親 child は owner も依存も雛形も持たない
+  const spec = JSON.parse(fences(s4).find((f) => f.lang === 'json' && /"children"/.test(f.body)).body)
+  const kids = spec.children
+  const humanIdx = kids.map((k, i) => (k.owner === 'owner:human' ? i : -1)).filter((i) => i >= 0)
+  assert.ok(humanIdx.length > 0, '例に人の作業が無い')
+  let checked = 0
+  kids.forEach((k, i) => {
+    for (const [j, sub] of (k.subs || []).entries()) {
+      if ((sub.depends_on || []).some((d) => humanIdx.some((h) => d === `c${h}`))) {
+        checked++
+        assert.ok(!k.owner, `反映の親 c${i} が owner を持つ`)
+        assert.ok(!(k.depends_on || []).length, `反映の親 c${i} が依存を持つ`)
+        assert.ok(!/## 人の作業の結果/.test(k.body || ''), `反映の親 c${i} が雛形を持つ`)
+        assert.match(sub.body, /## 人の作業の結果/, `c${i}.s${j} が反映の雛形を持たない`)
+      }
+    }
+  })
+  assert.ok(checked > 0, '人の作業へ依存する sub が例に無い')
+}, [
+  ['反映が粒度基準を超えるときは、反映の子 issue を Phase 親の直下に置いたまま sub-issue に分ける。', ''],
+  ['人の作業への依存は各 sub-issue の `depends_on` に書き、', '人の作業への依存は反映の子 issue の `depends_on` に書き、'],
+  ['反映の子 issue 自身には owner も依存も書かない', ''],
+  ['粒度基準を超える反映〔`"c1"`〕を sub-issue に分けたので', ''],
+  ['      "owner": "",\n      "subs": [', '      "owner": "",\n      "depends_on": ["c0"],\n      "subs": ['],
+])
+
 contract('並べる先: Phase ありは各 Phase 親の直下、Phase なしでも Phase 1 の親を設けてその直下に並べ、ルート直下には直接並べない', (md) => {
   const b = mixedBullet(md)
   assert.match(b, /並べる先は、Phase を設ける場合は各 Phase 親の直下、/)
