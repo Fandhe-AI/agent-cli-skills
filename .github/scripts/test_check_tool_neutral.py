@@ -152,6 +152,8 @@ class CheckToolNeutralTest(unittest.TestCase):
             "jp": "実行はskills/x/scripts/a.sh\n",
             "dotslash": "bash ./.claude/skills/x/scripts/a.sh\n",
             "once": "`.agents/skills/x/scripts/a.sh`\n",
+            "quoted_rel_space": 'bash "skills/x/scripts/a.sh" "/opt/a b/c"\n',
+            "quoted_abs_then_rel": 'bash "/opt/a b/c" skills/x/scripts/a.sh\n',
         }
         for name, text in cases.items():
             with self.subTest(name):
@@ -192,6 +194,9 @@ class CheckToolNeutralTest(unittest.TestCase):
             "skills/x/references/a.md",
             "scripts/a.sh",
             "../skills/x/scripts/a.sh",
+            'bash "/opt/shared skills/x/scripts/a.sh"',
+            "bash '/opt/shared skills/x/scripts/a.sh'",
+            'bash "$HOME/my skills/x/scripts/a.sh"',
         ]
         for line in lines:
             with self.subTest(line):

@@ -41,6 +41,9 @@ MARKER='<!-- tool-neutral: allow -->'
 # ./ は 1 段だけ許す。././・//・変数前置き等の別表記は対象外（規約に明記）。
 CWD_SCRIPT_RE='(^|[^A-Za-z0-9_./~$}-])(\./)?(\.agents/|\.claude/)?skills/[^/[:space:]]+/scripts/'
 CWD_SCRIPT_LABEL='cwd-relative script path'
+# 引用符で囲まれた絶対パス（/・~・$ 始まり）は空白を含み得る。内側の空白を開始境界と
+# 誤認しないよう、照合前に行から取り除く。引用符つきの cwd 相対パスは残るので検出される。
+CWD_QUOTED_ABS_SED='s/"[/~$][^"]*"//g; s/'"'"'[/~$][^'"'"']*'"'"'//g'
 TAB="$(printf '\t')"
 NL='
 '
@@ -142,7 +145,9 @@ while IFS= read -r dir; do
     [ -n "${file}" ] || continue
     # 3: 許可マーカーを見ない独立した段。grep の exit 2 以上は検出なしに倒さない。
     rc=0
-    cwd_hits="$(grep -nE -e "${CWD_SCRIPT_RE}" "${file}")" || rc=$?
+    cwd_lines="$(sed -E -e "${CWD_QUOTED_ABS_SED}" "${file}")" \
+      || die "cwd 相対パスの前処理 sed が失敗: ${file}"
+    cwd_hits="$(printf '%s\n' "${cwd_lines}" | grep -nE -e "${CWD_SCRIPT_RE}")" || rc=$?
     if [ "${rc}" -eq 0 ]; then
       while IFS= read -r hit; do
         [ -n "${hit}" ] || continue
