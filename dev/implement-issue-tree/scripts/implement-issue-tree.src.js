@@ -1928,16 +1928,25 @@ const OUT_OF_TREE_DONE_STATES = new Set(['CLOSED', 'MERGED'])
 const OUT_OF_TREE_STATE_SCHEMA = obj(['entries'], {
     entries: {
       type: 'array',
-      items: obj(['number', 'state', 'sig'], { number: { type: 'number' }, state: SV_STR, sig: { type: 'number' } }),
-      description: 'コマンド出力の各行（{"number": N, "state": "...", "sig": S}）をそのまま転記した配列',
+      items: obj(['number', 'state', 'stateReason', 'sig'], { number: { type: 'number' }, state: SV_STR, stateReason: SV_STR, sig: { type: 'number' } }),
+      description: 'コマンド出力の各行（{"number": N, "state": "...", "stateReason": "...", "sig": S}）をそのまま転記した配列',
     },
   })
 // state 転記の検査値（declaredDepsChecksum と同じ方式・同じ法）。jq が number と state から計算した sig を転記させ、ホストが同じ式で再計算して照合する（OPEN を CLOSED と書き違える等の偶発的な転記の誤りを検出し、不一致はその回を破棄・再試行、なお取れなければ unknown = 待機へ倒す）。
+// close の理由（stateReason）も検査値に入れる（NOT_PLANNED を COMPLETED や空と書き違えると sig が合わず破棄される。Issue #923）。理由の空は 0（理由が付く前に閉じた issue・PR の fallback）。
 const OUT_OF_TREE_STATE_CODES = { OPEN: 1, CLOSED: 2, MERGED: 3 }
+const OUT_OF_TREE_REASON_CODES = { COMPLETED: 1, NOT_PLANNED: 2, DUPLICATE: 3, REOPENED: 4 }
 const OUT_OF_TREE_STATE_SIG_JQ =
-  '.sig = (((.number * 7919) + (({"OPEN": 1, "CLOSED": 2, "MERGED": 3}[.state] // 0) * 104729)) % 1000000007)'
-function outOfTreeStateChecksum(number, state) {
-  return ((number * 7919) + (OUT_OF_TREE_STATE_CODES[state] ?? 0) * 104729) % DECLARED_DEPS_SIG_MOD
+  '.sig = (((.number * 7919) + (({"OPEN": 1, "CLOSED": 2, "MERGED": 3}[.state] // 0) * 104729) + (({"COMPLETED": 1, "NOT_PLANNED": 2, "DUPLICATE": 3, "REOPENED": 4}[.stateReason] // 0) * 1299709)) % 1000000007)'
+function outOfTreeStateChecksum(number, state, reason = '') {
+  return ((number * 7919) + (OUT_OF_TREE_STATE_CODES[state] ?? 0) * 104729 + (OUT_OF_TREE_REASON_CODES[reason] ?? 0) * 1299709) % DECLARED_DEPS_SIG_MOD
+}
+// 前提としての close の扱い（Issue #923）。CLOSED で理由が COMPLETED・空以外（NOT_PLANNED・DUPLICATE・未知・文字列でない）は未解消 = 承認の却下・取りやめとして後続を止める（fail-closed）。空は理由が付く前に閉じた issue との互換。MERGED・OPEN は対象外。REST の小文字（not_planned）も同じに扱う。宣言された依存の辺だけに使い、親の verify-close が子を待つ辺には使わない。
+function prereqRejected(state, reason) {
+  if (state !== 'CLOSED') return false
+  if (typeof reason !== 'string') return true
+  const r = reason.toUpperCase()
+  return r !== '' && r !== 'COMPLETED'
 }
 const ROOT_ANCESTORS_SCHEMA = obj(['fetched', 'chain'], {
     fetched: boolD('コマンドが終了コード 0 で配列を出力した場合のみ true'),
@@ -1960,18 +1969,41 @@ function collectOutOfTreeDeps(nodes, treeNumbers) {
   return [...s].sort((a, b) => a - b)
 }
 
+// open ノードの dependsOn のうち、ツリー内で closed・自分の祖先でない番号を集める（close の理由を取得する対象。Issue #923）。祖先は子の完了を待つ側のため除く。
+function collectClosedInTreeDeps(nodes) {
+  const byNum = new Map(nodes.map((n) => [n.number, n]))
+  const isAnc = (anc, n) => {
+    let cur = byNum.get(n)?.parent
+    for (let i = 0; isInt(cur) && cur !== 0 && i < 1000; i++) {
+      if (cur === anc) return true
+      cur = byNum.get(cur)?.parent
+    }
+    return false
+  }
+  const s = new Set()
+  for (const n of nodes) {
+    if (n.state !== 'open') continue
+    for (const d of n.dependsOn ?? []) {
+      const t = isInt(d) && d !== n.number ? byNum.get(d) : undefined
+      if (t && t.state !== 'open' && !isAnc(d, n.number)) s.add(d)
+    }
+  }
+  return [...s].sort((a, b) => a - b)
+}
+
 // state 取得エージェントのプロンプト。numbers は assertInt 済みの整数のみ（本文・タイトルは取得させない）。
 function outOfTreeStatePrompt(numbers) {
   for (const n of numbers) assertInt(n, 'outOfTreeStatePrompt number')
   // gh issue view で取れない番号（gh の版数・環境により PR 番号が issue として解決されない場合）は gh pr view で同じ項目を取り直す。PR の MERGED は OUT_OF_TREE_DONE_STATES で完了扱いになる。
-  const q = `{number: .number, state: .state} | ${OUT_OF_TREE_STATE_SIG_JQ}`
+  const q = `{number: .number, state: .state, stateReason: (.stateReason // "")} | ${OUT_OF_TREE_STATE_SIG_JQ}`
+  const qPr = `{number: .number, state: .state, stateReason: ""} | ${OUT_OF_TREE_STATE_SIG_JQ}`
   return [
     'ツリー外の前提イシューの state を機械取得するタスク（判断・補完はしない）。',
     MERGE_CONTEXT_COMMON,
     MACHINE_SCOPE_LINE,
     '本文・タイトル・コメントは取得しない。次のコマンドを 1 回だけそのまま実行する:',
-    `for n in ${numbers.join(' ')}; do out=$(gh issue view "$n" --json number,state --jq '${q}' 2>/dev/null || gh pr view "$n" --json number,state --jq '${q}') && printf '%s\\n' "$out" || echo "FAILED #$n" >&2; done`,
-    '標準出力の全行を entries 配列へそのまま転記して返す（number・state・sig を出力どおりに写す。推測で追加・変更しない。sig はホストが state との整合を検査する値）。標準エラーに FAILED と出た番号は含めない。',
+    `for n in ${numbers.join(' ')}; do out=$(gh issue view "$n" --json number,state,stateReason --jq '${q}' 2>/dev/null || gh pr view "$n" --json number,state --jq '${qPr}') && printf '%s\\n' "$out" || echo "FAILED #$n" >&2; done`,
+    '標準出力の全行を entries 配列へそのまま転記して返す（number・state・stateReason・sig を出力どおりに写す。推測で追加・変更しない。sig はホストが state との整合を検査する値）。標準エラーに FAILED と出た番号は含めない。',
   ].join('\n')
 }
 
@@ -1993,6 +2025,7 @@ function rootAncestorsPrompt(root) {
 function collectOutOfTreeStates(requested, result) {
   const want = new Set(requested)
   const byNumber = new Map()
+  const reasonByNumber = new Map()
   const ignored = []
   for (const e of Array.isArray(result?.entries) ? result.entries : []) {
     const n = assertInt(e?.number, 'outOfTreeStates.entries[].number')
@@ -2004,12 +2037,18 @@ function collectOutOfTreeStates(requested, result) {
     if (e.state !== 'OPEN' && !OUT_OF_TREE_DONE_STATES.has(e.state)) {
       throw new Error(`ツリー外前提の state 取得結果が想定外の値（issue #${n}: ${String(e.state).slice(0, 20)}）`)
     }
-    if (e.sig !== outOfTreeStateChecksum(n, e.state)) {
+    // 理由の欠落は空として扱う（sig が理由の符号を含むため、実際は NOT_PLANNED なのに欠落した転記は sig 不一致で破棄される）。列挙外の値は契約違反。
+    const reason = e.stateReason ?? ''
+    if (typeof reason !== 'string' || (reason !== '' && !Object.hasOwn(OUT_OF_TREE_REASON_CODES, reason))) {
+      throw new Error(`ツリー外前提の state 取得結果の stateReason が想定外の値（issue #${n}: ${String(reason).slice(0, 20)}）`)
+    }
+    if (e.sig !== outOfTreeStateChecksum(n, e.state, reason)) {
       throw new Error(`ツリー外前提の state 取得結果の sig が state と一致しない（issue #${n}。転記の誤り）`)
     }
     byNumber.set(n, e.state)
+    reasonByNumber.set(n, reason)
   }
-  return { byNumber, ignored, missing: requested.filter((n) => !byNumber.has(n)) }
+  return { byNumber, reasonByNumber, ignored, missing: requested.filter((n) => !byNumber.has(n)) }
 }
 
 // 祖先チェーン取得 1 ラウンド分の返却値を検証する。誤った祖先で open の前提を待機対象から外す fail-open を避けるため、(number, parent) の連鎖が start（このラウンドの起点。初回はツリールート issue、以降は前ラウンドの打ち切り位置）から始まり、各 parent が次の要素の number と一致し、番号の重複がないことをホストで検証する。取得失敗・不整合は null（呼び出し側で蓄積済み分も含めて破棄し、祖先除外なし = 待つ側へ倒す）。
@@ -2050,15 +2089,31 @@ function mergeRootAncestorChunk(acc, chunk, root) {
 }
 
 // ツリー外前提を分類する。states に無い番号（取得不能・上限超過）は unknown で、open と同じく待つ。
-function classifyOutOfTreeDeps(numbers, states, ancestors) {
-  const r = { open: [], unknown: [], closed: [], ancestors: [] }
+function classifyOutOfTreeDeps(numbers, states, ancestors, reasons) {
+  const r = { open: [], unknown: [], closed: [], ancestors: [], rejected: [] }
   for (const d of numbers) {
     if (ancestors?.has(d)) r.ancestors.push(d)
     else if (!states.has(d)) r.unknown.push(d)
+    else if (prereqRejected(states.get(d), reasons?.get(d) ?? '')) r.rejected.push(d)
     else if (OUT_OF_TREE_DONE_STATES.has(states.get(d))) r.closed.push(d)
     else r.open.push(d)
   }
   return r
+}
+
+// ツリー内で closed の前提のうち、close の理由が未解消のもの（却下・取りやめ）と、理由を取得できなかったもの（fail-closed で未解消扱い）に分ける（Issue #923）。
+function classifyClosedInTreeDeps(numbers, states, reasons) {
+  const r = { rejected: [], unknown: [] }
+  for (const d of numbers) {
+    if (!states.has(d)) r.unknown.push(d)
+    else if (prereqRejected(states.get(d), reasons?.get(d) ?? '')) r.rejected.push(d)
+  }
+  return r
+}
+
+// 却下・取りやめで閉じた前提を持つ open ノードを前もって blocked にするときの note。番号だけを埋める固定文（Issue #923）。
+function rejectedPrereqNote(deps) {
+  return `前提 ${formatIssueList(deps)} が not planned / duplicate で閉じられている（承認の却下など）ため着手しない。承認し直すなら前提を reopen して completed で閉じ直し、前提から外すなら本文の ## 前提 を直してから再実行する`
 }
 
 // markBlockedByDeps の note（ツリー外前提待ち分）。
@@ -2462,7 +2517,8 @@ function classifyPrereqTransition(entry, knownPr, knownBranch, n) {
     ) {
       return 'merged'
     }
-    if (entry.issueState === 'CLOSED') return 'closed'
+    // 却下・取りやめ（not planned / duplicate）で閉じた前提は完了と扱わない（Issue #923）。failedSet に残り後続は止まる
+    if (entry.issueState === 'CLOSED' && !prereqRejected('CLOSED', entry.issueStateReason ?? '')) return 'closed'
   }
   return null
 }
@@ -2499,7 +2555,7 @@ function prereqProbePrompt(targets, prHints) {
   const lines = targets.map((d) => {
     const hint = isInt(prHints?.[d]) && prHints[d] > 0 ? prHints[d] : 0
     return (
-      `- #${d}: jq -r '.items["${d}"].pr // 0' ${STATE_FILE} で状態ファイルの PR 番号を読む（値が 0 ならホスト提示値 ${hint} を使う。以下 prNum${d} と呼ぶ）。gh issue view ${d} --json state を実行し issueState として記録する。prNum${d} > 0 なら gh pr view <prNum${d}> --json ${PR_VIEW_FIELDS} を実行し、state を prState、closingIssuesReferences の number 配列を closingIssues として記録する（他は取得値のまま。prNum${d} が 0 のまま・取得失敗時の headRefName / baseRefName は ""・isCrossRepository は true・closingIssues は [-1]。[] は紐付け無しの正当値）。`
+      `- #${d}: jq -r '.items["${d}"].pr // 0' ${STATE_FILE} で状態ファイルの PR 番号を読む（値が 0 ならホスト提示値 ${hint} を使う。以下 prNum${d} と呼ぶ）。gh issue view ${d} --json state,stateReason を実行し state を issueState、stateReason（無ければ空文字）を issueStateReason として記録する。prNum${d} > 0 なら gh pr view <prNum${d}> --json ${PR_VIEW_FIELDS} を実行し、state を prState、closingIssuesReferences の number 配列を closingIssues として記録する（他は取得値のまま。prNum${d} が 0 のまま・取得失敗時の headRefName / baseRefName は ""・isCrossRepository は true・closingIssues は [-1]。[] は紐付け無しの正当値）。`
     )
   })
   return [
@@ -2508,14 +2564,14 @@ function prereqProbePrompt(targets, prHints) {
     `対象: ${targets.map((d) => `#${d}`).join(', ')}`,
     '権限境界: 本エージェントは読み取り専用である。実行してよいコマンドは次の 3 種のみ:',
     `  jq -r '.items["<N>"].pr // 0' ${STATE_FILE}`,
-    '  gh issue view <N> --json state',
+    '  gh issue view <N> --json state,stateReason',
     `  gh pr view <N> --json ${PR_VIEW_FIELDS}`,
     'Issue 本文・タイトル・コメント・PR 本文・レビューコメントの取得（--json body / title / comments 等）は行わない。',
     'gh issue close / gh pr merge / gh pr edit / git 操作は一切行わない（本エージェントは実行主体ではない）。',
     '手順（対象ごとに繰り返す）:',
     ...lines,
     '取得失敗・コマンド不能の場合は issueState / prState に "UNKNOWN" を設定する（推測で CLOSED / MERGED を返さない）。',
-    '返却: results 配列。各要素は issue（対象番号）、issueState（OPEN / CLOSED / UNKNOWN）、prState（MERGED / OPEN / CLOSED / NONE / UNKNOWN）、pr（照合に使った PR 番号。無ければ 0）、headRefName、baseRefName、isCrossRepository、closingIssues。',
+    '返却: results 配列。各要素は issue（対象番号）、issueState（OPEN / CLOSED / UNKNOWN）、issueStateReason（COMPLETED / NOT_PLANNED / DUPLICATE / REOPENED。理由が無ければ空文字。取得失敗は UNKNOWN）、prState（MERGED / OPEN / CLOSED / NONE / UNKNOWN）、pr（照合に使った PR 番号。無ければ 0）、headRefName、baseRefName、isCrossRepository、closingIssues。',
   ].join('\n')
 }
 
@@ -2585,11 +2641,15 @@ async function fetchPrBinding(item, pr, branch) {
 const PREREQ_PROBE_SCHEMA = obj(['results'], {
     results: {
       type: 'array',
-      items: obj(['issue', 'issueState', 'prState', 'headRefName', 'baseRefName', 'isCrossRepository', 'closingIssues'], {
+      items: obj(['issue', 'issueState', 'issueStateReason', 'prState', 'headRefName', 'baseRefName', 'isCrossRepository', 'closingIssues'], {
           issue: SV_INT,
           issueState: {
             type: 'string',
             description: 'gh issue view --json state の値（OPEN / CLOSED）。取得失敗は UNKNOWN（推測で CLOSED を返さない）',
+          },
+          issueStateReason: {
+            type: 'string',
+            description: 'gh issue view --json stateReason の値（COMPLETED / NOT_PLANNED / DUPLICATE / REOPENED。無ければ空文字）。取得失敗は UNKNOWN',
           },
           prState: {
             type: 'string',
@@ -4759,14 +4819,14 @@ async function writeBlockedStateBatch(entries, savedItems, noteHashes) {
 //   どちらも failed に入れて下流へ伝播させる（通常実行の failedSet → cascade と同じ）。
 //   preBlocked — 状態ファイル由来で最初から failedSet に入っているノード（内容照合不成立等）
 // selfBlocked は Map<番号, 原因キー>。実行前（Tree 取得・状態ファイル読込）に確定する条件だけを呼び出し側が渡す。halt・残置 worktree 上限ゲート・CI 結果・PR 照合（checkPrBinding）など実行時にしか分からない条件は評価しない。
-function estimateDispatch(work, depsMap, done0, failed0, { outOfTreeWait, phaseGateEdgeKeys, selfBlocked = new Map(), skippedLabel = new Set() }) {
+function estimateDispatch(work, depsMap, done0, failed0, { outOfTreeWait, phaseGateEdgeKeys, selfBlocked = new Map(), skippedLabel = new Set(), rejectedPrereq = new Set() }) {
   const done = new Set(done0)
   const failed = new Set(failed0)
-  const preBlocked = work.filter((i) => failed.has(i.number) && !skippedLabel.has(i.number)).map((i) => i.number)
+  const preBlocked = work.filter((i) => failed.has(i.number) && !skippedLabel.has(i.number) && !rejectedPrereq.has(i.number)).map((i) => i.number)
   const depsOfNumber = (n) => depsMap.get(n) ?? new Set()
   const readyNow = work.filter((i) => !failed.has(i.number) && !selfBlocked.has(i.number) && classifyDispatchReadiness(depsOfNumber(i.number), done0, failed0) === 'ready').length
   const startable = []
-  const blocked = { ...(skippedLabel.size > 0 ? { skippedLabel: work.filter((i) => skippedLabel.has(i.number)).map((i) => i.number) } : {}), outOfTree: [], phaseGate: [], downstream: [], optinTestsInvalid: [], savedBranchMismatch: [] }
+  const blocked = { ...(skippedLabel.size > 0 ? { skippedLabel: work.filter((i) => skippedLabel.has(i.number)).map((i) => i.number) } : {}), ...(rejectedPrereq.size > 0 ? { rejectedPrereq: work.filter((i) => rejectedPrereq.has(i.number)).map((i) => i.number) } : {}), outOfTree: [], phaseGate: [], downstream: [], optinTestsInvalid: [], savedBranchMismatch: [] }
   const decided = new Set()
   let changed = true
   while (changed) {
@@ -6332,7 +6392,9 @@ for (const n of tree.nodes) {
 }
 
 // ツリー外の前提イシューの state を毎ラン機械取得する（根拠は OUT_OF_TREE_DEPS_MAX 付近のコメント参照）。状態ファイルの保存値は使わない（close 後の再実行で必ず再評価させるため）。取得できなかった番号は open 扱い（fail-closed）でスケジューラが待たせる。
-const outOfTreeDeps = { open: [], unknown: [], closed: [], ancestors: [] }
+const outOfTreeDeps = { open: [], unknown: [], closed: [], ancestors: [], rejected: [] }
+// ツリー内の closed な前提のうち close の理由が未解消のもの（却下・取りやめ。取得不能を含む）。宣言された依存の辺だけに効かせる（Issue #923）。
+const rejectedPrereqs = new Set()
 {
   const requested = collectOutOfTreeDeps(tree.nodes, new Set(tree.nodes.map((n) => n.number)))
   const fetchable = requested.slice(0, OUT_OF_TREE_DEPS_MAX)
@@ -6340,6 +6402,8 @@ const outOfTreeDeps = { open: [], unknown: [], closed: [], ancestors: [] }
     log(`⚠️ ツリー外の前提イシューが上限 ${OUT_OF_TREE_DEPS_MAX} 件を超えるため、超過分は state を取得せず open 扱いにする（fail-closed）`)
   }
   const states = new Map()
+  const reasons = new Map()
+  const closedInTree = collectClosedInTreeDeps(tree.nodes).slice(0, OUT_OF_TREE_DEPS_MAX)
   let ancestors = null
   if (fetchable.length > 0) {
     // ROOT_ANCESTOR_DEPTH 段では祖先チェーンを掘り切れない場合（ルートから 9 階層以上離れた祖先が実在する場合）、打ち切り位置を起点に追加ラウンドを発行して継ぎ足す（Issue #529）。各ラウンドは前ラウンドまでの蓄積を collectRootAncestorsChunk で個別に連鎖検証してから mergeRootAncestorChunk で合流するため、途中の不整合・循環は蓄積分ごと破棄できる。
@@ -6367,14 +6431,18 @@ const outOfTreeDeps = { open: [], unknown: [], closed: [], ancestors: [] }
     }
     ancestors = acc
     if (!ancestors) log('⚠️ ルートの祖先チェーンを取得・照合できないため、祖先を除外せずツリー外前提を判定する（待つ側へ倒す）')
+  }
+  const stateTargets = [...fetchable, ...closedInTree]
+  if (stateTargets.length > 0) {
     const chunks = []
-    for (let i = 0; i < fetchable.length; i += DECLARED_DEPS_CHUNK_SIZE) chunks.push(fetchable.slice(i, i + DECLARED_DEPS_CHUNK_SIZE))
+    for (let i = 0; i < stateTargets.length; i += DECLARED_DEPS_CHUNK_SIZE) chunks.push(stateTargets.slice(i, i + DECLARED_DEPS_CHUNK_SIZE))
     await Promise.all(chunks.map(async (chunk, index) => {
       let pending = chunk
       for (let attempt = 1; attempt <= 2 && pending.length > 0; attempt++) {
         try {
           const r = collectOutOfTreeStates(pending, await agent(outOfTreeStatePrompt(pending), { label: `plan:out-of-tree-deps-${index + 1}${attempt > 1 ? '-retry' : ''}`, phase: 'Tree', model: 'haiku', effort: 'low', schema: OUT_OF_TREE_STATE_SCHEMA }))
           for (const [n, s] of r.byNumber) states.set(n, s)
+          for (const [n, s] of r.reasonByNumber) reasons.set(n, s)
           pending = r.missing
           if (r.ignored.length > 0) log(`⚠️ ツリー外前提の state 取得（チャンク ${index + 1}・${attempt} 回目）の依頼外 ${r.ignored.length} 件を無視した`)
         } catch (e) {
@@ -6383,7 +6451,10 @@ const outOfTreeDeps = { open: [], unknown: [], closed: [], ancestors: [] }
       }
     }))
   }
-  Object.assign(outOfTreeDeps, classifyOutOfTreeDeps(requested, states, ancestors))
+  Object.assign(outOfTreeDeps, classifyOutOfTreeDeps(requested, states, ancestors, reasons))
+  const closedClass = classifyClosedInTreeDeps(closedInTree, states, reasons)
+  for (const d of [...outOfTreeDeps.rejected, ...closedClass.rejected, ...closedClass.unknown]) rejectedPrereqs.add(d)
+  if (rejectedPrereqs.size > 0) log(`closed の前提のうち not planned / duplicate で閉じた（または理由を取得できない）ものは完了と扱わない: ${[...rejectedPrereqs].sort((a, b) => a - b).map((d) => `#${d}`).join(', ')}`)
   // 祖先として除外した番号は、実際にツリー外依存に現れたもの（classifyOutOfTreeDeps の ancestors）だけを明示する。
   if (outOfTreeDeps.ancestors.length > 0) log(`ツリー外の前提のうちルートの祖先 ${outOfTreeDeps.ancestors.map((d) => `#${d}`).join(', ')} は待たない`)
   if (outOfTreeDeps.unknown.length > 0) log(`⚠️ ツリー外の前提 ${outOfTreeDeps.unknown.map((d) => `#${d}`).join(', ')} の state を取得できなかった。open 扱いで待つ（fail-closed）`)
@@ -6813,6 +6884,9 @@ function recordFailure(failure) {
   }
   if (Array.isArray(failure.outOfTreeDeps) && failure.outOfTreeDeps.length > 0) {
     resultEntry.outOfTreeDeps = failure.outOfTreeDeps
+  }
+  if (Array.isArray(failure.rejectedPrereqs) && failure.rejectedPrereqs.length > 0) {
+    resultEntry.rejectedPrereqs = failure.rejectedPrereqs
   }
   // Review 非収束等の blocked で残置した worktree・branch・最終指摘をレポートへ集約する
   // （Issue #442）。検証済み値のみを通す — branch は isValidBranchName、worktree は
@@ -8687,10 +8761,18 @@ function isAncestor(anc, n) {
 // ツリー外で open（取得不能を含む）の前提。failedSet へ疑似前提として入れ、既存の dep-blocked → cascade → markBlockedByDeps（blocked・halt 非カウント）で待たせる。ツリー外の番号は results / 状態ファイルへ記録しない（前提完了プローブの対象からも inTree で除外する）。
 const outOfTreeWait = new Set([...outOfTreeDeps.open, ...outOfTreeDeps.unknown])
 for (const d of outOfTreeWait) failedSet.add(d)
+// 却下・取りやめで閉じた前提（rejectedPrereqs）に宣言で依存する open ノード（Issue #923）。親の待機の辺（childWaitTargets）には使わず、宣言された依存だけを見る。
+const rejectedByItem = new Map()
+const noteRejected = (item, d) => {
+  if (item.state !== 'open' || !rejectedPrereqs.has(d)) return
+  if (!rejectedByItem.has(item.number)) rejectedByItem.set(item.number, new Set())
+  rejectedByItem.get(item.number).add(d)
+}
 for (const item of queue) {
   for (const d of item.dependsOn ?? []) {
     if (!isInt(d) || d === item.number) continue
     if (!inTree.has(d)) {
+      noteRejected(item, d)
       if (item.state === 'open' && outOfTreeWait.has(d)) depsMap.get(item.number).add(d)
       continue
     }
@@ -8698,8 +8780,19 @@ for (const item of queue) {
       log(`#${item.number} の dependsOn #${d} は祖先イシューのため無視する`)
       continue
     }
+    noteRejected(item, d)
     depsMap.get(item.number).add(d)
   }
+}
+// 却下・取りやめの前提を持つ open ノードを前もって blocked にする（skipLabelBlocked と同じ形。halt 非カウント）。すでに failedSet にいる項目（対象外ラベル・内容照合不成立）は重ねない。後続は cascade が止める。
+const rejectedPrereqBlocked = []
+for (const [number, ds] of rejectedByItem) {
+  if (failedSet.has(number)) continue
+  const list = [...ds].sort((a, b) => a - b)
+  const note = rejectedPrereqNote(list)
+  recordFailure({ issue: number, reason: note, status: 'blocked', rejectedPrereqs: list })
+  failedSet.add(number)
+  rejectedPrereqBlocked.push({ number, note })
 }
 // Phase ゲート（opt-in、Issue #494）: ルート直下の子（Phase 親 or leaf）を sub-issues リスト順に直列化する合成辺を depsMap に追加する。循環除去（findDependencyCycle）より前に追加し、辺のキーを phaseGateEdgeKeys に記録することで、本文由来（非信頼データ）の逆向き dependsOn が循環除去ループでゲート辺を巻き込んで削除しないよう保護する。無効時は空のまま（辺 0 本・ログなし）で、既存の depsMap 構築結果に一切影響しない。
 const phaseGateEdgeKeys = new Set()
@@ -8776,7 +8869,7 @@ const prClearPatch = (n, b = savedItems[String(n)]?.branch) => (unverifiedIssues
 // blocked 確定の patch（{ number, patch }）を溜める場所。markBlockedByDeps と未着手ループが push し、 writeBlockedStateBatch が 1 回で書く（1 件 1 エージェントの state:update を避ける。Issue #585）。
 const blockedStateBatch = []
 // 対象外ラベルの blocked も同じ一括書き込みで記録する。内容照合できない項目・再開情報が有効な項目は書き換えない。保存状態が merged / closed の項目は書かない（ラベル判定が merged→monitoring の正規化と closed 矛盾の確認より前に continue するため、書くと再開情報・矛盾の手掛かりが消える。ラベルを外した次回ランがそれらを通常どおり扱う）。対象外は「このランで着手しない」だけなので pr / branch は消さない（prClearPatch を使わない）。
-for (const { number, note } of skipLabelBlocked) {
+for (const { number, note } of [...skipLabelBlocked, ...rejectedPrereqBlocked]) {
   const st = savedItems[String(number)]?.status
   if (!unverifiedIssues.has(number) && !isActiveMonitoring(number) && st !== 'merged' && st !== 'closed') blockedStateBatch.push({ number, patch: { status: 'blocked', note } })
 }
@@ -8869,11 +8962,11 @@ if (dryRunEnabled) {
       if (savedBranch && !branchMatchesIssue(String(savedBranch), item.number)) selfBlocked.set(item.number, 'savedBranchMismatch')
     }
   }
-  const plan = estimateDispatch(work, depsMap, done, new Set(failedSet), { outOfTreeWait, phaseGateEdgeKeys, selfBlocked, skippedLabel: new Set(skipLabelHit.keys()) })
+  const plan = estimateDispatch(work, depsMap, done, new Set(failedSet), { outOfTreeWait, phaseGateEdgeKeys, selfBlocked, skippedLabel: new Set(skipLabelHit.keys()), rejectedPrereq: new Set(rejectedPrereqBlocked.map((r) => r.number)) })
   // closed 後始末の対象見込み（dryRun では実行しない。通常実行で 1 件あたり最大 AGENT_CALLS_CLOSED_CLEANUP 回のエージェント呼び出しを使う）
   const closedCleanupPending = queue.filter((q) => q.state !== 'open' && closedCleanupCandidate(q, savedItems[String(q.number)], { dryRun: false, verified: savedItemsVerified, unverified: unverifiedIssues })).map((q) => q.number)
   const blockedCount = Object.values(plan.blocked).reduce((sum, list) => sum + list.length, 0)
-  log(`dryRun: 着手見込み ${plan.startable.length} 件（今すぐ ${plan.readyNow} 件）・blocked 見込み ${blockedCount} 件（ツリー外前提待ち ${plan.blocked.outOfTree.length}・phaseGate ${plan.blocked.phaseGate.length}・下流 ${plan.blocked.downstream.length}・opt-in 宣言不備 ${plan.blocked.optinTestsInvalid.length}・保存済み branch 不一致 ${plan.blocked.savedBranchMismatch.length}）・ツリー外の open な前提 ${outOfTreeDeps.open.length} 件。状態ファイル・worktree・PR・issue へは何も書いていない`)
+  log(`dryRun: 着手見込み ${plan.startable.length} 件（今すぐ ${plan.readyNow} 件）・blocked 見込み ${blockedCount} 件（却下前提 ${(plan.blocked.rejectedPrereq ?? []).length}・ツリー外前提待ち ${plan.blocked.outOfTree.length}・phaseGate ${plan.blocked.phaseGate.length}・下流 ${plan.blocked.downstream.length}・opt-in 宣言不備 ${plan.blocked.optinTestsInvalid.length}・保存済み branch 不一致 ${plan.blocked.savedBranchMismatch.length}）・ツリー外の open な前提 ${outOfTreeDeps.open.length} 件。状態ファイル・worktree・PR・issue へは何も書いていない`)
   return {
     dryRun: true,
     parent,
@@ -8889,6 +8982,7 @@ if (dryRunEnabled) {
     blocked: {
       count: blockedCount,
       ...(skipLabelsInput ? { skippedLabel: { count: (plan.blocked.skippedLabel ?? []).length, first: (plan.blocked.skippedLabel ?? []).slice(0, 5) } } : {}),
+      ...(plan.blocked.rejectedPrereq ? { rejectedPrereq: { count: plan.blocked.rejectedPrereq.length, first: plan.blocked.rejectedPrereq.slice(0, 5) } } : {}),
       outOfTree: { count: plan.blocked.outOfTree.length, first: plan.blocked.outOfTree.slice(0, 5) },
       phaseGate: { count: plan.blocked.phaseGate.length, first: plan.blocked.phaseGate.slice(0, 5) },
       downstream: { count: plan.blocked.downstream.length, first: plan.blocked.downstream.slice(0, 5) },

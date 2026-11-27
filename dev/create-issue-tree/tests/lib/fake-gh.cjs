@@ -87,7 +87,7 @@ const fail = (msg, code = 1) => {
 const has = (list, v) => Array.isArray(list) && list.includes(v)
 const view = (n) => {
   const i = db.issues[String(n)]
-  const v = { number: i.number, id: i.number + 1000000, title: i.title, state: i.state, labels: (i.labels || []).map((name) => ({ name })), milestone: i.milestone ? { title: i.milestone } : null, body: i.body ?? '', repository_url: repoUrl(repo.slug) }
+  const v = { number: i.number, id: i.number + 1000000, title: i.title, state: i.state, labels: (i.labels || []).map((name) => ({ name })), milestone: i.milestone ? { title: i.milestone } : null, body: i.body ?? '', repository_url: repoUrl(repo.slug), state_reason: i.stateReason ?? null }
   if (i.pr) v.pull_request = { url: `https://api.${repo.host}/repos/${repo.slug}/pulls/${i.number}` }
   Object.assign(v, i.raw || {})
   for (const k of i.rawOmit || []) delete v[k]

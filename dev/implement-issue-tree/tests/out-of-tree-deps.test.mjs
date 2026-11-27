@@ -119,11 +119,11 @@ test('collectOutOfTreeStates: state の転記誤り（OPEN → CLOSED）を sig 
 })
 
 test('OUT_OF_TREE_STATE_SIG_JQ: jq の計算値がホストの outOfTreeStateChecksum と一致する', () => {
-  for (const [number, state] of [[5, 'OPEN'], [1234567, 'CLOSED'], [99999, 'MERGED']]) {
-    const out = execFileSync('jq', ['-c', `{number: .number, state: .state} | ${OUT_OF_TREE_STATE_SIG_JQ}`], {
-      input: JSON.stringify({ number, state }),
+  for (const [number, state, stateReason] of [[5, 'OPEN', ''], [1234567, 'CLOSED', 'COMPLETED'], [99999, 'MERGED', ''], [7, 'CLOSED', 'NOT_PLANNED'], [8, 'CLOSED', 'DUPLICATE'], [9, 'CLOSED', '']]) {
+    const out = execFileSync('jq', ['-c', `{number: .number, state: .state, stateReason: .stateReason} | ${OUT_OF_TREE_STATE_SIG_JQ}`], {
+      input: JSON.stringify({ number, state, stateReason }),
     })
-    assert.equal(JSON.parse(out.toString()).sig, outOfTreeStateChecksum(number, state))
+    assert.equal(JSON.parse(out.toString()).sig, outOfTreeStateChecksum(number, state, stateReason))
   }
 })
 
@@ -242,6 +242,7 @@ test('classifyOutOfTreeDeps: open / closed（MERGED 含む）/ 取得不能 / �
     unknown: [8],
     closed: [6, 7],
     ancestors: [1],
+    rejected: [],
   })
 })
 
@@ -254,9 +255,10 @@ test('classifyOutOfTreeDeps: 祖先チェーン取得失敗（null）では祖�
 test('outOfTreeStatePrompt: state のみを取得する固定コマンドで、本文・書き込み系を含まない', () => {
   const p = outOfTreeStatePrompt([5, 12])
   assert.ok(p.includes('for n in 5 12; do'))
-  const q = `{number: .number, state: .state} | ${OUT_OF_TREE_STATE_SIG_JQ}`
-  // issue として取れない番号（PR 番号）は gh pr view へフォールバックし、MERGED を取得できる。
-  assert.ok(p.includes(`out=$(gh issue view "$n" --json number,state --jq '${q}' 2>/dev/null || gh pr view "$n" --json number,state --jq '${q}')`))
+  const q = `{number: .number, state: .state, stateReason: (.stateReason // "")} | ${OUT_OF_TREE_STATE_SIG_JQ}`
+  const qPr = `{number: .number, state: .state, stateReason: ""} | ${OUT_OF_TREE_STATE_SIG_JQ}`
+  // issue として取れない番号（PR 番号）は gh pr view へフォールバックし、MERGED を取得できる（PR には close の理由が無いため空）。
+  assert.ok(p.includes(`out=$(gh issue view "$n" --json number,state,stateReason --jq '${q}' 2>/dev/null || gh pr view "$n" --json number,state --jq '${qPr}')`))
   assert.ok(p.includes(MERGE_CONTEXT_COMMON))
   assert.doesNotMatch(p, /--json [^\n]*body|gh issue close|gh pr merge|--method/)
   assert.throws(() => outOfTreeStatePrompt([5, '6; rm -rf /']), /正の整数/)
@@ -441,13 +443,13 @@ test('駆動部: 取得の失敗・契約違反はチャンク単位で 1 回再
   const block = treeFetchBlock()
   assert.match(block, /attempt <= 2 && pending\.length > 0/)
   assert.doesNotMatch(block, /throw new Error/)
-  assert.match(block, /classifyOutOfTreeDeps\(requested, states, ancestors\)/)
+  assert.match(block, /classifyOutOfTreeDeps\(requested, states, ancestors, reasons\)/)
 })
 
 test('駆動部: open・取得不能のツリー外前提を failedSet と depsMap へ入れる（closed は従来どおり捨てる）', () => {
   assert.match(driverPart, /const outOfTreeWait = new Set\(\[\.\.\.outOfTreeDeps\.open, \.\.\.outOfTreeDeps\.unknown\]\)/)
   assert.match(driverPart, /for \(const d of outOfTreeWait\) failedSet\.add\(d\)/)
-  assert.match(driverPart, /if \(!inTree\.has\(d\)\) \{\n\s+if \(item\.state === 'open' && outOfTreeWait\.has\(d\)\) depsMap\.get\(item\.number\)\.add\(d\)\n\s+continue\n\s+\}/)
+  assert.match(driverPart, /if \(!inTree\.has\(d\)\) \{\n\s+noteRejected\(item, d\)\n\s+if \(item\.state === 'open' && outOfTreeWait\.has\(d\)\) depsMap\.get\(item\.number\)\.add\(d\)\n\s+continue\n\s+\}/)
 })
 
 test('駆動部: 前提完了プローブの対象からツリー外の番号を除外する（状態ファイル・results を汚さない）', () => {

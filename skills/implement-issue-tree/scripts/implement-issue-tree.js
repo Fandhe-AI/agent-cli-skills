@@ -1928,16 +1928,25 @@ const Gd=new Set(['CLOSED','MERGED'])
 const aK=kQ(['entries'],{
 entries:{
 type:'array',
-items:kQ(['number','state','sig'],{number:{type:'number'},state:dv,sig:{type:'number'}}),
-description:'コマンド出力の各行（{"number": N, "state": "...", "sig": S}）をそのまま転記した配列',
+items:kQ(['number','state','stateReason','sig'],{number:{type:'number'},state:dv,stateReason:dv,sig:{type:'number'}}),
+description:'コマンド出力の各行（{"number": N, "state": "...", "stateReason": "...", "sig": S}）をそのまま転記した配列',
 },
 })
 
+
 const lX={OPEN:1,CLOSED:2,MERGED:3}
+const Tq={COMPLETED:1,NOT_PLANNED:2,DUPLICATE:3,REOPENED:4}
 const mw=
-'.sig = (((.number * 7919) + (({"OPEN": 1, "CLOSED": 2, "MERGED": 3}[.state] // 0) * 104729)) % 1000000007)'
-function rS(a,b){
-return((a*7919)+(lX[b]??0)*104729)%cV
+'.sig = (((.number * 7919) + (({"OPEN": 1, "CLOSED": 2, "MERGED": 3}[.state] // 0) * 104729) + (({"COMPLETED": 1, "NOT_PLANNED": 2, "DUPLICATE": 3, "REOPENED": 4}[.stateReason] // 0) * 1299709)) % 1000000007)'
+function rS(a,b,c=''){
+return((a*7919)+(lX[b]??0)*104729 +(Tq[c]??0)*1299709)%cV
+}
+
+function ho(a,b){
+if(a!=='CLOSED')return false
+if(typeof b!=='string')return true
+const r=b.toUpperCase()
+return r!==''&&r!=='COMPLETED'
 }
 const hv=kQ(['fetched','chain'],{
 fetched:Ec('コマンドが終了コード 0 で配列を出力した場合のみ true'),
@@ -1961,17 +1970,40 @@ return[...s].sort((a,b)=>a-b)
 }
 
 
+function o4(a){
+const b=new Map(a.map((n)=>[n.number,n]))
+const c=(a,n)=>{
+let c=b.get(n)?.parent
+for(let i=0;M1(c)&&c!==0&&i<1000;i++){
+if(c===a)return true
+c=b.get(c)?.parent
+}
+return false
+}
+const s=new Set()
+for(const n of a){
+if(n.state!=='open')continue
+for(const d of n.dependsOn??[]){
+const t=M1(d)&&d!==n.number?b.get(d):undefined
+if(t&&t.state!=='open'&& !c(d,n.number))s.add(d)
+}
+}
+return[...s].sort((a,b)=>a-b)
+}
+
+
 function dd(a){
 for(const n of a)Ix(n,'outOfTreeStatePrompt number')
 
-const q=`{number: .number, state: .state} | ${mw}`
+const q=`{number: .number, state: .state, stateReason: (.stateReason // "")} | ${mw}`
+const b=`{number: .number, state: .state, stateReason: ""} | ${mw}`
 return[
 'ツリー外の前提イシューの state を機械取得するタスク（判断・補完はしない）。',
 fy,
 Zs,
 '本文・タイトル・コメントは取得しない。次のコマンドを 1 回だけそのまま実行する:',
-`for n in ${a.join(' ')}; do out=$(gh issue view "$n" --json number,state --jq '${q}' 2>/dev/null || gh pr view "$n" --json number,state --jq '${q}') && printf '%s\\n' "$out" || echo "FAILED #$n" >&2; done`,
-'標準出力の全行を entries 配列へそのまま転記して返す（number・state・sig を出力どおりに写す。推測で追加・変更しない。sig はホストが state との整合を検査する値）。標準エラーに FAILED と出た番号は含めない。',
+`for n in ${a.join(' ')}; do out=$(gh issue view "$n" --json number,state,stateReason --jq '${q}' 2>/dev/null || gh pr view "$n" --json number,state --jq '${b}') && printf '%s\\n' "$out" || echo "FAILED #$n" >&2; done`,
+'標準出力の全行を entries 配列へそのまま転記して返す（number・state・stateReason・sig を出力どおりに写す。推測で追加・変更しない。sig はホストが state との整合を検査する値）。標準エラーに FAILED と出た番号は含めない。',
 ].join('\n')
 }
 
@@ -1993,23 +2025,30 @@ fy,
 function jP(a,b){
 const c=new Set(a)
 const d=new Map()
-const e=[]
+const e=new Map()
+const f=[]
 for(const a of Array.isArray(b?.entries)?b.entries:[]){
 const n=Ix(a?.number,'outOfTreeStates.entries[].number')
 if(!c.has(n)){
-e.push(n)
+f.push(n)
 continue
 }
 if(d.has(n))throw new Error(`ツリー外前提の state 取得結果にイシュー #${n} が重複している`)
 if(a.state!=='OPEN'&& !Gd.has(a.state)){
 throw new Error(`ツリー外前提の state 取得結果が想定外の値（issue #${n}: ${String(a.state).slice(0, 20)}）`)
 }
-if(a.sig!==rS(n,a.state)){
+
+const b=a.stateReason??''
+if(typeof b!=='string'||(b!==''&& !Object.hasOwn(Tq,b))){
+throw new Error(`ツリー外前提の state 取得結果の stateReason が想定外の値（issue #${n}: ${String(b).slice(0, 20)}）`)
+}
+if(a.sig!==rS(n,a.state,b)){
 throw new Error(`ツリー外前提の state 取得結果の sig が state と一致しない（issue #${n}。転記の誤り）`)
 }
 d.set(n,a.state)
+e.set(n,b)
 }
-return{byNumber:d,ignored:e,missing:a.filter((n)=> !d.has(n))}
+return{byNumber:d,reasonByNumber:e,ignored:f,missing:a.filter((n)=> !d.has(n))}
 }
 
 
@@ -2050,15 +2089,31 @@ return d
 }
 
 
-function V2(a,b,c){
-const r={open:[],unknown:[],closed:[],ancestors:[]}
-for(const d of a){
-if(c?.has(d))r.ancestors.push(d)
-else if(!b.has(d))r.unknown.push(d)
-else if(Gd.has(b.get(d)))r.closed.push(d)
-else r.open.push(d)
+function V2(a,b,c,d){
+const r={open:[],unknown:[],closed:[],ancestors:[],rejected:[]}
+for(const e of a){
+if(c?.has(e))r.ancestors.push(e)
+else if(!b.has(e))r.unknown.push(e)
+else if(ho(b.get(e),d?.get(e)??''))r.rejected.push(e)
+else if(Gd.has(b.get(e)))r.closed.push(e)
+else r.open.push(e)
 }
 return r
+}
+
+
+function Jw(a,b,c){
+const r={rejected:[],unknown:[]}
+for(const d of a){
+if(!b.has(d))r.unknown.push(d)
+else if(ho(b.get(d),c?.get(d)??''))r.rejected.push(d)
+}
+return r
+}
+
+
+function Fy(a){
+return`前提 ${Os(a)} が not planned / duplicate で閉じられている（承認の却下など）ため着手しない。承認し直すなら前提を reopen して completed で閉じ直し、前提から外すなら本文の ## 前提 を直してから再実行する`
 }
 
 
@@ -2462,7 +2517,8 @@ yz(n,c,{ ...a,state:a.prState})===''
 ){
 return'merged'
 }
-if(a.issueState==='CLOSED')return'closed'
+
+if(a.issueState==='CLOSED'&& !ho('CLOSED',a.issueStateReason??''))return'closed'
 }
 return null
 }
@@ -2499,7 +2555,7 @@ for(const d of a)Ix(d,'prereqProbePrompt target')
 const c=a.map((d)=>{
 const a=M1(b?.[d])&&b[d]>0?b[d]:0
 return(
-`- #${d}: jq -r '.items["${d}"].pr // 0' ${Hz} で状態ファイルの PR 番号を読む（値が 0 ならホスト提示値 ${a} を使う。以下 prNum${d} と呼ぶ）。gh issue view ${d} --json state を実行し issueState として記録する。prNum${d} > 0 なら gh pr view <prNum${d}> --json ${wd} を実行し、state を prState、closingIssuesReferences の number 配列を closingIssues として記録する（他は取得値のまま。prNum${d} が 0 のまま・取得失敗時の headRefName / baseRefName は ""・isCrossRepository は true・closingIssues は [-1]。[] は紐付け無しの正当値）。`
+`- #${d}: jq -r '.items["${d}"].pr // 0' ${Hz} で状態ファイルの PR 番号を読む（値が 0 ならホスト提示値 ${a} を使う。以下 prNum${d} と呼ぶ）。gh issue view ${d} --json state,stateReason を実行し state を issueState、stateReason（無ければ空文字）を issueStateReason として記録する。prNum${d} > 0 なら gh pr view <prNum${d}> --json ${wd} を実行し、state を prState、closingIssuesReferences の number 配列を closingIssues として記録する（他は取得値のまま。prNum${d} が 0 のまま・取得失敗時の headRefName / baseRefName は ""・isCrossRepository は true・closingIssues は [-1]。[] は紐付け無しの正当値）。`
 )
 })
 return[
@@ -2508,14 +2564,14 @@ fy,
 `対象: ${a.map((d) => `#${d}`).join(', ')}`,
 '権限境界: 本エージェントは読み取り専用である。実行してよいコマンドは次の 3 種のみ:',
 `  jq -r '.items["<N>"].pr // 0' ${Hz}`,
-'  gh issue view <N> --json state',
+'  gh issue view <N> --json state,stateReason',
 `  gh pr view <N> --json ${wd}`,
 'Issue 本文・タイトル・コメント・PR 本文・レビューコメントの取得（--json body / title / comments 等）は行わない。',
 'gh issue close / gh pr merge / gh pr edit / git 操作は一切行わない（本エージェントは実行主体ではない）。',
 '手順（対象ごとに繰り返す）:',
 ...c,
 '取得失敗・コマンド不能の場合は issueState / prState に "UNKNOWN" を設定する（推測で CLOSED / MERGED を返さない）。',
-'返却: results 配列。各要素は issue（対象番号）、issueState（OPEN / CLOSED / UNKNOWN）、prState（MERGED / OPEN / CLOSED / NONE / UNKNOWN）、pr（照合に使った PR 番号。無ければ 0）、headRefName、baseRefName、isCrossRepository、closingIssues。',
+'返却: results 配列。各要素は issue（対象番号）、issueState（OPEN / CLOSED / UNKNOWN）、issueStateReason（COMPLETED / NOT_PLANNED / DUPLICATE / REOPENED。理由が無ければ空文字。取得失敗は UNKNOWN）、prState（MERGED / OPEN / CLOSED / NONE / UNKNOWN）、pr（照合に使った PR 番号。無ければ 0）、headRefName、baseRefName、isCrossRepository、closingIssues。',
 ].join('\n')
 }
 
@@ -2585,11 +2641,15 @@ return{problem:yz(a.number,c,d),bind:d}
 const WE=kQ(['results'],{
 results:{
 type:'array',
-items:kQ(['issue','issueState','prState','headRefName','baseRefName','isCrossRepository','closingIssues'],{
+items:kQ(['issue','issueState','issueStateReason','prState','headRefName','baseRefName','isCrossRepository','closingIssues'],{
 issue:f7,
 issueState:{
 type:'string',
 description:'gh issue view --json state の値（OPEN / CLOSED）。取得失敗は UNKNOWN（推測で CLOSED を返さない）',
+},
+issueStateReason:{
+type:'string',
+description:'gh issue view --json stateReason の値（COMPLETED / NOT_PLANNED / DUPLICATE / REOPENED。無ければ空文字）。取得失敗は UNKNOWN',
 },
 prState:{
 type:'string',
@@ -4759,49 +4819,49 @@ failedChunks:i,
 
 
 
-function aB(a,b,c,d,{outOfTreeWait:e,phaseGateEdgeKeys:f,selfBlocked:g=new Map(),skippedLabel:h=new Set()}){
-const i=new Set(c)
-const j=new Set(d)
-const k=a.filter((i)=>j.has(i.number)&& !h.has(i.number)).map((i)=>i.number)
-const l=(n)=>b.get(n)??new Set()
-const m=a.filter((i)=> !j.has(i.number)&& !g.has(i.number)&&E0(l(i.number),c,d)==='ready').length
-const n=[]
-const o={ ...(h.size>0?{skippedLabel:a.filter((i)=>h.has(i.number)).map((i)=>i.number)}:{}),outOfTree:[],phaseGate:[],downstream:[],optinTestsInvalid:[],savedBranchMismatch:[]}
-const p=new Set()
-let q=true
-while(q){
-q=false
+function aB(a,b,c,d,{outOfTreeWait:e,phaseGateEdgeKeys:f,selfBlocked:g=new Map(),skippedLabel:h=new Set(),rejectedPrereq:i=new Set()}){
+const j=new Set(c)
+const k=new Set(d)
+const l=a.filter((a)=>k.has(a.number)&& !h.has(a.number)&& !i.has(a.number)).map((i)=>i.number)
+const m=(n)=>b.get(n)??new Set()
+const n=a.filter((i)=> !k.has(i.number)&& !g.has(i.number)&&E0(m(i.number),c,d)==='ready').length
+const o=[]
+const p={ ...(h.size>0?{skippedLabel:a.filter((i)=>h.has(i.number)).map((i)=>i.number)}:{}), ...(i.size>0?{rejectedPrereq:a.filter((a)=>i.has(a.number)).map((i)=>i.number)}:{}),outOfTree:[],phaseGate:[],downstream:[],optinTestsInvalid:[],savedBranchMismatch:[]}
+const q=new Set()
+let r=true
+while(r){
+r=false
 for(const b of a){
-const a=b.number
-if(p.has(a)||j.has(a))continue
-const c=l(a)
-const d=E0(c,i,j)
-if(d==='wait')continue
-p.add(a)
-q=true
-if(d==='ready'){
-const b=g.get(a)
-if(b){
-o[b].push(a)
-j.add(a)
+const n=b.number
+if(q.has(n)||k.has(n))continue
+const a=m(n)
+const c=E0(a,j,k)
+if(c==='wait')continue
+q.add(n)
+r=true
+if(c==='ready'){
+const a=g.get(n)
+if(a){
+p[a].push(n)
+k.add(n)
 continue
 }
-n.push(a)
-i.add(a)
+o.push(n)
+j.add(n)
 continue
 }
-const h=[...c].filter((d)=>j.has(d))
-const k=h.some((d)=>e.has(d))
+const d=[...a].filter((d)=>k.has(d))
+const h=d.some((d)=>e.has(d))
 ?'outOfTree'
-:h.some((d)=>f.has(`${a}->${d}`))
+:d.some((d)=>f.has(`${n}->${d}`))
 ?'phaseGate'
 :'downstream'
-o[k].push(a)
-j.add(a)
+p[h].push(n)
+k.add(n)
 }
 }
-const r=a.filter((i)=> !p.has(i.number)&& !d.has(i.number)).map((i)=>i.number)
-return{startable:n,readyNow:m,blocked:o,preBlocked:k,undetermined:r}
+const s=a.filter((i)=> !q.has(i.number)&& !d.has(i.number)).map((i)=>i.number)
+return{startable:o,readyNow:n,blocked:p,preBlocked:l,undetermined:s}
 }
 
 
@@ -6332,7 +6392,9 @@ e.length>0
 }
 
 
-const H3={open:[],unknown:[],closed:[],ancestors:[]}
+const H3={open:[],unknown:[],closed:[],ancestors:[],rejected:[]}
+
+const IL=new Set()
 {
 const a=Ue(Pc.nodes,new Set(Pc.nodes.map((n)=>n.number)))
 const b=a.slice(0,vZ)
@@ -6340,42 +6402,48 @@ if(a.length>b.length){
 log(`⚠️ ツリー外の前提イシューが上限 ${vZ} 件を超えるため、超過分は state を取得せず open 扱いにする（fail-closed）`)
 }
 const c=new Map()
-let d=null
+const d=new Map()
+const e=o4(Pc.nodes).slice(0,vZ)
+let f=null
 if(b.length>0){
 
 let a=_0
-let e=new Set()
-for(let b=1;b<=FL;b++){
-let c=null
+let b=new Set()
+for(let c=1;c<=FL;c++){
+let d=null
 try{
-c=MO(await agent(XZ(a),{label:`plan:root-ancestors-${b}`,phase:'Tree',model:'haiku',effort:'low',schema:hv}),a)
+d=MO(await agent(XZ(a),{label:`plan:root-ancestors-${c}`,phase:'Tree',model:'haiku',effort:'low',schema:hv}),a)
 }catch(e){
-log(`⚠️ ルートの祖先チェーン取得（ラウンド ${b}）が失敗した: ${As(e)}`)
+log(`⚠️ ルートの祖先チェーン取得（ラウンド ${c}）が失敗した: ${As(e)}`)
 }
-const d=ft(e,c,_0)
-if(d===null){
-e=null
+const e=ft(b,d,_0)
+if(e===null){
+b=null
 break
 }
-e=d
-if(c.truncatedAt===null)break
-if(b===FL){
-log(`⚠️ ルートの祖先チェーン取得が安全上限 ${FL} ラウンド（最大 ${FL * CV} 段）に達したため #${c.truncatedAt} より先の祖先確認を打ち切った（先はツリー外前提として待つ）`)
+b=e
+if(d.truncatedAt===null)break
+if(c===FL){
+log(`⚠️ ルートの祖先チェーン取得が安全上限 ${FL} ラウンド（最大 ${FL * CV} 段）に達したため #${d.truncatedAt} より先の祖先確認を打ち切った（先はツリー外前提として待つ）`)
 break
 }
-a=c.truncatedAt
+a=d.truncatedAt
 }
-d=e
-if(!d)log('⚠️ ルートの祖先チェーンを取得・照合できないため、祖先を除外せずツリー外前提を判定する（待つ側へ倒す）')
-const f=[]
-for(let i=0;i<b.length;i+=dH)f.push(b.slice(i,i+dH))
-await Promise.all(f.map(async(a,b)=>{
-let d=a
-for(let a=1;a<=2&&d.length>0;a++){
+f=b
+if(!f)log('⚠️ ルートの祖先チェーンを取得・照合できないため、祖先を除外せずツリー外前提を判定する（待つ側へ倒す）')
+}
+const g=[...b, ...e]
+if(g.length>0){
+const a=[]
+for(let i=0;i<g.length;i+=dH)a.push(g.slice(i,i+dH))
+await Promise.all(a.map(async(a,b)=>{
+let e=a
+for(let a=1;a<=2&&e.length>0;a++){
 try{
-const r=jP(d,await agent(dd(d),{label:`plan:out-of-tree-deps-${b + 1}${a > 1 ? '-retry' : ''}`,phase:'Tree',model:'haiku',effort:'low',schema:aK}))
+const r=jP(e,await agent(dd(e),{label:`plan:out-of-tree-deps-${b + 1}${a > 1 ? '-retry' : ''}`,phase:'Tree',model:'haiku',effort:'low',schema:aK}))
 for(const[n,s]of r.byNumber)c.set(n,s)
-d=r.missing
+for(const[n,s]of r.reasonByNumber)d.set(n,s)
+e=r.missing
 if(r.ignored.length>0)log(`⚠️ ツリー外前提の state 取得（チャンク ${b + 1}・${a} 回目）の依頼外 ${r.ignored.length} 件を無視した`)
 }catch(e){
 log(`⚠️ ツリー外前提の state 取得（チャンク ${b + 1}・${a} 回目）が失敗・契約違反のため破棄した: ${As(e)}`)
@@ -6383,7 +6451,10 @@ log(`⚠️ ツリー外前提の state 取得（チャンク ${b + 1}・${a} �
 }
 }))
 }
-Object.assign(H3,V2(a,c,d))
+Object.assign(H3,V2(a,c,f,d))
+const h=Jw(e,c,d)
+for(const d of[...H3.rejected, ...h.rejected, ...h.unknown])IL.add(d)
+if(IL.size>0)log(`closed の前提のうち not planned / duplicate で閉じた（または理由を取得できない）ものは完了と扱わない: ${[...IL].sort((a, b) => a - b).map((d) => `#${d}`).join(', ')}`)
 
 if(H3.ancestors.length>0)log(`ツリー外の前提のうちルートの祖先 ${H3.ancestors.map((d) => `#${d}`).join(', ')} は待たない`)
 if(H3.unknown.length>0)log(`⚠️ ツリー外の前提 ${H3.unknown.map((d) => `#${d}`).join(', ')} の state を取得できなかった。open 扱いで待つ（fail-closed）`)
@@ -6813,6 +6884,9 @@ b.outOfScope=a.outOfScope
 }
 if(Array.isArray(a.outOfTreeDeps)&&a.outOfTreeDeps.length>0){
 b.outOfTreeDeps=a.outOfTreeDeps
+}
+if(Array.isArray(a.rejectedPrereqs)&&a.rejectedPrereqs.length>0){
+b.rejectedPrereqs=a.rejectedPrereqs
 }
 
 
@@ -8687,10 +8761,18 @@ return false
 
 const b1=new Set([...H3.open, ...H3.unknown])
 for(const d of b1)lH.add(d)
+
+const hz=new Map()
+const fb=(a,d)=>{
+if(a.state!=='open'|| !IL.has(d))return
+if(!hz.has(a.number))hz.set(a.number,new Set())
+hz.get(a.number).add(d)
+}
 for(const a of om){
 for(const d of a.dependsOn??[]){
 if(!M1(d)||d===a.number)continue
 if(!Xt.has(d)){
+fb(a,d)
 if(a.state==='open'&&b1.has(d))UK.get(a.number).add(d)
 continue
 }
@@ -8698,8 +8780,19 @@ if(wL(d,a.number)){
 log(`#${a.number} の dependsOn #${d} は祖先イシューのため無視する`)
 continue
 }
+fb(a,d)
 UK.get(a.number).add(d)
 }
+}
+
+const s_=[]
+for(const[a,b]of hz){
+if(lH.has(a))continue
+const c=[...b].sort((a,b)=>a-b)
+const d=Fy(c)
+v_({issue:a,reason:d,status:'blocked',rejectedPrereqs:c})
+lH.add(a)
+s_.push({number:a,note:d})
 }
 
 const vh=new Set()
@@ -8776,7 +8869,7 @@ const Uz=(n,b=or[String(n)]?.branch)=>(m3.has(n)||(b&& !Nk(String(b),n))?{}:{pr:
 
 const iU=[]
 
-for(const{number:a,note:b}of To){
+for(const{number:a,note:b}of[...To, ...s_]){
 const c=or[String(a)]?.status
 if(!m3.has(a)&& !RA(a)&&c!=='merged'&&c!=='closed')iU.push({number:a,patch:{status:'blocked',note:b}})
 }
@@ -8869,11 +8962,11 @@ const c=or[String(b.number)]?.branch
 if(c&& !Nk(String(c),b.number))a.set(b.number,'savedBranchMismatch')
 }
 }
-const b=aB(u3,UK,j_,new Set(lH),{outOfTreeWait:b1,phaseGateEdgeKeys:vh,selfBlocked:a,skippedLabel:new Set(y4.keys())})
+const b=aB(u3,UK,j_,new Set(lH),{outOfTreeWait:b1,phaseGateEdgeKeys:vh,selfBlocked:a,skippedLabel:new Set(y4.keys()),rejectedPrereq:new Set(s_.map((r)=>r.number))})
 
 const c=om.filter((q)=>q.state!=='open'&&gu(q,or[String(q.number)],{dryRun:false,verified:b0,unverified:m3})).map((q)=>q.number)
 const d=Object.values(b.blocked).reduce((a,b)=>a+b.length,0)
-log(`dryRun: 着手見込み ${b.startable.length} 件（今すぐ ${b.readyNow} 件）・blocked 見込み ${d} 件（ツリー外前提待ち ${b.blocked.outOfTree.length}・phaseGate ${b.blocked.phaseGate.length}・下流 ${b.blocked.downstream.length}・opt-in 宣言不備 ${b.blocked.optinTestsInvalid.length}・保存済み branch 不一致 ${b.blocked.savedBranchMismatch.length}）・ツリー外の open な前提 ${H3.open.length} 件。状態ファイル・worktree・PR・issue へは何も書いていない`)
+log(`dryRun: 着手見込み ${b.startable.length} 件（今すぐ ${b.readyNow} 件）・blocked 見込み ${d} 件（却下前提 ${(b.blocked.rejectedPrereq ?? []).length}・ツリー外前提待ち ${b.blocked.outOfTree.length}・phaseGate ${b.blocked.phaseGate.length}・下流 ${b.blocked.downstream.length}・opt-in 宣言不備 ${b.blocked.optinTestsInvalid.length}・保存済み branch 不一致 ${b.blocked.savedBranchMismatch.length}）・ツリー外の open な前提 ${H3.open.length} 件。状態ファイル・worktree・PR・issue へは何も書いていない`)
 return{
 dryRun:true,
 parent:_0,
@@ -8889,6 +8982,7 @@ startable:{count:b.startable.length,readyNow:b.readyNow,first:b.startable.slice(
 blocked:{
 count:d,
 ...(RL?{skippedLabel:{count:(b.blocked.skippedLabel??[]).length,first:(b.blocked.skippedLabel??[]).slice(0,5)}}:{}),
+...(b.blocked.rejectedPrereq?{rejectedPrereq:{count:b.blocked.rejectedPrereq.length,first:b.blocked.rejectedPrereq.slice(0,5)}}:{}),
 outOfTree:{count:b.blocked.outOfTree.length,first:b.blocked.outOfTree.slice(0,5)},
 phaseGate:{count:b.blocked.phaseGate.length,first:b.blocked.phaseGate.slice(0,5)},
 downstream:{count:b.blocked.downstream.length,first:b.blocked.downstream.slice(0,5)},

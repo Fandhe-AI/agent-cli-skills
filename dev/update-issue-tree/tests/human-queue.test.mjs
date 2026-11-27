@@ -344,7 +344,7 @@ for (const [name, repo, repoView] of [
     placeStub(ctx, `printf 'ARGS'; printf ' %s' "$@"; printf '\\n'\n`)
     const r = runFence(ctx, fill(step9Fence(), ROOT, ctx.skillDir))
     assert.equal(r.status, 0, r.stderr)
-    assert.equal(r.stdout, `ARGS --root ${ROOT} --repo ${repo.host}/${repo.slug} --offset 0 --max-bytes 16000\n`, 'gh api repos/{owner}/{repo} の host/owner/repo を渡していない')
+    assert.equal(r.stdout, `ARGS --root ${ROOT} --repo ${repo.host}/${repo.slug} --rejected\nARGS --root ${ROOT} --repo ${repo.host}/${repo.slug} --offset 0 --max-bytes 16000\n`, 'gh api repos/{owner}/{repo} の host/owner/repo を渡していない（--rejected の呼び出しも同じ値）')
     assert.ok(!ghCalls(ctx).some((a) => a[0] === 'repo'), 'gh repo view を呼んだ')
     // 実物の写しでも、gh api 側のリポジトリで数える（gh repo view 側の値で読むと偽 gh が別リポジトリとして拒否する）
     const ctx2 = setup(db)
@@ -441,7 +441,9 @@ test('Step 9 のフェンスは写しの終了コード（0・2・3）をその�
     placeStub(ctx, `printf 'ARGS'; printf ' %s' "$@"; printf '\\n'; exit ${code}\n`)
     const r = runFence(ctx, fill(step9Fence(), ROOT, ctx.skillDir))
     assert.equal(r.status, code, r.stderr)
-    assert.equal(r.stdout, `ARGS --root ${ROOT} --repo github.com/o/r --offset 0 --max-bytes 16000\n`)
+    // 初回のページ（PAGE_OFFSET=0）では --rejected の呼び出しが先に 1 回入る（却下・取りやめの前提の棚卸し。失敗しても本体の呼び出しは続く）
+    assert.equal(r.stdout, `ARGS --root ${ROOT} --repo github.com/o/r --rejected\nARGS --root ${ROOT} --repo github.com/o/r --offset 0 --max-bytes 16000\n`)
+    if (code !== 0) assert.match(r.stderr, new RegExp(`rejected=unmeasured exit=${code}`))
     if (code !== 0) assert.match(r.stderr, new RegExp(`exit=${code}`))
   }
 })
@@ -814,3 +816,28 @@ contract('Step 2 の (a) は書き込まずに Step 9 の読み取りだけの�
   ['書き込みの手順を 1 つも実行していないことを示すため', '実行して変化が無かった結果と区別するため'],
   ['であることを確認する（下の書き込みの確認は行わない）', 'であることを確認する'],
 ])
+
+// ---- --rejected（Issue #923: 却下・取りやめで閉じた前提に依存する open issue の報告） ----
+
+test('Step 9 のフェンスは初回のページで --rejected も実行し、not planned で閉じた前提と依存する issue を人手の行より前に出す', { skip: runSkip }, () => {
+  const db = treeDb([
+    { ...issue(201, { title: 'chore: 承認', state: 'closed' }), stateReason: 'not_planned' },
+    issue(203, { title: 'feat: 公開', body: needs(201) }),
+  ])
+  const ctx = setup(db)
+  placeUit(ctx)
+  const r = runFence(ctx, fill(step9Fence(), ROOT, ctx.skillDir))
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(r.stdout.split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)), [{ prereq: 201, reason: 'not_planned', dependents: [203] }])
+  assert.match(r.stdout, new RegExp(`result=ok root=${ROOT} rejected=1 repo=github.com/o/r`))
+  assertReadOnly(ctx)
+})
+
+test('Step 9 の SKILL.md は --rejected の実行・出力・提案だけで書き込まないこと・未計測の扱い・報告の表を持つ', () => {
+  const md = MD
+  assert.match(md, /--rejected/)
+  assert.match(md, /rejected=unmeasured/)
+  assert.match(md, /ラベル・本文・前提は書き換えない/)
+  assert.match(md, /### 却下・取りやめで閉じた前提に依存する open issue（提案のみ。書き込みはしていない）/)
+  assert.match(md, /承認し直すなら前提を reopen して completed で閉じ直す/)
+})
