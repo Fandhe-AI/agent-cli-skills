@@ -1069,6 +1069,15 @@ REPO=$(printf '%s' "${REPO_JSON}" | jq -rs '
 
 # echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする。終了コードの変数を status にしない
 # （zsh では読み取り専用で、代入するとシェルごと終わる）。BASH_ENV（非対話の bash が起動時に読み込むファイル）は外して起動する
+# 却下・取りやめで閉じた前提の棚卸し（--rejected。初回のページ PAGE_OFFSET=0 のときだけ、人手の行より前に出す）。失敗しても人手の待ち行列は
+# 止めず、この節だけを「未計測」にする（stderr に rejected=unmeasured を出す。exit 1〜3 は終了コード表と同じ意味。stdout は汚さない）
+if [[ "${PAGE_OFFSET}" == "0" ]]; then
+  rrc=0
+  env -u BASH_ENV bash "${SCRIPT}" --root "${ROOT_NUMBER}" --repo "${REPO}" --rejected --max-bytes 6000 || rrc=$?
+  if (( rrc != 0 )); then
+    echo "rejected=unmeasured exit=${rrc}" >&2
+  fi
+fi
 rc=0
 env -u BASH_ENV bash "${SCRIPT}" --root "${ROOT_NUMBER}" --repo "${REPO}" --offset "${PAGE_OFFSET}" --max-bytes 16000 || rc=$?
 if (( rc != 0 )); then
@@ -1076,6 +1085,12 @@ if (( rc != 0 )); then
   exit "${rc}"
 fi
 ```
+
+**却下・取りやめで閉じた前提**（`--rejected`。初回のページでだけ、人手の行より前に出る）: `{"prereq":<前提の番号>,"reason":"not_planned|duplicate|other","dependents":[<依存する open な issue の番号>]}` を
+前提の番号の昇順に 1 行ずつ、合計 6,000 バイトまで出し（人手の行の 16,000 バイトと合わせても 24,000 バイトの出力上限に収まる）、`result=ok root=<n> rejected=<前提の数> repo=<host/owner/repo> offset=<k> shown=<出した行数> next=<k+shown | end>` の行が続く。`rejected=` は一意な前提の数、`shown` と `next` は出した行の数で、dependents が 100 件を超える前提は複数行になる（数が揃わない）。`next` が `end` でなければ続きがある（表には件数を断定せず「続きあり」と書き、番号は別の呼び出しの `--rejected --max-bytes 6000 --offset <next>` で読む）（人手の行の `result=ok` の行とは `rejected=` で見分ける）。
+implement-issue-tree は、not planned・duplicate（それ以外の値も）で閉じた前提に依存する open な issue を blocked にして着手しない（承認の却下など）。
+この棚卸しはその issue を事前に見つけて報告するだけで、ラベル・本文・前提は書き換えない。取得に失敗したときは stderr に `rejected=unmeasured exit=<n>` の 1 行が出る（stdout には何も出ない）
+（この節だけを「未計測」にし、人手の待ち行列と Step 8 までの更新は止めない）。state_reason が completed・空の closed は解消済みで、自分の祖先・ルート自身への依存は数えない。
 
 **出力**: 人手 issue ごとに 1 行の JSON（`{"number":<n>,"title":"<題名>","advances":<依存する後続 issue 数>,"waiting_on":[<未完了の前提の番号>],"waiting_outside":[<未完了のツリー外の前提の番号>]}`）を
 表に載せる順に出し、最後の行は `result=ok root=<n> open=<ツリーの open issue 数> humans=<人手 issue 数> repo=<host/owner/repo>`。
@@ -1172,6 +1187,13 @@ close した直後も B は A の完了を待つ。A に別の未完了の前提
 - 別リポジトリの sub-issue とその配下は数えていない
 - 数えたリポジトリ: <host>/<owner>/<repo>（最終行の repo= の値）
 - 再判定の提案を適用すると自動実装へ戻る issue: N 件（#N）・前提が閉じれば戻る issue: N 件（#N: 前提 #M）・親のクローズ検証が戻る issue: N 件（#N）（`skipLabels: ["owner:human","owner:joint"]` で回す運用での見込み）
+
+### 却下・取りやめで閉じた前提に依存する open issue（提案のみ。書き込みはしていない）
+| 前提 | 閉じた理由 | 依存する open issue | 解除の方法 |
+|------|-----------|--------------------|-----------|
+| #N | not planned / duplicate / other | #A・#B | 承認し直すなら前提を reopen して completed で閉じ直す。前提から外すなら #A・#B の本文の `## 前提` を直す |
+
+（該当が 0 件なら「なし」、`rejected=unmeasured` なら「未計測（理由）」と書く）
 
 ### 要確認事項（自動配置できなかった issue）
 - #N: タイトル — 確認理由
