@@ -1,14 +1,14 @@
 // ページ経路の封筒から payload.tsvSha256 だけが落ちた返却（Issue #890 の症状 A）で、現行のホストがどう止まるかを固定する特性化テスト。
 //
 // 取得エージェントが fetch-tree.sh の封筒を転記するとき tsvSha256 だけを落とすと、sha256 は payload 全体の正規形を束縛しているため
-// 署名検査（verifySignedOutput）が sha256 で落ちる。treePagesProblem（tsvSha256 の形の検査）には届かない。
-// 取得の 1 回目だけなら取り直しで成功し、2 回続くと停止する。#892（欠けた欄名を理由に出す）・#893（転記漏れが起きない形）で
-// 挙動や文面を変えるときは、このファイルの定数（REASON・RETRY_LOG・FINAL）だけを更新する。
+// 欄の集合の照合（Issue #892）が署名検査より前に欠落を見つけ、欠けた欄の名前を理由・ログ・取り直しのプロンプトに出して止める。
+// 取得の 1 回目だけなら取り直しで成功し、2 回続くと停止する。sha256 を作り直して整合させた欠落の返却も通さない。
+// #893（転記漏れが起きない形）で挙動や文面を変えるときは、このファイルの定数（REASON・RETRY_LOG・FINAL・DIFF_LOG・HINT）だけを更新する。
 // 期待する封筒は tests/lib/signed-output.mjs が node:crypto で独立に計算する。gh は使わない。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runScript, BASE_ARGS } from './lib/stub-run.mjs'
-import { treePagesFetchReply, treePageReply } from './lib/signed-output.mjs'
+import { treePagesFetchReply, treePageReply, makeEnvelope } from './lib/signed-output.mjs'
 
 const LEAVES = [2, 3, 4, 5]
 const truth = () => [
@@ -19,9 +19,11 @@ const chunk = (nodes, size) => Array.from({ length: Math.ceil(nodes.length / siz
 const TSV = 'a'.repeat(64)
 const DIR = '/tmp/iit-tree.AbC123'
 const PAYLOAD_KEYS = ['count', 'dir', 'inputSha256', 'nodesSha256', 'optinSha256', 'pages', 'repo', 'structSha256', 'taskIdSha256', 'tsvSha256']
-const REASON = 'ツリー取得の検査値が一致しない（sha256）'
+const REASON = 'ツリー取得の封筒の欄が合わない: ページ経路の封筒に tsvSha256 が無い（転記漏れ）'
 const RETRY_LOG = '⚠️ （試行 1）' + REASON + '。1 回だけ取り直す'
-const FINAL = REASON + '。取り直しても解消しなかった。エージェントの書き写しの誤り、または取得スクリプトの失敗の可能性がある。再実行し、再現するなら scripts/fetch-tree.sh を手元で実行して出力を確かめる'
+const FINAL = REASON + '。取り直しても解消しなかった。エージェントの転記漏れの可能性がある。再実行し、再現するなら scripts/fetch-tree.sh を手元で実行して封筒の payload の欄を確かめる'
+const DIFF_LOG = (n) => `⚠️ ツリー取得の封筒の欄（試行 ${n}・pages 3）: 期待 10 欄・返却 9 欄。欠落 tsvSha256。余分 なし`
+const HINT = '前回、封筒の tsvSha256（64 桁の hex）を転記し忘れた。payload の欄は全部で 10。1 つも落とさない。'
 const isMain = (l) => l === 'plan:issue-tree' || l === 'plan:issue-tree-retry'
 const isPage = (l) => l.startsWith('plan:issue-tree-page-')
 const onlyTree = (labels) => labels.filter((l) => l.startsWith('plan:issue-tree'))
@@ -35,9 +37,10 @@ function dropTsv(reply) {
   return { ...reply, payload }
 }
 
-function run(dropCount) {
+function run(dropCount, drop = dropTsv) {
   let n = 0
   const labels = []
+  const prompts = {}
   const sent = []
   return runScript({
     args: BASE_ARGS,
@@ -47,13 +50,14 @@ function run(dropCount) {
       if (isMain(label)) {
         const orig = fullReply(prompt)
         sent.push(orig)
-        return n++ < dropCount ? dropTsv(orig) : orig
+        prompts[label] = prompt
+        return n++ < dropCount ? drop(orig) : orig
       }
       if (isPage(label)) return treePageReply(prompt, PARTS[pageOf(prompt) - 1], TSV)
       if (label === 'plan:issue-tree-release') return { ok: true }
       return undefined
     },
-  }).then((r) => ({ ...r, labels, sent }), (e) => { e.labels = labels; throw e })
+  }).then((r) => ({ ...r, labels, sent, prompts }), (e) => { e.labels = labels; throw e })
 }
 
 test('前提: 落とした返却は tsvSha256 だけが無く、sha256 などは封筒どおりで nodes は空', async () => {
@@ -68,11 +72,11 @@ test('前提: 落とした返却は tsvSha256 だけが無く、sha256 などは
   assert.deepEqual(dropped.nodes, [])
 })
 
-test('1 回目も 2 回目も欠落: sha256 不一致の文面で停止し、ページ読みにも後続にも進まない', async () => {
+test('1 回目も 2 回目も欠落: 欠けた欄の名前つきで停止し、ページ読みにも後続にも進まない', async () => {
   await assert.rejects(run(2), (e) => {
     assert.equal(e.message, FINAL)
-    // 署名検査で落ちるので treePagesProblem（tsvSha256 の形の検査）には届かない
-    assert.doesNotMatch(e.message, /封筒が不正|tsvSha256 の形が不正/)
+    // 欄の集合の照合で、署名検査にも treePagesProblem にも届く前に止まる
+    assert.doesNotMatch(e.message, /（sha256）|封筒が不正|tsvSha256 の形が不正/)
     assert.deepEqual(onlyTree(e.labels), ['plan:issue-tree', 'plan:issue-tree-retry'])
     assert.equal(e.labels.some((l) => /^(detect:external-checks|plan:declared-deps|plan:root-ancestors|plan:out-of-tree-deps|plan:#|impl:#)/.test(l)), false)
     return true
@@ -91,4 +95,34 @@ test('1 回目だけ欠落: 取り直しで成功し、ページ読みと片づ�
   assert.equal(ls[5], 'plan:issue-tree-release')
   assert.equal(ls.length, 6)
   for (const c of calls.filter((x) => isPage(x.opts.label))) assert.match(c.prompt, /--dir '\/tmp\/iit-tree\.AbC123'/)
+})
+
+test('ログに欠落の差が出て、取り直しのプロンプトにだけ注意の 1 行が入る', async () => {
+  const { logs, prompts } = await run(1)
+  const text = logs.map(String)
+  assert.ok(text.some((l) => l.includes(DIFF_LOG(1))), DIFF_LOG(1))
+  assert.equal(prompts['plan:issue-tree'].includes(HINT), false)
+  assert.equal(prompts['plan:issue-tree'].includes('前回、封筒の'), false)
+  assert.ok(prompts['plan:issue-tree-retry'].includes(HINT))
+  assert.equal(prompts['plan:issue-tree'].split('\n')[0], prompts['plan:issue-tree-retry'].split('\n')[0])
+})
+
+test('sha256 を作り直して整合させた欠落の返却も通さない', async () => {
+  const resigned = (orig) => {
+    const { tsvSha256: _d, ...payload } = orig.payload
+    return { ...orig, ...makeEnvelope(orig.nonce, payload), payload, nodes: [] }
+  }
+  await assert.rejects(run(2, resigned), (e) => {
+    assert.equal(e.message, FINAL)
+    assert.deepEqual(onlyTree(e.labels), ['plan:issue-tree', 'plan:issue-tree-retry'])
+    return true
+  })
+})
+
+test('dir だけ・両方の欠落は欠けた欄を名指しする', async () => {
+  const dropKeys = (...ks) => (orig) => ({ ...orig, payload: Object.fromEntries(Object.entries(orig.payload).filter(([k]) => !ks.includes(k))) })
+  await assert.rejects(run(2, dropKeys('dir')), (e) => e.message.includes('ページ経路の封筒に dir が無い（転記漏れ）'))
+  await assert.rejects(run(2, dropKeys('dir', 'tsvSha256')), (e) => e.message.includes('ページ経路の封筒に dir・tsvSha256 が無い（転記漏れ）'))
+  const { prompts } = await run(1, dropKeys('dir'))
+  assert.ok(prompts['plan:issue-tree-retry'].includes('dir（一時ディレクトリの絶対パス）'))
 })
