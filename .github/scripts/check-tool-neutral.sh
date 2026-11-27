@@ -41,9 +41,18 @@ MARKER='<!-- tool-neutral: allow -->'
 # ./ は 1 段だけ許す。././・//・変数前置き等の別表記は対象外（規約に明記）。
 CWD_SCRIPT_RE='(^|[^A-Za-z0-9_./~$}-])(\./)?(\.agents/|\.claude/)?skills/[^/[:space:]]+/scripts/'
 CWD_SCRIPT_LABEL='cwd-relative script path'
-# 引用符で囲まれた絶対パス（/・~・$ 始まり）は空白を含み得る。内側の空白を開始境界と
+# 引用符（" ' `）で囲まれた絶対パス（/・~・$ 始まり）は空白を含み得る。内側の空白を開始境界と
 # 誤認しないよう、照合前に行から取り除く。引用符つきの cwd 相対パスは残るので検出される。
-CWD_QUOTED_ABS_SED='s/"[/~$][^"]*"//g; s/'"'"'[/~$][^'"'"']*'"'"'//g'
+# ただし区間内で cwd 相対パスの後ろにさらに空白区切りの語が続く区間は散文とみなし、先頭の
+# 絶対パス語だけを除いて残りを検査に残す（"/opt/tools または skills/x/scripts/a.sh を使う"）。
+CWD_SKILLS_ERE='(\./)?(\.agents/|\.claude/)?skills/[^/[:space:]]+/scripts/'
+CWD_QUOTED_ABS_SED=''
+for q in '"' "'" '`'; do
+  CWD_QUOTED_ABS_SED="${CWD_QUOTED_ABS_SED}s@${q}([/~\$][^${q}[:space:]]*)([^${q}]*[[:space:]]${CWD_SKILLS_ERE}[^${q}]*[[:space:]][^${q}]*)${q}@ \\2@g; "
+done
+for q in '"' "'" '`'; do
+  CWD_QUOTED_ABS_SED="${CWD_QUOTED_ABS_SED}s@${q}[/~\$][^${q}]*${q}@@g; "
+done
 TAB="$(printf '\t')"
 NL='
 '

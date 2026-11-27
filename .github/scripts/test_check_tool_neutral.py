@@ -154,6 +154,9 @@ class CheckToolNeutralTest(unittest.TestCase):
             "once": "`.agents/skills/x/scripts/a.sh`\n",
             "quoted_rel_space": 'bash "skills/x/scripts/a.sh" "/opt/a b/c"\n',
             "quoted_abs_then_rel": 'bash "/opt/a b/c" skills/x/scripts/a.sh\n',
+            "prose_abs_then_rel": '"/opt/tools または skills/x/scripts/a.sh を使う"\n',
+            "prose_abs_then_rel_single": "'/opt/tools or skills/x/scripts/a.sh to use'\n",
+            "prose_abs_then_rel_backtick": "`/opt/tools or skills/x/scripts/a.sh to use`\n",
         }
         for name, text in cases.items():
             with self.subTest(name):
@@ -196,6 +199,8 @@ class CheckToolNeutralTest(unittest.TestCase):
             "../skills/x/scripts/a.sh",
             'bash "/opt/shared skills/x/scripts/a.sh"',
             "bash '/opt/shared skills/x/scripts/a.sh'",
+            "`/opt/shared skills/x/scripts/a.sh`",
+            "実行は `/opt/shared skills/x/scripts/a.sh` で行う",
             'bash "$HOME/my skills/x/scripts/a.sh"',
         ]
         for line in lines:
