@@ -461,7 +461,11 @@ SIG=$(printf '%s' "${RESULT}" | jq -Rs 'explode | reduce .[] as $c (0; (. * 31 +
   || die 3 "全行の指紋を求められません。"
 [[ "${SIG}" =~ ^[0-9]+$ ]] || die 3 "全行の指紋が想定の形ではありません。"
 if [[ "${SHOWN}" -gt 0 ]]; then
-  printf '%s\n' "${RESULT}" | sed -n "$((OFFSET + 1)),$((OFFSET + SHOWN))p"
+  # sed などの外部コマンドに頼らず jq で行を切り出す。失敗したら result=ok を出さずに止める（行が欠けたまま成功にしない）
+  PAGE=$(printf '%s\n' "${RESULT}" | jq -Rrn --arg o "${OFFSET}" --arg n "${SHOWN}" \
+    '($o | tonumber) as $o | ($n | tonumber) as $n | [inputs | select(length > 0)] | .[$o:$o + $n][]') || die 3 "ページの行を切り出せません。"
+  [[ -n "${PAGE}" ]] || die 3 "ページの行が空です。"
+  printf '%s\n' "${PAGE}"
 fi
 NEXT=$((OFFSET + SHOWN))
 if [[ "${NEXT}" -ge "${HUMANS}" ]]; then NEXT=end; fi

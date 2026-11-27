@@ -1944,3 +1944,20 @@ for (const bash of BASHES) {
     } finally { cleanup(ctx) }
   })
 }
+
+test('(pg-sed) 常に失敗する sed が PATH の先頭にあっても、ページの行は欠けずに全件出る。本体は sed を使わない', () => {
+  const ctx = setup(manyHumans(12))
+  try {
+    writeFileSync(join(ctx.bin, 'sed'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    const whole = run(ctx)
+    assert.equal(whole.status, 0, whole.stderr)
+    const r = run(ctx, { args: pageArgs(1000000) })
+    assert.equal(r.status, 0, r.stderr)
+    const { rows, meta } = pageOf(r)
+    assert.equal(rows.length, 12)
+    assert.equal(meta.shown, '12')
+    assert.deepEqual(rows, whole.lines.filter((l) => l.startsWith('{')))
+  } finally { cleanup(ctx) }
+  const body = readFileSync(SCRIPT, 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
+  assert.ok(!/\bsed\b/.test(body), 'sed を使っている')
+})
