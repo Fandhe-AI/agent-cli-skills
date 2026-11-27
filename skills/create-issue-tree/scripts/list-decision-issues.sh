@@ -98,7 +98,7 @@ WHY=$(printf '%s\n' "${OUT}" | jq -r -s --argjson n "${ROOT_NUMBER}" --arg slug 
     if length != 1 or (.[0] | type) != "object" then "応答が 1 件のオブジェクトでない"
     else .[0] as $o
       | if ($o.repository_url | type) != "string"
-           or ($o.repository_url | test("\\Ahttps?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/(api/v3/)?repos/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+\\z"; "i") | not)
+            or ($o.repository_url | test("\\Ahttps?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/(api/v3/)?repos/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+\\z"; "i") | not)
         then "repository_url が無い・形式が違う"
         elif ($o.repository_url | ascii_downcase | split("/") | .[-2:] | join("/")) != ($slug | ascii_downcase) then "別リポジトリの issue"
         elif ($o.number | type) != "number" or $o.number != $n then "応答の番号が違う"
