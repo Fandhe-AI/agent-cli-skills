@@ -314,7 +314,7 @@ d=''
 let g=null
 let h=''
 try{
-h=bL(`fetch-tree:${e}:${_0}:${$X}`)
+h=bL(xP(e,PP))
 const a=pI('fetch-tree.sh',h,` --root ${_0}${$X ? ` --repo ${$X}` : ''}`)
 g=await agent(OI(a,0,f),{label:e===1?'plan:issue-tree':'plan:issue-tree-retry',phase:'Tree',model:'sonnet',effort:'medium',schema:BB})
 }catch(b){
@@ -482,6 +482,22 @@ throw new Error('args.dryRun は boolean で指定すること（例: {"dryRun":
 return a
 }
 const ML=XA(SV('dryRun'))
+
+const IL=1000
+function Fx(a){
+if(a==null)return 0
+if(typeof a!=='number'|| !Number.isInteger(a)||a<0||a>IL){
+throw new Error(`args.treeFetchEpoch は 0〜${IL} の整数で指定すること（例: {"treeFetchEpoch": 1}。未指定は 0。Issue #894）`)
+}
+return a
+}
+const PP=Fx(SV('treeFetchEpoch'))
+
+function xP(a,b){
+return b===0?`fetch-tree:${a}:${_0}:${$X}`:`fetch-tree:e${b}:${a}:${_0}:${$X}`
+}
+
+const aU='。同じ args での resumeFromRunId による再開は、この取得の返却をジャーナルから再生して同じ理由で止まる。取得を呼び直すには args.treeFetchEpoch を前回より大きい整数にして再開するか、新しいランとして起動する'
 
 
 const yy= /^[^\p{Cc},]{1,50}$/u
@@ -4832,7 +4848,7 @@ vs(),
 
 
 
-function aU(a,b,c=false){
+function aV(a,b,c=false){
 const d=KG(b.branch)
 return[
 c
@@ -6220,7 +6236,7 @@ for(const[k,v]of Object.entries(or))if(Array.isArray(v?.planPolicyPaths))FV.set(
 
 
 phase('Tree')
-const vT=await Vx()
+const vT=await Vx().catch((e)=>{throw new Error(As(e)+aU)})
 const Pc={nodes:vT.nodes}
 
 const Km=$X||(gk(vT.repo)?vT.repo:'')
@@ -7361,7 +7377,7 @@ let l='不明'
 let m=''
 while(!j&&k>0){
 k--
-const b=agent(aU(a,h),{
+const b=agent(aV(a,h),{
 label:`review:#${a.number}`,
 phase:'Review',
 ...LF('review','sonnet'),
@@ -7375,7 +7391,7 @@ let d=null
 let e=null
 let f=null
 if(wH){
-const[g,i]=await Promise.allSettled([b,agent(aU(a,h,true),{label:`security-review:#${a.number}`,phase:'Review',model:Vh,effort:'medium',schema:oU,isolation:'worktree'})])
+const[g,i]=await Promise.allSettled([b,agent(aV(a,h,true),{label:`security-review:#${a.number}`,phase:'Review',model:Vh,effort:'medium',schema:oU,isolation:'worktree'})])
 c=g.status==='fulfilled'?g.value:null
 d=i.status==='fulfilled'?i.value:null
 

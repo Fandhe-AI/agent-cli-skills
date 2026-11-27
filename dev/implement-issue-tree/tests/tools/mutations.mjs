@@ -37,6 +37,7 @@ const PR_PUSH = ['pr-push.test.mjs', 'pr-push-unit.test.mjs']
 const BASE_MERGE = ['base-merge.test.mjs', 'base-merge-unit.test.mjs']
 const FETCH_TREE_HOST = ['fetch-tree-host.test.mjs']
 const FETCH_TREE_FAILURE = ['fetch-tree-failure.test.mjs']
+const FETCH_TREE_RESUME = ['fetch-tree-resume-replay.test.mjs']
 const FETCH_TREE_PAGES = ['fetch-tree-pages-host.test.mjs']
 const FETCH_TREE_SCRIPT = ['fetch-tree.test.mjs', 'fetch-tree-alt-bash.test.mjs']
 const RS = 'scripts/repo-scan.sh'
@@ -503,6 +504,8 @@ export const MUTATIONS = [
   { id: 'RS24-host-scan-repo-unbound', file: SRC, from: "const scanRepo = repoArg || (isValidRepoSlug(treeFetch.repo) ? treeFetch.repo : '')", to: "const scanRepo = repoArg", tests: RS_HOST, note: "#808: args.repo が無いとき repo-scan.sh をツリーのリポジトリへ束縛しない（観測・対象外ラベルを呼ばない／別のリポジトリを読む）" },
   { id: 'RS25-host-scan-repo-unchecked', file: SRC, from: "(isValidRepoSlug(treeFetch.repo) ? treeFetch.repo : '')", to: "(treeFetch.repo ?? '')", tests: RS_HOST, note: "#808: ツリー取得の封筒の repo（エージェントの転記）を形式検査せず起動行へ入れる" },
   { id: 'FT33-one-page-extra-fields-accepted', file: SRC, from: 'signed.ok && (signed.payload.dir !== undefined || signed.payload.tsvSha256 !== undefined)', to: 'false', tests: FETCH_TREE_HOST, note: "1 ページの封筒に dir・tsvSha256 が付いていても拒否しない（sha256 を作り直した封筒が通る）" },
+  { id: 'FT36-epoch-not-mixed', file: SRC, from: "return epoch === 0 ? `fetch-tree:${attempt}:${parent}:${repoArg}` : `fetch-tree:e${epoch}:${attempt}:${parent}:${repoArg}`", to: "return `fetch-tree:${attempt}:${parent}:${repoArg}`", tests: FETCH_TREE_RESUME, note: "#894: treeFetchEpoch を取得の nonce に混ぜない（再開で取得がジャーナルから再生され、同じ理由で止まり続ける）" },
+  { id: 'FT37-epoch-range-unchecked', file: SRC, from: "raw < 0 || raw > TREE_FETCH_EPOCH_MAX", to: "false", tests: FETCH_TREE_RESUME, note: "#894: treeFetchEpoch の範囲（0〜1000）を検査しない" },
   { id: 'FT-repo-from-cwd-blank', file: 'scripts/fetch-tree.sh', from: '    && valid_repo "${tree_repo}" || {', to: '    || {', tests: FETCH_TREE_SCRIPT, note: "#808: repository_url から得たリポジトリの形式を検査しない（空・不正な値を封筒の repo に出し、ホストが別のリポジトリを走査し得る）" },
   // ページ経路（Issue #690）
   { id: 'FP1-page-input-unchecked', file: SRC, from: "checkTreeNodes(result, nonce, pageInput, attempt)", to: "checkTreeNodes(result, nonce, undefined, attempt)", tests: FETCH_TREE_PAGES, note: "#690: ページの封筒が tsvSha256 とページ番号に束縛されていること（inputSha256）を照合しない（別ページの出力の流用が通る）" },
