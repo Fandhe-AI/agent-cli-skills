@@ -7045,7 +7045,7 @@ return false
 
 
 async function Dg(a){
-const b=[...new Set((a.dependsOn??[]).filter((d)=>M1(d)&&d>0&&d!==a.number))].sort((a,b)=>a-b)
+const b=[...new Set((a.dependsOn??[]).filter((d)=>M1(d)&&d>0&&d!==a.number&& !wL(d,a.number)&& !H3.ancestors.includes(d)))].sort((a,b)=>a-b)
 if(b.length===0)return{ok:true,waits:[],adopted:[]}
 const c={ok:false,waits:[{n:b[0],verdict:'fetch-failed'}],adopted:[]}
 if(b.length>p2|| !Km)return c

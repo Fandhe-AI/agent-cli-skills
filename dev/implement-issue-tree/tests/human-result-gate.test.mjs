@@ -115,3 +115,11 @@ test('ゲート: 判定は success のコメント id だけを Plan へ渡し�
   assert.match(plan, /comments\/905/)
   assert.ok(!/comments\/906/.test(plan))
 })
+
+test('ゲート: スケジューラが無視する祖先への dependsOn は結果判定の対象にしない（open の祖先でも着手できる）', async () => {
+  const { calls, result } = await flow(treeWith([2], [], { 2: [1] }), { 1: 'failure' })
+  const ls = labelsOf(calls)
+  assert.ok(!ls.some((l) => l.startsWith('plan:human-result')), '祖先を判定した')
+  assert.ok(ls.includes('plan:#2'), '着手しなかった')
+  assert.ok(result.failures.every((f) => f.issue !== 2 || f.humanWait === undefined))
+})

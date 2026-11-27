@@ -7043,9 +7043,9 @@ async function runVerifyClose(item) {
 }
 
 // 末端イシューの実装 → 監視 → 修正 → マージ。implement / fix は worktree 隔離で並列実行する
-// 着手前の人の作業の結果の判定（Issue #932）。前提（dependsOn の生の値。ツリー外の番号も含む）を 1 回の human-result.sh で読み、{ ok, waits, adopted } を返す。0 件は agent を呼ばず ok。上限超え・2 回とも取れない・契約違反は fetch-failed の待ち（fail-closed）。呼び出しごとに nonce を変え、照合に通らない転記はその回を破棄する。
+// 着手前の人の作業の結果の判定（Issue #932）。前提（dependsOn のうち、スケジューラが無視するツリー内の祖先とルートの祖先を除いた値。ツリー外の番号は含む）を 1 回の human-result.sh で読み、{ ok, waits, adopted } を返す。0 件は agent を呼ばず ok。上限超え・2 回とも取れない・契約違反は fetch-failed の待ち（fail-closed）。呼び出しごとに nonce を変え、照合に通らない転記はその回を破棄する。
 async function checkHumanResults(item) {
-  const nums = [...new Set((item.dependsOn ?? []).filter((d) => isInt(d) && d > 0 && d !== item.number))].sort((a, b) => a - b)
+  const nums = [...new Set((item.dependsOn ?? []).filter((d) => isInt(d) && d > 0 && d !== item.number && !isAncestor(d, item.number) && !outOfTreeDeps.ancestors.includes(d)))].sort((a, b) => a - b)
   if (nums.length === 0) return { ok: true, waits: [], adopted: [] }
   const failed = { ok: false, waits: [{ n: nums[0], verdict: 'fetch-failed' }], adopted: [] }
   if (nums.length > HUMAN_RESULT_MAX || !scanRepo) return failed
