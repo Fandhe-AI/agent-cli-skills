@@ -435,7 +435,7 @@ fail-closed で停止する」節を参照）。latch が原因で `blocked` の
 `args.optinTestCommands` の要素自体が許可形式外の場合はラン起動時にエラーで停止するため
 （実装は起動しない）、`args.optinTestCommands` の当該要素を修正してから再実行する。
 
-### ツリー取得で止まったときの切り分け（Issue #896）
+### ツリー取得で止まったときの切り分け
 
 ツリー取得（`fetch-tree.sh` の封筒を取得エージェントが返す経路）で止まったときに、どの返却のどの欄が違うかを自分で確かめる手順。
 
@@ -445,8 +445,8 @@ fail-closed で停止する」節を参照）。latch が原因で `blocked` の
 
 | 文面 | 意味 |
 |------|------|
-| ツリー取得の封筒の欄が合わない: 封筒に <欄> が無い（転記漏れ） | ルート取得で封筒の欄が欠けた（欄の照合は #892 以降。それより前の版では下の `sha256` に見える） |
-| ツリー取得の封筒が不正（封筒の 1 行 JSON（envelopeJson）が…） | `envelopeJson` が空・JSON でない・形が違う（#893 以降） |
+| ツリー取得の封筒の欄が合わない: 封筒に <欄> が無い（転記漏れ） | ルート取得で封筒の欄が欠けた（封筒の必須欄を検査する版から出る。それより前の版では下の `sha256` に見える） |
+| ツリー取得の封筒が不正（封筒の 1 行 JSON（envelopeJson）が…） | `envelopeJson` が空・JSON でない・形が違う（取得の返却を `envelopeJson` で受ける版から出る） |
 | （試行 N）ツリー取得の検査値が一致しない（<理由>） | ルート取得の検査失敗。ページ読みは「（ページ P・試行 N）」が付く。1 回だけ取り直し、2 回目も落ちたら停止する |
 | ツリー取得のページを連結した結果が取得時の検査値と一致しない（<理由>） | 各ページの照合を通ったあとの全体照合での失敗。取り直さない |
 | fetch-tree.sh が失敗（exit N: …） | スクリプト自身の失敗。終了コードは `script-trust-model.md` の「ツリー取得」節を参照 |
@@ -472,7 +472,7 @@ fail-closed で停止する」節を参照）。latch が原因で `blocked` の
    jq -sc '(map(select(.type=="started") | {(.key): {label, agentId}}) | add // {}) as $s | .[] | select(.type=="result" and (($s[.key].label // "") | startswith("plan:issue-tree"))) | .result as $r | {label: $s[.key].label, agentId: $s[.key].agentId, failure: (($r | type) == "object" and ($r.failure // "") != ""), nodes: ($r.nodes? | if type == "array" then length else null end), form: (if ($r | type) != "object" then "none" elif $r | has("envelopeJson") then "envelopeJson" elif $r | has("payload") then "payload" else "other" end), payloadKeys: ((if ($r.envelopeJson? | type) == "string" then ($r.envelopeJson | try fromjson catch null | .payload?) else $r.payload? end) | if type == "object" then keys else null end)}' 'subagents/workflows/<runId>/journal.jsonl'
    ```
 
-   - `form` が `envelopeJson` なら #893 以降の取得の返却、`payload` なら旧版の取得かページ読みの返却。`failure: true` はスクリプト失敗の申告。
+   - `form` が `envelopeJson` なら `envelopeJson` を返す版の取得の返却、`payload` なら旧版の取得かページ読みの返却。`failure: true` はスクリプト失敗の申告。
    - `nodes` の件数と `payloadKeys` を `fetch-tree.sh` の封筒の欄と比べる。1 ページの取得は 8 欄（`count`・`inputSha256`・`nodesSha256`・`optinSha256`・`pages`・`repo`・`structSha256`・`taskIdSha256`）、ページ経路の取得は上の 8 欄に `dir`・`tsvSha256` を足した 10 欄、ページ読み（`--page`）は 7 欄（`count`・`inputSha256`・`nodesSha256`・`optinSha256`・`page`・`structSha256`・`taskIdSha256`）。
    - label は前方一致なので `-retry`・`-page-<P>`・`-release` の行も出る（`-release` は `form: other`）。label で読み分ける。
 2. 取得エージェントの transcript（同じディレクトリの `agent-<agentId>.jsonl`。agentId は手順 1 の出力）で、Bash の出力（標準出力の最終行の封筒）の payload と、StructuredOutput の入力（`envelopeJson` か `payload`）を手で比べる。Bash の出力に欄があり StructuredOutput に無ければ、エージェントの転記漏れである。Bash の出力の時点で欄が無ければ、スクリプトとホスト（生成物）の版ずれを疑う。
