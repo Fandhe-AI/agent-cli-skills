@@ -1961,3 +1961,112 @@ test('(pg-sed) 常に失敗する sed が PATH の先頭にあっても、ペー
   const body = readFileSync(SCRIPT, 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
   assert.ok(!/\bsed\b/.test(body), 'sed を使っている')
 })
+
+// ---- --rejected（Issue #923: 却下・取りやめで閉じた前提に依存する open な issue） ----
+
+const closedWith = (number, stateReason, extra = {}) => ({ ...issue(number, { state: 'closed', ...extra }), stateReason })
+const REJECTED_ARGS = ['--root', String(ROOT), '--repo', 'github.com/o/r', '--rejected']
+function rejectedDb() {
+  const db = treeDb([
+    closedWith(201, 'not_planned', { title: 'chore: 承認' }),
+    closedWith(202, 'completed'),
+    issue(203, { title: 'feat: 公開', body: needs(201) }),
+    issue(204, { title: 'feat: 後続', body: needs(201, 202) }),
+    issue(205, { title: 'feat: ツリー外の前提', body: needs(900) }),
+    issue(206, { title: 'feat: 解消済みのツリー外', body: needs(901) }),
+    closedWith(207, 'duplicate'),
+    issue(208, { title: 'feat: 重複で閉じた前提', body: needs(207) }),
+  ])
+  db.issues['900'] = closedWith(900, 'duplicate')
+  db.issues['901'] = closedWith(901, 'completed')
+  return db
+}
+
+for (const bash of BASHES) {
+  test(`(r1) --rejected: not planned・duplicate で閉じた前提（ツリー内外）に依存する open な issue を前提ごとに出し、completed は出さない [${bash}]`, () => {
+    const ctx = setup(rejectedDb())
+    try {
+      const r = run(ctx, { args: REJECTED_ARGS, bash })
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(r.rows, [
+        { prereq: 201, reason: 'not_planned', dependents: [203, 204] },
+        { prereq: 207, reason: 'duplicate', dependents: [208] },
+        { prereq: 900, reason: 'duplicate', dependents: [205] },
+      ])
+      assert.equal(r.last, `result=ok root=${ROOT} rejected=3 ${LAST_REPO}`)
+      for (const a of ghCalls(ctx)) assert.equal(a[0], 'api', `api 以外を呼んだ: ${a.join(' ')}`)
+    } finally {
+      cleanup(ctx)
+    }
+  })
+}
+
+test('(r2) --rejected: 理由が空・completed の closed だけなら 0 件', () => {
+  const db = treeDb([closedWith(201, 'completed'), closedWith(202, null), issue(203, { body: needs(201, 202) })])
+  const ctx = setup(db)
+  try {
+    const r = run(ctx, { args: REJECTED_ARGS })
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.rows, [])
+    assert.equal(r.last, `result=ok root=${ROOT} rejected=0 ${LAST_REPO}`)
+  } finally {
+    cleanup(ctx)
+  }
+})
+
+test('(r3) --rejected: 自分の祖先（Phase 親）への依存は数えない', () => {
+  const db = treeDb([issue(203, { body: needs(PHASE) })])
+  db.issues[String(PHASE)] = { ...closedWith(PHASE, 'not_planned', { title: 'feat(phase-1): 基盤' }) }
+  const ctx = setup(db)
+  try {
+    const r = run(ctx, { args: REJECTED_ARGS })
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.rows, [])
+  } finally {
+    cleanup(ctx)
+  }
+})
+
+test('(r4) --rejected: state_reason の欄が無い応答は解消済みとして数えず exit 3 で止まる', () => {
+  const db = rejectedDb()
+  db.issues['201'].rawOmit = ['state_reason']
+  const ctx = setup(db)
+  try {
+    const r = run(ctx, { args: REJECTED_ARGS })
+    assert.equal(r.status, 3)
+    assert.equal(r.stdout, '')
+  } finally {
+    cleanup(ctx)
+  }
+})
+
+test('(r6) --rejected: dependents が 101 件ある前提は 2 行に分かれ、rejected（前提の数）と shown・next（行数）は別の数えである', () => {
+  const kids = [closedWith(201, 'not_planned')]
+  for (let i = 0; i < 101; i++) kids.push(issue(3000 + i, { body: needs(201) }))
+  const ctx = setup(treeDb(kids))
+  try {
+    const r = run(ctx, { args: [...REJECTED_ARGS, '--max-bytes', '1024'] })
+    assert.equal(r.status, 0, r.stderr)
+    // 前提は 1 件だが行は 2 本: 「前提の数 - shown」は負になる
+    assert.match(r.stdout, /result=ok root=\d+ rejected=1 repo=\S+ offset=0 shown=2 next=end\n$/)
+    const rows = r.stdout.split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l))
+    assert.deepEqual(rows.map((x) => x.dependents.length), [100, 1])
+    assert.ok(rows.every((x) => x.prereq === 201))
+  } finally {
+    cleanup(ctx)
+  }
+})
+
+test('(r5) --rejected --max-bytes はページ分割し（offset・shown・next）、--offset だけは exit 1', () => {
+  const ctx = setup(rejectedDb())
+  try {
+    const r = run(ctx, { args: [...REJECTED_ARGS, '--max-bytes', '1024'] })
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stdout, /result=ok root=\d+ rejected=3 repo=\S+ offset=0 shown=3 next=end\n$/)
+    assert.equal(r.stdout.split('\n').filter((l) => l.startsWith('{')).length, 3, '行が重複・欠落している')
+    assert.equal(run(ctx, { args: [...REJECTED_ARGS, '--offset', '0'] }).status, 1)
+    assert.equal(run(ctx, { args: [...REJECTED_ARGS, '--max-bytes', '1024', '--offset', '3'] }).status, 3)
+  } finally {
+    cleanup(ctx)
+  }
+})
