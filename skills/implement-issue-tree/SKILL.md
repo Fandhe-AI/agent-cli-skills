@@ -548,6 +548,7 @@ open のサブイシューが残っている場合、または受入基準が未
 | 重複の bad を cancelled / failure / timed_out のみに限定し、pending・action_required・startup_failure・stale を「正常な重複」に含める | `success`・`neutral`・`skipped`（required status checks 上は合格・非ブロック扱い）以外は正常扱いしない。pending（未完了）は別枠の `pend` で検知し、それ自体が BLOCKED の原因になり得るため rerun 対象探索へ進まず待機する |
 | `neutral`・`skipped` を bad（通常の CI 失敗）として rerun 対象探索へ進める | `neutral`・`skipped` は GitHub の required status checks 判定で合格扱いになる conclusion であり fail-closed 対象ではない。`success`・`neutral`・`skipped` の重複は正常な再実行として扱い、BLOCKED の別原因を疑う |
 | 差分と無関係なテスト失敗を確認せず flaky と決めつけて rerun する | main での同ジョブ green と差分スコープの 2 点を実測してから rerun する（下記「一斉同期・大量 PR 投入時の運用ガード」参照） |
+| ツリー取得の停止で `nodes: []` を見て、取得エージェントが空で返したと判断する | `pages >= 2` の取得では `nodes: []` が正しい。ジャーナルで返却の封筒の欄名を確かめる（[references/recovery.md](references/recovery.md) の「ツリー取得で止まったときの切り分け」節） |
 
 ## 一斉同期・大量 PR 投入時の運用ガード
 
