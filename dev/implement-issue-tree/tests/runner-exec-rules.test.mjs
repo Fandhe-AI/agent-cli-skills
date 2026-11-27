@@ -59,7 +59,7 @@ globalThis.agent = async (prompt, opts) => {
 const m = await importDefinitions(
   ['ensureBoundaryNonceSeed', 'releaseTreeDir', 'freeHeldBranch', 'confirmWorktreeAbsent', 'sweepClosedWorktrees', 'cleanupClosedMergedWorktree',
     'updateStateDetailed', 'persistPerWorktreeByteReserveHighWater', 'setPerWorktreeByteReserveHighWater',
-    'observeAddedFileCollisions', 'observePolicyPaths', 'observeOptinRecord'],
+    'observeAddedFileCollisions', 'observePolicyPaths', 'observeFixOverlap', 'observeOptinRecord'],
   'runner-exec-rules',
 )
 await m.ensureBoundaryNonceSeed()
@@ -86,6 +86,7 @@ const SRC_STAGES = [
   ['state:high-water-set', () => m.setPerWorktreeByteReserveHighWater(5)],
   ['merge:added-files', () => m.observeAddedFileCollisions({ number: 2 }, 7, [3, 4])],
   ['merge:policy-paths', () => m.observePolicyPaths({ number: 2 }, 7)],
+  ['merge:fix-overlap', () => m.observeFixOverlap({ number: 2 }, 7, 'b'.repeat(40))],
   ['optin-record-verify / reverify', async () => {
     // 1 回目（verify）が合格のときだけ 2 回目（reverify）が走る。封筒の照合はここでは通らないため、
     // reverify の label は 1 回目を合格にした呼び出しで別に作る（下の test で確かめる）
@@ -123,7 +124,7 @@ test('層 2: 流れで届かない段を src の関数で作り、仕様行が�
   assert.ok(verify, 'optin-record-verify の仕様が無い')
   srcSpecs.push({ ...verify, source: 'src:optin-record-reverify', label: verify.label.replace('verify', 'reverify') })
   // 件数の固定（失敗応答による再試行・モデル切り替えの label を含む。src の関数が変わったら数え直す）
-  assert.equal(srcSpecs.length, 20)
+  assert.equal(srcSpecs.length, 22)
 
   const bad = srcSpecs.filter((s) => s.parsed.kind === 'bad').map((s) => `${s.source} ${s.label}: ${s.parsed.reason}`)
   assert.deepEqual(bad, [], '壊れた仕様行')

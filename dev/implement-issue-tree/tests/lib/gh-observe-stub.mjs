@@ -12,6 +12,7 @@
 //   reviews       gh api … …/pulls/<n>/reviews
 //   pulls         gh api …/pulls/<n>（policy-paths: state・merged・changed_files）
 //   pulls-files   gh api … …/pulls/<n>/files?per_page=100（policy-paths: ページごとの配列）
+//   compare       gh api … repos/<repo>/compare/<from>...<head>?per_page=100（fix-overlap。--paginate --jq 付き。pulls-files と同じくページ（1 行 1 ページ）ごとに jq -c を当てる）
 //   graphql       gh api graphql …
 //   prchecks      gh pr checks <n> [-R repo] --json state [--jq …]（--jq は prview と同じ扱い。第 6 弾 merge-gate.sh）
 //   rulesets-<id> gh api …/rulesets/<id>（merge-gate.sh の G0 が bypass_actors と enforcement を読む）
@@ -61,6 +62,7 @@ elif [ "$1" = "api" ]; then
       apps/*) key=apps-\${a##*/} ;;
       repos/*/pulls/*/reviews) key=reviews ;;
       repos/*/pulls/*/files*) key=pulls-files ;;
+      repos/*/compare/*) key=compare ;;
       repos/*/pulls/[0-9]*) key=pulls ;;
     esac
   done
@@ -94,7 +96,7 @@ if [ -n "$outf" ]; then
       prev=$a
     done
     if [ -n "$jq_expr" ]; then jq -r "$jq_expr" < "$outf"; else cat "$outf"; fi
-  elif [ "$key" = pulls-files ]; then
+  elif [ "$key" = pulls-files ] || [ "$key" = compare ]; then
     # --jq が付けば実 gh --paginate と同じく、ページ（1 行 1 ページ）ごとに jq -c を当てる
     jq_expr=""
     prev=""
