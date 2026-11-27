@@ -67,6 +67,16 @@ for (const bash of availableBashes()) {
     assert.match(calls.find((c) => c.includes('compare')), /--jq /)
   })
 
+  t('compare の files が 128 KiB を超えても引数長で落ちず err=0 のまま重なりを数える（--argjson の E2BIG 回帰）', () => {
+    const big = '@@ -1,3 +10,4 @@\n' + ' ctx\n'.repeat(40000) + '+new1'
+    const stub = createObserveStub({
+      graphql: { out: gql([node('T1', 12)]) },
+      compare: { out: cmp({ files: [{ filename: 'big.md', patch: big }, { filename: 'a.md', patch: PATCH }] }) },
+    })
+    const p = envelope(run(bash, stub, ['--pr', '7', '--repo', 'o/r', '--from', FROM]))
+    assert.deepEqual([p.err, p.newThreads, p.overlap, p.threadIds], [0, 1, 1, ['T1']])
+  })
+
   t('重なりなし（別の行・古いコミットの指摘）は 0 件。--repo なしは gh のプレースホルダ', () => {
     const stub = createObserveStub({ graphql: { out: gql([node('T1', 40), node('T2', 12, { comments: { nodes: [{ originalCommit: { oid: 'c1' } }] } })]) }, compare: { out: cmp() } })
     const p = envelope(run(bash, stub, ['--pr', '7', '--from', FROM]))

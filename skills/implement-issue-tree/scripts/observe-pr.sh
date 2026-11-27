@@ -894,7 +894,7 @@ observe_fix_overlap() {
     O_FO_HEAD=$2
     piece=$(printf '%s' "${page}" | jq -c '[.reviewThreads.nodes[] | select(.isResolved == false)
       | {id, path: (.path // ""), side: (.diffSide // ""), start: (.startLine // null), line: (.line // null), commit: (.comments.nodes[0].originalCommit.oid // null)}]') || { fail "スレッドの整形"; return 1; }
-    threads=$(jq -nc --argjson a "${threads}" --argjson b "${piece}" '$a + $b') || { fail "スレッドの結合"; return 1; }
+    threads=$(printf '%s\n%s\n' "${threads}" "${piece}" | jq -sc '.[0] + .[1]') || { fail "スレッドの結合"; return 1; }
     has=$(printf '%s' "${page}" | jq -r '.reviewThreads.pageInfo.hasNextPage')
     [ "${has}" = true ] || break
     end=$(printf '%s' "${page}" | jq -r '.reviewThreads.pageInfo.endCursor // empty')
@@ -916,7 +916,8 @@ observe_fix_overlap() {
   capped=$(printf '%s' "${cmp}" | jq -r 'if (.files | length) >= 300 then 1 else 0 end') || { fail "上限の判定"; return 1; }
   commits=$(printf '%s' "${cmp}" | jq -c '.commits')
   files=$(printf '%s' "${cmp}" | jq -c '.files')
-  res=$(jq -nc --argjson t "${threads}" --argjson c "${commits}" --argjson f "${files}" --argjson k "${capped}" '{threads: $t, commits: $c, files: $f, capped: $k}' | fix_overlap_count) || { fail "重なりの判定"; return 1; }
+  # 大きな JSON は引数（--argjson。Linux は 1 引数約 128 KiB で E2BIG）ではなく標準入力で渡す
+  res=$(printf '%s\n%s\n%s\n' "${threads}" "${commits}" "${files}" | jq -sc --argjson k "${capped}" '{threads: .[0], commits: .[1], files: .[2], capped: $k}' | fix_overlap_count) || { fail "重なりの判定"; return 1; }
   row=$(printf '%s' "${res}" | jq -r '[.newThreads, .overlap, .truncated] | map(tostring) | join(" ")') || { fail "判定結果の形式"; return 1; }
   # shellcheck disable=SC2086
   set -- ${row}

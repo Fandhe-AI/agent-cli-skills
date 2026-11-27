@@ -44,7 +44,7 @@ fix_overlap_count() {
         | select(any($f.added[]; . >= $s and . <= $t.line))
         | $t.id] as $ids
     | {newThreads: ($new | length),
-       overlap: ($ids | length),
-       threadIds: ([$ids[] | select(type == "string" and test("^[A-Za-z0-9_-]{1,100}$"))] | .[0:20]),
-       truncated: (([$new[] | . as $t | ($fm[$t.path] // null) as $f | select($f != null and ($f.has | not))] | length) + (.capped // 0))}'
+        overlap: ($ids | length),
+        threadIds: ([$ids[] | select(type == "string" and test("^[A-Za-z0-9_-]{1,100}$"))] | .[0:20]),
+        truncated: (([$new[] | . as $t | ($fm[$t.path] // null) as $f | select($f != null and ($f.has | not))] | length) + (.capped // 0))}'
 }
