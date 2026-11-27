@@ -11,8 +11,12 @@
 #      <root>/.claude/agents/**/*.md の frontmatter name: の値（委譲先の固有名）、
 #      Explore Agent。固有名は語として一致させる（部分一致では拾わない）。
 #   2. 各対象スキルの SKILL.md に「sandbox 環境での実行」を含む見出しがあること。
+#   3. 作業ディレクトリ相対の同梱スクリプトのパス（skills/<名>/scripts/・
+#      .agents/skills/<名>/scripts/・.claude/skills/<名>/scripts/）。コードフェンスも
+#      散文も区別せず全行を見る。${SKILL_DIR}/scripts/ と ~/ 始まりは一致しない。
 # 境界: 節の中身の妥当性は見ない（レビューで見る）。除外スキルは検査しない。
-# 許可: 行内に <!-- tool-neutral: allow --> がある行は違反に数えず allowed に数える。
+# 許可: 1 の検出語だけ、行内に <!-- tool-neutral: allow --> がある行を違反に数えず
+#   allowed に数える。3 には効かない（許可リストも持たない）。
 # 出力: 違反ごとに「<相対パス>:<行>: <検出語>」、欠落ごとに「<相対パス>: missing sandbox section」、
 #   最後に TOOL_NEUTRAL_RESULT violations=<N> missing_sandbox=<M> allowed=<K>。
 # 終了コード: 既定（警告モード）は 0。--strict は N+M >= 1 で 1。
@@ -30,6 +34,13 @@ export LC_ALL=C
 # 適用されるため検査する（.claude/rules/tool-neutral-skills.md「適用範囲と例外」）。
 EXCLUDED="implement-issue-tree init-claude update-claude"
 MARKER='<!-- tool-neutral: allow -->'
+# 3 の検出式（ERE）。#929: 作業ディレクトリ側の同名スクリプトが実行され得る書き方が
+# 退行しないための lint であり、防御の境界ではない（防御は SKILL_DIR 正規形のフェンス検証）。
+# 直前が行頭か、パスを構成しない文字のときだけ一致させる。英数字・- は別の語
+# （agent-skills/）、/ は絶対パスや ~/・$HOME/、. は ../、$ } は変数前置きなので除く。
+# ./ は 1 段だけ許す。././・//・変数前置き等の別表記は対象外（規約に明記）。
+CWD_SCRIPT_RE='(^|[^A-Za-z0-9_./~$}-])(\./)?(\.agents/|\.claude/)?skills/[^/[:space:]]+/scripts/'
+CWD_SCRIPT_LABEL='cwd-relative script path'
 TAB="$(printf '\t')"
 NL='
 '
@@ -129,6 +140,20 @@ while IFS= read -r dir; do
 
   while IFS= read -r file; do
     [ -n "${file}" ] || continue
+    # 3: 許可マーカーを見ない独立した段。grep の exit 2 以上は検出なしに倒さない。
+    rc=0
+    cwd_hits="$(grep -nE -e "${CWD_SCRIPT_RE}" "${file}")" || rc=$?
+    if [ "${rc}" -eq 0 ]; then
+      while IFS= read -r hit; do
+        [ -n "${hit}" ] || continue
+        out="${out}${file}:${hit%%:*}: ${CWD_SCRIPT_LABEL}${NL}"
+        violations=$((violations + 1))
+      done <<EOT_CWD
+${cwd_hits}
+EOT_CWD
+    elif [ "${rc}" -ne 1 ]; then
+      die "cwd 相対パスの grep が exit ${rc}: ${file}"
+    fi
     while IFS="${TAB}" read -r kind term; do
       [ -n "${term}" ] || continue
       opts="-nF"

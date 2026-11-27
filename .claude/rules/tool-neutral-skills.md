@@ -109,7 +109,7 @@ paths:
   - 保証すること: ツールが読み込んだスキルとして示した場所の隣の `scripts/` だけを実行し、作業ディレクトリ側の同名ファイルへすり替わらないこと（#929 の脅威）。
   - 保証しないこと: 読み込んだ場所そのものを未信頼の者が書き換えられる場合（その場所の SKILL.md・`scripts/`・symlink の参照先）と、読み込みから実行までの間の差し替え。その場所を書き換えられる者は SKILL.md の手順自体も書き換えられるので、同梱スクリプトの信頼はその SKILL.md の信頼と同じとする。symlink の解決先は照合しない（`realpath` 等で実体を確かめない）。
   - 認証を使う Step を未信頼の checkout で動かす場合は、スキルを checkout の外（`-g` のユーザー領域等）から読み込み、symlink のリンク先を含めて SKILL.md と `scripts/` が未信頼の checkout から変更できない場所にあることを前提とする。
-- 移行: create-issue-tree・update-issue-tree・update-docs の既存のフェンスは #947〜#949 で正規形に直す。機械的な検出は、その後に #951 で足す。
+- 移行: create-issue-tree・update-issue-tree・update-docs の既存のフェンスは #947〜#949 で正規形に直す。機械的な検出は `check-tool-neutral.sh` が行う（#951。下の「静的検査」節の「cwd 相対の同梱スクリプトパス」）。
 - 正規形（下のマーカー区間のフェンスを `.github/scripts/test_check_tool_neutral.py` が抜き出して実行する。`SKILL_NAME` とスクリプト名はスキルごとに直す）:
 
 <!-- script-dir-canonical:begin -->
@@ -209,6 +209,12 @@ bash .github/scripts/check-tool-neutral.sh --strict
 
 加えて、「sandbox 環境での実行」見出しが適用対象のすべてにあることを検査する（節の中身の妥当性はレビューで見る）。
 
+### cwd 相対の同梱スクリプトパス
+
+作業ディレクトリ相対の `skills/<名>/scripts/`・`.agents/skills/<名>/scripts/`・`.claude/skills/<名>/scripts/`（直前の `./` は 1 段まで含む）は、コードフェンスか散文かを問わず、対象ファイルの全行で違反になる（#929: 作業ディレクトリ側の同名スクリプトが実行され得る）。`${SKILL_DIR}/scripts/` と、`~/`・`$HOME/`・`/` 始まりの絶対パス、`../` 始まりは一致しない。`<!-- tool-neutral: allow -->` でも許可リストでも除外できない。
+
+この検査は書き方の退行を防ぐ lint であり、防御の境界ではない。防御の本体は `SKILL_DIR` 正規形とフェンス内の検証で、検査が緑であることを安全の証拠にしない。等価な別表記（`././`・`//`・`$PWD/` 等の変数前置き・行をまたいで組み立てたパス）は対象外で、レビューで見る。
+
 ### 静的検査で拾わないもの（レビュー観点で見る）
 
 次はスクリプトでは検出しない。`.claude/agents/quality/skill-reviewer.md` の観点 H で見る。
@@ -219,7 +225,7 @@ bash .github/scripts/check-tool-neutral.sh --strict
 - 委譲先へ渡す入力・出力形式が本文にあるか
 - sandbox 節の中身
 
-例示としてどうしても上記の語を書く行には、行末に `<!-- tool-neutral: allow -->` を付ける。検査は許可マーカーの件数（`allowed`）を出力する。許可マーカーは例示専用で、手順の本文には使わない。
+例示としてどうしても上記の語を書く行には、行末に `<!-- tool-neutral: allow -->` を付ける。検査は許可マーカーの件数（`allowed`）を出力する。許可マーカーは例示専用で、手順の本文には使わない。cwd 相対の同梱スクリプトパスには効かない。
 
 ## 注意事項
 

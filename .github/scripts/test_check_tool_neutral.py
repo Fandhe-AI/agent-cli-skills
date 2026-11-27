@@ -133,6 +133,79 @@ class CheckToolNeutralTest(unittest.TestCase):
         self.assertEqual(ok.returncode, 0, ok.stdout)
         self.assertEqual(counts(ok), (0, 0, 0))
 
+    # --- cwd 相対の同梱スクリプトパス（#951）---
+    def test_7_cwd_script_positive(self) -> None:
+        body = (
+            "skills/x/scripts/a.sh\n"
+            ".agents/skills/x/scripts/a.sh\n"
+            ".claude/skills/x/scripts/a.sh\n"
+        )
+        self.skill("a", CLEAN_BODY + body)
+        proc = run(self.root, "--strict")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(counts(proc), (3, 0, 0))
+        self.assertIn(": cwd-relative script path\n", proc.stdout)
+
+    def test_7b_cwd_script_positions(self) -> None:
+        cases = {
+            "fence": '```bash\nbash "skills/x/scripts/a.sh"\n```\n',
+            "jp": "実行はskills/x/scripts/a.sh\n",
+            "dotslash": "bash ./.claude/skills/x/scripts/a.sh\n",
+            "once": "`.agents/skills/x/scripts/a.sh`\n",
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                self.skill("a", CLEAN_BODY + text)
+                proc = run(self.root, "--strict")
+                self.assertEqual(proc.returncode, 1, proc.stdout)
+                self.assertEqual(counts(proc), (1, 0, 0))
+
+    def test_7c_cwd_script_in_references(self) -> None:
+        self.skill("a", CLEAN_BODY, ref="bash skills/x/scripts/a.sh\n")
+        proc = run(self.root, "--strict")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(counts(proc), (1, 0, 0))
+        self.assertIn("skills/a/references/r.md:1:", proc.stdout)
+
+    def test_7d_marker_does_not_exempt(self) -> None:
+        self.skill("a", CLEAN_BODY + f"skills/x/scripts/a.sh {MARKER}\n")
+        proc = run(self.root, "--strict")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(counts(proc), (1, 0, 0))
+        self.skill("a", CLEAN_BODY + f"AskUserQuestion skills/x/scripts/a.sh {MARKER}\n")
+        self.assertEqual(counts(run(self.root, "--strict")), (1, 0, 1))
+
+    def test_7e_warn_mode(self) -> None:
+        self.skill("a", CLEAN_BODY + "skills/x/scripts/a.sh\n")
+        proc = run(self.root)
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertEqual(counts(proc), (1, 0, 0))
+
+    def test_7f_cwd_script_negative(self) -> None:
+        lines = [
+            '"${SKILL_DIR}/scripts/a.sh"',
+            "~/.agents/skills/x/scripts/a.sh",
+            "~/.claude/skills/x/scripts/a.sh",
+            "$HOME/.agents/skills/x/scripts/a.sh",
+            "/abs/.claude/skills/x/scripts/a.sh",
+            "agent-skills/x/scripts/a.sh",
+            "skills/x/references/a.md",
+            "scripts/a.sh",
+            "../skills/x/scripts/a.sh",
+        ]
+        for line in lines:
+            with self.subTest(line):
+                self.skill("a", CLEAN_BODY + line + "\n")
+                proc = run(self.root, "--strict")
+                self.assertEqual(proc.returncode, 0, proc.stdout)
+                self.assertEqual(counts(proc), (0, 0, 0))
+
+    def test_7g_excluded_skill_cwd_script(self) -> None:
+        self.skill("init-claude", ".claude/skills/x/scripts/a.sh\n")
+        proc = run(self.root, "--strict")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertEqual(counts(proc), (0, 0, 0))
+
     def test_clean_repo(self) -> None:
         self.skill("a", CLEAN_BODY)
         proc = run(self.root, "--strict")
