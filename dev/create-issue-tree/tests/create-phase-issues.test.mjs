@@ -12,6 +12,7 @@ import { readFileSync, writeFileSync, appendFileSync, mkdirSync, mkdtempSync, rm
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { makeSkillDir, fillSkillDir } from './lib/skill-dir.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = join(HERE, '..', '..', '..')
@@ -879,25 +880,24 @@ function invokeFence() {
 function runFence(values, layout, stubExit = '0') {
   const dir = mkdtempSync(join(tmpdir(), 'cpi-inv-'))
   try {
-    if (layout) {
-      const sd = join(dir, layout, 'create-issue-tree', 'scripts')
-      mkdirSync(sd, { recursive: true })
-      writeFileSync(join(sd, 'create-phase-issues.sh'), '#!/usr/bin/env bash\necho "ARGS $*"\nexit "${STUB_EXIT:-0}"\n')
-    }
-    let src = invokeFence()
+    // スキルは作業ディレクトリ（dir/work）の外に置く。layout は SKILL_DIR の配置の違い（null はスクリプトの無いスキル）
+    const work = join(dir, 'work')
+    mkdirSync(work)
+    const skillDir = makeSkillDir(join(dir, layout ?? 'skills'), layout ? { 'create-phase-issues.sh': '#!/usr/bin/env bash\necho "ARGS $*"\nexit "${STUB_EXIT:-0}"\n' } : {})
+    let src = fillSkillDir(invokeFence(), skillDir)
     for (const [name, v] of Object.entries(values)) {
       const re = new RegExp(`^${name}='<[^'\n]*>'$`, 'm')
       assert.match(src, re, `${name} のプレースホルダ`)
       src = src.replace(re, `${name}='${v}'`)
     }
     assert.ok(!/='</.test(src), '置き換え忘れのプレースホルダ')
-    return spawnSync('bash', ['-c', src], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH, HOME: dir, STUB_EXIT: stubExit } })
+    return spawnSync('bash', ['-c', src], { cwd: work, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH, HOME: dir, STUB_EXIT: stubExit } })
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 
 const VALUES = { ROOT_NUMBER: '100', PHASE: '2', SPEC_FILE: '/tmp/cit-100-phase-2.spec.json', STATE_FILE: '/tmp/cit-100-phase-2.state.jsonl', PHASE_NUMBER_ARG: '' }
 
-test('(o) 呼び出しフェンスは 3 レイアウトを解決して引数を渡し、終了コードを伝播し、不正な値では起動しない', () => {
+test('(o) 呼び出しフェンスは SKILL_DIR の配置（3 通り）を問わず引数を渡し、終了コードを伝播し、不正な値では起動しない', () => {
   for (const layout of ['skills', '.agents/skills', '.claude/skills']) {
     const r = runFence(VALUES, layout)
     assert.equal(r.status, 0, `${layout}: ${r.stderr}`)

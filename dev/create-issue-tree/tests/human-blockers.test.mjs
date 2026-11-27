@@ -14,6 +14,7 @@ import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { makeSkillDir, fillSkillDir } from './lib/skill-dir.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = join(HERE, '..', '..', '..')
@@ -798,11 +799,14 @@ function step7Fence() {
   assert.equal(fs.length, 1, 'Step 7 の bash フェンスが 1 つでない')
   return fs[0]
 }
-// 状態ファイルのパスのプレースホルダを置き換える（他の行は変えない）
-const fill = (fence, path) => {
+// SKILL_DIR（既定は実物のスキルディレクトリ）と状態ファイルのパスのプレースホルダを置き換える（他の行は変えない）。
+// path が null なら状態ファイルのプレースホルダは置き換えない（置き忘れの再現）
+const REAL_SKILL_DIR = join(REPO, 'skills', 'create-issue-tree')
+const fill = (fence, path, skillDir = REAL_SKILL_DIR) => {
   const re = /^STATE_FILE='<[^'\n]*>'$/m
   assert.match(fence, re)
-  return fence.replace(re, `STATE_FILE='${path}'`)
+  const f = fillSkillDir(fence, skillDir)
+  return path === null ? f : f.replace(re, `STATE_FILE='${path}'`)
 }
 const HEADER = JSON.stringify({ repo: 'github.com/o/r', root: ROOT, phase: 1 })
 const STUB = (code) => `printf 'ARGS'; printf ' %s' "$@"; printf '\\n'; exit ${code}\n`
@@ -830,6 +834,7 @@ function exitRow(code) {
 function layout(ctx, { cit, decoys = [], links = [] }) {
   const cs = join(ctx.dir, cit, 'scripts')
   mkdirSync(cs, { recursive: true })
+  writeFileSync(join(ctx.dir, cit, 'SKILL.md'), '---\nname: create-issue-tree\n---\n')
   for (const f of BUNDLED) copyFileSync(join(SCRIPTS, f), join(cs, f))
   const marks = []
   for (const [i, path] of decoys.entries()) {
@@ -859,15 +864,13 @@ const parse = (stdout) => {
 }
 
 for (const layout of ['skills', '.agents/skills', '.claude/skills']) {
-  test(`(p) Step 7 のフェンスは ${layout} の human-blockers.sh を状態ファイルの repo・root で呼び、終了コードを伝える`, () => {
+  test(`(p) Step 7 のフェンスは SKILL_DIR が ${layout} の配置でも human-blockers.sh を状態ファイルの repo・root で呼び、終了コードを伝える`, () => {
     for (const code of [0, 2, 3]) {
       const ctx = setup(THREE_STAGE())
       try {
-        const sd = join(ctx.dir, layout, 'create-issue-tree', 'scripts')
-        mkdirSync(sd, { recursive: true })
-        writeFileSync(join(sd, 'human-blockers.sh'), STUB(code))
+        const skillDir = makeSkillDir(join(ctx.dir, 'trusted', layout), { 'human-blockers.sh': STUB(code) })
         writeFileSync(join(ctx.dir, 'state.jsonl'), `${HEADER}\n{"key":"x","number":201}\n`)
-        const r = runFence(ctx, fill(step7Fence(), 'state.jsonl'))
+        const r = runFence(ctx, fill(step7Fence(), 'state.jsonl', skillDir))
         assert.equal(r.status, code, r.stderr)
         assert.equal(r.stdout, `ARGS --root ${ROOT} --repo github.com/o/r\n`)
         if (code !== 0) assert.match(r.stderr, new RegExp(`exit=${code}`))
@@ -879,11 +882,9 @@ for (const layout of ['skills', '.agents/skills', '.claude/skills']) {
 test('(p2) Step 7 のフェンスは、ハイフンで始まる状態ファイルのパスでも jq にオプションとして渡さずに repo・root を読む', () => {
   const ctx = setup(THREE_STAGE())
   try {
-    const sd = join(ctx.dir, 'skills', 'create-issue-tree', 'scripts')
-    mkdirSync(sd, { recursive: true })
-    writeFileSync(join(sd, 'human-blockers.sh'), STUB(0))
+    const skillDir = makeSkillDir(join(ctx.dir, 'trusted'), { 'human-blockers.sh': STUB(0) })
     writeFileSync(join(ctx.dir, '-state.jsonl'), `${HEADER}\n`)
-    const r = runFence(ctx, fill(step7Fence(), '-state.jsonl'))
+    const r = runFence(ctx, fill(step7Fence(), '-state.jsonl', skillDir))
     assert.equal(r.status, 0, r.stderr)
     assert.equal(r.stdout, `ARGS --root ${ROOT} --repo github.com/o/r\n`)
   } finally { cleanup(ctx) }
@@ -901,16 +902,11 @@ test('(q) Step 7 のフェンスはプレースホルダの置き忘れ・不正
   for (const [name, header, withScript] of cases) {
     const ctx = setup(THREE_STAGE())
     try {
-      if (withScript) {
-        const sd = join(ctx.dir, 'skills', 'create-issue-tree', 'scripts')
-        mkdirSync(sd, { recursive: true })
-        writeFileSync(join(sd, 'human-blockers.sh'), STUB(0))
-      }
-      let fence = step7Fence()
-      if (header !== null) {
-        writeFileSync(join(ctx.dir, 'state.jsonl'), `${header}\n`)
-        fence = fill(fence, 'state.jsonl')
-      }
+      // 正しい SKILL_DIR を埋めたうえで対象の値だけを崩す（SKILL_DIR の検証で先に落ちて空振りに通らないように）。
+      // withScript が偽なら、スクリプトの無いスキルディレクトリを渡す
+      const skillDir = makeSkillDir(join(ctx.dir, 'trusted'), withScript ? { 'human-blockers.sh': STUB(0) } : {})
+      if (header !== null) writeFileSync(join(ctx.dir, 'state.jsonl'), `${header}\n`)
+      const fence = fill(step7Fence(), header === null ? null : 'state.jsonl', skillDir)
       const r = runFence(ctx, fence)
       assert.equal(r.status, 1, `${name}: ${r.stderr}`)
       assert.doesNotMatch(r.stdout, /ARGS/, name)
@@ -918,10 +914,9 @@ test('(q) Step 7 のフェンスはプレースホルダの置き忘れ・不正
   }
 })
 
-test('(r) Step 7 のフェンスは実物の human-blockers.sh（skills/ の配置・同梱のフィルタ）で数える', () => {
+test('(r) Step 7 のフェンスは実物の human-blockers.sh（SKILL_DIR は実物のスキル・同梱のフィルタ）で数える', () => {
   const ctx = setup(THREE_STAGE())
   try {
-    symlinkSync(join(REPO, 'skills'), join(ctx.dir, 'skills'))
     writeFileSync(join(ctx.dir, 'state.jsonl'), `${HEADER}\n`)
     const r = runFence(ctx, fill(step7Fence(), 'state.jsonl'))
     assert.equal(r.status, 0, r.stderr)
@@ -972,7 +967,9 @@ for (const [name, spec] of [
         let r
         if (via === 'fence') {
           writeFileSync(join(ctx.dir, 'state.jsonl'), `${HEADER}\n`)
-          r = runFence(ctx, fill(step7Fence(), 'state.jsonl'))
+          // symlink の配置は .claude/skills/create-issue-tree（実体は .agents/skills）を SKILL_DIR に渡す
+          const sd = join(ctx.dir, spec.links ? '.claude/skills/create-issue-tree' : spec.cit)
+          r = runFence(ctx, fill(step7Fence(), 'state.jsonl', sd))
         } else {
           const other = join(ctx.dir, 'elsewhere')
           mkdirSync(other)
@@ -1174,7 +1171,7 @@ test('(u) 同梱のフィルタが無いと、フェンス経由でも gh を呼
     layout(ctx, { cit: 'skills/create-issue-tree' })
     rmSync(join(ctx.dir, 'skills', 'create-issue-tree', 'scripts', 'declared-deps-filter.jq'))
     writeFileSync(join(ctx.dir, 'state.jsonl'), `${HEADER}\n`)
-    const r = runFence(ctx, fill(step7Fence(), 'state.jsonl'))
+    const r = runFence(ctx, fill(step7Fence(), 'state.jsonl', join(ctx.dir, 'skills/create-issue-tree')))
     assert.equal(r.status, 2, r.stderr)
     assert.equal(r.stdout, '')
     assert.match(r.stderr, /declared-deps-filter\.jq/)
@@ -1299,16 +1296,21 @@ for (const bash of BASHES) {
   }
 }
 
-test('(B2) CDPATH=. の環境でも、Step 7 のフェンス経由（相対パスでの起動）で数える', () => {
+// フェンスは絶対パスの SKILL_DIR から起動するので、CDPATH の回帰（スクリプト側の unset CDPATH）は
+// 同梱スクリプトを相対パスで直接起動して確かめる。フェンスと同じ引数（--root・--repo）で動かす
+test('(B2) CDPATH=. の環境でも、同梱スクリプトを相対パスで直接起動して数える', () => {
   const ctx = setup(THREE_STAGE())
   try {
     layout(ctx, { cit: 'skills/create-issue-tree' })
-    writeFileSync(join(ctx.dir, 'state.jsonl'), `${HEADER}\n`)
-    const r = runFence(ctx, fill(step7Fence(), 'state.jsonl'), { extraEnv: { CDPATH: '.' } })
+    const r = run(ctx, {
+      script: 'skills/create-issue-tree/scripts/human-blockers.sh',
+      cwd: ctx.dir,
+      args: ['--root', String(ROOT), '--repo', 'github.com/o/r'],
+      extraEnv: { CDPATH: '.' },
+    })
     assert.equal(r.status, 0, r.stderr)
-    const { rows, last } = parse(r.stdout)
-    assert.deepEqual(brief(rows), THREE_BRIEF)
-    assert.equal(last, `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
+    assert.deepEqual(brief(r.rows), THREE_BRIEF)
+    assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
   } finally { cleanup(ctx) }
 })
 
@@ -1406,14 +1408,12 @@ for (const bash of BASHES) {
 test('(G) Step 7 のフェンスは BASH_ENV を外して human-blockers.sh を起動する', () => {
   const ctx = setup(THREE_STAGE())
   try {
-    const sd = join(ctx.dir, 'skills', 'create-issue-tree', 'scripts')
-    mkdirSync(sd, { recursive: true })
-    writeFileSync(join(sd, 'human-blockers.sh'), STUB(0))
+    const skillDir = makeSkillDir(join(ctx.dir, 'trusted'), { 'human-blockers.sh': STUB(0) })
     writeFileSync(join(ctx.dir, 'state.jsonl'), `${HEADER}\n`)
     const seen = join(ctx.dir, 'bash-env.log')
     const rc = join(ctx.dir, 'bash-env.sh')
     writeFileSync(rc, `printf '%s\\n' "$0" >> '${seen}'\n`)
-    const r = runFence(ctx, fill(step7Fence(), 'state.jsonl'), { extraEnv: { BASH_ENV: rc } })
+    const r = runFence(ctx, fill(step7Fence(), 'state.jsonl', skillDir), { extraEnv: { BASH_ENV: rc } })
     assert.equal(r.status, 0, r.stderr)
     assert.equal(r.stdout, `ARGS --root ${ROOT} --repo github.com/o/r\n`)
     const loaded = readFileSync(seen, 'utf8').split('\n').filter(Boolean)
@@ -1442,6 +1442,25 @@ test('(H) Step 7 のフェンスは zsh で評価しても実物の human-blocke
     assert.ok(ghCalls(ctx).length > 0, '偽 gh が呼ばれていない')
   } finally { cleanup(ctx) }
 })
+
+// 偽の値を返す jq という名前のシェル関数があっても、Step 7 の抽出は外部 jq の結果を使う（bash と zsh の両方）。
+// 裸の jq を呼ぶと関数が先に当たり、repo が不正になって exit 1 で止まるか、偽の値で数える
+for (const [label, sh] of [['bash', BASH_IN_PATH], ['zsh', ZSH]]) {
+  test(`(H3) ${label}: jq という名前のシェル関数があっても、Step 7 の抽出は外部 jq の結果を使う`, { skip: !sh && 'zsh が無い' }, () => {
+    const ctx = setup(THREE_STAGE())
+    try {
+      symlinkSync(join(REPO, 'skills'), join(ctx.dir, 'skills'))
+      writeFileSync(join(ctx.dir, 'state.jsonl'), `${HEADER}\n`)
+      const e = env(ctx)
+      const pre = `jq() { echo FAKE_JQ_CALLED >&2; echo 'github.com/fake/fake'; }\n`
+      const args = label === 'zsh' ? ['-f', '-c'] : ['-c']
+      const r = spawnSync(sh, [...args, pre + fill(step7Fence(), 'state.jsonl')], { cwd: ctx.dir, encoding: 'utf8', env: e })
+      assert.doesNotMatch(r.stderr, /FAKE_JQ_CALLED/, '関数の jq が呼ばれた')
+      assert.equal(r.status, 0, r.stderr)
+      assert.equal(parse(r.stdout).last, `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
+    } finally { cleanup(ctx) }
+  })
+}
 
 // SKILL.md のどのフェンスも、zsh で読み取り専用・特殊な意味を持つ変数へ代入しない（Step 5・6 のフェンスも zsh で評価され得る）
 test('(H2) SKILL.md の bash フェンスは zsh の特殊な変数（status・pipestatus・path・argv 等）へ代入しない', () => {
