@@ -2785,3 +2785,57 @@ test(`(hy2) 検証のフェンスは、ハイフンで始まる spec・状態フ
   } finally { cleanup(ctx) }
 })
 }
+
+// ---- #922: 未回答の決定を決定 issue へ切り替えたときの結び方（範囲内は depends_on、範囲外の既存 issue は depends_on_issues） ----
+
+const DECISION = 'chore(decision): 公開範囲'
+
+test('(#922 範囲内) 決定 issue を今回の spec の先頭に置くと、owner:human は決定 issue だけに付き、使う issue の ## 前提 がその番号を指し、決定 issue が先に作られる', () => {
+  const ctx = setup()
+  try {
+    const spec = {
+      phase: { ...PHASE },
+      children: [
+        node(DECISION, { owner: 'owner:human', body: '## 人がやること\n\n1. 公開する\n2. 公開しない（推奨）\n' }),
+        node('feat: 公開範囲に従う機能', { depends_on: ['c0'], body: '## 決定事項\n\n- 公開範囲: 未決定。前提の決定 issue の結果に従う\n' }),
+      ],
+    }
+    const r = run(ctx, { spec })
+    assert.equal(r.status, 0, r.stderr)
+    const d = db(ctx)
+    const dec = byTitle(d, DECISION)
+    const use = byTitle(d, 'feat: 公開範囲に従う機能')
+    assert.deepEqual(dec.labels, ['phase:1', 'owner:human'])
+    assert.deepEqual(use.labels, ['phase:1'], '使う issue に owner を付けない')
+    assert.ok(dec.number < use.number, '決定 issue が先に作られる')
+    assert.ok(use.body.endsWith(`\n## 前提\n\n- #${dec.number}\n`), use.body)
+    assert.deepEqual(depsOf(use.body), [dec.number])
+  } finally { cleanup(ctx) }
+})
+
+test('(#922 範囲外) 別 Phase にある既存の決定 issue を depends_on_issues で結ぶと、使う issue の ## 前提 がその番号を指す', () => {
+  const ctx = setup(withIssues(newDb(), [50], { title: DECISION, labels: ['owner:human'] }))
+  try {
+    const spec = { phase: { ...PHASE }, children: [node('feat: 公開範囲に従う機能', { depends_on_issues: [50] })] }
+    const r = run(ctx, { spec })
+    assert.equal(r.status, 0, r.stderr)
+    const use = byTitle(db(ctx), 'feat: 公開範囲に従う機能')
+    assert.ok(use.body.endsWith('\n## 前提\n\n- #50\n'), use.body)
+    assert.deepEqual(depsOf(use.body), [50])
+  } finally { cleanup(ctx) }
+})
+
+test('(#922 陰性) 範囲外の番号が PR・存在しない issue なら、書き込みの前に止まり issue を作らない', () => {
+  for (const [name, d] of [
+    ['PR', withIssues(newDb(), [50], { pr: true })],
+    ['存在しない', newDb()],
+  ]) {
+    const ctx = setup(d)
+    try {
+      const spec = { phase: { ...PHASE }, children: [node('feat: X', { depends_on_issues: [50] })] }
+      const r = run(ctx, { spec })
+      assert.notEqual(r.status, 0, `${name}: 通ってしまった`)
+      assert.deepEqual(writes(ctx), [], `${name}: 書き込みがある`)
+    } finally { cleanup(ctx) }
+  }
+})
