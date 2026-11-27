@@ -13,7 +13,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { stripMetaExport } from './workflow-script-contract.mjs'
 import { trackTmp } from './tmp-track.mjs'
-import { externalChecksReply, hashPrecheckReply, skipLabelsReply, stateVerifyReply, wrapSkipLabelsReply, wrapTreeReply, toFetchForm } from './signed-output.mjs'
+import { externalChecksReply, hashPrecheckReply, humanResultReply, skipLabelsReply, stateVerifyReply, wrapSkipLabelsReply, wrapTreeReply, toFetchForm } from './signed-output.mjs'
 import { requestedNumbersOf } from './declared-deps-prompt.mjs'
 
 export const SCRIPT_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'scripts', 'implement-issue-tree.src.js')
@@ -85,6 +85,7 @@ export function makeDefaultReply({ args, nodes }) {
     }
     // 対象外ラベル（args.skipLabels）の既定の応答: どのラベルにも該当する open issue なし。通知コメントは成功
     if (label.startsWith('plan:skip-labels')) return skipLabelsReply(prompt, { entries: [...new Set(args.skipLabels ?? [])].map((_, k) => ({ i: k + 1, numbers: [] })) })
+    if (label.startsWith('plan:human-result')) return humanResultReply(prompt)
     if (label === 'notify-blocked') return { ok: true }
     if (label === 'worktree:orphan-scan') return { entries: [{ path: '/repo', branch: 'main', isMain: true }] }
     if (label === 'worktree:record-count') return { count: 1 }

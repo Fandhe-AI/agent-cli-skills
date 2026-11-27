@@ -17,8 +17,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
-import { BASE_ARGS, importDefinitions, runScript } from './lib/stub-run.mjs'
+import { BASE_ARGS, buildTree, importDefinitions, runScript } from './lib/stub-run.mjs'
 import { SCRIPT_HASH_PLACEHOLDER_RE, bundleSha256 } from '../scripts/build-workflow.mjs'
+import { humanResultReply } from './lib/signed-output.mjs'
 import { EXEC_RULES, checkExecRule, parseExecSpec } from '../../../skills/implement-issue-tree/runner/lib/agent-host.mjs'
 
 // 層 1 の args。仕様の段（状態・予検査・外部チェック検出・対象外ラベル・残置の測定）に届く組み合わせ
@@ -26,6 +27,15 @@ const FLOWS = [
   { name: '葉 1 件', args: {}, leaves: [2] },
   { name: '葉 2 件・parallel 2', args: { parallel: 2 }, leaves: [2, 3] },
   { name: 'dryRun', args: { dryRun: true }, leaves: [2, 3] },
+  { name: '前提あり（人の作業の結果の判定）', args: { repo: 'o/r' }, leaves: [], override: (label, _opts, prompt) => {
+    if (label === 'plan:issue-tree') return { nodes: [...buildTree([2, 3]).map((n) => (n.number === 1 ? { ...n, subIssuesTotal: 3 } : n.number === 3 ? { ...n, dependsOn: [4] } : n)), { number: 4, title: 'issue 4', state: 'closed', parent: 1, siblingIndex: 2, dependsOn: [], subIssuesTotal: 0 }] }
+    if (label.startsWith('plan:out-of-tree-deps')) {
+      const mm = /for n in ([0-9 ]+); do/.exec(prompt)
+      return { entries: mm[1].trim().split(' ').map(Number).map((x) => ({ number: x, state: 'CLOSED', stateReason: 'COMPLETED', sig: outOfTreeStateChecksum(x, 'CLOSED', 'COMPLETED') })) }
+    }
+    if (label.startsWith('plan:human-result')) return humanResultReply(prompt, {})
+    return undefined
+  } },
   { name: '対象外ラベル・残置の上限あり', args: { skipLabels: ['wip'], maxResidualWorktrees: 5, maxResidualWorktreeBytes: 1_000_000_000 }, leaves: [2] },
 ]
 
@@ -62,6 +72,7 @@ const m = await importDefinitions(
     'observeAddedFileCollisions', 'observePolicyPaths', 'observeFixOverlap', 'observeOptinRecord'],
   'runner-exec-rules',
 )
+const { outOfTreeStateChecksum } = await importDefinitions(['outOfTreeStateChecksum'], 'runner-exec-rules-oot')
 await m.ensureBoundaryNonceSeed()
 
 // 層 2 の段。どれも実際の呼び出し元と同じ関数で label を作る
@@ -99,7 +110,7 @@ let srcSpecs = []
 
 test('層 1: 生成物を複数の args で流し、出てきた仕様行がすべて読め、許可表に合う', async () => {
   for (const f of FLOWS) {
-    const { calls: ran } = await runScript({ args: { ...BASE_ARGS, ...f.args }, leaves: f.leaves, target: 'dist' })
+    const { calls: ran } = await runScript({ args: { ...BASE_ARGS, ...f.args }, leaves: f.leaves, target: 'dist', override: f.override })
     flowSpecs.push(...collect(ran, `dist:${f.name}`))
   }
   const bad = flowSpecs.filter((s) => s.parsed.kind === 'bad').map((s) => `${s.source} ${s.label}: ${s.parsed.reason}`)
@@ -107,7 +118,7 @@ test('層 1: 生成物を複数の args で流し、出てきた仕様行がす�
   const refused = flowSpecs.map((s) => ({ s, r: checkExecRule(s.label, s.parsed.spec) })).filter((x) => !x.r.ok).map((x) => `${x.s.source} ${x.s.label}: ${x.r.reason}`)
   assert.deepEqual(refused, [], '許可表に合わない仕様')
   // 空の集合で通らないよう件数を固定する（生成物・既定応答表が変わったら数え直す）
-  assert.equal(flowSpecs.length, 44)
+  assert.equal(flowSpecs.length, 63)
 })
 
 test('層 2: 流れで届かない段を src の関数で作り、仕様行がすべて読め、許可表に合う', async () => {

@@ -134,6 +134,19 @@ export function skipLabelsReply(prompt, { entries = [], absent = [], failed, ...
   return makeEnvelope(c.nonce, { absent, entries, failed: failed ?? miss, inputSha256: skipLabelsInputSha256(c.repo, c.numbers, c.labels), ...over })
 }
 
+// 人の作業の結果の判定（human-result.sh。Issue #932）の正直な応答。verdicts = { 番号: verdict | { verdict, comment } }、既定は全件 not-human。
+// 起動行（--nonce・--repo・--numbers）から nonce と束縛を作る
+export function humanResultReply(prompt, verdicts = {}, over = {}) {
+  const m = /human-result\.sh --nonce (\S+) --repo (\S+) --numbers ([0-9,]+)/.exec(String(prompt))
+  if (m === null) throw new Error('プロンプトに human-result.sh の起動行が無い')
+  const entries = m[3].split(',').map(Number).map((n) => {
+    const v = verdicts[n] ?? 'not-human'
+    const o = typeof v === 'string' ? { verdict: v, comment: v === 'success' ? 900 + n : 0 } : v
+    return { comment: o.comment ?? 0, n, verdict: o.verdict }
+  })
+  return makeEnvelope(m[1], { entries, inputSha256: inputSha256(`human-result\n${m[2]}\n${m[3]}`), ...over })
+}
+
 // 既存テストの平らな応答 { entries: [{ i, x, numbers }] }（x = 1 は存在しないラベル）を封筒つきにする薄いアダプタ。
 // 平らな形でない・null / Error・既に封筒の形のものはそのまま返す
 export function wrapSkipLabelsReply(prompt, value) {
