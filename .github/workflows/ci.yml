@@ -46,15 +46,24 @@ jobs:
   # 標準ライブラリのみで動く構成だが、--test の glob 指定は Node 21+ が必要で
   # runner 同梱 Node のバージョンは契約されていないため、setup-node で Node 22 を
   # 明示的に固定する。
+  # 1 job では wall の大半を占めるため、--test-shard でテストファイルを 3 つの job に
+  # 分けて並列に流す（matrix は fail-fast: false で全 shard を最後まで流す）。
+  # 必須チェック名「JS unit tests」は下の js-tests-complete（集約）が引き継ぐ。
   js-tests:
-    name: JS unit tests
+    name: JS unit tests shard ${{ matrix.shard }}/3
     runs-on: ubuntu-latest
-    # 依存インストールなしの軽量ジョブ。hang 検知の保険として打ち切る。2026-11-17 時点で 8〜14 分
-    # （#848 657 秒・#850 681 秒・#854 775 秒・#855 820 秒）かかり、15 分では負荷の高い runner や
-    # テスト追加で取り消される（#855 の初回は 15 分で CANCELLED）。安定のため 30 分にする。
+    # 依存インストールなしの軽量ジョブ。hang 検知の保険として打ち切る。分割前の 1 job は
+    # 2026-11-17 時点で 8〜14 分（#848 657 秒・#850 681 秒・#854 775 秒・#855 820 秒）かかり、
+    # 15 分では負荷の高い runner やテスト追加で取り消された（#855 の初回は 15 分で CANCELLED）
+    # ため 30 分にした。3 分割後の 1 shard はその約 3 分の 1 の見込みだが、ファイル単位の
+    # 分割で偏りが出うるため、実測で短いと確かめるまで 30 分のまま据え置く。
     timeout-minutes: 30
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - name: Checkout code
         # actions/checkout v6.0.3
@@ -74,11 +83,36 @@ jobs:
         # テストが 1 件も見つからない状態（配置変更・リネーム事故）でジョブが確実に落ちる。
         # globstar で tests/ 配下のサブディレクトリも再帰探索する（`**` は 0 階層にも
         # マッチするため tests/ 直下も引き続き対象。イシュー #447）。
+        # --test-shard=<N>/3 は展開済みのファイル一覧を 3 つに分け、そのうち N 番目だけを流す。
+        # 3 shard の和が分割前と同じ集合になる。
         run: |
           node --version
           shopt -s globstar failglob
           # テストは配布物 skills/ の外の dev/<name>/tests/ にある。
-          node --test dev/*/tests/**/*.test.mjs
+          node --test --test-shard=${{ matrix.shard }}/3 dev/*/tests/**/*.test.mjs
+
+  # 必須チェック「JS unit tests」の集約。matrix の shard が 1 つでも success 以外
+  # （failure・cancelled・skipped を含む）なら失敗にする（fail-closed）。always() で
+  # shard の失敗時も必ず走らせ、skipped のまま必須チェックを満たさないようにする。
+  js-tests-complete:
+    name: JS unit tests
+    if: always()
+    needs: js-tests
+    runs-on: ubuntu-latest
+    # 結果を 1 つ比べるだけの job。分割前の js-tests と同じく 30 分で打ち切る。
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check all shards succeeded
+        env:
+          SHARDS_RESULT: ${{ needs.js-tests.result }}
+        run: |
+          echo "js-tests (3 shards) result: ${SHARDS_RESULT}"
+          if [ "${SHARDS_RESULT}" != "success" ]; then
+            echo "::error::JS unit tests の shard に success 以外がある (${SHARDS_RESULT})"
+            exit 1
+          fi
 
   # --------------------------------------------------
   # py-tests（update-external 乖離検知の判定ロジック回帰テスト）

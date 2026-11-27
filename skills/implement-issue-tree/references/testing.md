@@ -7,7 +7,7 @@
 
 ## 流し方
 
-CI と同じテスト集合の全体実行。CI は `shopt -s globstar failglob; node --test dev/*/tests/**/*.test.mjs`（ubuntu の bash 5）だが、macOS 標準の `/bin/bash` 3.2 には `globstar` が無く、`**` が 1 階層にしか当たらないため `tests/` 直下のテストが漏れても成功する。そこでシェルの展開に頼らず `find` で一覧を作る（zsh・bash 3.2・bash 5 のどれに貼っても同じ動き）。リポジトリのルートで実行する:
+CI と同じテスト集合の全体実行。CI は `shopt -s globstar failglob; node --test --test-shard=<N>/3 dev/*/tests/**/*.test.mjs`（ubuntu の bash 5。同じ一覧を 3 つの job に分けて流し、その和が全体）だが、macOS 標準の `/bin/bash` 3.2 には `globstar` が無く、`**` が 1 階層にしか当たらないため `tests/` 直下のテストが漏れても成功する。そこでシェルの展開に頼らず `find` で一覧を作る（zsh・bash 3.2・bash 5 のどれに貼っても同じ動き）。リポジトリのルートで実行する:
 
 ```bash
 bash -c 'files=$(find -H dev/*/tests \( -type f -o -type l \) -name "*.test.mjs" -not -path "*/.*" | sort); [ -n "$files" ] || { echo "テストが 1 件も見つからない" >&2; exit 1; }; echo "$files" | xargs node --test'
