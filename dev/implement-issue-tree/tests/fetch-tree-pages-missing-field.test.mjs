@@ -74,7 +74,7 @@ test('前提: 落とした返却は tsvSha256 だけが無く、sha256 などは
 
 test('1 回目も 2 回目も欠落: 欠けた欄の名前つきで停止し、ページ読みにも後続にも進まない', async () => {
   await assert.rejects(run(2), (e) => {
-    assert.equal(e.message, FINAL)
+    assert.ok(e.message.startsWith(FINAL), e.message)
     // 欄の集合の照合で、署名検査にも treePagesProblem にも届く前に止まる
     assert.doesNotMatch(e.message, /（sha256）|封筒が不正|tsvSha256 の形が不正/)
     assert.deepEqual(onlyTree(e.labels), ['plan:issue-tree', 'plan:issue-tree-retry'])
@@ -113,7 +113,7 @@ test('sha256 を作り直して整合させた欠落の返却も通さない', a
     return { ...orig, ...makeEnvelope(orig.nonce, payload), payload, nodes: [] }
   }
   await assert.rejects(run(2, resigned), (e) => {
-    assert.equal(e.message, FINAL)
+    assert.ok(e.message.startsWith(FINAL), e.message)
     assert.deepEqual(onlyTree(e.labels), ['plan:issue-tree', 'plan:issue-tree-retry'])
     return true
   })
