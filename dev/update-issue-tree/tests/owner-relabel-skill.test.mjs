@@ -278,7 +278,8 @@ function helperFns(md) {
 const BASHES = ['bash', ...(existsSync('/bin/bash') ? ['/bin/bash'] : [])]
 function runHelper(bash, call, input) {
   const r = spawnSync(bash, ['-c', `${helperFns(MD)}\n${call}`], { input, encoding: 'utf8', timeout: 10000, env: { PATH: process.env.PATH ?? '', HOME: tmpdir() } })
-  if (r.error) throw r.error
+  // ヘルパーが標準入力を読む前に終わると EPIPE になる。終了ステータスが取れていれば結果として返す
+  if (r.error && !(r.error.code === 'EPIPE' && typeof r.status === 'number')) throw r.error
   return r
 }
 const RU = 'https://api.github.com/repos/Acme/Repo'
