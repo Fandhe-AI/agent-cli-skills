@@ -972,7 +972,7 @@ fi
 ```
 
 **却下・取りやめで閉じた前提**（`--rejected`。初回のページでだけ、人手の行より前に出る）: `{"prereq":<前提の番号>,"reason":"not_planned|duplicate|other","dependents":[<依存する open な issue の番号>]}` を
-前提の番号の昇順に 1 行ずつ、合計 6,000 バイトまで出し（人手の行の 16,000 バイトと合わせても 24,000 バイトの出力上限に収まる）、`result=ok root=<n> rejected=<前提の数> repo=<host/owner/repo> offset=<k> shown=<出した行数> next=<k+shown | end>` の行が続く。`next` が `end` でなければ残りの前提がある（表には「ほか <前提の数 - shown> 件」と書き、番号は別の呼び出しの `--rejected --max-bytes 6000 --offset <next>` で読む）（人手の行の `result=ok` の行とは `rejected=` で見分ける）。
+前提の番号の昇順に 1 行ずつ、合計 6,000 バイトまで出し（人手の行の 16,000 バイトと合わせても 24,000 バイトの出力上限に収まる）、`result=ok root=<n> rejected=<前提の数> repo=<host/owner/repo> offset=<k> shown=<出した行数> next=<k+shown | end>` の行が続く。`rejected=` は一意な前提の数、`shown` と `next` は出した行の数で、dependents が 100 件を超える前提は複数行になる（数が揃わない）。`next` が `end` でなければ続きがある（表には件数を断定せず「続きあり」と書き、番号は別の呼び出しの `--rejected --max-bytes 6000 --offset <next>` で読む）（人手の行の `result=ok` の行とは `rejected=` で見分ける）。
 implement-issue-tree は、not planned・duplicate（それ以外の値も）で閉じた前提に依存する open な issue を blocked にして着手しない（承認の却下など）。
 この棚卸しはその issue を事前に見つけて報告するだけで、ラベル・本文・前提は書き換えない。取得に失敗したときは stderr に `rejected=unmeasured exit=<n>` の 1 行が出る（stdout には何も出ない）
 （この節だけを「未計測」にし、人手の待ち行列と Step 8 までの更新は止めない）。state_reason が completed・空の closed は解消済みで、自分の祖先・ルート自身への依存は数えない。

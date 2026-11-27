@@ -2040,6 +2040,23 @@ test('(r4) --rejected: state_reason の欄が無い応答は解消済みとし�
   }
 })
 
+test('(r6) --rejected: dependents が 101 件ある前提は 2 行に分かれ、rejected（前提の数）と shown・next（行数）は別の数えである', () => {
+  const kids = [closedWith(201, 'not_planned')]
+  for (let i = 0; i < 101; i++) kids.push(issue(3000 + i, { body: needs(201) }))
+  const ctx = setup(treeDb(kids))
+  try {
+    const r = run(ctx, { args: [...REJECTED_ARGS, '--max-bytes', '1024'] })
+    assert.equal(r.status, 0, r.stderr)
+    // 前提は 1 件だが行は 2 本: 「前提の数 - shown」は負になる
+    assert.match(r.stdout, /result=ok root=\d+ rejected=1 repo=\S+ offset=0 shown=2 next=end\n$/)
+    const rows = r.stdout.split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l))
+    assert.deepEqual(rows.map((x) => x.dependents.length), [100, 1])
+    assert.ok(rows.every((x) => x.prereq === 201))
+  } finally {
+    cleanup(ctx)
+  }
+})
+
 test('(r5) --rejected --max-bytes はページ分割し（offset・shown・next）、--offset だけは exit 1', () => {
   const ctx = setup(rejectedDb())
   try {
