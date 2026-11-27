@@ -20,8 +20,8 @@
 # 出力: 違反ごとに「<相対パス>:<行>: <検出語>」、欠落ごとに「<相対パス>: missing sandbox section」、
 #   最後に TOOL_NEUTRAL_RESULT violations=<N> missing_sandbox=<M> allowed=<K>。
 # 終了コード: 既定（警告モード）は 0。--strict は N+M >= 1 で 1。
-#   使い方の誤りと、grep / find / awk 自体の失敗は 2（検出なしに倒さない = fail-closed）。
-# 前提: bash 3.2（macOS）と bash 5 の両方で動く。追加依存は grep・awk・find・sort のみ。
+#   使い方の誤りと、grep / find / awk / sed 自体の失敗は 2（検出なしに倒さない = fail-closed）。
+# 前提: bash 3.2（macOS）と bash 5 の両方で動く。追加依存は grep・awk・sed・find・sort のみ。
 #
 # 使い方: bash .github/scripts/check-tool-neutral.sh [--strict] [<リポジトリのルート>]
 set -uo pipefail
@@ -41,14 +41,45 @@ MARKER='<!-- tool-neutral: allow -->'
 # ./ は 1 段だけ許す。././・//・変数前置き等の別表記は対象外（規約に明記）。
 CWD_SCRIPT_RE='(^|[^A-Za-z0-9_./~$}-])(\./)?(\.agents/|\.claude/)?skills/[^/[:space:]]+/scripts/'
 CWD_SCRIPT_LABEL='cwd-relative script path'
-# 引用符（" ' `）で囲まれた絶対パス（/・~・$ 始まり）は空白を含み得る。内側の空白を開始境界と
-# 誤認しないよう、照合前に行から取り除く。引用符つきの cwd 相対パスは残るので検出される。
-# ただし区間内で cwd 相対パスの後ろにさらに空白区切りの語が続く区間は散文とみなし、先頭の
-# 絶対パス語だけを除いて残りを検査に残す（"/opt/tools または skills/x/scripts/a.sh を使う"）。
+# 引用・エスケープの扱い（絶対パスは空白を含み得るので、内側の空白を開始境界と誤認させない）:
+#   - コードフェンス内の行: シェルの引用境界（引用符・バックスラッシュ）で引数に分け、
+#     / ~ $ で始まる引数は丸ごと伏せる。フェンス内は散文判定をしない。
+#   - フェンス外の行: エスケープされた空白（バックスラッシュ + 空白）は同じ語の一部として扱う。
+#     引用符で囲まれた絶対パスは照合前に取り除く。ただし区間内で cwd 相対パスの前に別の語がある、
+#     または後ろに空白区切りの語が続く区間は散文とみなし、先頭の絶対パス語だけを除いて残りを検査する
+#     （"/opt/tools または skills/x/scripts/a.sh"・"/opt/tools skills/x/scripts/a.sh を使う"）。
 CWD_SKILLS_ERE='(\./)?(\.agents/|\.claude/)?skills/[^/[:space:]]+/scripts/'
+CWD_AWK='
+function flush() {
+  if (intok) out = out ((first ~ /^[\/~$]/) ? "X" : raw)
+  raw = ""; first = ""; intok = 0
+}
+function tok(s,   n, i, c, nx) {
+  n = length(s); out = ""; raw = ""; first = ""; intok = 0; q = ""
+  for (i = 1; i <= n; i++) {
+    c = substr(s, i, 1)
+    if (q == "" && (c == " " || c == "\t")) { flush(); out = out c; continue }
+    if (c == "\\" && q != "\047") {
+      nx = substr(s, i + 1, 1); raw = raw c nx
+      if (first == "" && nx != "") first = nx
+      intok = 1; i++; continue
+    }
+    intok = 1; raw = raw c
+    if (q == "") { if (c == "\"" || c == "\047" || c == "`") { q = c; continue } }
+    else if (c == q) { q = ""; continue }
+    if (first == "") first = c
+  }
+  flush()
+  return out
+}
+/^[ \t]*(```|~~~)/ { fence = !fence; print; next }
+fence { print tok($0); next }
+{ gsub(/\\ /, "_"); print }
+'
 CWD_QUOTED_ABS_SED=''
 for q in '"' "'" '`'; do
   CWD_QUOTED_ABS_SED="${CWD_QUOTED_ABS_SED}s@${q}([/~\$][^${q}[:space:]]*)([^${q}]*[[:space:]]${CWD_SKILLS_ERE}[^${q}]*[[:space:]][^${q}]*)${q}@ \\2@g; "
+  CWD_QUOTED_ABS_SED="${CWD_QUOTED_ABS_SED}s@${q}([/~\$][^${q}[:space:]]*)([[:space:]]+[^${q}[:space:]]+[[:space:]]+${CWD_SKILLS_ERE}[^${q}]*)${q}@ \\2@g; "
 done
 for q in '"' "'" '`'; do
   CWD_QUOTED_ABS_SED="${CWD_QUOTED_ABS_SED}s@${q}[/~\$][^${q}]*${q}@@g; "
@@ -154,8 +185,8 @@ while IFS= read -r dir; do
     [ -n "${file}" ] || continue
     # 3: 許可マーカーを見ない独立した段。grep の exit 2 以上は検出なしに倒さない。
     rc=0
-    cwd_lines="$(sed -E -e "${CWD_QUOTED_ABS_SED}" "${file}")" \
-      || die "cwd 相対パスの前処理 sed が失敗: ${file}"
+    cwd_lines="$(awk "${CWD_AWK}" "${file}" | sed -E -e "${CWD_QUOTED_ABS_SED}")" \
+      || die "cwd 相対パスの前処理（awk・sed）が失敗: ${file}"
     cwd_hits="$(printf '%s\n' "${cwd_lines}" | grep -nE -e "${CWD_SCRIPT_RE}")" || rc=$?
     if [ "${rc}" -eq 0 ]; then
       while IFS= read -r hit; do
