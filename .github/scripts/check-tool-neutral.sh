@@ -48,10 +48,15 @@ CWD_SCRIPT_LABEL='cwd-relative script path'
 #     引用符で囲まれた絶対パスは照合前に取り除く。ただし区間内で cwd 相対パスの前に別の語がある、
 #     または後ろに空白区切りの語が続く区間は散文とみなし、先頭の絶対パス語だけを除いて残りを検査する
 #     （"/opt/tools または skills/x/scripts/a.sh"・"/opt/tools skills/x/scripts/a.sh を使う"）。
+#     scripts/ の直後の語に . が無く後ろに空白が続くとき（"/opt/shared skills/x/scripts/a b.sh"）は
+#     空白入りのファイル名とみなし散文にしない（. を含む完結した語の後ろに空白が続くときだけ散文）。
+#     先頭が ../ の引用済みパスも / ~ $ 始まりと同じく伏せる。
+#   - シェル演算子（; & | < > ( )）は引用・エスケープの外なら引数の境界にする（フェンス内）。
+#   - フェンスは開始時の文字と長さを覚え、同じ文字で同じ長さ以上の閉じ行でだけ閉じる。
 CWD_SKILLS_ERE='(\./)?(\.agents/|\.claude/)?skills/[^/[:space:]]+/scripts/'
 CWD_AWK='
 function flush() {
-  if (intok) out = out ((first ~ /^[\/~$]/) ? "X" : raw)
+  if (intok) out = out ((first ~ /^[\/~$]/ || first == "../") ? "X" : raw)
   raw = ""; first = ""; intok = 0
 }
 function tok(s,   n, i, c, nx) {
@@ -59,30 +64,43 @@ function tok(s,   n, i, c, nx) {
   for (i = 1; i <= n; i++) {
     c = substr(s, i, 1)
     if (q == "" && (c == " " || c == "\t")) { flush(); out = out c; continue }
+    if (q == "" && index(";&|<>()", c) > 0) { flush(); out = out c; continue }
     if (c == "\\" && q != "\047") {
       nx = substr(s, i + 1, 1); raw = raw c nx
-      if (first == "" && nx != "") first = nx
+      if (length(first) < 3) first = first nx
       intok = 1; i++; continue
     }
     intok = 1; raw = raw c
     if (q == "") { if (c == "\"" || c == "\047" || c == "`") { q = c; continue } }
     else if (c == q) { q = ""; continue }
-    if (first == "") first = c
+    if (length(first) < 3) first = first c
   }
   flush()
   return out
 }
-/^[ \t]*(```|~~~)/ { fence = !fence; print; next }
+function fencerun(s,   m) {
+  if (!match(s, /^[ \t]*(```+|~~~+)/)) return ""
+  m = substr(s, RSTART, RLENGTH); sub(/^[ \t]*/, "", m)
+  return m
+}
+{
+  run = fencerun($0)
+  if (run != "") {
+    if (!fence) { fence = 1; fchar = substr(run, 1, 1); flen = length(run); print; next }
+    rest = $0; sub(/^[ \t]*[`~]+/, "", rest)
+    if (substr(run, 1, 1) == fchar && length(run) >= flen && rest ~ /^[ \t]*$/) { fence = 0; print; next }
+  }
+}
 fence { print tok($0); next }
 { gsub(/\\ /, "_"); print }
 '
 CWD_QUOTED_ABS_SED=''
 for q in '"' "'" '`'; do
-  CWD_QUOTED_ABS_SED="${CWD_QUOTED_ABS_SED}s@${q}([/~\$][^${q}[:space:]]*)([^${q}]*[[:space:]]${CWD_SKILLS_ERE}[^${q}]*[[:space:]][^${q}]*)${q}@ \\2@g; "
-  CWD_QUOTED_ABS_SED="${CWD_QUOTED_ABS_SED}s@${q}([/~\$][^${q}[:space:]]*)([[:space:]]+[^${q}[:space:]]+[[:space:]]+${CWD_SKILLS_ERE}[^${q}]*)${q}@ \\2@g; "
+  CWD_QUOTED_ABS_SED="${CWD_QUOTED_ABS_SED}s@${q}(\.\./[^${q}[:space:]]*|[/~\$][^${q}[:space:]]*)([^${q}]*[[:space:]]${CWD_SKILLS_ERE}[^${q}[:space:].]*\\.[^${q}]*[[:space:]][^${q}]*)${q}@ \\2@g; "
+  CWD_QUOTED_ABS_SED="${CWD_QUOTED_ABS_SED}s@${q}(\.\./[^${q}[:space:]]*|[/~\$][^${q}[:space:]]*)([[:space:]]+[^${q}[:space:]]+[[:space:]]+${CWD_SKILLS_ERE}[^${q}]*)${q}@ \\2@g; "
 done
 for q in '"' "'" '`'; do
-  CWD_QUOTED_ABS_SED="${CWD_QUOTED_ABS_SED}s@${q}[/~\$][^${q}]*${q}@@g; "
+  CWD_QUOTED_ABS_SED="${CWD_QUOTED_ABS_SED}s@${q}(\.\./|[/~\$])[^${q}]*${q}@@g; "
 done
 TAB="$(printf '\t')"
 NL='

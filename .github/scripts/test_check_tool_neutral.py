@@ -158,6 +158,11 @@ class CheckToolNeutralTest(unittest.TestCase):
             "prose_abs_then_rel_single": "'/opt/tools or skills/x/scripts/a.sh to use'\n",
             "prose_abs_word_rel_end": '"/opt/tools または skills/x/scripts/a.sh"\n',
             "prose_abs_word_rel_end_backtick": "`/opt/tools or skills/x/scripts/a.sh`\n",
+            "fence_semicolon": '```bash\n/abs/cmd;skills/x/scripts/a.sh\n```\n',
+            "fence_pipe": '```bash\ncat x|skills/x/scripts/a.sh\n```\n',
+            "fence_amp": '```bash\n/abs/cmd&&skills/x/scripts/a.sh\n```\n',
+            "fence_long_not_closed_by_short": '````bash\n```\nbash skills/x/scripts/a.sh\n````\n',
+            "fence_tilde_not_closed_by_backtick": '~~~bash\n```\nbash skills/x/scripts/a.sh\n~~~\n',
             "fence_abs_then_rel": '```bash\nbash "/opt/a b/c" skills/x/scripts/a.sh\n```\n',
             "prose_abs_then_rel_backtick": "`/opt/tools or skills/x/scripts/a.sh to use`\n",
         }
@@ -209,6 +214,11 @@ class CheckToolNeutralTest(unittest.TestCase):
             "```bash\nbash '/opt/shared skills/x/scripts/a b.sh'\n```",
             "bash /opt/shared/\\ skills/x/scripts/a.sh",
             "```bash\nbash /opt/shared/\\ skills/x/scripts/a.sh\n```",
+            'bash "/opt/shared skills/x/scripts/a b.sh"',
+            "bash '/opt/shared skills/x/scripts/a b.sh'",
+            'bash "../shared skills/x/scripts/a.sh"',
+            "`../shared skills/x/scripts/a.sh`",
+            '```bash\nbash "../shared skills/x/scripts/a.sh"\n```',
         ]
         for line in lines:
             with self.subTest(line):
