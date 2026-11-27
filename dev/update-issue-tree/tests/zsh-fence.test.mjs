@@ -32,6 +32,7 @@ const only = (key) => FENCES.filter((f) => f.includes(key))
 const CASES = [
   ['Step 3（付け替え）', only('reassign_one')[0], 'REASSIGN_PLAN=("123 1 2")\nORPHAN_PLAN=()\n', 'reassign'],
   ['Step 4（孤児の再配置）', only('reassign_one')[1], 'REASSIGN_PLAN=()\nORPHAN_PLAN=("456 3")\n', 'reassign'],
+  ['Step 7.5（owner ラベルの適用）', only('/scripts/apply-owner-relabel.sh"')[0], '', 'apply-owner-relabel.sh'],
   ['Step 8（ルート本文）', only('/scripts/update-root-body.sh"')[0],
     'export ROOT_NUMBER=1 GRANULARITY=2h REASSIGNED_COUNT=0 ORPHAN_COUNT=0 LABEL_SYNC_COUNT=0 NEW_PHASE_COUNT=0 SPLIT_COUNT=0\n',
     'update-root-body.sh'],
@@ -59,9 +60,15 @@ function sandbox(kind, code) {
   return { dir, bin, skillDir }
 }
 
+// Step 7.5 の番号・前提・sha256 のプレースホルダ（--dry-run になる値）。ほかのフェンスには無いので何もしない
+const fillArgs = (f) => f
+  .replace(/^ISSUE_NUMBER='<[^'\n]*>'$/m, "ISSUE_NUMBER='10'")
+  .replace(/^PREREQ_LIST='<[^'\n]*>'$/m, "PREREQ_LIST='20,21'")
+  .replace(/^APPROVED_SHA='<[^'\n]*>'$/m, "APPROVED_SHA=''")
+
 function runZsh(fence, pre, kind, code) {
   const { dir, bin, skillDir } = sandbox(kind, code)
-  const r = spawnSync(ZSH, ['-f', '-c', pre + fillSkillDir(fence, skillDir)], {
+  const r = spawnSync(ZSH, ['-f', '-c', pre + fillArgs(fillSkillDir(fence, skillDir))], {
     cwd: join(dir, 'work'),
     encoding: 'utf8',
     env: { PATH: `${bin}:/usr/bin:/bin`, GH_TOKEN: '', GITHUB_TOKEN: '', HOME: dir },

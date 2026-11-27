@@ -23,7 +23,7 @@ const REASON = 'ツリー取得の封筒の欄が合わない: ページ経路�
 const RETRY_LOG = '⚠️ （試行 1）' + REASON + '。1 回だけ取り直す'
 const FINAL = REASON + '。取り直しても解消しなかった。エージェントの転記漏れの可能性がある。再実行し、再現するなら scripts/fetch-tree.sh を手元で実行して封筒の payload の欄を確かめる'
 const DIFF_LOG = (n) => `⚠️ ツリー取得の封筒の欄（試行 ${n}・pages 3）: 期待 10 欄・返却 9 欄。欠落 tsvSha256。余分 なし`
-const HINT = '前回、封筒の tsvSha256（64 桁の hex）を転記し忘れた。payload の欄は全部で 10。1 つも落とさない。'
+const HINT = '前回、envelopeJson の封筒から tsvSha256（64 桁の hex）が欠けていた。最終行を 1 文字も変えずに写す（payload の欄は全部で 10）。'
 const isMain = (l) => l === 'plan:issue-tree' || l === 'plan:issue-tree-retry'
 const isPage = (l) => l.startsWith('plan:issue-tree-page-')
 const onlyTree = (labels) => labels.filter((l) => l.startsWith('plan:issue-tree'))
@@ -102,7 +102,7 @@ test('ログに欠落の差が出て、取り直しのプロンプトにだけ�
   const text = logs.map(String)
   assert.ok(text.some((l) => l.includes(DIFF_LOG(1))), DIFF_LOG(1))
   assert.equal(prompts['plan:issue-tree'].includes(HINT), false)
-  assert.equal(prompts['plan:issue-tree'].includes('前回、封筒の'), false)
+  assert.equal(prompts['plan:issue-tree'].includes('前回、envelopeJson の'), false)
   assert.ok(prompts['plan:issue-tree-retry'].includes(HINT))
   assert.equal(prompts['plan:issue-tree'].split('\n')[0], prompts['plan:issue-tree-retry'].split('\n')[0])
 })
