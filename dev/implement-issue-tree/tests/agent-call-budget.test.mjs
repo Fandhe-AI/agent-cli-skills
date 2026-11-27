@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { stripMetaExport } from './lib/workflow-script-contract.mjs'
-import { externalChecksReply, hashPrecheckReply, signedReply, skipLabelsReply, stateVerifyReply, wrapTreeReply } from './lib/signed-output.mjs'
+import { externalChecksReply, hashPrecheckReply, signedReply, skipLabelsReply, stateVerifyReply, wrapTreeReply, toFetchForm } from './lib/signed-output.mjs'
 import { requestedNumbersOf } from './lib/declared-deps-prompt.mjs'
 import { noNote } from './lib/state-project.mjs'
 
@@ -203,7 +203,7 @@ async function runScript({ args, leaves, cutoffAfter = Infinity, override = () =
     if (label === 'state:load') return { ok: true, fileExisted: saved !== null, items: saved ?? {}, highWaterBytes: 0, highWaterVersion: saved ? 2 : 0 }
     // 2 ページ目以降（state:load-verify:pN）とフォールバックの label も同じ正直な応答（大きな状態ファイルの照合。PR #810）
     if (label.startsWith('state:load-verify')) return stateVerifyReply(prompt, verifyCheck())
-    if (label === 'plan:issue-tree') return wrapTreeReply(prompt, { nodes: structuredClone(nodes) })
+    if (label === 'plan:issue-tree') return toFetchForm(wrapTreeReply(prompt, { nodes: structuredClone(nodes) }))
     if (label === 'detect:external-checks') return externalChecksReply(prompt)
     if (label.startsWith('plan:declared-deps')) {
             return { entries: requestedNumbersOf(prompt).map((x) => ({ number: x, deps: [], sig: declaredDepsChecksum(x, []) })) }

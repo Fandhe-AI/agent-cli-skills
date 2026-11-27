@@ -157,10 +157,10 @@ test('schema とプロンプト: 封筒は任意・failure は構造化・oneOf 
       return undefined
     },
   })
-  assert.deepEqual(schema.required, ['nodes'])
+  assert.deepEqual(schema.required, ['nodes', 'envelopeJson'])
   assert.equal(schema.properties.failure.type, 'object')
   assert.deepEqual(schema.properties.failure.required, ['exitCode'])
   assert.ok(!('oneOf' in schema) && !('anyOf' in schema) && !('allOf' in schema))
   assert.match(prompt, /exitCode/)
-  assert.match(prompt, /nonce・payload・sha256 は書かない/)
+  assert.match(prompt, /envelopeJson は空文字/)
 })
