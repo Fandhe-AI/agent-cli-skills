@@ -105,7 +105,7 @@ fetch_issue() {
   resp=$(gh api "repos/{owner}/{repo}/issues/${n}" 2>/dev/null) || return 1
   printf '%s' "${resp}" | jq -e --argjson n "${n}" \
     'type == "object" and .number == $n and (.title | type) == "string"
-     and ((.body | type) == "string" or .body == null) and (.labels | type) == "array" and (.state | type) == "string"' \
+    and ((.body | type) == "string" or .body == null) and (.labels | type) == "array" and (.state | type) == "string"' \
     >/dev/null 2>&1 || return 1
   printf '%s' "${resp}" > "${out}"
 }
