@@ -140,7 +140,7 @@ for j in $(seq 0 $((DIRECT - 1))); do
     || die 1 "子 issue の番号が正整数ではありません。ルート本文は更新しません。"
   CTITLE=$(printf '%s' "${CHILDREN}" | jq -er --argjson j "${j}" ".[\$j].title | ${CELL}") \
     || die 1 "#${CNUM} のタイトルを取得できません。ルート本文は更新しません。"
-  GRAND_OPEN=$(count_open_desc "${CNUM}") \
+  GRAND_OPEN=$(count_open_desc "${CNUM}" ${LS_ARGS[@]+"${LS_ARGS[@]}"}) \
     || die 1 "#${CNUM} の子孫を取得できません。中止します。"
   TOTAL=$((TOTAL + GRAND_OPEN))
   if [ "${GRAND_OPEN}" -ge 1 ]; then DECOMP='sub-issue あり'; else DECOMP='-'; fi
@@ -152,7 +152,7 @@ done
 for CNUM in ${CLOSED_NUMS}; do
   [[ "${CNUM}" =~ ^[1-9][0-9]*$ ]] \
     || die 1 "closed の子 issue の番号が正整数ではありません。ルート本文は更新しません。"
-  GRAND_OPEN=$(count_open_desc "${CNUM}") \
+  GRAND_OPEN=$(count_open_desc "${CNUM}" ${LS_ARGS[@]+"${LS_ARGS[@]}"}) \
     || die 1 "#${CNUM} の子孫を取得できません。中止します。"
   TOTAL=$((TOTAL + GRAND_OPEN))
 done
