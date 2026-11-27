@@ -287,7 +287,9 @@ MILESTONE_COUNT=$(gh api --hostname "${HOST}" "repos/${SLUG}/milestones?state=al
   （milestone が取得できた場合のみユーザーへの確認は不要）
 
   ```bash
-  REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'   # 上のフェンスと同じ形式の検証を先に通す
+  REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'
+  [[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
+    || { echo "エラー: REPO は Step 0 の host/owner/repo の形式にする" >&2; exit 1; }
   MILESTONE=$(gh issue view "${ROOT_NUMBER}" --repo "${REPO}" --json milestone --jq '.milestone.title // empty')
   ```
 
@@ -303,7 +305,9 @@ MILESTONE_COUNT=$(gh api --hostname "${HOST}" "repos/${SLUG}/milestones?state=al
   空のまま Step 3 以降へ進む（issue は milestone なしで作成される）。
 
   ```bash
-  REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'   # 形式の検証は上のフェンスと同じ
+  REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'
+  [[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
+    || { echo "エラー: REPO は Step 0 の host/owner/repo の形式にする" >&2; exit 1; }
   HOST="${REPO%%/*}"; SLUG="${REPO#*/}"
   gh api --hostname "${HOST}" "repos/${SLUG}/milestones" --jq '.[] | select(.state=="open") | .title'
   ```
@@ -314,7 +318,9 @@ MILESTONE_COUNT=$(gh api --hostname "${HOST}" "repos/${SLUG}/milestones?state=al
   その場合は reopen するか別名にするかをユーザーに確認する（選択なので、起動時の指示に指定が無ければ対話なら聞き、非対話では作成せず報告して止める）。
 
   ```bash
-  REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'   # 形式の検証は上のフェンスと同じ
+  REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'
+  [[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
+    || { echo "エラー: REPO は Step 0 の host/owner/repo の形式にする" >&2; exit 1; }
   HOST="${REPO%%/*}"; SLUG="${REPO#*/}"
   gh api --hostname "${HOST}" --method POST "repos/${SLUG}/milestones" -f "title=${MILESTONE}"
   ```
