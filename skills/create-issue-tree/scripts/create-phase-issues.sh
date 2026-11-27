@@ -38,6 +38,13 @@
 #   implement-issue-tree は親の依存を子へ継承しないため、先行する要素（人手の作業等）に依存する sub は、sub 自身の
 #   depends_on に書く。
 #
+# 起票マーカー: 新設した Phase 親・child・sub の本文の 1 行目に
+#   <!-- create-issue-tree:node root=<R> phase=<N> key=<phase|cI|cI.sJ> -->
+# と空行 1 行を置く（再利用した既存の Phase 親には付けない）。起票が途中で止まるとルートから辿れない issue が残り、
+# update-issue-tree の孤児の再配置が Phase へ紐付けると、sub が揃わない child が実装候補になる。update-issue-tree は
+# このマーカーのある孤児を既定で紐付けない（reassign-sub-issue.sh の exit 12）。行には #N・依存の語・タスク ID 形を
+# 入れない。既知の限界: 状態ファイルに記録しないまま再実行して残った重複にも付く（紐付けないだけで害は無い）。
+#
 # 処理順: 引数 → gh・jq → spec の全件検証（owner の値を含む）→ ロック → 状態ファイルの照合（番号の重複を含む）→
 #         対象リポジトリの確定（最初の gh 呼び出し）と状態ファイルのリポジトリとの照合 → 読み取り（ルート・ルート直下・
 #         Phase 親の探索と再確認・状態ファイルの番号の実物との照合・milestone の実在・depends_on_issues の参照先）→
@@ -914,11 +921,17 @@ create_node() {
     | if $k == "phase" then [] else [$e.depends_on[] | $m[.]] + $e.depends_on_issues end
     | if any(.[]; type != "number") then error("依存先の番号が状態ファイルに無い") else unique end' "${SPEC_SNAP}") \
     || die 3 "${key} の依存先の番号を組み立てられません。"
-  jq -j --arg k "${key}" --argjson deps "${deps}" "${JQ_DEFS}"'
+  # 本文の 1 行目に起票マーカーと空行を置く（update-issue-tree が起票途中の孤児を黙って Phase へ紐付けないための目印）。
+  # ROOT_NUMBER・PHASE は引数検証済みの正整数、key は本スクリプトが作る phase|cI|cI.sJ だけ。#N・依存の語・タスク ID 形を
+  # 入れない（declared-deps の抽出と Tree エージェントの読み取りに影響させない）。spec の本文はこの後ろに続ける
+  {
+    printf '<!-- create-issue-tree:node root=%s phase=%s key=%s -->\n\n' "${ROOT_NUMBER}" "${PHASE}" "${key}"
+    jq -j --arg k "${key}" --argjson deps "${deps}" "${JQ_DEFS}"'
     elem($k).body as $b
     | $b + (if ($deps | length) == 0 then ""
       else (if ($b | endswith("\n")) then "\n" else "\n\n" end) + "## 前提\n\n" + ($deps | map("- #\(.)") | join("\n")) + "\n" end)' \
-    "${SPEC_SNAP}" >"${BODY_FILE}" || die 3 "${key} の本文を書き出せません。"
+    "${SPEC_SNAP}"
+  } >"${BODY_FILE}" || die 3 "${key} の本文を書き出せません。"
 
   local -a args=(--repo "${REPO}" --title "${title}" --body-file "${BODY_FILE}" --label "phase:${PHASE}")
   [[ -n "${owner}" ]] && args+=(--label "${owner}")
