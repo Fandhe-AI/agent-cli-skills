@@ -28,11 +28,13 @@ export function makeSkillDir(base, scripts, { skillMd = true } = {}) {
 }
 
 // フェンスの SKILL_DIR プレースホルダを値で置き換える（単一引用符・値に単一引用符は入れない）。
-export function fillSkillDir(src, dir) {
+export function fillSkillDir(src, dir, { pageOffset = '0' } = {}) {
   if (dir.includes("'")) throw new Error('SKILL_DIR に単一引用符は入れられない')
   const re = /^SKILL_DIR='<[^'\n]*>'$/m
   if (!re.test(src)) throw new Error('SKILL_DIR のプレースホルダが無い')
-  return src.replace(re, () => `SKILL_DIR='${dir}'`)
+  const filled = src.replace(re, () => `SKILL_DIR='${dir}'`)
+  // Step 7・Step 9 のフェンスにある PAGE_OFFSET のプレースホルダ（pageOffset が null なら置き換えない＝置き忘れの再現）
+  return pageOffset === null ? filled : filled.replace(/^PAGE_OFFSET='<[^'\n]*>'$/m, () => `PAGE_OFFSET='${pageOffset}'`)
 }
 
 // cwd の 3 レイアウトに、SKILL.md 付きで「実行されたら印を書く」囮を置く。印のパスの一覧を返す。

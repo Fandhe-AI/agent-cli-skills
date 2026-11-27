@@ -257,7 +257,8 @@ function runFence(ctx, script, { shell = [BASH_IN_PATH, '-c'], path } = {}) {
   const r = spawnSync(shell[0], [...shell.slice(1), script], { cwd: join(ctx.dir, 'work'), encoding: 'utf8', env: e, timeout: 60000 })
   if (r.error) throw r.error
   const lines = r.stdout.split('\n').filter(Boolean)
-  return { ...r, last: lines[lines.length - 1] ?? '', rows: lines.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)) }
+  // フェンスはページ分割モードで起動するので、最後の 2 行は result=… と sig=…。last は result=… の行（ページの欄は外す）
+  return { ...r, last: (lines.filter((l) => l.startsWith('result=')).pop() ?? '').replace(/ offset=[0-9]+ shown=[0-9]+ next=\S+$/, ''), rows: lines.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)) }
 }
 // update-issue-tree の写し（このスキルの scripts/）を作業ディレクトリの外の SKILL_DIR に置き、SKILL.md も置く。SKILL_DIR を返す
 function placeUit(ctx, skillDir = ctx.skillDir) {
@@ -343,7 +344,7 @@ for (const [name, repo, repoView] of [
     placeStub(ctx, `printf 'ARGS'; printf ' %s' "$@"; printf '\\n'\n`)
     const r = runFence(ctx, fill(step9Fence(), ROOT, ctx.skillDir))
     assert.equal(r.status, 0, r.stderr)
-    assert.equal(r.stdout, `ARGS --root ${ROOT} --repo ${repo.host}/${repo.slug}\n`, 'gh api repos/{owner}/{repo} の host/owner/repo を渡していない')
+    assert.equal(r.stdout, `ARGS --root ${ROOT} --repo ${repo.host}/${repo.slug} --offset 0 --max-bytes 16000\n`, 'gh api repos/{owner}/{repo} の host/owner/repo を渡していない')
     assert.ok(!ghCalls(ctx).some((a) => a[0] === 'repo'), 'gh repo view を呼んだ')
     // 実物の写しでも、gh api 側のリポジトリで数える（gh repo view 側の値で読むと偽 gh が別リポジトリとして拒否する）
     const ctx2 = setup(db)
@@ -397,6 +398,8 @@ test('Step 9 のフェンスはプレースホルダの置き忘れ・ルート�
   for (const [name, mk] of [
     ['ROOT_NUMBER の置き忘れ', (ctx) => fillSkillDir(step9Fence(), ctx.skillDir)],
     ['SKILL_DIR の置き忘れ', (ctx) => fill(step9Fence(), ROOT)],
+    ['PAGE_OFFSET の置き忘れ', (ctx) => fillSkillDir(fill(step9Fence(), ROOT), ctx.skillDir, { pageOffset: null })],
+    ['PAGE_OFFSET が負・小数・先頭 0・文字', (ctx) => fillSkillDir(fill(step9Fence(), ROOT), ctx.skillDir, { pageOffset: '01' })],
     ['ルートが正整数でない', (ctx) => fill(step9Fence(), '1;id', ctx.skillDir)],
     ['ルートが 0 で始まる', (ctx) => fill(step9Fence(), '0100', ctx.skillDir)],
     ['SKILL_DIR が相対パス（作業ディレクトリの囮を指す）', (ctx) => fill(step9Fence(), ROOT, 'skills/update-issue-tree')],
@@ -438,7 +441,7 @@ test('Step 9 のフェンスは写しの終了コード（0・2・3）をその�
     placeStub(ctx, `printf 'ARGS'; printf ' %s' "$@"; printf '\\n'; exit ${code}\n`)
     const r = runFence(ctx, fill(step9Fence(), ROOT, ctx.skillDir))
     assert.equal(r.status, code, r.stderr)
-    assert.equal(r.stdout, `ARGS --root ${ROOT} --repo github.com/o/r\n`)
+    assert.equal(r.stdout, `ARGS --root ${ROOT} --repo github.com/o/r --offset 0 --max-bytes 16000\n`)
     if (code !== 0) assert.match(r.stderr, new RegExp(`exit=${code}`))
   }
 })
@@ -502,7 +505,9 @@ test('Step 9 のフェンスは zsh で評価しても写しの human-blockers.s
 
 contract('Step 9 のフェンスは SKILL_DIR とルートだけをプレースホルダにし、正規形で SKILL_DIR を確かめ、jq・gh・形式を確かめ、BASH_ENV を外して SKILL_DIR のスクリプトを起動する', (md) => {
   const f = step9Fence(md)
-  assert.deepEqual([...f.matchAll(/^([A-Z_]+)='<[^'\n]*>'$/gm)].map((m) => m[1]).sort(), ['ROOT_NUMBER', 'SKILL_DIR'], 'プレースホルダは SKILL_DIR と ROOT_NUMBER だけ')
+  assert.deepEqual([...f.matchAll(/^([A-Z_]+)='<[^'\n]*>'$/gm)].map((m) => m[1]).sort(), ['PAGE_OFFSET', 'ROOT_NUMBER', 'SKILL_DIR'], 'プレースホルダは SKILL_DIR・ROOT_NUMBER・PAGE_OFFSET だけ')
+  // ページの開始位置はフェンス内でも形式を確かめる（引数は必ず --offset と --max-bytes の 2 つを渡す。渡さない経路が残ると出力の切り詰めが残る）
+  assert.match(f, /^\[\[ "\$\{PAGE_OFFSET\}" =~ \^\(0\|\[1-9\]\[0-9\]\*\)\$ \]\] \|\| \{ echo "[^"]+" >&2; exit 1; \}$/m)
   assert.ok(f.includes(canonicalBlock('human-blockers.sh')), '規約の正規形（SKILL_DIR の検証）と逐語で一致しない')
   assert.ok(f.indexOf(canonicalBlock('human-blockers.sh')) < f.indexOf('command -v jq'), 'SKILL_DIR の検証が jq・gh の確認より前に無い')
   assert.match(f, PLACEHOLDER_RE)
@@ -519,7 +524,7 @@ contract('Step 9 のフェンスは SKILL_DIR とルートだけをプレース�
   assert.match(f, /^\[\[ "\$\{REPO\}" =~ \^\[A-Za-z0-9\.-\]\+\(:\[0-9\]\{1,5\}\)\?\/\[A-Za-z0-9_-\]\+\/\[A-Za-z0-9\._-\]\+\$ \]\] \\$/m)
   assert.doesNotMatch(f, /for CANDIDATE|\.agents\/skills\/update-issue-tree|\.claude\/skills\/update-issue-tree|"skills\/update-issue-tree/, '作業ディレクトリの 3 レイアウトを探している')
   assert.doesNotMatch(f, /create-issue-tree|implement-issue-tree|declared-deps\.sh/, 'ほかのスキルを探している')
-  assert.match(f, /^env -u BASH_ENV bash "\$\{SCRIPT\}" --root "\$\{ROOT_NUMBER\}" --repo "\$\{REPO\}" \|\| rc=\$\?$/m)
+  assert.match(f, /^env -u BASH_ENV bash "\$\{SCRIPT\}" --root "\$\{ROOT_NUMBER\}" --repo "\$\{REPO\}" --offset "\$\{PAGE_OFFSET\}" --max-bytes 16000 \|\| rc=\$\?$/m)
   assert.match(f, /exit "\$\{rc\}"/)
   assert.doesNotMatch(f, /(^|[^A-Za-z0-9_])status=/m, 'zsh では status が読み取り専用')
   // 数え方のロジック（gh api・依存の読み方）を SKILL.md に書き戻さない。gh api は対象リポジトリを決める 1 回だけ
@@ -537,7 +542,9 @@ contract('Step 9 のフェンスは SKILL_DIR とルートだけをプレース�
   ['SCRIPT="${SKILL_DIR}/scripts/human-blockers.sh"', 'SCRIPT="${SKILL_DIR}/scripts/declared-deps.sh"'],
   ['  *\'<\'*|*\'>\'*|*$\'\\n\'*|*/../*|*/..|*/./*|*/.)', '  *\'<\'*|*\'>\'*|*$\'\\n\'*|*/./*|*/.)'],
   ['env -u BASH_ENV bash "${SCRIPT}"', 'bash "${SCRIPT}"'],
-  ['--root "${ROOT_NUMBER}" --repo "${REPO}" || rc=$?', '--root "${ROOT_NUMBER}" --repo "${REPO}" || true'],
+  ['--repo "${REPO}" --offset "${PAGE_OFFSET}" --max-bytes 16000 || rc=$?', '--repo "${REPO}" --offset "${PAGE_OFFSET}" --max-bytes 16000 || true'],
+  ['--offset "${PAGE_OFFSET}" --max-bytes 16000', '--offset "${PAGE_OFFSET}"'],
+  ['[[ "${PAGE_OFFSET}" =~ ^(0|[1-9][0-9]*)$ ]] || { echo "エラー: PAGE_OFFSET は 0 以上の整数にする" >&2; exit 1; }\n', ''],
 ])
 
 contract('Step 9 の終了コード表は 0〜3 で、0 件・未計測の書き方を持ち、0 以外を 0 件と書かない', (md) => {

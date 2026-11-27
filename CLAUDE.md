@@ -16,7 +16,7 @@ skills/                               -- スキル本体（各ディレクトリ
   create-commit/
   create-issue/
   create-issue-tree/
-    scripts/                          -- create-phase-issues.sh（Step 5 の起票・紐付け。spec JSON を全件検証してから下から順に作成し、状態ファイルで再実行時に再利用する）、create-root-body.sh（Step 6 新規作成経路のルート本文生成・実ツリーから表を作りプレースホルダー残りで中止）、merge-root-body.sh（Step 6 --root 経路・既存ルート本文へ今回の Phase 行・セクションをマージ）、human-blockers.sh（Step 7 の人の作業の表の数え上げ・読み取り専用）、declared-deps-filter.jq（依存の抽出フィルタの同梱写し）、tree-lib.sh（list_subs・count_open_desc・CELL・プレースホルダー正規表現の共通ヘルパー・source 専用）
+    scripts/                          -- create-phase-issues.sh（Step 5 の起票・紐付け。spec JSON を全件検証してから下から順に作成し、状態ファイルで再実行時に再利用する）、create-root-body.sh（Step 6 新規作成経路のルート本文生成・実ツリーから表を作りプレースホルダー残りで中止）、merge-root-body.sh（Step 6 --root 経路・既存ルート本文へ今回の Phase 行・セクションをマージ）、human-blockers.sh（Step 7 の人の作業の表の数え上げ・ページ分割して出力・読み取り専用）、declared-deps-filter.jq（依存の抽出フィルタの同梱写し）、tree-lib.sh（list_subs・count_open_desc・CELL・プレースホルダー正規表現の共通ヘルパー・source 専用）
   create-plan/
   create-pr/
   implement-issue/

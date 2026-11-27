@@ -801,11 +801,13 @@ if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
 fi
 
 ROOT_NUMBER='<ルート issue 番号（Step 1 で確定した値）>'
+PAGE_OFFSET='<取得するページの開始位置（初回は 0、2 回目以降は前回の最終行の next の値）>'
 
 # jq と gh はこのフェンス自身も使う。無ければスクリプトの前提不備と同じ exit 2 にする（引数の不正の exit 1 と分ける）
 command -v jq >/dev/null 2>&1 || { echo "エラー: jq が見つからない" >&2; exit 2; }
 command -v gh >/dev/null 2>&1 || { echo "エラー: gh が見つからない" >&2; exit 2; }
 [[ "${ROOT_NUMBER}" =~ ^[1-9][0-9]*$ ]] || { echo "エラー: ROOT_NUMBER は正整数にする" >&2; exit 1; }
+[[ "${PAGE_OFFSET}" =~ ^(0|[1-9][0-9]*)$ ]] || { echo "エラー: PAGE_OFFSET は 0 以上の整数にする" >&2; exit 1; }
 
 # 対象リポジトリは Step 1〜8 と同じ gh api の {owner}/{repo} の解決と既定のホストで読む（gh repo view は使わない）。
 # host は応答の html_url のホスト。応答は非信頼データなので、host/owner/repo の形を確かめてから渡す
@@ -826,7 +828,7 @@ REPO=$(printf '%s' "${REPO_JSON}" | jq -rs '
 # echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする。終了コードの変数を status にしない
 # （zsh では読み取り専用で、代入するとシェルごと終わる）。BASH_ENV（非対話の bash が起動時に読み込むファイル）は外して起動する
 rc=0
-env -u BASH_ENV bash "${SCRIPT}" --root "${ROOT_NUMBER}" --repo "${REPO}" || rc=$?
+env -u BASH_ENV bash "${SCRIPT}" --root "${ROOT_NUMBER}" --repo "${REPO}" --offset "${PAGE_OFFSET}" --max-bytes 16000 || rc=$?
 if (( rc != 0 )); then
   echo "exit=${rc}" >&2
   exit "${rc}"
@@ -844,14 +846,24 @@ open のもの（スクリプトが `issues/<N>` を読んで state を確かめ
 人手 issue は表では完了待ちに並ぶ（自分の祖先は `waiting_on`、ルート自身とルートの祖先は `waiting_outside` に出る）が、implement-issue-tree は
 その前提を待たない。
 
+**ページ分割**: フェンスは `--offset "${PAGE_OFFSET}" --max-bytes 16000` を渡し、人手 issue の行を 1 ページ 16,000 バイトまでに分けて出す
+（エージェントの出力上限 24,000 バイトを超えて、末尾の件数行が切れるのを避けるため。引数を渡さない呼び出しは行を全部 1 回で出す）。
+このとき最後の 2 行は `result=ok root=<n> open=<o> humans=<人手 issue 数> repo=<host/owner/repo> offset=<k> shown=<このページの行数> next=<k+shown か end>` と
+`sig=<全行の指紋>` になる。1 ページでは終わらないので、次の手順で全ページを取る。
+
+1. `PAGE_OFFSET` を `0` にして実行する。置き換える前に `^(0|[1-9][0-9]*)$` を確かめ、合わなければフェンスを実行せず引数の誤りとして報告して止める。
+2. 最後から 2 行目の `next` が `end` でなければ、`PAGE_OFFSET` をその値にして再実行する（`end` になるまで繰り返す）。
+3. 全ページで `root`・`repo`・`open`・`humans`・`sig` が同じことを確かめ、JSON の行をページの順に連結して 1 つの出力として扱う。
+4. 食い違ったときと、途中のページが exit 3（`--offset` が人手 issue 数以上）になったときは、数えている間にツリーが変わっている。`PAGE_OFFSET` を `0` にして 1 回だけやり直し、それでも食い違えば表を「未計測（数えている間にツリーが変わった）」にする。
+
 **終了コード**（エラーメッセージは stderr。0 以外では stdout に何も出さない）
 
 | exit | 意味 | 報告の人手の待ち行列の節 |
 |------|------|------------------------|
 | 0 | 数えた | `humans=` が 1 以上なら 2 つの区分の表、0 なら「人手ラベル付きの open issue は 0 件」（着手の可否と件数は書かない） |
-| 1 | 引数の不正（`ROOT_NUMBER` のプレースホルダの置き忘れ・形式の誤り）、またはこのフェンスが `SKILL_DIR` を確かめられない（`SKILL.md`・`human-blockers.sh` が無い場合を含む。`gh` を呼ばない） | 「未計測（引数の誤り等の理由）」 |
+| 1 | 引数の不正（`ROOT_NUMBER`・`PAGE_OFFSET` のプレースホルダの置き忘れ・形式の誤り）、またはこのフェンスが `SKILL_DIR` を確かめられない（`SKILL.md`・`human-blockers.sh` が無い場合を含む。`gh` を呼ばない） | 「未計測（引数の誤り等の理由）」 |
 | 2 | 前提不備（`jq`・`gh` が無い〔このフェンスが先に確かめる〕、スクリプトの symlink を実体まで辿れない、`tree-lib.sh` を読み込めない・`list_subs` か `CELL` を定義していない、同梱の `scripts/declared-deps-filter.jq` が無い・読めない・空・壊れている〔`gh` を呼ぶ前に試しの入力で確かめる〕） | 「未計測（理由）」 |
-| 3 | GitHub の読み取りか jq の失敗（対象リポジトリの決定〔`gh api "repos/{owner}/{repo}"` の失敗・応答の形が違う〕、ルート・ツリー・issue・ツリー外の前提の取得、依存の抽出、`issues/<N>` の応答が対象リポジトリの issue と確かめられない〔別リポジトリ（移管された issue・改名や移管でリダイレクトされたルート）、番号が違う、PR〕、sub-issue・issue の応答の形が違う。欠落を空の値で埋めて数えない。失敗した issue を依存なしとして数え続けない。詳細は `scripts/human-blockers.sh` の冒頭コメント） | 「未計測（取得に失敗した）」。原因を直してフェンスを再実行してよい。ツリー外の前提が読めない（削除・番号違いなど）ときは、直す先はその前提を書いた人手 issue の本文の `## 前提` |
+| 3 | GitHub の読み取りか jq の失敗（対象リポジトリの決定〔`gh api "repos/{owner}/{repo}"` の失敗・応答の形が違う〕、ルート・ツリー・issue・ツリー外の前提の取得、依存の抽出、`--offset` が人手 issue 数以上〔数えている間にツリーが変わった。offset 0 からやり直す〕、`issues/<N>` の応答が対象リポジトリの issue と確かめられない〔別リポジトリ（移管された issue・改名や移管でリダイレクトされたルート）、番号が違う、PR〕、sub-issue・issue の応答の形が違う。欠落を空の値で埋めて数えない。失敗した issue を依存なしとして数え続けない。詳細は `scripts/human-blockers.sh` の冒頭コメント） | 「未計測（取得に失敗した）」。原因を直してフェンスを再実行してよい。ツリー外の前提が読めない（削除・番号違いなど）ときは、直す先はその前提を書いた人手 issue の本文の `## 前提` |
 
 0 以外の終了でも報告のほかの節はそのまま書く（棚卸しの書き込みは Step 8 までで済んでいる。Step 2 の (a) では書き込みをしていない）。
 

@@ -712,7 +712,8 @@ if [[ "${STATE_EXISTS}" == 1 ]]; then
     || die 1 "状態ファイルの記録を読めません: ${STATE}"
   # ループの本体は here-string を stdin として継ぐので、gh には </dev/null を渡す（stdin を読む版の gh が残りの行を
   # 食べると、照合が途中で黙って終わる）。照合した件数を記録の行数と突き合わせ、途中で抜けたら止める
-  R_EXPECT=$(awk 'NF { n++ } END { print n + 0 }' <<<"${RECORDS}") || die 1 "状態ファイルの記録を数えられません: ${STATE}"
+  # 件数は jq で数える（awk を前提にしない。前提のコマンドは gh・jq）
+  R_EXPECT=$(jq -Rn '[inputs | select(test("\\S"))] | length' <<<"${RECORDS}") || die 1 "状態ファイルの記録を数えられません: ${STATE}"
   R_DONE=0
   while read -r R_KEY R_NUM; do
     [[ -n "${R_KEY}" ]] || continue
@@ -786,7 +787,10 @@ DEP_REFS=$(jq -r --argjson created "${DONE_KEYS}" '[.children | to_entries[] | .
 ANCESTOR_WHY="ルート・Phase 親・親 child（祖先）は子孫の前提にできない（implement-issue-tree は祖先〔ルート・Phase 親・親 child〕への依存を無視するので、前提に書いても完了条件として効かない）。depends_on_issues から外す。"
 # 未作成の sub の親 child が作成済み（状態ファイルに記録がある）なら、その番号も祖先として読む前に止める。番号で束ねた
 # DEP_REFS では親 child かどうかが要素ごとに違う（別の child の sub・child 自身には祖先でない）ので、要素ごとに照合し、
-# 違反した sub のパスだけを親 child の番号ごとに束ねて出す（パスは spec の順）。親 child が未作成なら番号が無いので比べない
+# 違反した sub のパスを親 child の番号ごとに束ね（パスは spec の順）、止めるときは最初の組（spec の順で最初の親 child）
+# だけを出す。ルート・Phase 親の検査も最初の違反で止まるのとそろえる。通常の再開で未作成の sub を持つ作成済みの child は
+# 最後に作った 1 つだけ（作成順は child → その sub → 次の child）なので、組が 2 つ以上になるのは状態ファイルの行を
+# 手で消した場合に限られ、通常は全部の違反が出る。親 child が未作成なら番号が無いので比べない
 D_PARENT=$(jq -r --argjson created "${DONE_KEYS}" --argjson m "${DONE_NUMS}" '
   [.children | to_entries[] | .key as $i | $m["c\($i)"] as $pn | select($pn != null)
     | (if .value | has("subs") then .value.subs else [] end) | to_entries[]
@@ -801,7 +805,7 @@ if [[ -n "${D_PARENT}" ]]; then
 fi
 # ループの本体は here-string を stdin として継ぐので、gh には </dev/null を渡す。確かめた件数を番号の行数と突き合わせ、
 # 途中で抜けたら（残りの番号を確かめないまま書き込みへ進まないよう）止める
-D_EXPECT=$(awk 'NF { n++ } END { print n + 0 }' <<<"${DEP_REFS}") \
+D_EXPECT=$(jq -Rn '[inputs | select(test("\\S"))] | length' <<<"${DEP_REFS}") \
   || die 3 "spec の depends_on_issues の番号を数えられません。書き込みは行っていません。"
 D_DONE=0
 while read -r D_NUM D_PATHS; do

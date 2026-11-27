@@ -45,11 +45,13 @@ export function makeSkillDir(base, scripts = {}, { skillMd = true, name = 'updat
 
 const shq = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`
 // フェンスの SKILL_DIR='<…>' を 1 か所だけ実際の値で置き換える。
-export function fillSkillDir(src, dir) {
+export function fillSkillDir(src, dir, { pageOffset = '0' } = {}) {
   if (dir.includes("'")) throw new Error('SKILL_DIR に単一引用符は入れられない')
   const re = /^SKILL_DIR='[^'\n]*'$/m
   if (!re.test(src)) throw new Error('SKILL_DIR のプレースホルダが無い')
-  return src.replace(re, () => `SKILL_DIR='${dir}'`)
+  const filled = src.replace(re, () => `SKILL_DIR='${dir}'`)
+  // Step 7・Step 9 のフェンスにある PAGE_OFFSET のプレースホルダ（pageOffset が null なら置き換えない＝置き忘れの再現）
+  return pageOffset === null ? filled : filled.replace(/^PAGE_OFFSET='<[^'\n]*>'$/m, () => `PAGE_OFFSET='${pageOffset}'`)
 }
 
 // 作業ディレクトリの 3 レイアウトへ、実行されたら印を書く同名の囮を置く。印の一覧を返す。

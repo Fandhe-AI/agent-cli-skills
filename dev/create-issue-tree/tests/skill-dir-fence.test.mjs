@@ -33,7 +33,7 @@ const STATE_HEADER = JSON.stringify({ repo: 'github.com/o/r', root: 100, phase: 
 function fillOthers(src, script, work) {
   const vals = {
     ROOT_NUMBER: '100', PHASE: '1', SPEC_FILE: '/tmp/x.spec.json', STATE_FILE: '/tmp/x.state.jsonl',
-    PHASE_NUMBER_ARG: '', GRANULARITY: '2h', PHASE_NUMBER: '101',
+    PHASE_NUMBER_ARG: '', GRANULARITY: '2h', PHASE_NUMBER: '101', PAGE_OFFSET: '0',
   }
   if (script === 'human-blockers.sh') {
     writeFileSync(join(work, 'state.jsonl'), `${STATE_HEADER}\n`)
