@@ -1682,7 +1682,7 @@ function verifyFence() {
   return f[0]
 }
 
-function runVerify(ctx, values, { expectGh = true } = {}) {
+function runVerify(ctx, values, { expectGh = true, bash = 'bash' } = {}) {
   let src = verifyFence()
   for (const [name, v] of Object.entries(values)) {
     const re = new RegExp(`^${name}='<[^'\n]*>'$`, 'm')
@@ -1691,7 +1691,7 @@ function runVerify(ctx, values, { expectGh = true } = {}) {
   }
   assert.ok(!/='</.test(src), '置き換え忘れのプレースホルダ')
   writeFileSync(ctx.logPath, '')
-  const r = spawnSync('bash', ['-c', src], { cwd: ctx.dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: baseEnv(ctx, `${ctx.bin}:${process.env.PATH}`) })
+  const r = spawnSync(bash, ['-c', src], { cwd: ctx.dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: baseEnv(ctx, `${ctx.bin}:${process.env.PATH}`) })
   if (expectGh) assert.ok(ghCalls(ctx).length > 0, '偽 gh が呼ばれていない')
   assert.deepEqual(writes(ctx), [], '検証が書き込んだ')
   return r
@@ -2609,6 +2609,86 @@ test('(dep12) 再開: 未作成の sub の depends_on_issues に作成済みの�
   }
 })
 
+// 対照（#938）: 作成済みの sub は親 child の照合の対象外。再開で b0（作成済み）が親 B の番号を持っていても止まらず、
+// 未作成の b1 だけを作る。さらに D_PARENT の「作成済みの sub を除く」select を消した変異では同じ再開が exit 1 になる
+// （対照が空振りしていない証拠）
+test('(dep13) 再開: 作成済みの sub が親 child の番号を依存に持っていても、親 child の照合の対象外で再開が通る（select を消した変異は止まる）', () => {
+  const FILTER = '| select(any($created[]; . == $k) | not)\n    | select(.value | (if has("depends_on_issues")'
+  const src = readFileSync(SCRIPT, 'utf8')
+  assert.ok(src.includes(FILTER), 'D_PARENT の select が見つからない')
+  const mdir = mkdtempSync(join(tmpdir(), 'cpi-mut-'))
+  try {
+    const mutant = join(mdir, 'create-phase-issues.sh')
+    writeFileSync(mutant, src.replace(FILTER, '| select(.value | (if has("depends_on_issues")'))
+    for (const bash of BASHES) {
+      // 作成順は Phase 親 → A → 親 B → b0 → b1 → C。5 回目（b1）で止め、b0 まで作成済みにする
+      const ctx = setup(newDb({ fail: { create: [5] } }))
+      try {
+        const base = () => ({ phase: { ...PHASE }, children: [node('feat: A'), node('feat: 親 B', { subs: [node('feat: b0'), node('feat: b1')] }), node('feat: C')] })
+        const first = run(ctx, { spec: base(), bash })
+        assert.equal(first.status, 3, first.stderr)
+        const nB = byTitle(db(ctx), 'feat: 親 B').number
+        const rows = readFileSync(ctx.state, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+        assert.ok(rows.some((r) => r.key === 'c1.s0'), '前提: b0 は作成済み')
+        assert.ok(!rows.some((r) => r.key === 'c1.s1'), '前提: b1 は未作成')
+        // b0 の spec（spec の依存を変えると状態ファイルとの食い違いで止まるので、状態ファイルの記録も同じ内容にそろえる）
+        const row = rows.find((r) => r.key === 'c1.s0')
+        row.spec.depends_on_issues = [nB]
+        writeFileSync(ctx.state, `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`)
+        const resumed = () => { const s = base(); s.children[1].subs[0].depends_on_issues = [nB]; return s }
+        patchDb(ctx, (d) => { d.fail = {} })
+        // 変異（対照）: 作成済みの b0 まで親 child の照合に掛かり、exit 1 になる
+        const m = run(ctx, { spec: resumed(), bash, script: mutant })
+        assert.equal(m.status, 1, `変異が止まらない [${bash}]: ${m.stderr}`)
+        assert.match(m.stderr, /children\[1\]\.subs\[0\]\.depends_on_issues/)
+        assert.match(m.stderr, new RegExp(`#${nB} は親 child（c1）です`))
+        // 実物: b0 は作成済みなので対象外。b1 だけを作って紐付け、b0 は作り直さない
+        const opsBefore = db(ctx).ops.length
+        const r = run(ctx, { spec: resumed(), bash })
+        assert.equal(r.status, 0, `[${bash}]: ${r.stderr}`)
+        assert.doesNotMatch(r.stderr, /親 child/)
+        const d = db(ctx)
+        for (const t of ['feat: 親 B', 'feat: b0', 'feat: b1']) assert.equal(Object.values(d.issues).filter((i) => i.title === t).length, 1, `${t} を二重に作った`)
+        assert.deepEqual(d.ops.slice(opsBefore).filter((o) => o.op === 'create').map((o) => o.title).slice(0, 2), ['feat: b1', 'feat: C'])
+      } finally { cleanup(ctx) }
+    }
+  } finally { rmSync(mdir, { recursive: true, force: true }) }
+})
+
+// awk の無い PATH（#938）: 件数の照合（状態ファイルの番号の照合と depends_on_issues の参照先の確認）は jq で数える。
+// 前提のコマンドは gh・jq だけなので、awk が無くても新規作成も再開も通る
+test('(awk1) awk の無い PATH でも、新規作成と、状態ファイルの照合・depends_on_issues の確認を通る再開が exit 0 で通る', () => {
+  for (const bash of BASHES) {
+    const ctx = setup(withIssues(newDb({ fail: { create: [3] } }), [42]))
+    try {
+      const noawk = join(ctx.dir, 'noawk')
+      mkdirSync(noawk)
+      for (const c of ['jq', 'dirname', 'mktemp', 'rm', 'sed', 'grep', 'tail', 'head', 'tr', 'chmod', 'mkdir', 'rmdir', 'cat', 'sort', 'cut', 'wc', 'ls', 'date', 'ln', 'mv', 'cp', 'readlink', 'basename', 'uname', 'env', 'sleep', 'id', 'stat', 'touch', 'printf', 'test', 'true', 'false']) {
+        const w = spawnSync('bash', ['-c', `command -v ${c}`], { encoding: 'utf8' }).stdout.trim()
+        if (w.startsWith('/')) symlinkSync(w, join(noawk, c))
+      }
+      const path = `${ctx.bin}:${noawk}`
+      const probe = spawnSync(BASH_IN_PATH, ['-c', 'command -v awk; command -v gh'], { encoding: 'utf8', env: { ...process.env, PATH: path } })
+      assert.equal(probe.stdout.trim(), join(ctx.bin, 'gh'), `PATH に awk が残っている、または gh が偽 gh でない: ${probe.stdout}`)
+      const spec = { phase: { ...PHASE }, children: [node('feat: A', { depends_on_issues: [42] }), node('feat: B', { depends_on_issues: [42] })] }
+      // 作成の途中（3 回目の B）で止め、状態ファイルの照合（R_EXPECT）と参照先の確認（D_EXPECT）を再開で通す
+      const first = run(ctx, { spec, bash, path })
+      assert.equal(first.status, 3, `[${bash}]: ${first.stderr}`)
+      patchDb(ctx, (d) => { d.fail = {} })
+      const r = run(ctx, { spec, bash, path })
+      assert.equal(r.status, 0, `[${bash}]: ${r.stderr}`)
+      const d = db(ctx)
+      for (const t of ['feat: A', 'feat: B']) assert.equal(Object.values(d.issues).filter((i) => i.title === t).length, 1, `${t} を二重に作った`)
+      // 新規作成（状態ファイルなし）も通る
+      const ctx2 = setup(withIssues(newDb(), [42]))
+      try {
+        const r2 = run(ctx2, { spec, bash, path: `${ctx2.bin}:${noawk}` })
+        assert.equal(r2.status, 0, `[${bash}]: ${r2.stderr}`)
+      } finally { cleanup(ctx2) }
+    } finally { cleanup(ctx) }
+  }
+})
+
 // ---- 利用者が渡すパスがハイフンで始まる（jq・mkdir・dirname 等にオプションとして解釈させない）----
 
 test('(hy1) --spec・--state がハイフンで始まる相対パスでも起票し、同じパスで再開でき、ロックを消し、権限を外す', () => {
@@ -2637,19 +2717,21 @@ test('(hy1) --spec・--state がハイフンで始まる相対パスでも起票
   }
 })
 
-test('(hy2) 検証のフェンスは、ハイフンで始まる spec・状態ファイルのパスでも jq にオプションとして渡さずに比べる', () => {
+for (const bash of BASHES) {
+test(`(hy2) 検証のフェンスは、ハイフンで始まる spec・状態ファイルのパスでも jq にオプションとして渡さずに比べる [${bash}]`, () => {
   const ctx = setup()
   try {
     assert.equal(run(ctx, { spec: SUBS_SPEC() }).status, 0)
     writeFileSync(join(ctx.dir, '-spec.json'), readFileSync(ctx.spec))
     writeFileSync(join(ctx.dir, '-state.jsonl'), readFileSync(ctx.state))
-    const ok = runVerify(ctx, { SPEC_FILE: '-spec.json', STATE_FILE: '-state.jsonl' })
-    assert.equal(ok.status, 0, ok.stderr + ok.stdout)
+    const ok = runVerify(ctx, { SPEC_FILE: '-spec.json', STATE_FILE: '-state.jsonl' }, { bash })
+    assert.equal(ok.status, 0, `[${bash}] ${ok.stderr}${ok.stdout}`)
     assert.match(ok.stdout, /^一致: /m)
     // 陰性: 比較そのものは働く（ラベルを落とせば不一致）
     patchDb(ctx, (d) => { byTitle(d, 'feat: B').labels = ['owner:human'] })
-    const ng = runVerify(ctx, { SPEC_FILE: '-spec.json', STATE_FILE: '-state.jsonl' })
-    assert.equal(ng.status, 1, ng.stderr + ng.stdout)
+    const ng = runVerify(ctx, { SPEC_FILE: '-spec.json', STATE_FILE: '-state.jsonl' }, { bash })
+    assert.equal(ng.status, 1, `[${bash}] ${ng.stderr}${ng.stdout}`)
     assert.match(ng.stdout, /^不一致: c1 /m)
   } finally { cleanup(ctx) }
 })
+}

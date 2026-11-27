@@ -802,10 +802,10 @@ function step7Fence() {
 // SKILL_DIR（既定は実物のスキルディレクトリ）と状態ファイルのパスのプレースホルダを置き換える（他の行は変えない）。
 // path が null なら状態ファイルのプレースホルダは置き換えない（置き忘れの再現）
 const REAL_SKILL_DIR = join(REPO, 'skills', 'create-issue-tree')
-const fill = (fence, path, skillDir = REAL_SKILL_DIR) => {
+const fill = (fence, path, skillDir = REAL_SKILL_DIR, pageOffset = '0') => {
   const re = /^STATE_FILE='<[^'\n]*>'$/m
   assert.match(fence, re)
-  const f = fillSkillDir(fence, skillDir)
+  const f = fillSkillDir(fence, skillDir, { pageOffset })
   return path === null ? f : f.replace(re, `STATE_FILE='${path}'`)
 }
 const HEADER = JSON.stringify({ repo: 'github.com/o/r', root: ROOT, phase: 1 })
@@ -813,11 +813,11 @@ const STUB = (code) => `printf 'ARGS'; printf ' %s' "$@"; printf '\\n'; exit ${c
 
 // path を渡すと PATH をそれだけにする（jq が無い PATH の再現用。bash は絶対パスで起動する）
 // timeout（ミリ秒）を渡すと、止まらないときに SIGKILL で打ち切る（signal で分かる）。node:test の timeout は同期の spawnSync を中断できない
-function runFence(ctx, script, { path, extraEnv = {}, timeout } = {}) {
+function runFence(ctx, script, { path, extraEnv = {}, timeout, bash = BASH_IN_PATH } = {}) {
   const e = { ...env(ctx), ...(path ? { PATH: path } : {}), ...extraEnv }
   const which = spawnSync(BASH_IN_PATH, ['-c', 'command -v gh'], { encoding: 'utf8', env: e }).stdout.trim()
   assert.equal(which, join(ctx.bin, 'gh'), `gh が偽 gh を指していない: ${which}`)
-  return spawnSync(BASH_IN_PATH, ['-c', script], { cwd: ctx.dir, encoding: 'utf8', env: e, ...(timeout ? { timeout, killSignal: 'SIGKILL' } : {}) })
+  return spawnSync(bash, ['-c', script], { cwd: ctx.dir, encoding: 'utf8', env: e, ...(timeout ? { timeout, killSignal: 'SIGKILL' } : {}) })
 }
 // Step 7 の終了コード表の exit <code> の行（表と実挙動の一致を確かめる）
 function exitRow(code) {
@@ -860,7 +860,8 @@ const filterArgs = (ctx) => ghCalls(ctx)
   .filter((j) => !j.startsWith('{number, state'))
 const parse = (stdout) => {
   const lines = stdout.split('\n').filter(Boolean)
-  return { last: lines[lines.length - 1] ?? '', rows: lines.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)) }
+  // フェンスはページ分割モードで起動するので、最後の 2 行は result=… と sig=…。last は result=… の行
+  return { last: (lines.filter((l) => l.startsWith('result=')).pop() ?? '').replace(/ offset=[0-9]+ shown=[0-9]+ next=\S+$/, ''), rows: lines.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)) }
 }
 
 for (const layout of ['skills', '.agents/skills', '.claude/skills']) {
@@ -872,23 +873,25 @@ for (const layout of ['skills', '.agents/skills', '.claude/skills']) {
         writeFileSync(join(ctx.dir, 'state.jsonl'), `${HEADER}\n{"key":"x","number":201}\n`)
         const r = runFence(ctx, fill(step7Fence(), 'state.jsonl', skillDir))
         assert.equal(r.status, code, r.stderr)
-        assert.equal(r.stdout, `ARGS --root ${ROOT} --repo github.com/o/r\n`)
+        assert.equal(r.stdout, `ARGS --root ${ROOT} --repo github.com/o/r --offset 0 --max-bytes 16000\n`)
         if (code !== 0) assert.match(r.stderr, new RegExp(`exit=${code}`))
       } finally { cleanup(ctx) }
     }
   })
 }
 
-test('(p2) Step 7 のフェンスは、ハイフンで始まる状態ファイルのパスでも jq にオプションとして渡さずに repo・root を読む', () => {
+for (const bash of BASHES) {
+test(`(p2) Step 7 のフェンスは、ハイフンで始まる状態ファイルのパスでも jq にオプションとして渡さずに repo・root を読む [${bash}]`, () => {
   const ctx = setup(THREE_STAGE())
   try {
     const skillDir = makeSkillDir(join(ctx.dir, 'trusted'), { 'human-blockers.sh': STUB(0) })
     writeFileSync(join(ctx.dir, '-state.jsonl'), `${HEADER}\n`)
-    const r = runFence(ctx, fill(step7Fence(), '-state.jsonl', skillDir))
-    assert.equal(r.status, 0, r.stderr)
-    assert.equal(r.stdout, `ARGS --root ${ROOT} --repo github.com/o/r\n`)
+    const r = runFence(ctx, fill(step7Fence(), '-state.jsonl', skillDir), { bash })
+    assert.equal(r.status, 0, `[${bash}] ${r.stderr}`)
+    assert.equal(r.stdout, `ARGS --root ${ROOT} --repo github.com/o/r --offset 0 --max-bytes 16000\n`)
   } finally { cleanup(ctx) }
 })
+}
 
 test('(q) Step 7 のフェンスはプレースホルダの置き忘れ・不正な状態ファイル・スクリプトの欠落で exit 1 にし、スクリプトを呼ばない', () => {
   const cases = [
@@ -922,7 +925,8 @@ test('(r) Step 7 のフェンスは実物の human-blockers.sh（SKILL_DIR は�
     assert.equal(r.status, 0, r.stderr)
     const lines = r.stdout.split('\n').filter(Boolean)
     assert.deepEqual(lines.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l).number), [205, 202])
-    assert.equal(lines[lines.length - 1], `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
+    assert.equal(lines[lines.length - 2], `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO} offset=0 shown=2 next=end`)
+    assert.match(lines[lines.length - 1], /^sig=[0-9]+$/)
     const calls = ghCalls(ctx)
     assert.ok(calls.length > 0, '偽 gh が呼ばれていない')
     for (const a of calls) {
@@ -1415,7 +1419,7 @@ test('(G) Step 7 のフェンスは BASH_ENV を外して human-blockers.sh を�
     writeFileSync(rc, `printf '%s\\n' "$0" >> '${seen}'\n`)
     const r = runFence(ctx, fill(step7Fence(), 'state.jsonl', skillDir), { extraEnv: { BASH_ENV: rc } })
     assert.equal(r.status, 0, r.stderr)
-    assert.equal(r.stdout, `ARGS --root ${ROOT} --repo github.com/o/r\n`)
+    assert.equal(r.stdout, `ARGS --root ${ROOT} --repo github.com/o/r --offset 0 --max-bytes 16000\n`)
     const loaded = readFileSync(seen, 'utf8').split('\n').filter(Boolean)
     assert.ok(loaded.length > 0, '外側のシェルが BASH_ENV を読んでいない（この件は BASH_ENV を確かめていない）')
     assert.ok(!loaded.some((l) => l.endsWith('human-blockers.sh')), `human-blockers.sh の起動で BASH_ENV を読んだ: ${loaded.join(', ')}`)
@@ -1774,3 +1778,186 @@ for (const bash of BASHES) {
     })
   }
 }
+
+// ---- ページ分割（--max-bytes・--offset）。出力の切り詰めを避けるため、人手 issue の行をバイト数でページに分けて読む（#938） ----
+
+// 人手 issue を n 件（互いに独立）。題名は CELL で文字参照に膨らむ文字（| と [ ]）を含めて長くし、行ごとにバイト数が違うようにする
+const manyHumans = (n) => treeDb(Array.from({ length: n }, (_, i) => issue(300 + i, {
+  title: `chore: 人が ${'a|b[c]'.repeat(1 + (i % 5))} を登録する ${i}`,
+  labels: ['owner:human'],
+  body: i % 3 === 0 ? needs(300 + ((i + 1) % n)) : '',
+})))
+const pageArgs = (max, offset) => ['--root', String(ROOT), '--repo', 'github.com/o/r', '--max-bytes', String(max), ...(offset === undefined ? [] : ['--offset', String(offset)])]
+const metaOf = (line) => Object.fromEntries(line.split(' ').slice(1).map((kv) => kv.split('=')))
+const pageOf = (r) => ({
+  rows: r.lines.filter((l) => l.startsWith('{')),
+  meta: metaOf(r.lines.find((l) => l.startsWith('result='))),
+  sig: (r.lines.find((l) => l.startsWith('sig=')) ?? '').slice(4),
+})
+const byteSum = (rows) => rows.reduce((a, l) => a + Buffer.byteLength(l, 'utf8') + 1, 0)
+
+for (const bash of BASHES) {
+  test(`(pg1) --max-bytes のページを next でたどると、各ページは上限以下で、連結すると分割なしの行と順序・件数が一致し、全ページで humans・open・sig が同じ [${bash}]`, () => {
+    const ctx = setup(manyHumans(40))
+    try {
+      const whole = run(ctx, { bash })
+      assert.equal(whole.status, 0, whole.stderr)
+      assert.equal(whole.rows.length, 40)
+      const wholeLines = whole.lines.filter((l) => l.startsWith('{'))
+      const MAX = 2048
+      const got = []
+      const sigs = new Set()
+      let offset = 0
+      let pages = 0
+      for (;;) {
+        const r = run(ctx, { bash, args: pageArgs(MAX, offset) })
+        assert.equal(r.status, 0, `[${bash}] ${r.stderr}`)
+        const { rows, meta, sig } = pageOf(r)
+        assert.ok(rows.length >= 1, '行の無いページ')
+        assert.ok(byteSum(rows) <= MAX || rows.length === 1, `ページが上限を超えた: ${byteSum(rows)}`)
+        assert.equal(meta.humans, '40')
+        assert.equal(meta.open, whole.last.match(/open=(\d+)/)[1])
+        assert.equal(meta.repo, 'github.com/o/r')
+        assert.equal(meta.offset, String(offset))
+        assert.equal(meta.shown, String(rows.length))
+        assert.match(sig, /^[0-9]+$/)
+        sigs.add(sig)
+        got.push(...rows)
+        pages++
+        if (meta.next === 'end') break
+        assert.equal(meta.next, String(offset + rows.length))
+        offset = Number(meta.next)
+        assert.ok(pages < 100, 'ページが終わらない')
+      }
+      assert.ok(pages >= 3, `ページが分かれていない: ${pages}`)
+      assert.deepEqual(got, wholeLines)
+      assert.equal(sigs.size, 1, '全ページで sig が同じでない')
+      // 1 回で全部入る上限なら 1 ページ（shown=40 next=end）。--offset を省略すると 0
+      const one = pageOf(run(ctx, { bash, args: pageArgs(1000000) }))
+      assert.equal(one.meta.shown, '40')
+      assert.equal(one.meta.next, 'end')
+      assert.deepEqual(one.rows, wholeLines)
+      assert.equal(one.sig, [...sigs][0])
+    } finally { cleanup(ctx) }
+  })
+
+  test(`(pg2) 上限が小さくても最低 1 行は出す [${bash}]`, () => {
+    const ctx = setup(manyHumans(3))
+    try {
+      const r = run(ctx, { bash, args: pageArgs(1024) })
+      assert.equal(r.status, 0, r.stderr)
+      const { rows, meta } = pageOf(r)
+      assert.ok(rows.length >= 1)
+      assert.equal(meta.shown, String(rows.length))
+    } finally { cleanup(ctx) }
+  })
+
+  test(`(pg3) --offset が人手 issue 数以上（offset > 0）なら exit 3 で stdout は空。humans=0 の offset 0 は shown=0 next=end で成功する [${bash}]`, () => {
+    const ctx = setup(manyHumans(5))
+    try {
+      for (const off of [5, 6, 999]) {
+        const r = run(ctx, { bash, args: pageArgs(2048, off) })
+        assert.equal(r.status, 3, r.stderr)
+        assert.equal(r.stdout, '')
+        assert.match(r.stderr, /offset 0 からやり直/)
+      }
+      const last = run(ctx, { bash, args: pageArgs(2048, 4) })
+      assert.equal(last.status, 0, last.stderr)
+      assert.equal(pageOf(last).meta.next, 'end')
+    } finally { cleanup(ctx) }
+    const ctx0 = setup(treeDb([issue(201, { title: 'feat: 通常' })]))
+    try {
+      const r = run(ctx0, { bash, args: pageArgs(2048) })
+      assert.equal(r.status, 0, r.stderr)
+      assert.equal(r.lines.length, 2)
+      assert.equal(r.lines[0], `result=ok root=${ROOT} open=2 humans=0 ${LAST_REPO} offset=0 shown=0 next=end`)
+      assert.match(r.lines[1], /^sig=[0-9]+$/)
+      assert.equal(run(ctx0, { bash, args: pageArgs(2048, 1) }).status, 3)
+    } finally { cleanup(ctx0) }
+  })
+
+  test(`(pg4) ページ分割の引数の誤りは exit 1 で、gh を呼ばない [${bash}]`, () => {
+    const base = ['--root', String(ROOT), '--repo', 'github.com/o/r']
+    const bad = [
+      ['--offset だけ', [...base, '--offset', '0']],
+      ['--offset が負', [...base, '--max-bytes', '2048', '--offset', '-1']],
+      ['--offset が小数', [...base, '--max-bytes', '2048', '--offset', '1.5']],
+      ['--offset が先頭 0', [...base, '--max-bytes', '2048', '--offset', '01']],
+      ['--offset が文字', [...base, '--max-bytes', '2048', '--offset', 'x']],
+      ['--max-bytes が小さすぎる', [...base, '--max-bytes', '1023']],
+      ['--max-bytes が大きすぎる', [...base, '--max-bytes', '1000001']],
+      ['--max-bytes が文字', [...base, '--max-bytes', '2k']],
+      ['--max-bytes が 2 回', [...base, '--max-bytes', '2048', '--max-bytes', '2048']],
+      ['--offset が 2 回', [...base, '--max-bytes', '2048', '--offset', '0', '--offset', '0']],
+      ['値なし', [...base, '--max-bytes']],
+    ]
+    for (const [name, args] of bad) {
+      const ctx = setup(manyHumans(2))
+      try {
+        const r = run(ctx, { bash, args })
+        assert.equal(r.status, 1, `${name}: ${r.stderr}`)
+        assert.equal(r.stdout, '', name)
+        assert.equal(ghCalls(ctx).length, 0, `${name}: gh を呼んだ`)
+      } finally { cleanup(ctx) }
+    }
+  })
+
+  test(`(pg5) ページの取得の間にツリーが変わると、sig か humans が変わる [${bash}]`, () => {
+    const db = manyHumans(12)
+    const ctx = setup(db)
+    try {
+      const a = pageOf(run(ctx, { bash, args: pageArgs(2048) }))
+      db.issues[300] = { ...db.issues[300], title: 'chore: 別の題名' }
+      writeFileSync(ctx.dbPath, JSON.stringify(db))
+      const b = pageOf(run(ctx, { bash, args: pageArgs(2048) }))
+      assert.notEqual(a.sig, b.sig)
+      db.issues[301] = { ...db.issues[301], state: 'closed' }
+      writeFileSync(ctx.dbPath, JSON.stringify(db))
+      const c = pageOf(run(ctx, { bash, args: pageArgs(2048) }))
+      assert.notEqual(b.meta.humans, c.meta.humans)
+    } finally { cleanup(ctx) }
+  })
+
+  test(`(pg6) Step 7 のフェンスは PAGE_OFFSET を渡して 16000 でページを取り、各回の出力は 24,000 バイト未満。置き忘れ・形式違いは exit 1 でスクリプトを呼ばない [${bash}]`, () => {
+    const ctx = setup(manyHumans(120))
+    try {
+      writeFileSync(join(ctx.dir, 'state.jsonl'), `${HEADER}\n`)
+      const got = []
+      let offset = '0'
+      for (let i = 0; i < 100; i++) {
+        const r = runFence(ctx, fill(step7Fence(), 'state.jsonl', REAL_SKILL_DIR, offset), { bash })
+        assert.equal(r.status, 0, `[${bash}] ${r.stderr}`)
+        assert.ok(Buffer.byteLength(r.stdout, 'utf8') < 24000, `出力が 24,000 バイト以上: ${Buffer.byteLength(r.stdout, 'utf8')}`)
+        const lines = r.stdout.split('\n').filter(Boolean)
+        const meta = metaOf(lines.find((l) => l.startsWith('result=')))
+        got.push(...lines.filter((l) => l.startsWith('{')))
+        if (meta.next === 'end') break
+        offset = meta.next
+      }
+      assert.equal(got.length, 120)
+      const skillDir = makeSkillDir(join(ctx.dir, 'trusted'), { 'human-blockers.sh': STUB(0) })
+      for (const bad of [null, '', '-1', '01', '1.5', 'x', '1 2', '$(id)']) {
+        const r = runFence(ctx, fill(step7Fence(), 'state.jsonl', skillDir, bad), { bash })
+        assert.equal(r.status, 1, `PAGE_OFFSET=${bad}: ${r.stderr}`)
+        assert.equal(r.stdout, '')
+      }
+    } finally { cleanup(ctx) }
+  })
+}
+
+test('(pg-sed) 常に失敗する sed が PATH の先頭にあっても、ページの行は欠けずに全件出る。本体は sed を使わない', () => {
+  const ctx = setup(manyHumans(12))
+  try {
+    writeFileSync(join(ctx.bin, 'sed'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    const whole = run(ctx)
+    assert.equal(whole.status, 0, whole.stderr)
+    const r = run(ctx, { args: pageArgs(1000000) })
+    assert.equal(r.status, 0, r.stderr)
+    const { rows, meta } = pageOf(r)
+    assert.equal(rows.length, 12)
+    assert.equal(meta.shown, '12')
+    assert.deepEqual(rows, whole.lines.filter((l) => l.startsWith('{')))
+  } finally { cleanup(ctx) }
+  const body = readFileSync(SCRIPT, 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
+  assert.ok(!/\bsed\b/.test(body), 'sed を使っている')
+})

@@ -272,8 +272,8 @@ contract('完了レポートの人の作業の表は issue・やること・依�
 contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェンスで、状態ファイルのヘッダから repo・root を読み、SKILL_DIR 基準で起動して終了コードを伝播する', (md) => {
   const f = counter7(md)
   assert.match(f, /^STATE_FILE='<[^'\n]*状態ファイル[^'\n]*>'$/m)
-  // プレースホルダは SKILL_DIR と STATE_FILE だけ（SKILL_NAME='create-issue-tree' は <…> の形ではないので数えない）
-  assert.deepEqual([...f.matchAll(/^([A-Z_]+)='<[^'\n]*>'$/gm)].map((m) => m[1]), ['SKILL_DIR', 'STATE_FILE'])
+  // プレースホルダは SKILL_DIR・STATE_FILE・PAGE_OFFSET だけ（SKILL_NAME='create-issue-tree' は <…> の形ではないので数えない）
+  assert.deepEqual([...f.matchAll(/^([A-Z_]+)='<[^'\n]*>'$/gm)].map((m) => m[1]), ['SKILL_DIR', 'STATE_FILE', 'PAGE_OFFSET'])
   // 状態ファイルは入力リダイレクトで渡す（位置引数だと、ハイフンで始まるパスを jq がオプションとして読む。挙動は human-blockers.test.mjs の (p2)）
   assert.match(f, /REPO=\$\("\$\{JQ\}" -rs '\.\[0\]\.repo \/\/ empty' <"\$\{STATE_FILE\}"\)/)
   assert.match(f, /ROOT=\$\("\$\{JQ\}" -rs '\.\[0\]\.root \/\/ empty' <"\$\{STATE_FILE\}"\)/)
@@ -290,7 +290,9 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
   assert.ok(f.includes(canonicalBlock('human-blockers.sh')), '正規形のブロックと一致しない')
   assert.doesNotMatch(f, /for CANDIDATE|skills\/create-issue-tree\/scripts/, '作業ディレクトリの探索が残っている')
   // 終了コードは zsh で読み取り専用の status ではなく rc に受け、BASH_ENV を外した bash で起動する
-  assert.match(f, /^env -u BASH_ENV bash "\$\{SCRIPT\}" --root "\$\{ROOT\}" --repo "\$\{REPO\}" \|\| rc=\$\?$/m)
+  assert.match(f, /^env -u BASH_ENV bash "\$\{SCRIPT\}" --root "\$\{ROOT\}" --repo "\$\{REPO\}" --offset "\$\{PAGE_OFFSET\}" --max-bytes 16000 \|\| rc=\$\?$/m)
+  // ページの開始位置は、フェンス内でも形式を確かめてから渡す（引数は必ずこの 2 つを渡す。渡さない経路が残ると出力の切り詰めが残る）
+  assert.match(f, /^\[\[ "\$\{PAGE_OFFSET\}" =~ \^\(0\|\[1-9\]\[0-9\]\*\)\$ \]\] \|\| \{ echo "[^"]*" >&2; exit 1; \}$/m)
   assert.match(f, /exit "\$\{rc\}"/)
   // 数え方のロジック（gh・依存の読み方）を SKILL.md に書き戻さない
   assert.doesNotMatch(f, /\bgh api\b|--print-filter|sub_issues/)
@@ -327,7 +329,9 @@ contract('Step 7 の数え方は human-blockers.sh を呼ぶ 1 本のフェン�
   ['if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then', 'if false; then'],
   ['SCRIPT="${SKILL_DIR}/scripts/human-blockers.sh"', 'SCRIPT="skills/create-issue-tree/scripts/human-blockers.sh"'],
   ['SKILL_DIR="${SKILL_DIR%/}"\n', 'for CANDIDATE in skills/create-issue-tree; do :; done\n'],
-  ['bash "${SCRIPT}" --root "${ROOT}" --repo "${REPO}" || rc=$?', 'bash "${SCRIPT}" --root "${ROOT}" --repo "${REPO}" || true'],
+  ['--repo "${REPO}" --offset "${PAGE_OFFSET}" --max-bytes 16000 || rc=$?', '--repo "${REPO}" --offset "${PAGE_OFFSET}" --max-bytes 16000 || true'],
+  ['--offset "${PAGE_OFFSET}" --max-bytes 16000', '--offset "${PAGE_OFFSET}"'],
+  ['[[ "${PAGE_OFFSET}" =~ ^(0|[1-9][0-9]*)$ ]] || { echo "エラー: PAGE_OFFSET は 0 以上の整数にする" >&2; exit 1; }\n', ''],
   ['env -u BASH_ENV bash "${SCRIPT}"', 'bash "${SCRIPT}"'],
   ['  exit "${rc}"', '  exit "${status}"'],
   ["REPO=$(\"${JQ}\" -rs '.[0].repo // empty' <\"${STATE_FILE}\")", "REPO=$(gh repo view --json url --jq .url)"],

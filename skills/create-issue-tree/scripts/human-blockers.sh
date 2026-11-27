@@ -10,9 +10,13 @@
 # 役割: 数え方は以前、SKILL.md の文章の手順としてエージェントが gh と jq を組み立てて数えていた。依存の読み方が
 #       implement-issue-tree とずれる余地と、取得の失敗を「依存なし」と取り違える余地があったため、スクリプトへ移した。
 #
-# 使い方: human-blockers.sh --root <n> --repo <host>/<owner>/<repo>
+# 使い方: human-blockers.sh --root <n> --repo <host>/<owner>/<repo> [--max-bytes <b> [--offset <k>]]
 #   --root  ルート issue 番号（正整数）
 #   --repo  対象リポジトリ。Step 5 の状態ファイルのヘッダの repo と同じ形（host は名前と任意のポート）
+#   --max-bytes  ページ分割モード。1 ページに出す人手 issue の行の合計バイト数の上限（各行の UTF-8 のバイト数 + 改行 1）。
+#                1024〜1000000 の整数。渡さないときは全行を 1 回で出す（従来の出力とバイト単位で同じ）。エージェントの
+#                Bash ツールの出力上限（24,000 バイト）を超えて末尾の件数行が読めなくなるのを避けるために使う
+#   --offset     ページの開始位置（並べた行の 0 始まりの番号）。--max-bytes が無いときは指定できない（exit 1）。省略時は 0
 #
 # 数え方:
 #   0. ルート: sub_issues を辿る前に issues/<root> を 1 回読み、下の「個別の issue の応答の照合」と同じ REPO_DEF で
@@ -81,6 +85,16 @@
 #              応答が 1 件のオブジェクトでない〕。失敗した issue を依存なし・前提なし・
 #              人手でないとして続けない）
 #   エラーは stderr へ出す。
+#   ページ分割モード（--max-bytes あり）の追加: 1 は --max-bytes・--offset の誤り。3 は --offset が人手 issue 数以上（offset > 0。
+#   数えている間にツリーが変わった可能性があるので offset 0 からやり直す。stdout は空）。
+#
+# ページ分割: --max-bytes を渡すと、並べた行（上の並び）のうち --offset 番目から、合計が上限を超える手前までを出す。残りがあれば
+#   最低 1 行は出すので、1 行だけで上限を超える行は、その行だけのページになる（限界）。最終行は 2 行になり、
+#     result=ok root=<n> open=<o> humans=<全体の人手 issue 数> repo=<渡された --repo のまま> offset=<k> shown=<このページの行数> next=<k+shown | end>
+#     sig=<全行の指紋>
+#   sig は並べた全行（このページだけではない）を連結した文字列の指紋で、ページを取り直す間にツリーが変わったことを見つけるためのもの
+#   （改ざんの検知ではない）。ページごとに GitHub を読み直すので、読み取りの回数はページ数倍になる（ファイルは作らない）。
+#   humans=0・offset=0 は shown=0 next=end で成功する。--max-bytes を渡さないときの出力は従来と同じ。
 #
 # 依存の抽出フィルタ: このスクリプトの実体と同じディレクトリ（SCRIPT_DIR。symlink を辿った先で、tree-lib.sh と同じ基準）の
 #   declared-deps-filter.jq を読んで使う。中身は同じ版の implement-issue-tree の scripts/declared-deps.sh --print-filter（兄弟の
@@ -131,17 +145,29 @@ die() {
   exit "${code}"
 }
 
-USAGE='使い方: human-blockers.sh --root <n> --repo <host>/<owner>/<repo>'
+USAGE='使い方: human-blockers.sh --root <n> --repo <host>/<owner>/<repo> [--max-bytes <b> [--offset <k>]]'
 
 ROOT_NUMBER=''
 REPO=''
 HAVE_ROOT=0
 HAVE_REPO=0
+MAX_BYTES=''
+OFFSET=''
+HAVE_MAX=0
+HAVE_OFFSET=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --root | --repo)
+    --root | --repo | --max-bytes | --offset)
       [[ $# -ge 2 ]] || die 1 "$1 に値がありません。${USAGE}"
-      if [[ "$1" == "--root" ]]; then
+      if [[ "$1" == "--max-bytes" ]]; then
+        [[ "${HAVE_MAX}" -eq 0 ]] || die 1 "--max-bytes は 1 回だけ。${USAGE}"
+        MAX_BYTES="$2"
+        HAVE_MAX=1
+      elif [[ "$1" == "--offset" ]]; then
+        [[ "${HAVE_OFFSET}" -eq 0 ]] || die 1 "--offset は 1 回だけ。${USAGE}"
+        OFFSET="$2"
+        HAVE_OFFSET=1
+      elif [[ "$1" == "--root" ]]; then
         [[ "${HAVE_ROOT}" -eq 0 ]] || die 1 "--root は 1 回だけ。${USAGE}"
         ROOT_NUMBER="$2"
         HAVE_ROOT=1
@@ -159,6 +185,14 @@ done
 # host は名前と任意のポート（GHES の host:port。Step 5 のスクリプト・検証のフェンスと同じ形）
 [[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
   || die 1 "--repo は <host>/<owner>/<repo> の形で指定する。${USAGE}"
+if [[ "${HAVE_MAX}" -eq 1 ]]; then
+  [[ "${MAX_BYTES}" =~ ^[1-9][0-9]{3,6}$ && "${MAX_BYTES}" -ge 1024 && "${MAX_BYTES}" -le 1000000 ]] \
+    || die 1 "--max-bytes は 1024〜1000000 の整数で指定する。${USAGE}"
+  [[ "${HAVE_OFFSET}" -eq 0 ]] && OFFSET=0
+  [[ "${OFFSET}" =~ ^(0|[1-9][0-9]{0,8})$ ]] || die 1 "--offset は 0 以上の整数（先頭の 0 なし）で指定する。${USAGE}"
+else
+  [[ "${HAVE_OFFSET}" -eq 0 ]] || die 1 "--offset は --max-bytes と一緒に指定する。${USAGE}"
+fi
 HOST="${REPO%%/*}"
 SLUG="${REPO#*/}"
 case "${SLUG##*/}" in
@@ -404,6 +438,36 @@ OPEN_COUNT=$(printf '%s' "${NODES}" | jq '[.[] | select(.state == "open")] | len
 HUMANS=0
 if [[ -n "${RESULT}" ]]; then
   HUMANS=$(printf '%s\n' "${RESULT}" | jq -s 'length') || die 3 "人手 issue の行を数えられません。"
-  printf '%s\n' "${RESULT}"
 fi
-echo "result=ok root=${ROOT_NUMBER} open=${OPEN_COUNT} humans=${HUMANS} repo=${REPO}"
+if [[ "${HAVE_MAX}" -eq 0 ]]; then
+  [[ -z "${RESULT}" ]] || printf '%s\n' "${RESULT}"
+  echo "result=ok root=${ROOT_NUMBER} open=${OPEN_COUNT} humans=${HUMANS} repo=${REPO}"
+  exit 0
+fi
+# ページ分割モード。開始位置が人手 issue の数以上なら、数えている間にツリーが変わった可能性があるので何も出さず止める
+if [[ "${OFFSET}" -gt 0 && "${OFFSET}" -ge "${HUMANS}" ]]; then
+  die 3 "--offset ${OFFSET} が人手 issue 数 ${HUMANS} 以上です。数えている間にツリーが変わった可能性があるので、offset 0 からやり直してください。"
+fi
+SHOWN=$(printf '%s\n' "${RESULT}" | jq -Rn --arg o "${OFFSET}" --arg m "${MAX_BYTES}" '
+    [inputs | select(length > 0)] as $l | ($o | tonumber) as $o | ($m | tonumber) as $m
+    | reduce $l[$o:][] as $x ({n: 0, b: 0, stop: false};
+        if .stop then .
+        else (($x | utf8bytelength) + 1) as $s
+          | if .n > 0 and .b + $s > $m then .stop = true else .n += 1 | .b += $s end
+        end)
+    | .n') || die 3 "ページに載せる行数を求められません。"
+[[ "${SHOWN}" =~ ^[0-9]+$ ]] || die 3 "ページに載せる行数が想定の形ではありません。"
+SIG=$(printf '%s' "${RESULT}" | jq -Rs 'explode | reduce .[] as $c (0; (. * 31 + $c) % 2147483647)') \
+  || die 3 "全行の指紋を求められません。"
+[[ "${SIG}" =~ ^[0-9]+$ ]] || die 3 "全行の指紋が想定の形ではありません。"
+if [[ "${SHOWN}" -gt 0 ]]; then
+  # sed などの外部コマンドに頼らず jq で行を切り出す。失敗したら result=ok を出さずに止める（行が欠けたまま成功にしない）
+  PAGE=$(printf '%s\n' "${RESULT}" | jq -Rrn --arg o "${OFFSET}" --arg n "${SHOWN}" \
+    '($o | tonumber) as $o | ($n | tonumber) as $n | [inputs | select(length > 0)] | .[$o:$o + $n][]') || die 3 "ページの行を切り出せません。"
+  [[ -n "${PAGE}" ]] || die 3 "ページの行が空です。"
+  printf '%s\n' "${PAGE}"
+fi
+NEXT=$((OFFSET + SHOWN))
+if [[ "${NEXT}" -ge "${HUMANS}" ]]; then NEXT=end; fi
+echo "result=ok root=${ROOT_NUMBER} open=${OPEN_COUNT} humans=${HUMANS} repo=${REPO} offset=${OFFSET} shown=${SHOWN} next=${NEXT}"
+echo "sig=${SIG}"
