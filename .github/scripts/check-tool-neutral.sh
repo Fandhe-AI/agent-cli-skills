@@ -21,7 +21,8 @@
 #   最後に TOOL_NEUTRAL_RESULT violations=<N> missing_sandbox=<M> allowed=<K>。
 # 終了コード: 既定（警告モード）は 0。--strict は N+M >= 1 で 1。
 #   使い方の誤りと、grep / find / awk 自体の失敗は 2（検出なしに倒さない = fail-closed）。
-# 前提: bash 3.2（macOS）と bash 5 の両方で動く。追加依存は grep・awk・find・sort のみ。
+#   NUL を含む対象ファイルも 2（コマンド置換が NUL を落とし、行の照合が元のバイト列と食い違うため検査しない）。
+# 前提: bash 3.2（macOS）と bash 5 の両方で動く。追加依存は grep・awk・find・sort・tr・cmp のみ。
 #
 # 使い方: bash .github/scripts/check-tool-neutral.sh [--strict] [<リポジトリのルート>]
 set -uo pipefail
@@ -140,8 +141,16 @@ while IFS= read -r dir; do
 
   while IFS= read -r file; do
     [ -n "${file}" ] || continue
+    # NUL を含むファイルは検査せず止める。シェルの変数は NUL を保持できず、取り込んだ行と
+    # 元のバイト列が食い違う（許可マーカーの判定などが崩れる）。Markdown に NUL は要らない。
+    tr -d '\000' <"${file}" | cmp -s - "${file}"
+    case "$?" in
+      0) ;;
+      1) die "NUL を含むファイルは検査できない: ${file}" ;;
+      *) die "NUL の確認（tr / cmp）が失敗: ${file}" ;;
+    esac
     # 3: 許可マーカーを見ない独立した段。grep の exit 2 以上は検出なしに倒さない。
-    # -a: NUL 等でバイナリと判定されると一致行を出さずに exit 0 になるため、常にテキストとして読む。
+    # -a: バイナリと判定されると一致行を出さずに exit 0 になる実装があるため、常にテキストとして読む。
     rc=0
     cwd_hits="$(grep -a -nE -e "${CWD_SCRIPT_RE}" "${file}")" || rc=$?
     if [ "${rc}" -eq 0 ]; then
