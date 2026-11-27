@@ -287,6 +287,7 @@ test('対象外の段（判断を含む段）の 0 行目に仕様が付かな�
     m.baseMergePrompt(item, { prNumber: 5, branch: 'feat/2-x' }, 'o/r'),
     m.declaredDepsPrompt([2, 3]),
     m.treeFetchPrompt(m.scriptInvocation('fetch-tree.sh', 'n0nce5', ' --root 1'), 0),
+    m.treeFetchPrompt(m.scriptInvocation('fetch-tree.sh', 'n0nce8', ' --root 1'), 0, '前回、封筒の tsvSha256（64 桁の hex）を転記し忘れた。payload の欄は全部で 10。1 つも落とさない。'),
     m.treeFetchPrompt(m.scriptInvocation('fetch-tree.sh', 'n0nce6', ' --page 1 --dir /tmp/x'), 1),
   ]
   for (const p of prompts) assert.equal(specOf(p), null, p.split('\n')[0].slice(0, 80))

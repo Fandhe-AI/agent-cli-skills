@@ -83,7 +83,6 @@ test('1 ページの封筒の payload は 8 欄だけで（repo を含む。Issu
 })
 
 for (const [name, tamper] of [
-  ['pages を落とす', (pl) => { const { pages: _p, ...rest } = pl; return rest }],
   ['空文字の dir を足す', (pl) => ({ ...pl, dir: '' })],
 ]) {
   test(`転記で payload の欄が変わる（${name}）と検査値の不一致で 2 回とも拒否する`, async () => {
@@ -94,6 +93,16 @@ for (const [name, tamper] of [
     await assert.rejects(run([copied, copied]), /検査値/)
   })
 }
+
+// pages を落とした転記は、署名検査の前の欄の集合の照合（Issue #892）が欠けた欄の名前つきで 2 回とも拒否する
+test('転記で pages を落とすと、欄の欠落（pages）として 2 回とも拒否する', async () => {
+  const copied = (prompt) => {
+    const r = honest(prompt)
+    const { pages: _p, ...payload } = r.payload
+    return { ...r, payload }
+  }
+  await assert.rejects(run([copied, copied]), /封筒に pages が無い（転記漏れ）/)
+})
 
 // 余分な欄が sha256 まで含めて整合している（エージェントが封筒を作り直した）場合は検査値では弾けない。pages が 1 の封筒に dir・tsvSha256 が
 // あればホストが拒否する（1 回取り直し、2 回続けば停止）。
