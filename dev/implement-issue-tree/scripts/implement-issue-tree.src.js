@@ -140,11 +140,37 @@ function treeFetchRetrySuffix(attempt, finalHint) {
   return attempt < 2 ? '。1 回だけ取り直す' : `。取り直しても解消しなかった。${finalHint}`
 }
 
-function treeFetchFailureReason(failure, attempt) {
+// exit 7（ツリー規模の超過）は決定的で、取り直しても同じ理由で止まる（Issue #895）。exitCode は未信頼の申告だが、偽って 7 と申告されても起きるのは取り直さず早く止まることだけ（fail-closed）。旧形式の文字列・不明な終了コードは false で従来どおり取り直す
+function treeFetchNoRetry(failure) {
+  return describeTreeFetchFailure(failure).exitCode === 7
+}
+
+// fetch-tree.sh のページ数超過の標準エラーから、ページ数とノード数だけを固定の形・桁数上限で抜く（純粋関数）。stderr は未信頼値なので、一致しなければ null で、数値は文面にだけ使う
+function treeOversizeCounts(failure) {
+  const stderr = isStr(failure?.stderr) ? failure.stderr : ''
+  const m = /ツリーが大きすぎる（(\d{1,4}) ページ > 上限 \d{1,4}・(\d{1,7}) ノード）/.exec(stderr)
+  return m === null ? null : { pages: Number(m[1]), nodes: Number(m[2]) }
+}
+
+// exit 7 の停止理由の付け足し。取り直さない理由と、親の分け方の案内を固定語彙で常に出す（上限は host 定数から出し、stderr の値は使わない）
+function treeFetchOversizeSuffix(failure) {
+  const c = treeOversizeCounts(failure)
+  const scale = c === null ? `上限 ${TREE_MAX_PAGES} ページ` : `${c.pages} ページ・${c.nodes} ノード、上限 ${TREE_MAX_PAGES} ページ`
+  return `。ツリーが取得の上限を超える（${scale}）。取り直しても同じ理由になるため取り直さずに停止した。最上位の親ではなく、実装したい Phase の親など直下の子を parent に指定し、親を分けて実行する`
+}
+
+// ページ読み（--page）の exit 7（1 出力が大きすぎる）の付け足し。ページ読みは取得と違い 2 回目まで取り直すので「停止した」とは書かず、30 ページ上限・親の分け方の案内も付けない
+function treeFetchPageOversizeSuffix(attempt) {
+  return attempt < 2 ? '。1 ページの出力が大きすぎる。1 回だけ取り直す' : '。1 ページの出力が大きすぎる状態が取り直しても解消しなかった'
+}
+
+function treeFetchFailureReason(failure, attempt, pageRead = false) {
   const d = describeTreeFetchFailure(failure)
   const nums = d.numbers.length > 0 ? `、該当 ${d.numbers.map((n) => `#${n}`).join(' ')}` : ''
   const code = d.exitCode === null ? '' : `exit ${d.exitCode}: `
-  return `fetch-tree.sh が失敗（${code}${d.meaning}${nums}）${d.excerpt === '' ? '' : `: ${d.excerpt}`}` +
+  const head = `fetch-tree.sh が失敗（${code}${d.meaning}${nums}）${d.excerpt === '' ? '' : `: ${d.excerpt}`}`
+  if (treeFetchNoRetry(failure)) return head + (pageRead ? treeFetchPageOversizeSuffix(attempt) : treeFetchOversizeSuffix(failure))
+  return head +
     treeFetchRetrySuffix(attempt, '終了コードの意味に従い原因を除く（exit 5 なら gh の認証・権限・API 状態、exit 7 ならツリー規模）。手元で scripts/fetch-tree.sh を実行して確かめる')
 }
 
@@ -233,8 +259,8 @@ function parseTreeEnvelopeJson(s) {
 }
 
 // 返却 1 回ぶんの形の検査（failure の申告・nodes の形）。問題があれば理由、なければ ''
-function treeReplyProblem(result, attempt) {
-  if (result?.failure !== undefined && result?.failure !== null && result?.failure !== '') return treeFetchFailureReason(result.failure, attempt)
+function treeReplyProblem(result, attempt, pageRead = false) {
+  if (result?.failure !== undefined && result?.failure !== null && result?.failure !== '') return treeFetchFailureReason(result.failure, attempt, pageRead)
   if (!Array.isArray(result?.nodes) || result.nodes.some((n) => n === null || typeof n !== 'object' || Array.isArray(n))) return 'ツリー取得の返却に nodes 配列が無い、またはオブジェクトでない要素を含む'
   return ''
 }
@@ -290,7 +316,7 @@ async function fetchTreePages(main, mainNonce, inputSha) {
         log(`⚠️ （ページ ${p}・試行 ${attempt}）${reason}`)
         continue
       }
-      const problem = treeReplyProblem(result, attempt)
+      const problem = treeReplyProblem(result, attempt, true)
       const c = problem === '' ? checkTreeNodes(result, nonce, pageInput, attempt) : { reason: problem }
       if (c.reason !== undefined) { reason = c.reason; log(`⚠️ （ページ ${p}・試行 ${attempt}）${reason}`); continue }
       if (!c.verified.titleMismatch) return { nodes: c.nodes, folded: c.folded, titleMismatch: false }
@@ -317,10 +343,11 @@ async function fetchTreePages(main, mainNonce, inputSha) {
   }
 }
 
-// ツリー取得（Issue #667・#668）。取得直後に畳み込み → 型の検査 → 封筒の照合 → 件数・ダイジェストの照合 → 完全性検査の順で行い、失敗したら 1 回だけ取り直す。検査を依存宣言の抽出などの agent より前に置き、不完全なツリーのまま後続 agent を無駄に起動しない。 title だけの不一致（titleMismatch）は構造検証・完全性検査を通ったものに限り 1 回取り直し、再度でも残れば警告つきで続行する（Issue #687）。
+// ツリー取得（Issue #667・#668）。failure の exit 7（規模超過）は決定的なので取り直さず 1 回目で止める（Issue #895。ページ読み fetchTreePages の --page の exit 7 と封筒の pages 範囲外の取り直しは変えない）。取得直後に畳み込み → 型の検査 → 封筒の照合 → 件数・ダイジェストの照合 → 完全性検査の順で行い、失敗したら 1 回だけ取り直す。検査を依存宣言の抽出などの agent より前に置き、不完全なツリーのまま後続 agent を無駄に起動しない。 title だけの不一致（titleMismatch）は構造検証・完全性検査を通ったものに限り 1 回取り直し、再度でも残れば警告つきで続行する（Issue #687）。
 // 封筒の pages が 2 以上なら fetchTreePages（ページごとの検証済み断片の連結）へ進む（Issue #690）。戻り値: { nodes, attempts, folded, titleMismatch, pages, repo }（folded は採用した試行で畳んだ記録。repo は照合済みの封筒のツリーのリポジトリで、形式は未検査）
 async function fetchTree() {
   let lastReason = ''
+  let noResume = false
   let titleFallback = null
   const inputSha = treeFetchInputSha256(parent, repoArg)
   let retryHint = ''
@@ -339,7 +366,7 @@ async function fetchTree() {
       continue
     }
     const problem = treeReplyProblem(result, attempt)
-    if (problem !== '') { lastReason = problem; log(`⚠️ （試行 ${attempt}）${lastReason}`); continue }
+    if (problem !== '') { lastReason = problem; log(`⚠️ （試行 ${attempt}）${lastReason}`); if (treeFetchNoRetry(result?.failure)) { noResume = true; break }; continue }
     // 封筒は envelopeJson の 1 行 JSON だけを真実の源にする（Issue #893）。parse して従来の形へ戻し、旧形式の欄は読まない
     const parsedEnv = parseTreeEnvelopeJson(result.envelopeJson)
     if (!parsedEnv.ok) {
@@ -398,7 +425,10 @@ async function fetchTree() {
     log(`⚠️ （試行 ${attempt}）${lastReason}`)
   }
   if (titleFallback) { log('⚠️ 取り直しに失敗したため、試行 1 の構造検証済みノード（title の一部が違う可能性）で続行する'); return titleFallback }
-  throw new Error(lastReason)
+  // exit 7 の停止は取り直しても同じ上限に当たるので、呼び出し側が付ける treeFetchEpoch の再開案内は矛盾する。付けない目印を載せる
+  const stop = new Error(lastReason)
+  if (noResume) stop.noResumeHint = true
+  throw stop
 }
 
 // args は string で渡される場合がある（Workflow args の string 防御）。
@@ -6450,7 +6480,7 @@ for (const [k, v] of Object.entries(savedItems)) if (Array.isArray(v?.planPolicy
 
 // Tree フェーズ: ツリー取得 → 外部チェック観測・構成確定の順で実行する。
 phase('Tree')
-const treeFetch = await fetchTree().catch((e) => { throw new Error(errText(e) + TREE_RESUME_HINT) })
+const treeFetch = await fetchTree().catch((e) => { throw new Error(errText(e) + (e?.noResumeHint === true ? '' : TREE_RESUME_HINT)) })
 const tree = { nodes: treeFetch.nodes }
 // repo-scan.sh の束縛先（Issue #808）: args.repo、無ければツリー取得の封筒のリポジトリ（fetch-tree.sh がルートの repository_url から解決）。カレントが別のリポジトリでもツリーと同じリポジトリを走査する。repoArg は上書きしない（base-merge・merge-gate は args.repo だけに束縛する）。形式不正なら '' で repo-scan.sh を呼ばない（観測は未観測、対象外ラベルは全 open ノード待機）
 const scanRepo = repoArg || (isValidRepoSlug(treeFetch.repo) ? treeFetch.repo : '')

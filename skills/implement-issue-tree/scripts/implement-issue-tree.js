@@ -140,11 +140,37 @@ function Xl(a,b){
 return a<2?'。1 回だけ取り直す':`。取り直しても解消しなかった。${b}`
 }
 
-function cl(a,b){
+
+function $v(a){
+return t4(a).exitCode===7
+}
+
+
+function Ku(a){
+const b=we(a?.stderr)?a.stderr:''
+const m= /ツリーが大きすぎる（(\d{1,4}) ページ > 上限 \d{1,4}・(\d{1,7}) ノード）/.exec(b)
+return m===null?null:{pages:Number(m[1]),nodes:Number(m[2])}
+}
+
+
+function hm(a){
+const c=Ku(a)
+const b=c===null?`上限 ${NP} ページ`:`${c.pages} ページ・${c.nodes} ノード、上限 ${NP} ページ`
+return`。ツリーが取得の上限を超える（${b}）。取り直しても同じ理由になるため取り直さずに停止した。最上位の親ではなく、実装したい Phase の親など直下の子を parent に指定し、親を分けて実行する`
+}
+
+
+function bs(a){
+return a<2?'。1 ページの出力が大きすぎる。1 回だけ取り直す':'。1 ページの出力が大きすぎる状態が取り直しても解消しなかった'
+}
+
+function cl(a,b,c=false){
 const d=t4(a)
-const c=d.numbers.length>0?`、該当 ${d.numbers.map((n) => `#${n}`).join(' ')}`:''
-const e=d.exitCode===null?'':`exit ${d.exitCode}: `
-return`fetch-tree.sh が失敗（${e}${d.meaning}${c}）${d.excerpt === '' ? '' : `: ${d.excerpt}`}`+
+const e=d.numbers.length>0?`、該当 ${d.numbers.map((n) => `#${n}`).join(' ')}`:''
+const f=d.exitCode===null?'':`exit ${d.exitCode}: `
+const g=`fetch-tree.sh が失敗（${f}${d.meaning}${e}）${d.excerpt === '' ? '' : `: ${d.excerpt}`}`
+if($v(a))return g+(c?bs(b):hm(a))
+return g+
 Xl(b,'終了コードの意味に従い原因を除く（exit 5 なら gh の認証・権限・API 状態、exit 7 ならツリー規模）。手元で scripts/fetch-tree.sh を実行して確かめる')
 }
 
@@ -233,8 +259,8 @@ return{ok:true,raw:{nonce:v.nonce,payload:v.payload,sha256:v.sha256}}
 }
 
 
-function g4(a,b){
-if(a?.failure!==undefined&&a?.failure!==null&&a?.failure!=='')return cl(a.failure,b)
+function g4(a,b,c=false){
+if(a?.failure!==undefined&&a?.failure!==null&&a?.failure!=='')return cl(a.failure,b,c)
 if(!Array.isArray(a?.nodes)||a.nodes.some((n)=>n===null||typeof n!=='object'||Array.isArray(n)))return'ツリー取得の返却に nodes 配列が無い、またはオブジェクトでない要素を含む'
 return''
 }
@@ -290,7 +316,7 @@ b=`ツリー取得 agent が失敗: ${As(e)}`
 log(`⚠️ （ページ ${p}・試行 ${d}）${b}`)
 continue
 }
-const k=g4(j,d)
+const k=g4(j,d,true)
 const l=k===''?d4(j,g,a,d):{reason:k}
 if(l.reason!==undefined){b=l.reason;log(`⚠️ （ページ ${p}・試行 ${d}）${b}`);continue}
 if(!l.verified.titleMismatch)return{nodes:l.nodes,folded:l.folded,titleMismatch:false}
@@ -321,84 +347,88 @@ await bY(e)
 
 async function Vx(){
 let a=''
-let b=null
-const c=Oa(_0,$X)
-let d=''
-for(let e=1;e<=2;e++){
-const f=d
-d=''
-let g=null
-let h=''
+let b=false
+let c=null
+const d=Oa(_0,$X)
+let e=''
+for(let f=1;f<=2;f++){
+const g=e
+e=''
+let h=null
+let i=''
 try{
-h=bL(xP(e,PP))
-const a=pI('fetch-tree.sh',h,` --root ${_0}${$X ? ` --repo ${$X}` : ''}`)
-g=await agent(OI(a,0,f),{label:e===1?'plan:issue-tree':'plan:issue-tree-retry',phase:'Tree',model:'sonnet',effort:'medium',schema:M8})
-}catch(b){
-a=`ツリー取得 agent が失敗: ${As(b)}`
-log(`⚠️ （試行 ${e}）${a}`)
+i=bL(xP(f,PP))
+const a=pI('fetch-tree.sh',i,` --root ${_0}${$X ? ` --repo ${$X}` : ''}`)
+h=await agent(OI(a,0,g),{label:f===1?'plan:issue-tree':'plan:issue-tree-retry',phase:'Tree',model:'sonnet',effort:'medium',schema:M8})
+}catch(e){
+a=`ツリー取得 agent が失敗: ${As(e)}`
+log(`⚠️ （試行 ${f}）${a}`)
 continue
 }
-const i=g4(g,e)
-if(i!==''){a=i;log(`⚠️ （試行 ${e}）${a}`);continue}
+const j=g4(h,f)
+if(j!==''){a=j;log(`⚠️ （試行 ${f}）${a}`);if($v(h?.failure)){b=true;break};continue}
 
-const j=tZ(g.envelopeJson)
-if(!j.ok){
-a=`ツリー取得の封筒が不正（${j.reason}）`+Xl(e,'エージェントの転記漏れの可能性がある。再実行し、再現するなら scripts/fetch-tree.sh を手元で実行して最終行を確かめる')
-d='前回、envelopeJson に封筒の最終行をそのまま写せていなかった。最終行を 1 文字も変えずに写す。'
-log(`⚠️ （試行 ${e}）${a}`)
+const k=tZ(h.envelopeJson)
+if(!k.ok){
+a=`ツリー取得の封筒が不正（${k.reason}）`+Xl(f,'エージェントの転記漏れの可能性がある。再実行し、再現するなら scripts/fetch-tree.sh を手元で実行して最終行を確かめる')
+e='前回、envelopeJson に封筒の最終行をそのまま写せていなかった。最終行を 1 文字も変えずに写す。'
+log(`⚠️ （試行 ${f}）${a}`)
 continue
 }
-g={nodes:g.nodes, ...j.raw}
+h={nodes:h.nodes, ...k.raw}
 
-const k=g.payload
-if(k!==null&&typeof k==='object'&& !Array.isArray(k)){
-const b=Mt(k)
-if(b.missing.length>0||b.extra.length>0)log(`⚠️ ${$0(b, e, k)}`)
+const l=h.payload
+if(l!==null&&typeof l==='object'&& !Array.isArray(l)){
+const b=Mt(l)
+if(b.missing.length>0||b.extra.length>0)log(`⚠️ ${$0(b, f, l)}`)
 if(b.missing.length>0){
-a=Ru(b)+Xl(e,'エージェントの転記漏れの可能性がある。再実行し、再現するなら scripts/fetch-tree.sh を手元で実行して封筒の payload の欄を確かめる')
-d=w9(b)
-log(`⚠️ （試行 ${e}）${a}`)
+a=Ru(b)+Xl(f,'エージェントの転記漏れの可能性がある。再実行し、再現するなら scripts/fetch-tree.sh を手元で実行して封筒の payload の欄を確かめる')
+e=w9(b)
+log(`⚠️ （試行 ${f}）${a}`)
 continue
 }
 }
-const l=ut({nonce:g.nonce,payload:g.payload,sha256:g.sha256},h,c)
-if(l.ok&&l.payload.pages>=2){
-const b=sP(l.payload)
+const m=ut({nonce:h.nonce,payload:h.payload,sha256:h.sha256},i,d)
+if(m.ok&&m.payload.pages>=2){
+const b=sP(m.payload)
 if(b===''){
-const a=await Vo({ ...g,payload:l.payload},h,c)
+const a=await Vo({ ...h,payload:m.payload},i,d)
 if(a.titleMismatch)log(QO)
-return{ ...a,attempts:e,pages:l.payload.pages,repo:l.payload.repo}
+return{ ...a,attempts:f,pages:m.payload.pages,repo:m.payload.repo}
 }
-if(Iz(l.payload.dir))await bY(l.payload.dir)
-a=`ツリー取得の封筒が不正（${b}）`+Xl(e,'ツリー規模（exit 7 の上限 30 ページ）と取得スクリプトの出力を確かめる')
-log(`⚠️ （試行 ${e}）${a}`)
+if(Iz(m.payload.dir))await bY(m.payload.dir)
+a=`ツリー取得の封筒が不正（${b}）`+Xl(f,'ツリー規模（exit 7 の上限 30 ページ）と取得スクリプトの出力を確かめる')
+log(`⚠️ （試行 ${f}）${a}`)
 continue
 }
 
-if(l.ok&&(l.payload.dir!==undefined||l.payload.tsvSha256!==undefined)){
-a='1 ページの封筒に dir または tsvSha256 が含まれている（ページ経路の欄）'+Xl(e,'エージェントの書き写しの誤り、または取得スクリプトの出力を確かめる')
-log(`⚠️ （試行 ${e}）${a}`)
+if(m.ok&&(m.payload.dir!==undefined||m.payload.tsvSha256!==undefined)){
+a='1 ページの封筒に dir または tsvSha256 が含まれている（ページ経路の欄）'+Xl(f,'エージェントの書き写しの誤り、または取得スクリプトの出力を確かめる')
+log(`⚠️ （試行 ${f}）${a}`)
 continue
 }
-const m=d4(g,h,c,e)
-if(m.reason!==undefined){a=m.reason;log(`⚠️ （試行 ${e}）${a}`);continue}
-const{nodes:n,folded:o,verified:p}=m
-const q=H2(n)
-if(q.length===0){
-const a=g.payload.repo
-if(!p.titleMismatch)return{nodes:n,attempts:e,folded:o,titleMismatch:false,pages:1,repo:a}
-b={nodes:n,attempts:e,folded:o,titleMismatch:true,pages:1,repo:a}
-if(e===1){log('⚠️ （試行 1）title だけの書き写し誤りの可能性（構造は一致）。1 回だけ取り直す');continue}
+const n=d4(h,i,d,f)
+if(n.reason!==undefined){a=n.reason;log(`⚠️ （試行 ${f}）${a}`);continue}
+const{nodes:o,folded:p,verified:q}=n
+const r=H2(o)
+if(r.length===0){
+const a=h.payload.repo
+if(!q.titleMismatch)return{nodes:o,attempts:f,folded:p,titleMismatch:false,pages:1,repo:a}
+c={nodes:o,attempts:f,folded:p,titleMismatch:true,pages:1,repo:a}
+if(f===1){log('⚠️ （試行 1）title だけの書き写し誤りの可能性（構造は一致）。1 回だけ取り直す');continue}
 log(QO)
-return b
+return c
 }
 a=`ツリー取得が不完全（子の件数不一致・subIssuesTotal 不正・番号重複）: `+
-q.slice(0,20).map((x)=>`#${c0(String(x.number))}（期待 ${c0(String(x.expected))} / 実際 ${c0(String(x.actual))}）`).join(', ')+
-Xl(e,'最下層まで取得できていない可能性がある。再実行し、再現するなら該当イシューの sub-issue を確認する（取得中の追加・削除、認証で読めない sub-issue でも起きる）')
-log(`⚠️ （試行 ${e}）${a}`)
+r.slice(0,20).map((x)=>`#${c0(String(x.number))}（期待 ${c0(String(x.expected))} / 実際 ${c0(String(x.actual))}）`).join(', ')+
+Xl(f,'最下層まで取得できていない可能性がある。再実行し、再現するなら該当イシューの sub-issue を確認する（取得中の追加・削除、認証で読めない sub-issue でも起きる）')
+log(`⚠️ （試行 ${f}）${a}`)
 }
-if(b){log('⚠️ 取り直しに失敗したため、試行 1 の構造検証済みノード（title の一部が違う可能性）で続行する');return b}
-throw new Error(a)
+if(c){log('⚠️ 取り直しに失敗したため、試行 1 の構造検証済みノード（title の一部が違う可能性）で続行する');return c}
+
+const f=new Error(a)
+if(b)f.noResumeHint=true
+throw f
 }
 
 
@@ -3840,7 +3870,7 @@ const aG={
 'merge-gate.sh':'f71fb2d8530d84c7d43e704be14379ac67d0916e843ec99895bb9e5b5976b77f',
 'worktree-remove.sh':'392dc90b593c61ed89eb6fcb4453058436c30bf5015a63e1ab3feefb7c5892b9',
 'recover-prep.sh':'5202f02767c0400217145f1b83777a799fb2b1cf99a49200d423dabff3f85aa8',
-'fetch-tree.sh':'81e18cea9e35ac1d957b7f86365de1d963e12d33fa5326208ee40cee8c607560',
+'fetch-tree.sh':'d1d5565d71a3685ec54efffd458ef37f24a2d46b9f8063e46ad843e6dc5c8f93',
 'declared-deps.sh':'655a0df9a74671c566b135c9ab68f6ec94062e9f76f35556f10cefe65f4c58c1',
 'repo-scan.sh':'383bad1f9ce2dbeec13b1619c501a728f377da53c93df9b9947febb14eb17f26',
 'human-result.sh':'acc8a25ae7d779fa23ff792cf66fec54b436005011cb7900bed076a33749cf7a',
@@ -6450,7 +6480,7 @@ for(const[k,v]of Object.entries(or))if(Array.isArray(v?.planPolicyPaths))FV.set(
 
 
 phase('Tree')
-const vT=await Vx().catch((e)=>{throw new Error(As(e)+aU)})
+const vT=await Vx().catch((e)=>{throw new Error(As(e)+(e?.noResumeHint===true?'':aU))})
 const Pc={nodes:vT.nodes}
 
 const Km=$X||(gk(vT.repo)?vT.repo:'')

@@ -37,6 +37,7 @@ const PR_PUSH = ['pr-push.test.mjs', 'pr-push-unit.test.mjs']
 const BASE_MERGE = ['base-merge.test.mjs', 'base-merge-unit.test.mjs']
 const FETCH_TREE_HOST = ['fetch-tree-host.test.mjs']
 const FETCH_TREE_FAILURE = ['fetch-tree-failure.test.mjs']
+const FETCH_TREE_OVERSIZE = ['fetch-tree-oversize.test.mjs']
 const FETCH_TREE_RESUME = ['fetch-tree-resume-replay.test.mjs']
 const FETCH_TREE_PAGES = ['fetch-tree-pages-host.test.mjs']
 const FETCH_TREE_SCRIPT = ['fetch-tree.test.mjs', 'fetch-tree-alt-bash.test.mjs']
@@ -442,7 +443,7 @@ export const MUTATIONS = [
   { id: 'FT8-script-digest-drops-title', file: 'scripts/lib/fetch-tree-lib.sh', from: "  tsha=$(printf '%s' \"$6\" | so_sha256) || return 1\n", to: "  tsha=none\n", tests: [...FETCH_TREE_SCRIPT, 'fetch-tree-unit.test.mjs'], note: "ダイジェストに title を含めない（title の書き写しの誤りが見つからない）" },
   { id: 'FT9-dedupe-by-number-only', file: SRC, from: '    const sig = stableStringify(n)\n', to: '    const sig = String(n.number)\n', tests: ['tree-completeness.test.mjs'], note: "#667: 重複を number だけで畳む（内容の違う重複が畳まれて見えなくなる）" },
   { id: 'FT10-shape-check-skipped', file: SRC, from: "const verified = shape === '' ?", to: "const verified = true ?", tests: FETCH_TREE_HOST, note: "書き写された 6 欄の型・値域の検査を飛ばす（state が open / closed でない値が通る）" },
-  { id: 'FT11-failure-checked-after-nodes', file: SRC, from: "  if (result?.failure !== undefined && result?.failure !== null && result?.failure !== '') return treeFetchFailureReason(result.failure, attempt)\n", to: "", tests: [...FETCH_TREE_HOST, ...FETCH_TREE_FAILURE], note: "#676: failure 申告を先に見ない（理由が「検査値が一致しない」「封筒の欠落」に化ける）" },
+  { id: 'FT11-failure-checked-after-nodes', file: SRC, from: "  if (result?.failure !== undefined && result?.failure !== null && result?.failure !== '') return treeFetchFailureReason(result.failure, attempt, pageRead)\n", to: "", tests: [...FETCH_TREE_HOST, ...FETCH_TREE_FAILURE], note: "#676: failure 申告を先に見ない（理由が「検査値が一致しない」「封筒の欠落」に化ける）" },
   { id: 'FT12-first-attempt-says-unresolved', file: SRC, from: "return attempt < 2 ? '。1 回だけ取り直す'", to: "return attempt < 99 ? `。取り直しても解消しなかった。${finalHint}`", tests: FETCH_TREE_FAILURE, note: "#676: 1 回目のログにも「取り直しても解消しなかった」を出す" },
   { id: 'FT17-task-id-digest-unchecked', file: SRC, from: "  if (typeof signed.payload.taskIdSha256 !== 'string' || signed.payload.taskIdSha256 !== treeTaskIdDigest(nodes)) return { ok: false, reason: 'digest' }\n", to: '', tests: FETCH_TREE_HOST, note: "#687: タスク ID のダイジェストを照合しない（転記でタスク ID が欠落しても依存解決に進む）" },
   { id: 'FT14-title-mismatch-ignored', file: SRC, from: "titleMismatch: signed.payload.nodesSha256 !== treeNodesDigest(nodes) }", to: "titleMismatch: false }", tests: FETCH_TREE_HOST, note: "#687: title だけの不一致を検出しない（取り直しも警告もしない）" },
@@ -504,6 +505,10 @@ export const MUTATIONS = [
   { id: 'RS24-host-scan-repo-unbound', file: SRC, from: "const scanRepo = repoArg || (isValidRepoSlug(treeFetch.repo) ? treeFetch.repo : '')", to: "const scanRepo = repoArg", tests: RS_HOST, note: "#808: args.repo が無いとき repo-scan.sh をツリーのリポジトリへ束縛しない（観測・対象外ラベルを呼ばない／別のリポジトリを読む）" },
   { id: 'RS25-host-scan-repo-unchecked', file: SRC, from: "(isValidRepoSlug(treeFetch.repo) ? treeFetch.repo : '')", to: "(treeFetch.repo ?? '')", tests: RS_HOST, note: "#808: ツリー取得の封筒の repo（エージェントの転記）を形式検査せず起動行へ入れる" },
   { id: 'FT33-one-page-extra-fields-accepted', file: SRC, from: 'signed.ok && (signed.payload.dir !== undefined || signed.payload.tsvSha256 !== undefined)', to: 'false', tests: FETCH_TREE_HOST, note: "1 ページの封筒に dir・tsvSha256 が付いていても拒否しない（sha256 を作り直した封筒が通る）" },
+  { id: 'FT38-oversize-retried', file: SRC, from: "if (treeFetchNoRetry(result?.failure)) { noResume = true; break }; continue }", to: "continue }", tests: FETCH_TREE_OVERSIZE, note: "#895: exit 7（規模超過）でも取り直す（決定的な失敗でエージェントを 1 体無駄に起動する）" },
+  { id: 'FT39-oversize-guidance-dropped', file: SRC, from: "return head + (pageRead ? treeFetchPageOversizeSuffix(attempt) : treeFetchOversizeSuffix(failure))", to: "return head + (pageRead ? treeFetchPageOversizeSuffix(attempt) : '')", tests: FETCH_TREE_OVERSIZE, note: "#895: exit 7 の停止理由に規模と親の分け方の案内を付けない" },
+  { id: 'FT41-oversize-resume-hint', file: SRC, from: "(e?.noResumeHint === true ? '' : TREE_RESUME_HINT)", to: "TREE_RESUME_HINT", tests: FETCH_TREE_OVERSIZE, note: "exit 7 の停止にも treeFetchEpoch の再開案内を付ける（取り直さない案内と矛盾する）" },
+  { id: 'FT40-script-oversize-counts-dropped', file: 'scripts/fetch-tree.sh', from: "（${pages} ページ > 上限 ${MAX_PAGES}・${count} ノード）", to: "（${pages} ページ > 上限 ${MAX_PAGES}）", tests: [...FETCH_TREE_SCRIPT, ...FETCH_TREE_OVERSIZE], note: "#895: ページ数超過の標準エラーから総ノード数を落とす" },
   { id: 'FT36-epoch-not-mixed', file: SRC, from: "return epoch === 0 ? `fetch-tree:${attempt}:${parent}:${repoArg}` : `fetch-tree:e${epoch}:${attempt}:${parent}:${repoArg}`", to: "return `fetch-tree:${attempt}:${parent}:${repoArg}`", tests: FETCH_TREE_RESUME, note: "#894: treeFetchEpoch を取得の nonce に混ぜない（再開で取得がジャーナルから再生され、同じ理由で止まり続ける）" },
   { id: 'FT37-epoch-range-unchecked', file: SRC, from: "raw < 0 || raw > TREE_FETCH_EPOCH_MAX", to: "false", tests: FETCH_TREE_RESUME, note: "#894: treeFetchEpoch の範囲（0〜1000）を検査しない" },
   { id: 'FT-repo-from-cwd-blank', file: 'scripts/fetch-tree.sh', from: '    && valid_repo "${tree_repo}" || {', to: '    || {', tests: FETCH_TREE_SCRIPT, note: "#808: repository_url から得たリポジトリの形式を検査しない（空・不正な値を封筒の repo に出し、ホストが別のリポジトリを走査し得る）" },

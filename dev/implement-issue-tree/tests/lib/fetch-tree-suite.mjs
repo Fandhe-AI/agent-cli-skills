@@ -320,6 +320,10 @@ export function registerFetchTreeTests(bash) {
     assert.equal(r.status, 7)
     assert.equal(r.stdout, '')
     assert.deepEqual(readdirSync(tmp), [])
+    // 規模と親の分け方の案内（Issue #895）。固定語彙と数値だけで、title・# は含めない
+    assert.match(r.stderr, /（\d+ ページ > 上限 30・251 ノード）/)
+    assert.match(r.stderr, /親を直下の子/)
+    assert.doesNotMatch(r.stderr, /xxx|#/)
   })
 
   test(`${tag} 一時ディレクトリを作れない（TMPDIR が書けない場所）と exit 4 で、封筒を出さない`, () => {
