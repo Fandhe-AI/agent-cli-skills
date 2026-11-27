@@ -156,7 +156,7 @@ return m===null?null:{pages:Number(m[1]),nodes:Number(m[2])}
 function hm(a){
 const c=Ku(a)
 const b=c===null?`上限 ${NP} ページ`:`${c.pages} ページ・${c.nodes} ノード、上限 ${NP} ページ`
-return`。ツリーが取得の上限を超える（${b}）。取り直しても同じ理由になるため取り直さずに停止した。最上位の親ではなく、実装したい Phase の親など直下の子を parent に指定し、親を分けて実行する`
+return`。ツリーが取得の上限を超える（${b}）。exit 7 は取り直しても同じ理由になるため、exit 7 では取り直さない。最上位の親ではなく、実装したい Phase の親など直下の子を parent に指定し、親を分けて実行する`
 }
 
 
