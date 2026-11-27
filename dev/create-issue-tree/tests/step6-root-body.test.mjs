@@ -585,8 +585,8 @@ test('(w) Step 6 の bash フェンスは 2 つの呼び出し用だけで、本
 // 呼び出しフェンスが単一引用符のプレースホルダで受ける変数。各フェンスは独立したシェルで実行され得るため、
 // 前のフェンスで代入した値や環境変数には頼らない（Issue #918: Step 5 の PHASE_NUMBER が Step 6 へ渡らなかった）
 const FENCE_VARS = {
-  'create-root-body.sh': ['ROOT_NUMBER', 'GRANULARITY'],
-  'merge-root-body.sh': ['ROOT_NUMBER', 'GRANULARITY', 'PHASE', 'PHASE_NUMBER'],
+  'create-root-body.sh': ['ROOT_NUMBER', 'GRANULARITY', 'STATE_FILE'],
+  'merge-root-body.sh': ['ROOT_NUMBER', 'GRANULARITY', 'PHASE', 'PHASE_NUMBER', 'STATE_FILE'],
 }
 
 // values にある変数のプレースホルダを置き換える。values に無い変数はプレースホルダのまま残す（置き換え忘れ）
@@ -607,6 +607,9 @@ function runInvoke(script, layout, { values = {}, stubExit = '0' } = {}) {
     // スキルは作業ディレクトリ（dir/work）の外に置く。layout は SKILL_DIR の配置の違い（null はスクリプトの無いスキル）
     const work = join(dir, 'work')
     mkdirSync(work)
+    // フェンスは対象リポジトリとルートを状態ファイルの 1 行目から読む（#930）
+    writeFileSync(join(work, 'state.jsonl'), `${JSON.stringify({ v: 3, root: 100, phase: '3', milestone: '', repo: 'github.com/o/r' })}\n`)
+    writeFileSync(join(work, 'state-other-root.jsonl'), `${JSON.stringify({ v: 3, root: 999, phase: '3', milestone: '', repo: 'github.com/o/r' })}\n`)
     const skillDir = makeSkillDir(join(dir, layout ?? 'skills'), layout ? { [script]: '#!/usr/bin/env bash\necho "ARGS $*"\nexit "${STUB_EXIT:-0}"\n' } : {})
     // 値は環境変数では渡さない（フェンスが自分のプレースホルダだけで動くことを確かめる）
     return spawnSync('bash', ['-c', fillFence(script, values, skillDir)], {
@@ -619,10 +622,10 @@ function runInvoke(script, layout, { values = {}, stubExit = '0' } = {}) {
   }
 }
 
-const INV_VALUES = { ROOT_NUMBER: '100', GRANULARITY: '2h', PHASE: '3', PHASE_NUMBER: '103' }
+const INV_VALUES = { ROOT_NUMBER: '100', GRANULARITY: '2h', PHASE: '3', PHASE_NUMBER: '103', STATE_FILE: 'state.jsonl' }
 const INV_ARGS = {
-  'create-root-body.sh': /ARGS --root 100 --granularity 2h$/m,
-  'merge-root-body.sh': /ARGS --root 100 --granularity 2h --phase 3 --phase-number 103$/m,
+  'create-root-body.sh': /ARGS --root 100 --granularity 2h --repo github.com\/o\/r$/m,
+  'merge-root-body.sh': /ARGS --root 100 --granularity 2h --phase 3 --phase-number 103 --repo github.com\/o\/r$/m,
 }
 
 test('(x) 呼び出しフェンスは SKILL_DIR の配置（3 通り）を問わず、プレースホルダの値を引数に渡す', () => {
@@ -643,6 +646,7 @@ test('(y) 呼び出しフェンスはスクリプトの非ゼロ終了を伝播�
     GRANULARITY: ['', '2', '0h', '2 h', '2h;id'],
     PHASE: ['', 'x', '1;id', '-1'],
     PHASE_NUMBER: ['', '0', 'abc', '1 2'],
+    STATE_FILE: ['', 'a b', 'missing.jsonl', 'state-other-root.jsonl'],
   }
   for (const script of SCRIPTS) {
     const ng = runInvoke(script, 'skills', { values: INV_VALUES, stubExit: '7' })

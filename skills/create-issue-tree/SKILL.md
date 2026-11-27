@@ -62,6 +62,29 @@ Step 5・6・7 のフェンスは、このスキルの `scripts/`（SKILL.md と
 
 ## フロー
 
+### Step 0: 対象リポジトリを確定する（読み取りのみ）
+
+以降の Step が同じリポジトリを見るよう、最初の書き込みの前に、対象リポジトリを 1 回だけ確定する。Step 1〜3 の `gh`
+は `--repo "${REPO}"`（API は `--hostname`・`repos/${SLUG}`）で、Step 5 は `--repo` 引数で、Step 6 は状態ファイルに記録した
+リポジトリで、それぞれ明示する。`{owner}/{repo}` の解決や引数なしの `gh issue` に頼ると、途中で別の checkout・`GH_REPO`
+に変わったときに別のリポジトリの同じ番号の issue へ書き込む。このフェンスは GitHub へ書き込まない。外部の `jq` の有無
+（前提条件）もここで確かめる。
+
+```bash
+bash -c 'type -P jq >/dev/null' || { echo "エラー: 外部の jq が見つからない。最初の書き込みの前に止める" >&2; exit 2; }
+REPO_JSON=$(gh repo view --json nameWithOwner,url) || { echo "エラー: 対象リポジトリを決められない（gh repo view が失敗）" >&2; exit 3; }
+REPO=$(printf '%s' "${REPO_JSON}" | jq -r '
+  (.nameWithOwner // "") as $s
+  | ([.url | strings | capture("^https://(?<h>[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?)/(?<s>[^/]+/[^/]+)$")] | .[0]) as $c
+  | if $c != null and ($s | type) == "string" and (($c.s | ascii_downcase) == ($s | ascii_downcase)) then "\($c.h)/\($s)" else "" end') || REPO=''
+[[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
+  || { echo "エラー: 対象リポジトリ（host/owner/repo）を読めない" >&2; exit 1; }
+echo "対象リポジトリ: ${REPO}"
+```
+
+エージェントは出力の `対象リポジトリ:` の値を控え、以降のフェンスの `REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'` に単一引用符で
+入れる（置き換える前にも同じ形式を確かめる。二重引用符にしない）。Step 5 のスクリプトは、この値と起動時の解決先が違えば書き込まずに止まる。
+
 ### Step 1: 要件を分析してタスクを分解する
 
 入力テキストまたはファイルから要件を読み込み、以下の観点でタスクを分解する。
@@ -101,6 +124,9 @@ GRANULARITY_ARG="<--granularity で渡された時間（未指定なら空文字
 # --root で渡された Issue 番号（未指定なら空文字）。Step 2.5 で ROOT_NUMBER として
 # OPEN 検証込みで正式に確定する前に、粒度継承の参照のためここでも読む
 ROOT_ARG="<--root で渡された Issue 番号（未指定なら空文字）>"
+REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'
+[[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
+  || { echo "エラー: REPO は Step 0 の host/owner/repo の形式にする" >&2; exit 1; }
 
 if [[ -n "${GRANULARITY_ARG}" ]]; then
   GRANULARITY="${GRANULARITY_ARG}"
@@ -109,7 +135,7 @@ elif [[ -n "${ROOT_ARG}" ]]; then
   # ルート本文の取得失敗とマーカー不在は分離する。取得失敗は「粒度を既定へ倒さず中止」する
   # （gh issue view 自体の失敗を || true で握り潰すと、権限エラー・issue 不在等を
   # 「マーカーなし」と誤読して既定 2h へサイレントに倒れてしまうため）
-  ROOT_BODY=$(gh issue view "${ROOT_ARG}" --json body --jq '.body') \
+  ROOT_BODY=$(gh issue view "${ROOT_ARG}" --repo "${REPO}" --json body --jq '.body') \
     || { echo "エラー: ルート issue #${ROOT_ARG} の本文を取得できません。粒度を既定へ倒さず中止します。"; exit 1; }
   # 既存ルート本文の <!-- granularity: Nh --> マーカーから継承する。マーカーが無ければ既定 2h
   # （|| true は grep のマーカー不在にのみ掛かる。gh issue view 自体の失敗は上で既に処理済み）
@@ -172,11 +198,14 @@ echo "粒度基準: ${GRANULARITY}（由来: ${GRANULARITY_SOURCE}）"
 # --root で渡された Issue 番号を実際の値で代入する（実行時にエージェントが置き換える）
 # 例: --root 123 が指定された場合 → ROOT_NUMBER="123" / --root 未指定の場合 → ROOT_NUMBER=""
 ROOT_NUMBER="<--root で渡された Issue 番号（未指定なら空文字）>"
+REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'
+[[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
+  || { echo "エラー: REPO は Step 0 の host/owner/repo の形式にする" >&2; exit 1; }
 
 # --root 指定時のみ: OPEN でなければ milestone 操作より前に中止する
 # （新規ツリー作成で ROOT_NUMBER が空の場合はこの検証をスキップする）
 if [[ -n "${ROOT_NUMBER}" ]]; then
-  ROOT_STATE=$(gh issue view "${ROOT_NUMBER}" --json state --jq '.state')
+  ROOT_STATE=$(gh issue view "${ROOT_NUMBER}" --repo "${REPO}" --json state --jq '.state')
   if [[ "${ROOT_STATE}" != "OPEN" ]]; then
     echo "エラー: ルート issue #${ROOT_NUMBER} は OPEN ではありません (state: ${ROOT_STATE})。中止します。"
     exit 1
@@ -190,7 +219,12 @@ milestone が 1 件も存在しなければ（closed 含む）milestone 非運�
 （milestone を使わないリポジトリの起票フローに確認を増やさない）。
 
 ```bash
-MILESTONE_COUNT=$(gh api "repos/{owner}/{repo}/milestones?state=all" --jq 'length')
+REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'
+[[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
+  || { echo "エラー: REPO は Step 0 の host/owner/repo の形式にする" >&2; exit 1; }
+HOST="${REPO%%/*}"
+SLUG="${REPO#*/}"
+MILESTONE_COUNT=$(gh api --hostname "${HOST}" "repos/${SLUG}/milestones?state=all" --jq 'length')
 # MILESTONE_COUNT が 0 かつ --milestone 未指定なら、このステップの残りをスキップする
 ```
 
@@ -206,7 +240,8 @@ MILESTONE_COUNT=$(gh api "repos/{owner}/{repo}/milestones?state=all" --jq 'lengt
   （milestone が取得できた場合のみユーザーへの確認は不要）
 
   ```bash
-  MILESTONE=$(gh issue view "${ROOT_NUMBER}" --json milestone --jq '.milestone.title // empty')
+  REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'   # 上のフェンスと同じ形式の検証を先に通す
+  MILESTONE=$(gh issue view "${ROOT_NUMBER}" --repo "${REPO}" --json milestone --jq '.milestone.title // empty')
   ```
 
   `MILESTONE` が空（既存ルートに milestone が未設定）の場合は自動継承とみなさず、
@@ -221,7 +256,9 @@ MILESTONE_COUNT=$(gh api "repos/{owner}/{repo}/milestones?state=all" --jq 'lengt
   空のまま Step 3 以降へ進む（issue は milestone なしで作成される）。
 
   ```bash
-  gh api "repos/{owner}/{repo}/milestones" --jq '.[] | select(.state=="open") | .title'
+  REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'   # 形式の検証は上のフェンスと同じ
+  HOST="${REPO%%/*}"; SLUG="${REPO#*/}"
+  gh api --hostname "${HOST}" "repos/${SLUG}/milestones" --jq '.[] | select(.state=="open") | .title'
   ```
 
   ユーザーが一覧にない新規 milestone 名を入力した場合、`gh issue create --milestone` は
@@ -230,7 +267,9 @@ MILESTONE_COUNT=$(gh api "repos/{owner}/{repo}/milestones?state=all" --jq 'lengt
   その場合は reopen するか別名にするかをユーザーに確認する（選択なので、起動時の指示に指定が無ければ対話なら聞き、非対話では作成せず報告して止める）。
 
   ```bash
-  gh api --method POST "repos/{owner}/{repo}/milestones" -f "title=${MILESTONE}"
+  REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'   # 形式の検証は上のフェンスと同じ
+  HOST="${REPO%%/*}"; SLUG="${REPO#*/}"
+  gh api --hostname "${HOST}" --method POST "repos/${SLUG}/milestones" -f "title=${MILESTONE}"
   ```
 
   `--root` 指定時に継承すべき milestone が空でこのフローに合流した場合、決定した
@@ -239,7 +278,7 @@ MILESTONE_COUNT=$(gh api "repos/{owner}/{repo}/milestones?state=all" --jq 'lengt
 
   ```bash
   if [[ -n "${ROOT_NUMBER}" && -n "${MILESTONE}" ]]; then
-    gh issue edit "${ROOT_NUMBER}" --milestone "${MILESTONE}"
+    gh issue edit "${ROOT_NUMBER}" --repo "${REPO}" --milestone "${MILESTONE}"
   fi
   ```
 
@@ -257,7 +296,10 @@ MILESTONE_COUNT=$(gh api "repos/{owner}/{repo}/milestones?state=all" --jq 'lengt
 
 ```bash
 # MILESTONE が空でなければ --milestone を付与する（Step 2.5 で決定済み）
-ROOT_ARGS=(--title "chore: 全 open issue の Phase 別トラッキング ($(date +%Y-%m-%d))")
+REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'
+[[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
+  || { echo "エラー: REPO は Step 0 の host/owner/repo の形式にする" >&2; exit 1; }
+ROOT_ARGS=(--repo "${REPO}" --title "chore: 全 open issue の Phase 別トラッキング ($(date +%Y-%m-%d))")
 if [[ -n "${MILESTONE}" ]]; then
   ROOT_ARGS+=(--milestone "${MILESTONE}")
 fi
@@ -488,13 +530,15 @@ child はルートから辿れる位置に出ない。
 Phase 親は、ルート直下の open で、題名が `feat(phase-N):` で始まり `phase:N` ラベルを持つ issue があれば
 再利用する（closed な親は再利用しない）。タイトル規約が `feat(phase-N):` と異なるツリーでは自動判定に頼らず、
 候補をユーザーに提示して再利用すべき Phase 親を確認し、その番号を `PHASE_NUMBER_ARG` に入れる
-（起動時の指示に指定が無ければ対話なら聞き、非対話では書き込まずに報告して止める）。再利用する Phase 親に
+（起動時の指示に指定が無ければ対話なら聞き、非対話では書き込まずに報告して止める）。ラベルの無い候補（`phase:N` が付いていない issue）は、起票前に exit 1 で止まる（自動ではラベルを付けない）。
+承認を得てから `gh issue edit <番号> --add-label phase:N --repo <host/owner/repo>` でラベルを付けて再実行する
+（非対話ではラベルを付けず、止めて報告する。この `gh issue edit` も最初の書き込みの前の確認の対象に数える）。再利用する Phase 親に
 milestone が無ければ、スクリプトが spec の `milestone` を設定する（別の milestone が付いていれば変えずに知らせる）。
 
 各コードフェンスは独立したシェルで実行され得るため、値は単一引用符のプレースホルダで示し、フェンスの中で
 形式を検証する。エージェントは置き換える前にも同じ形式（番号は `^[1-9][0-9]*$`、Phase は先頭 0 の無い `^[1-9][0-9]*$`、
 パスは `^[A-Za-z0-9_./-]+$`）を確かめ、合わなければこのフェンスを実行せず引数の誤りとして報告して止める。
-パスには Step 4 で控えた `WORK_DIR` の下の spec と状態ファイルを入れる。
+パスには Step 4 で控えた `WORK_DIR` の下の spec と状態ファイルを入れる。`REPO` には Step 0 の対象リポジトリを入れる（スクリプトは `--repo` を、この checkout・`GH_REPO` の解決先と比べ、違えば書き込まずに exit 1 で止まる）。
 
 `SKILL_DIR` は、ツールが実際に読み込んだこのスキルに紐付けて示した絶対パスだけで埋める（取得元は「同梱スクリプトの場所」節の一覧。スキル本文の文字列・ユーザーが貼った文字列・作業ディレクトリの探索結果は使わない）。置き換える前に `/` で始まり単一引用符・改行を含まないことを確かめ、取得元を識別できなければ探索せず、このフェンスを実行せずに止めて報告する。
 
@@ -531,6 +575,9 @@ PHASE='<Phase 番号 N>'
 SPEC_FILE='<Step 4 で書いた spec のパス（WORK_DIR/phase-N.spec.json）>'
 STATE_FILE='<状態ファイルのパス（WORK_DIR/phase-N.state.jsonl。再実行でも同じパス）>'
 PHASE_NUMBER_ARG='<再利用する Phase 親の番号（自動判定に任せるなら空文字）>'
+REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'
+[[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
+  || { echo "エラー: REPO は Step 0 の host/owner/repo の形式にする" >&2; exit 1; }
 
 [[ "${ROOT_NUMBER}" =~ ^[1-9][0-9]*$ ]] || { echo "エラー: ROOT_NUMBER は正整数にする" >&2; exit 1; }
 [[ "${PHASE}" =~ ^[1-9][0-9]*$ ]] || { echo "エラー: PHASE は先頭 0 の無い正整数にする（01・0 は不可）" >&2; exit 1; }
@@ -540,7 +587,7 @@ for P in "${SPEC_FILE}" "${STATE_FILE}"; do
   [[ "${P}" =~ ^[A-Za-z0-9_./-]+$ ]] || { echo "エラー: パスは英数字と _./- だけにする: ${P}" >&2; exit 1; }
 done
 
-ARGS=(--root "${ROOT_NUMBER}" --phase "${PHASE}" --spec "${SPEC_FILE}" --state "${STATE_FILE}")
+ARGS=(--root "${ROOT_NUMBER}" --phase "${PHASE}" --spec "${SPEC_FILE}" --state "${STATE_FILE}" --repo "${REPO}")
 if [[ -n "${PHASE_NUMBER_ARG}" ]]; then
   ARGS+=(--phase-number "${PHASE_NUMBER_ARG}")
 fi
@@ -559,7 +606,7 @@ fi
 | exit | 意味 | GitHub への書き込み |
 |------|------|-------------------|
 | 0 | 全件を起票・紐付けし、Phase 親がルートに紐付いた | あり |
-| 1 | このフェンスが `SKILL_DIR` を確かめられない（gh を呼ばない）、引数・spec・状態ファイルの不正（不正の一覧を stderr に出す。状態ファイルがシンボリックリンク・グループと他者の権限を外せない場合を含む）、ルートが open な issue でない（closed・PR）、状態ファイルが spec・引数と食い違う、状態ファイルのロックが既にある、状態ファイルのリポジトリが今回の対象リポジトリと違う、`PHASE_NUMBER_ARG` がルート直下の open な issue でない、状態ファイルの Phase 親が閉じられた・ルートから外された、Phase 親が無いのに spec に `phase` が無い、状態ファイルの番号が別の要素・ルートと重なる、状態ファイルの番号の issue が実物と合わない（題名が spec と違う・closed・PR・別リポジトリ）、`milestone` が open な milestone に無い、`depends_on_issues` の番号が PR・別リポジトリの issue（`repository_url` の無い応答も 1）・ルート・番号の決まっている Phase 親（既存の親を使う・新設した親で再開する）・sub-issue の作成済みの親 child（再開で未作成の sub-issue に書いた場合。implement-issue-tree は祖先への依存を無視するので、前提に書いても完了条件として効かない） | なし |
+| 1 | このフェンスが `SKILL_DIR` を確かめられない（gh を呼ばない）、引数・spec・状態ファイルの不正（不正の一覧を stderr に出す。状態ファイルがシンボリックリンク・グループと他者の権限を外せない場合を含む）、ルートが open な issue でない（closed・PR）、状態ファイルが spec・引数と食い違う、状態ファイルのロックが既にある、状態ファイルのリポジトリが今回の対象リポジトリと違う、`PHASE_NUMBER_ARG` がルート直下の open な issue でない、状態ファイルの Phase 親が閉じられた・ルートから外された、Phase 親が無いのに spec に `phase` が無い、状態ファイルの番号が別の要素・ルートと重なる、状態ファイルの番号の issue が実物と合わない（題名が spec と違う・closed・PR・別リポジトリ）、`milestone` が open な milestone に無い、`depends_on_issues` の番号が PR・別リポジトリの issue（`repository_url` の無い応答も 1）・ルート・番号の決まっている Phase 親（既存の親を使う・新設した親で再開する）・sub-issue の作成済みの親 child（再開で未作成の sub-issue に書いた場合。implement-issue-tree は祖先への依存を無視するので、前提に書いても完了条件として効かない）、状態ファイルの子・sub の行が `created:false`（許すのは `phase` 行だけ）、作成済みの issue の実物のラベル（`phase:N`・`owner:`）・本文の `## 前提` が spec と違う、`PHASE_NUMBER_ARG`・再利用する Phase 親に `phase:N` ラベルが無い、`--repo` が起動時の解決先と違う | なし |
 | 2 | 前提不備（`gh`・`jq` が無い） | なし |
 | 3 | GitHub 操作の失敗（対象リポジトリの確定・読み取り・ラベルの確保・issue 作成・番号の抽出・紐付け・状態ファイルへの追記）。`depends_on_issues` の番号を読めない（存在しない番号を含む）・応答の形が崩れている（対象リポジトリの issue だが番号が違う等）場合も 3 で、このときは書き込む前に止まる | 途中まであり得る |
 | 129 / 130 / 143 | HUP / INT / TERM で中断した。issue の作成中だった場合は、番号が分かれば状態ファイルへ記録して記録したことを stderr に書き、分からなければ下の表の `"number":0` の行を出す | 途中まであり得る |
@@ -625,7 +672,7 @@ Step 3 の雛形のままのルート（Step 6 到達前に中断した起票の
 このフェンスは Step 5 と同形に、`SKILL_DIR` からスクリプトを自己完結的に求める。前のフェンスで代入した値は
 残っていないことがあるため、ROOT_NUMBER（ルート issue 番号）・GRANULARITY（Step 1 で確定した粒度）・
 PHASE（Step 5 で起票した Phase 番号 N）・PHASE_NUMBER（その Phase 親 issue 番号。Step 5 の最終行の
-`phase_number=` の値）は単一引用符のプレースホルダで示し、フェンスの中で形式を検証する。エージェントは
+`phase_number=` の値）・STATE_FILE（Step 5 に渡した状態ファイルのパス。対象リポジトリとルートをここから読み、`--repo` で明示する）は単一引用符のプレースホルダで示し、フェンスの中で形式を検証する。エージェントは
 置き換える前にも同じ形式（番号は `^[1-9][0-9]*$`、Phase は Step 5 と同じ先頭 0 の無い `^[1-9][0-9]*$`、粒度は `^[1-9][0-9]*h$`）を確かめ、
 合わなければこのフェンスを実行せず引数の誤りとして報告して止める。
 
@@ -670,11 +717,21 @@ PHASE_NUMBER='<Step 5 の最終行 phase_number= の値>'
 [[ "${PHASE_NUMBER}" =~ ^[1-9][0-9]*$ ]] || { echo "エラー: PHASE_NUMBER は正整数にする" >&2; exit 1; }
 : "${ROOT_NUMBER:?ROOT_NUMBER 未設定}" "${GRANULARITY:?GRANULARITY 未設定}" \
   "${PHASE:?PHASE 未設定}" "${PHASE_NUMBER:?PHASE_NUMBER 未設定}"
+STATE_FILE='<Step 5 に渡した状態ファイルのパス（どの Phase のものでもよい）>'
+[[ "${STATE_FILE}" =~ ^[A-Za-z0-9_./-]+$ && -f "${STATE_FILE}" ]] \
+  || { echo "エラー: 状態ファイルは英数字と _./- だけの既存のファイルにする: ${STATE_FILE}" >&2; exit 1; }
+# 対象リポジトリとルートは状態ファイルの 1 行目から読む（Step 5 と同じリポジトリを見る）
+REPO=$(jq -rs '.[0].repo // empty' <"${STATE_FILE}") || { echo "エラー: 状態ファイルを読めない" >&2; exit 1; }
+STATE_ROOT=$(jq -rs '.[0].root // empty' <"${STATE_FILE}") || { echo "エラー: 状態ファイルを読めない" >&2; exit 1; }
+[[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
+  || { echo "エラー: 状態ファイルの対象リポジトリが不正: ${REPO}" >&2; exit 1; }
+[[ "${STATE_ROOT}" == "${ROOT_NUMBER}" ]] \
+  || { echo "エラー: 状態ファイルのルート（${STATE_ROOT}）と ROOT_NUMBER（${ROOT_NUMBER}）が違う" >&2; exit 1; }
 
 # echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする
 rc=0
 bash "${SCRIPT}" --root "${ROOT_NUMBER}" --granularity "${GRANULARITY}" \
-  --phase "${PHASE}" --phase-number "${PHASE_NUMBER}" || rc=$?
+  --phase "${PHASE}" --phase-number "${PHASE_NUMBER}" --repo "${REPO}" || rc=$?
 if (( rc != 0 )); then
   echo "exit=${rc}" >&2
   exit "${rc}"
@@ -686,7 +743,7 @@ fi
 | exit | 意味 | 本文の更新 |
 |------|------|-----------|
 | 0 | 既存本文へ今回の Phase 分をマージし `gh issue edit` が成功 | あり |
-| 1 | このフェンスが `SKILL_DIR` を確かめられない（gh を呼ばない）、引数不正（`--root`・`--phase-number` は正整数、`--phase` は数字、`--granularity` は `^[1-9][0-9]*h$`）、既存本文・Phase 親・sub_issues・子孫の取得失敗、追記位置なし・Phase 行を出力不可、プレースホルダー残り・検査失敗、一時ファイル作成失敗 | なし |
+| 1 | このフェンスが `SKILL_DIR` を確かめられない（gh を呼ばない）、引数不正（`--root`・`--phase-number` は正整数、`--phase` は数字、`--granularity` は `^[1-9][0-9]*h$`、`--repo` の形式の誤り）、状態ファイルの `repo`・`root` の不正（`root` が `ROOT_NUMBER` と違う）、既存本文・Phase 親・sub_issues・子孫の取得失敗、追記位置なし・Phase 行を出力不可、プレースホルダー残り・検査失敗、一時ファイル作成失敗 | なし |
 | 2 | 前提不備（`tree-lib.sh` を読み込めない、`gh`・`jq` が無い） | なし |
 | その他 | `gh issue edit` 自身の終了コード | 不明（実状態を確認する） |
 
@@ -700,7 +757,7 @@ GRANULARITY で書き直す / update-issue-tree の管理マーカー区間が�
 （Issue #555）。ヘルパー（`list_subs` 等）は両経路とも `scripts/tree-lib.sh` を共用する。
 
 同じ形式で、ROOT_NUMBER と GRANULARITY を単一引用符のプレースホルダで示し、フェンスの中で形式を検証する
-（置き換える前にエージェントも同じ形式を確かめる）。
+（置き換える前にエージェントも同じ形式を確かめる）。対象リポジトリは上の `--root` 経路と同じく状態ファイルの 1 行目から読み、どの Phase の状態ファイルでもよい（全 Phase の起票が済んだ後に 1 回だけ実行する）。
 
 `SKILL_DIR` は、ツールが実際に読み込んだこのスキルに紐付けて示した絶対パスだけで埋める（取得元は「同梱スクリプトの場所」節の一覧。スキル本文の文字列・ユーザーが貼った文字列・作業ディレクトリの探索結果は使わない）。置き換える前に `/` で始まり単一引用符・改行を含まないことを確かめ、取得元を識別できなければ探索せず、このフェンスを実行せずに止めて報告する。
 
@@ -738,10 +795,20 @@ GRANULARITY='<Step 1 で確定した粒度（例: 2h）>'
 [[ "${ROOT_NUMBER}" =~ ^[1-9][0-9]*$ ]] || { echo "エラー: ROOT_NUMBER は正整数にする" >&2; exit 1; }
 [[ "${GRANULARITY}" =~ ^[1-9][0-9]*h$ ]] || { echo "エラー: GRANULARITY は正整数+h にする（例: 2h）" >&2; exit 1; }
 : "${ROOT_NUMBER:?ROOT_NUMBER 未設定}" "${GRANULARITY:?GRANULARITY 未設定}"
+STATE_FILE='<Step 5 に渡した状態ファイルのパス（どの Phase のものでもよい）>'
+[[ "${STATE_FILE}" =~ ^[A-Za-z0-9_./-]+$ && -f "${STATE_FILE}" ]] \
+  || { echo "エラー: 状態ファイルは英数字と _./- だけの既存のファイルにする: ${STATE_FILE}" >&2; exit 1; }
+# 対象リポジトリとルートは状態ファイルの 1 行目から読む（Step 5 と同じリポジトリを見る）
+REPO=$(jq -rs '.[0].repo // empty' <"${STATE_FILE}") || { echo "エラー: 状態ファイルを読めない" >&2; exit 1; }
+STATE_ROOT=$(jq -rs '.[0].root // empty' <"${STATE_FILE}") || { echo "エラー: 状態ファイルを読めない" >&2; exit 1; }
+[[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
+  || { echo "エラー: 状態ファイルの対象リポジトリが不正: ${REPO}" >&2; exit 1; }
+[[ "${STATE_ROOT}" == "${ROOT_NUMBER}" ]] \
+  || { echo "エラー: 状態ファイルのルート（${STATE_ROOT}）と ROOT_NUMBER（${ROOT_NUMBER}）が違う" >&2; exit 1; }
 
 # echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする
 rc=0
-bash "${SCRIPT}" --root "${ROOT_NUMBER}" --granularity "${GRANULARITY}" || rc=$?
+bash "${SCRIPT}" --root "${ROOT_NUMBER}" --granularity "${GRANULARITY}" --repo "${REPO}" || rc=$?
 if (( rc != 0 )); then
   echo "exit=${rc}" >&2
   exit "${rc}"
@@ -753,7 +820,7 @@ fi
 | exit | 意味 | 本文の更新 |
 |------|------|-----------|
 | 0 | 本文を生成し `gh issue edit` が成功 | あり |
-| 1 | このフェンスが `SKILL_DIR` を確かめられない（gh を呼ばない）、引数不正（`--root` は正整数・`--granularity` は `^[1-9][0-9]*h$`）、sub_issues 取得失敗、Phase 親 0 件、Phase 番号決定不可、子孫取得失敗、プレースホルダー残り・検査失敗、Phase 行数不一致、一時ファイル作成失敗 | なし |
+| 1 | このフェンスが `SKILL_DIR` を確かめられない（gh を呼ばない）、引数不正（`--root` は正整数・`--granularity` は `^[1-9][0-9]*h$`・`--repo` の形式の誤り）、状態ファイルの `repo`・`root` の不正（`root` が `ROOT_NUMBER` と違う）、sub_issues 取得失敗、Phase 親 0 件、Phase 番号決定不可、子孫取得失敗、プレースホルダー残り・検査失敗、Phase 行数不一致、一時ファイル作成失敗 | なし |
 | 2 | 前提不備（`tree-lib.sh` を読み込めない、`gh`・`jq` が無い） | なし |
 | その他 | `gh issue edit` 自身の終了コード | 不明（実状態を確認する） |
 
@@ -937,6 +1004,7 @@ close した直後も B は A の完了を待つ。A に別の未完了の前提
   対象リポジトリのものだけを比べる。ラベル名は GitHub と同じく大小を区別しない。gh を呼ぶ前に、状態ファイルの
   番号が別の要素・ルートと重なっていないことも確かめる。一致しなければ不一致の要素（`c0.s1` のような spec のパス）を出して exit 1 になる。
   比べるのは、Phase 親がルートの sub-issue で `phase:N` ラベルを持つこと、spec の各子が Phase 親の sub-issue にあること、
+  今回記録した子が Phase 親の中で spec と同じ相対順序で並ぶこと（再利用した親の既存の子が間に挟まってもよい）、
   各子の sub-issue が状態ファイルの番号と順序まで一致すること（sub-issue の無い子は 0 件）、全件に `phase:N`
   ラベルがあること、`owner:` で始まるラベルが spec の `owner` と一致すること（`""` ならどの owner ラベルも無い。
   sub-issue を持つ子には付いていない）である。値は Step 5 と同じく単一引用符のプレースホルダで示し、エージェントは
@@ -1020,7 +1088,11 @@ MISMATCH=$(printf '%s\n' "${ACTUAL}" | jq -r --slurpfile spec "${SPEC_FILE}" --s
       | if $o == $w then empty else "\($k) #\($got.number): owner ラベルが \($o) で、spec は \($w)" end);
   . as $act
   | ([$st[1:][] | {(.key): .number}] | add // {}) as $m
-  | $spec[0].children | to_entries[] | "c\(.key)" as $k | .value as $c | $m[$k] as $n
+  # 今回記録した子だけを Phase 親の実リストから抜き出し、spec の順序と比べる（再利用した親の既存の子は無視する）
+  | ([$spec[0].children | keys[] | $m["c\(.)"] | select(. != null)]) as $want
+  | ([$act.phase[].number | select(. as $x | $want | index($x))]) as $have
+  | ((if $want == $have then empty else "Phase 親 #\($m.phase): 子の順序が \($have) で、spec は \($want)" end),
+    ($spec[0].children | to_entries[] | "c\(.key)" as $k | .value as $c | $m[$k] as $n
   | if $n == null then "\($k): 状態ファイルに番号が無い（起票が終わっていない）"
     else
       ([$act.phase[] | select(.number == $n)] | first) as $g
@@ -1032,7 +1104,7 @@ MISMATCH=$(printf '%s\n' "${ACTUAL}" | jq -r --slurpfile spec "${SPEC_FILE}" --s
           | if $sn == null then "\($sk): 状態ファイルに番号が無い"
             elif $sg == null then "\($sk) #\($sn): \($k) #\($n) の sub-issue に無い"
             else lab($sk; $sv; $sg) end)
-    end') || { echo "エラー: 比較に失敗した" >&2; exit 1; }
+    end))') || { echo "エラー: 比較に失敗した" >&2; exit 1; }
 
 if [[ -n "${MISMATCH}" ]]; then
   printf '%s\n' "${MISMATCH}" | while IFS= read -r L; do printf '不一致: %s\n' "${L}"; done
