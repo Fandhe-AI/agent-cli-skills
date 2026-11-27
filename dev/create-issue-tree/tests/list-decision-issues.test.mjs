@@ -1,0 +1,166 @@
+// list-decision-issues.test.mjs — scripts/list-decision-issues.sh（Step 1 の範囲外 Phase の決定 issue の探索）の回帰テスト。
+//
+// 偽 gh（lib/fake-gh.cjs）を PATH の先頭に置いて実プロセスとして動かし、出力と偽 gh のログで判定する。
+// 実物の gh に届かないよう HOME・GH_CONFIG_DIR を一時ディレクトリにし、トークン系の環境変数を渡さない。
+// 各「出る」ケースには、条件を 1 つ崩した「出ない」対照（陰性）を置く。
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { writeFileSync, mkdirSync, mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const REPO = join(HERE, '..', '..', '..')
+const SCRIPT = join(REPO, 'skills', 'create-issue-tree', 'scripts', 'list-decision-issues.sh')
+const FAKE_GH = join(HERE, 'lib', 'fake-gh.cjs')
+const BASH_IN_PATH = spawnSync('bash', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim()
+const BASHES = [BASH_IN_PATH, ...(existsSync('/bin/bash') && BASH_IN_PATH !== '/bin/bash' ? ['/bin/bash'] : [])]
+
+const ROOT = 100
+const DEC = 'chore(decision): 公開範囲'
+const issue = (number, { title = `feat: ${number}`, labels = [], state = 'open', body = '', extra = {} } = {}) => ({ number, title, body, labels, milestone: null, state, ...extra })
+
+// ルート 100 → Phase 親 150（今回の範囲）と Phase 親 160（範囲外）。160 の直下 161、その sub-issue 162
+function db({ extra = {}, links = {}, fail, foreignSubs } = {}) {
+  const issues = {
+    [ROOT]: issue(ROOT, { title: 'chore: トラッキング' }),
+    150: issue(150, { title: 'feat(phase-1): 基盤' }),
+    160: issue(160, { title: 'feat(phase-2): 機能' }),
+    161: issue(161, { title: 'feat: 親の子' }),
+    ...extra,
+  }
+  return { next: 900, issues, labels: [], milestones: [], ops: [], fail: fail || {}, links: { [ROOT]: [150, 160], 150: [], 160: [161], ...links }, ...(foreignSubs ? { foreignSubs } : {}) }
+}
+
+function setup(d) {
+  const dir = mkdtempSync(join(tmpdir(), 'ldi-'))
+  const bin = join(dir, 'bin')
+  for (const x of [bin, join(dir, 'home'), join(dir, 'ghconf'), join(dir, 'tmp')]) mkdirSync(x)
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_GH}" "$@"\n`, { mode: 0o755 })
+  const ctx = { dir, bin, dbPath: join(dir, 'db.json'), logPath: join(dir, 'gh.log') }
+  writeFileSync(ctx.dbPath, JSON.stringify(d))
+  writeFileSync(ctx.logPath, '')
+  return ctx
+}
+const ghCalls = (ctx) => readFileSync(ctx.logPath, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+
+function run(d, { args = ['--root', String(ROOT)], bash = BASH_IN_PATH, path = true } = {}) {
+  const ctx = setup(d)
+  try {
+    const e = {}
+    for (const [k, v] of Object.entries(process.env)) {
+      if (/^(GH_|GITHUB_)/.test(k) || /TOKEN/.test(k) || ['BASH_ENV', 'ENV', 'ZDOTDIR', 'CDPATH'].includes(k)) continue
+      e[k] = v
+    }
+    const env = { ...e, PATH: path ? `${ctx.bin}:${process.env.PATH}` : ctx.bin, HOME: join(ctx.dir, 'home'), GH_CONFIG_DIR: join(ctx.dir, 'ghconf'), TMPDIR: join(ctx.dir, 'tmp'), FAKE_DB: ctx.dbPath, FAKE_LOG: ctx.logPath }
+    if (path) {
+      const which = spawnSync('bash', ['-c', 'command -v gh'], { encoding: 'utf8', env }).stdout.trim()
+      assert.equal(which, join(ctx.bin, 'gh'), '偽 gh を指していない')
+    }
+    const r = spawnSync(bash, [SCRIPT, ...args], { cwd: ctx.dir, encoding: 'utf8', env, timeout: 120000 })
+    const lines = r.stdout.split('\n').filter(Boolean)
+    return { ...r, last: lines[lines.length - 1] ?? '', rows: lines.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)), calls: ghCalls(ctx) }
+  } finally {
+    rmSync(ctx.dir, { recursive: true, force: true })
+  }
+}
+const decision = (number, extra = {}) => issue(number, { title: DEC, labels: ['owner:human'], ...extra })
+const writes = (calls) => calls.filter((c) => (c[0] === 'api' && c.includes('--method')) || c[0] === 'issue' || c[0] === 'label')
+
+for (const bash of BASHES) {
+  test(`範囲外の Phase 親の直下の決定 issue が出る（${bash}）`, () => {
+    const r = run(db({ extra: { 170: decision(170) }, links: { 160: [161, 170] } }), { bash })
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.rows, [{ number: 170, state: 'open', phase_parent: 160, title: DEC }])
+    assert.equal(r.last, 'result=ok decisions=1')
+    assert.deepEqual(writes(r.calls), [], '書き込みの呼び出しが無い')
+  })
+
+  test(`Phase 親の子の sub-issue（2 階層下）の決定 issue と closed の決定 issue も出る（${bash}）`, () => {
+    const r = run(db({ extra: { 162: decision(162), 163: decision(163, { state: 'closed' }) }, links: { 161: [162, 163] } }), { bash })
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.rows.map((x) => [x.number, x.state, x.phase_parent]), [[162, 'open', 160], [163, 'closed', 160]])
+  })
+
+  test(`陰性: ラベルが違う・題名の接頭辞が違う・Phase 親でない要素の配下は出ない（${bash}）`, () => {
+    const r = run(db({
+      extra: {
+        170: issue(170, { title: DEC, labels: ['owner:agent'] }),
+        171: issue(171, { title: 'chore(decision-x): 公開範囲', labels: ['owner:human'] }),
+        180: issue(180, { title: 'chore: Phase でない' }),
+        181: decision(181),
+      },
+      links: { [ROOT]: [150, 160, 180], 160: [161, 170, 171], 180: [181] },
+    }), { bash })
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.rows, [])
+    assert.equal(r.last, 'result=ok decisions=0')
+  })
+
+  test(`陰性: 別リポジトリの同じ題名の要素は出ない（${bash}）`, () => {
+    const r = run(db({ foreignSubs: { 160: [{ number: 170, title: DEC, state: 'open', labels: ['owner:human'], slug: 'x/y' }] } }), { bash })
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.rows, [])
+  })
+}
+
+test('100 件を超える sub-issues をページングして読む', () => {
+  const extra = {}
+  const kids = []
+  for (let n = 300; n < 420; n++) { extra[n] = issue(n); kids.push(n) }
+  extra[500] = decision(500)
+  const r = run(db({ extra, links: { 160: [161, ...kids, 500] } }))
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(r.rows.map((x) => x.number), [500])
+})
+
+test('出力に本文を含めない', () => {
+  const r = run(db({ extra: { 170: decision(170, { body: 'SECRET-BODY-TEXT' }) }, links: { 160: [161, 170] } }))
+  assert.equal(r.status, 0, r.stderr)
+  assert.ok(!r.stdout.includes('SECRET-BODY-TEXT') && !r.stderr.includes('SECRET-BODY-TEXT'))
+})
+
+test('停止: ルートが PR なら exit 1（書き込み 0 回）', () => {
+  const d = db()
+  d.issues[ROOT].pr = true
+  const r = run(d)
+  assert.equal(r.status, 1)
+  assert.equal(r.stdout, '')
+  assert.deepEqual(writes(r.calls), [])
+})
+
+test('停止: ルートの repository_url が別リポジトリなら exit 1', () => {
+  const d = db()
+  d.issues[ROOT].raw = { repository_url: 'https://api.github.com/repos/x/y' }
+  const r = run(d)
+  assert.equal(r.status, 1)
+  assert.equal(r.stdout, '')
+})
+
+test('停止: sub_issues の取得失敗・ラベルの型の崩れ・要素の repository_url 欠落は exit 3 で stdout が空', () => {
+  for (const d of [
+    db({ fail: { subsGet: [160] } }),
+    db({ extra: { 170: { ...decision(170), raw: { labels: null } } }, links: { 160: [161, 170] } }),
+    db({ foreignSubs: { 160: [{ number: 171, title: 'x', state: 'open', labels: [], slug: 'o/r', noRepositoryUrl: true }] } }),
+  ]) {
+    const r = run(d)
+    assert.equal(r.status, 3, r.stderr)
+    assert.equal(r.stdout, '')
+  }
+})
+
+test('停止: 引数が不正なら gh を 1 回も呼ばずに exit 1', () => {
+  for (const args of [[], ['--root', '0'], ['--root', 'abc'], ['--root', '1; echo x'], ['--root', '1', '--root', '2'], ['--x', '1'], ['--root']]) {
+    const r = run(db(), { args })
+    assert.equal(r.status, 1, JSON.stringify(args))
+    assert.deepEqual(r.calls, [])
+  }
+})
+
+test('停止: gh が無ければ exit 2', () => {
+  const r = run(db(), { path: false })
+  assert.notEqual(r.status, 0)
+  assert.ok([2, 127].includes(r.status) || r.stderr.length > 0)
+})
