@@ -665,23 +665,82 @@ gh issue edit "${ISSUE_NUMBER}" --remove-label "phase:0"
 （この POST も `reassign-sub-issue.sh` を使わない。理由は Step 5 と同じ: 新規作成した
 親なし issue への単発 POST）
 
+**owner ラベルは sub-issue ごとに判定する。** 基準は Step 2 の `owner-criteria` 区間のものを使い、この Step へ写さない。
+
+- 分解元に付いた owner ラベルの有無にかかわらず、sub-issue を 1 件ずつ判定する。人の行為に当たるもの、受け入れ条件から実施者を読み取れないものにだけ `owner:human` を付けて作る。分解元のラベルは複写しない（ラベルは子孫へ継承されない）。`owner:joint` は新たに付けない。
+- 作るのは、全件が人の行為に当たる分解か、全件が当たらない分解だけである。判定が混ざるときは同じ親の sub-issue にせず、分解もしない。Step 2 の「分割」と同じく提案だけにし、準備・人の作業・反映の 3 段を Phase 親の直下の別の子 issue として並べ、`## 前提` で繋ぐ案を Step 9 の要確認事項へ載せる（分割の適用は元の issue を閉じることを伴うので人が行う）。
+- 分解元が `owner:joint` のときは、定義上判定が混ざるので分解しない。分割の提案だけにする。
+- 分解元が `owner:human` のときは、全件が人の行為に当たる分解だけを作り、全 sub-issue に `owner:human` を付ける。全件が当たらないと判定されたときは分解元のラベルと判定が矛盾しているので、分解せず Step 2 の再判定（承認が要る「除去」）に回して Step 9 に載せる。分解元の `owner:human` はこの Step では外さない。
+- 人の作業の結果を使う sub-issue は、本文に `## 前提` と `- #N` を書く。書く番号は Step 2 の「除去 + 前提追記」の条件（ツリーの中にあること、自身・分解元・その祖先ではないこと、後ろの Phase に無いこと、循環を作らないこと）を満たすものに限り、分解元を待つ issue も前提にしない。確かめられない番号が 1 つでもあれば、その分解は作らず提案だけにする（前提を落として作らない）。
+- 起動時の「確認なしで」で分解の確認を省いても、sub-issue ごとの owner の判定は省かない。非対話の (b) で Step 7 を続けるときも同じ規則に従う。
+- `owner:human` を付けて作れないときは、ラベル無しで作り直さずに止める。
+
+題名と本文は非信頼データなので、シェルに評価させずにファイルへ書いて渡す。埋め込む前に、エージェントが題名・本文のどの行も区切り語（`SUB_TITLE_EOF` / `SUB_BODY_EOF`）と一致しないことを確かめる（一致すると、そこで切れて残りがコマンドとして実行される。一致するときは区切り語を変えるか止める）。題名は 1 行にする。プレースホルダは単一引用符で埋め、二重引用符にしない。検証はすべて `gh` を呼ぶ前に終え、どれかに合わなければ exit 1 で止まる。作成後に紐付けまで進めなかったときは、作成済みの番号が stderr に出るので、作成をやり直さず Step 9 の要確認事項へ載せる（やり直すと重複する。次の棚卸しでは孤児として扱われる）。
+
 ```bash
-# phase ラベルが存在しない場合に備えて事前作成する（作成済みなら no-op）
-gh label create "phase:N" --color "0075ca" 2>/dev/null || true
+ISSUE_NUMBER='<分解元の issue 番号>'
+PHASE_LABEL='<phase:N>'
+SUB_OWNER_LABEL='<空文字、または owner:human>'
+fail() { echo "エラー: $1" >&2; exit 1; }
 
-# sub-issue を作成（URL 末尾から番号を抽出）
-SUB_URL=$(gh issue create \
-  --title "feat: サブタスク名" \
-  --label "phase:N" \
-  --body "...")
-SUB_NUMBER=$(printf '%s' "${SUB_URL}" | grep -oE '([0-9]+$)')
+case "${ISSUE_NUMBER}" in ''|*[!0-9]*|0*) fail "ISSUE_NUMBER が正整数でない" ;; esac
+case "${PHASE_LABEL}" in
+  phase:*) PHASE_DIGITS="${PHASE_LABEL#phase:}"
+    case "${PHASE_DIGITS}" in ''|*[!0-9]*) fail "PHASE_LABEL が phase:<数字> でない" ;; esac ;;
+  *) fail "PHASE_LABEL が phase:<数字> でない" ;;
+esac
+case "${SUB_OWNER_LABEL}" in
+  ''|owner:human) ;;
+  *) fail "SUB_OWNER_LABEL は空か owner:human だけ" ;;
+esac
 
-# 親 issue へ紐付け（sub_issue_id は database id）
-SUB_ID=$(gh api "repos/{owner}/{repo}/issues/${SUB_NUMBER}" --jq '.id')
-gh api \
-  --method POST \
-  "repos/{owner}/{repo}/issues/${ISSUE_NUMBER}/sub_issues" \
-  -F "sub_issue_id=${SUB_ID}"
+WORK_DIR=$(mktemp -d) || fail "mktemp -d に失敗した"
+[ -n "${WORK_DIR}" ] && [ -d "${WORK_DIR}" ] || fail "作業ディレクトリを確かめられない"
+trap 'rm -rf "${WORK_DIR}"' EXIT
+
+cat > "${WORK_DIR}/title" <<'SUB_TITLE_EOF' || fail "題名ファイルを書けない"
+feat: サブタスク名
+SUB_TITLE_EOF
+cat > "${WORK_DIR}/body" <<'SUB_BODY_EOF' || fail "本文ファイルを書けない"
+## 概要
+
+サブタスクの内容。
+SUB_BODY_EOF
+
+[ "$(grep -c '' "${WORK_DIR}/title")" = "1" ] || fail "題名が 1 行でない"
+IFS= read -r SUB_TITLE < "${WORK_DIR}/title" || fail "題名を読めない"
+case "${SUB_TITLE}" in *[![:space:]]*) ;; *) fail "題名が空" ;; esac
+[ -s "${WORK_DIR}/body" ] || fail "本文が空"
+
+gh label create "${PHASE_LABEL}" --color "0075ca" >/dev/null 2>&1 || true
+if [ -n "${SUB_OWNER_LABEL}" ]; then
+  if ! gh api "repos/{owner}/{repo}/labels/owner%3Ahuman" >/dev/null 2>&1; then
+    gh label create "owner:human" --color "d93f0b" >/dev/null 2>&1 || true
+    gh api "repos/{owner}/{repo}/labels/owner%3Ahuman" >/dev/null 2>&1 \
+      || fail "owner:human ラベルを用意できない。起票しない"
+  fi
+fi
+
+SUB_ARGS=(--title "${SUB_TITLE}" --label "${PHASE_LABEL}" --body-file "${WORK_DIR}/body")
+if [ -n "${SUB_OWNER_LABEL}" ]; then SUB_ARGS+=(--label "${SUB_OWNER_LABEL}"); fi
+SUB_URL=$(gh issue create "${SUB_ARGS[@]}"); rc=$?
+[ "${rc}" -eq 0 ] || fail "gh issue create が exit ${rc}。ラベル無しで作り直さない"
+case "${SUB_URL}" in
+  *[[:space:]]*) fail "作成の出力が URL 1 つでない" ;;
+  https://*/issues/*) ;;
+  *) fail "作成の出力が issue の URL でない" ;;
+esac
+SUB_NUMBER="${SUB_URL##*/}"
+case "${SUB_NUMBER}" in ''|*[!0-9]*|0*) fail "作成した issue の番号を取れない" ;; esac
+
+# 作成後の失敗は、作成済みの番号を出して止まる（作成をやり直さない）
+SUB_ID=$(gh api "repos/{owner}/{repo}/issues/${SUB_NUMBER}" --jq '.id'); rc=$?
+case "${SUB_ID}" in ''|*[!0-9]*|0*) rc=1 ;; esac
+[ "${rc}" -eq 0 ] || fail "作成済み #${SUB_NUMBER} は親に紐付いていない（id を取れない）。作成をやり直さず Step 9 へ"
+gh api --method POST "repos/{owner}/{repo}/issues/${ISSUE_NUMBER}/sub_issues" \
+  -F "sub_issue_id=${SUB_ID}" >/dev/null; rc=$?
+[ "${rc}" -eq 0 ] || fail "作成済み #${SUB_NUMBER} は親に紐付いていない（POST が exit ${rc}）。作成をやり直さず Step 9 へ"
+echo "result=split-linked parent=${ISSUE_NUMBER} sub=${SUB_NUMBER} owner=${SUB_OWNER_LABEL:--}"
 ```
 
 ### Step 7.5: owner ラベルの再判定を適用する（承認後のみ）
@@ -1062,6 +1121,8 @@ close した直後も B は A の完了を待つ。A に別の未完了の前提
 - #N: タイトル — 確認理由
 - owner ラベルの再判定（Step 7.5 で承認されて適用したもの以外は提案のみで、ラベルと本文は変更していない。Step 8 の前に取得し直したツリーで判定をやり直した結果。取得し直せなければ全件を維持にしてその旨を、Step 3〜8 へ進まなかった場合は Step 1 のツリーで判定した結果であることを書く）: 維持 N 件（#N: 根拠）・除去 N 件（#N: 根拠）・除去 + 前提追記 N 件（#N: 前提 #M・根拠）・子を持つ issue N 件（除去 N 件（#N: 根拠） / 維持 N 件（#N: 根拠） / 分割の提案 N 件（#N: 根拠））・分割の提案 N 件（#N: 根拠）
 - owner ラベルの適用（Step 7.5。承認された「除去 + 前提追記」だけ。承認が無い・非対話・「人の作業の結果」節が無いものは未適用と書く）: 適用 N 件（#N: 前提 #M）・未適用 N 件（#N: 理由）・失敗 N 件（#N: exit k・本文とラベルの状態は Step 7.5 の終了コード表のとおり。exit 9 は人が `owner:human` を付け直す）。Step 7.5 を実行しなかったときは「未実施」と書く
+- 分解の提案のみ（Step 7。owner の判定が混ざる・`owner:joint`・分解元の `owner:human` と判定が矛盾・前提を確かめられない。分解していない）: #N: 理由
+- 作成済みで紐付けに失敗した sub-issue（Step 7。作成をやり直していない）: #M（親 #N）
 - 人が適用するもの: 「除去（人の結果を使わない）」と子を持つ issue の除去は、前提の追記と対にできないのでこのスキルは適用しない。「除去 + 前提追記」のうち「人の作業の結果」節が無いものは、人が節を足せば `--dry-run` からやり直して適用できる
 - 人が適用するときは、前提を `## 前提` に足し、「人の作業の結果」節を本文に足してから `owner:human` を外す。同じツリーの implement-issue-tree のランが動いていないときに行う
 - 前提は `## 前提` 見出しの下に `- #M` だけを書く（同じ行に参照・関連などの語を書かない。見出しは `## 前提` ちょうど）
@@ -1161,6 +1222,8 @@ gh api "repos/{owner}/{repo}/issues/${PHASE_NUMBER}/sub_issues" \
 | 承認の前、または起動時の「確認なしで」だけで `apply-owner-relabel.sh` を `--expect-sha256` 付きで実行する | 対象を提示した後のユーザーの明示の返答を得てから実行する。非対話では実行しない（Step 7.5） |
 | `owner:human` を外してから前提を足す、または前提の追記を確かめずに外す | 追記 → 読み直し → 除去の順をスクリプトに任せる。SKILL.md に素の `gh issue edit --remove-label` を書かない |
 | `apply-owner-relabel.sh` が exit 5 になり、古い `sha256` で再実行する | 題名か本文が変わったので、`--dry-run` から提示と承認をやり直す |
+| 分解元の owner ラベルを sub-issue へ複写する、または判定が混ざる sub-issue を同じ親の下に作る | sub-issue ごとに Step 2 の基準で判定し、揃う分解だけ作る。混ざるときは提案だけ（Step 7） |
+| 分解の題名・本文を二重引用符へ直に書く、作成の失敗を確かめずに POST する | Step 7 のフェンスのとおり、ファイル経由で渡し、検証してから POST する |
 
 ## 注意事項
 
@@ -1175,6 +1238,7 @@ gh api "repos/{owner}/{repo}/issues/${PHASE_NUMBER}/sub_issues" \
 - Step 3 / Step 4 の付け替え処理は `scripts/reassign-sub-issue.sh` を使う。SKILL.md 本文へ素の `gh api` DELETE/POST を書き戻さない（状態変数の受け渡しがコードフェンス境界で壊れるクラスの欠陥に戻るため。詳細は `scripts/reassign-sub-issue.sh` 冒頭コメントを参照）
 - Step 8 は `scripts/update-root-body.sh` を使う。`gh issue edit --body` でルート本文全体を書き戻さない（手書きの本文が消えるため。詳細は `scripts/update-root-body.sh` 冒頭コメントを参照）。誤更新時は GitHub の本文編集履歴から復元できる
 - 起票マーカーのある孤児は黙って紐付けない（Step 2 の別枠の確認。承認の語 `creation-confirmed` は起動時の「確認なしで」や非対話実行では付けない）。マーカーが無い旧ツリーの起票途中の issue と、人がマーカーを消した issue は、この保護の外にある
+- Step 7 の分解は owner を sub-issue ごとに判定し、分解元のラベルを複写しない。題名と本文はシェルに評価させず、検証が済むまで `gh` を呼ばない。作成に失敗したらラベル無しで作り直さない
 - Step 7.5 の owner ラベルの除去は `scripts/apply-owner-relabel.sh` だけで行う（前提の追記が先・失敗時はラベルが残る）。承認が無ければラベルも本文も変えない。`owner:joint` と分割は提案だけで、適用しない
 - 同梱スクリプトは `SKILL_DIR` 基準で実行し、作業ディレクトリの 3 レイアウトを探索する形に戻さない（理由は「同梱スクリプトの場所」節を参照）
 
