@@ -485,3 +485,56 @@ for (const { label, block } of cases) {
     }
   })
 }
+
+// --- Issue #921: 起票マーカー付きの孤児（exit 12）と ORPHAN_PLAN の 3 つ目の語 ---
+
+for (const { label, block } of cases) {
+  test(`${label}: exit 12（起票マーカー付きの孤児）→ 中断せず 0 で完走し要確認事項へ記録する（#921）`, () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'update-issue-tree-block-'))
+    try {
+      makeStub(tmp, 12, 'reason=creation-marker')
+      const r = runBlock(block, tmp)
+      assert.equal(r.status, 0, 'exit 12 は fatal ではなくループを継続しなければならない')
+      assert.match(r.stderr, /要確認事項/)
+      assert.match(r.stderr, /exit=12 creation-marker/)
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+}
+
+// 受け取った引数を 1 呼び出し 1 行で記録するスタブ
+function makeArgLogStub(tmp, logPath) {
+  makeStubScript(tmp, `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> ${JSON.stringify(logPath)}\nexit 0\n`)
+}
+
+test('Step4: 3 つ目の語 creation-confirmed のときだけ --allow-creation-marker を付けて呼ぶ（#921）', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'update-issue-tree-block-'))
+  try {
+    const log = join(tmp, 'args.log')
+    makeArgLogStub(tmp, log)
+    const r = runBlock(step4, tmp, { orphans: ['11 3', '12 3 creation-confirmed'] })
+    assert.equal(r.status, 0, r.stderr)
+    const lines = readFileSync(log, 'utf8').trim().split('\n')
+    assert.equal(lines.length, 2)
+    assert.ok(!lines[0].includes('--allow-creation-marker'), `語なしに付いている: ${lines[0]}`)
+    assert.match(lines[1], /--issue 12 .*--allow-creation-marker/)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('Step4: 未知の 3 つ目の語は exit 1 で、スクリプトを呼ばない（fail-closed・#921）', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'update-issue-tree-block-'))
+  try {
+    const log = join(tmp, 'args.log')
+    makeArgLogStub(tmp, log)
+    for (const word of ['yes', 'creation-confirmed-x', '--allow-creation-marker']) {
+      const r = runBlock(step4, tmp, { orphans: [`12 3 ${word}`] })
+      assert.equal(r.status, 1, `${word}: ${r.stderr}`)
+      assert.ok(!existsSync(log), `${word}: スクリプトが呼ばれた`)
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
