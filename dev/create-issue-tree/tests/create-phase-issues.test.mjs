@@ -945,19 +945,19 @@ function runFence(values, layout, stubExit = '0') {
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 
-const VALUES = { ROOT_NUMBER: '100', PHASE: '2', SPEC_FILE: '/tmp/cit-100-phase-2.spec.json', STATE_FILE: '/tmp/cit-100-phase-2.state.jsonl', PHASE_NUMBER_ARG: '' }
+const VALUES = { ROOT_NUMBER: '100', PHASE: '2', SPEC_FILE: '/tmp/cit-100-phase-2.spec.json', STATE_FILE: '/tmp/cit-100-phase-2.state.jsonl', PHASE_NUMBER_ARG: '', REPO: 'github.com/o/r' }
 
 test('(o) 呼び出しフェンスは SKILL_DIR の配置（3 通り）を問わず引数を渡し、終了コードを伝播し、不正な値では起動しない', () => {
   for (const layout of ['skills', '.agents/skills', '.claude/skills']) {
     const r = runFence(VALUES, layout)
     assert.equal(r.status, 0, `${layout}: ${r.stderr}`)
-    assert.match(r.stdout, /^ARGS --root 100 --phase 2 --spec \/tmp\/cit-100-phase-2\.spec\.json --state \/tmp\/cit-100-phase-2\.state\.jsonl$/m)
+    assert.match(r.stdout, /^ARGS --root 100 --phase 2 --spec \/tmp\/cit-100-phase-2\.spec\.json --state \/tmp\/cit-100-phase-2\.state\.jsonl --repo github\.com\/o\/r$/m)
   }
   const withPhase = runFence({ ...VALUES, PHASE_NUMBER_ARG: '205' }, 'skills')
   assert.match(withPhase.stdout, /--phase-number 205$/m)
   assert.equal(runFence(VALUES, 'skills', '3').status, 3)
   assert.equal(runFence(VALUES, null).status, 1)
-  for (const [k, v] of [['ROOT_NUMBER', '1 2'], ['ROOT_NUMBER', ''], ['PHASE', 'x'], ['PHASE', '01'], ['PHASE', '0'], ['SPEC_FILE', '/tmp/a b.json'], ['STATE_FILE', '/tmp/$x'], ['PHASE_NUMBER_ARG', '0']]) {
+  for (const [k, v] of [['ROOT_NUMBER', '1 2'], ['ROOT_NUMBER', ''], ['PHASE', 'x'], ['PHASE', '01'], ['PHASE', '0'], ['SPEC_FILE', '/tmp/a b.json'], ['STATE_FILE', '/tmp/$x'], ['PHASE_NUMBER_ARG', '0'], ['REPO', 'o/r'], ['REPO', 'github.com/o/r;id']]) {
     const r = runFence({ ...VALUES, [k]: v }, 'skills')
     assert.notEqual(r.status, 0, `${k}=${v}`)
     assert.ok(!r.stdout.includes('ARGS'), `${k}=${v} で起動した`)
@@ -2686,7 +2686,8 @@ test('(dep13) 再開: 作成済みの sub が親 child の番号を依存に持�
         row.spec.depends_on_issues = [nB]
         writeFileSync(ctx.state, `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`)
         const resumed = () => { const s = base(); s.children[1].subs[0].depends_on_issues = [nB]; return s }
-        patchDb(ctx, (d) => { d.fail = {} })
+        // 再開時は実物の本文の ## 前提 も記録と照合する（#930）ので、実物の b0 の本文も記録に合わせる
+        patchDb(ctx, (d) => { d.fail = {}; const b0 = d.issues[row.number]; b0.body = `${b0.body}\n\n## 前提\n\n- #${nB}\n` })
         // 変異（対照）: 作成済みの b0 まで親 child の照合に掛かり、exit 1 になる
         const m = run(ctx, { spec: resumed(), bash, script: mutant })
         assert.equal(m.status, 1, `変異が止まらない [${bash}]: ${m.stderr}`)
