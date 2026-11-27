@@ -218,6 +218,15 @@ class CheckToolNeutralTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 1, proc.stdout)
         self.assertEqual(counts(proc), (1, 0, 0))
 
+    def test_7f3_nul_byte_file_still_counts(self) -> None:
+        # NUL を含むファイルもテキストとして照合し、違反を数える（バイナリ判定で黙って 0 件にしない）。
+        self.skill("a", CLEAN_BODY + "x\0y\nbash skills/x/scripts/a.sh\nAskUserQuestion\n")
+        proc = run(self.root, "--strict")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(counts(proc), (2, 0, 0))
+        self.assertRegex(proc.stdout, r"skills/a/SKILL\.md:\d+: cwd-relative script path\n")
+        self.assertRegex(proc.stdout, r"skills/a/SKILL\.md:\d+: AskUserQuestion\n")
+
     def test_7g_excluded_skill_cwd_script(self) -> None:
         self.skill("init-claude", ".claude/skills/x/scripts/a.sh\n")
         proc = run(self.root, "--strict")

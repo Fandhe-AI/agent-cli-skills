@@ -141,8 +141,9 @@ while IFS= read -r dir; do
   while IFS= read -r file; do
     [ -n "${file}" ] || continue
     # 3: 許可マーカーを見ない独立した段。grep の exit 2 以上は検出なしに倒さない。
+    # -a: NUL 等でバイナリと判定されると一致行を出さずに exit 0 になるため、常にテキストとして読む。
     rc=0
-    cwd_hits="$(grep -nE -e "${CWD_SCRIPT_RE}" "${file}")" || rc=$?
+    cwd_hits="$(grep -a -nE -e "${CWD_SCRIPT_RE}" "${file}")" || rc=$?
     if [ "${rc}" -eq 0 ]; then
       while IFS= read -r hit; do
         [ -n "${hit}" ] || continue
@@ -159,7 +160,7 @@ EOT_CWD
       opts="-nF"
       [ "${kind}" = "W" ] && opts="-nFw"
       rc=0
-      hits="$(grep "${opts}" -e "${term}" "${file}")" || rc=$?
+      hits="$(grep -a "${opts}" -e "${term}" "${file}")" || rc=$?
       if [ "${rc}" -eq 1 ]; then
         continue
       elif [ "${rc}" -ne 0 ]; then
