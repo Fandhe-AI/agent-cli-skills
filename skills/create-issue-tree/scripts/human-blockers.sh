@@ -78,7 +78,8 @@
 #   ツリー（上の 1）の closed な issue の state_reason と、open な issue の deps（上の 2）のうちツリー外で closed な前提の
 #   state_reason（issues/<n> の同じ応答から読む。呼び出しは増やさない）を使い、前提ごとに 1 行の JSON
 #     {"prereq":d,"reason":"not_planned|duplicate|other","dependents":[…]}
-#   を前提の番号の昇順で出し（dependents は昇順の open な issue の番号）、最後に result=ok root=<n> rejected=<前提の数> repo=<…> を出す。
+#   を前提の番号の昇順で出し（dependents は昇順の open な issue の番号。1 行に 100 件までで、超える前提は同じ prereq の行を続けて出す。
+#   --max-bytes・--offset の単位はこの行）、最後に result=ok root=<n> rejected=<前提の数> repo=<…> を出す。
 #   state_reason が completed・null・空の closed は解消済みで出さない。それ以外の値は other（implement-issue-tree も未解消として止める）。
 #   自分の祖先・ルート自身への依存は implement-issue-tree が待たないので数えない。題名・本文は出さない。sub-issue と issues/<n> の
 #   state_reason の欄が無い・文字列でも null でもないときは exit 3（欄の欠落を解消済みとして数えない）。ツリー外の前提が PR のときは
@@ -445,11 +446,16 @@ if [[ "${REJECTED}" -eq 1 ]]; then
       [$deps[] | .number as $x | .deps[] | select(. != $x) | select($why[tostring] != null)
         | select(anc($x; .) | not) | {prereq: ., reason: $why[tostring], x: $x}]
       | group_by(.prereq) | map({prereq: .[0].prereq, reason: .[0].reason, dependents: ([.[].x] | unique)})
-      | sort_by(.prereq) | .[]') \
+      | sort_by(.prereq)
+      | .[] | . as $g | ($g.dependents | length) as $len
+      | range(0; ([$len, 1] | max); 100) as $i
+      | {prereq: $g.prereq, reason: $g.reason, dependents: $g.dependents[$i:$i + 100]}') \
     || die 3 "却下・取りやめで閉じた前提の数え上げに失敗しました。"
   COUNT=0
+  ROWS=0
   if [[ -n "${REJ}" ]]; then
-    COUNT=$(printf '%s\n' "${REJ}" | jq -s 'length') || die 3 "前提の行を数えられません。"
+    COUNT=$(printf '%s\n' "${REJ}" | jq -s 'map(.prereq) | unique | length') || die 3 "前提の行を数えられません。"
+    ROWS=$(printf '%s\n' "${REJ}" | jq -s 'length') || die 3 "前提の行を数えられません。"
     [[ "${HAVE_MAX}" -eq 1 ]] || printf '%s\n' "${REJ}"
   fi
   if [[ "${HAVE_MAX}" -eq 0 ]]; then
@@ -457,8 +463,8 @@ if [[ "${REJECTED}" -eq 1 ]]; then
     exit 0
   fi
   # ページ分割（--max-bytes あり）。人手の行のページ分割と同じ規則で、offset 番目から上限を超える手前までを出す
-  if [[ "${OFFSET}" -gt 0 && "${OFFSET}" -ge "${COUNT}" ]]; then
-    die 3 "--offset ${OFFSET} が前提の数 ${COUNT} 以上です。offset 0 からやり直してください。"
+  if [[ "${OFFSET}" -gt 0 && "${OFFSET}" -ge "${ROWS}" ]]; then
+    die 3 "--offset ${OFFSET} が前提の行数 ${ROWS} 以上です。offset 0 からやり直してください。"
   fi
   RSHOWN=$(printf '%s\n' "${REJ}" | jq -Rn --arg o "${OFFSET}" --arg m "${MAX_BYTES}" '
       [inputs | select(length > 0)] as $l | ($o | tonumber) as $o | ($m | tonumber) as $m
@@ -476,7 +482,7 @@ if [[ "${REJECTED}" -eq 1 ]]; then
     printf '%s\n' "${RPAGE}"
   fi
   RNEXT=$((OFFSET + RSHOWN))
-  if [[ "${RNEXT}" -ge "${COUNT}" ]]; then RNEXT=end; fi
+  if [[ "${RNEXT}" -ge "${ROWS}" ]]; then RNEXT=end; fi
   echo "result=ok root=${ROOT_NUMBER} rejected=${COUNT} repo=${REPO} offset=${OFFSET} shown=${RSHOWN} next=${RNEXT}"
   exit 0
 fi
