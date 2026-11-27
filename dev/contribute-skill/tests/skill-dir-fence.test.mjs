@@ -186,6 +186,22 @@ for (const bash of BASHES) {
       writeFileSync(join(sd5, 'SKILL.md'), 'x')
       symlinkSync(join(sd5, 'scripts', SCRIPT_NAME), join(sd5, 'scripts', SCRIPT_NAME))
       cases['循環リンク'] = sd5
+      // checkout 内の中継 symlink を経由して外の正規の場所へ出る経路（最終結果は外でも途中で checkout に入る）
+      mkdirSync(join(cwd, 'relay'), { recursive: true })
+      symlinkSync(ext, join(cwd, 'relay', 'hop'))
+      mkdirSync(join(work, 'l6'))
+      symlinkSync(join(cwd, 'relay', 'hop'), join(work, 'l6', 'contribute-skill'))
+      cases['checkout 内の中継 symlink 経由'] = join(work, 'l6', 'contribute-skill')
+      // リンク先名が改行で終わる symlink は解決失敗
+      const sd7 = join(work, 'l7', 'contribute-skill')
+      mkdirSync(sd7, { recursive: true })
+      writeFileSync(join(sd7, 'SKILL.md'), 'x')
+      mkdirSync(join(work, 'l7', 'tgt\n'))
+      writeFileSync(join(work, 'l7', 'tgt\n', SCRIPT_NAME), STUB())
+      mkdirSync(join(work, 'l7', 'tgt'))
+      writeFileSync(join(work, 'l7', 'tgt', SCRIPT_NAME), STUB())
+      symlinkSync(join(work, 'l7', 'tgt\n'), join(sd7, 'scripts'))
+      cases['改行で終わるリンク先'] = sd7
       for (const [label, dir] of Object.entries(cases)) {
         const r = runScript(bash, work, cwd, ghEnv, buildFence(dir))
         assert.equal(r.status, 1, `${label}: ${r.stdout}${r.stderr}`)

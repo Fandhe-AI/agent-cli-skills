@@ -109,7 +109,7 @@ paths:
   - 保証すること: ツールが読み込んだスキルとして示した場所の隣の `scripts/` だけを実行し、作業ディレクトリ側の同名ファイルへすり替わらないこと（#929 の脅威）。
   - 保証しないこと: 読み込んだ場所そのものを未信頼の者が書き換えられる場合（その場所の SKILL.md・`scripts/`・symlink の参照先）と、読み込みから実行までの間の差し替え。その場所を書き換えられる者は SKILL.md の手順自体も書き換えられるので、同梱スクリプトの信頼はその SKILL.md の信頼と同じとする。symlink の解決先は照合しない（`realpath` 等で実体を確かめない）。
   - 認証を使う Step を未信頼の checkout で動かす場合は、スキルを checkout の外（`-g` のユーザー領域等）から読み込み、symlink のリンク先を含めて SKILL.md と `scripts/` が未信頼の checkout から変更できない場所にあることを前提とする。
-- 移行: create-issue-tree・update-issue-tree・update-docs の既存のフェンスは #947〜#949 で正規形に直す。contribute-skill の Step 5 は #957 で直す（`SKILL_NAME` は貢献対象のスキル名と衝突するため、`SCRIPT` の確認後に再代入する）。機械的な検出は `check-tool-neutral.sh` が行う（#951。下の「静的検査」節の「cwd 相対の同梱スクリプトパス」）。
+- 移行: create-issue-tree・update-issue-tree・update-docs の既存のフェンスは #947〜#949 で正規形に直す。contribute-skill の Step 5 は #957 で直す（`SKILL_NAME` は貢献対象のスキル名と衝突するため、`SCRIPT` の確認後に再代入する）。正規形の照合は、ディレクトリ名と存在の確認だけを行う（実体は解決しない）。認証付きで実行する Step は、これに加えて checkout 境界の検証を持つ（contribute-skill の Step 5 が最初の適用例）: `SKILL.md` とスクリプトの経路を構成要素ごとにたどり、symlink を 1 段ずつ展開して、解決の途中を含めて貢献対象の checkout 内に入る経路は停止する（`cd -P` は最終結果しか返さず、中継 symlink を見逃す）。`readlink` の結果は末尾改行を保つ形で取得し、改行を含むリンク先、または取得した名前が元のリンクと同じ実体を指さない場合（macOS の `readlink` は末尾改行を落とす）は解決失敗として停止する。認証を使わない Step にはこの追加検証を要求しない。機械的な検出は `check-tool-neutral.sh` が行う（#951。下の「静的検査」節の「cwd 相対の同梱スクリプトパス」）。
 - 正規形（下のマーカー区間のフェンスを `.github/scripts/test_check_tool_neutral.py` が抜き出して実行する。`SKILL_NAME` とスクリプト名はスキルごとに直す）:
 
 <!-- script-dir-canonical:begin -->

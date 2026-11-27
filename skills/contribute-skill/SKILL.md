@@ -270,14 +270,52 @@ if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
 fi
 # 実体の検証（fail-closed）: -f / -r は symlink をたどるため、SKILL.md とスクリプトの実体が
 # 貢献対象の checkout 内（未信頼）にある、または実体を確定できない場合は実行せず停止する。
+# 経路を構成要素ごとにたどり、symlink は 1 段ずつ展開する。解決の途中で checkout 内へ入る経路
+# （checkout 内の中継 symlink を経由して外へ出る経路を含む）も停止する。
+# readlink の結果は末尾改行を保つ形で取得し、改行を含むリンク先、または取得した名前が元のリンクと同じ実体を指さない場合は解決失敗として停止する。
+# readlink が出力に改行を付けるかは実装で違う（GNU は付け、macOS は標準出力が端末でないと付けない）ので、
+# 先に一時ディレクトリの symlink で付与の有無を確かめ、その分だけを落とす。確かめられなければ停止する。
+PROBE_DIR="$(mktemp -d)" || { echo "エラー: 一時ディレクトリを作れない。停止する" >&2; exit 1; }
+ln -s p "${PROBE_DIR}/l" || { rmdir "${PROBE_DIR}"; echo "エラー: readlink の挙動を確かめられない。停止する" >&2; exit 1; }
+PROBE_OUT="$(readlink -- "${PROBE_DIR}/l" && printf x)" || PROBE_OUT=""
+rm -f "${PROBE_DIR}/l"; rmdir "${PROBE_DIR}"
+case "${PROBE_OUT}" in
+  $'p\nx') RL_NL=1 ;;
+  'px') RL_NL=0 ;;
+  *) echo "エラー: readlink の出力形式が想定外。停止する" >&2; exit 1 ;;
+esac
+in_root() {
+  case "$1" in "${REAL_ROOT}"|"${REAL_ROOT}"/*) return 0 ;; esac
+  return 1
+}
 resolve_real() {
-  local p="$1" t d
-  while [[ -L "${p}" ]]; do
-    t="$(readlink "${p}")" || return 1
-    case "${t}" in /*) p="${t}" ;; *) p="${p%/*}/${t}" ;; esac
+  local rest="$1" cur="/" comp next t c n=0
+  while :; do
+    rest="${rest#"${rest%%[!/]*}"}"
+    [[ -n "${rest}" ]] || break
+    comp="${rest%%/*}"
+    if [[ "${rest}" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
+    case "${comp}" in
+      .) continue ;;
+      ..) cur="${cur%/*}"; cur="${cur:-/}"; in_root "${cur}" && return 1; continue ;;
+    esac
+    next="${cur%/}/${comp}"
+    if [[ -L "${next}" ]]; then
+      n=$((n + 1)); [[ "${n}" -le 40 ]] || return 1
+      t="$(readlink -- "${next}" && printf x)" || return 1
+      t="${t%x}"; [[ "${RL_NL}" -eq 1 ]] && t="${t%$'\n'}"
+      case "${t}" in ""|*$'\n'*) return 1 ;; esac
+      # macOS の readlink はリンク先名の末尾改行を落として出力するため、取得した名前が元のリンクと
+      # 同じ実体を指すことを確かめる（食い違えば、改行を落とした別のパスを検証する状態なので停止する）。
+      case "${t}" in /*) c="${t}" ;; *) c="${cur%/}/${t}" ;; esac
+      [[ "${next}" -ef "${c}" ]] || return 1
+      case "${t}" in /*) cur="/"; rest="${t}/${rest}" ;; *) rest="${t}/${rest}" ;; esac
+      continue
+    fi
+    cur="${next}"
+    in_root "${cur}" && return 1
   done
-  d="$(cd -P "${p%/*}" 2>/dev/null && pwd -P)" || return 1
-  printf '%s/%s\n' "${d}" "${p##*/}"
+  printf '%s\n' "${cur}"
 }
 REAL_ROOT="$(cd -P "${ORIG_DIR}" 2>/dev/null && pwd -P)" || REAL_ROOT=""
 for f in "${SKILL_DIR}/SKILL.md" "${SCRIPT}"; do
