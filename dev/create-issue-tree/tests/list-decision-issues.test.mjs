@@ -106,6 +106,13 @@ for (const bash of BASHES) {
   })
 }
 
+test('題名の先頭・末尾に空白がある決定 issue も出る（接頭辞判定は空白を除いた題名）。接頭辞が違えば出ない', () => {
+  const r = run(db({ extra: { 170: decision(170, { title: ` \t${DEC}  ` }), 171: decision(171, { title: ' chore(other): 公開範囲' }) }, links: { 160: [161, 170, 171] } }))
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(r.rows, [{ number: 170, state: 'open', phase_parent: 160, title: ` \t${DEC}  ` }])
+  assert.equal(r.last, 'result=ok decisions=1')
+})
+
 test('100 件を超える sub-issues をページングして読む', () => {
   const extra = {}
   const kids = []
