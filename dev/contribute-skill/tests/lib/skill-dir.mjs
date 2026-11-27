@@ -44,9 +44,9 @@ export function fillSkillDir(src, dir) {
 export function plantDecoys(cwd, scriptName) {
   const marks = []
   for (const l of ['skills', '.agents/skills', '.claude/skills']) {
-    const mark = join(cwd, `decoy-ran-${l.replace(/[^a-z]/g, '_')}`)
-    makeSkillDir(join(cwd, l), { [scriptName]: `#!/usr/bin/env bash\necho decoy > '${mark}'\necho "ARGS decoy"\nexit 0\n` })
-    marks.push(mark)
+    // 印のパスはシェルコードへ埋め込まず、囮自身の置き場（\$0 の隣）に書かせる。
+    const dir = makeSkillDir(join(cwd, l), { [scriptName]: '#!/usr/bin/env bash\necho decoy > "${0%/*}/ran"\necho "ARGS decoy"\nexit 0\n' })
+    marks.push(join(dir, 'scripts', 'ran'))
   }
   return marks
 }
@@ -58,13 +58,15 @@ export function isolatedEnv(work) {
   const log = join(work, 'gh-calls.log')
   mkdirSync(bin, { recursive: true })
   mkdirSync(join(home, '.config', 'gh'), { recursive: true })
-  writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "gh $*" >> '${log}'\nexit 1\n`)
+  writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho "gh $*" >> "${GH_CALLS_LOG}"\nexit 1\n')
   chmodSync(join(bin, 'gh'), 0o755)
   const env = {
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
     HOME: home,
     GH_CONFIG_DIR: join(home, '.config', 'gh'),
+    GH_CALLS_LOG: log,
+    TEST_WS: work,
     GH_TOKEN: '',
     GITHUB_TOKEN: '',
     GH_ENTERPRISE_TOKEN: '',

@@ -5,7 +5,7 @@
 // 前の Step のシェル状態（REPO_SLUG・LOCAL_SKILL_DIR）は先頭に補う。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, symlinkSync } from 'node:fs'
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, symlinkSync, openSync, closeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve, dirname } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -28,10 +28,11 @@ function extractFence() {
   return fences[0]
 }
 
-const STUB = (ws) => `#!/usr/bin/env bash
+// 作業ディレクトリのパスはシェルコードへ埋め込まず、環境変数 TEST_WS で渡す。
+const STUB = () => `#!/usr/bin/env bash
 echo "ARGS $*"
 echo "ENV_LOCAL_SKILL_DIR=\${LOCAL_SKILL_DIR}"
-echo "CONTRIBUTE_SKILL_WORKDIR=${ws}/wd/upstream"
+echo "CONTRIBUTE_SKILL_WORKDIR=\${TEST_WS}/wd/upstream"
 echo "CONTRIBUTE_SKILL_UPSTREAM_PATH=skills/foo"
 `
 
@@ -47,7 +48,14 @@ function buildFence(skillDir, target = 'foo') {
 function runScript(bash, work, cwd, ghEnv, body) {
   const file = join(work, 'fence.sh')
   writeFileSync(file, body)
-  return spawnSync(bash, [file], { cwd, env: ghEnv.env, encoding: 'utf8' })
+  // フェンスは tee /dev/stderr で stderr を開き直す。Linux では stderr がソケットだと開き直せないため、
+  // stderr はファイルへ向けて読み戻す（実運用の端末・ファイルと同じ条件）。
+  const errFile = join(work, 'fence.stderr')
+  const fd = openSync(errFile, 'w')
+  try {
+    const r = spawnSync(bash, [file], { cwd, env: ghEnv.env, encoding: 'utf8', stdio: ['ignore', 'pipe', fd] })
+    return { ...r, stderr: readFileSync(errFile, 'utf8') }
+  } finally { closeSync(fd) }
 }
 
 function setup() {
@@ -80,7 +88,7 @@ for (const bash of BASHES) {
     const { work, cwd, ghEnv } = setup()
     try {
       const marks = plantDecoys(cwd, SCRIPT_NAME)
-      const skillDir = makeSkillDir(join(work, 'home with space', '.agents', 'skills'), { [SCRIPT_NAME]: STUB(work) })
+      const skillDir = makeSkillDir(join(work, 'home with space', '.agents', 'skills'), { [SCRIPT_NAME]: STUB() })
       const r = runScript(bash, work, cwd, ghEnv, buildFence(skillDir))
       assert.equal(r.status, 0, r.stderr)
       assert.match(r.stderr, /^ARGS foo Fandhe-AI\/agent-cli-skills$/m)
@@ -94,7 +102,7 @@ for (const bash of BASHES) {
   test(`(c) symlink のスキルディレクトリでも動く（${bash}）`, () => {
     const { work, cwd, ghEnv } = setup()
     try {
-      const real = makeSkillDir(join(work, 'real'), { [SCRIPT_NAME]: STUB(work) })
+      const real = makeSkillDir(join(work, 'real'), { [SCRIPT_NAME]: STUB() })
       mkdirSync(join(work, 'links'))
       const link = join(work, 'links', 'contribute-skill')
       symlinkSync(real, link)
@@ -108,13 +116,13 @@ for (const bash of BASHES) {
     const { work, cwd, ghEnv } = setup()
     try {
       const marks = plantDecoys(cwd, SCRIPT_NAME)
-      const good = makeSkillDir(join(work, 'good'), { [SCRIPT_NAME]: STUB(work) })
-      const noMd = makeSkillDir(join(work, 'nomd'), { [SCRIPT_NAME]: STUB(work) }, { skillMd: false })
+      const good = makeSkillDir(join(work, 'good'), { [SCRIPT_NAME]: STUB() })
+      const noMd = makeSkillDir(join(work, 'nomd'), { [SCRIPT_NAME]: STUB() }, { skillMd: false })
       const noScript = makeSkillDir(join(work, 'noscript'), {})
       const wrongName = join(work, 'wrong')
       mkdirSync(join(wrongName, 'scripts'), { recursive: true })
       writeFileSync(join(wrongName, 'SKILL.md'), 'x')
-      writeFileSync(join(wrongName, 'scripts', SCRIPT_NAME), STUB(work))
+      writeFileSync(join(wrongName, 'scripts', SCRIPT_NAME), STUB())
       const cases = {
         '未置換': '<このスキルの SKILL.md があるディレクトリの絶対パス>',
         '相対パス': 'contribute-skill',
@@ -146,7 +154,7 @@ for (const bash of BASHES) {
   test(`(d2) 貢献対象の名前が不正なら起動前に exit 1（${bash}）`, () => {
     const { work, cwd, ghEnv } = setup()
     try {
-      const skillDir = makeSkillDir(join(work, 'good'), { [SCRIPT_NAME]: STUB(work) })
+      const skillDir = makeSkillDir(join(work, 'good'), { [SCRIPT_NAME]: STUB() })
       for (const bad of ['Foo', 'a', '../x', '']) {
         const r = runScript(bash, work, cwd, ghEnv, buildFence(skillDir, bad))
         assert.equal(r.status, 1, `${JSON.stringify(bad)}: ${r.stdout}`)
