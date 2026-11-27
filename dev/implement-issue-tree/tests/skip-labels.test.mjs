@@ -424,7 +424,7 @@ test('notifyBlocked: 待ちがあれば、ルート issue へのコメントが 
   assert.ok(p.includes("gh issue comment 1 --body \"$(cat <<'NBEOF'"))
   assert.ok(p.includes('- 対象外ラベルで待機中: #2'))
   assert.ok(!p.includes('INJECT-TITLE') && !p.includes('owner:human'), '外部由来の文字列（タイトル・ラベル名）が本文に入った')
-  assert.deepEqual(result.blockedWaiting, { outOfTree: [], skippedLabel: [2], waitingOn: [] })
+  assert.deepEqual(result.blockedWaiting, { outOfTree: [], skippedLabel: [2], humanResult: [], waitingOn: [] })
   assert.ok(labelsOf(calls).lastIndexOf('notify-blocked') > labelsOf(calls).findIndex((l) => l.startsWith('state:update-batch')), '状態ファイルの記録より後')
 })
 
@@ -435,7 +435,7 @@ test('notifyBlocked: ツリー外の前提で blocked のときも通知し、bl
     override: (label) => (label.startsWith('plan:issue-tree') ? { nodes: tree } : undefined),
   })
   assert.equal(calls.filter((c) => c.opts.label === 'notify-blocked').length, 1)
-  assert.deepEqual(result.blockedWaiting, { outOfTree: [3], skippedLabel: [], waitingOn: [99] })
+  assert.deepEqual(result.blockedWaiting, { outOfTree: [3], skippedLabel: [], humanResult: [], waitingOn: [99] })
   assert.ok(!labelsOf(calls).some((l) => l.startsWith('plan:skip-labels')), 'skipLabels 未指定ではラベルを取得しない')
 })
 
@@ -445,7 +445,7 @@ test('notifyBlocked: waitingOn は残っている待ちの前提の和集合（�
     args: ARGS({ notifyBlocked: true }),
     override: (label) => (label.startsWith('plan:issue-tree') ? { nodes: tree } : undefined),
   })
-  assert.deepEqual(result.blockedWaiting, { outOfTree: [2, 3], skippedLabel: [], waitingOn: [98, 99] })
+  assert.deepEqual(result.blockedWaiting, { outOfTree: [2, 3], skippedLabel: [], humanResult: [], waitingOn: [98, 99] })
 })
 
 test('notifyBlocked: ツリー外の前提 #99 を宣言した 2 が対象外ラベルで先に待たされたら、誰も待たない #99 は waitingOn に出ない', async () => {
@@ -456,13 +456,13 @@ test('notifyBlocked: ツリー外の前提 #99 を宣言した 2 が対象外ラ
     args: ARGS({ skipLabels: ['owner:human'], notifyBlocked: true }),
     override: skipOverride({ 'owner:human': [2] }, tree),
   })
-  assert.deepEqual(result.blockedWaiting, { outOfTree: [], skippedLabel: [2], waitingOn: [] })
+  assert.deepEqual(result.blockedWaiting, { outOfTree: [], skippedLabel: [2], humanResult: [], waitingOn: [] })
 })
 
 test('notifyBlocked: 待ちが無ければコメントしないが、blockedWaiting は空で返る', async () => {
   const { result, calls } = await runScript({ args: ARGS({ notifyBlocked: true }), leaves: [2] })
   assert.ok(!labelsOf(calls).includes('notify-blocked'))
-  assert.deepEqual(result.blockedWaiting, { outOfTree: [], skippedLabel: [], waitingOn: [] })
+  assert.deepEqual(result.blockedWaiting, { outOfTree: [], skippedLabel: [], humanResult: [], waitingOn: [] })
 })
 
 test('notifyBlocked: false（既定）では待ちがあってもコメントせず、blockedWaiting も返さない', async () => {

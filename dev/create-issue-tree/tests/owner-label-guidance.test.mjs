@@ -1317,3 +1317,8 @@ test('section はコードフェンス内の見出しを無視し、fences は�
   assert.ok(!step(MD, 4).includes('### Step 5'))
   assert.throws(() => section(MD, /^### Step 99:/))
 })
+
+// ---- #932: 反映の issue の結果の判定はホスト（同梱スクリプト）が行う ----
+contract('反映の issue の本文の節は案内で、判定の正は implement-issue-tree のホスト側（成功以外は着手しない）', (md) => {
+  assert.match(md, /`implement-issue-tree` は着手前に、この規則（assignee かつ OWNER \/ MEMBER \/ COLLABORATOR が書いた最新の `結果:` のコメントで、1 行目が厳密に `結果: 成功`）で同梱スクリプトが機械的に判定し、成功以外は着手しない。本文のこの節は手作業で実装する人への案内で、判定の正はホスト側である。/)
+}, [['成功以外は着手しない。本文のこの節は', '成功以外でも着手する。本文のこの節は']])
