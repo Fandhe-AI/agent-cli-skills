@@ -75,7 +75,7 @@ test('(a) フェンスは正規形を逐語で含み、旧方式の探索を持�
     assert.doesNotMatch(fence, bad)
   }
   assert.match(fence, /LOCAL_SKILL_DIR="\$\{LOCAL_SKILL_DIR\}" bash "\$\{SCRIPT\}" "\$\{SKILL_NAME\}" "\$\{REPO_SLUG\}"/)
-  assert.ok(fence.includes('ORIG_DIR="$(pwd)"') && fence.includes('cd "${ORIG_DIR}"'))
+  assert.ok(fence.includes('ORIG_DIR="$(pwd && printf x)"') && fence.includes('cd -- "${ORIG_DIR}"'))
   const iScript = fence.indexOf('SCRIPT="${SKILL_DIR}/scripts/skills-contribute.sh"')
   const iRe = fence.indexOf("SKILL_NAME='<引数のスキル名>'")
   const iCheck = fence.indexOf('=~ ^[a-z][a-z0-9-]+$')
@@ -231,6 +231,24 @@ for (const bash of BASHES) {
         symlinkSync(inside, join(work, 'l1', 'contribute-skill'))
         const r = runScript(bash, work, cwd, ghEnv, buildFence(join(work, 'l1', 'contribute-skill')))
         assert.equal(r.status, 1, `${r.stdout}${r.stderr}`)
+        assert.doesNotMatch(r.stdout + r.stderr, /ARGS/)
+        assert.ok(!existsSync(ghEnv.ghLog), 'gh が呼ばれた')
+      } finally { rmSync(work, { recursive: true, force: true }) }
+    }
+    // 切り詰めた名前（末尾の改行なし）のディレクトリも実在する場合: 改行を落とす捕捉だと
+    // 別の実体を境界にしてしまい、checkout 内の実体を見逃す。
+    {
+      const { work, ghEnv } = setup()
+      try {
+        mkdirSync(join(work, 'nl'))
+        const cwd = join(work, 'nl\n')
+        mkdirSync(cwd)
+        const inside = makeSkillDir(join(cwd, 'vendor'), { [SCRIPT_NAME]: STUB() })
+        mkdirSync(join(work, 'l2'))
+        symlinkSync(inside, join(work, 'l2', 'contribute-skill'))
+        const r = runScript(bash, work, cwd, ghEnv, buildFence(join(work, 'l2', 'contribute-skill')))
+        assert.equal(r.status, 1, `${r.stdout}${r.stderr}`)
+        assert.match(r.stderr, /エラー/)
         assert.doesNotMatch(r.stdout + r.stderr, /ARGS/)
         assert.ok(!existsSync(ghEnv.ghLog), 'gh が呼ばれた')
       } finally { rmSync(work, { recursive: true, force: true }) }

@@ -244,8 +244,10 @@ fi
 `skills-contribute.sh` は呼び出し時のカレントディレクトリを貢献元リポジトリのルートとして `LOCAL_SKILL_DIR`・`skills-lock.json` を探索し、内部で自分自身の `gh repo clone` と `WORKDIR`（clone 先）を新規作成します。実行直前にこの Step 内で `ORIG_DIR`（貢献元ローカルリポジトリのルート）を捕捉しておいてください。スクリプトの標準出力最終行群が返す `CONTRIBUTE_SKILL_WORKDIR=<path>` と `CONTRIBUTE_SKILL_UPSTREAM_PATH=<path>` を捕捉し、`WORKDIR` および（後述の参考コードで示す判定ロジックの）`UPSTREAM_SKILL_PATH` はこれらの値のみを唯一の正として採用します（参考コードを個別実行して得た値は使用しません）。これにより Step 6 以降が参照する `${WORKDIR}/upstream` と `${UPSTREAM_SKILL_PATH}` は、スクリプトが実際に使った clone・実際に反映したパスと一致します。
 
 ```bash
-# cd する前にローカルリポジトリのルートを捕捉する（cd - は stdout を汚染するため使用しない）
-ORIG_DIR="$(pwd)"
+# cd する前にローカルリポジトリのルートを捕捉する（cd - は stdout を汚染するため使用しない）。
+# $(...) は末尾改行を削るので、終端マーカー付きで受けて pwd が付ける 1 つだけを外し、名前の末尾改行を保つ。
+ORIG_DIR="$(pwd && printf x)"
+ORIG_DIR="${ORIG_DIR%x}"; ORIG_DIR="${ORIG_DIR%$'\n'}"
 
 SKILL_NAME='contribute-skill'
 SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
@@ -280,7 +282,7 @@ ln -s p "${PROBE_DIR}/l" || { rmdir "${PROBE_DIR}"; echo "エラー: readlink �
 PROBE_OUT="$(readlink -- "${PROBE_DIR}/l" && printf x)" || PROBE_OUT=""
 rm -f "${PROBE_DIR}/l"; rmdir "${PROBE_DIR}"
 case "${PROBE_OUT}" in
-  $'p\nx') RL_NL=1 ;;
+  p$'\n'x) RL_NL=1 ;;
   'px') RL_NL=0 ;;
   *) echo "エラー: readlink の出力形式が想定外。停止する" >&2; exit 1 ;;
 esac
@@ -346,7 +348,7 @@ fi
 # skills-contribute.sh は自分自身で clone するため、呼び出し前に必ずローカルリポジトリ
 # ルートへ cd し直す（作業ディレクトリは貢献元のまま）。LOCAL_SKILL_DIR は通常の変数代入では
 # 子プロセスへ継承されない（export されていない）ため明示的に渡す。標準出力はそのまま表示しつつ変数へも捕捉する。
-cd "${ORIG_DIR}"
+cd -- "${ORIG_DIR}" || { echo "エラー: 貢献元ディレクトリへ戻れない。停止する" >&2; exit 1; }
 SCRIPT_OUTPUT=$(LOCAL_SKILL_DIR="${LOCAL_SKILL_DIR}" bash "${SCRIPT}" "${SKILL_NAME}" "${REPO_SLUG}" | tee /dev/stderr)
 
 # スクリプトが実際に使った作業 clone・upstream スキルパスを Step 6 以降の唯一の正として採用する。
