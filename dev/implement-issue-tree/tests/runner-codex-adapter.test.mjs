@@ -122,6 +122,17 @@ test('strictify: ツリー取得の封筒（TREE_SCHEMA）の任意の欄 dir・
   assert.deepEqual(Object.keys(back.payload).sort(), ['count', 'inputSha256', 'nodesSha256', 'optinSha256', 'pages', 'repo', 'structSha256', 'taskIdSha256'])
 })
 
+test('strictify: ツリー取得（TREE_FETCH_SCHEMA）の envelopeJson は required のまま null を許さず、failure は省略時 null で戻すと落ちる（Issue #893）', async () => {
+  const { TREE_FETCH_SCHEMA } = await importDefinitions(['TREE_FETCH_SCHEMA'], 'runner-codex-strict-fetch')
+  const s = strictifySchema(TREE_FETCH_SCHEMA)
+  assert.ok(s.required.includes('envelopeJson'))
+  assert.equal(s.properties.envelopeJson.type, 'string')
+  assert.ok(!s.properties.envelopeJson.description.includes(OMIT_HINT))
+  assert.ok(s.properties.failure.description.includes(OMIT_HINT))
+  const back = JSON.parse(decodeStrictText(TREE_FETCH_SCHEMA, JSON.stringify({ nodes: [], envelopeJson: '{"a":1}', failure: null })))
+  assert.deepEqual(Object.keys(back).sort(), ['envelopeJson', 'nodes'])
+})
+
 test('strictify: 自由形式の object は [{key,value}] の配列になる（型付きは値の型、無しは JSON 文字列）', () => {
   const s = strictifySchema(SCHEMA)
   assert.equal(s.properties.payload.type, 'array')
