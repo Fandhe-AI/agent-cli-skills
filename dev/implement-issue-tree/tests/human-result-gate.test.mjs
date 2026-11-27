@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { BASE_ARGS, buildTree, importDefinitions, runScript } from './lib/stub-run.mjs'
 import { humanResultReply, inputSha256 } from './lib/signed-output.mjs'
 
-const D = await importDefinitions(['collectHumanResults', 'classifyHumanResults', 'humanResultInputSha256', 'humanResultNote', 'humanResultPrompt', 'planPrompt'], 'human-result-gate')
+const D = await importDefinitions(['collectHumanResults', 'classifyHumanResults', 'humanResultInputSha256', 'humanResultNote', 'humanResultPrompt', 'planPrompt', 'outOfTreeStateChecksum'], 'human-result-gate')
 const ARGS = { ...BASE_ARGS, repo: 'o/r' }
 
 // 葉 leaves と、それらが依存する closed の人の作業 human（番号）の木。deps = { 葉: [依存番号] }
@@ -19,6 +19,10 @@ const flow = (nodes, verdicts, extra = {}) => runScript({
   leaves: [],
   override: (label, opts, prompt) => {
     if (label === 'plan:issue-tree') return { nodes }
+    if (label.startsWith('plan:out-of-tree-deps')) {
+      const m = /for n in ([0-9 ]+); do/.exec(prompt)
+      return { entries: m[1].trim().split(' ').map(Number).map((x) => ({ number: x, state: 'CLOSED', stateReason: 'COMPLETED', sig: D.outOfTreeStateChecksum(x, 'CLOSED', 'COMPLETED') })) }
+    }
     if (label.startsWith('plan:human-result')) return extra.reply ? extra.reply(label, prompt) : humanResultReply(prompt, verdicts)
     return undefined
   },
