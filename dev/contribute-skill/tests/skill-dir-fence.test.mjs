@@ -215,6 +215,40 @@ for (const bash of BASHES) {
     } finally { rmSync(work, { recursive: true, force: true }) }
   })
 
+  test(`(f) 大文字小文字違いの symlink と改行終端の checkout を実体で照合する（${bash}）`, () => {
+    // 大文字小文字を区別しないボリューム（macOS 既定）でだけ、表記違いの経路を作れる
+    const probe = mkdtempSync(join(tmpdir(), 'contrib-case-'))
+    const insensitive = existsSync(join(probe, '.')) && (() => { mkdirSync(join(probe, 'Ab')); return existsSync(join(probe, 'aB')) })()
+    rmSync(probe, { recursive: true, force: true })
+    // 改行で終わる名前の checkout
+    {
+      const { work, ghEnv } = setup()
+      try {
+        const cwd = join(work, 'nl\n')
+        mkdirSync(cwd)
+        const inside = makeSkillDir(join(cwd, 'vendor'), { [SCRIPT_NAME]: STUB() })
+        mkdirSync(join(work, 'l1'))
+        symlinkSync(inside, join(work, 'l1', 'contribute-skill'))
+        const r = runScript(bash, work, cwd, ghEnv, buildFence(join(work, 'l1', 'contribute-skill')))
+        assert.equal(r.status, 1, `${r.stdout}${r.stderr}`)
+        assert.doesNotMatch(r.stdout + r.stderr, /ARGS/)
+        assert.ok(!existsSync(ghEnv.ghLog), 'gh が呼ばれた')
+      } finally { rmSync(work, { recursive: true, force: true }) }
+    }
+    if (!insensitive) return
+    const { work, cwd, ghEnv } = setup()
+    try {
+      const inside = makeSkillDir(join(cwd, 'Vendor'), { [SCRIPT_NAME]: STUB() })
+      const swapped = inside.replace('/Vendor/', '/vENDOR/').replace(cwd, cwd.toUpperCase())
+      mkdirSync(join(work, 'l1'))
+      symlinkSync(swapped, join(work, 'l1', 'contribute-skill'))
+      const r = runScript(bash, work, cwd, ghEnv, buildFence(join(work, 'l1', 'contribute-skill')))
+      assert.equal(r.status, 1, `${r.stdout}${r.stderr}`)
+      assert.doesNotMatch(r.stdout + r.stderr, /ARGS/)
+      assert.ok(!existsSync(ghEnv.ghLog), 'gh が呼ばれた')
+    } finally { rmSync(work, { recursive: true, force: true }) }
+  })
+
   test(`(d2) 貢献対象の名前が不正なら起動前に exit 1（${bash}）`, () => {
     const { work, cwd, ghEnv } = setup()
     try {

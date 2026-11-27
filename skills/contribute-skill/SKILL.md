@@ -284,9 +284,15 @@ case "${PROBE_OUT}" in
   'px') RL_NL=0 ;;
   *) echo "エラー: readlink の出力形式が想定外。停止する" >&2; exit 1 ;;
 esac
+# checkout 内かどうかは文字列ではなく実体（inode）で照合する。大文字小文字を区別しないボリュームで
+# 表記が違う経路や、改行終端の名前でも、自身または祖先のどれかが checkout ルートと同じ実体なら内側とみなす。
 in_root() {
-  case "$1" in "${REAL_ROOT}"|"${REAL_ROOT}"/*) return 0 ;; esac
-  return 1
+  local p="$1"
+  while :; do
+    [[ "${p}" -ef "${REAL_ROOT}" ]] && return 0
+    [[ -z "${p}" || "${p}" == "/" ]] && return 1
+    p="${p%/*}"; p="${p:-/}"
+  done
 }
 resolve_real() {
   local rest="$1" cur="/" comp next t c n=0
@@ -317,16 +323,17 @@ resolve_real() {
   done
   printf '%s\n' "${cur}"
 }
-REAL_ROOT="$(cd -P "${ORIG_DIR}" 2>/dev/null && pwd -P)" || REAL_ROOT=""
+# pwd -P の出力は終端マーカー付きで受けて末尾改行を落とさず取り、pwd が付ける 1 つだけを外す。
+REAL_ROOT="$(cd -P "${ORIG_DIR}" 2>/dev/null && pwd -P && printf x)" || REAL_ROOT=""
+REAL_ROOT="${REAL_ROOT%x}"; REAL_ROOT="${REAL_ROOT%$'\n'}"
 for f in "${SKILL_DIR}/SKILL.md" "${SCRIPT}"; do
   real="$(resolve_real "${f}")" || real=""
   if [[ -z "${REAL_ROOT}" || -z "${real}" ]]; then
     echo "エラー: ${f} の実体を確定できない。停止する" >&2; exit 1
   fi
-  case "${real}" in
-    "${REAL_ROOT}"/*)
-      echo "エラー: ${f} の実体が貢献対象の checkout 内にある（${real}）。前提条件の移行手順（-g でユーザー領域へ導入）を案内して停止する" >&2; exit 1 ;;
-  esac
+  if in_root "${real}"; then
+    echo "エラー: ${f} の実体が貢献対象の checkout 内にある（${real}）。前提条件の移行手順（-g でユーザー領域へ導入）を案内して停止する" >&2; exit 1
+  fi
 done
 
 # ここから先の SKILL_NAME は貢献対象のスキル名（Step 7 以降でも使う）。本スキル自身の名前から戻す。
