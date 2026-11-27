@@ -587,6 +587,38 @@ contract('実機・物理機材は人の操作が要る場合だけ付与側に�
   ['調査、測定の自動実行、結果の整理', '調査、結果の整理'],
 ])
 
+// ---- #941: 人が担当する反映と受領、本文の担当の記載を除去側に倒さない ----
+
+contract('人が担当し完了を人が記録する反映・外部返答の受領と記録は付与側にあり、担当の記載は本文からも読む', (md) => {
+  const s1 = step(md, 1)
+  const a = s1.indexOf('<!-- owner-criteria:start -->')
+  const b = s1.indexOf('<!-- owner-criteria:end -->')
+  const block = s1.slice(a, b)
+  const hi = block.indexOf('`owner:human` を付けるもの:')
+  const ni = block.indexOf('`owner:human` を付けないもの:')
+  const human = block.slice(hi, ni)
+  const none = block.slice(ni)
+  const tail = none.slice(none.lastIndexOf('\n\n') + 2)
+  assert.ok(human.includes('- 文書や spec への反映や承認のうち、人が担当し完了を人が記録すると本文にあるもの（'), '反映が付与側に無い')
+  assert.ok(human.includes('（依頼の送付と、外部からの返答の受領と記録を含む）'), '受領と記録が付与側に無い')
+  assert.ok(none.includes('結果の整理（外部からの返答の受領と記録は含めない）'), '結果の整理から受領が除かれていない')
+  assert.ok(none.includes('文書や spec への反映（完了を人が記録すると本文にあるものは含めない。'), '反映の例外が付けない側に無い')
+  assert.ok(!none.includes('人が担当し完了を人が記録すると本文にあるもの（'), '付与側の項目が付けない側にある')
+  assert.ok(none.includes('この issue の担当が人と書かれていなければ同じ）'))
+  assert.ok(!block.includes('本文に人の段と書かれていても同じ'), '旧文言が残っている')
+  assert.ok(tail.includes('実施者は受け入れ条件と本文の担当の記載（担当の欄など）の両方から読み、どちらかで人が担当と読める行為は人の行為として扱う。'), '担当の記載を読む文が無い')
+}, [
+  ['- 文書や spec への反映や承認のうち、人が担当し完了を人が記録すると本文にあるもの（外部の確認結果を受けた正式な反映など）\n', ''],
+  ['- 手順書、記録票、比較材料の作成\n- 調査', '- 手順書、記録票、比較材料の作成\n- 文書や spec への反映や承認のうち、人が担当し完了を人が記録すると本文にあるもの（外部の確認結果を受けた正式な反映など）\n- 調査'],
+  ['完了を人が記録すると本文にあるものは含めない。', ''],
+  ['この issue の担当が人と書かれていなければ同じ）', '本文に人の段と書かれていても同じ）'],
+  ['実施者は受け入れ条件と本文の担当の記載（担当の欄など）の両方から読み、どちらかで人が担当と読める行為は人の行為として扱う。', ''],
+  ['両方から読み、どちらかで人が担当と読める行為は人の行為として扱う', '受け入れ条件だけから読み、本文の担当の記載は判定に使わない'],
+  ['（依頼の送付と、外部からの返答の受領と記録を含む）', '（依頼の送付と返答の受け取りを含む）'],
+  ['結果の整理（外部からの返答の受領と記録は含めない）', '結果の整理（外部からの返答の受領と記録を含む）'],
+  ['（外部からの返答の受領と記録は含めない）', ''],
+])
+
 contract('混在タスクの分割の箇条は、人の行為とそれ以外を別の子 issue に起票し、owner ラベルは sub-issue ごとに判定して sub-issue を持つ issue には付けない', (md) => {
   const s1 = step(md, 1)
   const a = s1.indexOf('<!-- owner-criteria:start -->')
@@ -1003,6 +1035,39 @@ contract('混在タスクは準備 → 人の作業 → 反映の 3 段に分け
   ['準備 → 人の作業（`owner:human`）→ 反映の順に置く', '反映 → 人の作業（`owner:human`）→ 準備の順に置く'],
   // 旧い協働タスクの文を箇条へ戻す
   ['- **混在タスクの分割:** ', '- **混在タスクの分割:** 人とエージェントの協働は `owner:joint` とする。'],
+])
+
+contract('反映が粒度基準を超えるときは sub-issue に分け、依存と反映の雛形は各 sub に書き、例の構造も揃う', (md) => {
+  const b = mixedBullet(md)
+  assert.match(b, /反映が粒度基準を超えるときは、反映の子 issue を Phase 親の直下に置いたまま sub-issue に分ける。/)
+  assert.match(b, /人の作業への依存は各 sub-issue の `depends_on` に書き、反映の雛形の節（Step 4）も各 sub-issue の本文に入れる。/)
+  assert.match(b, /反映の子 issue 自身には owner も依存も書かない/)
+  const s4 = step(md, 4)
+  assert.match(s4, /粒度基準を超える反映〔`"c1"`〕を sub-issue に分けたので/)
+  // spec の例: 人の作業へ依存する sub の親 child は owner も依存も雛形も持たない
+  const spec = JSON.parse(fences(s4).find((f) => f.lang === 'json' && /"children"/.test(f.body)).body)
+  const kids = spec.children
+  const humanIdx = kids.map((k, i) => (k.owner === 'owner:human' ? i : -1)).filter((i) => i >= 0)
+  assert.ok(humanIdx.length > 0, '例に人の作業が無い')
+  let checked = 0
+  kids.forEach((k, i) => {
+    for (const [j, sub] of (k.subs || []).entries()) {
+      if ((sub.depends_on || []).some((d) => humanIdx.some((h) => d === `c${h}`))) {
+        checked++
+        assert.ok(!k.owner, `反映の親 c${i} が owner を持つ`)
+        assert.ok(!(k.depends_on || []).length, `反映の親 c${i} が依存を持つ`)
+        assert.ok(!/## 人の作業の結果/.test(k.body || ''), `反映の親 c${i} が雛形を持つ`)
+        assert.match(sub.body, /## 人の作業の結果/, `c${i}.s${j} が反映の雛形を持たない`)
+      }
+    }
+  })
+  assert.ok(checked > 0, '人の作業へ依存する sub が例に無い')
+}, [
+  ['反映が粒度基準を超えるときは、反映の子 issue を Phase 親の直下に置いたまま sub-issue に分ける。', ''],
+  ['人の作業への依存は各 sub-issue の `depends_on` に書き、', '人の作業への依存は反映の子 issue の `depends_on` に書き、'],
+  ['反映の子 issue 自身には owner も依存も書かない', ''],
+  ['粒度基準を超える反映〔`"c1"`〕を sub-issue に分けたので', ''],
+  ['      "owner": "",\n      "subs": [', '      "owner": "",\n      "depends_on": ["c0"],\n      "subs": ['],
 ])
 
 contract('並べる先: Phase ありは各 Phase 親の直下、Phase なしでも Phase 1 の親を設けてその直下に並べ、ルート直下には直接並べない', (md) => {

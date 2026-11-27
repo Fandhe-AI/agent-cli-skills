@@ -585,8 +585,8 @@ test('(w) Step 6 の bash フェンスは 2 つの呼び出し用だけで、本
 // 呼び出しフェンスが単一引用符のプレースホルダで受ける変数。各フェンスは独立したシェルで実行され得るため、
 // 前のフェンスで代入した値や環境変数には頼らない（Issue #918: Step 5 の PHASE_NUMBER が Step 6 へ渡らなかった）
 const FENCE_VARS = {
-  'create-root-body.sh': ['ROOT_NUMBER', 'GRANULARITY'],
-  'merge-root-body.sh': ['ROOT_NUMBER', 'GRANULARITY', 'PHASE', 'PHASE_NUMBER'],
+  'create-root-body.sh': ['ROOT_NUMBER', 'GRANULARITY', 'STATE_FILE'],
+  'merge-root-body.sh': ['ROOT_NUMBER', 'GRANULARITY', 'PHASE', 'PHASE_NUMBER', 'STATE_FILE'],
 }
 
 // values にある変数のプレースホルダを置き換える。values に無い変数はプレースホルダのまま残す（置き換え忘れ）
@@ -607,6 +607,9 @@ function runInvoke(script, layout, { values = {}, stubExit = '0' } = {}) {
     // スキルは作業ディレクトリ（dir/work）の外に置く。layout は SKILL_DIR の配置の違い（null はスクリプトの無いスキル）
     const work = join(dir, 'work')
     mkdirSync(work)
+    // フェンスは対象リポジトリとルートを状態ファイルの 1 行目から読む（#930）
+    writeFileSync(join(work, 'state.jsonl'), `${JSON.stringify({ v: 3, root: 100, phase: '3', milestone: '', repo: 'github.com/o/r' })}\n`)
+    writeFileSync(join(work, 'state-other-root.jsonl'), `${JSON.stringify({ v: 3, root: 999, phase: '3', milestone: '', repo: 'github.com/o/r' })}\n`)
     const skillDir = makeSkillDir(join(dir, layout ?? 'skills'), layout ? { [script]: '#!/usr/bin/env bash\necho "ARGS $*"\nexit "${STUB_EXIT:-0}"\n' } : {})
     // 値は環境変数では渡さない（フェンスが自分のプレースホルダだけで動くことを確かめる）
     return spawnSync('bash', ['-c', fillFence(script, values, skillDir)], {
@@ -619,10 +622,10 @@ function runInvoke(script, layout, { values = {}, stubExit = '0' } = {}) {
   }
 }
 
-const INV_VALUES = { ROOT_NUMBER: '100', GRANULARITY: '2h', PHASE: '3', PHASE_NUMBER: '103' }
+const INV_VALUES = { ROOT_NUMBER: '100', GRANULARITY: '2h', PHASE: '3', PHASE_NUMBER: '103', STATE_FILE: 'state.jsonl' }
 const INV_ARGS = {
-  'create-root-body.sh': /ARGS --root 100 --granularity 2h$/m,
-  'merge-root-body.sh': /ARGS --root 100 --granularity 2h --phase 3 --phase-number 103$/m,
+  'create-root-body.sh': /ARGS --root 100 --granularity 2h --repo github.com\/o\/r$/m,
+  'merge-root-body.sh': /ARGS --root 100 --granularity 2h --phase 3 --phase-number 103 --repo github.com\/o\/r$/m,
 }
 
 test('(x) 呼び出しフェンスは SKILL_DIR の配置（3 通り）を問わず、プレースホルダの値を引数に渡す', () => {
@@ -643,6 +646,7 @@ test('(y) 呼び出しフェンスはスクリプトの非ゼロ終了を伝播�
     GRANULARITY: ['', '2', '0h', '2 h', '2h;id'],
     PHASE: ['', 'x', '1;id', '-1'],
     PHASE_NUMBER: ['', '0', 'abc', '1 2'],
+    STATE_FILE: ['', 'a b', 'missing.jsonl', 'state-other-root.jsonl'],
   }
   for (const script of SCRIPTS) {
     const ng = runInvoke(script, 'skills', { values: INV_VALUES, stubExit: '7' })
@@ -1688,4 +1692,130 @@ test('(J4) merge: closed の子の子孫取得に失敗したら edit せず非�
   const { r, edits } = runRootFull(ROOT_BODY, kids, { fixtures })
   assert.notEqual(r.status, 0)
   assert.equal(edits.length, 0)
+})
+
+const ri = (...a) => ({ ...issue(...a), repository_url: 'https://api.github.com/repos/o/r' })
+
+// ---- --repo の対象は count_open_desc の全階層（孫以降）へ引き継ぐ ----
+// 引数なしの list_subs を再帰で呼ぶと、孫以降は {owner}/{repo} の解決先（別リポジトリかもしれない）の同じ番号から取得される。
+// 偽 gh は --hostname と repos/o/r/ の形式だけに応答し、それ以外は記録して失敗する
+const REPO_GH_STUB = `#!/usr/bin/env bash
+echo "CALL $*" >> "$GH_ALL_LOG"
+if [ "$1" = "api" ]; then
+  if [ "$2" != "--hostname" ] || [ "$3" != "github.com" ]; then echo "stub: repo not pinned: $*" >&2; exit 1; fi
+  path="$4"
+  case "$path" in repos/o/r/issues/*) ;; *) echo "stub: wrong repo: $path" >&2; exit 1 ;; esac
+  n=$(printf '%s' "$path" | sed -E 's#.*issues/([0-9]+)/sub_issues.*#\\1#')
+  p=$(printf '%s' "$path" | sed -E 's#.*page=([0-9]+).*#\\1#')
+  f="$FIXTURE_DIR/sub_\${n}_\${p}.json"
+  if [ -f "$f" ]; then cat "$f"; exit 0; fi
+  exit 1
+fi
+if [ "$1" = "issue" ] && [ "$2" = "view" ]; then
+  # --repo の分だけ位置がずれるので、--json の値と --jq の式を引数から探す
+  while [ $# -gt 0 ]; do
+    case "$1" in --json) kind="$2" ;; --jq) expr="$2" ;; esac
+    shift
+  done
+  if [ "$kind" = "body" ]; then cat "$FIXTURE_DIR/root_body.md"; exit 0; fi
+  jq -n --arg t "feat: 基盤整備" '{title:$t}' | jq -r "$expr"
+  exit 0
+fi
+if [ "$1" = "issue" ] && [ "$2" = "edit" ]; then
+  echo "EDIT $*" >> "$GH_CALL_LOG"
+  while [ $# -gt 0 ]; do
+    if [ "$1" = "--body-file" ]; then
+      if [ "$2" = "-" ]; then cat > "$GH_BODY_OUT"; else cat "$2" > "$GH_BODY_OUT"; fi
+    fi
+    shift
+  done
+  exit 0
+fi
+exit 1
+`
+
+function runRepoPinned(script, args, fixtures, rootBody = '') {
+  const dir = mkdtempSync(join(tmpdir(), 'step6pin-'))
+  const bin = join(dir, 'bin')
+  const fx = join(dir, 'fx')
+  const tmp = join(dir, 'tmp')
+  for (const d of [bin, fx, tmp]) mkdirSync(d)
+  writeFileSync(join(bin, 'gh'), REPO_GH_STUB)
+  chmodSync(join(bin, 'gh'), 0o755)
+  writeFileSync(join(fx, 'root_body.md'), rootBody)
+  for (const [name, data] of Object.entries(fixtures)) writeFileSync(join(fx, name), JSON.stringify(data))
+  try {
+    const r = spawnSync('bash', [script, ...args], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        HOME: process.env.HOME,
+        TMPDIR: tmp,
+        FIXTURE_DIR: fx,
+        GH_ALL_LOG: join(dir, 'all.log'),
+        GH_CALL_LOG: join(dir, 'calls.log'),
+        GH_BODY_OUT: join(dir, 'body.md'),
+      },
+    })
+    const f = join(dir, 'all.log')
+    const allCalls = existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean) : []
+    const bf = join(dir, 'body.md')
+    return { r, allCalls, body: existsSync(bf) ? readFileSync(bf, 'utf8') : null }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+test('(K1) count_open_desc は孫以降の取得にもホストと owner/repo を渡す', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'step6k1-'))
+  try {
+    const bin = join(dir, 'bin')
+    const fx = join(dir, 'fx')
+    mkdirSync(bin)
+    mkdirSync(fx)
+    writeFileSync(join(bin, 'gh'), REPO_GH_STUB)
+    chmodSync(join(bin, 'gh'), 0o755)
+    writeFileSync(join(fx, 'sub_1_1.json'), JSON.stringify([ri(2, 'feat: a')]))
+    writeFileSync(join(fx, 'sub_2_1.json'), JSON.stringify([ri(3, 'feat: b')]))
+    writeFileSync(join(fx, 'sub_3_1.json'), JSON.stringify([ri(4, 'feat: c')]))
+    writeFileSync(join(fx, 'sub_4_1.json'), '[]')
+    const r = spawnSync('bash', ['-c', `source "${LIB}"; count_open_desc 1 github.com o/r`], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: { PATH: `${bin}:${process.env.PATH}`, HOME: dir, FIXTURE_DIR: fx, GH_ALL_LOG: join(dir, 'all.log') },
+    })
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stdout, '3')
+    const calls = readFileSync(join(dir, 'all.log'), 'utf8').split('\n').filter(Boolean)
+    assert.equal(calls.length, 4)
+    for (const c of calls) assert.match(c, /^CALL api --hostname github\.com repos\/o\/r\/issues\//)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('(K2) create/merge: --repo を指定すると closed の子の孫以降も指定リポジトリから取得する', () => {
+  const sub = {
+    'sub_101_1.json': [ri(111, 'feat: 子'), ri(113, 'feat: 完了済み', 'closed')],
+    'sub_111_1.json': [],
+    'sub_113_1.json': [ri(1131, 'feat: 残置')],
+    'sub_1131_1.json': [ri(11311, 'feat: 孫の子')],
+    'sub_11311_1.json': [],
+  }
+  const pinned = (calls) => {
+    const apis = calls.filter((x) => x.startsWith('CALL api'))
+    assert.ok(apis.length >= 5)
+    for (const c of apis) assert.match(c, /^CALL api --hostname github\.com repos\/o\/r\/issues\//)
+  }
+  const cr = runRepoPinned(SCRIPT, ['--root', '100', '--granularity', '2h', '--repo', 'github.com/o/r'],
+    { 'sub_100_1.json': [ri(101, 'feat: 基盤整備', 'open', ['phase:1'])], ...sub })
+  assert.equal(cr.r.status, 0, cr.r.stderr)
+  assert.match(cr.body, /\| Phase 1 \| #101 feat: 基盤整備 \| 1 \| 3 \|/)
+  pinned(cr.allCalls)
+
+  const mr = runRepoPinned(MERGE_SCRIPT, [...ROOT_ARGS, '--repo', 'github.com/o/r'], sub, ROOT_BODY)
+  assert.equal(mr.r.status, 0, mr.r.stderr)
+  assert.match(mr.body, /^\| Phase 1 \| #101 feat: 基盤整備 \| 1 \| 3 \|$/m)
+  pinned(mr.allCalls)
 })

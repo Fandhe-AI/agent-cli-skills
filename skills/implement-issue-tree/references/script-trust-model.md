@@ -11,7 +11,7 @@
 | `args.skillDir` | スキルディレクトリ（`scripts/` の 1 つ上）の絶対パス。人間（起動手順）が渡す。形式だけをホストが検証する |
 | `scripts/run-verified.sh` | 実行前にスクリプトの SHA-256 を照合する launcher。`bash "<skillDir>/scripts/run-verified.sh" <sha256> <name>.sh …` で起動する（実行ビットに依存しない） |
 | `scripts/measure-residual-bytes.sh` / `measure-free-disk.sh` | 測定本体。入力はパスの一覧（標準入力）または 1 件（引数）。出力は 1 行の封筒 |
-| `scripts/observe-pr.sh` | monitor の観測本体（第 2 弾）。入力は PR 番号・base・branch・issue・App slug（引数）。モードは `pr` / `checks` / `required` / `reviews` / `threads` / `threads-detail` / `push`（第 3 弾）/ `added-files`（Issue #658。下の「新規追加ファイルの衝突ゲート」節）/ `policy-paths`（Issue #760。下の「方針パスのゲート」節）/ `optin-record`（Issue #603。下の「opt-in テスト記録ゲートの観測」節）。出力は 1 行の封筒（`threads-detail` だけは外部由来の自由文を含む非信頼データで、封筒ではない）。`--wait` は有界の待機 |
+| `scripts/observe-pr.sh` | monitor の観測本体（第 2 弾）。入力は PR 番号・base・branch・issue・App slug（引数）。モードは `pr` / `checks` / `required` / `reviews` / `threads` / `threads-detail` / `push`（第 3 弾）/ `added-files`（Issue #658。下の「新規追加ファイルの衝突ゲート」節）/ `policy-paths`（Issue #760。下の「方針パスのゲート」節）/ `fix-overlap`（Issue #910。下の「同じ行への指摘の連鎖ゲート」節）/ `optin-record`（Issue #603。下の「opt-in テスト記録ゲートの観測」節）。出力は 1 行の封筒（`threads-detail` だけは外部由来の自由文を含む非信頼データで、封筒ではない）。`--wait` は有界の待機 |
 | `scripts/base-merge.sh` | 自動 base 取り込みの本体（第 3 弾）。入力は PR 番号・branch・base・期待 owner/repo（引数）。**封筒を使わない**。出力の最後の 1 行は `BASE_MERGE_RESULT {…}`（キーは `BASE_MERGE_SCHEMA` と同じ） |
 | `scripts/pr-push.sh` | pr-create と fix の起点の確立・base 取り込み・push・PR 作成（第 4 弾）。リモートの branch の有無・sha は ref 名の完全一致で決め、入れ子の ref で誤判定しない（Issue #770）。モードは `prepare` / `push` / `pr`。**封筒を使わない**。出力の最後の 1 行は `PR_PUSH_RESULT {…}` |
 | `scripts/reply-resolve.sh` | Merge ループの fix による定型の対応報告の返信と resolve（Issue #759）。**封筒を使わない**（進捗専用）。出力の最後の 1 行は `REPLY_RESOLVE_RESULT {…}`。書き込みは返信と resolve の 2 mutation だけ（静的ガードが決め打ちの 2 行だけを許可）。防ぐもの: 返信本文への未信頼入力の混入・返信失敗スレッドの resolve・`--allow` 外のスレッド・HEAD/origin/PR head 不一致での投稿。入れ子の ref による head の誤解決（完全一致で解決）・viewer の pending review（下書き）への返信の混入（Issue #769）。防がないもの: 許可リスト内の修正していないスレッドへの定型返信 |
@@ -28,6 +28,7 @@
 | `scripts/lib/repo-scan-lib.sh` | `repo-scan.sh` の gh `--jq` の定義（バックスラッシュを含まない）・slug / sha / 番号 / ラベルの形式検査・番号の整列・slug の収集（昇順・重複なし）・入力の束縛・payload の正規形の組み立て（`rs_*`。source 専用） |
 | `scripts/lib/signed-output.sh` | 封筒の組み立て（`so_emit`）。sha256 の入力の定義はここと `verifySignedOutput` が共有する |
 | `scripts/lib/optin-record-lib.sh` | `observe-pr.sh --mode optin-record` の判定（`optin_cmd_valid` = 宣言コマンドの許可形・`optin_record_normalize` = 本文の CR と行頭行末の空白の除去・`optin_record_counts` = 現在の HEAD の sha に対する pass と pass 以外〔fail + not-run〕のマーカー行数を固定文字列で数える。pass は行全体の一致・pass 以外は行内の部分一致。純関数・source 専用。Issue #603） |
+| `scripts/lib/fix-overlap-lib.sh` | `observe-pr.sh --mode fix-overlap` の判定（`fix_overlap_count`。compare の patch の追加行と、起点より後のコミットで付いた新しい未解決スレッドの範囲の交差を数える。純関数・source 専用。Issue #910） |
 | `scripts/lib/policy-paths-lib.sh` | `observe-pr.sh --mode policy-paths` の判定（`policy_paths_count`。方針パス = `.github/workflows/`・`.github/actions/`・CODEOWNERS 3 箇所の件数と、`--allow` に無い件数。リネームは新旧を数える。純関数・source 専用。Issue #760） |
 | `scripts/lib/added-files-lib.sh` | `observe-pr.sh --mode added-files` の判定（`added_files_numbered_dirs` / `added_files_classify`。新規追加ファイルの同じパス・同じディレクトリの同じ連番の衝突を数える純関数。Issue #658） |
 | `scripts/lib/observe-checks-lib.sh` | `observe-pr.sh --mode checks --until settled` の分類（`checks_classify`。check-run と commit status を合格 / 未完了 / 不合格の件数にする純関数。第 8 弾） |
@@ -75,7 +76,7 @@ payload には**入力の束縛** `inputSha256` を入れる。残置バイト�
 | 段（label） | `ret` | `fail` |
 |------|------|------|
 | `state:*` の書き込み | `line:STATE_RESULT` | `{"ok":false}` |
-| `state:load-verify` / `script-hash-precheck` / `worktree:residual-bytes` / `worktree:free-disk-bytes` / `detect:external-checks` / `plan:skip-labels` / `merge:added-files` / `merge:policy-paths` / `optin-record-(verify\|reverify):#N` | `envelope` | `null` |
+| `state:load-verify` / `script-hash-precheck` / `worktree:residual-bytes` / `worktree:free-disk-bytes` / `detect:external-checks` / `plan:skip-labels` / `merge:added-files` / `merge:policy-paths` / `merge:fix-overlap` / `optin-record-(verify\|reverify):#N` | `envelope` | `null` |
 | `plan:issue-tree-release` / `free:#N` | `exit-ok` | `{"ok":false}` |
 | `worktree:absent` / 後始末の `remove` | `line:WORKTREE_REMOVE_RESULT` | `{"ok":false,"retained":true,"worktree":""}` |
 | `worktree:sweep` | `line:WORKTREE_REMOVE_RESULT` | `{"removed":[]}` |
@@ -187,6 +188,21 @@ payload には**入力の束縛** `inputSha256` を入れる。残置バイト�
 - **入力の検証**: 許可（`planPolicyPaths`）は Issue 本文を読んだ Plan エージェント由来で、コマンド行と `inputSha256` に載る。ホスト（`sanitizePolicyPaths`・`observeCommand`）とスクリプト（`--allow`）の双方で、文字集合 `[A-Za-z0-9._/-]`・先頭 `-` `/` 不可・`..` `//` 不可・20 件・重複不可を強制する。jq には `--arg` で渡す
 - **payload にパスの文字列を入れない**: 件数（`files` / `policy` / `unplanned` / `truncated`）と state の語彙だけ
 - **防がないもの**: 封筒を偽造する悪意あるエージェント（偽の「計画外 0 件」は従来の挙動に戻るだけ）、宣言済みのパスの中での過剰な変更、ファイルでない設定変更（API による ruleset 変更は既存の `REPO_SETTINGS_POLICY` が扱う）。fix を経ていない PR の Implement による計画外変更は対象外
+
+## 同じ行への指摘の連鎖ゲート（`observe-pr.sh --mode fix-overlap`。Issue #910）
+
+Merge ループの fix が指摘に応えて同じ行へ句を足し続けるのを、次の fix を起動する直前に止める。専用の転記エージェント（`merge:fix-overlap:#N`）が固定コマンド（`--from <起点>`）を実行し、ホストが封筒の nonce・入力のハッシュ（他のモードの 9 行に `--from` の行を足したもの）・sha256 を照合して `classifyFixOverlap` で分類する。起点は、fix を起動したラウンドの checks 封筒（`applyChecksObservation` が照合済み）の `headSha` だけで、fix の自己申告も monitor の `headSha` も使わない。重なりが連続 2 回（`SAME_LINE_STOP`）なら `blocked`（quality）。
+
+- **判定**: 新しい指摘 = 未解決・右側・`line` あり・最初のコメントの `originalCommit` が compare（起点...現在の head）のコミットに含まれるスレッド。重なり = そのスレッドの範囲 `[startLine // line, line]` が、同じパスの patch の追加行（新側の行番号）と 1 行でも交わること。行番号は fix で動くので、位置ではなく差分との重なりで見る
+- **payload**: 整数・固定語彙・40 桁 16 進と `threadIds`（重なったスレッドの ID。GitHub が発行する `[A-Za-z0-9_-]{1,100}`・20 件まで）だけ。「外部由来の自由文を含めない」の例外は threadId で、書き手が選べない ID をスクリプト（`valid_thread_id` 相当の検査）とホスト（`sanitizeThreadId`）の双方で検証する。パス・本文は入れない。止めたときのファイル名は monitor が申告した未解決一覧から threadId で引く表示専用の値（`sanitizeRepoRelPath`・`sanitizeCommentUrl` を通す）で、判定には使わない
+- **観測失敗は止めない**: policy-paths と逆向き。このゲートは収束を助けるもので、止めないときの最悪は従来の挙動（`fixCount` 6 で有界）にとどまるため。観測できなければ回数を変えず進む
+- **保証しないこと**（これらへの指摘は追加のコードで埋めず、ここに記録して受け入れる）:
+  - 行の重なりは近似。追加行（新側）とスレッドの範囲の交差だけを見る。削除だけの変更・左側のコメント・ファイル単位のコメント・patch の無いファイル・compare の上限（files 300 件）を超えた分は数えない（`truncated` に数え、従来の挙動に倒れる）
+  - 重要度（P0〜P2）は本文にあり非信頼データなので読まない。P3・nit・人のコメントも数える（過検出は止める方向にしか働かない）
+  - base 取り込みでコンフリクトを解消した行に付いた指摘も、fix の行への指摘として数え得る
+  - 起点が無いラウンド（checks 封筒が無い・照合に通らない・conflicting 経路の seed ラウンド）の fix は評価しない。指摘が観測より遅れて付いたものも数えない
+  - 回数はプロセス内だけで持ち、再開すると 0 から数える（`fixCount` の上限 6 は残る）
+  - 封筒を偽造する悪意あるエージェント（偽の「重なり 0」は従来の挙動に戻るだけ）。受け入れ条件の解釈は fix の判断で、ホストは検証しない
 
 ## 外部チェック観測と対象外ラベルの取得（`repo-scan.sh`・計画 C の P4）の旧版との差と運用上の注意
 

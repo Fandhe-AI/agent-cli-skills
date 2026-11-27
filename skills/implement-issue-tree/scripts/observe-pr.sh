@@ -3,7 +3,7 @@
 #
 # 使い方（通常は run-verified.sh 経由。ホストが nonce 入りのコマンドを組み立てる）:
 #   bash observe-pr.sh --nonce N --mode MODE --pr NUM [--repo OWNER/REPO] [--base BRANCH] [--branch BRANCH]
-#                      [--issue NUM] [--slug APP] [--until review|settled|started] [--thread-id ID] [--peers N,N,…] [--allow P,P,…]
+#                      [--issue NUM] [--slug APP] [--until review|settled|started] [--thread-id ID] [--peers N,N,…] [--allow P,P,…] [--from SHA]
 #                      [--optin-cmd CMD …] [--wait --attempt K]
 #
 # 役割: monitor エージェントのプロンプトに書いていた gh / jq の観測コマンド列と、その分類規則を持つ（Issue #603
@@ -55,6 +55,15 @@
 #             fix が計画外の CI 構成を変えていないかのマージ前の確認）。判定は lib/policy-paths-lib.sh。state が OPEN でなければ数えない。
 #             一覧が REST の上限で切り詰められた（pulls/<pr> の changed_files が取得件数より多い）ときは truncated:1。payload は
 #             パスの文字列を含めず件数だけ。--allow は 20 個まで・[A-Za-z0-9._/-] だけ・先頭が - や / でなく .. を含まず重複不可。--wait は取らない
+#   fix-overlap
+#             直前の fix が追加した行に、fix より後のコミットで新しい未解決スレッドが付いたかを数える（Issue #910。同じ行へ句を足し続ける
+#             fix の連鎖をホストが止めるための観測）。--from（fix の直前の HEAD。40 桁 16 進）が必須。GraphQL で PR の state・headRefOid・
+#             未解決スレッド（path・line・startLine・diffSide・最初のコメントの originalCommit）を取り、REST compare/<from>...<headRefOid> の
+#             commits と files（patch）を取って、判定は lib/fix-overlap-lib.sh（新しいスレッド = originalCommit が compare のコミットに含まれる
+#             右側のスレッド。重なり = スレッドの範囲と patch の追加行の交差）。state が OPEN でない・compare の status が ahead でないときは
+#             数えない（compare に語彙だけ返す）。取得失敗・形の崩れ・from が見つからない（HTTP エラー）は err:1。重要度は本文にあり非信頼データ
+#             なので読まず、本文は payload に入れない。payload は整数・固定語彙・40 桁 16 進と、重なったスレッドの ID（GitHub が発行する
+#             [A-Za-z0-9_-]{1,100}・20 件まで）だけ。--wait は取らない
 #   optin-record
 #             マージ前の opt-in テスト記録ゲート（Issue #495）の観測。PR 本文の記録節のマーカー行
 #             `<!-- optin-test-record: <sha> <pass|fail|not-run> <コマンド> -->` を、PR の現在の HEAD sha に対して、--optin-cmd で渡した
@@ -142,12 +151,15 @@ script_dir=$(cd "$(dirname "$0")" && pwd -P) || exit 2
 # policy_paths_count（policy-paths の判定。純関数）
 # shellcheck source=lib/policy-paths-lib.sh
 . "${script_dir}/lib/policy-paths-lib.sh" || exit 3
+# fix_overlap_count（fix-overlap の判定。純関数）
+# shellcheck source=lib/fix-overlap-lib.sh
+. "${script_dir}/lib/fix-overlap-lib.sh" || exit 3
 # optin_cmd_valid / optin_record_normalize / optin_record_counts（optin-record の判定。純関数）
 # shellcheck source=lib/optin-record-lib.sh
 . "${script_dir}/lib/optin-record-lib.sh" || exit 3
 
 usage() {
-  echo "使い方: observe-pr.sh --nonce N --mode pr|checks|required|reviews|threads|threads-detail|push|added-files|policy-paths|optin-record --pr NUM [--repo O/R] [--base B] [--branch B] [--issue N] [--slug S] [--until review|settled|started] [--thread-id ID] [--peers N,N,…] [--allow P,P,…] [--optin-cmd CMD …] [--wait --attempt K]" >&2
+  echo "使い方: observe-pr.sh --nonce N --mode pr|checks|required|reviews|threads|threads-detail|push|added-files|policy-paths|fix-overlap|optin-record --pr NUM [--repo O/R] [--base B] [--branch B] [--issue N] [--slug S] [--until review|settled|started] [--thread-id ID] [--peers N,N,…] [--allow P,P,…] [--from SHA] [--optin-cmd CMD …] [--wait --attempt K]" >&2
   [ $# -eq 0 ] || echo "observe-pr: $1" >&2
   exit 2
 }
@@ -203,6 +215,8 @@ peers=""
 peers_set=0
 allow=""
 allow_set=0
+from_sha=""
+from_set=0
 optin_cmds=""
 optin_input=""
 optin_count=0
@@ -211,7 +225,7 @@ attempt=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --wait) wait=1; shift ;;
-    --nonce | --mode | --pr | --repo | --base | --branch | --issue | --slug | --until | --thread-id | --peers | --allow | --optin-cmd | --attempt)
+    --nonce | --mode | --pr | --repo | --base | --branch | --issue | --slug | --until | --thread-id | --peers | --allow | --from | --optin-cmd | --attempt)
       [ $# -ge 2 ] || usage "$1 に値が無い"
       case "$1" in
         --nonce) nonce=$2 ;;
@@ -226,6 +240,7 @@ while [ $# -gt 0 ]; do
         --thread-id) thread_id=$2 ;;
         --peers) peers=$2; peers_set=1 ;;
         --allow) allow=$2; allow_set=1 ;;
+        --from) from_sha=$2; from_set=1 ;;
         --optin-cmd)
           # 値は 1 件ずつ検証し（改行・許可外の文字・長さ・重複は拒否）、改行区切りで貯める（検証済みの値は改行を含まない）
           optin_cmd_valid "$2" || usage "--optin-cmd の形式が不正"
@@ -244,7 +259,7 @@ done
 
 so_valid_nonce "${nonce}" || usage "--nonce は小文字英数字 1〜64 文字で指定する"
 case "${mode}" in
-  pr | checks | required | reviews | threads | threads-detail | push | added-files | policy-paths | optin-record) ;;
+  pr | checks | required | reviews | threads | threads-detail | push | added-files | policy-paths | fix-overlap | optin-record) ;;
   *) usage "--mode が不正: ${mode}" ;;
 esac
 is_uint "${pr}" || usage "--pr は正の整数で指定する"
@@ -297,6 +312,14 @@ if [ "${allow_set}" -eq 1 ]; then
     done
     [ "${allow_count}" -le 20 ] || usage "--allow は 20 個まで"
   fi
+fi
+# --from: fix-overlap だけが取り、fix-overlap には必須。40 桁の小文字 16 進
+if [ "${from_set}" -eq 1 ]; then
+  [ "${mode}" = fix-overlap ] || usage "--from は fix-overlap だけが取る"
+fi
+if [ "${mode}" = fix-overlap ]; then
+  case "${from_sha}" in '' | *[!0-9a-f]*) usage "fix-overlap には 40 桁 16 進の --from が必要" ;; esac
+  [ "${#from_sha}" -eq 40 ] || usage "fix-overlap には 40 桁 16 進の --from が必要"
 fi
 # --optin-cmd: optin-record だけが取る。1〜10 個
 if [ "${optin_count}" -gt 0 ] && [ "${mode}" != optin-record ]; then usage "--optin-cmd は optin-record だけが取る"; fi
@@ -362,6 +385,8 @@ input_text="observe-pr${nl}${mode}${nl}${pr}${nl}${repo}${nl}${base}${nl}${branc
 [ "${mode}" != added-files ] || input_text="${input_text}${nl}${peers}"
 # policy-paths だけ allow の並び（引数の文字列そのもの）を最後の行に足す
 [ "${mode}" != policy-paths ] || input_text="${input_text}${nl}${allow}"
+# fix-overlap だけ from の sha を最後の行に足す
+[ "${mode}" != fix-overlap ] || input_text="${input_text}${nl}${from_sha}"
 # optin-record だけ --optin-cmd の個数と、各コマンド（渡した順）を 1 行ずつ最後に足す（コマンドは改行を含まない検証済みの値）
 [ "${mode}" != optin-record ] || input_text="${input_text}${nl}${optin_count}${optin_input}"
 input_sha=$(printf '%s' "${input_text}" | so_sha256) || {
@@ -835,6 +860,74 @@ observe_policy_paths() {
   return 0
 }
 
+# fix-overlap: PR の state・headRefOid・未解決スレッド（GraphQL）と、from...head の commits・files（REST compare）を取り、lib の純関数で
+# 数える。取得・解析の失敗は return 1（『重なり 0 件』に畳まない）。OPEN でない・compare が ahead でないときは数えない。
+# shellcheck disable=SC2016  # GraphQL の $変数は gh に渡す文字列であり、シェルで展開しない
+FIXOV_QUERY='query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){state headRefOid reviewThreads(first:100,after:$cursor){nodes{id isResolved path line startLine diffSide comments(first:1){nodes{originalCommit{oid}}}}pageInfo{hasNextPage endCursor}}}}}'
+O_FO_STATE=""; O_FO_HEAD=""; O_FO_COMPARE="none"; O_FO_NEW=0; O_FO_OVERLAP=0; O_FO_TRUNC=0; O_FO_IDS='[]'
+observe_fix_overlap() {
+  O_FO_STATE=""; O_FO_HEAD=""; O_FO_COMPARE="none"; O_FO_NEW=0; O_FO_OVERLAP=0; O_FO_TRUNC=0; O_FO_IDS='[]'
+  local owner name cursor="" pages=0 page meta has end threads="[]" piece cmp status commits files capped res row
+  if [ -n "${repo}" ]; then
+    owner=${repo%%/*}
+    name=${repo#*/}
+  else
+    owner='{owner}'
+    name='{repo}'
+  fi
+  while :; do
+    pages=$((pages + 1))
+    [ "${pages}" -le 50 ] || { fail "スレッドのページ数が多すぎる"; return 1; }
+    if [ -z "${cursor}" ]; then
+      gh_api graphql -f query="${FIXOV_QUERY}" -F owner="${owner}" -F name="${name}" -F number="${pr}" || { fail "reviewThreads"; return 1; }
+    else
+      gh_api graphql -f query="${FIXOV_QUERY}" -F owner="${owner}" -F name="${name}" -F number="${pr}" -F cursor="${cursor}" || { fail "reviewThreads"; return 1; }
+    fi
+    page=$(printf '%s' "${OUT}" | jq -ec '.data.repository.pullRequest | select((.state | type) == "string" and (.headRefOid | type) == "string" and (.reviewThreads.nodes | type) == "array" and (.reviewThreads.pageInfo.hasNextPage | type) == "boolean")' 2>/dev/null) || { fail "reviewThreads の形式"; return 1; }
+    meta=$(printf '%s' "${page}" | jq -r '[.state, .headRefOid] | join(" ")') || { fail "state の取り出し"; return 1; }
+    # shellcheck disable=SC2086
+    set -- ${meta}
+    [ $# -eq 2 ] || { fail "state の形式"; return 1; }
+    case "$1" in OPEN | MERGED | CLOSED) O_FO_STATE=$1 ;; *) fail "state の語彙"; return 1 ;; esac
+    case "$2" in '' | *[!0-9a-f]*) fail "headRefOid の形式"; return 1 ;; esac
+    [ "${#2}" -eq 40 ] || { fail "headRefOid の桁数"; return 1; }
+    O_FO_HEAD=$2
+    piece=$(printf '%s' "${page}" | jq -c '[.reviewThreads.nodes[] | select(.isResolved == false)
+      | {id, path: (.path // ""), side: (.diffSide // ""), start: (.startLine // null), line: (.line // null), commit: (.comments.nodes[0].originalCommit.oid // null)}]') || { fail "スレッドの整形"; return 1; }
+    threads=$(printf '%s\n%s\n' "${threads}" "${piece}" | jq -sc '.[0] + .[1]') || { fail "スレッドの結合"; return 1; }
+    has=$(printf '%s' "${page}" | jq -r '.reviewThreads.pageInfo.hasNextPage')
+    [ "${has}" = true ] || break
+    end=$(printf '%s' "${page}" | jq -r '.reviewThreads.pageInfo.endCursor // empty')
+    [ -n "${end}" ] || { fail "endCursor が無い"; return 1; }
+    cursor=${end}
+  done
+  [ "${O_FO_STATE}" = OPEN ] || return 0
+  # compare は 1 ページごとに status・commits の sha・files の filename / patch だけへ射影する（patch 以外の本文を持ち込まない）。ページは jq -s で合算する
+  gh_api --paginate "${repo_path}/compare/${from_sha}...${O_FO_HEAD}?per_page=100" --jq '{status, commits: [.commits[]?.sha], files: [.files[]? | {filename, patch: (.patch // null)}]}' || { fail "compare"; return 1; }
+  cmp=$(printf '%s' "${OUT}" | jq -sec 'if all(.[]; type == "object" and (.status | type) == "string" and (.commits | type) == "array" and (.files | type) == "array") and length >= 1
+    then {status: .[0].status, commits: (map(.commits) | add), files: (map(.files) | add)} else error("shape") end' 2>/dev/null) || { fail "compare の形式"; return 1; }
+  status=$(printf '%s' "${cmp}" | jq -r '.status')
+  case "${status}" in
+    ahead) O_FO_COMPARE=ahead ;;
+    identical | behind | diverged) O_FO_COMPARE=${status}; return 0 ;;
+    *) fail "compare の status の語彙"; return 1 ;;
+  esac
+  # 取得の上限（files は全体で 300 件まで）に達していれば、切り詰められた可能性として truncated に数える
+  capped=$(printf '%s' "${cmp}" | jq -r 'if (.files | length) >= 300 then 1 else 0 end') || { fail "上限の判定"; return 1; }
+  commits=$(printf '%s' "${cmp}" | jq -c '.commits')
+  files=$(printf '%s' "${cmp}" | jq -c '.files')
+  # 大きな JSON は引数（--argjson。Linux は 1 引数約 128 KiB で E2BIG）ではなく標準入力で渡す
+  res=$(printf '%s\n%s\n%s\n' "${threads}" "${commits}" "${files}" | jq -sc --argjson k "${capped}" '{threads: .[0], commits: .[1], files: .[2], capped: $k}' | fix_overlap_count) || { fail "重なりの判定"; return 1; }
+  row=$(printf '%s' "${res}" | jq -r '[.newThreads, .overlap, .truncated] | map(tostring) | join(" ")') || { fail "判定結果の形式"; return 1; }
+  # shellcheck disable=SC2086
+  set -- ${row}
+  [ $# -eq 3 ] || { fail "判定結果の形式"; return 1; }
+  case "$1$2$3" in '' | *[!0-9]*) fail "件数の形式"; return 1 ;; esac
+  O_FO_NEW=$1; O_FO_OVERLAP=$2; O_FO_TRUNC=$3
+  O_FO_IDS=$(printf '%s' "${res}" | jq -c '.threadIds') || { fail "threadIds"; return 1; }
+  return 0
+}
+
 # optin-record: PR 本文の記録節のマーカー行を、現在の HEAD の sha に対してコマンドごとに数える。gh pr view の 1 回の呼び出しで body と
 # headRefOid を取る（本文と HEAD が別の時点の値にならない）。取得・解析の失敗は return 1（『0 件』に畳まない）。判定はしない
 O_OR_PASS='[]'; O_OR_NONPASS='[]'
@@ -877,6 +970,7 @@ run_observe() {
     threads | threads-detail) observe_threads ;;
     added-files) observe_added_files ;;
     policy-paths) observe_policy_paths ;;
+    fix-overlap) observe_fix_overlap ;;
     optin-record) observe_optin_record ;;
   esac
 }
@@ -974,6 +1068,7 @@ if [ "${err}" -ne 0 ] || [ "${inconclusive}" -eq 1 ]; then
   O_AF_STATE=""; O_AF_ADDED=0; O_AF_NUMBERED=0; O_AF_SAMEPATH=0; O_AF_SEQPEER=0; O_AF_SEQBASE=0; O_AF_TRUNC=0
   O_AF_PATHPEERS='[]'; O_AF_SEQPEERS='[]'
   O_PP_STATE=""; O_PP_FILES=0; O_PP_POLICY=0; O_PP_UNPLANNED=0; O_PP_TRUNC=0
+  O_FO_STATE=""; O_FO_HEAD=""; O_FO_COMPARE="none"; O_FO_NEW=0; O_FO_OVERLAP=0; O_FO_TRUNC=0; O_FO_IDS='[]'
   O_OR_PASS='[]'; O_OR_NONPASS='[]'
 fi
 
@@ -1029,6 +1124,11 @@ case "${mode}" in
     payload=$(jq -cnS --arg m "${mode}" --arg is "${input_sha}" --arg oc "${outcome}" --arg st "${O_PP_STATE}" \
       --argjson e "${err}" --argjson fi "${O_PP_FILES}" --argjson po "${O_PP_POLICY}" --argjson un "${O_PP_UNPLANNED}" --argjson tr "${O_PP_TRUNC}" \
       '{mode: $m, inputSha256: $is, outcome: $oc, err: $e, state: $st, files: $fi, policy: $po, unplanned: $un, truncated: $tr}')
+    ;;
+  fix-overlap)
+    payload=$(jq -cnS --arg m "${mode}" --arg is "${input_sha}" --arg oc "${outcome}" --arg st "${O_FO_STATE}" --arg hs "${O_FO_HEAD}" --arg cp "${O_FO_COMPARE}" \
+      --argjson e "${err}" --argjson nt "${O_FO_NEW}" --argjson ov "${O_FO_OVERLAP}" --argjson tr "${O_FO_TRUNC}" --argjson ids "${O_FO_IDS}" \
+      '{mode: $m, inputSha256: $is, outcome: $oc, err: $e, state: $st, headSha: $hs, compare: $cp, newThreads: $nt, overlap: $ov, truncated: $tr, threadIds: $ids}')
     ;;
   optin-record)
     payload=$(jq -cnS --arg m "${mode}" --arg is "${input_sha}" --arg oc "${outcome}" --arg hs "${HEAD}" \

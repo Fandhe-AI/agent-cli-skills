@@ -7,11 +7,12 @@
 #       closed も含めてたどって決定的に探す。得た番号は spec の depends_on_issues へ書く（Step 5 のスクリプトが
 #       対象リポジトリの issue であることを書き込み前に確かめる）。
 #
-# 使い方: list-decision-issues.sh --root <n>
-#   --root  ルート issue 番号（正整数）。引数はこれだけ（自由文字列は取らない）
+# 使い方: list-decision-issues.sh --root <n> --repo <host>/<owner>/<repo>
+#   --root  ルート issue 番号（正整数）
+#   --repo  対象リポジトリ（Step 0 で確定した値。human-blockers.sh と同じ形）。gh の {owner}/{repo}・GH_REPO の解決には頼らない
 #
 # 数え方:
-#   0. 対象リポジトリを gh repo view で 1 回だけ決め、issues/<root> が対象リポジトリの issue（PR でない）と確かめる。
+#   0. 対象リポジトリは --repo で明示された値を使い、issues/<root> が対象リポジトリの issue（PR でない）と確かめる。
 #   1. ルート直下のうち題名が feat(phase- で始まるものを Phase 親とし、その子孫を list_subs（tree-lib.sh）で再帰的にたどる
 #      （closed の下も辿る。別リポジトリの要素は list_subs が除く。深さ 20 まで・訪問済みは再訪しない）。
 #   2. ラベルに owner:human（大小を区別しない）があり、前後の空白を除いた題名が chore(decision):  で始まる issue を決定 issue として出す。
@@ -38,9 +39,11 @@ die() {
   exit "${code}"
 }
 
-USAGE='使い方: list-decision-issues.sh --root <n>'
+USAGE='使い方: list-decision-issues.sh --root <n> --repo <host>/<owner>/<repo>'
 ROOT_NUMBER=''
 HAVE_ROOT=0
+REPO=''
+HAVE_REPO=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --root)
@@ -50,10 +53,22 @@ while [[ $# -gt 0 ]]; do
       HAVE_ROOT=1
       shift 2
       ;;
+    --repo)
+      [[ $# -ge 2 ]] || die 1 "--repo に値がありません。${USAGE}"
+      [[ "${HAVE_REPO}" -eq 0 ]] || die 1 "--repo は 1 回だけ。${USAGE}"
+      REPO="$2"
+      HAVE_REPO=1
+      shift 2
+      ;;
     *) die 1 "未知の引数: $1。${USAGE}" ;;
   esac
 done
 [[ "${ROOT_NUMBER}" =~ ^[1-9][0-9]*$ ]] || die 1 "--root は正整数で指定する。${USAGE}"
+[[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
+  || die 1 "--repo は <host>/<owner>/<repo> の形で指定する。${USAGE}"
+case "${REPO##*/}" in
+  . | ..) die 1 "--repo のリポジトリ名が不正。${USAGE}" ;;
+esac
 
 command -v gh >/dev/null 2>&1 || die 2 "gh が見つかりません。"
 command -v jq >/dev/null 2>&1 || die 2 "jq が見つかりません。"
@@ -77,16 +92,7 @@ unset -f list_subs
 source "${SCRIPT_DIR}/tree-lib.sh" 2>/dev/null || die 2 "tree-lib.sh を読み込めません。"
 declare -F list_subs >/dev/null || die 2 "読み込んだ tree-lib.sh が list_subs を定義していません。"
 
-# ---- 対象リポジトリの確定（create-phase-issues.sh と同じ解釈）----
-REPO_JSON=$(gh repo view --json nameWithOwner,url) || die 3 "対象リポジトリを決められません（gh repo view が失敗）。"
-REPO=$(printf '%s' "${REPO_JSON}" | jq -r '
-  (.nameWithOwner // "") as $s
-  | ([.url | strings | capture("^https://(?<h>[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?)/(?<s>[^/]+/[^/]+)$")] | .[0]) as $c
-  | if ($s | type) == "string" and ($s | test("^[A-Za-z0-9]([A-Za-z0-9_-]{0,62}[A-Za-z0-9])?/[A-Za-z0-9._-]{1,100}$"))
-      and ($s | test("/\\.{1,2}$") | not) and $c != null and (($c.s | ascii_downcase) == ($s | ascii_downcase))
-    then "\($c.h)/\($s)" else "" end' 2>/dev/null) || REPO=''
-[[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
-  || die 3 "gh repo view の応答から対象リポジトリ（host/owner/repo）を読めません。"
+# ---- 対象リポジトリ（--repo で明示。gh の解決先には頼らない）----
 HOST="${REPO%%/*}"
 SLUG="${REPO#*/}"
 
