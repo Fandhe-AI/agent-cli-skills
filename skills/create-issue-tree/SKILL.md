@@ -277,6 +277,9 @@ MILESTONE_COUNT=$(gh api --hostname "${HOST}" "repos/${SLUG}/milestones?state=al
   未設定のまま残る不整合を防ぐ）。
 
   ```bash
+  REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'
+  [[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
+    || { echo "エラー: REPO は Step 0 の host/owner/repo の形式にする" >&2; exit 1; }
   if [[ -n "${ROOT_NUMBER}" && -n "${MILESTONE}" ]]; then
     gh issue edit "${ROOT_NUMBER}" --repo "${REPO}" --milestone "${MILESTONE}"
   fi
