@@ -29,8 +29,8 @@ const sha = (s) => createHash('sha256').update(s, 'utf8').digest('hex')
 
 // 固定した基準の文字列（切り出し前の文字列から出発し、#940 で HTML コメントの除外を足して更新）の SHA-256。
 // 表なし（declaredDepsJq() を {number, deps} と sig で包んだ全体）と、表ありの 1 例。
-export const MAIN_FILTER_SHA256_EMPTY = '89b4c0920c7c0c9ffeebe7b972dd7045ef919af7679b295b407834cef37f5ba0'
-export const MAIN_FILTER_SHA256_SAMPLE = '3eddee9312073dcd0267774e8d7638bc97ba4505a9682d79ad817f79135b7e21'
+export const MAIN_FILTER_SHA256_EMPTY = '18670c791dadd05c8d139e0ab36c0e3805b968b57a2cf1ac4b1802be7cd73e21'
+export const MAIN_FILTER_SHA256_SAMPLE = 'fa391d5aeed432d98344acf37bcebb9c9de83135e2bd664c4a8308a6faac4e40'
 export const SAMPLE_TABLE = { f: { 100: [['TASK-97-5', 105], ['TASK-97-6', 106]] }, n: { 106: ['100', 105] } }
 const EMPTY_LITERAL = '{"f":{},"n":{}}'
 
@@ -190,6 +190,7 @@ export function registerDeclaredDepsTests(bash) {
     assert.deepEqual(depsOf(stub, '<!--\n## 前提\n- #7\n-->\n'), [])
     assert.deepEqual(depsOf(stub, '`<!--` Depends on #5 `-->`\n'), [5])
     assert.deepEqual(depsOf(stub, 'Depends on #1\n<!--\nDepends on #2\n'), [1])
+    assert.deepEqual(depsOf(stub, '`example\n<!--\n`\n\nDepends on #5'), [5], '複数行のコードスパンの中の <!-- は開始にしない')
   })
 
   test(label('\\\\[ \\\\]（チェックボックス）: 依存節の - [ ] #N / - [x] #N を拾う'), () => {
