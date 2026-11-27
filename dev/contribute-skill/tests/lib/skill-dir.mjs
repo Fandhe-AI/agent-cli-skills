@@ -20,15 +20,14 @@ export function canonicalBlock(scriptName) {
 }
 
 // <base>/contribute-skill/{SKILL.md, scripts/<name>} を作り、スキルディレクトリの絶対パスを返す。
-// 既定ではスクリプトに実行ビットを付けない（bash "${SCRIPT}" 起動で動くことを確かめるため）。
-// 囮だけ exec: true で 0755 にし、直接起動の回帰なら囮が実際に走って印を残すようにする。
-export function makeSkillDir(base, scripts, { skillMd = true, exec = false } = {}) {
+// スクリプトに実行ビットは付けない（bash "${SCRIPT}" 起動で動くことを確かめるため）。
+export function makeSkillDir(base, scripts, { skillMd = true } = {}) {
   const dir = join(base, 'contribute-skill')
   mkdirSync(join(dir, 'scripts'), { recursive: true })
   if (skillMd) writeFileSync(join(dir, 'SKILL.md'), '---\nname: contribute-skill\n---\n')
   for (const [name, content] of Object.entries(scripts)) {
     writeFileSync(join(dir, 'scripts', name), content)
-    chmodSync(join(dir, 'scripts', name), exec ? 0o755 : 0o644)
+    chmodSync(join(dir, 'scripts', name), 0o644)
   }
   return dir
 }
@@ -46,7 +45,7 @@ export function plantDecoys(cwd, scriptName) {
   const marks = []
   for (const l of ['skills', '.agents/skills', '.claude/skills']) {
     // 印のパスはシェルコードへ埋め込まず、囮自身の置き場（\$0 の隣）に書かせる。
-    const dir = makeSkillDir(join(cwd, l), { [scriptName]: '#!/usr/bin/env bash\necho decoy > "${0%/*}/ran"\necho "ARGS decoy"\nexit 0\n' }, { exec: true })
+    const dir = makeSkillDir(join(cwd, l), { [scriptName]: '#!/usr/bin/env bash\necho decoy > "${0%/*}/ran"\necho "ARGS decoy"\nexit 0\n' })
     marks.push(join(dir, 'scripts', 'ran'))
   }
   return marks

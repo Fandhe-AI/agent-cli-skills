@@ -75,7 +75,7 @@ test('(a) フェンスは正規形を逐語で含み、旧方式の探索を持�
     assert.doesNotMatch(fence, bad)
   }
   assert.match(fence, /LOCAL_SKILL_DIR="\$\{LOCAL_SKILL_DIR\}" bash "\$\{SCRIPT\}" "\$\{SKILL_NAME\}" "\$\{REPO_SLUG\}"/)
-  assert.ok(fence.includes('ORIG_DIR="$(pwd && printf x)"') && fence.includes('cd -- "${ORIG_DIR}"'))
+  assert.ok(fence.includes('ORIG_DIR="$(pwd)"') && fence.includes('cd "${ORIG_DIR}"'))
   const iScript = fence.indexOf('SCRIPT="${SKILL_DIR}/scripts/skills-contribute.sh"')
   const iRe = fence.indexOf("SKILL_NAME='<引数のスキル名>'")
   const iCheck = fence.indexOf('=~ ^[a-z][a-z0-9-]+$')
@@ -148,122 +148,6 @@ for (const bash of BASHES) {
       assert.ok(!existsSync(ghEnv.ghLog), 'gh が呼ばれた')
       const ok = runScript(bash, work, cwd, ghEnv, buildFence(good))
       assert.equal(ok.status, 0, ok.stderr)
-    } finally { rmSync(work, { recursive: true, force: true }) }
-  })
-
-  test(`(e) 実体が checkout 内、または確定できない SKILL_DIR は gh を呼ばず exit 1（${bash}）`, () => {
-    const { work, cwd, ghEnv } = setup()
-    try {
-      const ext = makeSkillDir(join(work, 'ext'), { [SCRIPT_NAME]: STUB() })
-      // checkout 内の実体
-      const inside = makeSkillDir(join(cwd, 'vendor'), { [SCRIPT_NAME]: STUB() })
-      const cases = {}
-      // SKILL_DIR 自体が外部のリンクで、実体は checkout 内
-      mkdirSync(join(work, 'l1'))
-      symlinkSync(inside, join(work, 'l1', 'contribute-skill'))
-      cases['SKILL_DIR が checkout 内を指す'] = join(work, 'l1', 'contribute-skill')
-      // scripts/ が checkout 内を指す
-      const sd = join(work, 'l2', 'contribute-skill')
-      mkdirSync(sd, { recursive: true })
-      writeFileSync(join(sd, 'SKILL.md'), 'x')
-      symlinkSync(join(inside, 'scripts'), join(sd, 'scripts'))
-      cases['scripts/ が checkout 内を指す'] = sd
-      // スクリプト単体のリンクが checkout 内を指す
-      const sd3 = join(work, 'l3', 'contribute-skill')
-      mkdirSync(join(sd3, 'scripts'), { recursive: true })
-      writeFileSync(join(sd3, 'SKILL.md'), 'x')
-      symlinkSync(join(inside, 'scripts', SCRIPT_NAME), join(sd3, 'scripts', SCRIPT_NAME))
-      cases['スクリプトのリンクが checkout 内'] = sd3
-      // SKILL.md のリンクが checkout 内を指す
-      const sd4 = join(work, 'l4', 'contribute-skill')
-      mkdirSync(join(sd4, 'scripts'), { recursive: true })
-      writeFileSync(join(sd4, 'scripts', SCRIPT_NAME), STUB())
-      symlinkSync(join(inside, 'SKILL.md'), join(sd4, 'SKILL.md'))
-      cases['SKILL.md のリンクが checkout 内'] = sd4
-      // 実体を確定できない（循環リンク）。-f は偽になるので別の不備で止まるが、gh と実行が無いことを確かめる
-      const sd5 = join(work, 'l5', 'contribute-skill')
-      mkdirSync(join(sd5, 'scripts'), { recursive: true })
-      writeFileSync(join(sd5, 'SKILL.md'), 'x')
-      symlinkSync(join(sd5, 'scripts', SCRIPT_NAME), join(sd5, 'scripts', SCRIPT_NAME))
-      cases['循環リンク'] = sd5
-      // checkout 内の中継 symlink を経由して外の正規の場所へ出る経路（最終結果は外でも途中で checkout に入る）
-      mkdirSync(join(cwd, 'relay'), { recursive: true })
-      symlinkSync(ext, join(cwd, 'relay', 'hop'))
-      mkdirSync(join(work, 'l6'))
-      symlinkSync(join(cwd, 'relay', 'hop'), join(work, 'l6', 'contribute-skill'))
-      cases['checkout 内の中継 symlink 経由'] = join(work, 'l6', 'contribute-skill')
-      // リンク先名が改行で終わる symlink は解決失敗
-      const sd7 = join(work, 'l7', 'contribute-skill')
-      mkdirSync(sd7, { recursive: true })
-      writeFileSync(join(sd7, 'SKILL.md'), 'x')
-      mkdirSync(join(work, 'l7', 'tgt\n'))
-      writeFileSync(join(work, 'l7', 'tgt\n', SCRIPT_NAME), STUB())
-      mkdirSync(join(work, 'l7', 'tgt'))
-      writeFileSync(join(work, 'l7', 'tgt', SCRIPT_NAME), STUB())
-      symlinkSync(join(work, 'l7', 'tgt\n'), join(sd7, 'scripts'))
-      cases['改行で終わるリンク先'] = sd7
-      for (const [label, dir] of Object.entries(cases)) {
-        const r = runScript(bash, work, cwd, ghEnv, buildFence(dir))
-        assert.equal(r.status, 1, `${label}: ${r.stdout}${r.stderr}`)
-        assert.doesNotMatch(r.stdout + r.stderr, /ARGS/, label)
-        assert.match(r.stderr, /エラー/, label)
-      }
-      assert.ok(!existsSync(ghEnv.ghLog), 'gh が呼ばれた')
-      // 対照: 外部の実体は通る
-      const ok = runScript(bash, work, cwd, ghEnv, buildFence(ext))
-      assert.equal(ok.status, 0, ok.stderr)
-    } finally { rmSync(work, { recursive: true, force: true }) }
-  })
-
-  test(`(f) 大文字小文字違いの symlink と改行終端の checkout を実体で照合する（${bash}）`, () => {
-    // 大文字小文字を区別しないボリューム（macOS 既定）でだけ、表記違いの経路を作れる
-    const probe = mkdtempSync(join(tmpdir(), 'contrib-case-'))
-    const insensitive = existsSync(join(probe, '.')) && (() => { mkdirSync(join(probe, 'Ab')); return existsSync(join(probe, 'aB')) })()
-    rmSync(probe, { recursive: true, force: true })
-    // 改行で終わる名前の checkout
-    {
-      const { work, ghEnv } = setup()
-      try {
-        const cwd = join(work, 'nl\n')
-        mkdirSync(cwd)
-        const inside = makeSkillDir(join(cwd, 'vendor'), { [SCRIPT_NAME]: STUB() })
-        mkdirSync(join(work, 'l1'))
-        symlinkSync(inside, join(work, 'l1', 'contribute-skill'))
-        const r = runScript(bash, work, cwd, ghEnv, buildFence(join(work, 'l1', 'contribute-skill')))
-        assert.equal(r.status, 1, `${r.stdout}${r.stderr}`)
-        assert.doesNotMatch(r.stdout + r.stderr, /ARGS/)
-        assert.ok(!existsSync(ghEnv.ghLog), 'gh が呼ばれた')
-      } finally { rmSync(work, { recursive: true, force: true }) }
-    }
-    // 切り詰めた名前（末尾の改行なし）のディレクトリも実在する場合: 改行を落とす捕捉だと
-    // 別の実体を境界にしてしまい、checkout 内の実体を見逃す。
-    {
-      const { work, ghEnv } = setup()
-      try {
-        mkdirSync(join(work, 'nl'))
-        const cwd = join(work, 'nl\n')
-        mkdirSync(cwd)
-        const inside = makeSkillDir(join(cwd, 'vendor'), { [SCRIPT_NAME]: STUB() })
-        mkdirSync(join(work, 'l2'))
-        symlinkSync(inside, join(work, 'l2', 'contribute-skill'))
-        const r = runScript(bash, work, cwd, ghEnv, buildFence(join(work, 'l2', 'contribute-skill')))
-        assert.equal(r.status, 1, `${r.stdout}${r.stderr}`)
-        assert.match(r.stderr, /エラー/)
-        assert.doesNotMatch(r.stdout + r.stderr, /ARGS/)
-        assert.ok(!existsSync(ghEnv.ghLog), 'gh が呼ばれた')
-      } finally { rmSync(work, { recursive: true, force: true }) }
-    }
-    if (!insensitive) return
-    const { work, cwd, ghEnv } = setup()
-    try {
-      const inside = makeSkillDir(join(cwd, 'Vendor'), { [SCRIPT_NAME]: STUB() })
-      const swapped = inside.replace('/Vendor/', '/vENDOR/').replace(cwd, cwd.toUpperCase())
-      mkdirSync(join(work, 'l1'))
-      symlinkSync(swapped, join(work, 'l1', 'contribute-skill'))
-      const r = runScript(bash, work, cwd, ghEnv, buildFence(join(work, 'l1', 'contribute-skill')))
-      assert.equal(r.status, 1, `${r.stdout}${r.stderr}`)
-      assert.doesNotMatch(r.stdout + r.stderr, /ARGS/)
-      assert.ok(!existsSync(ghEnv.ghLog), 'gh が呼ばれた')
     } finally { rmSync(work, { recursive: true, force: true }) }
   })
 

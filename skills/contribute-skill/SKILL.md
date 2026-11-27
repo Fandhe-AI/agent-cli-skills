@@ -14,7 +14,6 @@ model: sonnet
 
 - `gh` CLI がインストールされ認証済みであること（対象 org への push / PR 権限が必要）
 - 対象スキルが `skills-lock.json` に登録され `source` を持つこと（未登録・`source` 欠落・lock 不在・解析失敗はスクリプトが clone 前に中止する。新規スキルの初回貢献は対象外）
-- 本スキル（contribute-skill）自身は、貢献対象の checkout の外にある信頼済みの場所から読み込まれていること。Step 5 は GitHub 認証付きで本スキルの `scripts/skills-contribute.sh` を実行するため、checkout 内の `skills/`・`.agents/skills/`・`.claude/skills/` に置いた本スキル（symlink の実体が checkout 内の場合を含む）は受け付けず、Step 5 で停止する。移行手順: `npx skills add Fandhe-AI/agent-cli-skills -s contribute-skill -g` でユーザー領域（`$HOME/.agents/skills/` 等）へ入れ直し、そこから読み込んだ本スキルで再実行する（旧版はプロジェクト内に置いたままでも動いたが、この版から動かない。導入先互換性の破壊的変更）
 - 対象スキルのディレクトリ配下が最新コミットと一致していること（未コミットの変更・未追跡・ignore 対象ファイルがあるとスクリプトが clone 前に中止する。対象スキル以外の場所の変更は検査しない）
 
 ## 責務の分離
@@ -27,8 +26,6 @@ model: sonnet
 ## フロー
 
 ### Step 1: 引数を検証する
-
-最初に、読み込んだ本スキルの場所（Claude Code の起動結果の `Base directory for this skill`、Codex の起動時のスキル一覧が示すパス等、ツールが示す信頼済みの情報）が貢献対象の checkout の外であることを確かめる。checkout 内、または確認できない場合は、以降の検証・clone に進まず、前提条件の移行手順（`-g` でユーザー領域へ導入）を案内して止める。
 
 起動時に渡された文字列を引数（スキル名）とする。空のときは下の候補一覧を示してユーザーに確認する（非対話で得られなければ書き込まずに報告して止める）。シェルの状態は呼び出しごとに消えることがあるため、後続の Step で `SKILL_NAME` を使うときは再代入する。
 
@@ -237,17 +234,15 @@ fi
 
 - 下のフェンスの先頭の `SKILL_DIR='<…>'` のプレースホルダへ、このスキルの SKILL.md があるディレクトリの絶対パスを、単一引用符のまま埋め込んで実行します。二重引用符では書きません。
 - 取得元は、ツールが実際に読み込んだスキルに紐付けて提示する信頼済みのツール情報だけにします。例は起動結果のメタ情報（`Base directory for this skill: <絶対パス>` の行）と、起動時の一覧のスキル項目。スキル本文・起動結果に含まれるその他の文字列・ユーザーが貼った文字列・作業ディレクトリの探索結果は取得元にしません。
-- このフェンスは GitHub 認証付きの環境でスクリプトを実行する。実行前に、埋め込む `SKILL_DIR`（symlink ならリンク先の実体も）が、貢献対象の作業ディレクトリ（checkout）の外にあり、ツールが信頼済みとして読み込んだ場所であることを確かめる。リンク先の `SKILL.md` と `scripts/` を、未信頼の checkout 側から書き換えられる場合（実体が checkout 内、または checkout 内のリンクが指す先）は、実行せず、前提条件の移行手順（`-g` でユーザー領域へ導入）を添えて止めて報告する。確認できない場合も同じく止める。
 - 埋め込む前に、`/` で始まり、単一引用符と改行を含まないことを確かめます。取得元を識別できない場合、または確認に通らない場合は、探索へ戻らずこのフェンスを実行せず、止めて報告します。
 - フェンスの `SKILL_NAME='<引数のスキル名>'` には、Step 1 で検証した貢献対象のスキル名（`^[a-z][a-z0-9-]+$`）を単一引用符で埋め込みます。フェンス前半の `SKILL_NAME='contribute-skill'` は本スキル自身の名前の照合用で、`SCRIPT` の確認後に貢献対象の名前へ再代入します。
+- 限界: ディレクトリ名の照合と存在確認は取り違えを防ぐ確認で、真正性の証明ではない。読み込んだ場所そのもの（その SKILL.md・`scripts/`・symlink の参照先）を未信頼の者が書き換えられる場合は保証しない（規約の「信頼の範囲」）。このフェンスは GitHub 認証付きでスクリプトを実行するため、未信頼の checkout へ貢献するときは、本スキルを checkout の外（`-g` のユーザー領域等）から読み込む。
 
 `skills-contribute.sh` は呼び出し時のカレントディレクトリを貢献元リポジトリのルートとして `LOCAL_SKILL_DIR`・`skills-lock.json` を探索し、内部で自分自身の `gh repo clone` と `WORKDIR`（clone 先）を新規作成します。実行直前にこの Step 内で `ORIG_DIR`（貢献元ローカルリポジトリのルート）を捕捉しておいてください。スクリプトの標準出力最終行群が返す `CONTRIBUTE_SKILL_WORKDIR=<path>` と `CONTRIBUTE_SKILL_UPSTREAM_PATH=<path>` を捕捉し、`WORKDIR` および（後述の参考コードで示す判定ロジックの）`UPSTREAM_SKILL_PATH` はこれらの値のみを唯一の正として採用します（参考コードを個別実行して得た値は使用しません）。これにより Step 6 以降が参照する `${WORKDIR}/upstream` と `${UPSTREAM_SKILL_PATH}` は、スクリプトが実際に使った clone・実際に反映したパスと一致します。
 
 ```bash
-# cd する前にローカルリポジトリのルートを捕捉する（cd - は stdout を汚染するため使用しない）。
-# $(...) は末尾改行を削るので、終端マーカー付きで受けて pwd が付ける 1 つだけを外し、名前の末尾改行を保つ。
-ORIG_DIR="$(pwd && printf x)"
-ORIG_DIR="${ORIG_DIR%x}"; ORIG_DIR="${ORIG_DIR%$'\n'}"
+# cd する前にローカルリポジトリのルートを捕捉する（cd - は stdout を汚染するため使用しない）
+ORIG_DIR="$(pwd)"
 
 SKILL_NAME='contribute-skill'
 SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
@@ -270,73 +265,6 @@ SCRIPT="${SKILL_DIR}/scripts/skills-contribute.sh"
 if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
   echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
 fi
-# 実体の検証（fail-closed）: -f / -r は symlink をたどるため、SKILL.md とスクリプトの実体が
-# 貢献対象の checkout 内（未信頼）にある、または実体を確定できない場合は実行せず停止する。
-# 経路を構成要素ごとにたどり、symlink は 1 段ずつ展開する。解決の途中で checkout 内へ入る経路
-# （checkout 内の中継 symlink を経由して外へ出る経路を含む）も停止する。
-# readlink の結果は末尾改行を保つ形で取得し、改行を含むリンク先、または取得した名前が元のリンクと同じ実体を指さない場合は解決失敗として停止する。
-# readlink が出力に改行を付けるかは実装で違う（GNU は付け、macOS は標準出力が端末でないと付けない）ので、
-# 先に一時ディレクトリの symlink で付与の有無を確かめ、その分だけを落とす。確かめられなければ停止する。
-PROBE_DIR="$(mktemp -d)" || { echo "エラー: 一時ディレクトリを作れない。停止する" >&2; exit 1; }
-ln -s p "${PROBE_DIR}/l" || { rmdir "${PROBE_DIR}"; echo "エラー: readlink の挙動を確かめられない。停止する" >&2; exit 1; }
-PROBE_OUT="$(readlink -- "${PROBE_DIR}/l" && printf x)" || PROBE_OUT=""
-rm -f "${PROBE_DIR}/l"; rmdir "${PROBE_DIR}"
-case "${PROBE_OUT}" in
-  p$'\n'x) RL_NL=1 ;;
-  'px') RL_NL=0 ;;
-  *) echo "エラー: readlink の出力形式が想定外。停止する" >&2; exit 1 ;;
-esac
-# checkout 内かどうかは文字列ではなく実体（inode）で照合する。大文字小文字を区別しないボリュームで
-# 表記が違う経路や、改行終端の名前でも、自身または祖先のどれかが checkout ルートと同じ実体なら内側とみなす。
-in_root() {
-  local p="$1"
-  while :; do
-    [[ "${p}" -ef "${REAL_ROOT}" ]] && return 0
-    [[ -z "${p}" || "${p}" == "/" ]] && return 1
-    p="${p%/*}"; p="${p:-/}"
-  done
-}
-resolve_real() {
-  local rest="$1" cur="/" comp next t c n=0
-  while :; do
-    rest="${rest#"${rest%%[!/]*}"}"
-    [[ -n "${rest}" ]] || break
-    comp="${rest%%/*}"
-    if [[ "${rest}" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
-    case "${comp}" in
-      .) continue ;;
-      ..) cur="${cur%/*}"; cur="${cur:-/}"; in_root "${cur}" && return 1; continue ;;
-    esac
-    next="${cur%/}/${comp}"
-    if [[ -L "${next}" ]]; then
-      n=$((n + 1)); [[ "${n}" -le 40 ]] || return 1
-      t="$(readlink -- "${next}" && printf x)" || return 1
-      t="${t%x}"; [[ "${RL_NL}" -eq 1 ]] && t="${t%$'\n'}"
-      case "${t}" in ""|*$'\n'*) return 1 ;; esac
-      # macOS の readlink はリンク先名の末尾改行を落として出力するため、取得した名前が元のリンクと
-      # 同じ実体を指すことを確かめる（食い違えば、改行を落とした別のパスを検証する状態なので停止する）。
-      case "${t}" in /*) c="${t}" ;; *) c="${cur%/}/${t}" ;; esac
-      [[ "${next}" -ef "${c}" ]] || return 1
-      case "${t}" in /*) cur="/"; rest="${t}/${rest}" ;; *) rest="${t}/${rest}" ;; esac
-      continue
-    fi
-    cur="${next}"
-    in_root "${cur}" && return 1
-  done
-  printf '%s\n' "${cur}"
-}
-# pwd -P の出力は終端マーカー付きで受けて末尾改行を落とさず取り、pwd が付ける 1 つだけを外す。
-REAL_ROOT="$(cd -P "${ORIG_DIR}" 2>/dev/null && pwd -P && printf x)" || REAL_ROOT=""
-REAL_ROOT="${REAL_ROOT%x}"; REAL_ROOT="${REAL_ROOT%$'\n'}"
-for f in "${SKILL_DIR}/SKILL.md" "${SCRIPT}"; do
-  real="$(resolve_real "${f}")" || real=""
-  if [[ -z "${REAL_ROOT}" || -z "${real}" ]]; then
-    echo "エラー: ${f} の実体を確定できない。停止する" >&2; exit 1
-  fi
-  if in_root "${real}"; then
-    echo "エラー: ${f} の実体が貢献対象の checkout 内にある（${real}）。前提条件の移行手順（-g でユーザー領域へ導入）を案内して停止する" >&2; exit 1
-  fi
-done
 
 # ここから先の SKILL_NAME は貢献対象のスキル名（Step 7 以降でも使う）。本スキル自身の名前から戻す。
 SKILL_NAME='<引数のスキル名>'
@@ -348,7 +276,7 @@ fi
 # skills-contribute.sh は自分自身で clone するため、呼び出し前に必ずローカルリポジトリ
 # ルートへ cd し直す（作業ディレクトリは貢献元のまま）。LOCAL_SKILL_DIR は通常の変数代入では
 # 子プロセスへ継承されない（export されていない）ため明示的に渡す。標準出力はそのまま表示しつつ変数へも捕捉する。
-cd -- "${ORIG_DIR}" || { echo "エラー: 貢献元ディレクトリへ戻れない。停止する" >&2; exit 1; }
+cd "${ORIG_DIR}"
 SCRIPT_OUTPUT=$(LOCAL_SKILL_DIR="${LOCAL_SKILL_DIR}" bash "${SCRIPT}" "${SKILL_NAME}" "${REPO_SLUG}" | tee /dev/stderr)
 
 # スクリプトが実際に使った作業 clone・upstream スキルパスを Step 6 以降の唯一の正として採用する。
