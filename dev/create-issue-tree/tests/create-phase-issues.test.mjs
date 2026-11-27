@@ -108,6 +108,13 @@ function reachable(d, from = ROOT) {
 // GitHub へ書き込む呼び出し（ラベル作成・issue 作成と編集・POST）。読み取り（repo view・GET）は含めない
 const writes = (ctx) => ghCalls(ctx).filter((a) => (a[0] === 'label' && a[1] === 'create') || (a[0] === 'issue' && ['create', 'edit'].includes(a[1])) || (a[0] === 'api' && a.includes('POST')))
 const byTitle = (d, title) => Object.values(d.issues).find((i) => i.title === title)
+// 起票マーカー（1 行目）と空行 1 行を確かめて取り除いた、spec 由来の本文（Issue #921）
+const MARKER_RE = /^<!-- create-issue-tree:node root=[1-9][0-9]* phase=[1-9][0-9]* key=(phase|c[0-9]+|c[0-9]+\.s[0-9]+) -->\n\n/
+const bodyOf = (issue) => {
+  const m = MARKER_RE.exec(issue.body)
+  assert.ok(m, `本文の先頭に起票マーカーが無い: ${JSON.stringify(issue.body.slice(0, 80))}`)
+  return issue.body.slice(m[0].length)
+}
 const ops = (d) => d.ops.map((o) => (o.op === 'create' ? `create:${o.title}` : o.op === 'link' ? `link:${d.issues[o.child].title}>${d.issues[o.parent].title}` : `edit:${o.number}`))
 
 const PHASE = { title: 'feat(phase-1): Phase 1 基盤整備', body: '## 概要\n\nPhase 1 の親。\n' }
@@ -199,7 +206,7 @@ test('(c) 題名・本文の $(...)・バッククォート・EOF 行・引用�
     for (const n of [1, 2, 3, 4, 5]) assert.ok(!existsSync(mk(n)), `mark${n} が作られた（評価された）`)
     const issue = byTitle(db(ctx), title)
     assert.ok(issue, '題名が逐語で渡っていない')
-    assert.equal(issue.body, body, '本文が逐語で渡っていない')
+    assert.equal(bodyOf(issue), body, '本文が逐語で渡っていない')
   } finally { cleanup(ctx) }
 })
 
@@ -230,17 +237,17 @@ test('(d) 複数の依存はすべて末尾の ## 前提 の行頭 - #N に出�
     assert.equal(r.status, 0, r.stderr)
     const d = db(ctx)
     const n = (t) => byTitle(d, t).number
-    const c2 = byTitle(d, 'feat: c2').body
+    const c2 = bodyOf(byTitle(d, 'feat: c2'))
     // spec の並び（c1, c0, c1, 9999, 77）ではなく、重複を除いた番号の昇順で出る（SKILL.md Step 4 の例と同じ）。
     // 期待値は並べ替えずに書く（前提として c0 < c1 の番号は 77 と 9999 の間にある）
     assert.ok(77 < n('feat: c0') && n('feat: c0') < n('feat: c1') && n('feat: c1') < 9999, '前提: 採番')
     const want = [77, n('feat: c0'), n('feat: c1'), 9999]
     assert.equal(c2, `${fenced}\n## 前提\n\n${want.map((x) => `- #${x}`).join('\n')}\n`)
     assert.deepEqual(depsOf(c2), want)
-    const s1 = byTitle(d, 'feat: s1').body
+    const s1 = bodyOf(byTitle(d, 'feat: s1'))
     assert.equal(s1, `末尾に改行なし\n\n## 前提\n\n- #5\n- #${n('feat: s0')}\n`)
     assert.deepEqual(depsOf(s1), [5, n('feat: s0')])
-    assert.equal(byTitle(d, 'feat: c0').body, node('feat: c0').body, '依存の無い本文は変えない')
+    assert.equal(bodyOf(byTitle(d, 'feat: c0')), node('feat: c0').body, '依存の無い本文は変えない')
   } finally { cleanup(ctx) }
 })
 
@@ -340,8 +347,8 @@ test('(e1) 小数・指数の表記の issue 番号は child・sub とも gh を
     const r = run(ctx, { spec: `{${P},"children":[{"title":"feat: A","body":"a"},{"title":"feat: B","body":"b","depends_on":["c0"],"depends_on_issues":[5],"subs":[${sub(',"depends_on":["c1.s0"],"depends_on_issues":[7]')}]}]}` })
     assert.equal(r.status, 0, r.stderr)
     const d = db(ctx)
-    assert.equal(byTitle(d, 'feat: B').body, `b\n\n## 前提\n\n- #5\n- #${byTitle(d, 'feat: A').number}\n`)
-    assert.equal(byTitle(d, 'feat: s1').body, `s\n\n## 前提\n\n- #7\n- #${byTitle(d, 'feat: s0').number}\n`)
+    assert.equal(bodyOf(byTitle(d, 'feat: B')), `b\n\n## 前提\n\n- #5\n- #${byTitle(d, 'feat: A').number}\n`)
+    assert.equal(bodyOf(byTitle(d, 'feat: s1')), `s\n\n## 前提\n\n- #7\n- #${byTitle(d, 'feat: s0').number}\n`)
   } finally { cleanup(ctx) }
 })
 
@@ -457,6 +464,49 @@ test('(f2) ルートに紐付いた既存の Phase 親を再利用するとき�
       assert.equal(d.links[a.number].length, 2)
     } finally { cleanup(ctx) }
   }
+})
+
+// ---- 起票マーカー（Issue #921） ----
+
+const markerLine = (key, phase = 1) => `<!-- create-issue-tree:node root=${ROOT} phase=${phase} key=${key} -->`
+
+for (const bash of BASHES) {
+  test(`(mk1) 新設した Phase 親・child・sub の本文は 1 行目が正しい起票マーカーで 2 行目が空行 [${bash}]`, () => {
+    const ctx = setup()
+    try {
+      const r = run(ctx, { spec: SUBS_SPEC(), bash })
+      assert.equal(r.status, 0, r.stderr)
+      const d = db(ctx)
+      const want = { [PHASE.title]: 'phase', 'feat: 親 A': 'c0', 'chore: 人手 a1': 'c0.s0', 'feat: a2': 'c0.s1', 'feat: B': 'c1' }
+      for (const [title, key] of Object.entries(want)) {
+        const lines = byTitle(d, title).body.split('\n')
+        assert.equal(lines[0], markerLine(key), title)
+        assert.equal(lines[1], '', `${title}: 2 行目が空行でない`)
+        assert.ok(!/#[0-9]/.test(lines[0]) && !/前提|依存|depends|after/i.test(lines[0]), 'マーカー行に #N・依存の語が入っている')
+      }
+      // マーカーを付けても spec の本文は逐語で後ろに続き、依存の抽出は HTML コメントを数えない
+      assert.equal(bodyOf(byTitle(d, 'feat: B')), `${node('feat: B').body}\n## 前提\n\n- #${byTitle(d, 'feat: 親 A').number}\n`)
+      if (HAS_DD) for (const t of Object.keys(want)) assert.ok(!depsOf(byTitle(d, t).body).includes(ROOT), `${t}: マーカーの root が依存に数えられた`)
+    } finally { cleanup(ctx) }
+  })
+}
+
+test('(mk2) 再利用した既存の Phase 親の本文は変えず、再実行でも作成済みの issue の本文を変えない', () => {
+  const ctx = setup({ ...treeWithPhases(5, 2) })
+  try {
+    const before = db(ctx).issues[1002].body
+    const r = run(ctx, { spec: SUBS_SPEC() })
+    assert.equal(r.status, 0, r.stderr)
+    let d = db(ctx)
+    assert.equal(d.issues[1002].body, before, '既存の Phase 親の本文が変わった')
+    assert.ok(!(d.issues[1002].body ?? '').includes('create-issue-tree:node'), '既存の Phase 親にマーカーが付いた')
+    assert.equal(byTitle(d, 'feat: 親 A').body.split('\n')[0], markerLine('c0'))
+    const bodies = Object.fromEntries(Object.values(d.issues).map((i) => [i.number, i.body]))
+    const again = run(ctx)
+    assert.equal(again.status, 0, again.stderr)
+    d = db(ctx)
+    for (const [n, b] of Object.entries(bodies)) assert.equal(d.issues[n].body, b, `#${n} の本文が再実行で変わった`)
+  } finally { cleanup(ctx) }
 })
 
 test('(g) 同じ spec と状態ファイルで再実行すると作成済みを再利用し、二重に作らず二重に紐付けない', () => {
@@ -966,9 +1016,9 @@ test('(q) sub の depends_on に書いた先行する child は、その作成�
       const d = db(ctx)
       const key = byTitle(d, 'chore: 鍵を登録する').number
       const check = byTitle(d, 'feat: 検証').number
-      assert.equal(byTitle(d, 'feat: 検証').body, `${node('feat: 検証').body}\n## 前提\n\n- #${key}\n`)
-      assert.equal(byTitle(d, 'feat: ログイン').body, `${node('feat: ログイン').body}\n## 前提\n\n- #42\n- #${key}\n- #${check}\n`)
-      assert.equal(byTitle(d, 'feat: 認証').body, node('feat: 認証').body, '親に依存を足した')
+      assert.equal(bodyOf(byTitle(d, 'feat: 検証')), `${node('feat: 検証').body}\n## 前提\n\n- #${key}\n`)
+      assert.equal(bodyOf(byTitle(d, 'feat: ログイン')), `${node('feat: ログイン').body}\n## 前提\n\n- #42\n- #${key}\n- #${check}\n`)
+      assert.equal(bodyOf(byTitle(d, 'feat: 認証')), node('feat: 認証').body, '親に依存を足した')
       if (existsSync(DECLARED_DEPS)) {
         assert.deepEqual(depsOf(byTitle(d, 'feat: 検証').body), [key])
         assert.deepEqual(depsOf(byTitle(d, 'feat: ログイン').body), [42, key, check])
@@ -1353,7 +1403,7 @@ test('(v) 依存の表: 参照元（末端の child・sub を持つ child・sub�
   const order = creationOrder(spec)
   const want = (d, c) => (typeof c.ref === 'string' ? byTitle(d, refTitle(c.ref)).number : c.ref.issue)
   const expectCell = (d, c, how) => {
-    assert.equal(byTitle(d, refTitle(c.from)).body, `${node(refTitle(c.from)).body}\n## 前提\n\n- #${want(d, c)}\n`, `${how}: ${c.name}`)
+    assert.equal(bodyOf(byTitle(d, refTitle(c.from))), `${node(refTitle(c.from)).body}\n## 前提\n\n- #${want(d, c)}\n`, `${how}: ${c.name}`)
     // 実物の抽出との突き合わせは 1 回の実行だけで行う（再開でも本文は同じ形なので、本文の一致で足りる）
     if (HAS_DD && how === '1 回の実行') assert.deepEqual(depsOf(byTitle(d, refTitle(c.from)).body), [want(d, c)], `${how}: ${c.name}: 実物の抽出`)
   }
@@ -2161,11 +2211,11 @@ test('(am3) SKILL.md Step 4 の人の作業の雛形（4 節）と反映の雛�
     assert.deepEqual(human.labels, ['phase:1', 'owner:human'])
     // 雛形のフェンスの中身は改行で終わるので、スクリプトは空行 1 つを挟んで ## 前提 を足す
     assert.ok(tpl.endsWith('\n'), '前提: 雛形が改行で終わる')
-    assert.equal(human.body, `${tpl}\n## 前提\n\n- #${prep}\n`, '雛形の後ろに準備への前提が付く')
+    assert.equal(bodyOf(human), `${tpl}\n## 前提\n\n- #${prep}\n`, '雛形の後ろに準備への前提が付く')
     const reflect = byTitle(d, 'docs: 結果を反映する')
-    assert.equal(reflect.body, `${reflectBody}\n## 前提\n\n- #${human.number}\n`, '反映の本文の後ろに人の作業への前提が付く')
+    assert.equal(bodyOf(reflect), `${reflectBody}\n## 前提\n\n- #${human.number}\n`, '反映の本文の後ろに人の作業への前提が付く')
     const real = byTitle(d, 'docs: 結果を設定へ反映する')
-    assert.equal(real.body, `${realBody}\n## 前提\n\n- #${human.number}\n`, '実値に置き換えた反映の本文の後ろに人の作業への前提が付く')
+    assert.equal(bodyOf(real), `${realBody}\n## 前提\n\n- #${human.number}\n`, '実値に置き換えた反映の本文の後ろに人の作業への前提が付く')
     // implement-issue-tree の依存抽出は、雛形の文を依存として読まず、## 前提 の番号だけを拾う
     if (existsSync(DECLARED_DEPS)) {
       assert.deepEqual(depsOf(human.body), [prep])
@@ -2330,7 +2380,7 @@ test('(dep5) 再開: 途中で止まった後に参照先が PR になってい�
       const again = run(ctx, { spec: fixed, bash })
       assert.equal(again.status, 0, again.stderr)
       assert.equal(issueGets(ctx, EXT), 0, '作成済みの要素の分を読んだ')
-      assert.equal(byTitle(db(ctx), 'feat: b1').body, node('feat: b1').body)
+      assert.equal(bodyOf(byTitle(db(ctx), 'feat: b1')), node('feat: b1').body)
     } finally { cleanup(ctx) }
   }
 })

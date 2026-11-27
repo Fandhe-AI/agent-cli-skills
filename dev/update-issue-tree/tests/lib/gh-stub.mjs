@@ -67,6 +67,8 @@ function shQuote(value) {
  *   parentAfter / parentRepoAfter から生成した通常の応答を返す）
  * @param {string} [fixture.rawAfter2] 対象 issue の 3 回目 GET（安定確認の再取得）が返す生の
  *   JSON 本文を丸ごと差し替える（未指定なら通常の応答）
+ * @param {string|null} [fixture.body] 対象 issue の本文（既定 null = 本文なし。Issue #921 の起票マーカーの検査に使う）
+ * @param {*} [fixture.bodyRaw] 対象 issue の body キーの生の JSON 値（'omit' ならキーごと省く。body より優先）
  * @param {boolean} [fixture.newParentGetFail] 新親 GET を非ゼロ終了させる（存在しない番号の再現）
  * @param {string} [fixture.newParentRepo] 新親の repository_url の owner/repo（既定 'o/r' = 対象 issue と同一。'other/repo' で転送済み issue を再現）
  * @param {boolean} [fixture.newParentIsPullRequest] 新親 GET のレスポンスへ `.pull_request` を含める（issues API が PR も返す仕様の再現）
@@ -107,6 +109,9 @@ export function createGhStub(fixture = {}) {
     // 新親 GET のレスポンスへ `.pull_request` を含め、--new-parent に PR 番号を
     // 渡したケースを再現する
     newParentIsPullRequest: false,
+    // 対象 issue の本文。既定は null（マーカーなし）。bodyRaw は body キーの生の値で、'omit' はキーを省く
+    body: null,
+    bodyRaw: undefined,
     ...fixture,
   }
   if (f.parentAfter === undefined) f.parentAfter = f.parentBefore
@@ -141,6 +146,9 @@ export function createGhStub(fixture = {}) {
   const newParentGetFailBranch = f.newParentGetFail
     ? "echo 'stub: new parent get failed' >&2; exit 1"
     : ':'
+
+  const bodyValue = f.bodyRaw !== undefined ? f.bodyRaw : f.body
+  const bodyFrag = bodyValue === 'omit' && f.bodyRaw !== undefined ? '' : `, "body": ${JSON.stringify(bodyValue)}`
 
   const script = `#!/usr/bin/env bash
 # 生成スタブ。実 gh の代わりに PATH の先頭へ差し込んで使う（テスト専用・実行ビット付き）
@@ -253,9 +261,9 @@ fi
 # （articles#119 の codex P1 指摘対応）
 num="\${path##*/}"
 if [[ -n "\${parent}" ]]; then
-  printf '{"id": ${f.issueId}, "number": %s, "repository_url": "https://api.github.com/repos/o/r", "parent_issue_url": "https://api.github.com/repos/%s/issues/%s"}\\n' "\${num}" "\${prepo}" "\${parent}"
+  printf '{"id": ${f.issueId}, "number": %s, "repository_url": "https://api.github.com/repos/o/r", "parent_issue_url": "https://api.github.com/repos/%s/issues/%s"%s}\\n' "\${num}" "\${prepo}" "\${parent}" ${shQuote(bodyFrag)}
 else
-  printf '{"id": ${f.issueId}, "number": %s, "repository_url": "https://api.github.com/repos/o/r", "parent_issue_url": null}\\n' "\${num}"
+  printf '{"id": ${f.issueId}, "number": %s, "repository_url": "https://api.github.com/repos/o/r", "parent_issue_url": null%s}\\n' "\${num}" ${shQuote(bodyFrag)}
 fi
 `
 
