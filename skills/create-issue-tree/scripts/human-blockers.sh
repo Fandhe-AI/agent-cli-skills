@@ -441,7 +441,7 @@ if [[ "${REJECTED}" -eq 1 ]]; then
       .[0] as $nodes | .[1] as $outs | .[2:] as $deps
       | ($nodes | map({key: (.number | tostring), value: .parent}) | from_entries) as $par
       | ([$nodes[] | select(.state == "closed") | {key: (.number | tostring), value: cls(.reason)}]
-         + [$outs[] | select(.state == "closed") | {key: (.number | tostring), value: cls(.reason)}] | from_entries) as $why
+          + [$outs[] | select(.state == "closed") | {key: (.number | tostring), value: cls(.reason)}] | from_entries) as $why
       | def anc($x; $d): ([$x | recurse($par[tostring]; . != null)] | index($d)) != null;
       [$deps[] | .number as $x | .deps[] | select(. != $x) | select($why[tostring] != null)
         | select(anc($x; .) | not) | {prereq: ., reason: $why[tostring], x: $x}]

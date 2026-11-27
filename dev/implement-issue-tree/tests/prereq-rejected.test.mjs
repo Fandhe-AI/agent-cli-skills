@@ -39,6 +39,8 @@ test('classifyOutOfTreeDeps / classifyClosedInTreeDeps: 未解消の理由は re
   const r = classifyOutOfTreeDeps([5, 6, 7], states, null, reasons)
   assert.deepEqual([r.rejected, r.closed], [[5], [6, 7]])
   assert.deepEqual(classifyClosedInTreeDeps([5, 6, 9], states, reasons), { rejected: [5], unknown: [9] })
+  // ツリー取得後に reopen され、再取得の state が OPEN の前提は未解消（unknown）として扱う
+  assert.deepEqual(classifyClosedInTreeDeps([5, 8], new Map([[5, 'CLOSED'], [8, 'OPEN']]), new Map([[5, 'NOT_PLANNED']])), { rejected: [5], unknown: [8] })
 })
 
 test('collectClosedInTreeDeps: open ノードの依存のうちツリー内 closed かつ祖先でないものだけを集める', () => {

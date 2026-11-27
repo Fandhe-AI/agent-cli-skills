@@ -2134,12 +2134,13 @@ function classifyOutOfTreeDeps(numbers, states, ancestors, reasons) {
   return r
 }
 
-// ツリー内で closed の前提のうち、close の理由が未解消のもの（却下・取りやめ）と、理由を取得できなかったもの（fail-closed で未解消扱い）に分ける（Issue #923）。
+// ツリー内で closed の前提のうち、close の理由が未解消のもの（却下・取りやめ）と、理由を取得できなかったもの・再取得で OPEN に戻っていたもの（reopen。fail-closed で未解消扱い）に分ける（Issue #923）。
 function classifyClosedInTreeDeps(numbers, states, reasons) {
   const r = { rejected: [], unknown: [] }
   for (const d of numbers) {
     if (!states.has(d)) r.unknown.push(d)
     else if (prereqRejected(states.get(d), reasons?.get(d) ?? '')) r.rejected.push(d)
+    else if (!OUT_OF_TREE_DONE_STATES.has(states.get(d))) r.unknown.push(d)
   }
   return r
 }

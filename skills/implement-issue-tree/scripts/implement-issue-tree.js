@@ -2140,6 +2140,7 @@ const r={rejected:[],unknown:[]}
 for(const d of a){
 if(!b.has(d))r.unknown.push(d)
 else if(ho(b.get(d),c?.get(d)??''))r.rejected.push(d)
+else if(!Gd.has(b.get(d)))r.unknown.push(d)
 }
 return r
 }
