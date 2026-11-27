@@ -440,5 +440,6 @@ fail-closed で停止する」節を参照）。latch が原因で `blocked` の
 - パス: `_/issue-trees/<親イシュー番号>.json`（メインリポルート相対）
 - `_/` は git 管理外のローカルディレクトリ（`.gitignore` 対象）であり、状態ファイルは git にコミットされない
 - 同一セッション内での再開は Workflow ツールの `resumeFromRunId` パラメータも利用できる（Workflow ツールが journal から自動再開する）
+  - ツリー取得の検査で止まった run は、同じ args では取得の返却が再生されて同じ理由で止まる。`args.treeFetchEpoch` を前回より大きい整数にして再開すると取得だけを呼び直す（[args-reference.md](args-reference.md) の `treeFetchEpoch` 節）
 - サンプル: `skills/implement-issue-tree/sample/state-example.json` を参照
 

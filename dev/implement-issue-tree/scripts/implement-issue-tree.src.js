@@ -330,7 +330,7 @@ async function fetchTree() {
     let result = null
     let nonce = ''
     try {
-      nonce = boundaryNonce(`fetch-tree:${attempt}:${parent}:${repoArg}`)
+      nonce = boundaryNonce(treeFetchKeyMaterial(attempt, treeFetchEpoch))
       const command = scriptInvocation('fetch-tree.sh', nonce, ` --root ${parent}${repoArg ? ` --repo ${repoArg}` : ''}`)
       result = await agent(treeFetchPrompt(command, 0, hint), { label: attempt === 1 ? 'plan:issue-tree' : 'plan:issue-tree-retry', phase: 'Tree', model: 'sonnet', effort: 'medium', schema: TREE_FETCH_SCHEMA })
     } catch (e) {
@@ -507,6 +507,22 @@ function parseDryRun(raw) {
   return raw
 }
 const dryRunEnabled = parseDryRun(argOf('dryRun'))
+// ツリー取得の呼び直し用の世代 args.treeFetchEpoch（Issue #894）。resumeFromRunId の再開は、prompt が同じ完了済み agent の保存結果を開始順に再生する。ホストの検査（封筒・件数・ダイジェスト）は agent の返却の後に走るため、検査に落ちた取得の返却も完了済みとして残り、同じ args の再開は取得 agent を 1 体も起動せず同じ理由でまた止まる。スクリプトの中には再開ごとに変わる値が無い（budget.spent() は決定的でなく、取得に成功した run の再開でも以降の全 agent の prompt を変えてしまう）ため、変える値は人が args で明示する。取得の失敗後の再開に限り前回より大きい整数にする。毎回上げると取得以降の再生がすべて無効になる。混ぜる先はルート取得の nonce の鍵素材だけで、それより前（nonce:seed・状態の読み込み等）は再生のまま使える。0 は従来と同一の鍵素材。誤記は黙って読み替えず厳格に拒否する。
+const TREE_FETCH_EPOCH_MAX = 1000
+function parseTreeFetchEpoch(raw) {
+  if (raw == null) return 0
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0 || raw > TREE_FETCH_EPOCH_MAX) {
+    throw new Error(`args.treeFetchEpoch は 0〜${TREE_FETCH_EPOCH_MAX} の整数で指定すること（例: {"treeFetchEpoch": 1}。未指定は 0。Issue #894）`)
+  }
+  return raw
+}
+const treeFetchEpoch = parseTreeFetchEpoch(argOf('treeFetchEpoch'))
+// ルート取得の nonce の鍵素材。epoch が 0 なら従来の文字列のまま（nonce・prompt が変わらない）
+function treeFetchKeyMaterial(attempt, epoch) {
+  return epoch === 0 ? `fetch-tree:${attempt}:${parent}:${repoArg}` : `fetch-tree:e${epoch}:${attempt}:${parent}:${repoArg}`
+}
+// 取得の停止メッセージへ足す再開の案内（Issue #894）
+const TREE_RESUME_HINT = '。同じ args での resumeFromRunId による再開は、この取得の返却をジャーナルから再生して同じ理由で止まる。取得を呼び直すには args.treeFetchEpoch を前回より大きい整数にして再開するか、新しいランとして起動する'
 // 対象外ラベル args.skipLabels（Issue #720）。人手の issue を同じツリーに置き、ラベルの付いた open ノードを自動実装の対象から外して blocked で待たせる。ラベルは付いたノード自身にだけ効き子孫へは継承しない。 1〜50 文字（制御文字・改行・前後空白は不可。`:` と空白は可）× 10 件まで。重複は除く。空配列と未指定は同じ（undefined = 取得もしない）。シェルと jq へ渡す経路は skipLabelsPrompt（起動行の単一引用符化）と scripts/repo-scan.sh（jq の --arg → @uri でクエリ文字列へ）。
 // `,` は labels= で AND 指定になるため拒否する。
 const SKIP_LABEL_RE = /^[^\p{Cc},]{1,50}$/u
@@ -6253,7 +6269,7 @@ for (const [k, v] of Object.entries(savedItems)) if (Array.isArray(v?.planPolicy
 
 // Tree フェーズ: ツリー取得 → 外部チェック観測・構成確定の順で実行する。
 phase('Tree')
-const treeFetch = await fetchTree()
+const treeFetch = await fetchTree().catch((e) => { throw new Error(errText(e) + TREE_RESUME_HINT) })
 const tree = { nodes: treeFetch.nodes }
 // repo-scan.sh の束縛先（Issue #808）: args.repo、無ければツリー取得の封筒のリポジトリ（fetch-tree.sh がルートの repository_url から解決）。カレントが別のリポジトリでもツリーと同じリポジトリを走査する。repoArg は上書きしない（base-merge・merge-gate は args.repo だけに束縛する）。形式不正なら '' で repo-scan.sh を呼ばない（観測は未観測、対象外ラベルは全 open ノード待機）
 const scanRepo = repoArg || (isValidRepoSlug(treeFetch.repo) ? treeFetch.repo : '')
