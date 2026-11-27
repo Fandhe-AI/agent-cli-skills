@@ -29,8 +29,8 @@ const sha = (s) => createHash('sha256').update(s, 'utf8').digest('hex')
 
 // 固定した基準の文字列（切り出し前の文字列から出発し、#940 で HTML コメントの除外を足して更新）の SHA-256。
 // 表なし（declaredDepsJq() を {number, deps} と sig で包んだ全体）と、表ありの 1 例。
-export const MAIN_FILTER_SHA256_EMPTY = '18670c791dadd05c8d139e0ab36c0e3805b968b57a2cf1ac4b1802be7cd73e21'
-export const MAIN_FILTER_SHA256_SAMPLE = 'fa391d5aeed432d98344acf37bcebb9c9de83135e2bd664c4a8308a6faac4e40'
+export const MAIN_FILTER_SHA256_EMPTY = '7092918432612a7086bd8f18a8b9bcb226556594181dad5669b1076d79991afb'
+export const MAIN_FILTER_SHA256_SAMPLE = '70ae4a0fa8987947a2c9bf0f7ce92e9b244ad857bebf3918e25e2c2ca6c5b6e0'
 export const SAMPLE_TABLE = { f: { 100: [['TASK-97-5', 105], ['TASK-97-6', 106]] }, n: { 106: ['100', 105] } }
 const EMPTY_LITERAL = '{"f":{},"n":{}}'
 

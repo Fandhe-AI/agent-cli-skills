@@ -20,7 +20,7 @@
 #       引用符・コロン・カンマ・括弧）なので、単一引用符・バックスラッシュ・バッククォートは入らない。
 # HTML コメント（Issue #940）: 依存を抽出する前に `<!-- … -->`（複数行可）を除く。コメントの中は見出し・項目・フェンス・バッククォート・引用を構文として
 #       解釈せず、`-->` だけを探す。コメントの中の行は空行として扱う（段落を区切り、依存節の状態は保つ）。フェンスの中・引用行・同じ行のインラインコードの
-#       中の `<!--` は開始にしない。コードスパンは段落（空行・見出し・引用・リスト項目・フェンスで区切る）の改行をまたげるため、`<!--` を含む行は、同じ段落の前の行（状態の buf）と後ろの行（先読み）をつないだ文字列でコードスパンを求める。閉じていないコメントは本文の末尾まで除く
+#       中の `<!--` は開始にしない。コードスパンは段落（空行・見出し・引用・リスト項目・フェンスで区切る）の改行をまたげるため、`<!--` を含む行は、同じ段落の前の行（状態の buf）と後ろの行（先読み）をつないだ文字列でコードスパンを求める。コメントを 1 つ除くたびに、除いたあとの文字列でコードスパンを求め直す（コメントの中のバッククォートが後ろのコメントの開始を隠さない）。リスト項目・見出しの開始行には前の段落の buf を渡さない（コードスパンはブロック境界をまたがない）。閉じていないコメントは本文の末尾まで除く
 #       （jq の error にすると declared-deps.sh が FAILED になりツリー全体が止まるため。取りこぼしは Tree エージェントの dependsOn との和集合で補われる）。
 #       文字位置は split と文字単位のスライスで求める（index / indices はバイト単位と文字単位が jq の版で食い違い得るため使わない）。
 # 契約: どの関数も exit せず、git・gh・ネットワークを呼ばない。結果は stdout と return 値で返す。
@@ -45,12 +45,13 @@ else (first(range($i + 1; $r | length) | select($r[.].l == $r[$i].l)) // null) a
 go(0);
 def stripcode: . as $s | codespans as $c | reduce ($c | reverse[]) as $x ($s; .[:$x[0]] + ($s[$x[0]:$x[1]] | gsub("[^\n]"; "")) + .[$x[1]:]);
 def maskcode: . as $s | codespans as $c | reduce ($c | reverse[]) as $x ($s; .[:$x[0]] + ($s[$x[0]:$x[1]] | gsub("[^\n]"; " ")) + .[$x[1]:]);
-def uncomment($m): . as $l | ($m | split("<!--")) as $p | if ($p | length) < 2 then {t: $l, open: false}
-else ($p[0] | length) as $i | ($l[$i + 4:] | split("-->")) as $q
+def uncomment($pre; $post; $from): . as $l | ($pre | length) as $n | ($pre + $l + "\n" + $post | maskcode | .[$n:$n + ($l | length)]) as $m | ($m[$from:] | split("<!--")) as $p | if ($p | length) < 2 then {t: $l, open: false}
+else ($from + ($p[0] | length)) as $i | ($l[$i + 4:] | split("-->")) as $q
 | if ($q | length) < 2 then {t: $l[:$i], open: true}
-else ($i + 4 + ($q[0] | length) + 3) as $e | ($l[:$i] + $l[$e:]) | uncomment($m[:$i] + $m[$e:]) end end;
+else ($i + 4 + ($q[0] | length) + 3) as $e | ($l[:$i] + $l[$e:]) | uncomment($pre; $post; $i) end end;
 def ahead($L; $k): (first(range($k + 1; $L | length) | select($L[.] | sub("\r$"; "") | test("^[ ]{0,3}>|^[ \t]*$|^[ ]{0,3}#{1,6}([ \t]|$)|^[ \t]*(?:[-*+]|[0-9]+[.)])[ \t]|^[ ]{0,3}(?:\\x60{3,}|~{3,})"))) // ($L | length)) as $e | [$L[$k + 1:$e][] | sub("\r$"; "")] | join("\n");
-def cu(pre; post): . as $l | if contains("<!--") | not then {t: $l, open: false} else (pre | length) as $n | (pre + $l + "\n" + post | maskcode | .[$n:$n + ($l | length)]) as $m | $l | uncomment($m) end;
+def cu(pre; post): . as $l | if contains("<!--") | not then {t: $l, open: false} else uncomment(pre; post; 0) end;
+def bound: test("^[ ]{0,3}#{1,6}([ \t]|$)|^[ \t]*(?:[-*+]|[0-9]+[.)])[ \t]");
 def linehead: [scan("^[ \t]*(?:(?:[-*+]|[0-9]+[.)])[ \t]+)?(?:\\[[ xX]\\][ \t]+)?" + run) | .[0] | refs[]];
 def idend: "(?:[^A-Za-z0-9_-]|$)";
 def sibpat($id): "(?:前の?工程|前段)[ \t]*[（(][ \t]*" + $id + "[ \t]*[）),、]"
@@ -87,7 +88,7 @@ elif .fence != null then
 (if $f != null and ($f[0:1] == .fence[0:1]) and (($f | length) >= (.fence | length)) and ($l | test("^[ ]{0,3}[\\x60~]+[ \t]*$")) then .fence = null else . end)
 elif $f != null then flush | .fence = $f
 elif ($l | test("^[ ]{0,3}>")) or ($l | test("^[ \t]*$")) then flush
-else ($l | cu($pre; ahead($L; $k))) as $u | classify($u.t) | .cmt = $u.open
+else ($l | cu(if $l | bound then "" else $pre end; ahead($L; $k))) as $u | classify($u.t) | .cmt = $u.open
 end) | flush)
 | .d | map(select(. > 0)) | unique)} |
 .sig = ((((.number * 7919) % 1000000007) + ([.deps | to_entries[] | (((.key + 1) * .value * 104729) % 1000000007)] | add // 0)) % 1000000007)

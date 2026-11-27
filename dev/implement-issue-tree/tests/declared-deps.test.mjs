@@ -131,6 +131,10 @@ test('コードの中の <!-- はコメントの開始にしない', () => {
   assert.deepEqual(runFilter('`example\n<!--\n`\n\nDepends on #5'), [5], '複数行のコードスパンの中の <!-- は開始にしない')
   assert.deepEqual(runFilter('`a\n<!-- Depends on #7 -->\nb`\nDepends on #6'), [6], 'スパンの中のコメントの依存は数えず、後ろは数える')
   assert.deepEqual(runFilter('`x\n<!-- c --> y` <!-- Depends on #9 -->\nDepends on #3'), [3], 'スパンの後ろの本物のコメントは除く')
+  assert.deepEqual(runFilter('<!-- `example --> <!-- Depends on #5 --> `'), [], 'コメントの中のバッククォートは後ろのコメントの開始を隠さない')
+  assert.deepEqual(runFilter('<!-- ` --> <!-- Depends on #5 -->\nDepends on #3'), [3], 'コメントの中の単独のバッククォート')
+  assert.deepEqual(runFilter('text `\n- <!-- Depends on #5 --> example `'), [], 'リスト項目の開始で前の段落のコードスパンを切る')
+  assert.deepEqual(runFilter('text `\n## <!-- Depends on #5 --> example `'), [], '見出しの開始で前の段落のコードスパンを切る')
 })
 
 test('閉じていないコメントは本文の末尾まで除く（fail-closed にはしない）', () => {
