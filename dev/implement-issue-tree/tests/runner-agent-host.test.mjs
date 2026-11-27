@@ -563,8 +563,8 @@ test('killScriptsSync（LOW-11）: 実行中の spawnScript のプロセスグ�
 })
 
 // 孫の pid を書いたファイルを待って読む（孫か spawnScript の子が書く）。書かれなければ null
-async function readPid(file) {
-  for (let i = 0; i < 100 && !(existsSync(file) && readFileSync(file, 'utf8').trim() !== ''); i++) await new Promise((r) => setTimeout(r, 20))
+async function readPid(file, maxTries = 100) {
+  for (let i = 0; i < maxTries && !(existsSync(file) && readFileSync(file, 'utf8').trim() !== ''); i++) await new Promise((r) => setTimeout(r, 20))
   return existsSync(file) ? Number(readFileSync(file, 'utf8')) : null
 }
 const isAlive = (pid) => { try { process.kill(pid, 0); return true } catch { return false } }
@@ -575,13 +575,14 @@ test('spawnScript: 新しいセッションへ抜けた孫が標準出力を握�
   // stdout を継いだまま眠る（子が時間切れで先に止められても、孫の pid は残る）
   const pidFile = join(root, `ss-esc-${Math.random().toString(16).slice(2)}.pid`)
   const script = 'if (!fork()) { POSIX::setsid(); open(my $f, ">", $ARGV[0]); print $f $$; close $f; exec "sleep", "30" } sleep 30'
-  const p = spawnScript('perl', ['-MPOSIX', '-e', script, pidFile], { cwd: root, input: '', timeoutMs: 200, killGraceMs: 200 })
+  const p = spawnScript('perl', ['-MPOSIX', '-e', script, pidFile], { cwd: root, input: '', timeoutMs: 2000, killGraceMs: 200 })
   let timer
   let gc = null
   try {
-    gc = await readPid(pidFile)
+    // 遅い runner で perl が fork して pid を書く前に子が止められないよう、時間切れは 2 秒に置く（読み取りは最大 5 秒待つ）
+    gc = await readPid(pidFile, 250)
     assert.ok(gc, '孫が起動しない')
-    const deadline = new Promise((r) => { timer = setTimeout(() => r('hung'), 3000) })
+    const deadline = new Promise((r) => { timer = setTimeout(() => r('hung'), 8000) })
     const r = await Promise.race([p, deadline])
     assert.notEqual(r, 'hung', 'close を待ち続けて決着しない')
     assert.equal(r.timedOut, true)
