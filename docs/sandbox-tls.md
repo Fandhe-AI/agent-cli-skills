@@ -92,7 +92,7 @@ SKILL.md との二重管理になり乖離します。
 | `create-plan` | 不要 | コードベース調査と `_/local-plans/` へのファイル作成のみで完結 |
 | `update-docs` | 不要 | 差分検出と CLAUDE.md か AGENTS.md（ある方）の更新はローカルの `git log` / ファイル I/O のみで完結 |
 | `create-issue-tree` | 要（本スキルは主に API 経由） | `gh issue create` / `gh label create` / `gh api .../sub_issues` で Issue ツリーを新規作成 |
-| `update-issue-tree` | 要（本スキルは主に API 経由） | `gh issue create` / `gh issue edit` / `gh api .../sub_issues`（`scripts/reassign-sub-issue.sh` 経由含む）でツリーを更新 |
+| `update-issue-tree` | 要（本スキルは主に API 経由） | `gh issue create` / `gh issue edit` / `gh api .../sub_issues`（`scripts/reassign-sub-issue.sh`・`scripts/apply-owner-relabel.sh` 経由含む）でツリーを更新 |
 | `init-claude` | 要 | `.claude/` 体系の生成自体（Step 1〜3 の大半）はローカル完結だが、Step 3 の Skills 導入は `npx skills add Fandhe-AI/agent-cli-skills` の実行が主要フローに含まれ省略不可（任意ステップではない）。加えて Step 4「implement-issue-tree の動作前提を確認する」で `gh auth status` / `gh api .../sub_issues`（読み取りのみ）も要する |
 | `update-claude` | 要 | 既存 `.claude/` の調査・差分診断はローカル完結だが、Step 4-3「不足スキルを補完する」で不足スキルがある場合 `npx skills add Fandhe-AI/agent-cli-skills` の実行が主要フローに含まれ省略不可（任意ステップではない）。加えて Step 2-6「implement-issue-tree 前提診断」で `gh auth status` / `gh api .../sub_issues`（読み取りのみ）も要する |
 | `init-codex` | 要 | 体系の生成自体はローカル完結だが、Step 4-4「ワークフロースキルを導入する」の固定版 skills CLI による `add Fandhe-AI/agent-cli-skills`（`npx --yes "skills@<固定版>"`）の実行が主要フローに含まれ省略不可（任意ステップではない）。加えて前提確認で `gh auth status`（読み取りのみ）も要する |
