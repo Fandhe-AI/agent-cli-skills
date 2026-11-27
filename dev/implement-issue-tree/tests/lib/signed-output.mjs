@@ -277,14 +277,30 @@ function uniqueBySevenFields(nodes) {
   })
 }
 
+// 取得（page 0。label plan:issue-tree・-retry）の返却は封筒を欄に分けず envelopeJson（1 行 JSON の文字列）で受ける（Issue #893）。
+// 旧形式の欄（nonce・payload・sha256）で組まれた応答を、そのキーだけを集めた 1 行 JSON に変える。欄が欠けた応答は欠けたまま JSON にする。
+// envelopeJson を自分で持つ応答（新形式の異常系を試すテスト）・封筒も failure も無い応答はそのまま返す
+export function toFetchForm(v) {
+  if (v === null || typeof v !== 'object' || Array.isArray(v) || v instanceof Error || 'envelopeJson' in v) return v
+  const env = {}
+  for (const k of ['nonce', 'payload', 'sha256']) if (k in v && v[k] !== undefined) env[k] = v[k]
+  if (Object.keys(env).length === 0 && !('failure' in v)) return v
+  const out = { nodes: v.nodes }
+  if ('failure' in v) out.failure = v.failure
+  out.envelopeJson = Object.keys(env).length > 0 ? JSON.stringify(env) : ''
+  return out
+}
+
 // 既存テストの agent スタブが返していた `{ nodes }` を封筒つきに変える薄いアダプタ。nodes が配列でない・オブジェクト以外を含む・
 // 既に封筒の形のもの・null / Error はそのまま返す（ホストが封筒より前に検査する異常系を温存するため）。
 // optinTests の無いノードには、正直な取得エージェントが必ず写す第 7 欄（宣言なし = 空配列）を補う
 export function wrapTreeReply(prompt, value) {
   if (value === null || value === undefined || value instanceof Error) return value
   if (typeof value !== 'object' || !Array.isArray(value.nodes)) return value
-  if (['nonce', 'payload', 'sha256', 'failure'].some((k) => k in value)) return value
+  // ページ読み（--page）は従来の欄の形のまま。取得（page 0）だけ envelopeJson の形にする（Issue #893）
+  const form = /--page \d+/.test(String(prompt)) ? (x) => x : toFetchForm
+  if (['nonce', 'payload', 'sha256', 'failure', 'envelopeJson'].some((k) => k in value)) return form(value)
   if (value.nodes.some((n) => n === null || typeof n !== 'object' || Array.isArray(n))) return value
   const nodes = value.nodes.map((n) => ('optinTests' in n ? n : { ...n, optinTests: [] }))
-  return treeFetchReply(prompt, nodes, { digestNodes: uniqueBySevenFields(nodes) })
+  return form(treeFetchReply(prompt, nodes, { digestNodes: uniqueBySevenFields(nodes) }))
 }
