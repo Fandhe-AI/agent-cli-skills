@@ -6444,7 +6444,7 @@ e.length>0
 
 const H3={open:[],unknown:[],closed:[],ancestors:[],rejected:[]}
 
-const IL=new Set()
+const IM=new Set()
 {
 const a=Ue(Pc.nodes,new Set(Pc.nodes.map((n)=>n.number)))
 const b=a.slice(0,vZ)
@@ -6457,7 +6457,7 @@ const e=o4(Pc.nodes)
 const f=e.slice(0,vZ)
 if(e.length>f.length){
 
-for(const d of e.slice(vZ))IL.add(d)
+for(const d of e.slice(vZ))IM.add(d)
 log(`⚠️ ツリー内の closed な前提が上限 ${vZ} 件を超えるため、超過分は state を取得せず完了と扱わない（fail-closed）`)
 }
 let g=null
@@ -6509,8 +6509,8 @@ log(`⚠️ ツリー外前提の state 取得（チャンク ${b + 1}・${a} �
 }
 Object.assign(H3,V2(a,c,g,d))
 const i=Jw(f,c,d)
-for(const d of[...H3.rejected, ...i.rejected, ...i.unknown])IL.add(d)
-if(IL.size>0)log(`closed の前提のうち not planned / duplicate で閉じた（または理由を取得できない）ものは完了と扱わない: ${[...IL].sort((a, b) => a - b).map((d) => `#${d}`).join(', ')}`)
+for(const d of[...H3.rejected, ...i.rejected, ...i.unknown])IM.add(d)
+if(IM.size>0)log(`closed の前提のうち not planned / duplicate で閉じた（または理由を取得できない）ものは完了と扱わない: ${[...IM].sort((a, b) => a - b).map((d) => `#${d}`).join(', ')}`)
 
 if(H3.ancestors.length>0)log(`ツリー外の前提のうちルートの祖先 ${H3.ancestors.map((d) => `#${d}`).join(', ')} は待たない`)
 if(H3.unknown.length>0)log(`⚠️ ツリー外の前提 ${H3.unknown.map((d) => `#${d}`).join(', ')} の state を取得できなかった。open 扱いで待つ（fail-closed）`)
@@ -8820,7 +8820,7 @@ for(const d of b1)lH.add(d)
 
 const hz=new Map()
 const fb=(a,d)=>{
-if(a.state!=='open'|| !IL.has(d))return
+if(a.state!=='open'|| !IM.has(d))return
 if(!hz.has(a.number))hz.set(a.number,new Set())
 hz.get(a.number).add(d)
 }

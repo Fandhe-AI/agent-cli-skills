@@ -344,7 +344,7 @@ for (const [name, repo, repoView] of [
     placeStub(ctx, `printf 'ARGS'; printf ' %s' "$@"; printf '\\n'\n`)
     const r = runFence(ctx, fill(step9Fence(), ROOT, ctx.skillDir))
     assert.equal(r.status, 0, r.stderr)
-    assert.equal(r.stdout, `ARGS --root ${ROOT} --repo ${repo.host}/${repo.slug} --rejected\nARGS --root ${ROOT} --repo ${repo.host}/${repo.slug} --offset 0 --max-bytes 16000\n`, 'gh api repos/{owner}/{repo} の host/owner/repo を渡していない（--rejected の呼び出しも同じ値）')
+    assert.equal(r.stdout, `ARGS --root ${ROOT} --repo ${repo.host}/${repo.slug} --rejected --max-bytes 6000\nARGS --root ${ROOT} --repo ${repo.host}/${repo.slug} --offset 0 --max-bytes 16000\n`, 'gh api repos/{owner}/{repo} の host/owner/repo を渡していない（--rejected の呼び出しも同じ値）')
     assert.ok(!ghCalls(ctx).some((a) => a[0] === 'repo'), 'gh repo view を呼んだ')
     // 実物の写しでも、gh api 側のリポジトリで数える（gh repo view 側の値で読むと偽 gh が別リポジトリとして拒否する）
     const ctx2 = setup(db)
@@ -442,7 +442,7 @@ test('Step 9 のフェンスは写しの終了コード（0・2・3）をその�
     const r = runFence(ctx, fill(step9Fence(), ROOT, ctx.skillDir))
     assert.equal(r.status, code, r.stderr)
     // 初回のページ（PAGE_OFFSET=0）では --rejected の呼び出しが先に 1 回入る（却下・取りやめの前提の棚卸し。失敗しても本体の呼び出しは続く）
-    assert.equal(r.stdout, `ARGS --root ${ROOT} --repo github.com/o/r --rejected\nARGS --root ${ROOT} --repo github.com/o/r --offset 0 --max-bytes 16000\n`)
+    assert.equal(r.stdout, `ARGS --root ${ROOT} --repo github.com/o/r --rejected --max-bytes 6000\nARGS --root ${ROOT} --repo github.com/o/r --offset 0 --max-bytes 16000\n`)
     if (code !== 0) assert.match(r.stderr, new RegExp(`rejected=unmeasured exit=${code}`))
     if (code !== 0) assert.match(r.stderr, new RegExp(`exit=${code}`))
   }

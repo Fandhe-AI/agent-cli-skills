@@ -2040,14 +2040,15 @@ test('(r4) --rejected: state_reason の欄が無い応答は解消済みとし�
   }
 })
 
-test('(r5) --rejected は --max-bytes・--offset と一緒に使えない（gh を呼ばず exit 1）', () => {
+test('(r5) --rejected --max-bytes はページ分割し（offset・shown・next）、--offset だけは exit 1', () => {
   const ctx = setup(rejectedDb())
   try {
-    for (const extra of [['--max-bytes', '2000'], ['--max-bytes', '2000', '--offset', '0']]) {
-      const r = run(ctx, { args: [...REJECTED_ARGS, ...extra] })
-      assert.equal(r.status, 1)
-    }
-    assert.equal(ghCalls(ctx).length, 0)
+    const r = run(ctx, { args: [...REJECTED_ARGS, '--max-bytes', '1024'] })
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stdout, /result=ok root=\d+ rejected=3 repo=\S+ offset=0 shown=3 next=end\n$/)
+    assert.equal(r.stdout.split('\n').filter((l) => l.startsWith('{')).length, 3, '行が重複・欠落している')
+    assert.equal(run(ctx, { args: [...REJECTED_ARGS, '--offset', '0'] }).status, 1)
+    assert.equal(run(ctx, { args: [...REJECTED_ARGS, '--max-bytes', '1024', '--offset', '3'] }).status, 3)
   } finally {
     cleanup(ctx)
   }

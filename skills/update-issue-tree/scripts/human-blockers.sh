@@ -19,7 +19,8 @@
 #                Bash ツールの出力上限（24,000 バイト）を超えて末尾の件数行が読めなくなるのを避けるために使う
 #   --offset     ページの開始位置（並べた行の 0 始まりの番号）。--max-bytes が無いときは指定できない（exit 1）。省略時は 0
 #   --rejected   別モード（Issue #923）。人手 issue ではなく、却下・取りやめで閉じた前提（下の「--rejected モード」）を数える。
-#                --max-bytes・--offset とは一緒に使えない（exit 1）。引数なしの出力はこのモードの追加でバイト単位で変わらない
+#                --max-bytes を足すと前提の行を 1 ページの上限バイト数で切り、最後の行に offset=・shown=・next= を足す
+#                （--offset は --max-bytes と一緒に指定する。人手の行のページ分割と同じ規則）。引数なしの出力はバイト単位で変わらない
 #
 # 数え方:
 #   0. ルート: sub_issues を辿る前に issues/<root> を 1 回読み、下の「個別の issue の応答の照合」と同じ REPO_DEF で
@@ -213,8 +214,6 @@ if [[ "${HAVE_MAX}" -eq 1 ]]; then
 else
   [[ "${HAVE_OFFSET}" -eq 0 ]] || die 1 "--offset は --max-bytes と一緒に指定する。${USAGE}"
 fi
-[[ "${REJECTED}" -eq 0 || ( "${HAVE_MAX}" -eq 0 && "${HAVE_OFFSET}" -eq 0 ) ]] \
-  || die 1 "--rejected は --max-bytes・--offset と一緒に指定できない。${USAGE}"
 HOST="${REPO%%/*}"
 SLUG="${REPO#*/}"
 case "${SLUG##*/}" in
@@ -451,9 +450,34 @@ if [[ "${REJECTED}" -eq 1 ]]; then
   COUNT=0
   if [[ -n "${REJ}" ]]; then
     COUNT=$(printf '%s\n' "${REJ}" | jq -s 'length') || die 3 "前提の行を数えられません。"
-    printf '%s\n' "${REJ}"
+    [[ "${HAVE_MAX}" -eq 1 ]] || printf '%s\n' "${REJ}"
   fi
-  echo "result=ok root=${ROOT_NUMBER} rejected=${COUNT} repo=${REPO}"
+  if [[ "${HAVE_MAX}" -eq 0 ]]; then
+    echo "result=ok root=${ROOT_NUMBER} rejected=${COUNT} repo=${REPO}"
+    exit 0
+  fi
+  # ページ分割（--max-bytes あり）。人手の行のページ分割と同じ規則で、offset 番目から上限を超える手前までを出す
+  if [[ "${OFFSET}" -gt 0 && "${OFFSET}" -ge "${COUNT}" ]]; then
+    die 3 "--offset ${OFFSET} が前提の数 ${COUNT} 以上です。offset 0 からやり直してください。"
+  fi
+  RSHOWN=$(printf '%s\n' "${REJ}" | jq -Rn --arg o "${OFFSET}" --arg m "${MAX_BYTES}" '
+      [inputs | select(length > 0)] as $l | ($o | tonumber) as $o | ($m | tonumber) as $m
+      | reduce $l[$o:][] as $x ({n: 0, b: 0, stop: false};
+          if .stop then .
+          else (($x | utf8bytelength) + 1) as $s
+            | if .n > 0 and .b + $s > $m then .stop = true else .n += 1 | .b += $s end
+          end)
+      | .n') || die 3 "ページに載せる行数を求められません。"
+  [[ "${RSHOWN}" =~ ^[0-9]+$ ]] || die 3 "ページに載せる行数が想定の形ではありません。"
+  if [[ "${RSHOWN}" -gt 0 ]]; then
+    RPAGE=$(printf '%s\n' "${REJ}" | jq -Rrn --arg o "${OFFSET}" --arg n "${RSHOWN}" \
+      '($o | tonumber) as $o | ($n | tonumber) as $n | [inputs | select(length > 0)] | .[$o:$o + $n][]') || die 3 "ページの行を切り出せません。"
+    [[ -n "${RPAGE}" ]] || die 3 "ページの行が空です。"
+    printf '%s\n' "${RPAGE}"
+  fi
+  RNEXT=$((OFFSET + RSHOWN))
+  if [[ "${RNEXT}" -ge "${COUNT}" ]]; then RNEXT=end; fi
+  echo "result=ok root=${ROOT_NUMBER} rejected=${COUNT} repo=${REPO} offset=${OFFSET} shown=${RSHOWN} next=${RNEXT}"
   exit 0
 fi
 
