@@ -152,14 +152,14 @@ function treeOversizeCounts(failure) {
   return m === null ? null : { pages: Number(m[1]), nodes: Number(m[2]) }
 }
 
-// exit 7 の停止理由の付け足し。取り直さない理由と、親の分け方の案内を固定語彙で常に出す（上限は host 定数から出し、stderr の値は使わない）
+// exit 7 の停止理由の付け足し。取り直したかどうかに依存しない方針の記述にする（Issue #982。2 回目で当たる場合や、title だけが食い違って続行する場合にも事実と合う）。「停止した」「取り直さずに」と経過は書かない。親の分け方の案内を固定語彙で常に出す（上限は host 定数から出し、stderr の値は使わない）
 function treeFetchOversizeSuffix(failure) {
   const c = treeOversizeCounts(failure)
   const scale = c === null ? `上限 ${TREE_MAX_PAGES} ページ` : `${c.pages} ページ・${c.nodes} ノード、上限 ${TREE_MAX_PAGES} ページ`
-  return `。ツリーが取得の上限を超える（${scale}）。取り直しても同じ理由になるため取り直さずに停止した。最上位の親ではなく、実装したい Phase の親など直下の子を parent に指定し、親を分けて実行する`
+  return `。ツリーが取得の上限を超える（${scale}）。exit 7 は取り直しても同じ理由になるため、exit 7 では取り直さない。最上位の親ではなく、実装したい Phase の親など直下の子を parent に指定し、親を分けて実行する`
 }
 
-// ページ読み（--page）の exit 7（1 出力が大きすぎる）の付け足し。ページ読みは取得と違い 2 回目まで取り直すので「停止した」とは書かず、30 ページ上限・親の分け方の案内も付けない
+// ページ読み（--page）の exit 7（1 出力が大きすぎる）の付け足し。ページ読みは取得と違い 2 回目まで取り直すので、exit 7 の方針（取り直さない）は書かず、30 ページ上限・親の分け方の案内も付けない
 function treeFetchPageOversizeSuffix(attempt) {
   return attempt < 2 ? '。1 ページの出力が大きすぎる。1 回だけ取り直す' : '。1 ページの出力が大きすぎる状態が取り直しても解消しなかった'
 }
@@ -343,7 +343,7 @@ async function fetchTreePages(main, mainNonce, inputSha) {
   }
 }
 
-// ツリー取得（Issue #667・#668）。failure の exit 7（規模超過）は決定的なので取り直さず 1 回目で止める（Issue #895。ページ読み fetchTreePages の --page の exit 7 と封筒の pages 範囲外の取り直しは変えない）。取得直後に畳み込み → 型の検査 → 封筒の照合 → 件数・ダイジェストの照合 → 完全性検査の順で行い、失敗したら 1 回だけ取り直す。検査を依存宣言の抽出などの agent より前に置き、不完全なツリーのまま後続 agent を無駄に起動しない。 title だけの不一致（titleMismatch）は構造検証・完全性検査を通ったものに限り 1 回取り直し、再度でも残れば警告つきで続行する（Issue #687）。
+// ツリー取得（Issue #667・#668）。failure の exit 7（規模超過）は決定的なので取り直さず、その試行（1 回目でも 2 回目でも）で打ち切る（Issue #895。ページ読み fetchTreePages の --page の exit 7 と封筒の pages 範囲外の取り直しは変えない）。取得直後に畳み込み → 型の検査 → 封筒の照合 → 件数・ダイジェストの照合 → 完全性検査の順で行い、失敗したら 1 回だけ取り直す。検査を依存宣言の抽出などの agent より前に置き、不完全なツリーのまま後続 agent を無駄に起動しない。 title だけの不一致（titleMismatch）は構造検証・完全性検査を通ったものに限り 1 回取り直し、再度でも残れば警告つきで続行する（Issue #687）。
 // 封筒の pages が 2 以上なら fetchTreePages（ページごとの検証済み断片の連結）へ進む（Issue #690）。戻り値: { nodes, attempts, folded, titleMismatch, pages, repo }（folded は採用した試行で畳んだ記録。repo は照合済みの封筒のツリーのリポジトリで、形式は未検査）
 async function fetchTree() {
   let lastReason = ''

@@ -24,7 +24,7 @@ async function stopRun(reply) {
     leaves: [2, 3],
     override: (label, _o, prompt) => {
       labels.push(label)
-      return isTree(label) ? reply(prompt) : undefined
+      return isTree(label) ? reply(prompt, label) : undefined
     },
   }).catch((e) => { err = e })
   return { err, labels }
@@ -57,7 +57,8 @@ test('failure だけの stub（exit 7・固定文）: ラベル 1 回・文面�
   const { err, labels } = await stopRun(failing({ exitCode: 7, stderr }))
   assert.deepEqual(labels.filter(isTree), ['plan:issue-tree'])
   assert.match(err.message, /31 ページ・4600 ノード、上限 30 ページ/)
-  assert.match(err.message, /取り直さずに停止した/)
+  assert.match(err.message, /exit 7 では取り直さない/)
+  assert.doesNotMatch(err.message, /取り直さずに停止した/)
 })
 
 test('数値が抜けない stderr でも 1 回で止まり、上限と案内は出てページ数は出ない', async () => {
@@ -93,8 +94,30 @@ test('対照: exit 5・exit 6 は従来どおり 2 回試す', async () => {
 
 test('exit 7 の停止には treeFetchEpoch の再開案内を付けず、他の取得エラーには従来どおり付ける', async () => {
   const over = await stopRun(failing({ exitCode: 7, stderr: 'fetch-tree: ツリーが大きすぎる（31 ページ > 上限 30・4600 ノード）' }))
-  assert.match(over.err.message, /取り直さずに停止した/)
+  assert.match(over.err.message, /exit 7 では取り直さない/)
+  assert.doesNotMatch(over.err.message, /取り直さずに停止した/)
   assert.doesNotMatch(over.err.message, /treeFetchEpoch|resumeFromRunId/)
   const other = await stopRun(failing({ exitCode: 5, stderr: '' }))
   assert.match(other.err.message, /treeFetchEpoch/)
 })
+
+// Issue #982: 1 回目が別の理由で失敗し、取り直した 2 回目で exit 7 に当たる場合。文言は取り直した事実と矛盾してはならない
+// （「取り直さずに停止した」と書かない）。方針（exit 7 では取り直さない）と規模・親の分け方だけを述べる。
+const OVER = { exitCode: 7, stderr: 'fetch-tree: ツリーが大きすぎる（31 ページ > 上限 30・4600 ノード）' }
+const FIRST_FAILURES = {
+  'exit 5': (p) => treeFetchReply(p, [], { failure: { exitCode: 5, stderr: '' } }),
+  '封筒の不備': (p) => treeFetchReply(p, [], { sha256: 'bad' }),
+  'エージェントの例外': () => { throw new Error('agent crashed') },
+}
+for (const [name, first] of Object.entries(FIRST_FAILURES)) {
+  test(`1 回目が ${name} で 2 回目に exit 7: 取り直した事実と矛盾する文言を出さない`, async () => {
+    const { err, labels } = await stopRun((p, label) => (label === 'plan:issue-tree' ? first(p) : treeFetchReply(p, [], { failure: OVER })))
+    assert.deepEqual(labels.filter(isTree), ['plan:issue-tree', 'plan:issue-tree-retry'])
+    assert.match(err.message, /exit 7/)
+    assert.match(err.message, /31 ページ・4600 ノード、上限 30 ページ/)
+    assert.match(err.message, /Phase の親/)
+    assert.match(err.message, /exit 7 では取り直さない/)
+    assert.doesNotMatch(err.message, /取り直さずに停止した|1 回だけ取り直す|取り直しても解消しなかった/)
+    assert.doesNotMatch(err.message, /treeFetchEpoch|resumeFromRunId/)
+  })
+}
