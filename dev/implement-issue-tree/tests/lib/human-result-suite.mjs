@@ -33,13 +33,13 @@ case "$r" in
   */issues/*/comments)
     n=\${r%/comments}; n=\${n##*/}
     [ ! -f "$dir/fail_comments_$n" ] || { echo '{"message":"Server Error"}'; exit 1; }
-    for f in "$dir"/comments_\${n}_p*.json; do [ -f "$f" ] && jq -r "$jqf" "$f" || true; done
+    for f in "$dir"/comments_\${n}_p*.json; do [ -f "$f" ] && \${HR_JQ:-jq} -r "$jqf" "$f" || true; done
     ;;
   */issues/*)
     n=\${r##*/}
     [ ! -f "$dir/fail_issue_$n" ] || { echo '{"message":"Not Found"}'; exit 1; }
     [ -f "$dir/issue_$n.json" ] || { echo '{"message":"Not Found"}'; exit 1; }
-    jq -r "$jqf" "$dir/issue_$n.json"
+    \${HR_JQ:-jq} -r "$jqf" "$dir/issue_$n.json"
     ;;
   *) echo "stub: 未対応 $route" >&2; exit 64 ;;
 esac
@@ -68,11 +68,11 @@ function makeStub() {
 let nextId = 1000
 const cm = (login, body, { assoc = 'MEMBER', id } = {}) => ({ id: id ?? nextId++, user: { login }, author_association: assoc, body })
 
-function run(bash, stub, args) {
+function run(bash, stub, args, extraEnv = {}) {
   const cfg = trackTmp(mkdtempSync(join(tmpdir(), 'human-result-cfg-')))
   return spawnSync(bash, [SCRIPT, ...args], {
     encoding: 'utf8',
-    env: { PATH: `${join(stub.dir, 'bin')}:${process.env.PATH}`, GH_HR_DIR: stub.dir, GH_TOKEN: '', GH_CONFIG_DIR: cfg, HOME: cfg },
+    env: { PATH: `${join(stub.dir, 'bin')}:${process.env.PATH}`, GH_HR_DIR: stub.dir, GH_TOKEN: '', GH_CONFIG_DIR: cfg, HOME: cfg, ...extraEnv },
   })
 }
 const base = (nums = '5') => ['--nonce', NONCE, '--repo', REPO, '--numbers', nums]
@@ -87,7 +87,11 @@ function parse(r) {
 const verdictOf = (r, k = 0) => parse(r).entries[k]
 
 export function registerHumanResultTests(bash) {
-  const t = (name, fn) => test(`human-result.sh [${bash}] ${name}`, { skip: haveJq ? false : 'jq が無い' }, fn)
+  const t = (name, optsOrFn, maybeFn) => {
+    const [opts, fn] = typeof optsOrFn === 'function' ? [{}, optsOrFn] : [optsOrFn, maybeFn]
+    const skip = !haveJq ? 'jq が無い' : opts.skip || false
+    return test(`human-result.sh [${bash}] ${name}`, { skip }, fn)
+  }
 
   t('最新の厳密な成功は success（comment id が一致し、封筒と入力の束縛が独立計算と一致する）', () => {
     const s = makeStub(); s.issue(5)
@@ -211,5 +215,10 @@ export function registerHumanResultTests(bash) {
 
   t('gojq があれば同じ fixture を gojq でも流して同じ結果になる', { skip: toolExists('gojq') ? false : 'gojq が無い' }, () => {
     assert.ok(existsSync(LIB))
+    const s = makeStub(); s.issue(5)
+    s.comments(5, [[cm('alice', '結果: 成功', { id: 41 }), cm('alice', '結果: 失敗', { id: 42 })]])
+    const viaJq = parse(run(bash, s, base()))
+    const viaGojq = parse(run(bash, s, base(), { HR_JQ: 'gojq' }))
+    assert.deepEqual(viaGojq, viaJq)
   })
 }
