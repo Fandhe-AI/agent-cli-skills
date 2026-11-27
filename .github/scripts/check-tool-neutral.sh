@@ -59,9 +59,20 @@ function flush() {
   raw = ""; first = ""; intok = 0
 }
 function tok(s,   n, i, c, nx) {
-  n = length(s); out = ""; raw = ""; first = ""; intok = 0; q = ""
+  n = length(s); out = ""; raw = ""; first = ""; intok = 0; q = ""; depth = 0
   for (i = 1; i <= n; i++) {
     c = substr(s, i, 1)
+    # 二重引用符内の $( ... ) は引用の外のコマンドとして独立に検査する。閉じ括弧で引用に戻る。
+    if (q == "\"" && c == "$" && substr(s, i + 1, 1) == "(") {
+      flush(); out = out "$("; sq[depth] = q; pc[depth] = 0; depth++; q = ""; i++; continue
+    }
+    if (depth > 0 && q == "") {
+      if (c == "(") pc[depth - 1]++
+      else if (c == ")") {
+        if (pc[depth - 1] > 0) pc[depth - 1]--
+        else { flush(); out = out c; depth--; q = sq[depth]; continue }
+      }
+    }
     if (q == "" && (c == " " || c == "\t")) { flush(); out = out c; continue }
     if (q == "" && index(";&|<>()", c) > 0) { flush(); out = out c; continue }
     if (c == "`" && q != "\047") { flush(); q = ""; out = out c; continue }
@@ -71,7 +82,7 @@ function tok(s,   n, i, c, nx) {
       intok = 1; i++; continue
     }
     intok = 1; raw = raw c
-    if (q == "" && c == "=" && raw ~ /^[A-Za-z_][A-Za-z0-9_]*=$/) { first = ""; continue }
+    if (q == "" && c == "=" && raw ~ /^-{0,2}[A-Za-z_][A-Za-z0-9_-]*=$/) { first = ""; continue }
     if (q == "") { if (c == "\"" || c == "\047" || c == "`") { q = c; continue } }
     else if (c == q) { q = ""; continue }
     if (length(first) < 3) first = first c
@@ -79,17 +90,20 @@ function tok(s,   n, i, c, nx) {
   flush()
   return out
 }
+# 行頭の空白と Markdown の引用マーカー（>）を読み飛ばしてフェンス記号列を返す。
+# frest に記号列の直後の残りを入れる。
 function fencerun(s,   m) {
-  if (!match(s, /^[ \t]*(```+|~~~+)/)) return ""
-  m = substr(s, RSTART, RLENGTH); sub(/^[ \t]*/, "", m)
+  frest = ""
+  if (!match(s, /^[ \t>]*(```+|~~~+)/)) return ""
+  m = substr(s, RSTART, RLENGTH); sub(/^[ \t>]*/, "", m)
+  frest = substr(s, RLENGTH + 1)
   return m
 }
 {
   run = fencerun($0)
   if (run != "") {
     if (!fence) { fence = 1; fchar = substr(run, 1, 1); flen = length(run); print; next }
-    rest = $0; sub(/^[ \t]*[`~]+/, "", rest)
-    if (substr(run, 1, 1) == fchar && length(run) >= flen && rest ~ /^[ \t]*$/) { fence = 0; print; next }
+    if (substr(run, 1, 1) == fchar && length(run) >= flen && frest ~ /^[ \t]*$/) { fence = 0; print; next }
   }
 }
 fence { print tok($0); next }

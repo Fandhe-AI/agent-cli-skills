@@ -167,6 +167,11 @@ class CheckToolNeutralTest(unittest.TestCase):
             "fence_long_not_closed_by_short": '````bash\n```\nbash skills/x/scripts/a.sh\n````\n',
             "fence_tilde_not_closed_by_backtick": '~~~bash\n```\nbash skills/x/scripts/a.sh\n~~~\n',
             "fence_abs_then_rel": '```bash\nbash "/opt/a b/c" skills/x/scripts/a.sh\n```\n',
+            "fence_dq_subst_rel": '```bash\nresult="$(bash skills/x/scripts/a.sh)"\n```\n',
+            "fence_dq_subst_nested": '```bash\necho "a $(echo "$(bash skills/x/scripts/a.sh)") b"\n```\n',
+            "fence_opt_rel": '```bash\ntool --file=skills/x/scripts/a.sh\n```\n',
+            "fence_backtick_not_closed_by_tilde_tail": '```bash\n```~\nbash skills/x/scripts/a.sh\n```\n',
+            "quote_fence_rel": '> ```bash\n> bash skills/x/scripts/a.sh\n> ```\n',
             "prose_abs_then_rel_backtick": "`/opt/tools or skills/x/scripts/a.sh to use`\n",
         }
         for name, text in cases.items():
@@ -225,6 +230,11 @@ class CheckToolNeutralTest(unittest.TestCase):
             '`bash "../shared skills/x/scripts/a.sh"`',
             '`"../shared skills/x/scripts/a.sh"`',
             '```bash\nbash "../shared skills/x/scripts/a.sh"\n```',
+            '```bash\ntool --file="/opt/shared skills/x/scripts/a.sh"\n```',
+            '`tool --file="/opt/shared skills/x/scripts/a.sh"`',
+            '> ```bash\n> bash "/opt/shared skills/x/scripts/a.sh"\n> ```',
+            '```bash\nr="$(bash "/opt/a b/skills/x/scripts/a.sh")"\n```',
+            '```bash\nr="$(bash /opt/x/a.sh)"\n```',
         ]
         for line in lines:
             with self.subTest(line):
