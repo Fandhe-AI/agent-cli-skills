@@ -122,7 +122,7 @@ const R4={
 4:'スクリプトが無い・読めない（launcher）、または一時ディレクトリ・ファイルの作成・読み書き・--dir の検証の失敗（TMPDIR を確認）',
 5:'gh の失敗または応答が想定外の形（権限・API 障害・レート制限・存在しない issue）',
 6:'不完全（子の件数が subIssuesTotal と不一致、または番号の重複）',
-7:'出力過大（ページ数が 30 を超える、または 1 回の出力が上限超過。取り直しても解消しない）',
+7:'出力過大（ページ数が 30 を超える、または 1 回の出力が上限超過。取り直しても解消しないため取り直さず 1 回目で停止する）',
 }
 
 
@@ -140,11 +140,32 @@ function Xl(a,b){
 return a<2?'。1 回だけ取り直す':`。取り直しても解消しなかった。${b}`
 }
 
+
+function $v(a){
+return t4(a).exitCode===7
+}
+
+
+function Ku(a){
+const b=we(a?.stderr)?a.stderr:''
+const m= /ツリーが大きすぎる（(\d{1,4}) ページ > 上限 \d{1,4}・(\d{1,7}) ノード）/.exec(b)
+return m===null?null:{pages:Number(m[1]),nodes:Number(m[2])}
+}
+
+
+function hm(a){
+const c=Ku(a)
+const b=c===null?`上限 ${NP} ページ`:`${c.pages} ページ・${c.nodes} ノード、上限 ${NP} ページ`
+return`。ツリーが取得の上限を超える（${b}）。取り直しても同じ理由になるため取り直さずに停止した。最上位の親ではなく、実装したい Phase の親など直下の子を parent に指定し、親を分けて実行する`
+}
+
 function cl(a,b){
 const d=t4(a)
 const c=d.numbers.length>0?`、該当 ${d.numbers.map((n) => `#${n}`).join(' ')}`:''
 const e=d.exitCode===null?'':`exit ${d.exitCode}: `
-return`fetch-tree.sh が失敗（${e}${d.meaning}${c}）${d.excerpt === '' ? '' : `: ${d.excerpt}`}`+
+const f=`fetch-tree.sh が失敗（${e}${d.meaning}${c}）${d.excerpt === '' ? '' : `: ${d.excerpt}`}`
+if($v(a))return f+hm(a)
+return f+
 Xl(b,'終了コードの意味に従い原因を除く（exit 5 なら gh の認証・権限・API 状態、exit 7 ならツリー規模）。手元で scripts/fetch-tree.sh を実行して確かめる')
 }
 
@@ -323,7 +344,7 @@ log(`⚠️ （試行 ${e}）${a}`)
 continue
 }
 const i=g4(g,e)
-if(i!==''){a=i;log(`⚠️ （試行 ${e}）${a}`);continue}
+if(i!==''){a=i;log(`⚠️ （試行 ${e}）${a}`);if($v(g?.failure))break;continue}
 
 const j=g.payload
 if(j!==null&&typeof j==='object'&& !Array.isArray(j)){
@@ -3729,7 +3750,7 @@ const aG={
 'merge-gate.sh':'f8767ebe8a8a47f9968a15d115d5be0c86ba5b41d66d1e5246db6b25f98e4efd',
 'worktree-remove.sh':'2163e8a9e14dabf22f6266f3063c6937cf3d0beb07c0b17982c59b4d814f0142',
 'recover-prep.sh':'f78b4061247e5933d8b1cfb36ba905b17d188a672da28293d4cd9b8fd319da70',
-'fetch-tree.sh':'d25a5164f490af9a0f6044cc685c1df0056d41bbb9de717387d8e06ebcf3af22',
+'fetch-tree.sh':'8c1730cf6b035e265a29dcb91cd1cd59212a4627af54a6b6ed7dec9ac55284db',
 'declared-deps.sh':'0f5638ec07fe83ff6672a2a08ac475549ffb22b8eac63c7139d983d55a97e412',
 'repo-scan.sh':'e3c277387f0d639ad901c8ec57482c2b7a6e06328364fbc9e0c77f1517fefb51',
 }

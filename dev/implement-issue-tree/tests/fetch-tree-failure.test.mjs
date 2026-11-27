@@ -122,10 +122,10 @@ test('検査値の不一致・完全性検査の失敗も、1 回目のログに
 })
 
 test('封筒なし・nodes なしの failure でも「封筒の欠落」「nodes が無い」に化けず failure 理由が出る', async () => {
-  const noNodes = (p) => { const r = treeFetchReply(p, [], { failure: { exitCode: 7, stderr: '' } }); delete r.nodes; return r }
+  const noNodes = (p) => { const r = treeFetchReply(p, [], { failure: { exitCode: 6, stderr: '' } }); delete r.nodes; return r }
   const { logs } = await logsOf(noNodes, honest)
   const line = logs.find((l) => l.includes('試行 1'))
-  assert.match(line, /exit 7/)
+  assert.match(line, /exit 6/)
   assert.doesNotMatch(line, /nodes 配列が無い|missing/)
 })
 
