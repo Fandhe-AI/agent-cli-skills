@@ -347,6 +347,7 @@ async function fetchTreePages(main, mainNonce, inputSha) {
 // 封筒の pages が 2 以上なら fetchTreePages（ページごとの検証済み断片の連結）へ進む（Issue #690）。戻り値: { nodes, attempts, folded, titleMismatch, pages, repo }（folded は採用した試行で畳んだ記録。repo は照合済みの封筒のツリーのリポジトリで、形式は未検査）
 async function fetchTree() {
   let lastReason = ''
+  let noResume = false
   let titleFallback = null
   const inputSha = treeFetchInputSha256(parent, repoArg)
   let retryHint = ''
@@ -365,7 +366,7 @@ async function fetchTree() {
       continue
     }
     const problem = treeReplyProblem(result, attempt)
-    if (problem !== '') { lastReason = problem; log(`⚠️ （試行 ${attempt}）${lastReason}`); if (treeFetchNoRetry(result?.failure)) break; continue }
+    if (problem !== '') { lastReason = problem; log(`⚠️ （試行 ${attempt}）${lastReason}`); if (treeFetchNoRetry(result?.failure)) { noResume = true; break }; continue }
     // 封筒は envelopeJson の 1 行 JSON だけを真実の源にする（Issue #893）。parse して従来の形へ戻し、旧形式の欄は読まない
     const parsedEnv = parseTreeEnvelopeJson(result.envelopeJson)
     if (!parsedEnv.ok) {
@@ -424,7 +425,10 @@ async function fetchTree() {
     log(`⚠️ （試行 ${attempt}）${lastReason}`)
   }
   if (titleFallback) { log('⚠️ 取り直しに失敗したため、試行 1 の構造検証済みノード（title の一部が違う可能性）で続行する'); return titleFallback }
-  throw new Error(lastReason)
+  // exit 7 の停止は取り直しても同じ上限に当たるので、呼び出し側が付ける treeFetchEpoch の再開案内は矛盾する。付けない目印を載せる
+  const stop = new Error(lastReason)
+  if (noResume) stop.noResumeHint = true
+  throw stop
 }
 
 // args は string で渡される場合がある（Workflow args の string 防御）。
@@ -6476,7 +6480,7 @@ for (const [k, v] of Object.entries(savedItems)) if (Array.isArray(v?.planPolicy
 
 // Tree フェーズ: ツリー取得 → 外部チェック観測・構成確定の順で実行する。
 phase('Tree')
-const treeFetch = await fetchTree().catch((e) => { throw new Error(errText(e) + TREE_RESUME_HINT) })
+const treeFetch = await fetchTree().catch((e) => { throw new Error(errText(e) + (e?.noResumeHint === true ? '' : TREE_RESUME_HINT)) })
 const tree = { nodes: treeFetch.nodes }
 // repo-scan.sh の束縛先（Issue #808）: args.repo、無ければツリー取得の封筒のリポジトリ（fetch-tree.sh がルートの repository_url から解決）。カレントが別のリポジトリでもツリーと同じリポジトリを走査する。repoArg は上書きしない（base-merge・merge-gate は args.repo だけに束縛する）。形式不正なら '' で repo-scan.sh を呼ばない（観測は未観測、対象外ラベルは全 open ノード待機）
 const scanRepo = repoArg || (isValidRepoSlug(treeFetch.repo) ? treeFetch.repo : '')

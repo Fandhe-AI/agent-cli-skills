@@ -90,3 +90,11 @@ test('対照: exit 5・exit 6 は従来どおり 2 回試す', async () => {
     assert.match(err.message, /取り直しても解消しなかった/)
   }
 })
+
+test('exit 7 の停止には treeFetchEpoch の再開案内を付けず、他の取得エラーには従来どおり付ける', async () => {
+  const over = await stopRun(failing({ exitCode: 7, stderr: 'fetch-tree: ツリーが大きすぎる（31 ページ > 上限 30・4600 ノード）' }))
+  assert.match(over.err.message, /取り直さずに停止した/)
+  assert.doesNotMatch(over.err.message, /treeFetchEpoch|resumeFromRunId/)
+  const other = await stopRun(failing({ exitCode: 5, stderr: '' }))
+  assert.match(other.err.message, /treeFetchEpoch/)
+})

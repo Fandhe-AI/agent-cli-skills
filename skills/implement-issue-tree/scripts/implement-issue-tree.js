@@ -347,84 +347,88 @@ await bY(e)
 
 async function Vx(){
 let a=''
-let b=null
-const c=Oa(_0,$X)
-let d=''
-for(let e=1;e<=2;e++){
-const f=d
-d=''
-let g=null
-let h=''
+let b=false
+let c=null
+const d=Oa(_0,$X)
+let e=''
+for(let f=1;f<=2;f++){
+const g=e
+e=''
+let h=null
+let i=''
 try{
-h=bL(xP(e,PP))
-const a=pI('fetch-tree.sh',h,` --root ${_0}${$X ? ` --repo ${$X}` : ''}`)
-g=await agent(OI(a,0,f),{label:e===1?'plan:issue-tree':'plan:issue-tree-retry',phase:'Tree',model:'sonnet',effort:'medium',schema:M8})
-}catch(b){
-a=`ツリー取得 agent が失敗: ${As(b)}`
-log(`⚠️ （試行 ${e}）${a}`)
+i=bL(xP(f,PP))
+const a=pI('fetch-tree.sh',i,` --root ${_0}${$X ? ` --repo ${$X}` : ''}`)
+h=await agent(OI(a,0,g),{label:f===1?'plan:issue-tree':'plan:issue-tree-retry',phase:'Tree',model:'sonnet',effort:'medium',schema:M8})
+}catch(e){
+a=`ツリー取得 agent が失敗: ${As(e)}`
+log(`⚠️ （試行 ${f}）${a}`)
 continue
 }
-const i=g4(g,e)
-if(i!==''){a=i;log(`⚠️ （試行 ${e}）${a}`);if($v(g?.failure))break;continue}
+const j=g4(h,f)
+if(j!==''){a=j;log(`⚠️ （試行 ${f}）${a}`);if($v(h?.failure)){b=true;break};continue}
 
-const j=tZ(g.envelopeJson)
-if(!j.ok){
-a=`ツリー取得の封筒が不正（${j.reason}）`+Xl(e,'エージェントの転記漏れの可能性がある。再実行し、再現するなら scripts/fetch-tree.sh を手元で実行して最終行を確かめる')
-d='前回、envelopeJson に封筒の最終行をそのまま写せていなかった。最終行を 1 文字も変えずに写す。'
-log(`⚠️ （試行 ${e}）${a}`)
+const k=tZ(h.envelopeJson)
+if(!k.ok){
+a=`ツリー取得の封筒が不正（${k.reason}）`+Xl(f,'エージェントの転記漏れの可能性がある。再実行し、再現するなら scripts/fetch-tree.sh を手元で実行して最終行を確かめる')
+e='前回、envelopeJson に封筒の最終行をそのまま写せていなかった。最終行を 1 文字も変えずに写す。'
+log(`⚠️ （試行 ${f}）${a}`)
 continue
 }
-g={nodes:g.nodes, ...j.raw}
+h={nodes:h.nodes, ...k.raw}
 
-const k=g.payload
-if(k!==null&&typeof k==='object'&& !Array.isArray(k)){
-const b=Mt(k)
-if(b.missing.length>0||b.extra.length>0)log(`⚠️ ${$0(b, e, k)}`)
+const l=h.payload
+if(l!==null&&typeof l==='object'&& !Array.isArray(l)){
+const b=Mt(l)
+if(b.missing.length>0||b.extra.length>0)log(`⚠️ ${$0(b, f, l)}`)
 if(b.missing.length>0){
-a=Ru(b)+Xl(e,'エージェントの転記漏れの可能性がある。再実行し、再現するなら scripts/fetch-tree.sh を手元で実行して封筒の payload の欄を確かめる')
-d=w9(b)
-log(`⚠️ （試行 ${e}）${a}`)
+a=Ru(b)+Xl(f,'エージェントの転記漏れの可能性がある。再実行し、再現するなら scripts/fetch-tree.sh を手元で実行して封筒の payload の欄を確かめる')
+e=w9(b)
+log(`⚠️ （試行 ${f}）${a}`)
 continue
 }
 }
-const l=ut({nonce:g.nonce,payload:g.payload,sha256:g.sha256},h,c)
-if(l.ok&&l.payload.pages>=2){
-const b=sP(l.payload)
+const m=ut({nonce:h.nonce,payload:h.payload,sha256:h.sha256},i,d)
+if(m.ok&&m.payload.pages>=2){
+const b=sP(m.payload)
 if(b===''){
-const a=await Vo({ ...g,payload:l.payload},h,c)
+const a=await Vo({ ...h,payload:m.payload},i,d)
 if(a.titleMismatch)log(QO)
-return{ ...a,attempts:e,pages:l.payload.pages,repo:l.payload.repo}
+return{ ...a,attempts:f,pages:m.payload.pages,repo:m.payload.repo}
 }
-if(Iz(l.payload.dir))await bY(l.payload.dir)
-a=`ツリー取得の封筒が不正（${b}）`+Xl(e,'ツリー規模（exit 7 の上限 30 ページ）と取得スクリプトの出力を確かめる')
-log(`⚠️ （試行 ${e}）${a}`)
+if(Iz(m.payload.dir))await bY(m.payload.dir)
+a=`ツリー取得の封筒が不正（${b}）`+Xl(f,'ツリー規模（exit 7 の上限 30 ページ）と取得スクリプトの出力を確かめる')
+log(`⚠️ （試行 ${f}）${a}`)
 continue
 }
 
-if(l.ok&&(l.payload.dir!==undefined||l.payload.tsvSha256!==undefined)){
-a='1 ページの封筒に dir または tsvSha256 が含まれている（ページ経路の欄）'+Xl(e,'エージェントの書き写しの誤り、または取得スクリプトの出力を確かめる')
-log(`⚠️ （試行 ${e}）${a}`)
+if(m.ok&&(m.payload.dir!==undefined||m.payload.tsvSha256!==undefined)){
+a='1 ページの封筒に dir または tsvSha256 が含まれている（ページ経路の欄）'+Xl(f,'エージェントの書き写しの誤り、または取得スクリプトの出力を確かめる')
+log(`⚠️ （試行 ${f}）${a}`)
 continue
 }
-const m=d4(g,h,c,e)
-if(m.reason!==undefined){a=m.reason;log(`⚠️ （試行 ${e}）${a}`);continue}
-const{nodes:n,folded:o,verified:p}=m
-const q=H2(n)
-if(q.length===0){
-const a=g.payload.repo
-if(!p.titleMismatch)return{nodes:n,attempts:e,folded:o,titleMismatch:false,pages:1,repo:a}
-b={nodes:n,attempts:e,folded:o,titleMismatch:true,pages:1,repo:a}
-if(e===1){log('⚠️ （試行 1）title だけの書き写し誤りの可能性（構造は一致）。1 回だけ取り直す');continue}
+const n=d4(h,i,d,f)
+if(n.reason!==undefined){a=n.reason;log(`⚠️ （試行 ${f}）${a}`);continue}
+const{nodes:o,folded:p,verified:q}=n
+const r=H2(o)
+if(r.length===0){
+const a=h.payload.repo
+if(!q.titleMismatch)return{nodes:o,attempts:f,folded:p,titleMismatch:false,pages:1,repo:a}
+c={nodes:o,attempts:f,folded:p,titleMismatch:true,pages:1,repo:a}
+if(f===1){log('⚠️ （試行 1）title だけの書き写し誤りの可能性（構造は一致）。1 回だけ取り直す');continue}
 log(QO)
-return b
+return c
 }
 a=`ツリー取得が不完全（子の件数不一致・subIssuesTotal 不正・番号重複）: `+
-q.slice(0,20).map((x)=>`#${c0(String(x.number))}（期待 ${c0(String(x.expected))} / 実際 ${c0(String(x.actual))}）`).join(', ')+
-Xl(e,'最下層まで取得できていない可能性がある。再実行し、再現するなら該当イシューの sub-issue を確認する（取得中の追加・削除、認証で読めない sub-issue でも起きる）')
-log(`⚠️ （試行 ${e}）${a}`)
+r.slice(0,20).map((x)=>`#${c0(String(x.number))}（期待 ${c0(String(x.expected))} / 実際 ${c0(String(x.actual))}）`).join(', ')+
+Xl(f,'最下層まで取得できていない可能性がある。再実行し、再現するなら該当イシューの sub-issue を確認する（取得中の追加・削除、認証で読めない sub-issue でも起きる）')
+log(`⚠️ （試行 ${f}）${a}`)
 }
-if(b){log('⚠️ 取り直しに失敗したため、試行 1 の構造検証済みノード（title の一部が違う可能性）で続行する');return b}
-throw new Error(a)
+if(c){log('⚠️ 取り直しに失敗したため、試行 1 の構造検証済みノード（title の一部が違う可能性）で続行する');return c}
+
+const f=new Error(a)
+if(b)f.noResumeHint=true
+throw f
 }
 
 
@@ -6476,7 +6480,7 @@ for(const[k,v]of Object.entries(or))if(Array.isArray(v?.planPolicyPaths))FV.set(
 
 
 phase('Tree')
-const vT=await Vx().catch((e)=>{throw new Error(As(e)+aU)})
+const vT=await Vx().catch((e)=>{throw new Error(As(e)+(e?.noResumeHint===true?'':aU))})
 const Pc={nodes:vT.nodes}
 
 const Km=$X||(gk(vT.repo)?vT.repo:'')
