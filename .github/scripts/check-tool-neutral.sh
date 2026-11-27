@@ -12,16 +12,16 @@
 #      Explore Agent。固有名は語として一致させる（部分一致では拾わない）。
 #   2. 各対象スキルの SKILL.md に「sandbox 環境での実行」を含む見出しがあること。
 #   3. 作業ディレクトリ相対の同梱スクリプトのパス（skills/<名>/scripts/・
-#      .agents/skills/<名>/scripts/・.claude/skills/<名>/scripts/）。全行を見る。コードフェンスとインラインコードはシェルの語で
-#      絶対パスを除く。${SKILL_DIR}/scripts/ と ~/ 始まりは一致しない。
+#      .agents/skills/<名>/scripts/・.claude/skills/<名>/scripts/）。コードフェンスも
+#      散文も区別せず全行を見る。${SKILL_DIR}/scripts/ と ~/ 始まりは一致しない。
 # 境界: 節の中身の妥当性は見ない（レビューで見る）。除外スキルは検査しない。
 # 許可: 1 の検出語だけ、行内に <!-- tool-neutral: allow --> がある行を違反に数えず
 #   allowed に数える。3 には効かない（許可リストも持たない）。
 # 出力: 違反ごとに「<相対パス>:<行>: <検出語>」、欠落ごとに「<相対パス>: missing sandbox section」、
 #   最後に TOOL_NEUTRAL_RESULT violations=<N> missing_sandbox=<M> allowed=<K>。
 # 終了コード: 既定（警告モード）は 0。--strict は N+M >= 1 で 1。
-#   使い方の誤りと、grep / find / awk / sed 自体の失敗は 2（検出なしに倒さない = fail-closed）。
-# 前提: bash 3.2（macOS）と bash 5 の両方で動く。追加依存は grep・awk・sed・find・sort のみ。
+#   使い方の誤りと、grep / find / awk 自体の失敗は 2（検出なしに倒さない = fail-closed）。
+# 前提: bash 3.2（macOS）と bash 5 の両方で動く。追加依存は grep・awk・find・sort のみ。
 #
 # 使い方: bash .github/scripts/check-tool-neutral.sh [--strict] [<リポジトリのルート>]
 set -uo pipefail
@@ -41,94 +41,6 @@ MARKER='<!-- tool-neutral: allow -->'
 # ./ は 1 段だけ許す。././・//・変数前置き等の別表記は対象外（規約に明記）。
 CWD_SCRIPT_RE='(^|[^A-Za-z0-9_./~$}-])(\./)?(\.agents/|\.claude/)?skills/[^/[:space:]]+/scripts/'
 CWD_SCRIPT_LABEL='cwd-relative script path'
-# コードとして扱う範囲は「コードフェンス」と「インラインコード（バッククォートの区間）」だけで、
-# どちらもシェルの語の切り方（tok）で引数に分ける。散文は引用符の中身を推測しない
-# （語数・拡張子・日本語の有無で絶対パスか文章かを当てない）。
-#   - コード内の引数: 先頭が / ~ $ の引数、先頭が ../ の引数は丸ごと伏せる（絶対パス・親側）。
-#     代入（NAME=値）は右辺の先頭で判定する。引用符で囲まれた空白入りの絶対パスは 1 引数。
-#     引用符の外の空白は引数の境界なので、空白入りの絶対パスは引用して書く。
-#   - バッククォートはコマンド置換として引用の外へ戻し、境界にする（フェンス内）。
-#   - シェル演算子（; & | < > ( )）は引用・エスケープの外なら引数の境界にする。
-#   - 散文（フェンス外・インラインコード外）: エスケープされた空白（バックスラッシュ + 空白）だけ
-#     同じ語の一部として扱い、ほかは何も伏せない。空白入りの絶対パスはインラインコードで書く。
-#   - フェンスは開始時の文字と長さを覚え、同じ文字で同じ長さ以上の閉じ行でだけ閉じる。
-CWD_SKILLS_ERE='(\./)?(\.agents/|\.claude/)?skills/[^/[:space:]]+/scripts/'
-CWD_AWK='
-function flush() {
-  if (intok) out = out ((first ~ /^[\/~$]/ || first == "../") ? "X" : raw)
-  raw = ""; first = ""; intok = 0
-}
-function tok(s,   n, i, c, nx) {
-  n = length(s); out = ""; raw = ""; first = ""; intok = 0; q = ""; depth = 0
-  for (i = 1; i <= n; i++) {
-    c = substr(s, i, 1)
-    # 二重引用符内の $( ... ) は引用の外のコマンドとして独立に検査する。閉じ括弧で引用に戻る。
-    if (q == "\"" && c == "$" && substr(s, i + 1, 1) == "(") {
-      flush(); out = out "$("; sq[depth] = q; pc[depth] = 0; depth++; q = ""; i++; continue
-    }
-    if (depth > 0 && q == "") {
-      if (c == "(") pc[depth - 1]++
-      else if (c == ")") {
-        if (pc[depth - 1] > 0) pc[depth - 1]--
-        else { flush(); out = out c; depth--; q = sq[depth]; continue }
-      }
-    }
-    if (q == "" && (c == " " || c == "\t")) { flush(); out = out c; continue }
-    if (q == "" && index(";&|<>()", c) > 0) { flush(); out = out c; continue }
-    if (c == "`" && q != "\047") { flush(); q = ""; out = out c; continue }
-    if (c == "\\" && q != "\047") {
-      nx = substr(s, i + 1, 1); raw = raw c nx
-      if (length(first) < 3) first = first nx
-      intok = 1; i++; continue
-    }
-    intok = 1; raw = raw c
-    if (q == "" && c == "=" && raw ~ /^-{0,2}[A-Za-z_][A-Za-z0-9_-]*=$/) { first = ""; continue }
-    if (q == "") { if (c == "\"" || c == "\047" || c == "`") { q = c; continue } }
-    else if (c == q) { q = ""; continue }
-    if (length(first) < 3) first = first c
-  }
-  flush()
-  return out
-}
-# 行頭の空白と Markdown の引用マーカー（>）を読み飛ばしてフェンス記号列を返す。
-# frest に記号列の直後の残りを入れる。
-function fencerun(s,   m) {
-  frest = ""
-  if (!match(s, /^[ \t>]*(```+|~~~+)/)) return ""
-  m = substr(s, RSTART, RLENGTH); sub(/^[ \t>]*/, "", m)
-  frest = substr(s, RLENGTH + 1)
-  return m
-}
-{
-  run = fencerun($0)
-  if (run != "") {
-    if (!fence) { fence = 1; fchar = substr(run, 1, 1); flen = length(run); print; next }
-    if (substr(run, 1, 1) == fchar && length(run) >= flen && frest ~ /^[ \t]*$/) { fence = 0; print; next }
-  }
-}
-fence { print tok($0); next }
-{
-  n = length($0); res = ""; plain = ""; i = 1
-  while (i <= n) {
-    c = substr($0, i, 1)
-    if (c != "`") { plain = plain c; i++; continue }
-    r = 1; while (substr($0, i + r, 1) == "`") r++
-    ticks = substr($0, i, r); j = i + r; end = 0
-    while (j <= n) {
-      if (substr($0, j, 1) == "`") {
-        k = 1; while (substr($0, j + k, 1) == "`") k++
-        if (k == r) { end = j; break }
-        j += k
-      } else j++
-    }
-    if (!end) { plain = plain substr($0, i); break }
-    gsub(/\\ /, "_", plain); res = res plain ticks; plain = ""
-    res = res tok(substr($0, i + r, end - i - r)) ticks
-    i = end + r
-  }
-  gsub(/\\ /, "_", plain); print res plain
-}
-'
 TAB="$(printf '\t')"
 NL='
 '
@@ -230,9 +142,7 @@ while IFS= read -r dir; do
     [ -n "${file}" ] || continue
     # 3: 許可マーカーを見ない独立した段。grep の exit 2 以上は検出なしに倒さない。
     rc=0
-    cwd_lines="$(awk "${CWD_AWK}" "${file}")" \
-      || die "cwd 相対パスの前処理（awk）が失敗: ${file}"
-    cwd_hits="$(printf '%s\n' "${cwd_lines}" | grep -nE -e "${CWD_SCRIPT_RE}")" || rc=$?
+    cwd_hits="$(grep -nE -e "${CWD_SCRIPT_RE}" "${file}")" || rc=$?
     if [ "${rc}" -eq 0 ]; then
       while IFS= read -r hit; do
         [ -n "${hit}" ] || continue
