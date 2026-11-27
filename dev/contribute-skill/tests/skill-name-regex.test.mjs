@@ -32,11 +32,14 @@ test('本文・フェンス・注意事項・スクリプトの正規表現が�
   const sh = readFileSync(SCRIPT, 'utf8');
   const found = {
     body: only(md, /エージェント側で `([^`]+)`（kebab-case のスキル名）/g, '本文'),
-    fence: only(md, /\[\[ ! "\$\{SKILL_NAME\}" =~ (\S+) \]\]/g, 'フェンス'),
     note: only(md, /空判定の直後・パス解決の前に `([^`]+)` で検証/g, '注意事項'),
     script: only(sh, /\[\[ ! "\$SKILL_NAME" =~ (\S+) \]\]/g, 'スクリプト'),
   };
   for (const [k, v] of Object.entries(found)) assert.equal(v, EXPECTED, k);
+  // フェンス: Step 1 と Step 5（貢献対象の再代入後）の 2 か所で、どちらも同じ文字列
+  const fences = [...md.matchAll(/\[\[ ! "\$\{SKILL_NAME\}" =~ (\S+) \]\]/g)].map((m) => m[1]);
+  assert.equal(fences.length, 2, `フェンスの一致数が 2 ではない: ${fences.length}`);
+  for (const f of fences) assert.equal(f, EXPECTED, 'fence');
 });
 
 function run(name) {
