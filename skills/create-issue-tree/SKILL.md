@@ -42,7 +42,7 @@ create-issue-tree requirements.md --granularity 4h
 ## 前提条件
 
 - `gh` CLI がインストールされ、認証済みであること（`gh auth status` で確認）
-- `jq` がインストールされていること（Step 5〜7 のスクリプトが必須とする。`gh --jq` は外部の `jq` が無くても動くため、`gh` だけで通る Step 2.5 の後に Step 5 が exit 2 で止まり、milestone やルートだけが残る事態を避けるため、最初の書き込みの前に `bash -c 'type -P jq'` が成功することで確認する。bash の子プロセスで PATH 上の外部コマンドとしての `jq` を探すので、呼び出し元のシェルが zsh（`type -P` が無い）でも動き、エイリアスや export していない関数では通らない）
+- `jq` がインストールされていること（1.6 以上。Step 7 の `scripts/human-blockers.sh` が jq 1.6 で入った `utf8bytelength` を使うため、jq 1.5 では `utf8bytelength/0 is not defined` で Step 7 が毎回 exit 3 で止まる。版はフェンスでは確かめないので、`jq --version` で確認する。Step 5〜7 のスクリプトが必須とする。`gh --jq` は外部の `jq` が無くても動くため、`gh` だけで通る Step 2.5 の後に Step 5 が exit 2 で止まり、milestone やルートだけが残る事態を避けるため、最初の書き込みの前に `bash -c 'type -P jq'` が成功することで確認する。bash の子プロセスで PATH 上の外部コマンドとしての `jq` を探すので、呼び出し元のシェルが zsh（`type -P` が無い）でも動き、エイリアスや export していない関数では通らない）
 - 対象リポジトリへの Issue 書き込み権限があること
 
 ## 同梱スクリプトの場所（Step 1・5〜7 共通）

@@ -92,6 +92,8 @@ test('(e) 事前検証: Step 5 起動が最初の書き込みになる経路と 
   assert.doesNotMatch(md, /`type -P jq` で/)
   assert.doesNotMatch(md, /command -v jq/)
   assert.match(md, /- `jq` がインストールされていること/)
+  // Issue #1001: human-blockers.sh が utf8bytelength（jq 1.6 以上）を使うため最小版を明記する
+  assert.match(md, /- `jq` がインストールされていること（1\.6 以上。/)
 })
 
 for (const script of SCRIPTS) {
