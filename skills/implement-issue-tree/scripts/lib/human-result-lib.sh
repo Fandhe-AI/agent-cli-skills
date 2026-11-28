@@ -38,7 +38,9 @@ def kind: (lines | .[0]) as $raw
 
 # issue 1 件の要約を「PR か・state・owner:human が付いているか・assignee の login のカンマ区切り」の 1 行（空白区切り）で出す。
 # login の列は L: を前置して空でも欄が詰まらないようにする。
-HR_ISSUE_JQ='"\(.pull_request != null) \(.state) \(any(.labels[]?; (if type == "object" then .name else . end) == "owner:human")) L:\([.assignees[]? | .login | select(type == "string")] | join(","))"'
+# ラベル名は ASCII の大文字小文字を区別しない（GitHub のラベル名の扱いと create-issue-tree の照合に揃える）。
+# ascii_downcase は静的検査で禁止しているので、A〜Z だけをコードポイントで a〜z へ畳む。文字列でない名前は一致しない扱い。
+HR_ISSUE_JQ='"\(.pull_request != null) \(.state) \(any(.labels[]?; (if type == "object" then .name else . end) | if type == "string" then (explode | map(if . >= 65 and . <= 90 then . + 32 else . end) | implode) == "owner:human" else false end)) L:\([.assignees[]? | .login | select(type == "string")] | join(","))"'
 
 # コメントのうち「報告とみなすもの」だけを「id login association kind」の 1 行（空白区切り）で出す（ページごとに適用される）。
 # 書き手の association は OWNER / MEMBER / COLLABORATOR だけを残す（第三者のコメントを候補の数に数えない）。最新の選択はシェルが全ページの行から行う。
@@ -79,11 +81,11 @@ HR_EOF
   [ "${count}" -ge 1 ] && [ "${count}" -le "${HR_NUMBERS_MAX}" ]
 }
 
-# GitHub の login（英数字とハイフン 1〜39 文字。App は末尾に [bot]）
+# GitHub の login（英数字・ハイフン・アンダースコア〔EMU の name_shortcode〕1〜39 文字。App は末尾に [bot]）
 hr_valid_login() {
   local l=${1%'[bot]'}
   case "${l}" in
-    '' | *[!A-Za-z0-9-]*) return 1 ;;
+    '' | *[!A-Za-z0-9_-]*) return 1 ;;
   esac
   [ "${#l}" -le 39 ]
 }

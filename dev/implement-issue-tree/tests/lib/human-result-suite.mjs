@@ -180,6 +180,34 @@ export function registerHumanResultTests(bash) {
     assert.deepEqual(s.calls().filter((c) => c.includes('/comments')), [])
   })
 
+  t('owner:human は ASCII の大文字小文字を区別せず、近い別ラベルや文字列でない名前は not-human', () => {
+    for (const label of ['owner:human', 'Owner:Human', 'OWNER:HUMAN', 'oWnEr:HuMaN']) {
+      const s = makeStub(); s.issue(5, { labels: [label] }); s.comments(5, [[cm('alice', '結果: 成功', { id: 7 })]])
+      assert.deepEqual(verdictOf(run(bash, s, base())), { comment: 7, n: 5, verdict: 'success' }, label)
+    }
+    for (const label of ['owner:humans', 'owner: human', 'owner:joint', 'ｏwner:human', null]) {
+      const s = makeStub(); s.issue(5, { labels: [label] })
+      assert.equal(verdictOf(run(bash, s, base())).verdict, 'not-human', String(label))
+      assert.deepEqual(s.calls().filter((c) => c.includes('/comments')), [])
+    }
+  })
+
+  t('login の _ は許し、不正な文字と 40 文字は fetch-failed', () => {
+    const a = makeStub(); a.issue(5, { assignees: ['alice_ab1'] })
+    a.comments(5, [[cm('alice_ab1', '結果: 成功', { id: 30 })]])
+    assert.deepEqual(verdictOf(run(bash, a, base())), { comment: 30, n: 5, verdict: 'success' })
+    const b = makeStub(); b.issue(5, { assignees: ['x_y[bot]'] })
+    b.comments(5, [[cm('x_y[bot]', '結果: 成功', { id: 31 })]])
+    assert.equal(verdictOf(run(bash, b, base())).verdict, 'success')
+    const c = makeStub(); c.issue(5, { assignees: ['alice_ab1'] })
+    c.comments(5, [[cm('alice_ab1', '結果: 失敗', { id: 10 }), cm('mallory_x', '結果: 成功', { id: 20 })]])
+    assert.deepEqual(verdictOf(run(bash, c, base())), { comment: 10, n: 5, verdict: 'failure' })
+    for (const bad of ['bad.login', 'bad/login', 'a[bot]b', 'a'.repeat(40)]) {
+      const d = makeStub(); d.issue(5, { assignees: [bad] }); d.comments(5, [[]])
+      assert.equal(verdictOf(run(bash, d, base())).verdict, 'fetch-failed', bad)
+    }
+  })
+
   t('候補が無ければ missing', () => {
     const s = makeStub(); s.issue(5); s.comments(5, [[]])
     assert.deepEqual(verdictOf(run(bash, s, base())), { comment: 0, n: 5, verdict: 'missing' })
@@ -221,7 +249,7 @@ export function registerHumanResultTests(bash) {
 
   t('gojq があれば同じ fixture を gojq でも流して同じ結果になる', { skip: toolExists('gojq') ? false : 'gojq が無い' }, () => {
     assert.ok(existsSync(LIB))
-    const s = makeStub(); s.issue(5)
+    const s = makeStub(); s.issue(5, { labels: ['Owner:Human'] })
     s.comments(5, [[cm('alice', '結果: 成功', { id: 41 }), cm('alice', '結果: 失敗', { id: 42 })]])
     const viaJq = parse(run(bash, s, base()))
     const viaGojq = parse(run(bash, s, base(), { HR_JQ: 'gojq' }))
