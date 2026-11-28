@@ -9,6 +9,7 @@
 //   - SKILL_DIR を確かめられないとき（未置換・相対・改行・.. / . の成分・ディレクトリ名の不一致・欠落）は
 //     スクリプトも囮も起動せず、gh を 1 回も呼ばずに exit 1 で止まる
 //   - zsh でも同じ（zsh が無ければ skip）
+//   - スクリプトを起動する Step 7.5・8・9 は BASH_ENV を外して起動する（#997）
 // 実物の gh と認証には届かないよう、偽 gh（呼び出しを記録して exit 1）を PATH の先頭に置き、HOME・GH_CONFIG_DIR を
 // 一時ディレクトリにし、トークン系とシェル起動ファイルの環境変数は渡さない。
 import { test } from 'node:test'
@@ -81,13 +82,15 @@ function sandbox() {
 }
 const ghLog = (sb) => (existsSync(sb.log) ? readFileSync(sb.log, 'utf8').split('\n').filter(Boolean) : [])
 
-function run(sb, [name, fence, pre], skillDirValue, { shell = ['bash', '-c'] } = {}) {
+function run(sb, [name, fence, pre], skillDirValue, { shell = ['bash', '-c'], extraEnv = {} } = {}) {
   let f = name === 'Step 9' ? step9Fill(fence) : name === 'Step 7.5' ? step75Fill(fence) : fence
   f = fillSkillDir(f, skillDirValue)
-  const e = { PATH: `${sb.bin}:${process.env.PATH}`, HOME: join(sb.dir, 'home'), GH_CONFIG_DIR: join(sb.dir, 'ghconf'), GH_TOKEN: '', GITHUB_TOKEN: '' }
+  const e = { PATH: `${sb.bin}:${process.env.PATH}`, HOME: join(sb.dir, 'home'), GH_CONFIG_DIR: join(sb.dir, 'ghconf'), GH_TOKEN: '', GITHUB_TOKEN: '', ...extraEnv }
   const w = spawnSync('bash', ['-c', 'command -v gh'], { encoding: 'utf8', env: e }).stdout.trim()
   assert.equal(w, join(sb.bin, 'gh'), '偽 gh を指していない')
-  const r = spawnSync(shell[0], [...shell.slice(1), pre + f], { cwd: sb.work, encoding: 'utf8', env: e, timeout: 60000 })
+  // stdin がソケットだと bash は BASH_ENV を読まない（リモートシェルとみなす）ので、BASH_ENV を渡す検査では stdin を閉じる
+  const stdio = extraEnv.BASH_ENV ? ['ignore', 'pipe', 'pipe'] : undefined
+  const r = spawnSync(shell[0], [...shell.slice(1), pre + f], { cwd: sb.work, encoding: 'utf8', env: e, timeout: 60000, stdio })
   if (r.error) throw r.error
   return r
 }
@@ -228,3 +231,28 @@ test('SKILL.md に「同梱スクリプトの場所」節があり、最初の G
     assert.match(s, /同梱スクリプトの場所」節/, `Step ${n} の前置きに取得元の参照が無い`)
   }
 })
+
+// スクリプトを起動する 3 本（Step 7.5・8・9）は BASH_ENV なしの bash で起動する（#997）。BASH_ENV は非対話の bash が起動時に読み込み、
+// 書き込み系（ラベル除去・ルート本文の更新）の同梱スクリプトより先に任意のシェルコードが同じ認証で動き得るため、読み取り系とそろえて外す。
+// Step 3・4 は reassign-lib.sh を source するフェンスなので対象外。
+for (const fx of FENCES.filter((x) => ['Step 7.5', 'Step 8', 'Step 9'].includes(x[0]))) {
+  const [name, fence, , script] = fx
+  test(`${name}: 起動行は env -u BASH_ENV bash で、bash 直起動の行を持たない`, () => {
+    const lines = fence.split('\n').filter((l) => !/^\s*#/.test(l))
+    assert.ok(lines.filter((l) => /^\s*env -u BASH_ENV bash "\$\{SCRIPT\}"/.test(l)).length >= 1)
+    assert.equal(lines.filter((l) => /^\s*bash "\$\{SCRIPT\}"/.test(l)).length, 0)
+  })
+
+  test(`${name}: フェンスの起動でスクリプトは BASH_ENV を読まない`, { skip: !runnable(name) && 'jq が無い' }, () => {
+    const sb = sandbox()
+    const { dir } = install(join(sb.dir, 'trusted'), script)
+    const seen = join(sb.dir, 'bash-env.log')
+    const rc = join(sb.dir, 'bash-env.sh')
+    writeFileSync(rc, `printf '%s\\n' "$0" >> '${seen}'\n`)
+    const r = run(sb, fx, dir, { extraEnv: { BASH_ENV: rc } })
+    assert.equal(r.status, 0, r.stderr)
+    const loaded = readFileSync(seen, 'utf8').split('\n').filter(Boolean)
+    assert.ok(loaded.length > 0, '外側のシェルが BASH_ENV を読んでいない（この件は BASH_ENV を確かめていない）')
+    assert.ok(!loaded.some((l) => l.endsWith(`/${script}`)), `${script} の起動で BASH_ENV を読んだ: ${loaded.join(', ')}`)
+  })
+}
