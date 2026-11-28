@@ -20,7 +20,7 @@ REVIEW_HISTORY_FILES_MAX=100
 #   PAGES        標準入力の JSON。reviewThreads オブジェクト（.nodes を持つ）の配列。先頭が最も新しいページ。各ページの nodes は古い → 新しいの順
 #                （サイズが大きくなり得るため引数ではなく標準入力で渡す。OS の引数長の上限を避ける）
 #   COMPLETE     1 = 全ページを取れた / 0 = 上限か壁時計で打ち切った（truncated を真にする）
-#   MAX_THREADS  出すスレッド数の上限。MAX_CHARS 整形後 JSON 全体の文字数の上限（超えたら古い側から落とす。最新 1 件は必ず残す）
+#   MAX_THREADS  出すスレッド数の上限。MAX_CHARS 整形後 JSON 全体の文字数の上限（超えたら threads を古い側から落とし〔最新 1 件は必ず残す〕、なお超えれば files を重要度の低い末尾から落とす）
 #   REPO         空なら null。PR は PR 番号。TOTAL は GraphQL の totalCount
 # 標準出力に履歴 JSON を 1 行で出す。引数・入力が不正なら jq が非 0 で終わる（呼び出し側は取得失敗として扱う）。
 review_history_build() {
@@ -82,21 +82,22 @@ review_history_build() {
       | sort_by([-.review_rounds, -.threads, (.path // "")]);
     ([ reverse | .[] | .nodes[] ] | map(shape)) as $all
     | ($all | summarize) as $files_all
-    | ($files_all | length > $filesmax) as $ftrunc
     | ($all | length) as $fetched
     | (if $fetched > $maxt then $all[($fetched - $maxt):] else $all end) as $cut
-    | def mkout($ts):
+    | def mkout($ts; $fs):
         { version: 1,
           repo: (if $repo == "" then null else $repo end),
           pr: $pr,
           total_threads: $total,
           fetched_threads: $fetched,
           included_threads: ($ts | length),
-          truncated: (($complete == 0) or (($ts | length) < $total) or $ftrunc),
-          files: $files_all[0:$filesmax],
-          files_truncated: $ftrunc,
+          truncated: (($complete == 0) or (($ts | length) < $total) or (($fs | length) < ($files_all | length))),
+          files: $fs,
+          files_truncated: (($fs | length) < ($files_all | length)),
           threads: $ts };
-    ($cut | until(length <= 1 or (mkout(.) | tojson | length) <= $maxc; .[1:])) as $kept
-    | mkout($kept)
+    ($files_all[0:$filesmax]) as $fcut
+    | ($cut | until(length <= 1 or (mkout(.; $fcut) | tojson | length) <= $maxc; .[1:])) as $kept
+    | ($fcut | until(length == 0 or (mkout($kept; .) | tojson | length) <= $maxc; .[0:length - 1])) as $fkept
+    | mkout($kept; $fkept)
   '
 }

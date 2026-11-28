@@ -123,4 +123,15 @@ for (const bash of BASHES) {
     assert.equal(o.files_truncated, true)
     assert.equal(o.truncated, true)
   })
+
+  test(`[${bash}] 長いパス 100 件でも整形後の JSON は文字数の上限以内で、files[] を縮めて files_truncated を示す`, { skip }, () => {
+    const long = 'd'.repeat(240)
+    const ns = Array.from({ length: 100 }, (_, i) => node(`T${i}`, { path: `${long}/f${String(i).padStart(3, '0')}.md`, firstComment: first('alice', 'い') }))
+    const [o] = build(bash, [{ pages: [page(...ns)], total: 100, maxt: 100, maxc: 30000 }])
+    assert.ok(JSON.stringify(o).length <= 30000, String(JSON.stringify(o).length))
+    assert.ok(o.files.length < 100 && o.files.length >= 1)
+    assert.equal(o.files_truncated, true)
+    assert.equal(o.truncated, true)
+    assert.equal(o.included_threads >= 1, true)
+  })
 }
