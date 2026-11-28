@@ -17,7 +17,7 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import * as cases from './lib/agent-guard-cases.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -25,7 +25,23 @@ const GUARD = join(here, '..', '..', '..', 'skills', 'init-codex', 'assets', 'ho
 const BASELINE = JSON.parse(readFileSync(join(here, 'fixtures', 'agent-guard-baseline-805.json'), 'utf8')).verdicts
 
 const pathBash = execFileSync('/bin/sh', ['-c', 'command -v bash']).toString().trim()
-const BASHES = [...new Set(['/bin/bash', pathBash])]
+// 回す bash。実体（realpathSync）で重複を除き、先に並べたパスを残す。ubuntu の /bin は /usr/bin へのリンクで PATH の bash と同じ実体なので
+// 1 つだけ回し、macOS の /bin/bash（3.2）と PATH の bash（5 系）は別物なので両方回す（イシュー #989）。
+// implement-issue-tree の tests/lib/signed-output.mjs の availableBashes と同じ考え方。スキルは個別に配布されるため import せず複製する
+function uniqueBashes(paths) {
+  const seen = new Set()
+  const out = []
+  for (const p of paths) {
+    if (!p || !existsSync(p)) continue
+    const real = realpathSync(p)
+    if (seen.has(real)) continue
+    seen.add(real)
+    out.push(p)
+  }
+  if (out.length === 0) out.push('bash')
+  return out
+}
+const BASHES = uniqueBashes(['/bin/bash', pathBash])
 const SUBAGENTS = [false, true, null]
 
 // 認証情報・マージキュー投入・git config のフック差し替えの表と Issue #849 の表は #805 の凍結後に足した判定で、旧版との差分テストの
@@ -202,7 +218,8 @@ describe('旧版 → 新版の差分', { concurrency: BASHES.length }, () => {
   for (const bash of BASHES) {
     describe(`${bash}`, { concurrency: 1 }, () => {
       // /bin/bash（3.2）は全コーパス。もう一方の bash は $' とマージ系に関わる表だけ（全件は子プロセスの数が多く、
-      // 両 bash の結果が同じことは agent-guard.test.mjs の表が全件で見ている）。
+      // 両 bash の結果が同じことは agent-guard.test.mjs の表が全件で見ている）。2 つが同じ実体なら BASHES は先頭の /bin/bash
+      // だけになり、全コーパスだけを流す（SUBSET はコーパスの一部なので、同じ実体で流し直しても見るものは増えない）。
       const pool = bash === BASHES[0] ? corpus : SUBSET
       const targets = pool.filter((c) => BASELINE[c] !== undefined)
       const jobs = targets.flatMap((c) => SUBAGENTS.map((s) => [c, s]))

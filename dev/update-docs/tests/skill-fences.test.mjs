@@ -7,7 +7,7 @@
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,7 +18,23 @@ const SKILL_DIR = join(HERE, '..', '..', '..', 'skills', 'update-docs')
 const SKILL = readFileSync(join(SKILL_DIR, 'SKILL.md'), 'utf8')
 
 const pathBash = spawnSync('bash', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim()
-const BASHES = [...new Set(['/bin/bash', pathBash].filter((b) => b && existsSync(b)))]
+// 回す bash。実体（realpathSync）で重複を除き、先に並べたパスを残す。ubuntu の /bin は /usr/bin へのリンクで PATH の bash と同じ実体なので
+// 1 つだけ回し、macOS の /bin/bash（3.2）と PATH の bash（5 系）は別物なので両方回す（イシュー #989）。
+// implement-issue-tree の tests/lib/signed-output.mjs の availableBashes と同じ考え方。スキルは個別に配布されるため import せず複製する
+function uniqueBashes(paths) {
+  const seen = new Set()
+  const out = []
+  for (const p of paths) {
+    if (!p || !existsSync(p)) continue
+    const real = realpathSync(p)
+    if (seen.has(real)) continue
+    seen.add(real)
+    out.push(p)
+  }
+  if (out.length === 0) out.push('bash')
+  return out
+}
+const BASHES = uniqueBashes(['/bin/bash', pathBash])
 
 // Step 0 の節にある bash フェンスを順に取り出す。
 const step0 = SKILL.slice(SKILL.indexOf('### Step 0'), SKILL.indexOf('### Step 1'))

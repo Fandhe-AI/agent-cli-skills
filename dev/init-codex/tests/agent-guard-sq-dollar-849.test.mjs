@@ -23,7 +23,7 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as cases from './lib/agent-guard-cases.mjs'
 
@@ -32,7 +32,23 @@ const root = join(here, '..', '..', '..')
 const GUARD = join(root, 'skills', 'init-codex', 'assets', 'hooks', 'agent-guard.sh')
 const BASELINE = JSON.parse(readFileSync(join(here, 'fixtures', 'agent-guard-baseline-849.json'), 'utf8')).verdicts
 const pathBash = execFileSync('/bin/sh', ['-c', 'command -v bash']).toString().trim()
-const BASHES = [...new Set(['/bin/bash', pathBash])]
+// 回す bash。実体（realpathSync）で重複を除き、先に並べたパスを残す。ubuntu の /bin は /usr/bin へのリンクで PATH の bash と同じ実体なので
+// 1 つだけ回し、macOS の /bin/bash（3.2）と PATH の bash（5 系）は別物なので両方回す（イシュー #989）。
+// implement-issue-tree の tests/lib/signed-output.mjs の availableBashes と同じ考え方。スキルは個別に配布されるため import せず複製する
+function uniqueBashes(paths) {
+  const seen = new Set()
+  const out = []
+  for (const p of paths) {
+    if (!p || !existsSync(p)) continue
+    const real = realpathSync(p)
+    if (seen.has(real)) continue
+    seen.add(real)
+    out.push(p)
+  }
+  if (out.length === 0) out.push('bash')
+  return out
+}
+const BASHES = uniqueBashes(['/bin/bash', pathBash])
 const ZSH = '/bin/zsh'
 const SHELLS = [...BASHES, ...(existsSync(ZSH) ? [ZSH] : [])]
 const SUBAGENTS = [false, true, null]
@@ -90,7 +106,8 @@ const WANT_849 = [
 ]
 const WANT_849_MAP = new Map(WANT_849)
 
-// /bin/bash の subagent=true / null は 3 が同じ期待（理由コードを含む）で見るので、ここは残りの bash（既定は subagent=true だけ）
+// /bin/bash の subagent=true / null は 3 が同じ期待（理由コードを含む）で見るので、ここは残りの bash（既定は subagent=true だけ）。
+// 2 つの bash が同じ実体なら BASHES は /bin/bash だけになり、既定ではここで回す bash は無い（同じ実体は 3 が見ている）
 describe('Issue #849 の表（ガード全体）', () => {
   for (const bash of FULL ? BASHES : BASHES.slice(1)) {
     it(`抜け道 1〜6 と敵役の試行は deny・通す形は allow・締めた形は deny（${bash}）`, async () => {
