@@ -55,7 +55,7 @@ test('3 巡の案内: 2 巡だけなら無く、3 以上の件数だけが境界
   assert.ok(!two.slice(two.indexOf(END)).includes('secret-path'), '境界の外に path を出さない')
 })
 
-test('P0/P1・迷ったら 1・新しいコミット・resolve は手順 5 (a) だけ・範囲の固定文・判断根拠は差分', async () => {
+test('P0/P1・迷ったら 1・新しいコミット・選び方 2 は resolve しない・範囲の固定文・判断根拠は差分', async () => {
   const out = await prompt(true, rc(3))
   const sec = out.slice(out.indexOf('2a.'), out.indexOf('3. 対象リポジトリのテスト実行規約'))
   assert.match(sec, /P0\/P1 相当・セキュリティ上の指摘には選び方 2 も 3 も使わない/)
@@ -67,7 +67,11 @@ test('P0/P1・迷ったら 1・新しいコミット・resolve は手順 5 (a) �
   assert.match(sec, /P0\/P1 相当・セキュリティ上の指摘を除き、1・2 に当たらなければ選び方 3 を選ぶ/)
   assert.match(sec, /新しいコミットで行い/)
   assert.match(sec, /git reset・rebase・commit --amend で既存のコミットを変えない/)
-  assert.match(sec, /手順 5 \(a\) だけで行い/)
+  assert.match(sec, /選び方 2 で閉じたスレッドは resolve しない（手順 5 の resolve 対象にしない）/)
+  assert.match(sec, /threadId を outOfScopeComments に記録し/)
+  assert.match(sec, /resolve は人の判断に委ねる/)
+  assert.match(sec, /resolve してよいのは選び方 1（指摘された問題そのものを直した push）だけ/)
+  assert.ok(!/手順 5 \(a\) だけで行い/.test(sec), '選び方 2 の resolve 経路を残さない')
   assert.match(sec, /返信だけで閉じる経路は使わない/)
   assert.match(sec, /範囲の固定文が優先する/)
   assert.match(sec, /git diff origin\/<base>\.\.\.HEAD で見るこのブランチの差分で判断/)
