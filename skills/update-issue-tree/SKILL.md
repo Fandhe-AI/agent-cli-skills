@@ -973,9 +973,9 @@ fi
 : "${ROOT_NUMBER:?}" "${GRANULARITY:?}" "${REASSIGNED_COUNT:?}" "${ORPHAN_COUNT:?}" \
   "${LABEL_SYNC_COUNT:?}" "${NEW_PHASE_COUNT:?}" "${SPLIT_COUNT:?}"
 
-# echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする
+# echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする。BASH_ENV は外して起動する
 rc=0
-bash "${SCRIPT}" \
+env -u BASH_ENV bash "${SCRIPT}" \
   --root "${ROOT_NUMBER}" --granularity "${GRANULARITY}" \
   --reassigned "${REASSIGNED_COUNT}" --orphans "${ORPHAN_COUNT}" \
   --labels "${LABEL_SYNC_COUNT}" --new-phases "${NEW_PHASE_COUNT}" \

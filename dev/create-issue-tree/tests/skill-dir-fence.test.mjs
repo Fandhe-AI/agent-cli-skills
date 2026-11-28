@@ -2,7 +2,7 @@
 // human-blockers.sh）が、読み込んだ SKILL.md の SKILL_DIR 基準でだけスクリプトを求めることを、4 本まとめて検査する（Issue #947）。
 // 守る性質: (a) 規約の正規形と逐語で一致する、(b) 作業ディレクトリの 3 レイアウトに同名の囮があっても実行しない、
 // (c) ユーザー領域（$HOME/.agents/skills/create-issue-tree）の配置でも見つけて実行する、
-// (d) SKILL_DIR を確かめられなければ起動せず exit 1 で止まる。
+// (d) SKILL_DIR を確かめられなければ起動せず exit 1 で止まる、(f) BASH_ENV を外して起動する（#997）。
 // 個別の引数・終了コードは各スクリプトのテスト（create-phase-issues・step6-root-body・human-blockers）が見る。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -68,7 +68,9 @@ function run(script, skillDirValue, work, extraEnv = {}) {
   const src = fillOthers(fenceFor(script), script, work)
   const filled = skillDirValue === null ? src : fillSkillDir(src, skillDirValue)
   const { log, env } = isolatedEnv(work, extraEnv)
-  const r = spawnSync('bash', ['-c', filled], { cwd: work, encoding: 'utf8', env })
+  // stdin がソケットだと bash は BASH_ENV を読まない（リモートシェルとみなす）ので、BASH_ENV を渡す検査では stdin を閉じる
+  const stdio = extraEnv.BASH_ENV ? ['ignore', 'pipe', 'pipe'] : undefined
+  const r = spawnSync('bash', ['-c', filled], { cwd: work, encoding: 'utf8', env, stdio })
   assert.ok(!existsSync(log), `フェンスから gh が呼ばれた: ${existsSync(log) ? readFileSync(log, 'utf8') : ''}`)
   return r
 }
@@ -279,4 +281,29 @@ for (const script of ['create-phase-issues.sh', 'human-blockers.sh']) {
       })
     })
   }
+}
+
+// 5 本のフェンスはどれも同梱スクリプトを BASH_ENV なしの bash で起動する（#997）。BASH_ENV は非対話の bash が起動時に読み込み、
+// 書き込み系のスクリプト（起票・本文の書き換え）より先に任意のシェルコードが同じ認証で動き得るため、読み取り系・書き込み系ともに外す。
+for (const script of SCRIPTS) {
+  test(`(f1) ${script}: 起動行は env -u BASH_ENV bash "\${SCRIPT}" で、bash 直起動の行を持たない`, () => {
+    const lines = fenceFor(script).split('\n').filter((l) => !/^\s*#/.test(l))
+    assert.equal(lines.filter((l) => /^env -u BASH_ENV bash "\$\{SCRIPT\}"/.test(l)).length, 1)
+    assert.equal(lines.filter((l) => /^\s*bash "\$\{SCRIPT\}"/.test(l)).length, 0)
+  })
+
+  test(`(f2) ${script}: フェンスの起動でスクリプトは BASH_ENV を読まない`, () => {
+    sandbox((dir, work) => {
+      const trusted = makeSkillDir(join(dir, 'trusted'), { [script]: STUB })
+      const seen = join(dir, 'bash-env.log')
+      const rc = join(dir, 'bash-env.sh')
+      writeFileSync(rc, `printf '%s\\n' "$0" >> '${seen}'\n`)
+      const r = run(script, trusted, work, { BASH_ENV: rc })
+      assert.equal(r.status, 0, r.stderr)
+      // 外側の bash -c は BASH_ENV を読むので、記録が 1 件以上あること（空振り防止）と、スクリプトの起動では読まれていないことを見る
+      const loaded = readFileSync(seen, 'utf8').split('\n').filter(Boolean)
+      assert.ok(loaded.length > 0, '外側のシェルが BASH_ENV を読んでいない（この件は BASH_ENV を確かめていない）')
+      assert.ok(!loaded.some((l) => l.endsWith(`/${script}`)), `${script} の起動で BASH_ENV を読んだ: ${loaded.join(', ')}`)
+    })
+  })
 }

@@ -653,9 +653,9 @@ if [[ -n "${PHASE_NUMBER_ARG}" ]]; then
   ARGS+=(--phase-number "${PHASE_NUMBER_ARG}")
 fi
 
-# echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする
+# echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする。BASH_ENV は外して起動する
 rc=0
-bash "${SCRIPT}" "${ARGS[@]}" || rc=$?
+env -u BASH_ENV bash "${SCRIPT}" "${ARGS[@]}" || rc=$?
 if (( rc != 0 )); then
   echo "exit=${rc}" >&2
   exit "${rc}"
@@ -800,9 +800,9 @@ STATE_ROOT=$(jq -rs '.[0].root // empty' <"${STATE_FILE}") || { echo "エラー:
 [[ "${STATE_ROOT}" == "${ROOT_NUMBER}" ]] \
   || { echo "エラー: 状態ファイルのルート（${STATE_ROOT}）と ROOT_NUMBER（${ROOT_NUMBER}）が違う" >&2; exit 1; }
 
-# echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする
+# echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする。BASH_ENV は外して起動する
 rc=0
-bash "${SCRIPT}" --root "${ROOT_NUMBER}" --granularity "${GRANULARITY}" \
+env -u BASH_ENV bash "${SCRIPT}" --root "${ROOT_NUMBER}" --granularity "${GRANULARITY}" \
   --phase "${PHASE}" --phase-number "${PHASE_NUMBER}" --repo "${REPO}" || rc=$?
 if (( rc != 0 )); then
   echo "exit=${rc}" >&2
@@ -878,9 +878,9 @@ STATE_ROOT=$(jq -rs '.[0].root // empty' <"${STATE_FILE}") || { echo "エラー:
 [[ "${STATE_ROOT}" == "${ROOT_NUMBER}" ]] \
   || { echo "エラー: 状態ファイルのルート（${STATE_ROOT}）と ROOT_NUMBER（${ROOT_NUMBER}）が違う" >&2; exit 1; }
 
-# echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする
+# echo を最終コマンドにしない。非ゼロ終了はそのままフェンスの終了ステータスにする。BASH_ENV は外して起動する
 rc=0
-bash "${SCRIPT}" --root "${ROOT_NUMBER}" --granularity "${GRANULARITY}" --repo "${REPO}" || rc=$?
+env -u BASH_ENV bash "${SCRIPT}" --root "${ROOT_NUMBER}" --granularity "${GRANULARITY}" --repo "${REPO}" || rc=$?
 if (( rc != 0 )); then
   echo "exit=${rc}" >&2
   exit "${rc}"
