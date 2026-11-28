@@ -161,6 +161,16 @@ test('配線: fix 起動の直前に記録・加算し、全件走査の分岐�
   assert.match(driverPart, /restoreOptinFixState\(saved, item\.optinTests\),\n\s+restorePathRounds\(saved\),\n\s+\)/)
 })
 
+test('monitor 指示: needs-fix / conflicting 経路の unresolvedComments 書式も path を含める（path 欠落で巡回数が空になるのを防ぐ）', () => {
+  assert.ok(definitionPart.includes('{ threadId, text, url, path }。1 スレッド 1 要素。path は reviewThreads の path をそのまま入れる'))
+  assert.ok(!definitionPart.includes('（{ threadId, text, url }。1 スレッド 1 要素）'))
+})
+
+test('bumpPathRounds: path が欠落した要素は数えず、path のある要素だけ数える', () => {
+  const r = m.bumpPathRounds([], [{ threadId: 'T1', text: 'x', url: '' }, c('a.md', 'T2')])
+  assert.deepEqual(r.entries, [{ path: 'a.md', rounds: 1 }])
+})
+
 // ---- 結合: #3 の monitor が同じ path の指摘を 2 ラウンド返す（1 ラウンド目は T1、2 ラウンド目は T2 だけ = T1 は消えた） ----
 const rounds = [
   { state: 'needs-fix', summary: '指摘あり', unresolvedComments: [{ threadId: 'T1', text: '最初の指摘', url: '', path: 'docs/a.md' }] },
