@@ -125,3 +125,12 @@ test('前提条件節: 同一リポジトリ内の付け替えが --old-parent �
     '同一リポジトリ内の付け替えに言及する bullet が --old-parent への言及を伴っていない'
   )
 })
+
+// Issue #1001: human-blockers.sh が utf8bytelength（jq 1.6 以上）を使うため、前提条件に最小版を明記する。
+test('前提条件節: jq の最小バージョン 1.6 以上が明記されている', () => {
+  const bullets = extractBullets(extractPrerequisitesSection())
+  assert.ok(
+    bullets.some((b) => b.includes('`jq`') && b.includes('1.6 以上')),
+    '前提条件節に jq 1.6 以上を述べる bullet が見つからない'
+  )
+})
