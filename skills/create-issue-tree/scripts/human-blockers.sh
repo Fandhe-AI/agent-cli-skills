@@ -81,9 +81,13 @@
 #   を前提の番号の昇順で出し（dependents は昇順の open な issue の番号。1 行に 100 件までで、超える前提は同じ prereq の行を続けて出す。
 #   --max-bytes・--offset の単位はこの行）、最後に result=ok root=<n> rejected=<前提の数> repo=<…> を出す。
 #   state_reason が completed・null・空の closed は解消済みで出さない。それ以外の値は other（implement-issue-tree も未解消として止める）。
-#   自分の祖先・ルート自身への依存は implement-issue-tree が待たないので数えない。題名・本文は出さない。sub-issue と issues/<n> の
+#   自分の祖先・ルート自身への依存は implement-issue-tree が待たないので数えない（ただしツリー内の祖先に限る。限界は次の段落）。題名・本文は出さない。sub-issue と issues/<n> の
 #   state_reason の欄が無い・文字列でも null でもないときは exit 3（欄の欠落を解消済みとして数えない）。ツリー外の前提が PR のときは
 #   このモードでは数えずに飛ばす（PR は issue の close の理由を持たない）。書き込みはしない。
+#   限界（Issue #1000）: ルートより上の祖先（ルートを sub-issue に持つ issue など）への依存は数える。このスクリプトはルートより上を辿らず、
+#   自分の祖先の判定はツリー内の親の連鎖でしか行わないので、ルートの祖先はツリー外の前提として読まれる。そのため not planned・duplicate で
+#   閉じたルートの祖先を前提に書いた open な issue は、implement-issue-tree が待たないのに行として出る（過剰に出る側の限界。上の open の表の
+#   説明の「ルートの祖先は waiting_outside に出る」と同じ食い違い）。祖先を読む gh の呼び出しを足すと複雑さが増えるので見分けない。
 #
 # 出力（stdout）: 人手 issue ごとに 1 行の JSON {"number":n,"title":"…","advances":k,"waiting_on":[…],"waiting_outside":[…]} を、
 #   waiting_on と waiting_outside がどちらも空のもの → どちらかが空でないもの、その中で advances の多い順、同じなら番号の小さい順に出し、最後に

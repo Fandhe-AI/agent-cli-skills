@@ -2049,6 +2049,22 @@ test('(r3) --rejected: 自分の祖先（Phase 親）への依存は数えない
   }
 })
 
+test('(r3b) --rejected: ルートの祖先への依存は数える（限界。implement-issue-tree は待たないので過剰に出る）', () => {
+  const db = treeDb([issue(203, { body: needs(496) })], {
+    extra: [closedWith(496, 'not_planned', { title: 'chore: ルートの親' })],
+    links: { 496: [ROOT] },
+  })
+  const ctx = setup(db)
+  try {
+    const r = run(ctx, { args: REJECTED_ARGS })
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.rows, [{ prereq: 496, reason: 'not_planned', dependents: [203] }])
+    assert.equal(r.last, `result=ok root=${ROOT} rejected=1 ${LAST_REPO}`)
+  } finally {
+    cleanup(ctx)
+  }
+})
+
 test('(r4) --rejected: state_reason の欄が無い応答は解消済みとして数えず exit 3 で止まる', () => {
   const db = rejectedDb()
   db.issues['201'].rawOmit = ['state_reason']
