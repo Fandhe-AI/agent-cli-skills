@@ -63,8 +63,8 @@
 #    "subs": <作成時の sub の件数。c<i> だけ>}
 #   再実行時は記録済みの番号を再利用して作り直さない。ただし番号は人が足した行（"number":0 の置き換え）のことがあるので
 #   信用しない: 別のキーと同じ番号・ルートと同じ番号は gh を呼ぶ前に止め、記録済みの番号は最初の書き込みの前に実物を読んで、
-#   対象リポジトリの open な issue（PR ではない）で、題名が spec の要素と一致する（前後の空白は除いて比べる。GitHub が
-#   題名の前後の空白を落とすため）ことを確かめる（再利用した既存の Phase 親は題名が spec に無いので、ルート直下の open な
+#   対象リポジトリの open な issue（PR ではない。owner:human の child・sub は closed も可）で、題名が spec の要素と一致する
+#   （前後の空白は除いて比べる。GitHub が題名の前後の空白を落とすため）ことを確かめる（再利用した既存の Phase 親は題名が spec に無いので、ルート直下の open な
 #   issue であることだけを確かめる）。
 #   root・phase・milestone・repo の違い、spec に無いキー（要素数が減った等）、
 #   作成済み要素の内容の変更（並べ替えを含む）、作成済みの子の sub の件数の変更（葉の子に sub を足す・sub を足す・
@@ -78,7 +78,7 @@
 #     か `gh api --hostname <host> repos/<owner>/<repo>/…` で明示する（{owner}/{repo} の解決に頼らない）。
 #   - 題名・本文はシェルで再評価しない（jq から一時ファイルへ直接書き、gh へは引数 1 つ / --body-file で渡す）。
 #   - 依存は `## 前提` 節を本文の末尾に足して行頭 `- #N` で全件書く。番号は状態ファイルに記録した検証済みの番号
-#     （depends_on のパスで引く）と depends_on_issues だけから組み立てる。本文のコードフェンスが閉じていない spec と、implement-issue-tree が本文から
+#     （depends_on のパスで引く）と depends_on_issues だけから組み立てる。本文のコードフェンス・HTML コメントが閉じていない spec と、implement-issue-tree が本文から
 #     依存として拾う表現（依存の見出し・`Depends on #N`・兄弟のタスク ID の完了後・前の工程 等）を持つ spec は拒否する。
 #     抽出規則は implement-issue-tree の scripts/lib/declared-deps-lib.sh の写しを下の jq に持つ（同居しない配置が
 #     あるので source しない。規則を変えたら両方を直す。dev/create-issue-tree/tests が実物と突き合わせる）。
@@ -87,7 +87,13 @@
 #   - 再開時に実物を読む照合（最初の書き込みより前）は、題名・state・PR か・リポジトリに加え、phase:N ラベル（phase 行を含む）、
 #     owner ラベルの集合（子・sub。spec の owner と一致）、本文の `## 前提` の依存の集合（子・sub。depends_on の状態ファイルの番号と
 #     depends_on_issues から作る期待値と一致）を比べる。追加の gh 呼び出しはせず、題名の照合で読んだ応答だけを使う。本文のバイトは
-#     比べないので、人が前提以外を書き足しても止まらない。人が付け替えた場合は実物を spec に戻す。
+#     比べない。依存として読まれない書き足し（チェックボックス・文章・HTML コメント・コード・引用の中の #N）では止まらない。
+#     前提の節の外でも、依存として読まれる表現（Depends on #N 等）を足すと抽出した集合が変わるので止まる（implement-issue-tree は
+#     その依存も拾うため。本文全体を走査する fail-closed）。人が付け替えた場合は実物を spec に戻す。
+#     state は open が必須。ただし owner:human の child・sub だけは closed も可（人が作業を済ませて閉じるのが正常な運用）。
+#     Phase 親と非人手の issue は open のまま。限界: 取りやめ（not planned 等）で閉じた人手 issue も再開では通り、
+#     human-blockers.sh --rejected の棚卸しで拾う。closed の issue を sub-issue へ紐付けられるかは GitHub の仕様に依存する
+#     （偽 gh でだけ確かめた。実物は未検証）。
 #   - --phase-number と、状態ファイルの再利用した Phase 親（created:false）は phase:N ラベルが必須（起票後の検証と条件をそろえる）。
 #     ラベルは自動では付けない（承認を得て利用者が付ける。新しい承認経路を作らない）。
 #   - 再開時は状態ファイルの Phase 親を今回の読み取りで確かめ直す（閉じられた・ルートから外された親へは起票しない）。
@@ -119,7 +125,7 @@
 #
 # 終了コード: 0 完了 / 1 引数・spec・状態ファイルの不正、ロックが既にある、状態ファイルと対象リポジトリの食い違い、
 #            ルートが open な issue でない（closed・PR）、Phase 親が不適（指定した親・状態ファイルの親が閉じている・
-#            ルート直下に無い）、状態ファイルの番号が実物と合わない（題名の違い・closed・PR・別リポジトリ）、milestone が
+#            ルート直下に無い）、状態ファイルの番号が実物と合わない（題名の違い・closed〔owner:human の child・sub は除く〕・PR・別リポジトリ）、milestone が
 #            open で実在しない、depends_on_issues の番号が PR・別リポジトリの issue（repository_url の無い応答を含む）・
 #            ルート・確定済みの Phase 親・sub の作成済みの親 child（この実行では GitHub へ書き込んでいない）/
 #            2 前提不備（gh・jq が使えない・tree-lib.sh を読み込めない／list_subs を定義していない）/
@@ -309,16 +315,19 @@ jq . "${SPEC}" >"${SPEC_SNAP}" 2>/dev/null || die 1 "spec を JSON として解�
 # ---- jq の共通定義 ----
 # fenceof・stripcode と dd* は implement-issue-tree の scripts/lib/declared-deps-lib.sh（DD_JQ_HEAD・DD_JQ_TAIL）の写し。
 # そちらが本文から依存を拾う。implement-issue-tree が同居しない配置でも同じ判定をするため source せずに持つ。
-# 写した部分は、名前に dd を付けたことと、表（兄弟のタスク ID）を ddme に固定したこと、依存の見出しの有無（.dep）を
-# 記録することだけが違う。ddme はタスク ID の形全般（A-1 等）を 1 つの兄弟とし、前の工程も有るとみなす
+# 写した部分は、名前に dd を付けたこと（fenceof・stripcode は無印のまま）、表（兄弟のタスク ID）を ddme に固定したこと、
+# 依存の見出しの有無（.dep）と閉じていない HTML コメントの有無（.cmt）を返すことだけが違う。正本の #940（HTML コメントの
+# 除外）以降の版で、ddcodespans・ddmaskcode・dduncomment・ddahead・ddcu・ddbound・ddclassify も正本の写し。
+# 正本との一致は dev/create-issue-tree/tests/create-phase-issues.test.mjs (p3) が実物の抽出との比較で固定する。ddme はタスク ID の形全般（A-1 等）を 1 つの兄弟とし、前の工程も有るとみなす
 # （spec の時点では兄弟の番号も、再利用する Phase 親の既存の子の ID も分からないため、拾われ得る表現を広く拒否する）。
 IFS= read -r -d '' JQ_DEFS <<'JQ' || true
 def fenceof: (capture("^[ ]{0,3}(?<f>\\x60{3,}|~{3,})") | .f) // null;
-def stripcode: . as $s | [match("\\x60+"; "g") | {o: .offset, l: .length}] as $r
+def ddcodespans: . as $s | [match("\\x60+"; "g") | {o: .offset, l: .length}] as $r
 | def go($i): if $i >= ($r | length) then []
 else (first(range($i + 1; $r | length) | select($r[.].l == $r[$i].l)) // null) as $j
 | if $j == null then go($i + 1) else [[$r[$i].o, $r[$j].o + $r[$j].l]] + go($j + 1) end end;
-go(0) as $c | reduce ($c | reverse[]) as $x ($s; .[:$x[0]] + ($s[$x[0]:$x[1]] | gsub("[^\n]"; "")) + .[$x[1]:]);
+go(0);
+def stripcode: . as $s | ddcodespans as $c | reduce ($c | reverse[]) as $x ($s; .[:$x[0]] + ($s[$x[0]:$x[1]] | gsub("[^\n]"; "")) + .[$x[1]:]);
 def ddrefs: [scan("#([0-9]+)") | .[0] | tonumber];
 def ddrun: "(#[0-9]+(?:(?:[ \t,、/]|and|および|及び)+#[0-9]+)*)";
 def ddinline: gsub("(?i)(?:\\b(?:not|no longer|never)\\b|n\\x27t)(?:[ \t]+[A-Za-z]+)?[ \t]+(?:depends on|blocked by)[ \t]*:?[ \t]*" + ddrun; "") | [scan("(?i)(?:depends on|blocked by)[ \t]*:?[ \t]*" + ddrun) | .[0] | ddrefs[]];
@@ -336,24 +345,37 @@ def ddsibrefs($me; $insec; $prev): . as $t | if ($me.s | length) == 0 or ($t | d
 def ddextract($t): (if .in and ($t | ddneg | not) then .d += ($t | ddlinehead) else . end) | .d += ($t | ddinline) | .in as $insec | .me as $me | .d += ($t | ddsibrefs($me; $insec; true));
 def ddflush: if (.buf | length) == 0 then . else (.buf | join("\n") | stripcode | split("\n")) as $ls | reduce $ls[] as $t (.; ddextract($t)) | .buf = [] end;
 def ddme: {s: [["[A-Z][A-Z0-9]{0,19}(?:-[0-9]{1,6}){1,4}", 1]], p: 1};
-# 本文 1 つを declared-deps-lib.sh と同じ手順で走査し、閉じていないフェンス・依存の見出しの有無・拾われる依存を返す
-def scanbody: split("\n")
-| (reduce .[] as $raw ({in: false, fence: null, buf: [], d: [], me: ddme, dep: false};
-  ($raw | sub("\r$"; "")) as $l
-  | ($l | fenceof) as $f
-  | if .fence != null then
-    (if $f != null and ($f[0:1] == .fence[0:1]) and (($f | length) >= (.fence | length)) and ($l | test("^[ ]{0,3}[\\x60~]+[ \t]*$")) then .fence = null else . end)
-  elif $f != null then ddflush | .fence = $f
-  elif ($l | test("^[ ]{0,3}>")) or ($l | test("^[ \t]*$")) then ddflush
-  elif ($l | test("^[ ]{0,3}#{1,6}([ \t]|$)")) then ddflush
-    | .in = ($l | stripcode | test("^[ ]{0,3}#{1,6}[ \t]*(依存|依存関係|前提|Depends on|Dependencies|Blocked by)[ \t]*:?[ \t]*$"; "i"))
-    | .dep = (.dep or .in)
-    | .d += ($l | stripcode | ddinline)
-    | .me as $me | .d += ($l | stripcode | ddsibrefs($me; false; false))
-  elif ($l | test("^[ \t]*(?:[-*+]|[0-9]+[.)])[ \t]")) then ddflush | .buf = [$l]
-  else .buf += [$l]
-  end) | ddflush)
-| {fence, dep, deps: (.d | map(select(. > 0)) | unique)};
+def ddmaskcode: . as $s | ddcodespans as $c | reduce ($c | reverse[]) as $x ($s; .[:$x[0]] + ($s[$x[0]:$x[1]] | gsub("[^\n]"; " ")) + .[$x[1]:]);
+def dduncomment($pre; $post; $from): . as $l | ($pre | length) as $n | ($pre + $l + "\n" + $post | ddmaskcode | .[$n:$n + ($l | length)]) as $m | ($m[$from:] | split("<!--")) as $p | if ($p | length) < 2 then {t: $l, open: false}
+else ($from + ($p[0] | length)) as $i | ($l[$i + 4:] | split("-->")) as $q
+| if ($q | length) < 2 then {t: $l[:$i], open: true}
+else ($i + 4 + ($q[0] | length) + 3) as $e | ($l[:$i] + $l[$e:]) | dduncomment($pre; $post; $i) end end;
+def ddahead($L; $k): (first(range($k + 1; $L | length) | select($L[.] | sub("\r$"; "") | test("^[ ]{0,3}>|^[ \t]*$|^[ ]{0,3}#{1,6}([ \t]|$)|^[ \t]*(?:[-*+]|[0-9]+[.)])[ \t]|^[ ]{0,3}(?:\\x60{3,}|~{3,})"))) // ($L | length)) as $e | [$L[$k + 1:$e][] | sub("\r$"; "")] | join("\n");
+def ddcu(pre; post): . as $l | if contains("<!--") | not then {t: $l, open: false} else dduncomment(pre; post; 0) end;
+def ddbound: test("^[ ]{0,3}#{1,6}([ \t]|$)|^[ \t]*(?:[-*+]|[0-9]+[.)])[ \t]");
+# 本文 1 つを declared-deps-lib.sh と同じ手順（HTML コメントの除外を含む）で走査し、閉じていないフェンス・閉じていない
+# HTML コメント・依存の見出しの有無・拾われる依存を返す
+def ddclassify($l): if ($l | test("^[ ]{0,3}>")) or ($l | test("^[ \t]*$")) then ddflush
+elif ($l | test("^[ ]{0,3}#{1,6}([ \t]|$)")) then ddflush
+| .in = ($l | stripcode | test("^[ ]{0,3}#{1,6}[ \t]*(依存|依存関係|前提|Depends on|Dependencies|Blocked by)[ \t]*:?[ \t]*$"; "i"))
+| .dep = (.dep or .in)
+| .d += ($l | stripcode | ddinline)
+| .me as $me | .d += ($l | stripcode | ddsibrefs($me; false; false))
+elif ($l | test("^[ \t]*(?:[-*+]|[0-9]+[.)])[ \t]")) then ddflush | .buf = [$l]
+else .buf += [$l] end;
+def scanbody: split("\n") as $L
+| (reduce range(0; $L | length) as $k ({in: false, fence: null, cmt: false, buf: [], d: [], me: ddme, dep: false};
+($L[$k] | sub("\r$"; "")) as $l | (.buf | join("\n") + "\n") as $pre
+| ($l | fenceof) as $f
+| if .cmt then
+(if ($l | contains("-->")) then ($l | split("-->")) as $q | .cmt = false | ($l[($q[0] | length) + 3:] | ddcu($pre; ddahead($L; $k))) as $u | ddclassify($u.t) | .cmt = $u.open else ddflush end)
+elif .fence != null then
+(if $f != null and ($f[0:1] == .fence[0:1]) and (($f | length) >= (.fence | length)) and ($l | test("^[ ]{0,3}[\\x60~]+[ \t]*$")) then .fence = null else . end)
+elif $f != null then ddflush | .fence = $f
+elif ($l | test("^[ ]{0,3}>")) or ($l | test("^[ \t]*$")) then ddflush
+else ($l | ddcu(if $l | ddbound then "" else $pre end; ddahead($L; $k))) as $u | ddclassify($u.t) | .cmt = $u.open
+end) | ddflush)
+| {fence, dep, cmt, deps: (.d | map(select(. > 0)) | unique)};
 def ctrl: explode | any(.[]; . < 32 or . == 127);
 def ownerof: if has("owner") then .owner else "" end;
 # 配列のキーは省略だけを空配列にする（`// []` は false・null も置き換えてしまう。値の型は spec の検証で配列に限る）
@@ -396,6 +418,7 @@ def chk_body($p):
   elif length > 60000 then ["\($p).body: 60000 文字を超える"]
   else scanbody as $r
     | (if $r.fence != null then ["\($p).body: コードフェンス（\($r.fence)）が閉じていない"] else [] end)
+    + (if $r.cmt then ["\($p).body: HTML コメント（<!--）が閉じていない（末尾の ## 前提 がコメントに飲まれ、依存が黙って消える）"] else [] end)
     + (if $r.dep then ["\($p).body: 依存の見出し（前提・依存・Depends on 等）を本文に書かない。依存は depends_on / depends_on_issues に書く"] else [] end)
     + (if ($r.deps | length) > 0 then ["\($p).body: implement-issue-tree に依存として読まれる表現がある（Depends on #N・blocked by #N・タスク ID〔A-1 等〕の完了後・after A-1・前の工程 等。コード・引用の外）。言い換え、依存は depends_on / depends_on_issues に書く"] else [] end)
   end;
@@ -784,8 +807,8 @@ fi
 # ---- 状態ファイルの番号の実物との照合（最初の書き込みより前）----
 # 状態ファイルの番号は人が足した行（"number":0 の置き換え）のことがあり、打ち間違えると無関係な issue をツリーへ紐付け、
 # 依存の番号にも使ってしまう。spec の要素として作った記録（c<i>・c<i>.s<j>・新設した Phase 親）は、実物が対象リポジトリの
-# open な issue（PR ではない）で、題名が spec と同じ（前後の空白は除いて比べる。GitHub が題名の前後の空白を落とすため）で
-# あることを確かめる。再利用した既存の Phase 親は題名が spec に無いので、上の Phase 親の確認（ルート直下の open）に任せる
+# open な issue（PR ではない。owner:human の child・sub は closed も可）で、題名が spec と同じ（前後の空白は除いて比べる。
+# GitHub が題名の前後の空白を落とすため）であることを確かめる。再利用した既存の Phase 親は題名が spec に無いので、上の Phase 親の確認（ルート直下の open）に任せる
 if [[ "${STATE_EXISTS}" == 1 ]]; then
   RECORDS=$(jq -rs '.[1:][] | select(.key != "phase" or .created == true) | "\(.key) \(.number)"' "${STATE}") \
     || die 1 "状態ファイルの記録を読めません: ${STATE}"
@@ -808,7 +831,8 @@ if [[ "${STATE_EXISTS}" == 1 ]]; then
         elif has("pull_request") then "PR である"
         elif ((.repository_url // "") | ascii_downcase | endswith("/repos/" + ($slug | ascii_downcase)) | not)
         then "対象リポジトリの issue ではない（\(.repository_url // "repository_url が無い")）"
-        elif .state != "open" then "open ではない（\(.state // "不明")）"
+        elif .state != "open" and ($k == "phase" or $wantowner != ["owner:human"] or .state != "closed")
+        then "open ではない（\(.state // "不明")。closed を許すのは owner:human の child・sub だけ。それ以外は開き直す）"
         elif ((.title // "") | trim) != ($want | trim) then "題名が spec と違う（実物: \((.title // "") | tojson)・spec: \($want | tojson)）"
         elif any($ls[]; . == "phase:" + $phase) | not then "phase:\($phase) ラベルが無い（実物のラベル: \($ls | tojson)）"
         elif $k != "phase" and ([$ls[] | select(startswith("owner:"))] | sort) != $wantowner
@@ -819,7 +843,7 @@ if [[ "${STATE_EXISTS}" == 1 ]]; then
         else "" end' 2>/dev/null) \
       || die 3 "状態ファイルの ${R_KEY} → #${R_NUM} の内容を読めません。書き込みは行っていません。"
     [[ -z "${R_WHY}" ]] \
-      || die 1 "状態ファイルの ${R_KEY} → #${R_NUM} が実物と合いません: ${R_WHY}。書き込みは行っていません。番号の打ち間違いなら状態ファイルの行を正しい番号に直し、作られていなかったならその行を消して再実行する。人が付け替えたラベル・前提なら実物を spec に戻す。"
+      || die 1 "状態ファイルの ${R_KEY} → #${R_NUM} が実物と合いません: ${R_WHY}。書き込みは行っていません。番号の打ち間違いなら状態ファイルの行を正しい番号に直し、作られていなかったならその行を消して再実行する。人が付け替えたラベル・前提なら実物を spec に戻す。閉じてよいのは owner:human の child・sub だけで、それ以外は開き直す。"
     R_DONE=$((R_DONE + 1))
   done <<<"${RECORDS}"
   [[ "${R_DONE}" == "${R_EXPECT}" ]] \

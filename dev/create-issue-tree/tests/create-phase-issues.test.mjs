@@ -1153,7 +1153,7 @@ test('(p2) 受け付けた本文は、実物の抽出（兄弟の表つき）で
   const spec = {
     phase: { ...PHASE },
     children: [
-      { title: 'feat: T-1 準備', body: '## 概要\n\n`Depends on #5` はコード。\n\n> Depends on #5 は引用。\n\n~~~\nblocked by #6\n~~~\n' },
+      { title: 'feat: T-1 準備', body: '## 概要\n\n`Depends on #5` はコード。\n\n> Depends on #5 は引用。\n\n~~~\nblocked by #6\n~~~\n\na <!-- x --> b\n\n<!-- Depends on #5 -->\n\n<!--\n## 前提\n- #7\n-->\n' },
       { title: 'feat: T-2 本体', body: '## 概要\n\nThis is not blocked by #5.\n\n#5 に触れるだけ。\n\n前置き `x\nDepends on #6` 後ろ。\n', depends_on: ['c0'] },
       {
         title: 'feat: T-3 仕上げ',
@@ -1186,6 +1186,81 @@ test('(p2) 受け付けた本文は、実物の抽出（兄弟の表つき）で
     }
     assert.ok(Object.keys(siblingTable(d, n('feat: T-2 本体')).f).length === 1, '前提: 兄弟の表が作られている')
   } finally { cleanup(ctx) }
+})
+
+// (p3) scanbody の写しと正本の差分検査。写しの jq 定義をスクリプトから切り出し、同じ本文を実物の declared-deps.sh の抽出と比べる。
+// 規則を変える側（正本）か写しのどちらかだけを直すと、ここで落ちる（写しの更新漏れの再発防止）。
+// コーパスはタスク ID の形と「前の工程」を含まないものに限る（写しは兄弟の表を ddme に固定しており、そこだけ正本と違う）
+function scanbodyDefs() {
+  const src = readFileSync(SCRIPT, 'utf8')
+  const m = /IFS= read -r -d '' JQ_DEFS <<'JQ' \|\| true\n([\s\S]*?)\nJQ\n/.exec(src)
+  assert.ok(m, 'JQ_DEFS を切り出せない')
+  assert.match(m[1], /def scanbody:/, 'scanbody が無い')
+  return m[1]
+}
+function copyScan(body) {
+  const r = spawnSync('jq', ['-c', `${scanbodyDefs()}\n(.body | scanbody)`], { input: JSON.stringify({ body }), encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  return JSON.parse(r.stdout)
+}
+const REAL_FILTER = HAS_DD ? spawnSync('bash', [DECLARED_DEPS, '--print-filter'], { encoding: 'utf8' }).stdout : ''
+function realDeps(body) {
+  const r = spawnSync('jq', ['-c', REAL_FILTER], { input: JSON.stringify({ number: 1, body }), encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  return JSON.parse(r.stdout).deps
+}
+const P3_CORPUS = [
+  'Depends on #5', 'x\nDepends on #5\ny', 'blocked by: #5 #6', '## 前提\n\n- #7\n- #8\n', '## 前提\n<!-- 説明 -->\n- #5',
+  'x\n<!-- Depends on #5 -->\ny', '<!--\n## 前提\n- #7\n-->', 'a <!-- x --> Depends on #5', 'Depends on #3 <!-- Depends on #4 -->',
+  'a <!-- Depends on #5 --> b <!-- c --> Depends on #6', '<!--\nx\n--> Depends on #10', '## 前提\n<!--\n- #8\n-->\n- #9',
+  '<!-- ``` -->\nDepends on #12', 'Depends on #3\r\n<!-- Depends on #4\r\n-->\r\n', '`<!--` Depends on #5 `-->`',
+  '```\n<!--\n```\nDepends on #11', '~~~\n<!--\n~~~\nDepends on #11', '> <!--\nDepends on #2', '`example\n<!--\n`\n\nDepends on #5',
+  '`a\n<!-- Depends on #7 -->\nb`\nDepends on #6', '`x\n<!-- c --> y` <!-- Depends on #9 -->\nDepends on #3',
+  '<!-- `example --> <!-- Depends on #5 --> `', '<!-- ` --> <!-- Depends on #5 -->\nDepends on #3', 'text `\n- <!-- Depends on #5 --> example `',
+  'text `\n## <!-- Depends on #5 --> example `', 'Depends on #1\n<!--\nDepends on #2\n## 前提\n- #3', 'Depends on #1 <!-- Depends on #2\nDepends on #3',
+  'This is not blocked by #5.\n\n#5 に触れるだけ。', '`Depends on #5` はコード。\n\n> Depends on #5 は引用。\n', '関連: #5\n\n## 依存関係\n\n- #4 #6\n',
+  '- [ ] #3\n- [x] #4\n', '## Dependencies\n\n1. #9\n2) #10\n', '```\nDepends on #5\n', '<!-- 閉じていない\nDepends on #5',
+]
+test('(p3) scanbody の写しは、正本の抽出（declared-deps.sh --print-filter）と同じ番号を返す', { skip: !HAS_DD && 'implement-issue-tree の declared-deps.sh が無い配置' }, () => {
+  assert.ok(REAL_FILTER.length > 100, '正本のフィルタを取れない')
+  for (const body of P3_CORPUS) assert.deepEqual(copyScan(body).deps, realDeps(body), `本文 ${JSON.stringify(body)} の抽出が正本と違う`)
+})
+
+test('(p3b) scanbody は .dep・.fence・.cmt を返す（コメントの中の見出し・フェンス記号は数えず、閉じていない <!-- は .cmt が真）', () => {
+  const t = (body) => copyScan(body)
+  assert.equal(t('## 前提\n- #3').dep, true)
+  assert.equal(t('<!--\n## 前提\n-->').dep, false, 'コメントの中の見出しは .dep にならない')
+  assert.equal(t('<!-- ``` -->\nx').fence, null, 'コメントの中のフェンス記号は .fence にならない')
+  assert.equal(t('```\nx').fence, '```')
+  assert.equal(t('x <!-- 閉じていない').cmt, true)
+  assert.equal(t('x <!-- 閉じている -->').cmt, false)
+  assert.equal(t('`<!--` x').cmt, false, 'コードの中の <!-- は開始にしない')
+  assert.deepEqual(t('## 前提\n\n- #3\n<!-- Depends on #99 -->').deps, [3])
+})
+
+test('(p4) 本文の HTML コメントが閉じていない spec は gh を呼ばずに exit 1。閉じたコメントは受け付ける', () => {
+  for (const [name, put] of [
+    ['child', (s, b) => { s.children[1].body = b }],
+    ['sub', (s, b) => { s.children[1].subs = [node('feat: s0', { body: b })] }],
+    ['phase', (s, b) => { s.phase.body = b }],
+  ]) {
+    const ctx = setup()
+    try {
+      const spec = LEAF_SPEC()
+      put(spec, '## 概要\n\n本文。<!-- 閉じていない\n')
+      const r = run(ctx, { spec })
+      assert.equal(r.status, 1, `${name}: ${r.stderr}`)
+      assert.match(r.stderr, /HTML コメント（<!--）が閉じていない/, name)
+      assert.deepEqual(ghCalls(ctx), [], `${name}: gh を呼んだ`)
+    } finally { cleanup(ctx) }
+    const ok = setup()
+    try {
+      const spec = LEAF_SPEC()
+      put(spec, '## 概要\n\n本文。<!-- 閉じている -->\n\n<!--\nDepends on #5\n## 前提\n- #7\n-->\n')
+      const r = run(ok, { spec })
+      assert.equal(r.status, 0, `${name}（閉じたコメント）: ${r.stderr}`)
+    } finally { cleanup(ok) }
+  }
 })
 
 // ---- 同時実行の排他 ----
