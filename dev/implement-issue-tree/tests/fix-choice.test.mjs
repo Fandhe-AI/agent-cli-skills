@@ -3,7 +3,7 @@
 // 検証する契約:
 //   - push する fix のプロンプトに、手順 2 の直後・手順 3 の前へ「選び方 1・2・3」が出る（Review ループには出ない）
 //   - 巡の数が 3 以上の箇所があるときだけ、境界の外へ件数だけの案内が出る（path は境界の内側の印だけ）
-//   - P0/P1・セキュリティは選び方 3 に回さず、2 で閉じるときも push する変更を伴う。既存の禁止文言は残る
+//   - P0/P1・セキュリティは選び方 2 にも 3 にも回さず、問題そのものを直した push のときだけ resolve 対象にする。既存の禁止文言は残る
 // 保証しないこと: ホストは選び方を検証しない（モデルの判断）。件数は monitor が申告した path から数えた助言値。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -58,8 +58,10 @@ test('3 巡の案内: 2 巡だけなら無く、3 以上の件数だけが境界
 test('P0/P1・迷ったら 1・新しいコミット・resolve は手順 5 (a) だけ・範囲の固定文・判断根拠は差分', async () => {
   const out = await prompt(true, rc(3))
   const sec = out.slice(out.indexOf('2a.'), out.indexOf('3. 対象リポジトリのテスト実行規約'))
-  assert.match(sec, /P0\/P1 相当・セキュリティ上の指摘は選び方 3 に回さない/)
-  assert.match(sec, /2 で閉じるときも push する変更/)
+  assert.match(sec, /P0\/P1 相当・セキュリティ上の指摘には選び方 2 も 3 も使わない/)
+  assert.match(sec, /限界を書くだけ・戻すだけの変更で resolve しない/)
+  assert.match(sec, /スレッドは未解決のまま残し、pushed: false と理由を返す/)
+  assert.match(sec, /選び方 2（類型ごと閉じる）: P0\/P1 相当・セキュリティ上の指摘を除き/)
   assert.match(sec, /迷う指摘は 1 を選ぶ/)
   assert.match(sec, /新しいコミットで行い/)
   assert.match(sec, /git reset・rebase・commit --amend で既存のコミットを変えない/)
