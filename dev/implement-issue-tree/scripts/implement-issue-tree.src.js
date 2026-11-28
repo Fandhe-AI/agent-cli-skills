@@ -8811,14 +8811,13 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
       const permittedNoPushResolveIds = computePermittedNoPushResolveIds(resolveProof, finding?.unresolvedComments)
       // fix へ渡すレビュー履歴の台帳と path ごとの巡回数を、今回の fix（fixCount + 1 回目）の分だけ更新する（Issue #986。巡回数は生の finding から数える。normalizeUnresolvedComments は path を落とす）。
       reviewHistory = recordReviewHistory(reviewHistory, finding?.unresolvedComments, fixCount + 1, lastObservedHead)
+      // 加算後の値は fix プロンプトにだけ渡し（「今回を含む」表示）、永続化する pathRounds への代入は成功確定後（fixCount++ の直前）へ移す。失敗の終端は前の巡までの値を書く（Issue #1010）。
       const bumped = bumpPathRounds(pathRounds, finding?.unresolvedComments)
-      pathRounds = bumped.entries
-      if (bumped.dropped > 0) logItem(item, `箇所ごとの巡回数の保存上限（${PATH_ROUNDS_MAX}）を超えた path ${bumped.dropped} 件は数えない`)
       // isolation: 'worktree' のため base-merge と同じく agent() が schema 不適合・例外で reject しても worktree は既に spawn 済みになり得る。try/catch で捕捉し f を null のまま次段へ渡す（Issue #465。base-merge と対称化。従来この呼び出しだけ非対称に無捕捉だった）。
       let f = null
       let fixAgentError = null
       try {
-        f = await agent(fixPrompt(item, impl, finding, true, permittedNoPushResolveIds, { history: reviewHistory, pathRounds }), { label: `fix:#${item.number}`, phase: 'Implement', ...stageModelOpt('fix', 'sonnet'), effort: 'medium', schema: FIX_SCHEMA, isolation: 'worktree' })
+        f = await agent(fixPrompt(item, impl, finding, true, permittedNoPushResolveIds, { history: reviewHistory, pathRounds: bumped.entries }), { label: `fix:#${item.number}`, phase: 'Implement', ...stageModelOpt('fix', 'sonnet'), effort: 'medium', schema: FIX_SCHEMA, isolation: 'worktree' })
       } catch (e) {
         fixAgentError = e
       }
@@ -8862,6 +8861,8 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
         recordEphemeralWorktree(item.number, f?.worktreePath, 'fix-terminal')
         return await failMergeTerminal(reason)
       }
+      pathRounds = bumped.entries
+      if (bumped.dropped > 0) logItem(item, `箇所ごとの巡回数の保存上限（${PATH_ROUNDS_MAX}）を超えた path ${bumped.dropped} 件は数えない`)
       fixCount++
       // 次ラウンドの resolve (b) 観測入力（Issue #430）。
       lastRoundPushed = f.pushed === true

@@ -152,10 +152,12 @@ test('reviewHistoryLines: nonce を混ぜた text・path は出力に残らな�
 })
 
 test('配線: fix 起動の直前に記録・加算し、全件走査の分岐で解決済みにし、2 か所で永続化し、再開で復元する', () => {
-  const launch = driverPart.indexOf('fixPrompt(item, impl, finding, true, permittedNoPushResolveIds, { history: reviewHistory, pathRounds })')
+  const launch = driverPart.indexOf('fixPrompt(item, impl, finding, true, permittedNoPushResolveIds, { history: reviewHistory, pathRounds: bumped.entries })')
   assert.ok(launch > 0)
   assert.ok(driverPart.lastIndexOf("reviewHistory = recordReviewHistory(", launch) > driverPart.lastIndexOf('__SAME_LINE_GATE__', launch))
-  assert.ok(driverPart.lastIndexOf('pathRounds = bumped.entries', launch) > 0)
+  assert.ok(driverPart.lastIndexOf('pathRounds = bumped.entries', launch) < 0, '永続化する値への代入は fix 起動の前に置かない')
+  assert.ok(driverPart.indexOf('pathRounds = bumped.entries', launch) > launch)
+  assert.ok(driverPart.indexOf('pathRounds = bumped.entries', launch) < driverPart.indexOf('fixCount++', launch), '成功確定後・fixCount++ の直前')
   assert.equal(driverPart.split('markResolvedReviewHistory(').length, 2)
   assert.equal(definitionPart.split('pathRounds: { pr: impl.prNumber, entries: pathRounds }').length + driverPart.split('pathRounds: { pr: impl.prNumber, entries: pathRounds }').length - 1, 3, '終端と fix 後の 2 か所')
   assert.match(driverPart, /restoreOptinFixState\(saved, item\.optinTests\),\n\s+restorePathRounds\(saved\),\n\s+\)/)
@@ -198,6 +200,39 @@ test('結合: 2 回目の fix のプロンプトに巡回数と、消えた旧�
   const writes = calls.filter((x) => /^state:update/.test(x.opts.label)).map((x) => x.prompt).filter((p) => p.includes('"pathRounds"'))
   assert.ok(writes.some((p) => p.includes('"pathRounds":{"pr":1003,"entries":[{"path":"docs/a.md","rounds":2}]}')), '2 回目の fix 後の状態へ巡回数 2 が書かれる')
 })
+
+// ---- 失敗した巡は加算前の巡数を永続化する（Issue #1010） ----
+// 1 回目の fix は成功（巡数 1）、2 回目の fix だけを失敗させる。2 回目のプロンプトは「2 巡」だが、終端で書く状態は 1 のまま。
+const failCases = {
+  例外終了: () => { throw new Error('boom') },
+  StructuredOutputなし: () => null,
+  shape不正: () => ({ summary: 'x' }),
+  commitFailed: () => ({ pushed: false, commitFailed: true, summary: '失敗', worktreePath: '/repo/wt/f3' }),
+}
+for (const [name, reply] of Object.entries(failCases)) {
+  test(`失敗の終端（${name}）: 永続化される pathRounds は加算前（1 巡）のままで、fix プロンプトは今回を含む（2 巡）`, async () => {
+    let monitorCalls = 0
+    let fixCalls = 0
+    const { calls } = await runScript({
+      args: { ...BASE_ARGS },
+      leaves: [2, 3],
+      override: (label) => {
+        const n = Number(/#(\d+)/.exec(label)?.[1])
+        if (label.startsWith('pr-bind:#')) return { state: 'OPEN', headRefOid: HEAD, headRefName: `feat/${n}-x`, baseRefName: 'main', isCrossRepository: false, closingIssues: [n] }
+        if (label === 'merge:#3') return rounds[Math.min(monitorCalls++, 1)]
+        if (label === 'fix:#3') return ++fixCalls === 1 ? { pushed: true, summary: '直した', worktreePath: '/repo/wt/f3' } : reply()
+        return undefined
+      },
+    })
+    const fixes = calls.filter((x) => x.opts.label === 'fix:#3')
+    assert.equal(fixes.length, 2)
+    assert.match(fixes[1].prompt, /docs\/a\.md: 2 巡/, 'プロンプトは今回を含む')
+    const writes = calls.filter((x) => /^state:update/.test(x.opts.label)).map((x) => x.prompt).filter((p) => p.includes('"pathRounds"'))
+    assert.ok(writes.length >= 1)
+    assert.ok(writes.every((p) => !p.includes('"rounds":2')), '2 巡は永続化されない')
+    assert.ok(writes[writes.length - 1].includes('"pathRounds":{"pr":1003,"entries":[{"path":"docs/a.md","rounds":1}]}'), '終端は前の巡までの値')
+  })
+}
 
 // ---- review-history の取得手順（手順 1b） ----
 const withSeed = async (fn) => {

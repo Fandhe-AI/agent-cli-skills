@@ -1230,7 +1230,7 @@ test('駆動部: acceptNoPushOptinFixResult・optinLatchMode・optinLatchExpecte
 })
 
 test('駆動部: fixPrompt 呼び出しの 6 引数目はレビュー履歴の文脈だけ（optinLatchRecoveryActive 等の latch 由来の値を渡さない。Issue #986）', () => {
-  assert.match(driverPart, /fixPrompt\(item, impl, finding, true, permittedNoPushResolveIds, \{ history: reviewHistory, pathRounds \}\), \{ label: `fix:#\$\{item\.number\}`/)
+  assert.match(driverPart, /fixPrompt\(item, impl, finding, true, permittedNoPushResolveIds, \{ history: reviewHistory, pathRounds: bumped\.entries \}\), \{ label: `fix:#\$\{item\.number\}`/)
 })
 
 test('駆動部: noPushRounds の advanceNoPushRounds 呼び出しは f.pushed === true のみを進捗判定に使う（latch 由来の特別扱いが撤去されている）', () => {
