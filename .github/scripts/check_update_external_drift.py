@@ -31,6 +31,9 @@ scheduled workflow を自動無効化する（``disabled_inactivity``）こと�
   軸 2  latest タグの鮮度       … 参照は `@latest` に統一済み。タグを動かす
                                 move-latest-tag.yml が止まると全下流が静かに
                                 古い実装で動き続けるため、タグ自体の鮮度を見る
+                                （例外: 下流リポの AGENTS.md が SHA 固定を定める場合、
+                                 `latest` タグが指す commit と同じ 40 桁 SHA は適合。
+                                 `judge_ref` 参照）
   軸 3  同期 CI の欠落          … skills を vendor しているのに workflow が無い
   軸 4  上流 reusable の劣化    … 旧マーカーの意図。18 リポ分の grep が 1 ファイルへ
                                 （#302 でマーカーを 1 件追加。上流内の全 uses が
@@ -123,6 +126,13 @@ _SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 # 下流 wrapper が上流 reusable workflow を参照するときの期待 ref。
 # SHA pin ではなく可変タグ `latest` に統一する（オーナー判断・2026-08-18）。
 # `latest` は上流の move-latest-tag.yml が main への push ごとに付け替える。
+#
+# 例外（オーナー判断・2026-11-28）: 下流リポの AGENTS.md が「Fandhe-AI/actions は
+# SHA 固定」と定める場合（例: Fandhe-AI/fandhe-multi-platform）に限り、`latest` タグが
+# **現在指している commit と一致する 40 桁 SHA** は適合とする（`judge_ref`）。
+# 上流が進んで SHA が古くなれば従来どおり WRAPPER-BADREF として報告する。これは
+# 「手で差し替える合図」であり、報告が出ること自体が意図した挙動である。
+# タグの SHA を取得できないときは適合へ倒さない（fail-closed）。
 EXPECTED_REF = "latest"
 _SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
@@ -221,6 +231,8 @@ def has_schedule_trigger(spec: dict) -> bool:
 KIND_REUSABLE_DEFINITION = "REUSABLE-DEFINITION"
 KIND_WRAPPER = "WRAPPER"
 KIND_WRAPPER_BADREF = "WRAPPER-BADREF"
+# `latest` タグの現在の commit と同じ 40 桁 SHA で固定した wrapper（適合・乖離に数えない）。
+KIND_WRAPPER_SHA_LATEST = "WRAPPER-SHA-LATEST"
 KIND_LEGACY = "LEGACY"
 KIND_UNPARSEABLE = "UNPARSEABLE"
 
@@ -241,7 +253,47 @@ def _split_job_uses(value: object) -> str | None:
     return ref.strip()
 
 
-def classify_workflow(text: str, is_upstream: bool = False) -> dict:
+def judge_ref(ref: str, latest_sha: str | None) -> dict:
+    """wrapper の参照 ref が適合かを判定する純粋関数。
+
+    戻り値は ``{"kind", "reason"}``。``kind`` は ``KIND_WRAPPER``（``@latest``）・
+    ``KIND_WRAPPER_SHA_LATEST``（`latest` タグの現在の commit と同じ SHA 固定）・
+    ``KIND_WRAPPER_BADREF`` のいずれか。
+
+    SHA 固定を適合とするのは、下流リポの AGENTS.md が SHA 固定を定める場合の例外
+    （オーナー判断・2026-11-28）。次のどれかなら適合にしない（fail-closed）。
+
+    - ``ref`` が 40 桁の小文字 16 進でない（短い SHA・タグ名・ブランチ名。大文字の SHA も
+      完全一致で比べるため不一致とする。16 進の大文字小文字を同一視して適合へ倒さない）
+    - ``latest_sha`` が ``None``・不正（取得失敗・判定不能）
+    - ``ref`` が ``latest_sha`` と一致しない（上流が進んで古くなった SHA）
+    """
+    if ref == EXPECTED_REF:
+        return {"kind": KIND_WRAPPER, "reason": ""}
+
+    base = f"reusable への参照が @{EXPECTED_REF} ではない（@{ref}）"
+    if not _SHA40_RE.match(ref):
+        return {"kind": KIND_WRAPPER_BADREF, "reason": base}
+    if latest_sha is None or not _SHA40_RE.match(latest_sha):
+        return {
+            "kind": KIND_WRAPPER_BADREF,
+            "reason": base + f"。{EXPECTED_REF} タグの SHA を解決できず、SHA 固定が"
+            f"{EXPECTED_REF} と同じか判定できない",
+        }
+    if ref == latest_sha:
+        return {
+            "kind": KIND_WRAPPER_SHA_LATEST,
+            "reason": f"{EXPECTED_REF} タグと同じ SHA `{ref[:12]}` に固定している",
+        }
+    return {
+        "kind": KIND_WRAPPER_BADREF,
+        "reason": base + f"。{EXPECTED_REF} は `{latest_sha[:12]}`",
+    }
+
+
+def classify_workflow(
+    text: str, is_upstream: bool = False, latest_sha: str | None = None
+) -> dict:
     """``update-external.yml`` の本文を分類する。
 
     戻り値は ``{"kind", "pin", "reason"}``。``kind`` は上の ``KIND_*``。
@@ -257,6 +309,9 @@ def classify_workflow(text: str, is_upstream: bool = False) -> dict:
     として監視するという契約に対する偽陰性）。逆にリポ名だけを条件にすると
     構造的な根拠がなくなる。両方を要求すれば、上流が移設されたときは
     ``UPSTREAM_REPO`` の更新だけで追随でき、下流の偽陰性も生まれない。
+
+    ``latest_sha`` は `latest` タグが現在指す commit SHA（取得できなければ ``None``）。
+    SHA 固定の適合判定にだけ使う（``judge_ref``）。
     """
     try:
         spec = yaml.safe_load(text)
@@ -320,17 +375,16 @@ def classify_workflow(text: str, is_upstream: bool = False) -> dict:
         }
 
 
-    if ref != EXPECTED_REF:
-        # reusable は参照しているが ref が `@latest` ではない（SHA pin へ戻した、
-        # `@main` を直接指した等）。LEGACY とは原因も直し方も違うので別種別で報告する。
-        return {
-            "kind": KIND_WRAPPER_BADREF,
-            "pin": ref,
-            "reason": f"reusable への参照が @{EXPECTED_REF} ではない（@{ref}）",
-            "has_schedule": has_schedule,
-        }
-
-    return {"kind": KIND_WRAPPER, "pin": ref, "reason": "", "has_schedule": has_schedule}
+    # `@latest` 以外の参照（SHA pin へ戻した、`@main` を直接指した等）は、`latest` タグと
+    # 同じ 40 桁 SHA の場合だけ適合。それ以外は LEGACY とは原因も直し方も違うので
+    # 別種別（BADREF）で報告する。
+    verdict = judge_ref(ref, latest_sha)
+    return {
+        "kind": verdict["kind"],
+        "pin": ref,
+        "reason": verdict["reason"],
+        "has_schedule": has_schedule,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1157,6 +1211,8 @@ class ScanResult:
     upstream_sha: str = ""
     upstream_markers: list[dict] = field(default_factory=list)
     wrappers_ok: list[str] = field(default_factory=list)
+    # `latest` タグの現在の commit と同じ 40 桁 SHA に固定した wrapper（適合）。
+    wrappers_sha_latest: list[str] = field(default_factory=list)
     excluded: list[tuple[str, str]] = field(default_factory=list)
     no_workflow_ok: list[str] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
@@ -1209,6 +1265,9 @@ def scan(
     # 「タグそのものが存在しない」という確定的な観測であり、全下流の `@latest`
     # 参照が解決不能になっている状態のため、UNKNOWN ではなく finding として報告する
     # （PR #389 Bugbot Medium。旧 pin 比較経路でも 404 は finding だった）。
+    # SHA 固定 wrapper の適合判定（judge_ref）に使う。解決できなければ None のまま
+    # にして適合へ倒さない。
+    latest_sha: str | None = None
     tag_status, tag_body = gh_get_with_status(
         f"repos/{UPSTREAM_REPO}/git/ref/tags/{EXPECTED_REF}", token
     )
@@ -1239,6 +1298,7 @@ def scan(
                 tag_sha = ""
                 tag_type = ""
         if tag_type == "commit" and _SHA40_RE.match(tag_sha):
+            latest_sha = tag_sha
             tag_verdict = evaluate_latest_tag(tag_sha, upstream_sha)
             if tag_verdict["state"] == TAG_STALE:
                 result.findings.append(
@@ -1284,7 +1344,9 @@ def scan(
         )
 
         if status == 200:
-            info = classify_workflow(text, is_upstream=(repo == UPSTREAM_REPO))
+            info = classify_workflow(
+                text, is_upstream=(repo == UPSTREAM_REPO), latest_sha=latest_sha
+            )
             kind = info["kind"]
 
             # --- 軸 5: 定期実行の生存 ---
@@ -1350,6 +1412,12 @@ def scan(
 
             if kind == KIND_WRAPPER_BADREF:
                 result.findings.append(Finding(repo, kind, info["reason"]))
+                continue
+
+            if kind == KIND_WRAPPER_SHA_LATEST:
+                # 下流 AGENTS.md が SHA 固定を定める場合の例外。乖離には数えず、
+                # `@latest` の wrapper とは別に集計して見えるようにする。
+                result.wrappers_sha_latest.append(repo)
                 continue
 
             # 参照は `@latest`。リポジトリ単位で見る鮮度はもう存在しない
@@ -1467,7 +1535,7 @@ def render_report(result: ScanResult, run_url: str = "") -> str:
             result.schedule_candidates == len(result.schedule_ok)
             and sched_unknown == 0
         )
-        base = ("乖離 **0 件**。全ての下流リポジトリが最新 pin の wrapper、"
+        base = ("乖離 **0 件**。全ての下流リポジトリが最新 pin の wrapper（latest と同じ SHA 固定を含む）、"
                 "または skills を vendor していない。")
         if sched_all_confirmed:
             lines.append(base + "schedule トリガを持つ wrapper は全て直近実行を"
@@ -1507,6 +1575,10 @@ def render_report(result: ScanResult, run_url: str = "") -> str:
     lines.append("")
     lines.append(f"**最新 pin の wrapper ({len(result.wrappers_ok)} 件)**: "
                  + (", ".join(f"`{r}`" for r in result.wrappers_ok) or "なし"))
+    lines.append("")
+    lines.append(f"**latest と同じ SHA に固定した wrapper ({len(result.wrappers_sha_latest)} 件)**"
+                 "（下流 AGENTS.md が SHA 固定を定める例外・乖離に数えない）: "
+                 + (", ".join(f"`{r}`" for r in result.wrappers_sha_latest) or "なし"))
     lines.append("")
     lines.append(f"**workflow なし・skills 未 vendor ({len(result.no_workflow_ok)} 件)**: "
                  + (", ".join(f"`{r}`" for r in result.no_workflow_ok) or "なし"))

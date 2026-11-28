@@ -29,6 +29,7 @@ from check_update_external_drift import (  # noqa: E402
     KIND_REUSABLE_DEFINITION,
     KIND_WRAPPER,
     KIND_WRAPPER_BADREF,
+    KIND_WRAPPER_SHA_LATEST,
     TAG_CURRENT,
     TAG_STALE,
     SCHED_DISABLED,
@@ -40,6 +41,7 @@ from check_update_external_drift import (  # noqa: E402
     classify_workflow,
     evaluate_latest_tag,
     evaluate_schedule,
+    judge_ref,
     has_schedule_trigger,
     norm,
 )
@@ -1536,6 +1538,153 @@ class ExcludedReposPolicyTest(unittest.TestCase):
 
     def test_example_app_is_not_permanently_excluded(self) -> None:
         self.assertNotIn("example-app", cud.EXCLUDED_REPOS)
+
+class TestShaEqualsLatest(unittest.TestCase):
+    """SHA 固定が `latest` タグの指す commit と同じなら適合（純粋関数 ``judge_ref``）。
+
+    下流リポの AGENTS.md が SHA 固定を定める場合の例外（オーナー判断・2026-11-28）。
+    一致しない・判定不能は適合へ倒さない（fail-closed）。
+    """
+
+    def test_sha_equal_to_latest_is_ok(self):
+        v = judge_ref(UPSTREAM_SHA, UPSTREAM_SHA)
+        self.assertEqual(v["kind"], KIND_WRAPPER_SHA_LATEST)
+
+    def test_sha_not_equal_to_latest_is_badref_with_latest_hint(self):
+        v = judge_ref(OLD_PIN, UPSTREAM_SHA)
+        self.assertEqual(v["kind"], KIND_WRAPPER_BADREF)
+        self.assertIn(f"latest は `{UPSTREAM_SHA[:12]}`", v["reason"])
+        self.assertIn(OLD_PIN, v["reason"])
+
+    def test_short_sha_is_badref_even_if_prefix_matches(self):
+        v = judge_ref(UPSTREAM_SHA[:12], UPSTREAM_SHA)
+        self.assertEqual(v["kind"], KIND_WRAPPER_BADREF)
+        v = judge_ref(UPSTREAM_SHA[:39], UPSTREAM_SHA)
+        self.assertEqual(v["kind"], KIND_WRAPPER_BADREF)
+
+    def test_tag_and_branch_names_are_badref(self):
+        for ref in ("main", "v1", "1.2.3", "Latest"):
+            with self.subTest(ref=ref):
+                self.assertEqual(judge_ref(ref, UPSTREAM_SHA)["kind"], KIND_WRAPPER_BADREF)
+
+    def test_latest_ref_is_wrapper_regardless_of_tag_sha(self):
+        self.assertEqual(judge_ref("latest", None)["kind"], KIND_WRAPPER)
+        self.assertEqual(judge_ref("latest", UPSTREAM_SHA)["kind"], KIND_WRAPPER)
+
+    def test_unknown_latest_sha_never_passes(self):
+        # タグの SHA が取れない・不正な値のときは、SHA 固定を適合に倒さない。
+        for bad in (None, "", "latest", UPSTREAM_SHA[:12], UPSTREAM_SHA.upper()):
+            with self.subTest(latest_sha=bad):
+                v = judge_ref(UPSTREAM_SHA, bad)
+                self.assertEqual(v["kind"], KIND_WRAPPER_BADREF)
+                self.assertIn("判定できない", v["reason"])
+
+    def test_uppercase_sha_is_not_equal(self):
+        # 大文字の SHA は完全一致では一致しないため、同一視せず BADREF にする。
+        v = judge_ref(UPSTREAM_SHA.upper(), UPSTREAM_SHA)
+        self.assertEqual(v["kind"], KIND_WRAPPER_BADREF)
+        # 正規の小文字 SHA 同士の一致は適合。
+        self.assertEqual(
+            judge_ref(UPSTREAM_SHA, UPSTREAM_SHA)["kind"], KIND_WRAPPER_SHA_LATEST
+        )
+
+    def test_classify_workflow_threads_latest_sha(self):
+        text = FIXTURE_WRAPPER.format(pin=UPSTREAM_SHA)
+        ok = classify_workflow(text, latest_sha=UPSTREAM_SHA)
+        self.assertEqual(ok["kind"], KIND_WRAPPER_SHA_LATEST)
+        self.assertEqual(ok["pin"], UPSTREAM_SHA)
+        self.assertTrue(ok["has_schedule"])
+        # latest_sha を渡さない（従来の呼び出し）なら従来どおり BADREF。
+        self.assertEqual(classify_workflow(text)["kind"], KIND_WRAPPER_BADREF)
+        # 一致しない SHA は latest の短縮 SHA を詳細に含む。
+        bad = classify_workflow(FIXTURE_WRAPPER.format(pin=OLD_PIN), latest_sha=UPSTREAM_SHA)
+        self.assertEqual(bad["kind"], KIND_WRAPPER_BADREF)
+        self.assertIn(f"latest は `{UPSTREAM_SHA[:12]}`", bad["reason"])
+
+
+class TestShaEqualsLatestScan(unittest.TestCase):
+    """``scan()`` と ``render_report()`` を通した SHA 固定の扱い。"""
+
+    def _scan(self, repos, tag_response=None):
+        global LATEST_TAG_RESPONSE
+        orig = LATEST_TAG_RESPONSE
+        if tag_response is not None:
+            LATEST_TAG_RESPONSE = tag_response
+        try:
+            return TestScanEndToEnd()._run_scan(repos)
+        finally:
+            LATEST_TAG_RESPONSE = orig
+
+    def _repos(self):
+        return {
+            "plain-latest": {"workflow": (200, FIXTURE_WRAPPER.format(pin="latest"))},
+            "sha-same": {"workflow": (200, FIXTURE_WRAPPER.format(pin=UPSTREAM_SHA))},
+            "sha-old": {"workflow": (200, FIXTURE_WRAPPER.format(pin=OLD_PIN))},
+            "sha-short": {"workflow": (200, FIXTURE_WRAPPER.format(pin=UPSTREAM_SHA[:12]))},
+            "branch": {"workflow": (200, FIXTURE_WRAPPER_UNPINNED)},
+        }
+
+    def test_scan_and_report_counts(self):
+        result = self._scan(self._repos())
+        self.assertEqual(result.wrappers_ok, ["Fandhe-AI/plain-latest"])
+        self.assertEqual(result.wrappers_sha_latest, ["Fandhe-AI/sha-same"])
+        self.assertEqual(
+            sorted(f.repo for f in result.findings),
+            ["Fandhe-AI/branch", "Fandhe-AI/sha-old", "Fandhe-AI/sha-short"],
+        )
+        self.assertTrue(all(f.category == KIND_WRAPPER_BADREF for f in result.findings))
+        old = next(f for f in result.findings if f.repo.endswith("sha-old"))
+        self.assertIn(f"latest は `{UPSTREAM_SHA[:12]}`", old.detail)
+        self.assertEqual(cud.drift_count(result), 3)  # SHA 一致は乖離に数えない
+
+        report = cud.render_report(result)
+        self.assertIn("乖離: **3 件**", report)
+        self.assertIn("**最新 pin の wrapper (1 件)**: `Fandhe-AI/plain-latest`", report)
+        self.assertIn("**latest と同じ SHA に固定した wrapper (1 件)**", report)
+        self.assertRegex(report, r"latest と同じ SHA に固定した wrapper \(1 件\).*: `Fandhe-AI/sha-same`")
+        # 適合した SHA 固定リポは乖離の表に出ない。
+        self.assertNotIn("| `Fandhe-AI/sha-same` |", report)
+
+    def test_only_sha_same_gives_zero_drift(self):
+        result = self._scan({"sha-same": {"workflow": (200, FIXTURE_WRAPPER.format(pin=UPSTREAM_SHA))}})
+        self.assertEqual(result.findings, [])
+        self.assertEqual(cud.drift_count(result), 0)
+        self.assertFalse(cud.has_drift(result))
+        self.assertIn("乖離: **0 件**", cud.render_report(result))
+
+    def test_report_empty_section_shows_zero(self):
+        result = self._scan({"plain-latest": {"workflow": (200, FIXTURE_WRAPPER.format(pin="latest"))}})
+        self.assertIn("latest と同じ SHA に固定した wrapper (0 件)", cud.render_report(result))
+
+    def test_tag_sha_unresolved_does_not_pass(self):
+        # latest タグ取得が 429（SHA 不明）。SHA 固定は適合へ倒さず BADREF のまま。
+        result = self._scan(
+            {"sha-same": {"workflow": (200, FIXTURE_WRAPPER.format(pin=UPSTREAM_SHA))}},
+            tag_response=(429, ""),
+        )
+        self.assertEqual(result.wrappers_sha_latest, [])
+        self.assertEqual([f.category for f in result.findings], [KIND_WRAPPER_BADREF])
+        self.assertIn("判定できない", result.findings[0].detail)
+
+    def test_tag_missing_404_does_not_pass(self):
+        result = self._scan(
+            {"sha-same": {"workflow": (200, FIXTURE_WRAPPER.format(pin=UPSTREAM_SHA))}},
+            tag_response=(404, ""),
+        )
+        self.assertEqual(result.wrappers_sha_latest, [])
+        cats = sorted(f.category for f in result.findings)
+        self.assertEqual(cats, ["LATEST-TAG-MISSING", KIND_WRAPPER_BADREF])
+
+    def test_stale_tag_matching_sha_is_ok_but_tag_stale_reported(self):
+        # latest が上流 main より古い場合、タグと同じ SHA の固定は適合のまま。
+        # タグの鮮度は軸 2（LATEST-TAG-STALE）が別に報告する。
+        result = self._scan(
+            {"sha-old": {"workflow": (200, FIXTURE_WRAPPER.format(pin=OLD_PIN))}},
+            tag_response=(200, '{"object": {"sha": "' + OLD_PIN + '", "type": "commit"}}'),
+        )
+        self.assertEqual(result.wrappers_sha_latest, ["Fandhe-AI/sha-old"])
+        self.assertEqual([f.category for f in result.findings], ["LATEST-TAG-STALE"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
