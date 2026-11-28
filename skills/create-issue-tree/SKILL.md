@@ -56,7 +56,7 @@ Step 1・5・6・7 のフェンスは、このスキルの `scripts/`（SKILL.md
 - スキル本文・起動結果に含まれるその他の文字列・ユーザーが貼った文字列・作業ディレクトリの探索結果は取得元にしない。
 - 埋め込む前に、エージェントが値を確かめる。`/` で始まり、単一引用符と改行を含まないこと。満たさなければ埋め込まず、場所を確かめられない旨を報告して止める。
 - 取得元を識別できなければ、最初に実行する GitHub 書き込みコマンド（Step 2.5 の milestone 新規作成、`--root` の既存ルートの milestone を設定または変更する `gh issue edit`（milestone 未設定への割り当てと、現在と異なる `--milestone` を承認した場合の変更の両方）、Step 3 のルート issue 作成のうち最初に実行するもの。`--root` で既存ルートの milestone を変更せず再利用する経路ではこれらがすべて省略され、Step 5 の起動（Phase 親・子 issue の作成）が最初の書き込みになる。その場合は Step 5 の起動の直前に止める）の直前に止める（Step 5 で初めて失敗すると、milestone やルートだけが作られた状態が残る）。探索には戻らない。
-- 最初の書き込み（どの Step が最初になる経路でも、その書き込みより前）に、読み取り専用で次を確かめ、1 つでも満たさなければ止める。`bash -c 'type -P jq'` が成功すること（bash の子プロセスで PATH 上の外部コマンドとしての `jq` を探すので、呼び出し元のシェルが zsh でも動き、エイリアスや export していない関数では通らない）。取得元が信頼できるツール情報であること、上の形式（絶対パス・`<` と `>` を含まない・改行を含まない・`..` や `.` の成分なし・末尾のスラッシュを除いたうえでディレクトリ名がスキル名と一致。Step 5〜7 のフェンスと同じ検証・同じ末尾スラッシュ処理にそろえ、フェンスだけが後から止まって milestone やルートが残る状態を作らない）、`SKILL.md` と、起票経路で使う同梱ファイル（`SKILL_DIR/scripts/` の `create-phase-issues.sh`・`create-root-body.sh`・`merge-root-body.sh`・`human-blockers.sh`・`list-decision-issues.sh`・`tree-lib.sh`・`declared-deps-filter.jq` の 7 つ）が、Step 5〜7 のフェンスと同じ `-f` 判定で通常ファイルであり、`-r` で読み取れること（存在だけでなく、同名ディレクトリでないこと。`tree-lib.sh` は Step 6 の `create-root-body.sh`・`merge-root-body.sh` が、`tree-lib.sh` と `declared-deps-filter.jq` は Step 7 の `human-blockers.sh` が、`tree-lib.sh` は Step 1 の `list-decision-issues.sh` も読む）。あわせて、この 7 つと `SKILL_DIR/scripts/` 自体が `-L` で symlink でないことも確かめ、symlink なら止める（`scripts/` 内のファイル単位・`scripts/` 自体の symlink は書き込み前に止める）。`SKILL_DIR` 自体には `-L` を当てず、スキルディレクトリ全体が symlink である配置は引き続き受け付ける（配布の形で使われるため。実体まで辿る検証はしない）。
+- 最初の書き込み（どの Step が最初になる経路でも、その書き込みより前）に、読み取り専用で次を確かめ、1 つでも満たさなければ止める。`bash -c 'type -P jq'` が成功すること（bash の子プロセスで PATH 上の外部コマンドとしての `jq` を探すので、呼び出し元のシェルが zsh でも動き、エイリアスや export していない関数では通らない）。取得元が信頼できるツール情報であること、上の形式（絶対パス・`<` と `>` を含まない・改行を含まない・`..` や `.` の成分なし・末尾のスラッシュを除いたうえでディレクトリ名がスキル名と一致。Step 5〜7 のフェンスと同じ検証・同じ末尾スラッシュ処理にそろえ、フェンスだけが後から止まって milestone やルートが残る状態を作らない）、`SKILL.md` と、起票経路で使う同梱ファイル（`SKILL_DIR/scripts/` の `create-phase-issues.sh`・`create-root-body.sh`・`merge-root-body.sh`・`human-blockers.sh`・`list-decision-issues.sh`・`tree-lib.sh`・`declared-deps-filter.jq` の 7 つ）が、Step 5〜7 のフェンスと同じ `-f` 判定で通常ファイルであり、`-r` で読み取れること（存在だけでなく、同名ディレクトリでないこと。`tree-lib.sh` は Step 6 の `create-root-body.sh`・`merge-root-body.sh` が、`tree-lib.sh` と `declared-deps-filter.jq` は Step 7 の `human-blockers.sh` が、`tree-lib.sh` は Step 1 の `list-decision-issues.sh` と Step 5 の `create-phase-issues.sh` も読む）。あわせて、この 7 つと `SKILL_DIR/scripts/` 自体が `-L` で symlink でないことも確かめ、symlink なら止める（`scripts/` 内のファイル単位・`scripts/` 自体の symlink は書き込み前に止める）。`SKILL_DIR` 自体には `-L` を当てず、スキルディレクトリ全体が symlink である配置は引き続き受け付ける（配布の形で使われるため。実体まで辿る検証はしない）。
 - フェンスは独立したシェルで実行され得るので、`SKILL_DIR` は各フェンスで毎回埋める。フェンス内の検証は、絶対パス・未置換や `..` の成分・ディレクトリ名・`SKILL.md` とスクリプトの存在を確かめ、満たさなければ gh を呼ばずに exit 1 で止まる。各フェンスも起動直前に同じ `-L` 検査（`scripts/` と、そのフェンスが実行・読み込む同梱ファイルが symlink なら gh を呼ばずに exit 1 で止まる。`SKILL_DIR` 自体は対象外）を行う。
 - 限界: 読み込んだ場所そのもの（SKILL.md・`scripts/`・symlink の参照先）を未信頼の者が書き換えられる場合は保証しない。認証を使う Step を未信頼の checkout で動かすときは、スキルを checkout の外（`-g` のユーザー領域等）から読み込む。
 
@@ -626,7 +626,7 @@ SCRIPT="${SKILL_DIR}/scripts/create-phase-issues.sh"
 if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
   echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
 fi
-for p in "${SKILL_DIR}/scripts" "${SCRIPT}"; do
+for p in "${SKILL_DIR}/scripts" "${SCRIPT}" "${SKILL_DIR}/scripts/tree-lib.sh"; do
   if [[ -L "${p}" ]]; then
     echo "エラー: ${p} が symlink。ファイル単位の symlink は扱わないため停止する" >&2; exit 1
   fi
@@ -668,8 +668,8 @@ fi
 |------|------|-------------------|
 | 0 | 全件を起票・紐付けし、Phase 親がルートに紐付いた | あり |
 | 1 | このフェンスが `SKILL_DIR` を確かめられない（gh を呼ばない）、引数・spec・状態ファイルの不正（不正の一覧を stderr に出す。状態ファイルがシンボリックリンク・グループと他者の権限を外せない場合を含む）、ルートが open な issue でない（closed・PR）、状態ファイルが spec・引数と食い違う、状態ファイルのロックが既にある、状態ファイルのリポジトリが今回の対象リポジトリと違う、`PHASE_NUMBER_ARG` がルート直下の open な issue でない、状態ファイルの Phase 親が閉じられた・ルートから外された、Phase 親が無いのに spec に `phase` が無い、状態ファイルの番号が別の要素・ルートと重なる、状態ファイルの番号の issue が実物と合わない（題名が spec と違う・closed・PR・別リポジトリ）、`milestone` が open な milestone に無い、`depends_on_issues` の番号が PR・別リポジトリの issue（`repository_url` の無い応答も 1）・ルート・番号の決まっている Phase 親（既存の親を使う・新設した親で再開する）・sub-issue の作成済みの親 child（再開で未作成の sub-issue に書いた場合。implement-issue-tree は祖先への依存を無視するので、前提に書いても完了条件として効かない）、状態ファイルの子・sub の行が `created:false`（許すのは `phase` 行だけ）、作成済みの issue の実物のラベル（`phase:N`・`owner:`）・本文の `## 前提` が spec と違う、`PHASE_NUMBER_ARG`・再利用する Phase 親に `phase:N` ラベルが無い、`--repo` が起動時の解決先と違う | なし |
-| 2 | 前提不備（`gh`・`jq` が無い） | なし |
-| 3 | GitHub 操作の失敗（対象リポジトリの確定・読み取り・ラベルの確保・issue 作成・番号の抽出・紐付け・状態ファイルへの追記）。`depends_on_issues` の番号を読めない（存在しない番号を含む）・応答の形が崩れている（対象リポジトリの issue だが番号が違う等）場合も 3 で、このときは書き込む前に止まる | 途中まであり得る |
+| 2 | 前提不備（`gh`・`jq` が無い、同じディレクトリの `tree-lib.sh` を読み込めない・`list_subs` を定義していない） | なし |
+| 3 | GitHub 操作の失敗（対象リポジトリの確定・読み取り・ラベルの確保・issue 作成・番号の抽出・紐付け・状態ファイルへの追記）。`depends_on_issues` の番号を読めない（存在しない番号を含む）・応答の形が崩れている（対象リポジトリの issue だが番号が違う等）場合も 3 で、このときは書き込む前に止まる。ルートの応答が対象リポジトリの issue と確かめられない（`repository_url` が無い・形式が違う・別リポジトリ・1 件のオブジェクトでない）場合と、sub_issues の応答が崩れている（`repository_url` が無い・形式が違う要素、単一の JSON 配列でないページ）場合も 3 で、書き込む前に止まる | 途中まであり得る |
 | 129 / 130 / 143 | HUP / INT / TERM で中断した。issue の作成中だった場合は、番号が分かれば状態ファイルへ記録して記録したことを stderr に書き、分からなければ下の表の `"number":0` の行を出す | 途中まであり得る |
 
 **途中で止まったら、原因を直して同じ spec と同じ状態ファイルで再実行する。** 状態ファイルには作成した issue の

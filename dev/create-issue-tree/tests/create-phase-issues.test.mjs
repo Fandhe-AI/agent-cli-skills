@@ -8,7 +8,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { readFileSync, writeFileSync, appendFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, readdirSync, realpathSync, symlinkSync, statSync, chmodSync } from 'node:fs'
+import { readFileSync, copyFileSync, writeFileSync, appendFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, readdirSync, realpathSync, symlinkSync, statSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -17,6 +17,9 @@ import { makeSkillDir, fillSkillDir } from './lib/skill-dir.mjs'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = join(HERE, '..', '..', '..')
 const SCRIPT = join(REPO, 'skills', 'create-issue-tree', 'scripts', 'create-phase-issues.sh')
+const TREE_LIB = join(REPO, 'skills', 'create-issue-tree', 'scripts', 'tree-lib.sh')
+// 変異テストはスクリプトを別ディレクトリへ複製して流すので、同じディレクトリから読む tree-lib.sh の実物も添える
+const withLib = (mdir) => { copyFileSync(TREE_LIB, join(mdir, 'tree-lib.sh')); return join(mdir, 'create-phase-issues.sh') }
 const SKILL_MD = join(REPO, 'skills', 'create-issue-tree', 'SKILL.md')
 const FAKE_GH = join(HERE, 'lib', 'fake-gh.cjs')
 const DECLARED_DEPS = join(REPO, 'skills', 'implement-issue-tree', 'scripts', 'declared-deps.sh')
@@ -101,7 +104,7 @@ function baseEnv(ctx, path) {
 // umask を渡すと、その umask の親シェルからスクリプトを起動する（継承した値に頼らず明示する）
 const withUmask = (bash, umask, argv) => (umask === undefined ? argv : ['-c', `umask ${umask}; exec "$0" "$@"`, bash, ...argv])
 
-function run(ctx, { spec, args, bash = BASH_IN_PATH, path, script = SCRIPT, umask } = {}) {
+function run(ctx, { spec, args, bash = BASH_IN_PATH, path, script = SCRIPT, umask, timeout } = {}) {
   if (spec !== undefined) writeFileSync(ctx.spec, typeof spec === 'string' ? spec : JSON.stringify(spec))
   const argv = args ?? ['--root', String(ROOT), '--phase', '1', '--spec', ctx.spec, '--state', ctx.state]
   const r = spawnSync(bash, withUmask(bash, umask, [script, ...argv]), {
@@ -109,6 +112,7 @@ function run(ctx, { spec, args, bash = BASH_IN_PATH, path, script = SCRIPT, umas
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     env: baseEnv(ctx, path ?? `${ctx.bin}:${process.env.PATH}`),
+    ...(timeout ? { timeout, killSignal: 'SIGKILL' } : {}),
   })
   return { ...r, lastLine: r.stdout.trimEnd().split('\n').pop(), leftovers: readdirSync(ctx.tmp) }
 }
@@ -836,7 +840,7 @@ test('(l3) 一時ファイルは TMPDIR に作られ、残存検査は trap を�
   assert.ok(src.includes(trapLine), 'trap の行が見つからない')
   const mdir = mkdtempSync(join(tmpdir(), 'cpi-mut-'))
   try {
-    const mutant = join(mdir, 'create-phase-issues.sh')
+    const mutant = withLib(mdir)
     writeFileSync(mutant, src.replace(trapLine, ''))
     for (const [script, label] of [[SCRIPT, '実物'], [mutant, 'trap を外した変異']]) {
       for (const [name, spec, code] of [['成功', LEAF_SPEC(), 0], ['不正な spec', { children: [] }, 1]]) {
@@ -1594,7 +1598,7 @@ test('(x) umask 022 の親から起動しても、ロック 0700・owner 0600・
   const mdir = mkdtempSync(join(tmpdir(), 'cpi-mut-'))
   const ctx2 = setup()
   try {
-    const mutant = join(mdir, 'create-phase-issues.sh')
+    const mutant = withLib(mdir)
     writeFileSync(mutant, src.replace('\numask 077\n', '\n'))
     const r = run(ctx2, { spec: LEAF_SPEC(), umask: '022', script: mutant })
     assert.equal(r.status, 0, r.stderr)
@@ -2087,7 +2091,7 @@ test('(ak) owner ラベルの値の検査は最初の書き込みの前にある
   const mdir = mkdtempSync(join(tmpdir(), 'cpi-mut-'))
   const ctx = setup()
   try {
-    const mutant = join(mdir, 'create-phase-issues.sh')
+    const mutant = withLib(mdir)
     writeFileSync(mutant, src.replace(call, 'chk_deps'))
     const spec = LEAF_SPEC()
     spec.children[1].owner = 'owner:evil'
@@ -2141,7 +2145,7 @@ test('(am2) spec の検証を外した変異でも、owner:joint はロック・
     const runMutant = (body) => {
       const ctx = setup()
       try {
-        const mutant = join(mdir, 'create-phase-issues.sh')
+        const mutant = withLib(mdir)
         writeFileSync(mutant, body)
         const spec = LEAF_SPEC()
         spec.children[1].owner = 'owner:joint'
@@ -2169,7 +2173,7 @@ test('(am4) 途中で止まって状態ファイルが残った後、spec を ow
   const src = readFileSync(SCRIPT, 'utf8')
   const mdir = mkdtempSync(join(tmpdir(), 'cpi-mut-'))
   try {
-    const mutant = join(mdir, 'create-phase-issues.sh')
+    const mutant = withLib(mdir)
     writeFileSync(mutant, NO_CHK_OWNER(src))
     // 実物（spec の検証で止まる）と、spec の検証を外した変異（シェルの分岐で止まる）の両方で確かめる
     for (const [name, script] of [['実物', SCRIPT], ['spec の検証なし', mutant]]) {
@@ -2684,7 +2688,7 @@ test('(dep13) 再開: 作成済みの sub が親 child の番号を依存に持�
   assert.ok(src.includes(FILTER), 'D_PARENT の select が見つからない')
   const mdir = mkdtempSync(join(tmpdir(), 'cpi-mut-'))
   try {
-    const mutant = join(mdir, 'create-phase-issues.sh')
+    const mutant = withLib(mdir)
     writeFileSync(mutant, src.replace(FILTER, '| select(.value | (if has("depends_on_issues")'))
     for (const bash of BASHES) {
       // 作成順は Phase 親 → A → 親 B → b0 → b1 → C。5 回目（b1）で止め、b0 まで作成済みにする
@@ -2855,4 +2859,111 @@ test('(#922 陰性) 範囲外の番号が PR・存在しない issue なら、�
       assert.deepEqual(writes(ctx), [], `${name}: 書き込みがある`)
     } finally { cleanup(ctx) }
   }
+})
+
+// ---- #996: sub_issues の取得とルートの照合は list_subs と同じ厳しさ ----
+
+const REPO_ARGS = (ctx) => ['--root', String(ROOT), '--phase', '1', '--spec', ctx.spec, '--state', ctx.state, '--repo', 'github.com/o/r']
+
+// 書き込み前に exit 3 で止まり、gh への書き込みも状態ファイルへの作成の記録も無いこと
+function assertStoppedBeforeWrite(ctx, r, label) {
+  assert.equal(r.status, 3, `${label}: ${r.stdout}${r.stderr}`)
+  assert.match(r.stderr, /書き込みは行っていません/, label)
+  assert.deepEqual(writes(ctx), [], `${label}: 書き込みがあった`)
+  assert.ok(!existsSync(ctx.state) || !/"created"/.test(readFileSync(ctx.state, 'utf8')), `${label}: 作成の記録がある`)
+}
+
+test('(t1) ルートの sub_issues に repository_url が無い・文字列でない・形式違いの要素があると、書き込み前に exit 3', () => {
+  const variants = [
+    { noRepositoryUrl: true },
+    { repository_url: null },
+    { repository_url: 123 },
+    { repository_url: 'https://api.github.com/repos/o/r/extra' },
+    { repository_url: 'https://api.github.com/repos/o/r\nx' },
+  ]
+  for (const bash of BASHES) {
+    for (const v of variants) {
+      const ctx = setup(newDb({ foreignSubs: { [ROOT]: [{ number: 700, title: 'chore: 識別不能', state: 'open', labels: [], slug: 'o/r', ...v }] } }))
+      try {
+        const r = run(ctx, { spec: LEAF_SPEC(), args: REPO_ARGS(ctx), bash })
+        assertStoppedBeforeWrite(ctx, r, `${bash} ${JSON.stringify(v)}`)
+      } finally { cleanup(ctx) }
+    }
+  }
+})
+
+test('(t2) sub_issues の 1 ページに複数の JSON 値・壊れた JSON が続いても、ページングを続けず書き込み前に exit 3', () => {
+  for (const bash of BASHES) {
+    for (const trailing of ['{}', '[]', '{"broken":']) {
+      const ctx = setup(newDb({ subsTrailing: { [ROOT]: trailing } }))
+      try {
+        const r = run(ctx, { spec: LEAF_SPEC(), args: REPO_ARGS(ctx), bash, timeout: 20000 })
+        assertStoppedBeforeWrite(ctx, r, `${bash} ${trailing}`)
+        const gets = ghCalls(ctx).filter((a) => a.some((x) => String(x).includes(`issues/${ROOT}/sub_issues?`)))
+        assert.equal(gets.length, 1, `${trailing}: sub_issues の GET が繰り返された`)
+      } finally { cleanup(ctx) }
+    }
+  }
+})
+
+test('(t3) ルートの repository_url が別リポジトリ・欠落・形式違いなら、--repo 付きでも書き込み前に exit 3', () => {
+  const variants = [
+    { getRaw: { repository_url: 'https://api.github.com/repos/o/other' } },
+    { getOmit: ['repository_url'] },
+    { getRaw: { repository_url: 'https://api.github.com/repos/o/r/extra' } },
+    { getRaw: { repository_url: 7 } },
+  ]
+  for (const bash of BASHES) {
+    for (const v of variants) {
+      const d = newDb()
+      Object.assign(d.issues[String(ROOT)], v)
+      const ctx = setup(d)
+      try {
+        const r = run(ctx, { spec: LEAF_SPEC(), args: REPO_ARGS(ctx), bash })
+        assertStoppedBeforeWrite(ctx, r, `${bash} ${JSON.stringify(v)}`)
+      } finally { cleanup(ctx) }
+    }
+  }
+})
+
+test('(t4) 対照: ルートの repository_url が大小違いでも、GHES でも起票できる', () => {
+  for (const bash of BASHES) {
+    const d = newDb()
+    d.issues[String(ROOT)].getRaw = { repository_url: 'https://api.github.com/repos/O/R' }
+    const ctx = setup(d)
+    try {
+      const r = run(ctx, { spec: LEAF_SPEC(), bash })
+      assert.equal(r.status, 0, r.stderr)
+    } finally { cleanup(ctx) }
+    const ctx2 = setup(newDb({ repo: { host: 'ghe.example.com', slug: 'acme/app' } }))
+    try {
+      const r = run(ctx2, { spec: LEAF_SPEC(), bash })
+      assert.equal(r.status, 0, r.stderr)
+    } finally { cleanup(ctx2) }
+  }
+})
+
+test('(t5) 紐付けの確認で読む親の sub_issues に repository_url の無い要素があると、exit 3 で止まり POST を出さない', () => {
+  for (const bash of BASHES) {
+    // 新設する Phase 親（#500）の下に識別できない要素があるため、child を Phase 親へ紐付ける確認で止まる
+    const ctx = setup(newDb({ foreignSubs: { 500: [{ number: 700, title: 'chore: 識別不能', state: 'open', labels: [], slug: 'o/r', noRepositoryUrl: true }] } }))
+    try {
+      const r = run(ctx, { spec: LEAF_SPEC(), bash })
+      assert.equal(r.status, 3, r.stdout + r.stderr)
+      assert.equal(ghCalls(ctx).filter((a) => a[0] === 'api' && a.includes('POST')).length, 0, 'POST が出た')
+    } finally { cleanup(ctx) }
+  }
+})
+
+test('(t6) tree-lib.sh を置かない複製は exit 2・gh 0 回（読み込みの失敗が素通りしない）', () => {
+  const mdir = mkdtempSync(join(tmpdir(), 'cpi-mut-'))
+  const ctx = setup()
+  try {
+    const lone = join(mdir, 'create-phase-issues.sh')
+    writeFileSync(lone, readFileSync(SCRIPT, 'utf8'))
+    const r = run(ctx, { spec: LEAF_SPEC(), script: lone })
+    assert.equal(r.status, 2, r.stderr)
+    assert.match(r.stderr, /tree-lib\.sh/)
+    assert.equal(ghCalls(ctx).length, 0)
+  } finally { cleanup(ctx); rmSync(mdir, { recursive: true, force: true }) }
 })

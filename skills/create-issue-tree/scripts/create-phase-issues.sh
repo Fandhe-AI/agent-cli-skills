@@ -94,7 +94,9 @@
 #   - 紐付けの前に親の sub_issues（全ページ）を読み、紐付いていれば POST しない。POST が失敗しても直後に読み直して
 #     紐付いていれば成功とみなす（保存後に応答が途切れた場合）。sub_issues の要素は repository_url の末尾が
 #     /repos/<owner>/<repo>（大小を区別しない）のものだけを対象リポジトリの issue とする（別リポジトリの sub-issue は
-#     番号が同じでも別物。紐付けの確認・Phase 親の判定から除く。repository_url の無い要素も除く）。
+#     番号が同じでも別物。紐付けの確認・Phase 親の判定から除く）。取得は同じディレクトリの tree-lib.sh の list_subs で行い、
+#     repository_url が無い・文字列でない・形式が違う要素、単一の配列でないページは取得の失敗（exit 3・書き込み前）とする
+#     （要素を黙って除かない。複数の JSON 値が来てもページングを続けない）。tree-lib.sh は同じディレクトリにあるので source する。
 #   - ラベル名は GitHub と同じく大小を区別せずに比べる（既存の Phase:1 を phase:1 として確保・判定する）。
 #   - ラベル（phase:N と spec が使う owner ラベル）は最初の issue 作成より前に確保する。確保できなければ issue を作らない。
 #   - milestone を付ける場合は、open な milestone に同じ題名（完全一致）があることを最初の書き込みの前に確かめる。
@@ -108,7 +110,9 @@
 #     （この検査より前の版で作った要素は確かめられていない）。
 #   - 再利用する Phase 親の milestone は未設定のときだけ spec の値を設定し、別の値が付いていれば上書きしない。
 #   - 一時ファイルと自分が取ったロックは成否によらず削除する（trap は mktemp・ロックより先に登録）。
-#   - ルートは対象リポジトリの確定直後、最初の書き込みより前に読み、open な issue（PR ではない）でなければ止める
+#   - ルートは対象リポジトリの確定直後、最初の書き込みより前に読み、repository_url が対象リポジトリを指す open な issue
+#     （PR ではない）でなければ止める。保証するのは repository_url の一致だけで、番号の一致や移管された issue の扱いは
+#     GitHub の仕様に依存する（受け入れる限界）
 #     （SKILL.md Step 2.5 の確認を経ずに Step 5 だけを再実行しても、閉じたルートや PR の下へ起票しない）。
 #   - 状態ファイル・ロック・一時ファイルは利用者専用にする（umask 077。既存の状態ファイルはグループ・他者の権限を外す）。
 #     状態ファイルは spec の題名・本文を写して持つため、共有の一時ディレクトリでも他の利用者に読ませない。
@@ -118,8 +122,9 @@
 #            ルート直下に無い）、状態ファイルの番号が実物と合わない（題名の違い・closed・PR・別リポジトリ）、milestone が
 #            open で実在しない、depends_on_issues の番号が PR・別リポジトリの issue（repository_url の無い応答を含む）・
 #            ルート・確定済みの Phase 親・sub の作成済みの親 child（この実行では GitHub へ書き込んでいない）/
-#            2 前提不備（gh・jq が使えない）/
-#            3 GitHub 操作の失敗（対象リポジトリの確定・読み取り〔depends_on_issues の番号を読めない・応答の形が崩れている
+#            2 前提不備（gh・jq が使えない・tree-lib.sh を読み込めない／list_subs を定義していない）/
+#            3 GitHub 操作の失敗（対象リポジトリの確定・読み取り〔ルートの応答が対象リポジトリの issue と確かめられない
+#              〔repository_url が無い・形式違い・別リポジトリ・1 件のオブジェクトでない〕・sub_issues の応答の崩れ・depends_on_issues の番号を読めない・応答の形が崩れている
 #              〔対象リポジトリの issue だが番号が違う等〕場合を含む。このときは書き込み前〕・ラベル・作成・番号の抽出・紐付け・
 #              状態ファイルへの追記。
 #              途中まで作成済みのことがあるので、同じ spec と状態ファイルで再実行する。作成と記録の間の失敗は下記）/
@@ -218,6 +223,26 @@ fi
 # gh・jq の欠落は前提不備（exit 2）にする
 command -v gh >/dev/null 2>&1 || die 2 "gh が見つかりません。"
 command -v jq >/dev/null 2>&1 || die 2 "jq が見つかりません。"
+
+# tree-lib.sh（list_subs）は、このスクリプトの実体と同じディレクトリのものだけを読む（作業ディレクトリ相対では探さない）。
+# 環境から持ち込まれた関数・ガード変数は消してから読み、定義を確かめる
+SCRIPT_PATH="${BASH_SOURCE[0]}"
+HOPS=0
+while [[ -L "${SCRIPT_PATH}" ]]; do
+  HOPS=$((HOPS + 1))
+  [[ "${HOPS}" -le 40 ]] || die 2 "スクリプトの symlink の連なりが 40 段を超えます。"
+  LINK=$(readlink -- "${SCRIPT_PATH}") || die 2 "スクリプトの symlink を読めません。"
+  case "${LINK}" in
+    /*) SCRIPT_PATH="${LINK}" ;;
+    *) SCRIPT_PATH="$(dirname -- "${SCRIPT_PATH}")/${LINK}" ;;
+  esac
+done
+SCRIPT_DIR=$(unset CDPATH; cd -P -- "$(dirname -- "${SCRIPT_PATH}")" >/dev/null 2>&1 && pwd -P) || die 2 "スクリプトの場所を決められません。"
+unset TREE_LIB_LOADED CELL
+unset -f list_subs count_open_desc
+# shellcheck source=tree-lib.sh
+source "${SCRIPT_DIR}/tree-lib.sh" 2>/dev/null || die 2 "tree-lib.sh を読み込めません。"
+declare -F list_subs >/dev/null || die 2 "読み込んだ tree-lib.sh が list_subs を定義していません。"
 
 # trap を mktemp・ロックより先に登録する（2 回目の mktemp 失敗でも作成済みファイルを削除するため）。
 # ロックは自分が作った場合（LOCK_HELD=1）だけ消す（拒否された 2 本目が 1 本目のロックを消さないように）。
@@ -630,23 +655,9 @@ get_issue() {
   gh api --hostname "${REPO_HOST}" "repos/${REPO_SLUG}/issues/$1"
 }
 
-# 指定 issue の sub-issues のうち、対象リポジトリの issue（JSON 配列）を全ページ取得する。失敗時は非ゼロ。
-# tree-lib.sh の list_subs と同じ処理で、リポジトリを {owner}/{repo} の解決ではなく確定した値で明示する。
-# sub-issue は別リポジトリの issue でもよく、番号はリポジトリごとなので、repository_url の末尾が /repos/<owner>/<repo>
-# （大小を区別しない）の要素だけを残す（API の URL は github.com と GHES〔/api/v3〕で前が違うので末尾で比べる）。
-# ページの終わりの判定は絞り込む前の件数で行う
-list_subs_in_repo() {
-  local n="$1" page=1 res all='[]'
-  while true; do
-    res=$(gh api --hostname "${REPO_HOST}" "repos/${REPO_SLUG}/issues/${n}/sub_issues?per_page=100&page=${page}") || return 1
-    # 本文を含む全 JSON を --argjson の引数に載せると ARG_MAX を超え得るため、printf（組み込み）経由の stdin で jq へ渡す
-    all=$({ printf '%s' "${all}"; printf '%s' "${res}"; } | jq -s --arg slug "${REPO_SLUG}" '
-      .[0] + [.[1][] | select((.repository_url // "") | ascii_downcase | endswith("/repos/" + ($slug | ascii_downcase)))]') || return 1
-    [ "$(printf '%s' "${res}" | jq 'length')" -lt 100 ] && break
-    page=$((page + 1))
-  done
-  printf '%s' "${all}"
-}
+# 指定 issue の sub-issues（対象リポジトリの issue だけ・JSON 配列）の取得は tree-lib.sh の list_subs に任せる
+# （$1 = 番号。ホストと owner/repo は確定した値を渡す）。repository_url が無い・形式が違う要素や、単一の配列でない
+# ページは取得の失敗（非ゼロ）になり、呼び出し側が書き込みの前に exit 3 で止める。
 
 # 指定 issue の sub-issues に number が含まれるか（$1 = sub_issues の JSON、$2 = 番号）
 has_sub() {
@@ -658,17 +669,29 @@ has_sub() {
 # pull_request の有無で区別する（PR を親にした sub-issue のツリーは implement-issue-tree が辿らない）
 ROOT_JSON=$(get_issue "${ROOT_NUMBER}") \
   || die 3 "ルート #${ROOT_NUMBER} を読めません。書き込みは行っていません。"
-ROOT_KIND=$(printf '%s' "${ROOT_JSON}" | jq -r 'if type != "object" then "" elif has("pull_request") then "pr" else (.state // "" | strings) end' 2>/dev/null) \
+# repository_url を対象リポジトリと照合する（形式は list-decision-issues.sh と同じ式。slug は --arg で渡す）。
+# 移管・改名のリダイレクトで別リポジトリの issue が返っても書き込みへ進まない。番号の一致は確かめない
+# shellcheck disable=SC2016  # jq の $ 変数
+ROOT_KIND=$(printf '%s' "${ROOT_JSON}" | jq -r -s --arg slug "${REPO_SLUG}" '
+  if length != 1 or (.[0] | type) != "object" then ""
+  else .[0] as $o
+    | if ($o.repository_url | type) != "string"
+          or ($o.repository_url | test("\\Ahttps?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/(api/v3/)?repos/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+\\z"; "i") | not)
+      then "badrepo"
+      elif ($o.repository_url | ascii_downcase | split("/") | .[-2:] | join("/")) != ($slug | ascii_downcase) then "foreign"
+      elif $o | has("pull_request") then "pr"
+      else ($o.state // "" | strings) end end' 2>/dev/null) \
   || ROOT_KIND=''
 case "${ROOT_KIND}" in
   open) ;;
   pr) die 1 "ルート #${ROOT_NUMBER} は PR です（issue ではない）。書き込みは行っていません。--root にトラッキング issue の番号を渡す。" ;;
-  '') die 3 "ルート #${ROOT_NUMBER} の状態を読めません。書き込みは行っていません。" ;;
+  '') die 3 "ルート #${ROOT_NUMBER} の状態を読めません（応答が 1 件のオブジェクトでない等）。書き込みは行っていません。" ;;
+  badrepo | foreign) die 3 "ルート #${ROOT_NUMBER} を対象リポジトリ ${REPO} の issue と確かめられません（repository_url が無い・形式が違う／別リポジトリの issue。移管・改名でリダイレクトされた可能性）。書き込みは行っていません。" ;;
   *) die 1 "ルート #${ROOT_NUMBER} が open ではありません（${ROOT_KIND}）。書き込みは行っていません。ルートを開き直すか、open なルートで起票し直す。" ;;
 esac
 
 # ---- 読み取り: ルート直下と Phase 親の決定 ----
-ROOT_SUBS=$(list_subs_in_repo "${ROOT_NUMBER}") \
+ROOT_SUBS=$(list_subs "${ROOT_NUMBER}" "${REPO_HOST}" "${REPO_SLUG}") \
   || die 3 "ルート #${ROOT_NUMBER} の sub-issues を取得できません。書き込みは行っていません。"
 
 # ルート直下の要素 $1 が phase:N ラベル（大小を区別しない）を持つか。起票時と事後の検証（SKILL.md の検証フェンス）の条件をそろえる
@@ -1013,7 +1036,7 @@ create_node() {
 # child を parent の sub-issue にする。紐付け済みなら POST しない。POST 失敗後も読み直して紐付いていれば成功とする
 ensure_linked() {
   local parent="$1" child="$2" subs res id
-  subs=$(list_subs_in_repo "${parent}") || die 3 "#${parent} の sub-issues を取得できません。"
+  subs=$(list_subs "${parent}" "${REPO_HOST}" "${REPO_SLUG}") || die 3 "#${parent} の sub-issues を取得できません。"
   if has_sub "${subs}" "${child}"; then
     echo "紐付け済み: #${child} → #${parent}"
     return 0
@@ -1026,7 +1049,7 @@ ensure_linked() {
     echo "紐付け: #${child} → #${parent}"
     return 0
   fi
-  subs=$(list_subs_in_repo "${parent}") || die 3 "#${parent} の sub-issues を取得できません（紐付けの確認）。"
+  subs=$(list_subs "${parent}" "${REPO_HOST}" "${REPO_SLUG}") || die 3 "#${parent} の sub-issues を取得できません（紐付けの確認）。"
   if has_sub "${subs}" "${child}"; then
     echo "紐付け: #${child} → #${parent}（POST は失敗したが紐付いていることを確認）"
     return 0

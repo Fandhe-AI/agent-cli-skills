@@ -2,7 +2,8 @@
 # tree-lib.sh — イシューツリーの実ツリー取得と表セル無害化の共通ヘルパー（source 専用）
 #
 # 呼び出し元: create-root-body.sh（Step 6 新規作成経路）と merge-root-body.sh（Step 6 --root 経路）、
-#           human-blockers.sh（Step 7 の人手 issue の数え方。list_subs と CELL だけを使う）。
+#           human-blockers.sh（Step 7 の人手 issue の数え方。list_subs と CELL だけを使う）、
+#           list-decision-issues.sh（Step 1。list_subs を使う）、create-phase-issues.sh（Step 5。list_subs だけを使う）。
 # 写し: update-issue-tree の scripts/ に同じ内容の写しがある（そちらの human-blockers.sh が読む）。このファイルを変えたら、
 #       human-blockers.sh の冒頭コメントの「写し」の cp で写し直す（一致は上流の dev/update-issue-tree/tests/human-queue.test.mjs が確かめる）。
 # 役割: sub_issues API のページング取得・open 子孫の再帰集計・issue タイトルの表セル無害化・

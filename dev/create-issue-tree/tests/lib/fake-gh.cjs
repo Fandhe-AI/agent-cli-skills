@@ -33,6 +33,7 @@
 //   milestones: true     milestone の一覧の取得を失敗させる
 //   issueGet: [n]        issues/<n> の GET を失敗させる
 //   subsGet: [n]         issues/<n>/sub_issues の GET を失敗させる
+// db.subsTrailing = {"<n>": 文字列} は、issues/<n>/sub_issues の応答の JSON 配列の後ろへその文字列を続ける（複数の JSON 値・壊れた JSON の再現用）。
 //   issueWrongNumber: [n]  issues/<n> の応答の number を 1 ずらす（応答と依頼の食い違いの再現）
 //   readonlyAfterCreate: {k, path}   k 回目の issue create の成功後に path（状態ファイル）を 0400 にする（追記の失敗の再現）
 // issue に pr: true があれば、issues/<n> の応答に pull_request を付ける（実物は PR も issues API で返す）。
@@ -167,6 +168,13 @@ if (argv[0] === 'api') {
       ...(db.links[n] || []).map(view),
       ...foreign.filter((f) => f.tail).map(foreignView),
     ].slice((page - 1) * 100, page * 100)
+    // db.subsTrailing[<n>]: その issue の sub_issues の応答の JSON 配列の後ろに続ける文字列（1 ページに複数の JSON 値や
+    // 壊れた JSON が来る場合の再現用）。page > 5 は無限ループの検出として exit 94 で断る
+    const trailing = (db.subsTrailing || {})[n]
+    if (trailing !== undefined) {
+      if (page > 5) { process.stderr.write('fake-gh: sub_issues paged beyond 5 (loop)\n'); process.exit(94) }
+      out(JSON.stringify(list) + '\n' + trailing)
+    }
     out(JSON.stringify(list))
   }
   if ((m = /^issues\/(\d+)\/sub_issues$/.exec(p)) && method === 'POST') {
