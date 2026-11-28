@@ -238,7 +238,7 @@ test('(h) SKILL.md の事前検証は SKILL_DIR/scripts の 7 ファイルを -f
 // 各フェンスは起動直前に、scripts/ と実行・読み込む同梱ファイルの symlink を拒否する（ファイル単位の symlink は gh を呼ぶ前に exit 1）。
 // SKILL_DIR 自体の symlink は (c2) で通ることを確かめている。
 const FENCE_BUNDLE = {
-  'create-phase-issues.sh': [],
+  'create-phase-issues.sh': ['tree-lib.sh'],
   'merge-root-body.sh': ['tree-lib.sh'],
   'create-root-body.sh': ['tree-lib.sh'],
   'human-blockers.sh': ['tree-lib.sh', 'declared-deps-filter.jq'],
