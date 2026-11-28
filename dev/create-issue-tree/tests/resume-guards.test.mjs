@@ -5,6 +5,7 @@
 // 実物の gh と認証に届かないよう HOME・GH_CONFIG_DIR を一時ディレクトリにし、トークン系の環境変数を渡さない。
 // 項目: (1) created:false は phase 行だけ (2) 再開時のラベル・前提の照合 (3) --phase-number の phase:N ラベル
 // (4) depends_on_issues の案内 (5) --repo と Step 0 (6) jq の前提 (7) 検証フェンスの子の順序。
+// (8) 閉じた人手 issue での再開・HTML コメントと前提外の追記（#999）。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
@@ -415,3 +416,136 @@ test('(r7) 検証フェンスは、今回記録した子の Phase 親の中で�
     assert.match(sw.stdout, /^不一致: Phase 親 #\d+: 子の順序/m)
   } finally { cleanup(ctx) }
 })
+
+// ---- 項目 8: 閉じた人手 issue での再開（#999）と HTML コメント・前提外の追記 ----
+const SUBS_SPEC = () => ({
+  phase: { ...PHASE },
+  children: [{ ...node('feat: A'), subs: [node('chore: 人手 s0', { owner: 'owner:human' }), node('feat: s1')] }, node('feat: B')],
+})
+const closeIssue = (ctx, title) => patchDb(ctx, (d) => { byTitle(d, title).state = 'closed' })
+
+for (const bash of BASHES) {
+  test(`(r8a) 閉じた人手の child で再開すると、二重に作らず完走して Phase 親から辿れる [${bash}]`, () => {
+    const ctx = setup()
+    try {
+      assertFakeGh(ctx)
+      stopAfterFirst(ctx, OWNER_SPEC())
+      closeIssue(ctx, 'feat: A')
+      const r = run(ctx, { bash })
+      assert.equal(r.status, 0, r.stderr)
+      const d = db(ctx)
+      assert.equal(Object.values(d.issues).filter((i) => i.title === 'feat: A').length, 1, '二重に作った')
+      const reach = reachable(d)
+      assert.ok(reach.has(byTitle(d, 'feat: A').number) && reach.has(byTitle(d, 'feat: B').number), 'ルートから辿れない')
+    } finally { cleanup(ctx) }
+  })
+
+  for (const linkFail of [false, true]) {
+    test(`(r8b) 閉じた人手の sub で再開しても完走する（紐付けの失敗で未紐付けの closed sub を含む: ${linkFail}。偽 gh 上の確認） [${bash}]`, () => {
+      const ctx = setup()
+      try {
+        if (linkFail) {
+          // c0 → s0 の紐付け（1 件目の POST）で止める
+          patchDb(ctx, (d) => { d.fail = { link: [1] } })
+          const first = run(ctx, { spec: SUBS_SPEC(), bash })
+          assert.equal(first.status, 3, first.stderr)
+          patchDb(ctx, (d) => { d.fail = {} })
+          writeFileSync(ctx.logPath, '')
+        } else {
+          stopAfterFirst(ctx, SUBS_SPEC(), 4)
+        }
+        closeIssue(ctx, 'chore: 人手 s0')
+        const r = run(ctx, { bash })
+        assert.equal(r.status, 0, r.stderr)
+        const d = db(ctx)
+        assert.equal(Object.values(d.issues).filter((i) => i.title === 'chore: 人手 s0').length, 1, '二重に作った')
+        const reach = reachable(d)
+        for (const t of ['feat: A', 'chore: 人手 s0', 'feat: s1', 'feat: B']) assert.ok(reach.has(byTitle(d, t).number), `${t} がルートから辿れない`)
+      } finally { cleanup(ctx) }
+    })
+  }
+
+  test(`(r8c) 陰性: 閉じた非人手の child は exit 1・書き込み 0 件・状態ファイル不変 [${bash}]`, () => {
+    const ctx = setup()
+    try {
+      stopAfterFirst(ctx, LEAF_SPEC())
+      closeIssue(ctx, 'feat: A')
+      const before = readFileSync(ctx.state)
+      const r = run(ctx, { bash })
+      assert.equal(r.status, 1, r.stderr)
+      assert.match(r.stderr, /open ではない（closed/)
+      assert.deepEqual(writes(ctx), [], '書き込んだ')
+      assert.ok(readFileSync(ctx.state).equals(before), '状態ファイルが変わった')
+    } finally { cleanup(ctx) }
+  })
+
+  test(`(r8d) 陰性: 閉じた人手 issue でも題名・owner ラベル・前提の違いでは exit 1・書き込み 0 件 [${bash}]`, () => {
+    const spec = () => ({ phase: { ...PHASE }, children: [node('feat: A', { owner: 'owner:human' }), node('feat: B', { owner: 'owner:human', depends_on: ['c0'] }), node('feat: C')] })
+    const ctx = setup()
+    try {
+      stopAfterFirst(ctx, spec(), 4)
+      const d0 = db(ctx)
+      const a = byTitle(d0, 'feat: A')
+      const b = byTitle(d0, 'feat: B')
+      for (const t of ['feat: A', 'feat: B']) closeIssue(ctx, t)
+      const cases = [
+        ['題名', (d) => { d.issues[a.number].title = 'feat: A 改' }, /題名が spec と違う/],
+        ['owner ラベル', (d) => { d.issues[a.number].labels = ['phase:1'] }, /owner ラベルが spec と違う/],
+        ['前提', (d) => { d.issues[b.number].body = '## 概要\n\nB の本文。\n' }, /## 前提 の依存が spec と違う/],
+      ]
+      for (const [label, mut, re] of cases) {
+        const snapshot = db(ctx)
+        patchDb(ctx, mut)
+        writeFileSync(ctx.logPath, '')
+        const r = run(ctx, { bash })
+        assert.equal(r.status, 1, `${label}: ${r.stderr}`)
+        assert.match(r.stderr, re)
+        assert.deepEqual(writes(ctx), [], `${label}: 書き込んだ`)
+        writeFileSync(ctx.dbPath, JSON.stringify(snapshot))
+      }
+      writeFileSync(ctx.logPath, '')
+      const ok = run(ctx, { bash })
+      assert.equal(ok.status, 0, `対照: ${ok.stderr}`)
+    } finally { cleanup(ctx) }
+  })
+
+  test(`(r8e) state が open・closed 以外の値なら人手でも exit 1 [${bash}]`, () => {
+    const ctx = setup()
+    try {
+      stopAfterFirst(ctx, OWNER_SPEC())
+      patchDb(ctx, (d) => { byTitle(d, 'feat: A').state = 'merged' })
+      const r = run(ctx, { bash })
+      assert.equal(r.status, 1, r.stderr)
+      assert.match(r.stderr, /open ではない（merged/)
+      assert.deepEqual(writes(ctx), [], '書き込んだ')
+    } finally { cleanup(ctx) }
+  })
+
+  // コメントの外の追記・閉じていないコメントは止まり、閉じたコメントの中の #N は止まらない
+  const R9 = [
+    ['コメントの外の Depends on #99', (o) => `${o}\n追記: Depends on #99\n`, false],
+    ['前提の手前の閉じていない <!--', (o) => o.replace('## 前提', '<!-- 閉じていない\n## 前提'), false],
+    ['閉じたコメントの中の Depends on #99', (o) => `${o}\n<!-- Depends on #99 -->\n`, true],
+    ['閉じたコメントの中の箇条書き #99', (o) => `${o}\n<!--\n- #99\n-->\n`, true],
+    ['閉じたコメントの中の ## 前提 見出しと #99', (o) => `${o}\n<!--\n## 前提\n\n- #99\n-->\n`, true],
+  ]
+  for (const [label, edit, passes] of R9) {
+    test(`(r9) 再開: ${label} は${passes ? '通る' : '止まる（書き込み 0 件）'} [${bash}]`, () => {
+      const ctx = setup()
+      try {
+        stopAfterFirst(ctx, DEPS_SPEC(), 4)
+        const b = byTitle(db(ctx), 'feat: B')
+        patchDb(ctx, (d) => { d.issues[b.number].body = edit(b.body) })
+        const r = run(ctx, { bash })
+        if (passes) {
+          assert.equal(r.status, 0, r.stderr)
+          assert.equal(Object.values(db(ctx).issues).filter((i) => i.title === 'feat: B').length, 1, '二重に作った')
+        } else {
+          assert.equal(r.status, 1, r.stderr)
+          assert.match(r.stderr, /## 前提 の依存が spec と違う/)
+          assert.deepEqual(writes(ctx), [], '書き込んだ')
+        }
+      } finally { cleanup(ctx) }
+    })
+  }
+}
