@@ -93,6 +93,10 @@ jobs:
         # 3 shard の和が分割前と同じ集合になる。
         run: |
           node --version
+          # テストは /bin/bash と PATH の bash を実体（realpath）で重複を除いてから回す（イシュー #989）。
+          # 2 つが同じ実体で 1 つだけ回っているかを、このログで確かめられるようにする。
+          echo "/bin/bash -> $(realpath /bin/bash)"
+          echo "PATH の bash: $(command -v bash) -> $(realpath "$(command -v bash)")"
           shopt -s globstar failglob
           # テストは配布物 skills/ の外の dev/<name>/tests/ にある。
           node --test --test-shard=${{ matrix.shard }}/3 dev/*/tests/**/*.test.mjs
