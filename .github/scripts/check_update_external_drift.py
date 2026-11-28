@@ -31,8 +31,9 @@ scheduled workflow を自動無効化する（``disabled_inactivity``）こと�
   軸 2  latest タグの鮮度       … 参照は `@latest` に統一済み。タグを動かす
                                 move-latest-tag.yml が止まると全下流が静かに
                                 古い実装で動き続けるため、タグ自体の鮮度を見る
-                                （例外: 下流リポの AGENTS.md が SHA 固定を定める場合、
+                                （例外: `SHA_PIN_ALLOWED_REPOS` に載せたリポだけ、
                                  `latest` タグが指す commit と同じ 40 桁 SHA は適合。
+                                 載せるのはそのリポの AGENTS.md が SHA 固定を定める場合。
                                  `judge_ref` 参照）
   軸 3  同期 CI の欠落          … skills を vendor しているのに workflow が無い
   軸 4  上流 reusable の劣化    … 旧マーカーの意図。18 リポ分の grep が 1 ファイルへ
@@ -128,12 +129,32 @@ _SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 # `latest` は上流の move-latest-tag.yml が main への push ごとに付け替える。
 #
 # 例外（オーナー判断・2026-11-28）: 下流リポの AGENTS.md が「Fandhe-AI/actions は
-# SHA 固定」と定める場合（例: Fandhe-AI/fandhe-multi-platform）に限り、`latest` タグが
-# **現在指している commit と一致する 40 桁 SHA** は適合とする（`judge_ref`）。
+# SHA 固定」と定める場合に限り、`latest` タグが**現在指している commit と一致する
+# 40 桁 SHA** は適合とする（`judge_ref`）。下流の AGENTS.md は API で取得せず、例外を
+# 当てるリポを下の許可リスト `SHA_PIN_ALLOWED_REPOS` に固定で書く。
 # 上流が進んで SHA が古くなれば従来どおり WRAPPER-BADREF として報告する。これは
 # 「手で差し替える合図」であり、報告が出ること自体が意図した挙動である。
 # タグの SHA を取得できないときは適合へ倒さない（fail-closed）。
 EXPECTED_REF = "latest"
+
+# SHA 固定を例外として許可するリポジトリ（``owner/name`` → 根拠）。
+# **載せてよいのは、そのリポの AGENTS.md が Fandhe-AI/actions の SHA 固定を定める場合だけ。**
+# 値に根拠（該当する AGENTS.md の節）を書く。許可リストに無いリポは、SHA が latest と
+# 一致しても WRAPPER-BADREF のまま（`@latest` 方針のリポが SHA 固定へ戻る退行を隠さない）。
+SHA_PIN_ALLOWED_REPOS: dict[str, str] = {
+    "Fandhe-AI/fandhe-multi-platform":
+        "そのリポの AGENTS.md「Fandhe-AI/actions の参照方式（SHA 固定）」",
+}
+
+
+def is_sha_pin_allowed(repo: str) -> bool:
+    """``owner/name`` が SHA 固定の許可リストに載っているか。
+
+    GitHub のリポジトリ名は大文字小文字を区別しないため、``casefold`` で比べる
+    （``gh repo list`` が返す表記と、ここに書く表記の差で例外が外れないように）。
+    """
+    key = repo.casefold()
+    return any(key == allowed.casefold() for allowed in SHA_PIN_ALLOWED_REPOS)
 _SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
 # 軸 4 でジョブを同定するための composite action 接頭辞。
@@ -253,16 +274,21 @@ def _split_job_uses(value: object) -> str | None:
     return ref.strip()
 
 
-def judge_ref(ref: str, latest_sha: str | None) -> dict:
+def judge_ref(
+    ref: str, latest_sha: str | None, sha_pin_allowed: bool = False
+) -> dict:
     """wrapper の参照 ref が適合かを判定する純粋関数。
 
     戻り値は ``{"kind", "reason"}``。``kind`` は ``KIND_WRAPPER``（``@latest``）・
     ``KIND_WRAPPER_SHA_LATEST``（`latest` タグの現在の commit と同じ SHA 固定）・
     ``KIND_WRAPPER_BADREF`` のいずれか。
 
-    SHA 固定を適合とするのは、下流リポの AGENTS.md が SHA 固定を定める場合の例外
-    （オーナー判断・2026-11-28）。次のどれかなら適合にしない（fail-closed）。
+    SHA 固定を適合とするのは、``SHA_PIN_ALLOWED_REPOS`` に載せたリポ
+    （``sha_pin_allowed=True``。そのリポの AGENTS.md が SHA 固定を定める場合の例外・
+    オーナー判断・2026-11-28）だけ。次のどれかなら適合にしない（fail-closed）。
 
+    - ``sha_pin_allowed`` が偽（許可リスト外。latest と一致しても BADREF。結果が latest に
+      依存しないので、latest の取得失敗でも UNKNOWN にはせず BADREF のまま）
     - ``ref`` が 40 桁の小文字 16 進でない（短い SHA・タグ名・ブランチ名。大文字の SHA も
       完全一致で比べるため不一致とする。16 進の大文字小文字を同一視して適合へ倒さない）
     - ``latest_sha`` が ``None``・不正（取得失敗・判定不能）
@@ -274,6 +300,11 @@ def judge_ref(ref: str, latest_sha: str | None) -> dict:
     base = f"reusable への参照が @{EXPECTED_REF} ではない（@{ref}）"
     if not _SHA40_RE.match(ref):
         return {"kind": KIND_WRAPPER_BADREF, "reason": base}
+    if not sha_pin_allowed:
+        return {
+            "kind": KIND_WRAPPER_BADREF,
+            "reason": base + "。SHA 固定を許可したリポジトリではない",
+        }
     if latest_sha is None or not _SHA40_RE.match(latest_sha):
         return {
             "kind": KIND_WRAPPER_BADREF,
@@ -292,7 +323,10 @@ def judge_ref(ref: str, latest_sha: str | None) -> dict:
 
 
 def classify_workflow(
-    text: str, is_upstream: bool = False, latest_sha: str | None = None
+    text: str,
+    is_upstream: bool = False,
+    latest_sha: str | None = None,
+    sha_pin_allowed: bool = False,
 ) -> dict:
     """``update-external.yml`` の本文を分類する。
 
@@ -311,7 +345,8 @@ def classify_workflow(
     ``UPSTREAM_REPO`` の更新だけで追随でき、下流の偽陰性も生まれない。
 
     ``latest_sha`` は `latest` タグが現在指す commit SHA（取得できなければ ``None``）。
-    SHA 固定の適合判定にだけ使う（``judge_ref``）。
+    SHA 固定の適合判定にだけ使う（``judge_ref``）。``sha_pin_allowed`` は当該リポが
+    ``SHA_PIN_ALLOWED_REPOS`` に載っているか。
     """
     try:
         spec = yaml.safe_load(text)
@@ -378,7 +413,7 @@ def classify_workflow(
     # `@latest` 以外の参照（SHA pin へ戻した、`@main` を直接指した等）は、`latest` タグと
     # 同じ 40 桁 SHA の場合だけ適合。それ以外は LEGACY とは原因も直し方も違うので
     # 別種別（BADREF）で報告する。
-    verdict = judge_ref(ref, latest_sha)
+    verdict = judge_ref(ref, latest_sha, sha_pin_allowed)
     return {
         "kind": verdict["kind"],
         "pin": ref,
@@ -1345,7 +1380,10 @@ def scan(
 
         if status == 200:
             info = classify_workflow(
-                text, is_upstream=(repo == UPSTREAM_REPO), latest_sha=latest_sha
+                text,
+                is_upstream=(repo == UPSTREAM_REPO),
+                latest_sha=latest_sha,
+                sha_pin_allowed=is_sha_pin_allowed(repo),
             )
             kind = info["kind"]
 
@@ -1413,9 +1451,11 @@ def scan(
             if (
                 kind == KIND_WRAPPER_BADREF
                 and latest_sha is None
+                and is_sha_pin_allowed(repo)
                 and _SHA40_RE.match(str(info["pin"]))
             ):
-                # 40 桁 SHA 固定だが latest タグの SHA を取得できず比較できない。
+                # 許可リストのリポが 40 桁 SHA 固定で、latest タグの SHA を取得できず
+                # 比較できない。許可リスト外は latest に依らず BADREF なのでここへ来ない。
                 # 取得失敗は乖離の証拠にならないため UNKNOWN にする（適合にも乖離にも
                 # 倒さない。UNKNOWN が残る間は報告 issue も閉じない）。
                 msg = f"{info['reason']}（SHA 固定の可否は未確認）"
@@ -1428,7 +1468,7 @@ def scan(
                 continue
 
             if kind == KIND_WRAPPER_SHA_LATEST:
-                # 下流 AGENTS.md が SHA 固定を定める場合の例外。乖離には数えず、
+                # 許可リストのリポの SHA 固定が latest と一致する例外。乖離には数えず、
                 # `@latest` の wrapper とは別に集計して見えるようにする。
                 result.wrappers_sha_latest.append(repo)
                 continue
@@ -1590,7 +1630,7 @@ def render_report(result: ScanResult, run_url: str = "") -> str:
                  + (", ".join(f"`{r}`" for r in result.wrappers_ok) or "なし"))
     lines.append("")
     lines.append(f"**latest と同じ SHA に固定した wrapper ({len(result.wrappers_sha_latest)} 件)**"
-                 "（下流 AGENTS.md が SHA 固定を定める例外・乖離に数えない）: "
+                 "（許可リスト `SHA_PIN_ALLOWED_REPOS` の例外・乖離に数えない）: "
                  + (", ".join(f"`{r}`" for r in result.wrappers_sha_latest) or "なし"))
     lines.append("")
     lines.append(f"**workflow なし・skills 未 vendor ({len(result.no_workflow_ok)} 件)**: "

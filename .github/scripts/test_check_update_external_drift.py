@@ -1540,80 +1540,115 @@ class ExcludedReposPolicyTest(unittest.TestCase):
         self.assertNotIn("example-app", cud.EXCLUDED_REPOS)
 
 class TestShaEqualsLatest(unittest.TestCase):
-    """SHA 固定が `latest` タグの指す commit と同じなら適合（純粋関数 ``judge_ref``）。
+    """許可リストのリポだけ、SHA 固定が `latest` タグの指す commit と同じなら適合。
 
-    下流リポの AGENTS.md が SHA 固定を定める場合の例外（オーナー判断・2026-11-28）。
+    純粋関数 ``judge_ref``。許可リスト外は latest と一致しても BADREF。
     一致しない・判定不能は適合へ倒さない（fail-closed）。
     """
 
-    def test_sha_equal_to_latest_is_ok(self):
-        v = judge_ref(UPSTREAM_SHA, UPSTREAM_SHA)
+    def test_allowed_sha_equal_to_latest_is_ok(self):
+        v = judge_ref(UPSTREAM_SHA, UPSTREAM_SHA, True)
         self.assertEqual(v["kind"], KIND_WRAPPER_SHA_LATEST)
 
-    def test_sha_not_equal_to_latest_is_badref_with_latest_hint(self):
-        v = judge_ref(OLD_PIN, UPSTREAM_SHA)
+    def test_not_allowed_sha_equal_to_latest_is_badref(self):
+        # 許可リスト外（既定）は latest と一致しても従来どおり BADREF。
+        for v in (judge_ref(UPSTREAM_SHA, UPSTREAM_SHA), judge_ref(UPSTREAM_SHA, UPSTREAM_SHA, False)):
+            self.assertEqual(v["kind"], KIND_WRAPPER_BADREF)
+            self.assertIn("許可したリポジトリではない", v["reason"])
+
+    def test_not_allowed_is_badref_even_when_latest_unknown(self):
+        # 結果が latest に依存しないので、取得失敗でも BADREF のまま。
+        v = judge_ref(UPSTREAM_SHA, None, False)
+        self.assertEqual(v["kind"], KIND_WRAPPER_BADREF)
+
+    def test_allowed_sha_not_equal_to_latest_is_badref_with_latest_hint(self):
+        v = judge_ref(OLD_PIN, UPSTREAM_SHA, True)
         self.assertEqual(v["kind"], KIND_WRAPPER_BADREF)
         self.assertIn(f"latest は `{UPSTREAM_SHA[:12]}`", v["reason"])
         self.assertIn(OLD_PIN, v["reason"])
 
     def test_short_sha_is_badref_even_if_prefix_matches(self):
-        v = judge_ref(UPSTREAM_SHA[:12], UPSTREAM_SHA)
-        self.assertEqual(v["kind"], KIND_WRAPPER_BADREF)
-        v = judge_ref(UPSTREAM_SHA[:39], UPSTREAM_SHA)
-        self.assertEqual(v["kind"], KIND_WRAPPER_BADREF)
+        for ref in (UPSTREAM_SHA[:12], UPSTREAM_SHA[:39]):
+            self.assertEqual(judge_ref(ref, UPSTREAM_SHA, True)["kind"], KIND_WRAPPER_BADREF)
 
     def test_tag_and_branch_names_are_badref(self):
         for ref in ("main", "v1", "1.2.3", "Latest"):
             with self.subTest(ref=ref):
-                self.assertEqual(judge_ref(ref, UPSTREAM_SHA)["kind"], KIND_WRAPPER_BADREF)
+                self.assertEqual(judge_ref(ref, UPSTREAM_SHA, True)["kind"], KIND_WRAPPER_BADREF)
 
-    def test_latest_ref_is_wrapper_regardless_of_tag_sha(self):
-        self.assertEqual(judge_ref("latest", None)["kind"], KIND_WRAPPER)
-        self.assertEqual(judge_ref("latest", UPSTREAM_SHA)["kind"], KIND_WRAPPER)
+    def test_latest_ref_is_wrapper_regardless_of_tag_sha_or_allowlist(self):
+        for allowed in (True, False):
+            self.assertEqual(judge_ref("latest", None, allowed)["kind"], KIND_WRAPPER)
+            self.assertEqual(judge_ref("latest", UPSTREAM_SHA, allowed)["kind"], KIND_WRAPPER)
 
-    def test_unknown_latest_sha_never_passes(self):
-        # タグの SHA が取れない・不正な値のときは、SHA 固定を適合に倒さない。
+    def test_allowed_unknown_latest_sha_never_passes(self):
         for bad in (None, "", "latest", UPSTREAM_SHA[:12], UPSTREAM_SHA.upper()):
             with self.subTest(latest_sha=bad):
-                v = judge_ref(UPSTREAM_SHA, bad)
+                v = judge_ref(UPSTREAM_SHA, bad, True)
                 self.assertEqual(v["kind"], KIND_WRAPPER_BADREF)
                 self.assertIn("判定できない", v["reason"])
 
     def test_uppercase_sha_is_not_equal(self):
-        # 大文字の SHA は完全一致では一致しないため、同一視せず BADREF にする。
-        v = judge_ref(UPSTREAM_SHA.upper(), UPSTREAM_SHA)
+        v = judge_ref(UPSTREAM_SHA.upper(), UPSTREAM_SHA, True)
         self.assertEqual(v["kind"], KIND_WRAPPER_BADREF)
-        # 正規の小文字 SHA 同士の一致は適合。
-        self.assertEqual(
-            judge_ref(UPSTREAM_SHA, UPSTREAM_SHA)["kind"], KIND_WRAPPER_SHA_LATEST
-        )
 
-    def test_classify_workflow_threads_latest_sha(self):
+    def test_classify_workflow_threads_latest_sha_and_allowlist(self):
         text = FIXTURE_WRAPPER.format(pin=UPSTREAM_SHA)
-        ok = classify_workflow(text, latest_sha=UPSTREAM_SHA)
+        ok = classify_workflow(text, latest_sha=UPSTREAM_SHA, sha_pin_allowed=True)
         self.assertEqual(ok["kind"], KIND_WRAPPER_SHA_LATEST)
         self.assertEqual(ok["pin"], UPSTREAM_SHA)
         self.assertTrue(ok["has_schedule"])
-        # latest_sha を渡さない（従来の呼び出し）なら従来どおり BADREF。
+        # 許可なし・latest_sha なし（従来の呼び出し）は従来どおり BADREF。
         self.assertEqual(classify_workflow(text)["kind"], KIND_WRAPPER_BADREF)
-        # 一致しない SHA は latest の短縮 SHA を詳細に含む。
-        bad = classify_workflow(FIXTURE_WRAPPER.format(pin=OLD_PIN), latest_sha=UPSTREAM_SHA)
+        self.assertEqual(
+            classify_workflow(text, latest_sha=UPSTREAM_SHA)["kind"], KIND_WRAPPER_BADREF
+        )
+        bad = classify_workflow(
+            FIXTURE_WRAPPER.format(pin=OLD_PIN), latest_sha=UPSTREAM_SHA, sha_pin_allowed=True
+        )
         self.assertEqual(bad["kind"], KIND_WRAPPER_BADREF)
         self.assertIn(f"latest は `{UPSTREAM_SHA[:12]}`", bad["reason"])
 
 
+class TestShaPinAllowlist(unittest.TestCase):
+    def test_allowlist_has_reason_for_each_repo(self):
+        self.assertIn("Fandhe-AI/fandhe-multi-platform", cud.SHA_PIN_ALLOWED_REPOS)
+        for repo, reason in cud.SHA_PIN_ALLOWED_REPOS.items():
+            self.assertRegex(repo, r"^Fandhe-AI/[A-Za-z0-9._-]+$")
+            self.assertIn("AGENTS.md", reason)
+
+    def test_match_is_case_insensitive(self):
+        self.assertTrue(cud.is_sha_pin_allowed("Fandhe-AI/fandhe-multi-platform"))
+        self.assertTrue(cud.is_sha_pin_allowed("fandhe-ai/Fandhe-Multi-Platform"))
+        self.assertFalse(cud.is_sha_pin_allowed("Fandhe-AI/fandhe-multi-platform2"))
+        self.assertFalse(cud.is_sha_pin_allowed("Other/fandhe-multi-platform"))
+        self.assertFalse(cud.is_sha_pin_allowed("Fandhe-AI/other"))
+
+
 class TestShaEqualsLatestScan(unittest.TestCase):
-    """``scan()`` と ``render_report()`` を通した SHA 固定の扱い。"""
+    """``scan()`` と ``render_report()`` を通した SHA 固定の扱い。
+
+    許可リストはテスト用に差し替える（``sha-*`` のうち ``sha-same`` と ``sha-old`` だけ許可。
+    ``sha-same`` は大文字小文字を変えて書き、正規化も確かめる）。
+    """
+
+    ALLOWED = {
+        "Fandhe-AI/SHA-Same": "テスト用",
+        "Fandhe-AI/sha-old": "テスト用",
+    }
 
     def _scan(self, repos, tag_response=None):
         global LATEST_TAG_RESPONSE
         orig = LATEST_TAG_RESPONSE
+        orig_allowed = cud.SHA_PIN_ALLOWED_REPOS
         if tag_response is not None:
             LATEST_TAG_RESPONSE = tag_response
+        cud.SHA_PIN_ALLOWED_REPOS = self.ALLOWED
         try:
             return TestScanEndToEnd()._run_scan(repos)
         finally:
             LATEST_TAG_RESPONSE = orig
+            cud.SHA_PIN_ALLOWED_REPOS = orig_allowed
 
     def _repos(self):
         return {
@@ -1621,6 +1656,7 @@ class TestShaEqualsLatestScan(unittest.TestCase):
             "sha-same": {"workflow": (200, FIXTURE_WRAPPER.format(pin=UPSTREAM_SHA))},
             "sha-old": {"workflow": (200, FIXTURE_WRAPPER.format(pin=OLD_PIN))},
             "sha-short": {"workflow": (200, FIXTURE_WRAPPER.format(pin=UPSTREAM_SHA[:12]))},
+            "sha-not-allowed": {"workflow": (200, FIXTURE_WRAPPER.format(pin=UPSTREAM_SHA))},
             "branch": {"workflow": (200, FIXTURE_WRAPPER_UNPINNED)},
         }
 
@@ -1630,22 +1666,30 @@ class TestShaEqualsLatestScan(unittest.TestCase):
         self.assertEqual(result.wrappers_sha_latest, ["Fandhe-AI/sha-same"])
         self.assertEqual(
             sorted(f.repo for f in result.findings),
-            ["Fandhe-AI/branch", "Fandhe-AI/sha-old", "Fandhe-AI/sha-short"],
+            [
+                "Fandhe-AI/branch",
+                "Fandhe-AI/sha-not-allowed",
+                "Fandhe-AI/sha-old",
+                "Fandhe-AI/sha-short",
+            ],
         )
         self.assertTrue(all(f.category == KIND_WRAPPER_BADREF for f in result.findings))
-        old = next(f for f in result.findings if f.repo.endswith("sha-old"))
-        self.assertIn(f"latest は `{UPSTREAM_SHA[:12]}`", old.detail)
-        self.assertEqual(cud.drift_count(result), 3)  # SHA 一致は乖離に数えない
+        by_repo = {f.repo: f.detail for f in result.findings}
+        # 許可リスト内で不一致: latest の先頭 12 桁を追記。
+        self.assertIn(f"latest は `{UPSTREAM_SHA[:12]}`", by_repo["Fandhe-AI/sha-old"])
+        # 許可リスト外は latest と一致しても BADREF。
+        self.assertIn("許可したリポジトリではない", by_repo["Fandhe-AI/sha-not-allowed"])
+        self.assertEqual(cud.drift_count(result), 4)
 
         report = cud.render_report(result)
-        self.assertIn("乖離: **3 件**", report)
+        self.assertIn("乖離: **4 件**", report)
         self.assertIn("**最新 pin の wrapper (1 件)**: `Fandhe-AI/plain-latest`", report)
-        self.assertIn("**latest と同じ SHA に固定した wrapper (1 件)**", report)
-        self.assertRegex(report, r"latest と同じ SHA に固定した wrapper \(1 件\).*: `Fandhe-AI/sha-same`")
-        # 適合した SHA 固定リポは乖離の表に出ない。
+        self.assertRegex(
+            report, r"latest と同じ SHA に固定した wrapper \(1 件\).*: `Fandhe-AI/sha-same`"
+        )
         self.assertNotIn("| `Fandhe-AI/sha-same` |", report)
 
-    def test_only_sha_same_gives_zero_drift(self):
+    def test_only_allowed_sha_same_gives_zero_drift(self):
         result = self._scan({"sha-same": {"workflow": (200, FIXTURE_WRAPPER.format(pin=UPSTREAM_SHA))}})
         self.assertEqual(result.findings, [])
         self.assertEqual(cud.drift_count(result), 0)
@@ -1656,25 +1700,29 @@ class TestShaEqualsLatestScan(unittest.TestCase):
         result = self._scan({"plain-latest": {"workflow": (200, FIXTURE_WRAPPER.format(pin="latest"))}})
         self.assertIn("latest と同じ SHA に固定した wrapper (0 件)", cud.render_report(result))
 
-    def test_tag_sha_unresolved_is_unknown_not_drift_nor_ok(self):
-        # latest タグ取得が 429（SHA 不明）。一時的な取得失敗は乖離の証拠にならないため
-        # UNKNOWN にする。適合へは倒さず、乖離にも数えない。
+    def test_allowed_tag_sha_unresolved_is_unknown_not_drift_nor_ok(self):
+        # 許可リストのリポ: latest タグ取得が 429（SHA 不明）。一時的な取得失敗は乖離の
+        # 証拠にならないため UNKNOWN。適合へは倒さず、乖離にも数えない。
+        # 許可リスト外の SHA 固定と、タグ名・ブランチ名の参照は latest に依らず BADREF。
         result = self._scan(
             {
                 "sha-same": {"workflow": (200, FIXTURE_WRAPPER.format(pin=UPSTREAM_SHA))},
+                "sha-not-allowed": {"workflow": (200, FIXTURE_WRAPPER.format(pin=UPSTREAM_SHA))},
                 "branch": {"workflow": (200, FIXTURE_WRAPPER_UNPINNED)},
             },
             tag_response=(429, ""),
         )
         self.assertEqual(result.wrappers_sha_latest, [])
-        # タグ名・ブランチ名の参照は取得失敗に関係なく確定した BADREF。
-        self.assertEqual([f.repo for f in result.findings], ["Fandhe-AI/branch"])
+        self.assertEqual(
+            sorted(f.repo for f in result.findings),
+            ["Fandhe-AI/branch", "Fandhe-AI/sha-not-allowed"],
+        )
         unk = {u.repo: u.detail for u in result.unknowns}
         self.assertIn("判定できない", unk["Fandhe-AI/sha-same"])
         self.assertIn("未確認", unk["Fandhe-AI/sha-same"])
         self.assertTrue(cud.has_drift(result))  # UNKNOWN が残る間は issue を閉じない
 
-    def test_tag_missing_404_sha_is_unknown(self):
+    def test_allowed_tag_missing_404_sha_is_unknown(self):
         result = self._scan(
             {"sha-same": {"workflow": (200, FIXTURE_WRAPPER.format(pin=UPSTREAM_SHA))}},
             tag_response=(404, ""),
@@ -1684,7 +1732,7 @@ class TestShaEqualsLatestScan(unittest.TestCase):
         self.assertIn("Fandhe-AI/sha-same", [u.repo for u in result.unknowns])
 
     def test_stale_tag_matching_sha_is_ok_but_tag_stale_reported(self):
-        # latest が上流 main より古い場合、タグと同じ SHA の固定は適合のまま。
+        # latest が上流 main より古くても、タグと同じ SHA の固定は適合のまま。
         # タグの鮮度は軸 2（LATEST-TAG-STALE）が別に報告する。
         result = self._scan(
             {"sha-old": {"workflow": (200, FIXTURE_WRAPPER.format(pin=OLD_PIN))}},
