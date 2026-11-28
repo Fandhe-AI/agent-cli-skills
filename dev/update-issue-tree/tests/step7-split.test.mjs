@@ -11,7 +11,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -74,8 +74,27 @@ mkdir "$d/body"
 printf '%s\\n' "$d"
 `
 
-const BASHES = [{ name: 'PATH の bash', cmd: ['bash', []] }]
-if (existsSync('/bin/bash')) BASHES.push({ name: '/bin/bash', cmd: ['/bin/bash', []] })
+// 回す bash。実体（realpathSync）で重複を除き、先に並べたパスを残す。ubuntu の /bin は /usr/bin へのリンクで PATH の bash と同じ実体なので
+// 1 つだけ回し、macOS の /bin/bash（3.2）と PATH の bash（5 系）は別物なので両方回す（イシュー #989）。
+// implement-issue-tree の tests/lib/signed-output.mjs の availableBashes と同じ考え方。スキルは個別に配布されるため import せず複製する
+function uniqueBashes(paths) {
+  const seen = new Set()
+  const out = []
+  for (const p of paths) {
+    if (!p || !existsSync(p)) continue
+    const real = realpathSync(p)
+    if (seen.has(real)) continue
+    seen.add(real)
+    out.push(p)
+  }
+  if (out.length === 0) out.push('bash')
+  return out
+}
+// PATH の bash は名前（'bash'）のまま起動する。run() が子に渡す PATH は `${bin}:${process.env.PATH}` で bin に bash を置かないため、
+// 子でもこのプロセスと同じ BASH_IN_PATH に解決される（重複の判定に使う実体と、実際に起動する bash が一致する）
+const BASH_IN_PATH = spawnSync('bash', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim()
+const BASHES = uniqueBashes([BASH_IN_PATH, '/bin/bash'])
+  .map((p) => (p === BASH_IN_PATH ? { name: 'PATH の bash', cmd: ['bash', []] } : { name: p, cmd: [p, []] }))
 const HAS_ZSH = spawnSync('/bin/sh', ['-c', 'command -v zsh'], { encoding: 'utf8' }).status === 0
 
 // フェンスを組み立てて偽 gh で実行する。戻りは { rc, stdout, stderr, calls, dir }。
