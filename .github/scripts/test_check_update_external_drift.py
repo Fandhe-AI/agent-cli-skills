@@ -1656,24 +1656,32 @@ class TestShaEqualsLatestScan(unittest.TestCase):
         result = self._scan({"plain-latest": {"workflow": (200, FIXTURE_WRAPPER.format(pin="latest"))}})
         self.assertIn("latest と同じ SHA に固定した wrapper (0 件)", cud.render_report(result))
 
-    def test_tag_sha_unresolved_does_not_pass(self):
-        # latest タグ取得が 429（SHA 不明）。SHA 固定は適合へ倒さず BADREF のまま。
+    def test_tag_sha_unresolved_is_unknown_not_drift_nor_ok(self):
+        # latest タグ取得が 429（SHA 不明）。一時的な取得失敗は乖離の証拠にならないため
+        # UNKNOWN にする。適合へは倒さず、乖離にも数えない。
         result = self._scan(
-            {"sha-same": {"workflow": (200, FIXTURE_WRAPPER.format(pin=UPSTREAM_SHA))}},
+            {
+                "sha-same": {"workflow": (200, FIXTURE_WRAPPER.format(pin=UPSTREAM_SHA))},
+                "branch": {"workflow": (200, FIXTURE_WRAPPER_UNPINNED)},
+            },
             tag_response=(429, ""),
         )
         self.assertEqual(result.wrappers_sha_latest, [])
-        self.assertEqual([f.category for f in result.findings], [KIND_WRAPPER_BADREF])
-        self.assertIn("判定できない", result.findings[0].detail)
+        # タグ名・ブランチ名の参照は取得失敗に関係なく確定した BADREF。
+        self.assertEqual([f.repo for f in result.findings], ["Fandhe-AI/branch"])
+        unk = {u.repo: u.detail for u in result.unknowns}
+        self.assertIn("判定できない", unk["Fandhe-AI/sha-same"])
+        self.assertIn("未確認", unk["Fandhe-AI/sha-same"])
+        self.assertTrue(cud.has_drift(result))  # UNKNOWN が残る間は issue を閉じない
 
-    def test_tag_missing_404_does_not_pass(self):
+    def test_tag_missing_404_sha_is_unknown(self):
         result = self._scan(
             {"sha-same": {"workflow": (200, FIXTURE_WRAPPER.format(pin=UPSTREAM_SHA))}},
             tag_response=(404, ""),
         )
         self.assertEqual(result.wrappers_sha_latest, [])
-        cats = sorted(f.category for f in result.findings)
-        self.assertEqual(cats, ["LATEST-TAG-MISSING", KIND_WRAPPER_BADREF])
+        self.assertEqual([f.category for f in result.findings], ["LATEST-TAG-MISSING"])
+        self.assertIn("Fandhe-AI/sha-same", [u.repo for u in result.unknowns])
 
     def test_stale_tag_matching_sha_is_ok_but_tag_stale_reported(self):
         # latest が上流 main より古い場合、タグと同じ SHA の固定は適合のまま。

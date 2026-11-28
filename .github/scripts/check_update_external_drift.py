@@ -1410,6 +1410,19 @@ def scan(
                 print(f"::warning::{repo}: {info['reason']}")
                 continue
 
+            if (
+                kind == KIND_WRAPPER_BADREF
+                and latest_sha is None
+                and _SHA40_RE.match(str(info["pin"]))
+            ):
+                # 40 桁 SHA 固定だが latest タグの SHA を取得できず比較できない。
+                # 取得失敗は乖離の証拠にならないため UNKNOWN にする（適合にも乖離にも
+                # 倒さない。UNKNOWN が残る間は報告 issue も閉じない）。
+                msg = f"{info['reason']}（SHA 固定の可否は未確認）"
+                result.unknowns.append(Finding(repo, "UNKNOWN", msg))
+                print(f"::warning::{repo}: {msg}")
+                continue
+
             if kind == KIND_WRAPPER_BADREF:
                 result.findings.append(Finding(repo, kind, info["reason"]))
                 continue
