@@ -63,6 +63,8 @@ test('P0/P1・迷ったら 1・新しいコミット・resolve は手順 5 (a) �
   assert.match(sec, /スレッドは未解決のまま残し、pushed: false と理由を返す/)
   assert.match(sec, /選び方 2（類型ごと閉じる）: P0\/P1 相当・セキュリティ上の指摘を除き/)
   assert.match(sec, /迷う指摘は 1 を選ぶ/)
+  assert.match(sec, /選び方 3（issue 化の候補）: P0\/P1 相当・セキュリティ上の指摘を除き、UNTRUSTED/)
+  assert.match(sec, /P0\/P1 相当・セキュリティ上の指摘を除き、1・2 に当たらなければ選び方 3 を選ぶ/)
   assert.match(sec, /新しいコミットで行い/)
   assert.match(sec, /git reset・rebase・commit --amend で既存のコミットを変えない/)
   assert.match(sec, /手順 5 \(a\) だけで行い/)
