@@ -100,20 +100,53 @@ for (const bash of BASHES) {
     assert.deepEqual(r.rows.map((x) => [x.number, x.state, x.phase_parent]), [[162, 'open', 160], [163, 'closed', 160]])
   })
 
-  test(`陰性: ラベルが違う・題名の接頭辞が違う・Phase 親でない要素の配下は出ない（${bash}）`, () => {
+  test(`陰性: ラベルが違う・題名の接頭辞が違う要素は出ない。ルート直下の要素そのものは候補にしない（${bash}）`, () => {
     const r = run(db({
       extra: {
         170: issue(170, { title: DEC, labels: ['owner:agent'] }),
         171: issue(171, { title: 'chore(decision-x): 公開範囲', labels: ['owner:human'] }),
-        180: issue(180, { title: 'chore: Phase でない' }),
-        181: decision(181),
+        190: decision(190),
       },
-      links: { [ROOT]: [150, 160, 180], 160: [161, 170, 171], 180: [181] },
+      links: { [ROOT]: [150, 160, 190], 160: [161, 170, 171] },
     }), { bash })
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(r.rows, [])
     assert.equal(r.last, 'result=ok decisions=0')
   })
+
+  test(`題名が非標準の Phase 親の下の決定 issue も出る（${bash}）`, () => {
+    const d = db({ extra: { 170: decision(170) }, links: { 160: [161, 170] } })
+    d.issues[160].title = 'Phase 2: 機能'
+    const r = run(d, { bash })
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.rows, [{ number: 170, state: 'open', phase_parent: 160, title: DEC }])
+    assert.equal(r.last, 'result=ok decisions=1')
+    assert.deepEqual(writes(r.calls), [])
+  })
+
+  test(`受け入れる限界: ルート直下の Phase 親でない issue の配下も走査に入る（${bash}）`, () => {
+    const r = run(db({
+      extra: { 180: issue(180, { title: 'chore: Phase でない' }), 181: decision(181) },
+      links: { [ROOT]: [150, 160, 180], 180: [181] },
+    }), { bash })
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.rows.map((x) => [x.number, x.phase_parent]), [[181, 180]])
+  })
+
+  for (const [name, mutate, code] of [
+    ['repository_url の欠落', (d) => { d.issues[ROOT].getOmit = ['repository_url'] }, 3],
+    ['repository_url の形式違い', (d) => { d.issues[ROOT].getRaw = { repository_url: 'not-a-url' } }, 3],
+    ['応答の番号の食い違い', (d) => { d.fail = { issueWrongNumber: [ROOT] } }, 3],
+  ]) {
+    test(`ルート照合: ${name}は exit ${code}（stdout が空・書き込み 0 回）（${bash}）`, () => {
+      const d = db()
+      mutate(d)
+      const r = run(d, { bash })
+      assert.equal(r.status, code, r.stderr)
+      assert.equal(r.stdout, '')
+      assert.deepEqual(writes(r.calls), [])
+    })
+  }
 
   test(`陰性: 別リポジトリの同じ題名の要素は出ない（${bash}）`, () => {
     const r = run(db({ foreignSubs: { 160: [{ number: 170, title: DEC, state: 'open', labels: ['owner:human'], slug: 'x/y' }] } }), { bash })
@@ -196,4 +229,16 @@ test('--repo を渡した対象リポジトリだけを読む: gh repo view を�
   assert.notEqual(other.status, 0)
   assert.equal(other.stdout, '')
   assert.ok(other.calls.some((c) => c.join(' ').includes('repos/x/y/issues/100')), '--repo の値のリポジトリを読む')
+})
+
+test('契約: スクリプトのヘッダと SKILL.md の終了コードの内訳が一致する', () => {
+  const head = readFileSync(SCRIPT, 'utf8').split('\n').slice(0, 40).join('\n')
+  const md = readFileSync(join(REPO, 'skills', 'create-issue-tree', 'SKILL.md'), 'utf8')
+  const i = md.indexOf('終了コードは 0 が成功（0 件を含む）')
+  assert.ok(i >= 0, 'SKILL.md に終了コードの文が無い')
+  const sentence = md.slice(i, md.indexOf('\n', i))
+  assert.ok(sentence.includes('ルートが PR か別リポジトリの issue'))
+  assert.ok(sentence.includes('`repository_url` の欠落') && sentence.includes('番号の食い違い'))
+  assert.ok(head.includes('ルートが PR か別リポジトリの issue'))
+  assert.ok(head.includes('repository_url の欠落') && head.includes('番号の食い違い'))
 })

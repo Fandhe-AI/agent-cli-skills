@@ -807,11 +807,13 @@ contract('切り替え: 範囲内は depends_on、範囲外は list-decision-iss
   inc(b, '同じ spec（同じ Phase）の使う issue には `depends_on` にそのパスを書き、別の Phase の使う issue には書かない')
   inc(b, '決定 issue を先に起票して取得した番号を `depends_on_issues` に書く')
   inc(b, '同梱の `scripts/list-decision-issues.sh` を実行し、既存ツリーの Phase 親の配下（sub-issue を含む子孫。closed も含む）から決定 issue を探す')
+  inc(b, '題名によらずルート直下の子をすべて Phase 親として辿る')
   inc(b, '前後の空白を除いた題名が完全に一致する候補が 1 件なら、その番号を使う issue の `depends_on_issues` に書く')
   inc(b, '2 件以上なら、書き込まずに候補の番号を報告して止める（どれかを推測で選ばない）')
   inc(b, '0 件（`--root` が無い場合も 0 件として扱う）なら、(a) その決定の回答を得る、(b) 決定 issue を今回の範囲へ移す、の 2 択を示す')
   inc(b, '近い既存の issue」として番号だけを示してよいが、自動では採らない')
 }, [
+  ['題名によらずルート直下の子をすべて', '題名が `feat(phase-` で始まるルート直下の子だけを'],
   ['同じ spec（同じ Phase）の使う issue には `depends_on` にそのパスを書き、別の Phase の使う issue には書かない', ''],
   ['決定 issue を先に起票して取得した番号を `depends_on_issues` に書く', ''],
   ['既存ツリーの Phase 親の配下（sub-issue を含む子孫。closed も含む）から決定 issue を探す', 'ルート直下から決定 issue を探す'],
