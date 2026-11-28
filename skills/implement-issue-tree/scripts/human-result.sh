@@ -8,7 +8,7 @@
 # 役割: 人の作業の結果の読み方を、反映の issue の本文の文章ではなくスクリプトに固定する。Plan が本文を言い換えて要約しても、判定の式は
 #       一字一句のまま実行される。判定はエンジンに依存しない規則（lib/human-result-lib.sh）で行い、fail-closed にする。
 # 規則（番号ごと）:
-#   - owner:human ラベルが無い（または PR）→ not-human（判定の対象外）
+#   - owner:human ラベル（ASCII の大文字小文字は区別しない）が無い（または PR）→ not-human（判定の対象外）
 #   - state が closed でない → open
 #   - assignee が 0 人 → no-assignee
 #   - コメントのうち、書き手が assignee・author_association が OWNER / MEMBER / COLLABORATOR・1 行目が「結果:」の報告のものだけを候補にし、
