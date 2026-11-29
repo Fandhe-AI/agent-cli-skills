@@ -32,9 +32,10 @@ scheduled workflow を自動無効化する（``disabled_inactivity``）こと�
                                 move-latest-tag.yml が止まると全下流が静かに
                                 古い実装で動き続けるため、タグ自体の鮮度を見る
                                 （例外: `SHA_PIN_ALLOWED_REPOS` に載せたリポだけ、
-                                 `latest` タグが指す commit と同じ 40 桁 SHA は適合。
-                                 載せるのはそのリポの AGENTS.md が SHA 固定を定める場合。
-                                 `judge_ref` 参照）
+                                 40 桁 SHA で、`latest` タグが指す commit と同じ SHA、または
+                                 その SHA と latest とで `update-external.yml` の blob SHA が
+                                 等しい古い SHA は適合。載せるのはそのリポの AGENTS.md が
+                                 SHA 固定を定める場合。`judge_ref` 参照）
   軸 3  同期 CI の欠落          … skills を vendor しているのに workflow が無い
   軸 4  上流 reusable の劣化    … 旧マーカーの意図。18 リポ分の grep が 1 ファイルへ
                                 （#302 でマーカーを 1 件追加。上流内の全 uses が
@@ -128,13 +129,18 @@ _SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 # SHA pin ではなく可変タグ `latest` に統一する（オーナー判断・2026-08-18）。
 # `latest` は上流の move-latest-tag.yml が main への push ごとに付け替える。
 #
-# 例外（オーナー判断・2026-11-28）: 下流リポの AGENTS.md が「Fandhe-AI/actions は
-# SHA 固定」と定める場合に限り、`latest` タグが**現在指している commit と一致する
-# 40 桁 SHA** は適合とする（`judge_ref`）。下流の AGENTS.md は API で取得せず、例外を
-# 当てるリポを下の許可リスト `SHA_PIN_ALLOWED_REPOS` に固定で書く。
-# 上流が進んで SHA が古くなれば従来どおり WRAPPER-BADREF として報告する。これは
-# 「手で差し替える合図」であり、報告が出ること自体が意図した挙動である。
-# タグの SHA を取得できないときは適合へ倒さない（fail-closed）。
+# 例外（オーナー判断・2026-11-28 / 2026-11-29）: 下流リポの AGENTS.md が
+# 「Fandhe-AI/actions は SHA 固定」と定める場合に限り、次の 40 桁 SHA は適合とする
+# （`judge_ref`）。下流の AGENTS.md は API で取得せず、例外を当てるリポを下の許可リスト
+# `SHA_PIN_ALLOWED_REPOS` に固定で書く。
+#   - `latest` タグが現在指している commit と一致する SHA
+#   - その SHA と latest とで ``update-external.yml`` の blob SHA が等しい古い SHA
+#     （上流は同期 PR で毎日 latest が動くが、reusable 本体が無変更なら挙動は同じ。
+#     本体が内部で呼ぶ composite action は `@latest` で解決され、固定 SHA に依らない
+#     ため、このファイル 1 つの同一性で挙動の同一性が言える）
+# 本体の中身が違う古い SHA は従来どおり WRAPPER-BADREF（手で差し替える合図）。
+# タグの SHA・blob SHA を取得できないときは適合へ倒さない（fail-closed。取得失敗は
+# 乖離の証拠にならないので UNKNOWN。固定 SHA が存在しない場合は確定的に BADREF）。
 EXPECTED_REF = "latest"
 
 # SHA 固定を例外として許可するリポジトリ（``owner/name`` → 根拠）。
@@ -254,6 +260,9 @@ KIND_WRAPPER = "WRAPPER"
 KIND_WRAPPER_BADREF = "WRAPPER-BADREF"
 # `latest` タグの現在の commit と同じ 40 桁 SHA で固定した wrapper（適合・乖離に数えない）。
 KIND_WRAPPER_SHA_LATEST = "WRAPPER-SHA-LATEST"
+# `latest` とは別 commit だが、update-external.yml の blob SHA が latest と等しい 40 桁 SHA
+# で固定した wrapper（適合・乖離に数えない）。
+KIND_WRAPPER_SHA_SAME_CONTENT = "WRAPPER-SHA-SAME-CONTENT"
 KIND_LEGACY = "LEGACY"
 KIND_UNPARSEABLE = "UNPARSEABLE"
 
@@ -274,25 +283,53 @@ def _split_job_uses(value: object) -> str | None:
     return ref.strip()
 
 
+def compare_blobs(
+    pin: tuple[str, str | None], latest: tuple[str, str | None]
+) -> bool | None:
+    """固定 SHA と latest の ``update-external.yml`` が同じ blob かを返す純粋関数。
+
+    引数は ``(state, blob_sha)``。``state`` は ``"ok"``（取得できた）・``"absent"``
+    （対象 SHA またはファイルが存在しない確定的な応答）・``"error"``（403 / 429 / 5xx 等）。
+    戻り値は ``True``（同じ）・``False``（違う、または固定 SHA が存在しない）・``None``
+    （判定不能。適合へも乖離へも倒さず UNKNOWN にする）。latest 側が取れなければ、
+    固定 SHA の状態に依らず ``None``。
+    """
+    if latest[0] != "ok" or not latest[1] or not _SHA40_RE.match(latest[1]):
+        return None
+    if pin[0] == "absent":
+        return False
+    if pin[0] != "ok" or not pin[1] or not _SHA40_RE.match(pin[1]):
+        return None
+    return pin[1] == latest[1]
+
+
 def judge_ref(
-    ref: str, latest_sha: str | None, sha_pin_allowed: bool = False
+    ref: str,
+    latest_sha: str | None,
+    sha_pin_allowed: bool = False,
+    pin_blob_matches: bool | None = None,
 ) -> dict:
     """wrapper の参照 ref が適合かを判定する純粋関数。
 
     戻り値は ``{"kind", "reason"}``。``kind`` は ``KIND_WRAPPER``（``@latest``）・
     ``KIND_WRAPPER_SHA_LATEST``（`latest` タグの現在の commit と同じ SHA 固定）・
-    ``KIND_WRAPPER_BADREF`` のいずれか。
+    ``KIND_WRAPPER_SHA_SAME_CONTENT``（別 commit だが update-external.yml の blob が
+    latest と同じ SHA 固定）・``KIND_WRAPPER_BADREF`` のいずれか。
 
     SHA 固定を適合とするのは、``SHA_PIN_ALLOWED_REPOS`` に載せたリポ
     （``sha_pin_allowed=True``。そのリポの AGENTS.md が SHA 固定を定める場合の例外・
-    オーナー判断・2026-11-28）だけ。次のどれかなら適合にしない（fail-closed）。
+    オーナー判断・2026-11-28 / 2026-11-29）だけ。``pin_blob_matches`` は呼び出し側が
+    ``compare_blobs`` で求めた「固定 SHA と latest の update-external.yml が同じ blob か」
+    （``None`` は未取得・判定不能。ネットワークはこの関数の外）。次のどれかなら適合に
+    しない（fail-closed）。
 
     - ``sha_pin_allowed`` が偽（許可リスト外。latest と一致しても BADREF。結果が latest に
       依存しないので、latest の取得失敗でも UNKNOWN にはせず BADREF のまま）
     - ``ref`` が 40 桁の小文字 16 進でない（短い SHA・タグ名・ブランチ名。大文字の SHA も
       完全一致で比べるため不一致とする。16 進の大文字小文字を同一視して適合へ倒さない）
     - ``latest_sha`` が ``None``・不正（取得失敗・判定不能）
-    - ``ref`` が ``latest_sha`` と一致しない（上流が進んで古くなった SHA）
+    - ``ref`` が ``latest_sha`` と一致せず、``pin_blob_matches`` が ``True`` でない
+      （中身が違う古い SHA、または blob を比べられていない）
     """
     if ref == EXPECTED_REF:
         return {"kind": KIND_WRAPPER, "reason": ""}
@@ -316,9 +353,15 @@ def judge_ref(
             "kind": KIND_WRAPPER_SHA_LATEST,
             "reason": f"{EXPECTED_REF} タグと同じ SHA `{ref[:12]}` に固定している",
         }
+    if pin_blob_matches is True:
+        return {
+            "kind": KIND_WRAPPER_SHA_SAME_CONTENT,
+            "reason": f"{EXPECTED_REF} と update-external.yml が同じ SHA `{ref[:12]}` に固定している",
+        }
     return {
         "kind": KIND_WRAPPER_BADREF,
-        "reason": base + f"。{EXPECTED_REF} は `{latest_sha[:12]}`",
+        "reason": base + f"。{EXPECTED_REF} は `{latest_sha[:12]}`"
+        + ("" if pin_blob_matches is False else "。update-external.yml が同じ中身か未確認"),
     }
 
 
@@ -327,6 +370,7 @@ def classify_workflow(
     is_upstream: bool = False,
     latest_sha: str | None = None,
     sha_pin_allowed: bool = False,
+    pin_blob_matches: bool | None = None,
 ) -> dict:
     """``update-external.yml`` の本文を分類する。
 
@@ -346,7 +390,8 @@ def classify_workflow(
 
     ``latest_sha`` は `latest` タグが現在指す commit SHA（取得できなければ ``None``）。
     SHA 固定の適合判定にだけ使う（``judge_ref``）。``sha_pin_allowed`` は当該リポが
-    ``SHA_PIN_ALLOWED_REPOS`` に載っているか。
+    ``SHA_PIN_ALLOWED_REPOS`` に載っているか。``pin_blob_matches`` は固定 SHA と latest の
+    update-external.yml が同じ blob か（``compare_blobs``。未取得は ``None``）。
     """
     try:
         spec = yaml.safe_load(text)
@@ -411,9 +456,10 @@ def classify_workflow(
 
 
     # `@latest` 以外の参照（SHA pin へ戻した、`@main` を直接指した等）は、`latest` タグと
-    # 同じ 40 桁 SHA の場合だけ適合。それ以外は LEGACY とは原因も直し方も違うので
+    # 同じ 40 桁 SHA、または update-external.yml が latest と同じ blob の 40 桁 SHA の場合
+    # だけ適合。それ以外は LEGACY とは原因も直し方も違うので
     # 別種別（BADREF）で報告する。
-    verdict = judge_ref(ref, latest_sha, sha_pin_allowed)
+    verdict = judge_ref(ref, latest_sha, sha_pin_allowed, pin_blob_matches)
     return {
         "kind": verdict["kind"],
         "pin": ref,
@@ -1081,6 +1127,51 @@ def gh_get_with_status(path: str, token: str, raw: bool = False) -> tuple[int | 
     return status, body
 
 
+def fetch_upstream_workflow_blob(ref: str, token: str) -> tuple[str, str | None]:
+    """上流 ``update-external.yml`` の ``ref`` 時点の blob SHA を ``(state, sha)`` で返す。
+
+    ``state`` は ``compare_blobs`` の約束: ``ok`` / ``absent``（404・422 = SHA またはファイルが
+    無い確定的な応答）/ ``error``（それ以外。取得失敗は乖離の証拠にならない）。
+    ``ref`` は呼び出し側が 40 桁 SHA と検証済みのものだけを渡す（API パスへ埋め込むため）。
+    """
+    if not _SHA40_RE.match(ref):
+        return "error", None
+    status, body = gh_get_with_status(
+        f"repos/{UPSTREAM_REPO}/contents/{UPSTREAM_WORKFLOW_PATH}?ref={ref}", token
+    )
+    if status in (404, 422):
+        return "absent", None
+    if status != 200:
+        return "error", None
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        return "error", None
+    if not isinstance(data, dict) or data.get("type") != "file":
+        return "error", None
+    sha = str(data.get("sha", "")).strip()
+    return ("ok", sha) if _SHA40_RE.match(sha) else ("error", None)
+
+
+def fetch_commits_behind(pin: str, latest_sha: str, token: str) -> int | None:
+    """``pin`` から見て latest が何コミット進んでいるか。取れなければ ``None``（報告から省く）。"""
+    if not (_SHA40_RE.match(pin) and _SHA40_RE.match(latest_sha)):
+        return None
+    status, body = gh_get_with_status(
+        f"repos/{UPSTREAM_REPO}/compare/{pin}...{latest_sha}", token
+    )
+    if status != 200:
+        return None
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        return None
+    ahead = data.get("ahead_by") if isinstance(data, dict) else None
+    if isinstance(ahead, int) and not isinstance(ahead, bool) and data.get("status") == "ahead":
+        return ahead
+    return None
+
+
 def list_target_repos(org: str, token: str) -> list[str]:
     """組織の非アーカイブリポジトリを全件列挙する。
 
@@ -1248,6 +1339,9 @@ class ScanResult:
     wrappers_ok: list[str] = field(default_factory=list)
     # `latest` タグの現在の commit と同じ 40 桁 SHA に固定した wrapper（適合）。
     wrappers_sha_latest: list[str] = field(default_factory=list)
+    # latest とは別 commit だが update-external.yml が latest と同じ blob の SHA 固定
+    # （適合）。要素は ``(repo, latest が進んだ commit 数 or None)``。
+    wrappers_sha_same_content: list[tuple[str, int | None]] = field(default_factory=list)
     excluded: list[tuple[str, str]] = field(default_factory=list)
     no_workflow_ok: list[str] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
@@ -1357,6 +1451,15 @@ def scan(
         result.unknowns.append(Finding(UPSTREAM_REPO, "UNKNOWN", msg))
         print(f"::warning::{UPSTREAM_REPO}: {msg}")
 
+    # 固定 SHA の update-external.yml の blob 比較。latest 側は 1 回だけ、同じ固定 SHA は
+    # 1 回だけ問い合わせる（下流の多くが同じ SHA を使うため API 呼び出しを抑える）。
+    blob_cache: dict[str, tuple[str, str | None]] = {}
+
+    def blob_of(ref: str) -> tuple[str, str | None]:
+        if ref not in blob_cache:
+            blob_cache[ref] = fetch_upstream_workflow_blob(ref, token)
+        return blob_cache[ref]
+
     for name in repos:
         repo = f"{org}/{name}"
         if name in EXCLUDED_REPOS:
@@ -1386,6 +1489,27 @@ def scan(
                 sha_pin_allowed=is_sha_pin_allowed(repo),
             )
             kind = info["kind"]
+
+            # 許可リストのリポが latest とは別の 40 桁 SHA に固定している場合だけ、
+            # update-external.yml の blob を比べて再判定する（それ以外は問い合わせない）。
+            blob_unknown = False
+            if (
+                kind == KIND_WRAPPER_BADREF
+                and latest_sha is not None
+                and is_sha_pin_allowed(repo)
+                and _SHA40_RE.match(str(info["pin"]))
+                and info["pin"] != latest_sha
+            ):
+                matches = compare_blobs(blob_of(info["pin"]), blob_of(latest_sha))
+                info = classify_workflow(
+                    text,
+                    is_upstream=(repo == UPSTREAM_REPO),
+                    latest_sha=latest_sha,
+                    sha_pin_allowed=True,
+                    pin_blob_matches=matches,
+                )
+                kind = info["kind"]
+                blob_unknown = matches is None
 
             # --- 軸 5: 定期実行の生存 ---
             # kind による早期 continue（LEGACY / UNPARSEABLE / WRAPPER_UNPINNED
@@ -1448,6 +1572,14 @@ def scan(
                 print(f"::warning::{repo}: {info['reason']}")
                 continue
 
+            if kind == KIND_WRAPPER_BADREF and blob_unknown:
+                # blob を取得できず中身の同一性を判定できない。取得失敗は乖離の証拠に
+                # ならないため UNKNOWN（適合にも乖離にも倒さない）。
+                msg = f"{info['reason']}（SHA 固定の可否は未確認）"
+                result.unknowns.append(Finding(repo, "UNKNOWN", msg))
+                print(f"::warning::{repo}: {msg}")
+                continue
+
             if (
                 kind == KIND_WRAPPER_BADREF
                 and latest_sha is None
@@ -1471,6 +1603,13 @@ def scan(
                 # 許可リストのリポの SHA 固定が latest と一致する例外。乖離には数えず、
                 # `@latest` の wrapper とは別に集計して見えるようにする。
                 result.wrappers_sha_latest.append(repo)
+                continue
+
+            if kind == KIND_WRAPPER_SHA_SAME_CONTENT:
+                # latest とは別 commit だが update-external.yml の中身が同じ。乖離には数えず、
+                # 差のコミット数（取れれば）と一緒に別枠で見えるようにする。
+                behind = fetch_commits_behind(str(info["pin"]), str(latest_sha), token)
+                result.wrappers_sha_same_content.append((repo, behind))
                 continue
 
             # 参照は `@latest`。リポジトリ単位で見る鮮度はもう存在しない
@@ -1632,6 +1771,13 @@ def render_report(result: ScanResult, run_url: str = "") -> str:
     lines.append(f"**latest と同じ SHA に固定した wrapper ({len(result.wrappers_sha_latest)} 件)**"
                  "（許可リスト `SHA_PIN_ALLOWED_REPOS` の例外・乖離に数えない）: "
                  + (", ".join(f"`{r}`" for r in result.wrappers_sha_latest) or "なし"))
+    lines.append("")
+    lines.append(f"**latest と update-external.yml が同じ SHA に固定した wrapper "
+                 f"({len(result.wrappers_sha_same_content)} 件)**"
+                 "（許可リスト `SHA_PIN_ALLOWED_REPOS` の例外・乖離に数えない）: "
+                 + (", ".join(
+                     f"`{r}`" + (f"（{n} コミット差）" if n is not None else "")
+                     for r, n in result.wrappers_sha_same_content) or "なし"))
     lines.append("")
     lines.append(f"**workflow なし・skills 未 vendor ({len(result.no_workflow_ok)} 件)**: "
                  + (", ".join(f"`{r}`" for r in result.no_workflow_ok) or "なし"))
