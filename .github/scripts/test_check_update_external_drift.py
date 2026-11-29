@@ -30,6 +30,7 @@ from check_update_external_drift import (  # noqa: E402
     KIND_WRAPPER,
     KIND_WRAPPER_BADREF,
     KIND_WRAPPER_SHA_LATEST,
+    KIND_WRAPPER_SHA_SAME_CONTENT,
     TAG_CURRENT,
     TAG_STALE,
     SCHED_DISABLED,
@@ -39,6 +40,7 @@ from check_update_external_drift import (  # noqa: E402
     SCHED_UNKNOWN,
     check_upstream_markers,
     classify_workflow,
+    compare_blobs,
     evaluate_latest_tag,
     evaluate_schedule,
     judge_ref,
@@ -60,6 +62,23 @@ LATEST_TAG_RESPONSE: tuple[int, str] = (
 LATEST_TAG_PEEL_RESPONSE: tuple[int, str] = (
     200, '{"object": {"sha": "' + UPSTREAM_SHA + '", "type": "commit"}}'
 )
+# 上流 update-external.yml の blob SHA（`contents?ref=<sha>` の `.sha`）。既定は
+# 「latest の SHA だけ BLOB_LATEST、それ以外の固定 SHA は BLOB_OTHER（中身が違う）」。
+# 個別テストが BLOB_BY_REF を差し替えて、同じ blob・存在しない SHA・取得失敗を作る。
+BLOB_LATEST = "b" * 40
+BLOB_OTHER = "c" * 40
+BLOB_BY_REF: dict[str, tuple[int, str]] = {}
+BLOB_CALLS: list[str] = []
+COMPARE_RESPONSE: tuple[int, str] = (200, '{"status": "ahead", "ahead_by": 3}')
+
+
+def _blob_response(ref: str) -> tuple[int, str]:
+    if ref in BLOB_BY_REF:
+        return BLOB_BY_REF[ref]
+    blob = BLOB_LATEST if ref == UPSTREAM_SHA else BLOB_OTHER
+    return 200, '{"type": "file", "sha": "' + blob + '"}'
+
+
 # compare が 429 を返す pin。「検査できなかった」であって「壊れた pin」ではない。
 
 # --- fixture: 上流 reusable workflow を SHA 固定で呼ぶ薄い wrapper ---------
@@ -843,6 +862,13 @@ class TestScanEndToEnd(unittest.TestCase):
             # ため意図的に先頭で分岐する。
             if "/actions/workflows/" in path:
                 return _fake_actions_api(path, repos)
+            blob_prefix = f"repos/{cud.UPSTREAM_REPO}/contents/{cud.UPSTREAM_WORKFLOW_PATH}?ref="
+            if path.startswith(blob_prefix) and not path.endswith("?ref=main"):
+                ref = path[len(blob_prefix):]
+                BLOB_CALLS.append(ref)
+                return _blob_response(ref)
+            if path.startswith(f"repos/{cud.UPSTREAM_REPO}/compare/"):
+                return COMPARE_RESPONSE
             if path.startswith(f"repos/{cud.UPSTREAM_REPO}/contents/"):
                 return 200, FIXTURE_UPSTREAM_OK
             if path == f"repos/{cud.UPSTREAM_REPO}/git/ref/tags/latest":
@@ -1740,6 +1766,163 @@ class TestShaEqualsLatestScan(unittest.TestCase):
         )
         self.assertEqual(result.wrappers_sha_latest, ["Fandhe-AI/sha-old"])
         self.assertEqual([f.category for f in result.findings], ["LATEST-TAG-STALE"])
+
+
+class TestSameContentSha(unittest.TestCase):
+    """固定 SHA が latest と別 commit でも、update-external.yml の blob が同じなら適合。
+
+    純粋関数 ``compare_blobs`` / ``judge_ref`` と、``scan()`` / ``render_report()`` 経由の
+    取得回数・fail-closed。ネットワークは偽の API で置き換え、実時間では待たない。
+    """
+
+    def test_compare_blobs(self):
+        ok_a, ok_b = ("ok", "a" * 40), ("ok", "b" * 40)
+        self.assertIs(compare_blobs(ok_a, ok_a), True)
+        self.assertIs(compare_blobs(ok_a, ok_b), False)
+        self.assertIs(compare_blobs(("absent", None), ok_b), False)
+        self.assertIsNone(compare_blobs(("error", None), ok_b))
+        # latest 側が取れなければ、固定 SHA の状態に依らず判定不能。
+        for latest in (("error", None), ("absent", None), ("ok", None), ("ok", "short")):
+            for pin in (ok_a, ("absent", None), ("error", None)):
+                self.assertIsNone(compare_blobs(pin, latest))
+        self.assertIsNone(compare_blobs(("ok", "xyz"), ok_b))
+
+    def test_judge_ref_same_content_is_ok(self):
+        v = judge_ref(OLD_PIN, UPSTREAM_SHA, True, True)
+        self.assertEqual(v["kind"], KIND_WRAPPER_SHA_SAME_CONTENT)
+        self.assertIn(OLD_PIN[:12], v["reason"])
+
+    def test_judge_ref_different_or_unknown_content_is_badref(self):
+        for m in (False, None):
+            with self.subTest(m=m):
+                self.assertEqual(judge_ref(OLD_PIN, UPSTREAM_SHA, True, m)["kind"], KIND_WRAPPER_BADREF)
+        self.assertIn("未確認", judge_ref(OLD_PIN, UPSTREAM_SHA, True, None)["reason"])
+
+    def test_same_content_never_rescues_other_refs(self):
+        # blob が同じでも、許可リスト外・短い SHA・大文字・タグ名・ブランチ名は BADREF。
+        self.assertEqual(judge_ref(OLD_PIN, UPSTREAM_SHA, False, True)["kind"], KIND_WRAPPER_BADREF)
+        for ref in (OLD_PIN[:12], OLD_PIN.replace("a", "A"), "main", "v1", "Latest"):
+            with self.subTest(ref=ref):
+                self.assertEqual(judge_ref(ref, UPSTREAM_SHA, True, True)["kind"], KIND_WRAPPER_BADREF)
+        # latest の SHA が不明なら blob 一致の主張も受け付けない。
+        self.assertEqual(judge_ref(OLD_PIN, None, True, True)["kind"], KIND_WRAPPER_BADREF)
+
+    def test_classify_workflow_threads_blob_match(self):
+        text = FIXTURE_WRAPPER.format(pin=OLD_PIN)
+        kw = dict(latest_sha=UPSTREAM_SHA, sha_pin_allowed=True)
+        self.assertEqual(
+            classify_workflow(text, pin_blob_matches=True, **kw)["kind"], KIND_WRAPPER_SHA_SAME_CONTENT
+        )
+        self.assertEqual(classify_workflow(text, **kw)["kind"], KIND_WRAPPER_BADREF)
+
+    # --- scan() 経由 ---
+
+    ALLOWED = {"Fandhe-AI/sha-old": "テスト用", "Fandhe-AI/sha-old2": "テスト用",
+               "Fandhe-AI/sha-diff": "テスト用", "Fandhe-AI/sha-gone": "テスト用"}
+    OLD2 = "dddddddddddddddddddddddddddddddddddddddd"
+
+    def _scan(self, repos, blobs=None, compare=None, tag_response=None, allowed=None):
+        global BLOB_BY_REF, COMPARE_RESPONSE, LATEST_TAG_RESPONSE
+        saved = (BLOB_BY_REF, COMPARE_RESPONSE, LATEST_TAG_RESPONSE, cud.SHA_PIN_ALLOWED_REPOS)
+        BLOB_BY_REF = dict(blobs or {})
+        BLOB_CALLS.clear()
+        if compare is not None:
+            COMPARE_RESPONSE = compare
+        if tag_response is not None:
+            LATEST_TAG_RESPONSE = tag_response
+        cud.SHA_PIN_ALLOWED_REPOS = allowed if allowed is not None else self.ALLOWED
+        try:
+            return TestScanEndToEnd()._run_scan(repos)
+        finally:
+            (BLOB_BY_REF, COMPARE_RESPONSE, LATEST_TAG_RESPONSE, cud.SHA_PIN_ALLOWED_REPOS) = saved
+
+    @staticmethod
+    def _wf(pin):
+        return {"workflow": (200, FIXTURE_WRAPPER.format(pin=pin))}
+
+    @staticmethod
+    def _blob(sha):
+        return 200, '{"type": "file", "sha": "' + sha + '"}'
+
+    def test_same_blob_is_ok_and_not_counted(self):
+        result = self._scan({"sha-old": self._wf(OLD_PIN)}, blobs={OLD_PIN: self._blob(BLOB_LATEST)})
+        self.assertEqual(result.wrappers_sha_same_content, [("Fandhe-AI/sha-old", 3)])
+        self.assertEqual(result.findings, [])
+        self.assertEqual(result.unknowns, [])
+        self.assertEqual(cud.drift_count(result), 0)
+        self.assertFalse(cud.has_drift(result))
+        report = cud.render_report(result)
+        self.assertIn("乖離: **0 件**", report)
+        self.assertRegex(report, r"update-external.yml が同じ SHA に固定した wrapper \(1 件\).*"
+                                 r"`Fandhe-AI/sha-old`（3 コミット差）")
+        self.assertNotIn("| `Fandhe-AI/sha-old` |", report)
+
+    def test_commit_count_omitted_when_compare_fails(self):
+        result = self._scan({"sha-old": self._wf(OLD_PIN)},
+                            blobs={OLD_PIN: self._blob(BLOB_LATEST)}, compare=(500, ""))
+        self.assertEqual(result.wrappers_sha_same_content, [("Fandhe-AI/sha-old", None)])
+        self.assertNotIn("コミット差", cud.render_report(result))
+
+    def test_different_blob_is_badref(self):
+        result = self._scan({"sha-diff": self._wf(OLD_PIN)})  # 既定は BLOB_OTHER
+        self.assertEqual(result.wrappers_sha_same_content, [])
+        self.assertEqual([(f.repo, f.category) for f in result.findings],
+                         [("Fandhe-AI/sha-diff", KIND_WRAPPER_BADREF)])
+        self.assertEqual(cud.drift_count(result), 1)
+
+    def test_nonexistent_sha_is_badref_not_unknown(self):
+        for status in (404, 422):
+            with self.subTest(status=status):
+                result = self._scan({"sha-gone": self._wf(OLD_PIN)}, blobs={OLD_PIN: (status, "{}")})
+                self.assertEqual([f.category for f in result.findings], [KIND_WRAPPER_BADREF])
+                self.assertEqual(result.wrappers_sha_same_content, [])
+                self.assertEqual(result.unknowns, [])
+
+    def test_blob_fetch_failure_never_passes(self):
+        for resp in ((429, ""), (500, ""), (200, "not json"), (200, '{"type": "dir"}'),
+                     (200, '{"type": "file", "sha": "zz"}')):
+            with self.subTest(resp=resp):
+                result = self._scan({"sha-old": self._wf(OLD_PIN)}, blobs={OLD_PIN: resp})
+                self.assertEqual(result.wrappers_sha_same_content, [])
+                self.assertEqual(result.findings, [])
+                self.assertEqual([u.repo for u in result.unknowns], ["Fandhe-AI/sha-old"])
+                self.assertIn("未確認", result.unknowns[0].detail)
+                self.assertTrue(cud.has_drift(result))  # UNKNOWN が残る間は issue を閉じない
+
+    def test_latest_blob_failure_never_passes(self):
+        result = self._scan({"sha-old": self._wf(OLD_PIN)},
+                            blobs={UPSTREAM_SHA: (503, ""), OLD_PIN: self._blob(BLOB_LATEST)})
+        self.assertEqual(result.wrappers_sha_same_content, [])
+        self.assertEqual([u.repo for u in result.unknowns], ["Fandhe-AI/sha-old"])
+
+    def test_blob_lookups_are_cached_and_latest_fetched_once(self):
+        repos = {"sha-old": self._wf(OLD_PIN), "sha-old2": self._wf(OLD_PIN),
+                 "sha-diff": self._wf(self.OLD2)}
+        result = self._scan(repos, blobs={OLD_PIN: self._blob(BLOB_LATEST)})
+        self.assertEqual(sorted(BLOB_CALLS), sorted([UPSTREAM_SHA, OLD_PIN, self.OLD2]))
+        self.assertEqual(len(result.wrappers_sha_same_content), 2)
+        self.assertEqual([f.repo for f in result.findings], ["Fandhe-AI/sha-diff"])
+
+    def test_no_blob_lookup_when_not_needed(self):
+        # `@latest`・latest と同じ SHA・許可リスト外・短い SHA は問い合わせない。
+        repos = {
+            "plain": self._wf("latest"),
+            "sha-same": self._wf(UPSTREAM_SHA),
+            "not-listed": self._wf(OLD_PIN),
+            "sha-short": self._wf(OLD_PIN[:12]),
+        }
+        allowed = {"Fandhe-AI/sha-same": "テスト用", "Fandhe-AI/sha-short": "テスト用"}
+        result = self._scan(repos, blobs={OLD_PIN: self._blob(BLOB_LATEST)}, allowed=allowed)
+        self.assertEqual(BLOB_CALLS, [])
+        self.assertEqual(result.wrappers_sha_same_content, [])
+        self.assertEqual(sorted(f.repo for f in result.findings),
+                         ["Fandhe-AI/not-listed", "Fandhe-AI/sha-short"])
+
+    def test_latest_tag_unresolved_is_unknown_without_blob_lookup(self):
+        result = self._scan({"sha-old": self._wf(OLD_PIN)}, tag_response=(429, ""))
+        self.assertEqual(BLOB_CALLS, [])
+        self.assertEqual(result.wrappers_sha_same_content, [])
+        self.assertIn("Fandhe-AI/sha-old", [u.repo for u in result.unknowns])
 
 
 if __name__ == "__main__":
