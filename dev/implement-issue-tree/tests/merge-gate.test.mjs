@@ -331,6 +331,7 @@ for (const bash of availableBashes()) {
     r['check-runs'] = crs(actionsRun('validate', 77))
     r['suite-runs-77'] = suiteRuns()
     r['local-workflows'] = ok([{ total_count: 1, workflows: [{ path: '.github/workflows/ci.yml' }] }])
+    r['head-tree'] = ok({ truncated: false, tree: [{ type: 'blob', path: '.github/workflows/ci.yml' }, { type: 'blob', path: 'README.md' }] })
     return r
   }
   const orgArgs = (decl = orgArg) => ['--pr', '5', '--base', 'main', '--repo', REPO, '--external', externalArg, ...(decl === null ? [] : ['--org-workflows', decl])]
@@ -384,6 +385,10 @@ for (const bash of availableBashes()) {
     ['リポジトリ自身に同じ path の workflow がある（組織規則の実行と見分けられない）', orgArg, (r) => { r['local-workflows'] = ok([{ total_count: 1, workflows: [{ path: WF_PATH }] }]) }, 'server-enforcement-missing/g0/client-only/0'],
     ['リポジトリ自身の workflow の一覧が読めない', orgArg, (r) => { r['local-workflows'] = { out: '{"message":"x"}', exit: 1 } }, 'server-enforcement-missing/g0/client-only-fetch/1'],
     ['リポジトリ自身の workflow の一覧の形が崩れる', orgArg, (r) => { r['local-workflows'] = ok({ message: 'x' }) }, 'server-enforcement-missing/g0/client-only-fetch/1'],
+    ['PR の HEAD だけにある同じ path の workflow（既定ブランチの一覧に無い）', orgArg, (r) => { r['head-tree'] = ok({ truncated: false, tree: [{ type: 'blob', path: WF_PATH }] }) }, 'server-enforcement-missing/g0/client-only/0'],
+    ['HEAD のツリーが読めない', orgArg, (r) => { r['head-tree'] = { out: '{"message":"x"}', exit: 1 } }, 'server-enforcement-missing/g0/client-only-fetch/1'],
+    ['HEAD のツリーが切り詰められている', orgArg, (r) => { r['head-tree'] = ok({ truncated: true, tree: [] }) }, 'server-enforcement-missing/g0/client-only-fetch/1'],
+    ['HEAD のツリーの形が崩れる', orgArg, (r) => { r['head-tree'] = ok({ message: 'x' }) }, 'server-enforcement-missing/g0/client-only-fetch/1'],
     ['suite の応答の形が崩れる', orgArg, (r) => { r['suite-runs-77'] = ok({ message: 'x' }) }, 'server-enforcement-missing/g0/client-only-fetch/1'],
     ['commit status の同名は除かない', orgArg, (r) => { r['check-runs'] = crs(); r.statuses = ok([[{ context: 'validate', state: 'success' }]]) }, 'server-enforcement-missing/g0/client-only/0'],
     ['suite が 11 件なら照会せず client-only', orgArg, (r) => { r['check-runs'] = crs(...Array.from({ length: 11 }, (_, i) => actionsRun(`v${i}`, 100 + i))) }, 'server-enforcement-missing/g0/client-only/0', ['suite-runs-77', 'suite-runs-100']],
