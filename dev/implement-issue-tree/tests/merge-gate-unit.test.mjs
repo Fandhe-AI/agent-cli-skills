@@ -298,12 +298,14 @@ for (const bash of availableBashes()) {
   })
 
   test(`${tag} mg_orgwf_run_ok: 宣言 path・HEAD sha・completed / success の run が 1 件のときだけ 1。形の崩れは判定不能`, () => {
-    const run1 = (over = {}) => ({ path: P1, head_sha: SHA1, status: 'completed', conclusion: 'success', ...over })
+    const run1 = (over = {}) => ({ path: P1, event: 'pull_request', head_sha: SHA1, status: 'completed', conclusion: 'success', ...over })
     const resp = (runs, total = runs.length) => ({ total_count: total, workflow_runs: runs })
     const cases = [
       [resp([run1()]), 0, '1'],
       [resp([run1({ path: '.github/workflows/x.yml' })]), 0, '0'],
       [resp([run1({ head_sha: SHA2 })]), 0, '0'],
+      [resp([run1({ event: 'push' })]), 0, '0'],
+      [resp([run1({ event: undefined })]), 0, '0'],
       [resp([run1({ conclusion: 'failure' })]), 0, '0'],
       [resp([run1({ status: 'in_progress' })]), 0, '0'],
       [resp([]), 0, '0'],

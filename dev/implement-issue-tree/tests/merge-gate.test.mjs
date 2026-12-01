@@ -320,7 +320,7 @@ for (const bash of availableBashes()) {
   const orgRule = (workflows = [{ path: WF_PATH, sha: WF_SHA, repository_id: 7 }], over = {}) => ({ type: 'workflows', ruleset_id: 28, ruleset_source_type: 'Organization', parameters: { workflows }, ...over })
   const orgDetail = (over = {}) => ({ source_type: 'Organization', enforcement: 'active', bypass_actors: [], rules: [{ type: 'workflows', parameters: { workflows: [{ path: WF_PATH, sha: WF_SHA, repository_id: 7 }] } }], ...over })
   const actionsRun = (name, suite, over = {}) => ({ name, app: { id: CI_APP, slug: 'github-actions' }, status: 'completed', conclusion: 'success', check_suite: { id: suite }, ...over })
-  const suiteRuns = (over = {}) => ok({ total_count: 1, workflow_runs: [{ path: WF_PATH, head_sha: HEAD, status: 'completed', conclusion: 'success', ...over }] })
+  const suiteRuns = (over = {}) => ok({ total_count: 1, workflow_runs: [{ path: WF_PATH, event: 'pull_request', head_sha: HEAD, status: 'completed', conclusion: 'success', ...over }] })
   const baseRules = (...extra) => ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Cursor Bugbot', integration_id: CURSOR_APP }), prRule(true), ...extra]])
   const crs = (...extra) => ok([{ check_runs: [run('ci', CI_APP), run('Cursor Bugbot', CURSOR_APP), ...extra] }])
   // 組織 ruleset（id 28）が workflows 規則を掛け、その check-run（validate。required には載らない）が HEAD に成功している構成
@@ -371,6 +371,7 @@ for (const bash of availableBashes()) {
     ['宣言 workflow の check-run が skipped', orgArg, (r) => { r['check-runs'] = crs(actionsRun('validate', 77, { conclusion: 'skipped' })) }, 'server-enforcement-missing/g0/client-only/0'],
     ['suite の照会の失敗', orgArg, (r) => { r['suite-runs-77'] = { out: '{"message":"x"}', exit: 1 } }, 'server-enforcement-missing/g0/client-only-fetch/1'],
     ['suite の run の path が宣言と違う', orgArg, (r) => { r['suite-runs-77'] = suiteRuns({ path: '.github/workflows/evil.yml' }) }, 'server-enforcement-missing/g0/client-only/0'],
+    ['suite の run が push event（同じ path の通常 workflow）', orgArg, (r) => { r['suite-runs-77'] = suiteRuns({ event: 'push' }) }, 'server-enforcement-missing/g0/client-only/0'],
     ['suite の run の head_sha が違う', orgArg, (r) => { r['suite-runs-77'] = suiteRuns({ head_sha: 'e'.repeat(40) }) }, 'server-enforcement-missing/g0/client-only/0'],
     ['suite の応答の形が崩れる', orgArg, (r) => { r['suite-runs-77'] = ok({ message: 'x' }) }, 'server-enforcement-missing/g0/client-only-fetch/1'],
     ['commit status の同名は除かない', orgArg, (r) => { r['check-runs'] = crs(); r.statuses = ok([[{ context: 'validate', state: 'success' }]]) }, 'server-enforcement-missing/g0/client-only/0'],
