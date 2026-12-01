@@ -83,16 +83,18 @@ mg_orgwf_suites() {
 }
 
 # check_suite の workflow run の照会結果（actions/runs?check_suite_id= の応答）が、宣言の path の workflow の HEAD に対する成功実行 1 件か。
-# $1 = 応答、$2 = 宣言、$3 = HEAD sha。1 = 検証済み、0 = 不一致、非ゼロ = 形の崩れ（判定不能）。
-# event が pull_request / merge_group の実行だけを認める（組織の workflows 規則の実行はこの event。同じ path の通常の push workflow は除外に使えない）。
-# 示せるのは「宣言した path の workflow の実行である」ことまでで、workflow ファイルの sha は run から読めない（sha はサーバー側の ruleset が強制する）
+# $1 = 応答、$2 = 宣言、$3 = HEAD sha、$4 = 対象リポジトリ自身が持つ workflow の path の JSON 配列（必須。配列でなければ判定不能）。
+# 1 = 検証済み、0 = 不一致、非ゼロ = 形の崩れ（判定不能）。
+# event が pull_request / pull_request_target / merge_group の実行だけを認める（組織の workflows 規則の実行はこれらの event。push 等の通常の workflow は除外に使えない）。
+# 宣言の path がリポジトリ自身の workflow の path と重なるときは検証済みにしない: 同じ path の通常の workflow の実行と、組織規則の実行を run から見分けられないため（見分けられないものは除外せず止める）。
+# 示せるのは「宣言した path の、リポジトリ自身のものではない workflow の実行である」ことまでで、workflow ファイルの sha は run から読めない（sha はサーバー側の ruleset が強制する）
 mg_orgwf_run_ok() {
-  printf '%s' "$1" | jq -er --argjson decl "${2:-[]}" --arg head "$3" '
-    if (type != "object" or (.total_count | type) != "number" or (.workflow_runs | type) != "array") then error("runs")
+  printf '%s' "$1" | jq -er --argjson decl "${2:-[]}" --arg head "$3" --argjson local "${4:-null}" '
+    if (type != "object" or (.total_count | type) != "number" or (.workflow_runs | type) != "array" or ($local | type) != "array") then error("runs")
     elif .total_count == 1 and (.workflow_runs | length) == 1
       and (.workflow_runs[0]
-        | (.path | type) == "string" and (.event | IN("pull_request", "merge_group")) and .head_sha == $head and .status == "completed" and .conclusion == "success"
-           and (.path as $p | any($decl[]; .path == $p)))
+        | (.path | type) == "string" and (.event == "pull_request" or .event == "pull_request_target" or .event == "merge_group") and .head_sha == $head and .status == "completed" and .conclusion == "success"
+            and (.path as $p | any($decl[]; .path == $p) and ([$local[] | select(. == $p)] | length) == 0))
     then "1" else "0" end'
 }
 

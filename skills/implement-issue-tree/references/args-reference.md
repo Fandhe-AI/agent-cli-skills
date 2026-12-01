@@ -46,7 +46,7 @@ SKILL.md「引数」表のうち説明が長い行の全文を置く。表には
 - 形式: `[{"path": ".github/workflows/validate.yml", "sha": "<40 桁の小文字 16 進>"}]`。最大 10 件・要素のキーは `path` と `sha` だけ。path は `.github/workflows/` 配下の `.yml` / `.yaml`（英数字と `. _ -`・`.` と `..` の成分なし・200 文字以内）。sha は必須で、ref 名だけの宣言は受けない。`repository_id` は宣言に含めない（path と sha の組で足りる）。重複は畳む。形式不正は起動時エラーで停止する。
 - 既定: 未指定・`null`・`[]` は宣言なし。従来どおり Organization 継承 ruleset は `server-enforcement-missing`（detail `source`）で辞退する。
 - 意味: 宣言と実測が一致するときだけ通す。実効規則と組織 ruleset の詳細の両方で、規則が workflows だけで全 workflow の path と sha が宣言に一致し、ruleset が active で `bypass_actors` が空であること。宣言した path の workflow が HEAD で出した成功の check-run は client-only に数えない（check-run 単位。同名の別 check-run や commit status は数える）。
-- 限界: check-run 側で確かめられるのは path までで、sha の固定はサーバー側の ruleset が強制していることだけを根拠とする。conclusion は `success` だけを除外の対象にする（skipped・neutral の宣言 workflow は client-only として止まる）。組織 ruleset の詳細を repo 側のエンドポイントで読めない認証（admin 権限が無い等）では `bypass`・`ruleset-fetch` で辞退する。
+- 限界: check-run 側で確かめられるのは path までで（event が pull_request / pull_request_target / merge_group の実行だけを認め、対象リポジトリ自身が同じ path の workflow を持つときは組織規則の実行と見分けられないため除外せず止める）、sha の固定はサーバー側の ruleset が強制していることだけを根拠とする。conclusion は `success` だけを除外の対象にする（skipped・neutral の宣言 workflow は client-only として止まる）。組織 ruleset の詳細を repo 側のエンドポイントで読めない認証（admin 権限が無い等）では `bypass`・`ruleset-fetch` で辞退する。
 - 宣言は merge-gate の封筒の入力に束縛される。
 
 ## `treeFetchEpoch`

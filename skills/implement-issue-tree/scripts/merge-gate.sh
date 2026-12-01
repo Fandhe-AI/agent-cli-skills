@@ -381,11 +381,14 @@ if [ "${ow_eff}" != '[]' ]; then
   n_suites=$(printf '%s' "${suites}" | jq 'length') || stop server-enforcement-missing g0 client-only-fetch 1
   # 候補が多いときは照会しない（壁時計の上限を守る）。除かないので client-only として止まる
   if [ "${n_suites}" -ge 1 ] && [ "${n_suites}" -le 10 ]; then
+    # リポジトリ自身の workflow の path（同じ path の通常の workflow の実行を組織規則の実行と取り違えないため。見分けられない path は除外しない）
+    gh_api --paginate "${repo_path}/actions/workflows" || stop server-enforcement-missing g0 client-only-fetch 1
+    local_wf=$(printf '%s' "${OUT}" | jq -sc '[.[].workflows[].path | strings]' 2>/dev/null) || stop server-enforcement-missing g0 client-only-fetch 1
     verified='[]'
     for sid in $(printf '%s' "${suites}" | jq -r '.[]'); do
       case "${sid}" in '' | *[!0-9]*) stop server-enforcement-missing g0 client-only-fetch 1 ;; esac
       gh_api "${repo_path}/actions/runs?check_suite_id=${sid}" || stop server-enforcement-missing g0 client-only-fetch 1
-      okrun=$(mg_orgwf_run_ok "${OUT}" "${ow_eff}" "${HEAD}") || stop server-enforcement-missing g0 client-only-fetch 1
+      okrun=$(mg_orgwf_run_ok "${OUT}" "${ow_eff}" "${HEAD}" "${local_wf}") || stop server-enforcement-missing g0 client-only-fetch 1
       [ "${okrun}" != 1 ] || verified=$(printf '%s' "${verified}" | jq -c --argjson s "${sid}" '. + [$s]') || stop server-enforcement-missing g0 client-only-fetch 1
     done
     cr_names=$(mg_cr_names_kept "${runs_flat}" "${verified}") || stop server-enforcement-missing g0 client-only-fetch 1

@@ -330,6 +330,7 @@ for (const bash of availableBashes()) {
     r['rulesets-28'] = ok(orgDetail())
     r['check-runs'] = crs(actionsRun('validate', 77))
     r['suite-runs-77'] = suiteRuns()
+    r['local-workflows'] = ok([{ total_count: 1, workflows: [{ path: '.github/workflows/ci.yml' }] }])
     return r
   }
   const orgArgs = (decl = orgArg) => ['--pr', '5', '--base', 'main', '--repo', REPO, '--external', externalArg, ...(decl === null ? [] : ['--org-workflows', decl])]
@@ -344,6 +345,13 @@ for (const bash of availableBashes()) {
       assert.ok(/ -R o\/r |repos\/o\/r\/|^api apps\/cursor $|-F owner=o -F name=r /.test(`${c} `), c)
       assert.ok(!/(^| )(-X|--method|--input|merge|close|approve|--field|--raw-field)( |$)/.test(c), c)
     }
+  })
+
+  t('org: pull_request_target の組織 workflow の実行も ok（event は識別に使わず、リポジトリ自身の path との重なりで見分ける）', async () => {
+    const routes = orgHappy()
+    routes['suite-runs-77'] = suiteRuns({ event: 'pull_request_target' })
+    const { r } = await execute(bash, routes, { args: orgArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'ok/done/ok/0')
   })
 
   t('org: 宣言が空配列なら宣言なしと同じ（入力の束縛にも含めない）', async () => {
@@ -373,6 +381,9 @@ for (const bash of availableBashes()) {
     ['suite の run の path が宣言と違う', orgArg, (r) => { r['suite-runs-77'] = suiteRuns({ path: '.github/workflows/evil.yml' }) }, 'server-enforcement-missing/g0/client-only/0'],
     ['suite の run が push event（同じ path の通常 workflow）', orgArg, (r) => { r['suite-runs-77'] = suiteRuns({ event: 'push' }) }, 'server-enforcement-missing/g0/client-only/0'],
     ['suite の run の head_sha が違う', orgArg, (r) => { r['suite-runs-77'] = suiteRuns({ head_sha: 'e'.repeat(40) }) }, 'server-enforcement-missing/g0/client-only/0'],
+    ['リポジトリ自身に同じ path の workflow がある（組織規則の実行と見分けられない）', orgArg, (r) => { r['local-workflows'] = ok([{ total_count: 1, workflows: [{ path: WF_PATH }] }]) }, 'server-enforcement-missing/g0/client-only/0'],
+    ['リポジトリ自身の workflow の一覧が読めない', orgArg, (r) => { r['local-workflows'] = { out: '{"message":"x"}', exit: 1 } }, 'server-enforcement-missing/g0/client-only-fetch/1'],
+    ['リポジトリ自身の workflow の一覧の形が崩れる', orgArg, (r) => { r['local-workflows'] = ok({ message: 'x' }) }, 'server-enforcement-missing/g0/client-only-fetch/1'],
     ['suite の応答の形が崩れる', orgArg, (r) => { r['suite-runs-77'] = ok({ message: 'x' }) }, 'server-enforcement-missing/g0/client-only-fetch/1'],
     ['commit status の同名は除かない', orgArg, (r) => { r['check-runs'] = crs(); r.statuses = ok([[{ context: 'validate', state: 'success' }]]) }, 'server-enforcement-missing/g0/client-only/0'],
     ['suite が 11 件なら照会せず client-only', orgArg, (r) => { r['check-runs'] = crs(...Array.from({ length: 11 }, (_, i) => actionsRun(`v${i}`, 100 + i))) }, 'server-enforcement-missing/g0/client-only/0', ['suite-runs-77', 'suite-runs-100']],

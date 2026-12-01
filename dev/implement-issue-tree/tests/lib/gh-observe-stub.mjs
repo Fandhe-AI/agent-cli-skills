@@ -18,6 +18,7 @@
 //   rulesets-<id> gh api …/rulesets/<id>（merge-gate.sh の G0 が bypass_actors と enforcement を読む）
 //   apps-<slug>   gh api apps/<slug>（外部チェック App の ID）
 //   suite-runs-<id>  gh api …/actions/runs?check_suite_id=<id>（merge-gate.sh の G0 が宣言 workflow の実行を引く。Issue #1015）
+//   local-workflows  gh api …/actions/workflows（リポジトリ自身の workflow の path。同 path の通常 workflow を組織規則の実行と取り違えないため）
 // 応答: routes[key] は { out, exit } か、その配列（n 回目の呼び出しに配列の n 番目、足りなければ最後の要素）。
 //   out は文字列（そのまま標準出力）、exit は終了コード（既定 0）。gh api は HTTP エラー時に本文を標準出力へ出して
 //   非 0 で終わるので、{ out: '{"message":"Not Found"}', exit: 1 } でその挙動を再現できる。
@@ -62,6 +63,7 @@ elif [ "$1" = "api" ]; then
       repos/*/rulesets/*) key=rulesets-\${a##*/} ;;
       apps/*) key=apps-\${a##*/} ;;
       repos/*/actions/runs?check_suite_id=*) key=suite-runs-\${a##*=} ;;
+      repos/*/actions/workflows) key=local-workflows ;;
       repos/*/pulls/*/reviews) key=reviews ;;
       repos/*/pulls/*/files*) key=pulls-files ;;
       repos/*/compare/*) key=compare ;;
@@ -155,7 +157,7 @@ export function createObserveStub(routes = {}) {
 // 複数ページを返す経路（rules・check-runs・status・statuses・reviews）の応答を『ページの配列』の JSON で書くフィクスチャ用。
 // 実際の gh api --paginate は、ページごとの JSON を 1 行ずつ連ねて出す（--slurp なし）。この変換が各ページを 1 行にする。
 // 配列でない応答（HTTP エラー本文・壊れた JSON）はそのまま返す。
-const PAGED_KEYS = new Set(['rules', 'check-runs', 'status', 'statuses', 'reviews'])
+const PAGED_KEYS = new Set(['rules', 'check-runs', 'status', 'statuses', 'reviews', 'local-workflows'])
 export function createObserveStubPages(routes = {}) {
   const convert = (key, spec) => {
     if (!PAGED_KEYS.has(key)) return spec

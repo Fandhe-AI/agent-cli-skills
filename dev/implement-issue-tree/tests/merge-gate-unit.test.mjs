@@ -24,9 +24,9 @@ export LC_ALL
 . "$1" || exit 9
 US=$(printf '\\037')
 i=0
-while IFS="$US" read -r fn a b c; do
+while IFS="$US" read -r fn a b c d; do
   rc=0
-  out=$("$fn" "$a" "$b" "$c" 2>/dev/null) || rc=$?
+  out=$("$fn" "$a" "$b" "$c" "$d" 2>/dev/null) || rc=$?
   printf '%s %s [%s]\\n' "$i" "$rc" "$out"
   i=$((i + 1))
 done
@@ -305,6 +305,9 @@ for (const bash of availableBashes()) {
       [resp([run1({ path: '.github/workflows/x.yml' })]), 0, '0'],
       [resp([run1({ head_sha: SHA2 })]), 0, '0'],
       [resp([run1({ event: 'push' })]), 0, '0'],
+      [resp([run1({ event: 'pull_request_target' })]), 0, '1'],
+      [resp([run1({ event: 'merge_group' })]), 0, '1'],
+      [resp([run1({ event: 'schedule' })]), 0, '0'],
       [resp([run1({ event: undefined })]), 0, '0'],
       [resp([run1({ conclusion: 'failure' })]), 0, '0'],
       [resp([run1({ status: 'in_progress' })]), 0, '0'],
@@ -315,8 +318,15 @@ for (const bash of availableBashes()) {
       [{ total_count: 1, workflow_runs: 'x' }, 1, ''],
       ['x', 1, ''],
     ]
-    const res = table(bash, cases.map(([r]) => ['mg_orgwf_run_ok', typeof r === 'string' ? r : J(r), J(DECL), SHA1]))
+    const res = table(bash, cases.map(([r]) => ['mg_orgwf_run_ok', typeof r === 'string' ? r : J(r), J(DECL), SHA1, '[".github/workflows/ci.yml"]']))
     cases.forEach(([r, rc, out], i) => assert.deepEqual(res[i], { rc, out }, J(r)))
+    // リポジトリ自身が同じ path の workflow を持つなら除外に使えない。一覧が配列でない・省略は判定不能
+    const own = table(bash, [
+      ['mg_orgwf_run_ok', J(resp([run1()])), J(DECL), SHA1, J([P1])],
+      ['mg_orgwf_run_ok', J(resp([run1()])), J(DECL), SHA1, '{}'],
+      ['mg_orgwf_run_ok', J(resp([run1()])), J(DECL), SHA1, ''],
+    ])
+    assert.deepEqual(own, [{ rc: 0, out: '0' }, { rc: 1, out: '' }, { rc: 1, out: '' }])
   })
 
   test(`${tag} mg_cr_names_kept: 検証済み suite の Actions 成功 check-run だけを check-run 単位で外す（同名の別 check-run は残る）`, () => {
