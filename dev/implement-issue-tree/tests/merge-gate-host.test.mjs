@@ -180,3 +180,47 @@ test('結合: merge-exec 呼び出しごとに nonce が別で、前の呼び出
   assert.equal(new Set(nonces).size, nonces.length, `nonce が呼び出しごとに一意: ${nonces.join(',')}`)
   assert.notEqual(doneOf(result).status, 'merged', '前の呼び出しの封筒の流用は通らない')
 })
+
+// --- 組織の workflows 規則の宣言（args.orgWorkflows。Issue #1015）---
+const ORG = [{ path: '.github/workflows/validate.yml', sha: 'c'.repeat(40) }]
+const ORG_ARG = JSON.stringify(ORG)
+
+test('orgWorkflows: 宣言ありのとき merge-gate のコマンドに --org-workflows が単一引用符で渡り、封筒の入力は宣言を末尾に束縛する', async () => {
+  const seen = []
+  const gateOf = (prompt, declared) => {
+    const m = /--pr (\d+) --base \S+/.exec(prompt)
+    return inputSha256([inputOf(Number(m[1]), '', ''), ...(declared ? [ORG_ARG] : [])].join('\n'))
+  }
+  const envelope = (prompt, declared) => makeEnvelope(nonceOf(prompt), { mode: 'merge-gate', err: 0, verdict: 'ok', stage: 'done', detail: 'ok', headSha: HEAD, inputSha256: gateOf(prompt, declared), checks: 2, notGreen: 0, unresolved: 0, requiredTotal: 2, clientOnly: 0, unbound: 0, unissued: 0 })
+  const exec = (declaredEnvelope) =>
+    runScript({
+      args: { ...ARGS, orgWorkflows: ORG },
+      override: (label, _opts, prompt) => {
+        if (label.startsWith('pr-bind:#')) return { state: 'OPEN', headRefOid: HEAD, headRefName: 'feat/2-x', baseRefName: 'main', isCrossRepository: false, closingIssues: [2] }
+        if (label.startsWith('merge:#')) return { state: 'ready', summary: 'ok', headSha: HEAD }
+        if (label.startsWith('merge-exec:#')) {
+          seen.push(prompt)
+          return merged(prompt, envelope(prompt, declaredEnvelope))
+        }
+        if (label.startsWith('merge-verify:#')) return verifyReply
+        return undefined
+      },
+    })
+  const good = await exec(true)
+  assert.equal(doneOf(good.result).status, 'merged', doneOf(good.result).note)
+  assert.ok(seen[0].includes(`--org-workflows '${ORG_ARG}'`), '宣言がコマンドに入る')
+  // 宣言なしで検証した封筒は、宣言ありのランの証拠にならない
+  const bad = await exec(false)
+  assert.notEqual(doneOf(bad.result).status, 'merged')
+})
+
+test('orgWorkflows: 未宣言のコマンドに --org-workflows は出ない（従来とバイト一致）', () => {
+  assert.ok(!mergeGateCommand(NONCE, PR, HEAD, '').includes('--org-workflows'))
+  assert.equal(mergeGateInputText(PR, HEAD, ''), inputOf(PR, HEAD, ''))
+})
+
+test('orgWorkflows: 形式不正の宣言は起動時に throw する', async () => {
+  for (const bad of ['x', [{ path: '.github/workflows/a.yml' }], [{ path: '../a.yml', sha: 'c'.repeat(40) }]]) {
+    await assert.rejects(() => runScript({ args: { ...ARGS, orgWorkflows: bad } }), /orgWorkflows/)
+  }
+})

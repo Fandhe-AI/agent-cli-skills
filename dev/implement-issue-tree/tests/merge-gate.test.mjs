@@ -311,6 +311,98 @@ for (const bash of availableBashes()) {
     const probe = await spawnAsync('sh', ['-c', 'test -e /tmp/should-not-exist-merge-gate && echo EXISTS || echo none'])
     assert.equal(probe.stdout.trim(), 'none')
   })
+
+  // ---- 組織の workflows 規則の宣言（--org-workflows。Issue #1015）----
+  const WF_PATH = '.github/workflows/validate.yml'
+  const WF_SHA = 'c'.repeat(40)
+  const ORG_DECL = [{ path: WF_PATH, sha: WF_SHA }]
+  const orgArg = J(ORG_DECL)
+  const orgRule = (workflows = [{ path: WF_PATH, sha: WF_SHA, repository_id: 7 }], over = {}) => ({ type: 'workflows', ruleset_id: 28, ruleset_source_type: 'Organization', parameters: { workflows }, ...over })
+  const orgDetail = (over = {}) => ({ source_type: 'Organization', enforcement: 'active', bypass_actors: [], rules: [{ type: 'workflows', parameters: { workflows: [{ path: WF_PATH, sha: WF_SHA, repository_id: 7 }] } }], ...over })
+  const actionsRun = (name, suite, over = {}) => ({ name, app: { id: CI_APP, slug: 'github-actions' }, status: 'completed', conclusion: 'success', check_suite: { id: suite }, ...over })
+  const suiteRuns = (over = {}) => ok({ total_count: 1, workflow_runs: [{ path: WF_PATH, head_sha: HEAD, status: 'completed', conclusion: 'success', ...over }] })
+  const baseRules = (...extra) => ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Cursor Bugbot', integration_id: CURSOR_APP }), prRule(true), ...extra]])
+  const crs = (...extra) => ok([{ check_runs: [run('ci', CI_APP), run('Cursor Bugbot', CURSOR_APP), ...extra] }])
+  // 組織 ruleset（id 28）が workflows 規則を掛け、その check-run（validate。required には載らない）が HEAD に成功している構成
+  function orgHappy() {
+    const r = happy()
+    r.rules = baseRules(orgRule())
+    r['rulesets-28'] = ok(orgDetail())
+    r['check-runs'] = crs(actionsRun('validate', 77))
+    r['suite-runs-77'] = suiteRuns()
+    return r
+  }
+  const orgArgs = (decl = orgArg) => ['--pr', '5', '--base', 'main', '--repo', REPO, '--external', externalArg, ...(decl === null ? [] : ['--org-workflows', decl])]
+
+  t('org: 宣言と実測が一致する組織の workflows 規則は ok（入力の束縛に宣言が入る）', async () => {
+    const { r, stub } = await execute(bash, orgHappy(), { args: orgArgs() })
+    const p = payloadOf(r)
+    assert.equal(verdictOf(p), 'ok/done/ok/0')
+    assert.equal(p.inputSha256, inputSha256(`${inputOf({ external: externalArg })}\n${orgArg}`))
+    assert.equal(stub.countOf('suite-runs-77'), 1)
+    for (const c of stub.calls()) {
+      assert.ok(/ -R o\/r |repos\/o\/r\/|^api apps\/cursor $|-F owner=o -F name=r /.test(`${c} `), c)
+      assert.ok(!/(^| )(-X|--method|--input|merge|close|approve|--field|--raw-field)( |$)/.test(c), c)
+    }
+  })
+
+  t('org: 宣言が空配列なら宣言なしと同じ（入力の束縛にも含めない）', async () => {
+    const { r } = await execute(bash, happy(), { args: orgArgs('[]') })
+    const p = payloadOf(r)
+    assert.equal(verdictOf(p), 'ok/done/ok/0')
+    assert.equal(p.inputSha256, inputSha256(inputOf({ external: externalArg })))
+  })
+
+  const orgCases = [
+    ['宣言なし', null, () => {}, 'server-enforcement-missing/g0/source/0', ['rulesets-28', 'suite-runs-77']],
+    ['path の不一致', J([{ path: '.github/workflows/other.yml', sha: WF_SHA }]), () => {}, 'server-enforcement-missing/g0/source/0'],
+    ['sha の不一致', J([{ path: WF_PATH, sha: 'd'.repeat(40) }]), () => {}, 'server-enforcement-missing/g0/source/0'],
+    ['規則が ref 指定だけ（sha なし）', orgArg, (r) => { r.rules = baseRules(orgRule([{ path: WF_PATH, ref: 'refs/heads/main' }])) }, 'server-enforcement-missing/g0/source/0'],
+    ['宣言に無い 2 件目の workflow', orgArg, (r) => { r.rules = baseRules(orgRule([{ path: WF_PATH, sha: WF_SHA }, { path: '.github/workflows/b.yml', sha: WF_SHA }])) }, 'server-enforcement-missing/g0/source/0'],
+    ['組織の workflows 以外の規則', orgArg, (r) => { r.rules = baseRules(orgRule(undefined, { type: 'pull_request' })) }, 'server-enforcement-missing/g0/source/0'],
+    ['組織 ruleset の bypass_actors が空でない', orgArg, (r) => { r['rulesets-28'] = ok(orgDetail({ bypass_actors: [{ actor_id: 5, actor_type: 'Team', bypass_mode: 'always' }] })) }, 'server-enforcement-missing/g0/bypass/0'],
+    ['組織 ruleset の bypass_actors が欠落', orgArg, (r) => { r['rulesets-28'] = ok(orgDetail({ bypass_actors: undefined })) }, 'server-enforcement-missing/g0/bypass/0'],
+    ['組織 ruleset の enforcement が active でない', orgArg, (r) => { r['rulesets-28'] = ok(orgDetail({ enforcement: 'evaluate' })) }, 'server-enforcement-missing/g0/bypass/0'],
+    ['組織 ruleset の詳細が読めない', orgArg, (r) => { r['rulesets-28'] = { out: '{"message":"Not Found"}', exit: 1 } }, 'server-enforcement-missing/g0/ruleset-fetch/1'],
+    ['詳細の規則が宣言と違う（詳細だけ別 sha）', orgArg, (r) => { r['rulesets-28'] = ok(orgDetail({ rules: [{ type: 'workflows', parameters: { workflows: [{ path: WF_PATH, sha: 'd'.repeat(40) }] } }] })) }, 'server-enforcement-missing/g0/source/0'],
+    ['詳細に workflows 以外の規則が混ざる', orgArg, (r) => { r['rulesets-28'] = ok(orgDetail({ rules: [{ type: 'workflows', parameters: { workflows: [{ path: WF_PATH, sha: WF_SHA }] } }, { type: 'deletion' }] })) }, 'server-enforcement-missing/g0/source/0'],
+    ['非 Actions App の同名 check-run', orgArg, (r) => { r['check-runs'] = crs(actionsRun('validate', 77, { app: { id: 9, slug: 'evil' } })) }, 'server-enforcement-missing/g0/client-only/0'],
+    ['宣言 workflow の check-run が failure', orgArg, (r) => { r['check-runs'] = crs(actionsRun('validate', 77, { conclusion: 'failure' })) }, 'server-enforcement-missing/g0/client-only/0'],
+    ['宣言 workflow の check-run が skipped', orgArg, (r) => { r['check-runs'] = crs(actionsRun('validate', 77, { conclusion: 'skipped' })) }, 'server-enforcement-missing/g0/client-only/0'],
+    ['suite の照会の失敗', orgArg, (r) => { r['suite-runs-77'] = { out: '{"message":"x"}', exit: 1 } }, 'server-enforcement-missing/g0/client-only-fetch/1'],
+    ['suite の run の path が宣言と違う', orgArg, (r) => { r['suite-runs-77'] = suiteRuns({ path: '.github/workflows/evil.yml' }) }, 'server-enforcement-missing/g0/client-only/0'],
+    ['suite の run の head_sha が違う', orgArg, (r) => { r['suite-runs-77'] = suiteRuns({ head_sha: 'e'.repeat(40) }) }, 'server-enforcement-missing/g0/client-only/0'],
+    ['suite の応答の形が崩れる', orgArg, (r) => { r['suite-runs-77'] = ok({ message: 'x' }) }, 'server-enforcement-missing/g0/client-only-fetch/1'],
+    ['commit status の同名は除かない', orgArg, (r) => { r['check-runs'] = crs(); r.statuses = ok([[{ context: 'validate', state: 'success' }]]) }, 'server-enforcement-missing/g0/client-only/0'],
+    ['suite が 11 件なら照会せず client-only', orgArg, (r) => { r['check-runs'] = crs(...Array.from({ length: 11 }, (_, i) => actionsRun(`v${i}`, 100 + i))) }, 'server-enforcement-missing/g0/client-only/0', ['suite-runs-77', 'suite-runs-100']],
+    ['同名で別 suite の check-run（検証済みの suite の check-run だけを外す）', orgArg, (r) => { r['check-runs'] = crs(actionsRun('validate', 77), actionsRun('validate', 78, { conclusion: 'failure' })) }, 'server-enforcement-missing/g0/client-only/0'],
+  ]
+  for (const [name, decl, mutate, expected, notCalled = []] of orgCases) {
+    t(`org: ${name}は辞退する`, async () => {
+      const routes = orgHappy()
+      mutate(routes)
+      const { r, stub } = await execute(bash, routes, { args: orgArgs(decl) })
+      const p = payloadOf(r)
+      assert.equal(verdictOf(p), expected)
+      assert.notEqual(p.verdict, 'ok')
+      for (const k of notCalled) assert.equal(stub.countOf(k), 0, `${k} は呼ばれないはず`)
+    })
+  }
+
+  for (const [name, bad] of [
+    ['JSON でない', 'x'], ['配列でない', '{}'], ['未知のキー', J([{ path: WF_PATH, sha: WF_SHA, ref: 'x' }])], ['sha の欠落', J([{ path: WF_PATH }])],
+    ['sha が 40 桁でない', J([{ path: WF_PATH, sha: 'abc' }])], ['sha が大文字', J([{ path: WF_PATH, sha: 'C'.repeat(40) }])],
+    ['path が .github/workflows 外', J([{ path: 'x/validate.yml', sha: WF_SHA }])], ['path に ..', J([{ path: '.github/workflows/../a.yml', sha: WF_SHA }])],
+    ['path が .yml でない', J([{ path: '.github/workflows/a.txt', sha: WF_SHA }])], ['path の末尾に改行', J([{ path: '.github/workflows/a.yml\n', sha: WF_SHA }])],
+    ['11 件', J(Array.from({ length: 11 }, (_, i) => ({ path: `.github/workflows/w${i}.yml`, sha: WF_SHA })))],
+  ]) {
+    t(`org: --org-workflows の形式不正（${name}）は使い方の誤り（exit 2・封筒なし・gh を呼ばない）`, async () => {
+      const { r, stub } = await execute(bash, orgHappy(), { args: orgArgs(bad) })
+      assert.equal(r.status, 2)
+      assert.equal(r.stdout, '')
+      assert.equal(stub.calls().length, 0)
+    })
+  }
   })
 }
 

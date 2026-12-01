@@ -124,7 +124,7 @@ workflow 集合の入力形式をカンマ区切り文字列から JSON 配列�
 
 | 項目 | 構成 |
 |------|------|
-| ruleset のソース | Repository ruleset（`ruleset_source_type == "Repository"`）。Organization 継承は検証不能で辞退 |
+| ruleset のソース | Repository ruleset（`ruleset_source_type == "Repository"`）。Organization 継承は検証不能で辞退。例外: `args.orgWorkflows` で path と sha を宣言した `workflows` 規則だけの組織 ruleset（active・`bypass_actors` 空・宣言と完全一致を実測）は通す（Issue #1015） |
 | bypass | 全適用 ruleset で `bypass_actors` が空配列 |
 | enforcement | `active`（`disabled` / `evaluate` は不可） |
 | required status checks | 1 件以上。**PR で必ず実行される** context のみを登録する |
@@ -170,7 +170,7 @@ gh api "repos/${repo}/rulesets" \
 while IFS=$'\t' read -r id name src; do
   case "${src}" in
     Repository)   path="repos/${repo}/rulesets/${id}" ;;
-    Organization) path="orgs/${org}/rulesets/${id}" ;;   # repo 側で引くと 404 → 誤って clean に見える
+    Organization) path="orgs/${org}/rulesets/${id}" ;;   # repo 側で引くと認証によっては 404（組織 admin では 200 を実測）→ 誤って clean に見える
     *)            echo "UNKNOWN source_type: ${name} (${src}) — 手動確認"; continue ;;
   esac
   gh api "${path}" --jq '{
