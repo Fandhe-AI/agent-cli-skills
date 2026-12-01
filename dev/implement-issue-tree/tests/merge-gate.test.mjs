@@ -375,6 +375,11 @@ for (const bash of availableBashes()) {
     ['suite の応答の形が崩れる', orgArg, (r) => { r['suite-runs-77'] = ok({ message: 'x' }) }, 'server-enforcement-missing/g0/client-only-fetch/1'],
     ['commit status の同名は除かない', orgArg, (r) => { r['check-runs'] = crs(); r.statuses = ok([[{ context: 'validate', state: 'success' }]]) }, 'server-enforcement-missing/g0/client-only/0'],
     ['suite が 11 件なら照会せず client-only', orgArg, (r) => { r['check-runs'] = crs(...Array.from({ length: 11 }, (_, i) => actionsRun(`v${i}`, 100 + i))) }, 'server-enforcement-missing/g0/client-only/0', ['suite-runs-77', 'suite-runs-100']],
+    ['実効規則に組織の規則が無い（宣言だけでは除外集合に入らない）', orgArg, (r) => { r.rules = baseRules() }, 'server-enforcement-missing/g0/client-only/0', ['suite-runs-77', 'rulesets-28']],
+    ['宣言に余分な workflow がある（実測に無い workflow の成功 check-run は除かない）', J([...ORG_DECL, { path: '.github/workflows/extra.yml', sha: WF_SHA }]), (r) => {
+      r['check-runs'] = crs(actionsRun('validate', 77), actionsRun('extra', 78))
+      r['suite-runs-78'] = suiteRuns({ path: '.github/workflows/extra.yml' })
+    }, 'server-enforcement-missing/g0/client-only/0'],
     ['同名で別 suite の check-run（検証済みの suite の check-run だけを外す）', orgArg, (r) => { r['check-runs'] = crs(actionsRun('validate', 77), actionsRun('validate', 78, { conclusion: 'failure' })) }, 'server-enforcement-missing/g0/client-only/0'],
   ]
   for (const [name, decl, mutate, expected, notCalled = []] of orgCases) {
@@ -388,6 +393,13 @@ for (const bash of availableBashes()) {
       for (const k of notCalled) assert.equal(stub.countOf(k), 0, `${k} は呼ばれないはず`)
     })
   }
+
+  t('org: check-run が巨大（output.text 300KB）でも引数の上限で落ちず ok（必要な項目へ射影して渡す）', async () => {
+    const routes = orgHappy()
+    routes['check-runs'] = crs(actionsRun('validate', 77, { output: { text: 'x'.repeat(300000) } }))
+    const { r } = await execute(bash, routes, { args: orgArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'ok/done/ok/0')
+  })
 
   for (const [name, bad] of [
     ['JSON でない', 'x'], ['配列でない', '{}'], ['未知のキー', J([{ path: WF_PATH, sha: WF_SHA, ref: 'x' }])], ['sha の欠落', J([{ path: WF_PATH }])],

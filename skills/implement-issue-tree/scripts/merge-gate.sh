@@ -329,6 +329,7 @@ case "${cls}" in
   none) stop classic-unsupported g0 no-required-checks ;;
   *) stop server-enforcement-missing g0 source ;;
 esac
+ow_eff='[]'
 ids=$(mg_rule_ids "${rules}") || stop server-enforcement-missing g0 source
 [ -n "${ids}" ] || stop server-enforcement-missing g0 source
 for id in ${ids}; do
@@ -337,6 +338,11 @@ for id in ${ids}; do
   # Organization の ruleset は、実効規則に加えて詳細の中身も宣言と照合する（宣言なしなら mg_rules_class が先に source で止めている）
   is_org=$(mg_rule_is_org "${rules}" "${id}") || stop server-enforcement-missing g0 source
   [ "${is_org}" = 0 ] || mg_org_ruleset_ok "${OUT}" "${ow_json}" || stop server-enforcement-missing g0 source
+  # 除外判定へ渡す集合は、実効規則と詳細の双方で確認できた workflow だけ（宣言全体ではない。組織規則が無ければ空のまま）
+  if [ "${is_org}" = 1 ]; then
+    meas=$(mg_org_measured "${rules}" "${id}" "${OUT}") || stop server-enforcement-missing g0 source
+    ow_eff=$(jq -nc --argjson a "${ow_eff}" --argjson b "${meas}" '$a + $b | unique') || stop server-enforcement-missing g0 source
+  fi
 done
 enforced=$(mg_thread_enforced "${rules}") || stop server-enforcement-missing g0 thread-resolution
 [ "${enforced}" = 1 ] || stop server-enforcement-missing g0 thread-resolution
@@ -368,8 +374,9 @@ gh_api --paginate "${repo_path}/commits/${HEAD}/check-runs" || stop server-enfor
 runs_raw=${OUT}
 cr_names=$(printf '%s' "${runs_raw}" | jq -sc '[.[].check_runs[].name]' 2>/dev/null) || stop server-enforcement-missing g0 client-only-fetch 1
 # 宣言した組織の workflow が発行した成功 check-run を client-only から check-run 単位で除く（宣言なしなら何も照会しない）
-if [ "${ow_json}" != '[]' ]; then
-  runs_flat=$(printf '%s' "${runs_raw}" | jq -sc '[.[].check_runs[]]' 2>/dev/null) || stop server-enforcement-missing g0 client-only-fetch 1
+if [ "${ow_eff}" != '[]' ]; then
+  # check-run は判定に要る項目だけへ射影する（output.text 等で引数が MAX_ARG_STRLEN を超え E2BIG になるのを避ける）
+  runs_flat=$(printf '%s' "${runs_raw}" | jq -sc '[.[].check_runs[] | {name, status, conclusion, app: {id: .app.id, slug: .app.slug}, check_suite: {id: .check_suite.id}}]' 2>/dev/null) || stop server-enforcement-missing g0 client-only-fetch 1
   suites=$(mg_orgwf_suites "${rsc}" "${runs_flat}") || stop server-enforcement-missing g0 client-only-fetch 1
   n_suites=$(printf '%s' "${suites}" | jq 'length') || stop server-enforcement-missing g0 client-only-fetch 1
   # 候補が多いときは照会しない（壁時計の上限を守る）。除かないので client-only として止まる
@@ -378,7 +385,7 @@ if [ "${ow_json}" != '[]' ]; then
     for sid in $(printf '%s' "${suites}" | jq -r '.[]'); do
       case "${sid}" in '' | *[!0-9]*) stop server-enforcement-missing g0 client-only-fetch 1 ;; esac
       gh_api "${repo_path}/actions/runs?check_suite_id=${sid}" || stop server-enforcement-missing g0 client-only-fetch 1
-      okrun=$(mg_orgwf_run_ok "${OUT}" "${ow_json}" "${HEAD}") || stop server-enforcement-missing g0 client-only-fetch 1
+      okrun=$(mg_orgwf_run_ok "${OUT}" "${ow_eff}" "${HEAD}") || stop server-enforcement-missing g0 client-only-fetch 1
       [ "${okrun}" != 1 ] || verified=$(printf '%s' "${verified}" | jq -c --argjson s "${sid}" '. + [$s]') || stop server-enforcement-missing g0 client-only-fetch 1
     done
     cr_names=$(mg_cr_names_kept "${runs_flat}" "${verified}") || stop server-enforcement-missing g0 client-only-fetch 1

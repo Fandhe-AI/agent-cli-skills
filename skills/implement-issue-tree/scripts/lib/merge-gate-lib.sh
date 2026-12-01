@@ -47,6 +47,17 @@ mg_org_ruleset_ok() {
       and all(.parameters.workflows[]; wf_ok(.)))' >/dev/null
 }
 
+# 実測した組織 workflow の集合。$1 = rules（実効規則の平坦な配列）、$2 = ruleset id、$3 = その ruleset の詳細。
+# 実効規則（ruleset_id が $2 の Organization の workflows 規則）と詳細の双方に現れた {path, sha} だけを、重複排除した compact 配列で返す。
+# 宣言（args.orgWorkflows）は含めない: 除外判定へ渡してよいのはサーバーが実際に強制している workflow だけである（宣言に余分な workflow があっても入らない）
+mg_org_measured() {
+  jq -nc --argjson rules "$1" --argjson id "$2" --argjson detail "$3" '
+    def pairs: [.[]? | select(type == "object" and (.path | type) == "string" and (.sha | type) == "string") | {path, sha}];
+    ([$rules[] | select(.ruleset_id == $id and .ruleset_source_type == "Organization" and .type == "workflows") | .parameters.workflows | pairs[]]) as $eff
+    | ([$detail.rules[]? | select(.type == "workflows") | .parameters.workflows | pairs[]]) as $det
+    | [$eff[] | select(. as $e | any($det[]; . == $e))] | unique'
+}
+
 # 適用 ruleset の id（重複排除・1 行 1 件）
 mg_rule_ids() {
   printf '%s' "$1" | jq -er '[.[] | .ruleset_id | select(type == "number")] | unique | .[] | floor'
@@ -64,9 +75,11 @@ mg_ruleset_ok() {
 mg_orgwf_suites() {
   jq -nc --argjson rsc "$1" --argjson runs "$2" '
     ([$rsc[] | .context]) as $req
-    | [$runs[] | select(.app.id == 15368 and .app.slug == "github-actions" and .status == "completed" and .conclusion == "success"
-        and (.name as $n | ($req | index($n)) | not))
-       | .check_suite.id | if type == "number" then floor else error("suite") end] | unique'
+    | [$runs[]
+        | select(.app.id == 15368 and .app.slug == "github-actions" and .status == "completed" and .conclusion == "success"
+          and (.name as $n | ($req | index($n)) | not))
+        | .check_suite.id | if type == "number" then floor else error("suite") end]
+    | unique'
 }
 
 # check_suite の workflow run の照会結果（actions/runs?check_suite_id= の応答）が、宣言の path の workflow の HEAD に対する成功実行 1 件か。
@@ -76,8 +89,9 @@ mg_orgwf_run_ok() {
   printf '%s' "$1" | jq -er --argjson decl "${2:-[]}" --arg head "$3" '
     if (type != "object" or (.total_count | type) != "number" or (.workflow_runs | type) != "array") then error("runs")
     elif .total_count == 1 and (.workflow_runs | length) == 1
-      and (.workflow_runs[0] | (.path | type) == "string" and .head_sha == $head and .status == "completed" and .conclusion == "success"
-           and (.path as $p | any($decl[]; .path == $p)))
+      and (.workflow_runs[0]
+        | (.path | type) == "string" and .head_sha == $head and .status == "completed" and .conclusion == "success"
+          and (.path as $p | any($decl[]; .path == $p)))
     then "1" else "0" end'
 }
 
