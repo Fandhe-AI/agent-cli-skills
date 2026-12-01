@@ -24,9 +24,9 @@ export LC_ALL
 . "$1" || exit 9
 US=$(printf '\\037')
 i=0
-while IFS="$US" read -r fn a b c; do
+while IFS="$US" read -r fn a b c d; do
   rc=0
-  out=$("$fn" "$a" "$b" "$c" 2>/dev/null) || rc=$?
+  out=$("$fn" "$a" "$b" "$c" "$d" 2>/dev/null) || rc=$?
   printf '%s %s [%s]\\n' "$i" "$rc" "$out"
   i=$((i + 1))
 done
@@ -218,5 +218,128 @@ for (const bash of availableBashes()) {
     const res = table(bash, cases.map(([k, cr, rv]) => ['mg_external_verdict', k, J(cr), J(rv)]))
     cases.forEach(([k, cr, rv, out], i) => assert.deepEqual(res[i], { rc: 0, out }, `${k} ${J(cr)} ${J(rv)}`))
     assert.equal(table(bash, [['mg_external_verdict', 'other', 'x', '[]']])[0].rc !== 0, true)
+  })
+
+  // ---- 組織の workflows 規則の宣言（Issue #1015）----
+  const SHA1 = 'a'.repeat(40)
+  const SHA2 = 'b'.repeat(40)
+  const P1 = '.github/workflows/validate.yml'
+  const DECL = [{ path: P1, sha: SHA1 }]
+  const orgWf = (workflows, over = {}) => ({ type: 'workflows', ruleset_id: 28, ruleset_source_type: 'Organization', parameters: { workflows }, ...over })
+  const wf = (path = P1, sha = SHA1) => ({ path, sha, repository_id: 7 })
+
+  test(`${tag} mg_rules_class（宣言あり）: 宣言に完全一致する workflows だけの Organization 規則は ok、それ以外は source`, () => {
+    const base = rsc({ context: 'ci', integration_id: 1 })
+    const cases = [
+      [[base, orgWf([wf()])], DECL, 0, 'ok'],
+      [[base, orgWf([wf()])], [], 0, 'source'], // 宣言なし
+      [[base, orgWf([wf(P1, SHA2)])], DECL, 0, 'source'], // sha の不一致
+      [[base, orgWf([wf('.github/workflows/other.yml')])], DECL, 0, 'source'], // path の不一致
+      [[base, orgWf([{ path: P1, ref: 'refs/heads/main' }])], DECL, 0, 'source'], // sha なし（ref 指定だけ）
+      [[base, orgWf([wf(), wf('.github/workflows/b.yml', SHA2)])], DECL, 0, 'source'], // 宣言に無い 2 件目
+      [[base, orgWf([])], DECL, 0, 'source'], // workflows が空
+      [[base, orgWf([wf()], { type: 'pull_request' })], DECL, 0, 'source'], // workflows 以外の組織規則
+      [[base, orgWf([wf()], { ruleset_id: 'x' })], DECL, 0, 'source'], // id が非数値
+      [[base, orgWf([wf()], { ruleset_source_type: 'Repository' })], DECL, 0, 'ok'], // Repository は従来どおり
+      [[orgWf([wf()])], DECL, 0, 'none'], // Repository 側の required status checks が 0 件
+      [[base, orgWf('x')], DECL, 0, 'source'], // workflows が配列でない
+      [{ message: 'x' }, DECL, 1, ''], // 型違い
+    ]
+    const res = table(bash, cases.map(([v, d]) => ['mg_rules_class', J(v), J(d)]))
+    cases.forEach(([v, d, rc, out], i) => assert.deepEqual(res[i], { rc, out }, J([v, d])))
+  })
+
+  test(`${tag} mg_rule_is_org: ruleset id の規則に Organization があれば 1`, () => {
+    const rules = [rsc({ context: 'ci', integration_id: 1 }), orgWf([wf()])]
+    const res = table(bash, [['mg_rule_is_org', J(rules), '1'], ['mg_rule_is_org', J(rules), '28'], ['mg_rule_is_org', J(rules), '99'], ['mg_rule_is_org', 'x', '1']])
+    assert.deepEqual(res.map((r) => [r.rc, r.out]), [[0, '0'], [0, '1'], [0, '0'], [1, '']])
+  })
+
+  test(`${tag} mg_org_ruleset_ok: Organization の詳細が workflows だけで全件が宣言に一致するときだけ成立する`, () => {
+    const det = (rules, over = {}) => ({ source_type: 'Organization', enforcement: 'active', bypass_actors: [], rules, ...over })
+    const w = (workflows, type = 'workflows') => ({ type, parameters: { workflows } })
+    const cases = [
+      [det([w([wf()])]), DECL, 0],
+      [det([w([wf()])]), [], 1],
+      [det([w([wf(P1, SHA2)])]), DECL, 1],
+      [det([w([wf('.github/workflows/o.yml')])]), DECL, 1],
+      [det([w([wf()]), w([wf()], 'pull_request')]), DECL, 1], // 別種の規則が混ざる
+      [det([w([{ path: P1 }])]), DECL, 1],
+      [det([]), DECL, 1],
+      [{ source_type: 'Organization', enforcement: 'active', bypass_actors: [] }, DECL, 1], // rules 欠落
+      [det([w([wf()])], { source_type: 'Repository' }), DECL, 1],
+      [det([w([wf()])], { source_type: undefined }), DECL, 1],
+      [det([w([wf()])], { source_type: 'Other' }), DECL, 1],
+      ['x', DECL, 1],
+    ]
+    const res = table(bash, cases.map(([d, decl]) => ['mg_org_ruleset_ok', typeof d === 'string' ? d : J(d), J(decl)]))
+    cases.forEach(([d, , rc], i) => assert.equal(res[i].rc, rc, J(d)))
+  })
+
+  const APP = { id: 15368, slug: 'github-actions' }
+  const cr = (name, suite, over = {}) => ({ name, app: APP, status: 'completed', conclusion: 'success', check_suite: { id: suite }, ...over })
+
+  test(`${tag} mg_orgwf_suites: required に無い Actions の completed / success の check_suite id だけを候補にする`, () => {
+    const rscv = [{ context: 'ci', integration_id: 15368 }]
+    const cases = [
+      [[cr('validate', 5)], 0, '[5]'],
+      [[cr('validate', 5), cr('other', 5), cr('x', 9)], 0, '[5,9]'], // 重複排除
+      [[cr('ci', 5)], 0, '[]'], // required の名前は候補外
+      [[cr('v', 5, { app: { id: 1234, slug: 'cursor' } })], 0, '[]'],
+      [[cr('v', 5, { app: { id: 15368, slug: 'evil' } })], 0, '[]'],
+      [[cr('v', 5, { status: 'in_progress' })], 0, '[]'],
+      [[cr('v', 5, { conclusion: 'failure' })], 0, '[]'],
+      [[cr('v', 5, { conclusion: 'skipped' })], 0, '[]'],
+      [[cr('v', 'x')], 1, ''], // suite id が非数値
+      [[cr('v', 5, { check_suite: undefined })], 1, ''],
+    ]
+    const res = table(bash, cases.map(([runs]) => ['mg_orgwf_suites', J(rscv), J(runs)]))
+    cases.forEach(([runs, rc, out], i) => assert.deepEqual(res[i], { rc, out }, J(runs)))
+  })
+
+  test(`${tag} mg_orgwf_run_ok: 宣言 path・HEAD sha・completed / success の run が 1 件のときだけ 1。形の崩れは判定不能`, () => {
+    const run1 = (over = {}) => ({ path: P1, event: 'pull_request', head_sha: SHA1, status: 'completed', conclusion: 'success', ...over })
+    const resp = (runs, total = runs.length) => ({ total_count: total, workflow_runs: runs })
+    const cases = [
+      [resp([run1()]), 0, '1'],
+      [resp([run1({ path: '.github/workflows/x.yml' })]), 0, '0'],
+      [resp([run1({ head_sha: SHA2 })]), 0, '0'],
+      [resp([run1({ event: 'push' })]), 0, '0'],
+      [resp([run1({ event: 'pull_request_target' })]), 0, '1'],
+      [resp([run1({ event: 'merge_group' })]), 0, '1'],
+      [resp([run1({ event: 'schedule' })]), 0, '0'],
+      [resp([run1({ event: undefined })]), 0, '0'],
+      [resp([run1({ conclusion: 'failure' })]), 0, '0'],
+      [resp([run1({ status: 'in_progress' })]), 0, '0'],
+      [resp([]), 0, '0'],
+      [resp([run1(), run1()]), 0, '0'],
+      [resp([run1()], 2), 0, '0'],
+      [{ message: 'Not Found' }, 1, ''],
+      [{ total_count: 1, workflow_runs: 'x' }, 1, ''],
+      ['x', 1, ''],
+    ]
+    const res = table(bash, cases.map(([r]) => ['mg_orgwf_run_ok', typeof r === 'string' ? r : J(r), J(DECL), SHA1, '[".github/workflows/ci.yml"]']))
+    cases.forEach(([r, rc, out], i) => assert.deepEqual(res[i], { rc, out }, J(r)))
+    // リポジトリ自身が同じ path の workflow を持つなら除外に使えない。一覧が配列でない・省略は判定不能
+    const own = table(bash, [
+      ['mg_orgwf_run_ok', J(resp([run1()])), J(DECL), SHA1, J([P1])],
+      ['mg_orgwf_run_ok', J(resp([run1()])), J(DECL), SHA1, '{}'],
+      ['mg_orgwf_run_ok', J(resp([run1()])), J(DECL), SHA1, ''],
+    ])
+    assert.deepEqual(own, [{ rc: 0, out: '0' }, { rc: 1, out: '' }, { rc: 1, out: '' }])
+  })
+
+  test(`${tag} mg_cr_names_kept: 検証済み suite の Actions 成功 check-run だけを check-run 単位で外す（同名の別 check-run は残る）`, () => {
+    const runs = [
+      cr('validate', 5), // 外れる
+      cr('validate', 6), // 同名・別 suite（未検証）は残る
+      cr('validate', 5, { app: { id: 1234, slug: 'cursor' } }), // 同 suite でも別 App は残る
+      cr('lint', 5, { conclusion: 'failure' }), // 失敗は残る
+      cr('skip', 5, { conclusion: 'skipped' }), // skipped は残る
+    ]
+    const res = table(bash, [['mg_cr_names_kept', J(runs), '[5]'], ['mg_cr_names_kept', J(runs), '[]'], ['mg_cr_names_kept', 'x', '[5]']])
+    assert.deepEqual(res[0], { rc: 0, out: '["validate","validate","lint","skip"]' })
+    assert.deepEqual(res[1], { rc: 0, out: '["validate","validate","validate","lint","skip"]' })
+    assert.equal(res[2].rc, 1)
   })
 }
