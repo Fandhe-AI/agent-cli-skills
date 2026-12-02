@@ -304,7 +304,7 @@ export function registerRepoScanTests(bash) {
       failed: [],
       inputSha256: skipLabelsInputSha256(REPO, NUMS, ['owner:human', 'owner:joint']),
       rateLimited: 0,
-      resetAt: '',
+      resetAt: '-',
       waitSeconds: 0,
     })
     assert.equal(stub.callsTo('rate_limit'), 0, '失敗が無いときは rate_limit を引かない（Issue #1021）')
@@ -432,10 +432,25 @@ export function registerRepoScanTests(bash) {
     assert.ok(e.payload.waitSeconds === 86400, '1 日を超える復帰までの秒数は上限へ丸める')
   })
 
-  T('skip-labels: 失敗し残りが 0 でなければ rateLimited:0（resetAt 空・waitSeconds 0）', () => {
+  T('skip-labels: 失敗し残りが 0 でなければ rateLimited:0（resetAt は印の -・waitSeconds 0）', () => {
     const stub = makeGhRepoScanStub({ labels: [{ name: 'a' }], issues: { a: { exit: 1 } }, rateLimit: { resources: { core: { remaining: 12, reset: 4102444800 } } } })
     const e = envelopeOf(skip(stub, ['a']))
-    assert.deepEqual([e.payload.rateLimited, e.payload.resetAt, e.payload.waitSeconds], [0, '', 0])
+    assert.deepEqual([e.payload.rateLimited, e.payload.resetAt, e.payload.waitSeconds], [0, '-', 0])
+  })
+
+  // 封筒を写すエージェントは空文字の欄を落とすことがある（落とすと sha256 が合わない）ので、payload に空文字の値を出さない
+  T('skip-labels: 封筒の payload のどの値も空文字ではない（成功・失敗・レート制限・ラベル無しのどの経路でも）', () => {
+    const emptyStrings = (v, path = '') => (typeof v === 'string' ? (v === '' ? [path] : []) : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => emptyStrings(x, `${path}.${k}`)) : [])
+    const cases = [
+      makeGhRepoScanStub({ labels: [{ name: 'a' }], issues: { a: issueList([3]) } }),
+      makeGhRepoScanStub({ labels: [{ name: 'a' }], issues: { a: { exit: 1 } }, rateLimit: { resources: { core: { remaining: 12, reset: 4102444800 } } } }),
+      makeGhRepoScanStub({ labels: [{ name: 'a' }], issues: { a: { exit: 1 } }, rateLimit: RATE0 }),
+      makeGhRepoScanStub({ labels: [], issues: {} }),
+    ]
+    for (const [k, stub] of cases.entries()) {
+      const e = envelopeOf(skip(stub, ['a']))
+      assert.deepEqual(emptyStrings(e.payload), [], `ケース ${k}`)
+    }
   })
 
   T('skip-labels: rate_limit の取得失敗・形の崩れは rateLimited:0 に倒れる（封筒は出る）', () => {
@@ -444,7 +459,7 @@ export function registerRepoScanTests(bash) {
       const r = skip(stub, ['a'])
       assert.equal(r.status, 0, JSON.stringify(rl))
       const e = envelopeOf(r)
-      assert.deepEqual([e.payload.failed, e.payload.rateLimited, e.payload.resetAt, e.payload.waitSeconds], [[1], 0, '', 0], JSON.stringify(rl))
+      assert.deepEqual([e.payload.failed, e.payload.rateLimited, e.payload.resetAt, e.payload.waitSeconds], [[1], 0, '-', 0], JSON.stringify(rl))
     }
   })
 
