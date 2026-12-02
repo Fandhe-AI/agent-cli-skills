@@ -1,0 +1,149 @@
+// comment-scan.test.mjs — 補助 awk（comment-scan.awk）の分類の回帰テスト。
+// 契約: strip はコメントと空行だけを落とし、迷う行（ヒアドキュメント・テンプレート・閉じの後のコード・ディレクティブ・
+// doc 内のフェンスと doctest・ライセンスと生成物の塊）はコードとして残す。del は削除行の保護語・セキュリティ語を数える。
+import { describe, it, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { join } from 'node:path'
+import { SCRIPTS, cleanup } from './lib/harness.mjs'
+
+after(cleanup)
+const AWK = join(SCRIPTS, 'comment-scan.awk')
+
+function awk(mode, name, input) {
+  const r = spawnSync('awk', ['-v', `mode=${mode}`, '-v', `name=${name}`, '-f', AWK], { input, encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } })
+  assert.equal(r.status, 0, r.stderr)
+  return r.stdout
+}
+const strip = (name, input) => awk('strip', name, input)
+
+describe('strip: 言語ごとの分類', () => {
+  const cases = [
+    ['// 行コメント（js）', 'a.js', '// c\nx\n  // d\ny\n', 'x\ny\n'],
+    ['// 行コメント（rs・go・java・kt・swift・cs・c・php）', 'a.rs', '// c\n/// d\n//! e\nfn f() {}\n', 'fn f() {}\n'],
+    ['/* */ 複数行', 'a.ts', '/**\n * doc\n */\nexport const a = 1\n', 'export const a = 1\n'],
+    ['/* */ 1 行', 'a.c', '/* c */\nint x;\n', 'int x;\n'],
+    ['/* */ の後に // が続く行はコメント', 'a.js', '/* a */ // b\nx\n', 'x\n'],
+    ['# コメント（py）', 'a.py', '# c\nx = 1\n', 'x = 1\n'],
+    ['# コメント（rb・sh・bash・jq）', 'a.rb', '# c\nputs 1\n', 'puts 1\n'],
+    ['shebang は残す', 'a.sh', '#!/usr/bin/env bash\n# c\nx\n', '#!/usr/bin/env bash\nx\n'],
+    ['php の属性 #[ はコード', 'a.php', '#[Route]\n# c\nx\n', '#[Route]\nx\n'],
+    ['Python docstring（複数行）', 'a.py', 'def f():\n    """d\n    m\n    """\n    return 1\n', 'def f():\n    return 1\n'],
+    ['Python docstring（1 行）', 'a.py', 'def f():\n    """d"""\n    return 1\n', 'def f():\n    return 1\n'],
+    ['Python の通常の複数行文字列はコード', 'a.py', 'x = """\n# not comment\n"""\n# c\ny = 1\n', 'x = """\n# not comment\n"""\ny = 1\n'],
+    ['空行は落とす', 'a.js', 'a\n\n\nb\n', 'a\nb\n'],
+    ['行末コメント付きのコード行は残す', 'a.js', 'x(); // c\n', 'x(); // c\n'],
+  ]
+  for (const [name, file, input, expected] of cases) {
+    it(name, () => assert.equal(strip(file, input), expected))
+  }
+})
+
+describe('strip: `//` 系の全拡張子', () => {
+  for (const ext of ['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'rs', 'go', 'java', 'kt', 'swift', 'cs', 'php', 'c', 'cpp', 'h', 'hpp']) {
+    it(`.${ext}: // と /* */ を落とす`, () => assert.equal(strip(`a.${ext}`, '// c\n/* d */\nx;\n'), 'x;\n'))
+  }
+  for (const ext of ['rb', 'sh', 'bash', 'jq', 'php']) {
+    it(`.${ext}: # を落とす`, () => assert.equal(strip(`a.${ext}`, '# c\nx\n'), 'x\n'))
+  }
+  it('.jq は // を落とさない（jq の代替演算子）', () => assert.equal(strip('a.jq', 'a // b\n'), 'a // b\n'))
+})
+
+describe('strip: コードとして残す行（fail-closed）', () => {
+  it('H3: sh のヒアドキュメント本文（# で始まる行）は残す', () => {
+    assert.equal(strip('a.sh', 'cat <<EOF\n# body\n// body2\nEOF\n# c\nx\n'), 'cat <<EOF\n# body\n// body2\nEOF\nx\n')
+  })
+  it('H3: <<- はタブつきの終端語、引用符つき・バックスラッシュつきの終端語を追う', () => {
+    assert.equal(strip('a.bash', 'cat <<-EOF\n\t# in\n\tEOF\n# c\nx\n'), 'cat <<-EOF\n\t# in\n\tEOF\nx\n')
+    assert.equal(strip('a.sh', "cat <<'E2'\n# in\nE2\n# c\nx\n"), "cat <<'E2'\n# in\nE2\nx\n")
+    assert.equal(strip('a.sh', 'cat <<"E3"\n# in\nE3\n# c\nx\n'), 'cat <<"E3"\n# in\nE3\nx\n')
+    assert.equal(strip('a.sh', 'cat <<\\E4\n# in\nE4\n# c\nx\n'), 'cat <<\\E4\n# in\nE4\nx\n')
+  })
+  it('H3: ヒアドキュメントの本文の空行も残す（空行の増減を検出する）', () => {
+    assert.equal(strip('a.sh', 'cat <<EOF\na\n\nb\nEOF\n'), 'cat <<EOF\na\n\nb\nEOF\n')
+  })
+  it('<<< と算術の << はヒアドキュメントの開始にしない', () => {
+    assert.equal(strip('a.sh', 'x <<< y\n# c\nz\n'), 'x <<< y\nz\n')
+    assert.equal(strip('a.sh', 'n=$((1 << 2))\n# c\nz\n'), 'n=$((1 << 2))\nz\n')
+  })
+  it('コメントの中の << は開始にしない', () => {
+    assert.equal(strip('a.sh', '# cat <<EOF\nx\n# c\ny\n'), 'x\ny\n')
+  })
+  it('H3: js・ts・go のテンプレートリテラル（複数行）の本文は残す', () => {
+    assert.equal(strip('a.js', 'const a = `\n// in\n\n# in\n`\n// c\nb\n'), 'const a = `\n// in\n\n# in\n`\nb\n')
+    assert.equal(strip('a.go', 'var s = `\n// raw\n`\n// c\nx\n'), 'var s = `\n// raw\n`\nx\n')
+  })
+  it('js のテンプレート内の \\` はエスケープとして数える（Markdown のフェンスを含む本文を壊さない）', () => {
+    assert.equal(strip('a.js', 'const h = `\n\\`\\`\\`js\n// x\n\\`\\`\\`\n`\nfoo()\n// y\nbar()\n'), 'const h = `\n\\`\\`\\`js\n// x\n\\`\\`\\`\n`\nfoo()\nbar()\n')
+  })
+  it('M2: 閉じの後にコードがある行はコード', () => {
+    assert.equal(strip('a.js', '/* x */ foo();\n'), '/* x */ foo();\n')
+    assert.equal(strip('a.js', ' b */ foo();\nbar();\n'), ' b */ foo();\nbar();\n')
+    assert.equal(strip('a.js', '/*\n a\n*/ foo();\n'), '*/ foo();\n')
+  })
+  it('M4: doc 内のコードフェンスの内側（と境界）は残す', () => {
+    assert.equal(strip('a.rs', '/// a\n/// ```\n/// let x = 1;\n///\n/// ```\n/// b\nfn f() {}\n'), '/// ```\n/// let x = 1;\n///\n/// ```\nfn f() {}\n')
+    assert.equal(strip('a.js', '/**\n * 説明\n * ```js\n * f()\n * ```\n */\nx\n'), ' * ```js\n * f()\n * ```\nx\n')
+  })
+  it('M4: Python の doctest（>>> と期待出力）は残し、空行で終わる', () => {
+    assert.equal(strip('a.py', 'def f():\n    """d\n\n    >>> f()\n    1\n\n    after\n    """\n    return 1\n'), 'def f():\n    >>> f()\n    1\n    return 1\n')
+  })
+  it('ディレクティブ行は残し、隣のコメントは落とす', () => {
+    assert.equal(strip('a.js', '// eslint-disable-next-line x\n// c\nfoo()\n'), '// eslint-disable-next-line x\nfoo()\n')
+  })
+  it('ライセンス表記を含む塊と、その後のヘッダ塊は残す', () => {
+    assert.equal(strip('a.js', '// Copyright 2020 X\n// Licensed under the MIT\n\n// header2\nx\n// tail\n'), '// Copyright 2020 X\n// Licensed under the MIT\n// header2\nx\n')
+  })
+  it('生成物の表記があるファイルのコメントは全て残す', () => {
+    assert.equal(strip('a.go', '// Code generated by x. DO NOT EDIT.\n// c\npackage a\n// d\n'), '// Code generated by x. DO NOT EDIT.\n// c\npackage a\n// d\n')
+  })
+  it('stdin が空なら何も出さない', () => assert.equal(strip('a.js', ''), ''))
+})
+
+describe('scan: 目安超えの塊', () => {
+  it('関数内 3 行・doc 6 行・冒頭 15 行の上限を超えた塊を出す', () => {
+    const inline = 'x()\n' + '// a\n// b\n// c\n// d\n' + 'y()\n'
+    assert.match(awk('scan', 'a.js', inline), /a\.js:2-5: inline 4行（上限 3）/)
+    const doc = 'x()\n' + '/// 1\n/// 2\n/// 3\n/// 4\n/// 5\n/// 6\n/// 7\n' + 'fn f() {}\n'
+    assert.match(awk('scan', 'a.rs', doc), /doc 7行（上限 6）/)
+    const head = Array.from({ length: 16 }, (_, i) => `// ${i}`).join('\n') + '\nx\n'
+    assert.match(awk('scan', 'a.js', head), /head 16行（上限 15）/)
+  })
+  it('上限内なら出さない。M4: doc 内のコード例は数えない', () => {
+    assert.equal(awk('scan', 'a.js', 'x()\n// a\n// b\n// c\ny()\n'), '')
+    const lines = ['x()', '/// 1', '/// ```', ...Array.from({ length: 10 }, (_, i) => `/// c${i}`), '/// ```', 'fn f() {}']
+    assert.equal(awk('scan', 'a.rs', lines.join('\n') + '\n'), '')
+  })
+  it('ライセンスの塊と保護された行は候補に出さない', () => {
+    const lic = Array.from({ length: 20 }, (_, i) => `// ${i}`)
+    lic[3] = '// Copyright 2020'
+    assert.equal(awk('scan', 'a.js', lic.join('\n') + '\nx\n'), '')
+  })
+  it('Issue 番号が 2 つ以上ある塊を兆候として出す', () => {
+    assert.match(awk('scan', 'a.js', 'x()\n// #512 で追加、#530 で変更\ny()\n'), /番号 2 件/)
+    assert.equal(awk('scan', 'a.js', 'x()\n// #512 で追加\ny()\n'), '')
+  })
+})
+
+describe('words: 経緯語', () => {
+  const words = (input) => awk('words', 'a.js', input)
+  for (const w of ['以前は', 'Bugbot 指摘', '第3巡', 'previously used', 'formerly', 'used to be', 'originally', 'review feedback', 'round 3', '2026-10-03', 'codex P1 指摘']) {
+    it(`コメント内の「${w}」を数える`, () => assert.equal(words(`x()\n// ${w}\n`), '1\ta.js\n'))
+  }
+  it('コード行・語の無いコメント・保護された行は数えない', () => {
+    assert.equal(words('const previously = 1\n// 普通の説明\n'), '')
+  })
+})
+
+describe('del: 削除行の保護語とセキュリティ語', () => {
+  const diff = (...lines) => `diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +0,0 @@\n${lines.join('\n')}\n`
+  it('保護語を数える。`--- ` で始まる削除行も本文として扱う', () => {
+    assert.equal(awk('del', 'x', diff('-// eslint-disable-next-line', '--- sql', '-x')), 'PROT=1 SEC=0\n')
+  })
+  it('M5: セキュリティ語を数える', () => {
+    assert.equal(awk('del', 'x', diff('-// 認証済みの呼び出しだけ', '-// Token を検証する', '-// 説明')), 'PROT=0 SEC=2\n')
+  })
+  it('追加行とヘッダは数えない', () => {
+    assert.equal(awk('del', 'x', diff('+// eslint-disable', '-y')), 'PROT=0 SEC=0\n')
+  })
+})

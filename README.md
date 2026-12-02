@@ -88,7 +88,7 @@ Claude Code では、スキルは原則として `skills/` 配下に実体があ
 
 | スキル | 説明 |
 |--------|------|
-| **comment-code** | コードにコメント・ドキュメンテーションコメント（JSDoc / docstring 等）を追加・補強する。パッケージ・サービス視点での役割境界、呼び出し元・呼び出し先の前提と契約、他ファイル・他サービスからの文脈を記述 |
+| **comment-code** | コードにコメント・ドキュメンテーションコメント（JSDoc / docstring 等）を追加・補強する（補強モード）。パッケージ・サービス視点での役割と契約を短く記述。`--trim` の整理モードは、肥大化した既存コメントから経緯・言い換え・再掲を消して目安内に圧縮し、同梱スクリプトで変更がコメントだけであることを検証する |
 | **create-commit** | `git diff` を分析し、Conventional Commits 形式でコミットメッセージを生成・実行する |
 | **create-issue** | タスクを分析し、GitHub Issue を親子構造（sub-issues）で作成する |
 | **create-issue-tree** | タスク要件を Phase 分割して GitHub Issue ツリーを新規作成（既定 2h 粒度分解（--granularity で変更可）・Phase 階層化） |
