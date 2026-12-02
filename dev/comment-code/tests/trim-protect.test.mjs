@@ -83,6 +83,20 @@ for (const bash of BASHES) {
       assert.match(r.stdout, /1\tsrc\/a\.js/)
       assert.doesNotMatch(r.stdout, /vendor|node_modules/)
     })
+    it('識別子=値 の形のファイル名（a=b.py）も awk の変数代入と取り違えず走査する（出力パスに ./ は付かない）', () => {
+      const { root, env } = makeRepo({
+        'a=b.py': `def f():\n    """\n${long}\n    """\n    return 1\n`,
+        'ok.py': 'x = 1\n',
+        'c=d.js': `function f() {\n${long}\n  // 以前は x だった\n  return 1\n}\n`,
+      })
+      const r = runScript(bash, root, env, 'trim-scan.sh', ['.'])
+      assert.equal(r.status, 0, r.stderr)
+      assert.match(r.stdout, /対象 3 ファイル/)
+      assert.match(r.stdout, /^a=b\.py:\d+-\d+: /m)
+      assert.match(r.stdout, /^c=d\.js:\d+-\d+: /m)
+      assert.match(r.stdout, /^1\tc=d\.js$/m)
+      assert.doesNotMatch(r.stdout, /\.\//)
+    })
     it('TARGET に入れ子の vendor があっても除く（`**/vendor/**`）', () => {
       const { root, env } = makeRepo({ 'a/b/vendor/v.js': `x()\n${long}\ny()\n`, 'a/b/ok.js': 'x()\n' })
       const r = runScript(bash, root, env, 'trim-scan.sh', ['.'])
