@@ -274,6 +274,16 @@ describe('下流の同期で見つかった取りこぼし', () => {
     const blk = '/*\n#include <stdio.h>\nstatic void f() {}\n*/\nimport "C"\n'
     assert.equal(strip('a.go', `package a\n\n${blk}`), `package a\n${blk}`)
   })
+  it('Go: // と /* */ が空行なしで続いてから import "C" でも、連続するコメント行を全部保護する（strip・scan）', () => {
+    const pre = `// #include <x.h>\n/* ${lines('int f', 1)} */\n${lines('// int g', 7)}\n/*\nstatic int h;\n*/\nimport "C"\n`
+    assert.equal(strip('a.go', `package a\n\n${pre}`), `package a\n${pre}`)
+    assert.equal(awk('scan', 'a.go', `package a\n\n${pre}`), '')
+    const rev = '/* a */\n// #include <y.h>\nimport "C"\n'
+    assert.equal(strip('a.go', `package a\n\n${rev}`), `package a\n${rev}`)
+  })
+  it('Go: 対照: 空行で離れた前の塊は保護しない（preamble は import "C" に隣接する連続部分だけ）', () => {
+    assert.equal(strip('a.go', 'package a\n\n// x\n\n/* y */\n// #include <z.h>\nimport "C"\n'), 'package a\n/* y */\n// #include <z.h>\nimport "C"\n')
+  })
   it('Go: 対照: import "C" と離れたコメント・別の import の直前は保護しない', () => {
     assert.equal(strip('a.go', 'package a\n\n// c\n\nimport "C"\n'), 'package a\nimport "C"\n')
     assert.equal(strip('a.go', 'package a\n\n// c\nimport "os"\n'), 'package a\nimport "os"\n')

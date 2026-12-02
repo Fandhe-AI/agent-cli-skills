@@ -450,6 +450,13 @@ for (const bash of BASHES) {
       assert.match(r.stdout, /NG: コード行に差分がある: src\/a\.go/)
     })
 
+    it('下流の同期: /* */ と // が続く cgo preamble の前半（/* */ の塊）を消しても NG', () => {
+      const base = 'package a\n\n/* int f(void); */\n// #include <x.h>\nimport "C"\n'
+      const r = verify(bash, { 'src/a.go': base }, (root) => write(root, 'src/a.go', 'package a\n\n// #include <x.h>\nimport "C"\n'))
+      assert.equal(r.status, 1, r.stdout + r.stderr)
+      assert.match(r.stdout, /NG: コード行に差分がある: src\/a\.go/)
+    })
+
     it('下流の同期: `-` 始まりのファイル名（py・sh・js）もオプションと取り違えず照合できる', () => {
       for (const [f, base, next] of [['-x.py', '# c\nx = 1\n', 'x = 1\n'], ['-x.sh', '# c\necho a\n', 'echo a\n'], ['-x.js', '// c\nx()\n', 'x()\n']]) {
         const r = verify(bash, { [f]: base }, (root) => write(root, f, next), ['.'])

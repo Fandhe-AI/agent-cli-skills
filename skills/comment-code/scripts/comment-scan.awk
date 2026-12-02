@@ -40,7 +40,7 @@ END {
 
 function init(  k, part) {
   N = 0; mq = 0; blk = ""; sd = ""; hd = ""; bt = 0; fence = 0; dt = 0; seen = 0; lastcode = ""
-  docok = 0; docdone = 0; pend = 0; depth = 0; cont = 0; pc = 0; bs = 0; prev = ""
+  split("", cg); docok = 0; docdone = 0; pend = 0; depth = 0; cont = 0; pc = 0; bs = 0; prev = ""
   fn = (name != "") ? name : FILENAME
   k = split(fn, part, "."); ext = tolower(part[k])
   py = (ext == "py"); sh = (ext ~ /^(sh|bash)$/)
@@ -198,7 +198,7 @@ function classify(line,  w, m, lead, t, nh, nx, q) {
 }
 function iscomment(c) { return c == "M" || c == "P" }
 # 1 ファイル分を出力する。コメントの塊（M と P の連続）ごとに、保護するかを決める。
-function fin(  i, j, k, first, hp, gen, rp, prot, n, lim, kind, ids, hc, t) {
+function fin(  i, j, k, first, hp, gen, rp, cp, prot, n, lim, kind, ids, hc, t) {
   if (mode == "hint") { if (mq) print "1"; if (pc) print "pct"; if (bs) print "bs"; return }
   first = N + 1
   for (i = 1; i <= N; i++) {
@@ -208,12 +208,13 @@ function fin(  i, j, k, first, hp, gen, rp, prot, n, lim, kind, ids, hc, t) {
   }
   for (i = 1; i <= N && i <= 30; i++) if (iscomment(cls[i]) && tolower(txt[i]) ~ GEN) gen = 1
   for (i = 1; i < first; i++) if (iscomment(cls[i]) && tolower(txt[i]) ~ RUNPROT) hp = 1
+  if (ext == "go") for (i = 1; i <= N; i++) if (cls[i] == "C" && tolower(txt[i]) ~ CGO) for (k = i - 1; k >= 1 && iscomment(cls[k]); k--) cg[k] = 1
   for (i = 1; i <= N; ) {
     if (cls[i] == "C" || cls[i] == "V") { if (mode == "strip") print txt[i]; i++; continue }
     if (cls[i] == "B") { i++; continue }
-    rp = 0; j = i
-    while (j <= N && iscomment(cls[j])) { if (tolower(txt[j]) ~ RUNPROT) rp = 1; j++; if (brk[j - 1]) break }
-    prot = gen || rp || (i < first && hp) || (ext == "go" && j <= N && tolower(txt[j]) ~ CGO)
+    rp = 0; cp = 0; j = i
+    while (j <= N && iscomment(cls[j])) { if (tolower(txt[j]) ~ RUNPROT) rp = 1; if (cg[j]) cp = 1; j++; if (brk[j - 1]) break }
+    prot = gen || rp || (i < first && hp) || cp
     if (mode == "strip") {
       for (k = i; k < j; k++) if ((prot || cls[k] == "P") && txt[k] !~ /^[[:space:]]*$/) print txt[k]
     } else if (!prot) {

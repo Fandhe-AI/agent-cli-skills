@@ -158,6 +158,13 @@ for (const bash of BASHES) {
       assert.equal(r.status, 0, r.stdout + r.stderr)
       assert.match(r.stdout, /src\/a\.py:2-23: head 22行（上限 15）/)
     })
+    it('下流の同期: // と /* */ が混在する cgo preamble も長くても scan に出ない', () => {
+      const pre = `/* int g(void); */\n${Array.from({ length: 8 }, (_, i) => `// int f${i}();`).join('\n')}\n`
+      const { root, env } = makeRepo({ 'src/a.go': `package a\n\n${pre}import "C"\n` })
+      const r = runScript(bash, root, env, 'trim-scan.sh', ['src'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      assert.doesNotMatch(r.stdout, /a\.go:/)
+    })
     it('下流の同期: cgo preamble は長くても scan に出ない', () => {
       const pre = Array.from({ length: 20 }, (_, i) => `// int f${i}();`).join('\n')
       const { root, env } = makeRepo({ 'src/a.go': `package a\n\n${pre}\nimport "C"\n` })
