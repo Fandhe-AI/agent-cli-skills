@@ -135,7 +135,7 @@ export function externalChecksReply(prompt, over = {}) {
 }
 
 // 対象外ラベル取得（mode skip-labels）の正直な応答。entries = [{ i, numbers }]、failed の既定は entries に無い添字すべて
-export function skipLabelsReply(prompt, { entries = [], absent = [], failed, rateLimited = 0, resetAt = '', waitSeconds = 0, ...over } = {}) {
+export function skipLabelsReply(prompt, { entries = [], absent = [], failed, rateLimited = 0, resetAt = '-', waitSeconds = 0, ...over } = {}) {
   const c = parseRepoScanCommand(prompt)
   const have = new Set(entries.map((e) => e.i))
   const miss = c.labels.map((_, k) => k + 1).filter((i) => !have.has(i))

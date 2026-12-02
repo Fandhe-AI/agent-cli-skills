@@ -124,7 +124,7 @@ const CASES = [
   ['JSON: 空の配列', 'rs_json_slugs', '', '', '', 0, '[]'],
   // payload
   ['payload: external-checks はキー昇順', 'rs_payload_external', '["a"]', '3', '1', 0, '{"apps":["a"],"dropped":0,"errs":1,"inputSha256":"h","prs":3}'],
-  ['payload: skip-labels はキー昇順', 'rs_payload_skip', '[2]', '[{"i":1,"numbers":[3]}]', '[3]', 0, '{"absent":[2],"entries":[{"i":1,"numbers":[3]}],"failed":[3],"inputSha256":"h","rateLimited":0,"resetAt":"","waitSeconds":0}'],
+  ['payload: skip-labels はキー昇順', 'rs_payload_skip', '[2]', '[{"i":1,"numbers":[3]}]', '[3]', 0, '{"absent":[2],"entries":[{"i":1,"numbers":[3]}],"failed":[3],"inputSha256":"h","rateLimited":0,"resetAt":"-","waitSeconds":0}'],
   // 入力の束縛
   ['束縛: external-checks（repo なし）', 'input_sha', 'external-checks', '', '', 0, repoScanInputSha256('external-checks', '')],
   ['束縛: external-checks（repo あり）', 'input_sha', 'external-checks', 'Fandhe-AI/x', '', 0, repoScanInputSha256('external-checks', 'Fandhe-AI/x')],
@@ -166,7 +166,7 @@ for (const bash of availableBashes()) {
     assert.equal(r.status, 0, r.stderr)
     const [pe, ps, i1, i2] = r.stdout.split('\n')
     assert.equal(pe, '{"apps":["a"],"dropped":0,"errs":1,"inputSha256":"h","prs":3}')
-    assert.equal(ps, '{"absent":[2],"entries":[{"i":1,"numbers":[3]}],"failed":[3],"inputSha256":"h","rateLimited":0,"resetAt":"","waitSeconds":0}')
+    assert.equal(ps, '{"absent":[2],"entries":[{"i":1,"numbers":[3]}],"failed":[3],"inputSha256":"h","rateLimited":0,"resetAt":"-","waitSeconds":0}')
     assert.equal(i1, repoScanInputSha256('skip-labels', 'Fandhe-AI/x', ['owner:human', '人手 x', "it's"]), '残りの欄を順に連結する（skip-labels のスクリプトは numbers を先頭に渡す）')
     assert.equal(i2, repoScanInputSha256('skip-labels', '', ['a']))
     // 正規形は JSON として読め、キーが昇順である
