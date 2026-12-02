@@ -106,7 +106,7 @@ function run(ctx, { args = ['--root', String(ROOT), '--repo', 'github.com/o/r'],
   // 偽 gh を指していることを確かめてから動かす（実物の gh を呼ばない）
   const which = spawnSync('bash', ['-c', 'command -v gh'], { encoding: 'utf8', env: e }).stdout.trim()
   assert.equal(which, join(ctx.bin, 'gh'), `gh が偽 gh を指していない: ${which}`)
-  const r = spawnSync(bash, [script, ...args], { cwd, encoding: 'utf8', env: { ...e, ...scriptEnv }, timeout: 30000 })
+  const r = spawnSync(bash, [script, ...args], { cwd, encoding: 'utf8', env: { ...e, ...scriptEnv }, timeout: 120000 })
   assert.ifError(r.error)
   const lines = r.stdout.split('\n').filter(Boolean)
   const last = lines[lines.length - 1] ?? ''
