@@ -10085,7 +10085,14 @@ while (true) {
       // エージェント呼び出し数の予算（Issue #592）。残りが「実行中 + この候補を終える目安 + 終了処理の予備」を下回るなら着手せず、実行中の issue の完了を優先する。非ラッチ（実行中が減れば再び通る）。
       const budgetKind = isActiveMonitoring(n) ? 'resume' : item.kind === 'implement' ? 'implement' : 'close'
       // 数えられていない（enforced: false）ときは used が 0 のままで判定が成り立たないため、ゲートを適用しない。
-      const budgetHold = agentBudget.enforced ? agentBudgetHold(agentBudget, { running: running.size, kind: budgetKind, pending: budgetPending }) : null
+      const holdNow = () => (agentBudget.enforced ? agentBudgetHold(agentBudget, { running: running.size, kind: budgetKind, pending: budgetPending }) : null)
+      let budgetHold = holdNow()
+      // API 残量ゲート（Issue #1022）。残量は全候補に共通なので保留なら周回の着手を打ち切る（実行中ノードの完了ごと・停止後は終了処理で再評価）。dryRun は測らない。ゲートは測定・待機のためにエージェントを呼ぶので、通過後に予算を現在の used で再判定する（終了処理用の予算を食って着手しない）。
+      if (!budgetHold && !dryRunEnabled) {
+        if ((await rateGate(running.size)) === 'hold') break
+        // 前進保証（agentBudgetHold の first）と同じく、このランの最初の着手（実行中 0・着手 0）は再判定しない。測定が消費した分で最初の 1 件まで止めると全件が未着手になる。
+        if (running.size > 0 || (agentBudget.starts ?? 0) > 0) budgetHold = holdNow()
+      }
       if (budgetHold) {
         if (agentBudget.stoppedDispatchAt === null) {
           agentBudget.stoppedDispatchAt = agentBudget.used
@@ -10097,8 +10104,6 @@ while (true) {
         continue
       }
       agentBudgetHeld.delete(n)
-      // API 残量ゲート（Issue #1022）。残量は全候補に共通なので保留なら周回の着手を打ち切る（実行中ノードの完了ごと・停止後は終了処理で再評価）。dryRun は測らない。
-      if (!dryRunEnabled && (await rateGate(running.size)) === 'hold') break
       // active monitoring の再開も依存ゲート通過後にのみ行う（monitor ループは依存の done / failedSet を確認しないため、依存未充足のまま再開すると依存順のマージ契約が破れる）。
       if (isActiveMonitoring(n)) {
         // 残置上限ゲートを monitoring 再開にも適用。再開は fix-routing-error worktree を最大 1 件作成し得るため projected 判定を再開前にも適用し、超過見込みなら defer する（恒久停止ではなく予約解放後に再評価）。kind は implement 限定（verify-close は予約 0）。観測失敗時は fail-closed で defer。

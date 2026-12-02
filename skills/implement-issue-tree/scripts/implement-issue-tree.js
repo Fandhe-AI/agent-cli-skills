@@ -10085,20 +10085,25 @@ if(d!=='ready')continue
 
 const e=RA(n)?'resume':b.kind==='implement'?'implement':'close'
 
-const f=Gw.enforced?_g(Gw,{running:xA.size,kind:e,pending:a}):null
-if(f){
+const f=()=>(Gw.enforced?_g(Gw,{running:xA.size,kind:e,pending:a}):null)
+let g=f()
+
+if(!g&& !ML){
+if((await M3(xA.size))==='hold')break
+
+if(xA.size>0||(Gw.starts??0)>0)g=f()
+}
+if(g){
 if(Gw.stoppedDispatchAt===null){
 Gw.stoppedDispatchAt=Gw.used
-log(`⚠️ エージェント呼び出し数が上限 ${Gw.limit} に近いため新規着手を停止する（使用 ${Gw.used}・残り ${f.remaining}・#${n} に必要 ${f.required}）`)
+log(`⚠️ エージェント呼び出し数が上限 ${Gw.limit} に近いため新規着手を停止する（使用 ${Gw.used}・残り ${g.remaining}・#${n} に必要 ${g.required}）`)
 }
 
-Fm.set(n,{used:Gw.used,required:f.required,chunks:f.chunks,needed:f.needed})
+Fm.set(n,{used:Gw.used,required:g.required,chunks:g.chunks,needed:g.needed})
 
 continue
 }
 Fm.delete(n)
-
-if(!ML&&(await M3(xA.size))==='hold')break
 
 if(RA(n)){
 
