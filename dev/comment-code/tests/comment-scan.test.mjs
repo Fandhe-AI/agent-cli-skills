@@ -63,6 +63,23 @@ describe('strip: 保護語は doc コメントのバッククォート内の言�
     ]
     for (const [f, input, expected] of keep) assert.equal(strip(f, input), expected, `${f}: ${JSON.stringify(input)}`)
   })
+  it('星のバナー（/*** 以上・/**/）と 4 本以上のスラッシュ（////）は doc ではないので、バッククォート内の保護語も保護する', () => {
+    const keep = [
+      ['a.js', '/*** `// nolint` ***/\nx\n', '/*** `// nolint` ***/\nx\n'],
+      ['a.js', '/****** `eslint-disable` ******/\nx\n', '/****** `eslint-disable` ******/\nx\n'],
+      ['a.js', '/***\n * `@ts-ignore` を避ける\n ***/\nx\n', ' * `@ts-ignore` を避ける\nx\n'],
+      ['a.c', '/**/ // `nolint` の理由\nint x;\n', '/**/ // `nolint` の理由\nint x;\n'],
+      ['a.rs', '//// `#[allow(clippy::x)]` の理由\nfn f() {}\n', '//// `#[allow(clippy::x)]` の理由\nfn f() {}\n'],
+      ['a.rs', '///// `#[allow(clippy::x)]` の理由\nfn f() {}\n', '///// `#[allow(clippy::x)]` の理由\nfn f() {}\n'],
+    ]
+    for (const [f, input, expected] of keep) assert.equal(strip(f, input), expected, `${f}: ${JSON.stringify(input)}`)
+  })
+  it('対照: /** */・///・//! は従来どおり doc として、バッククォート内の言及を保護しない', () => {
+    assert.equal(strip('a.js', '/** `// nolint` の理由 */\nx\n'), 'x\n')
+    assert.equal(strip('a.js', '/**\n * `// nolint` の理由\n */\nx\n'), 'x\n')
+    assert.equal(strip('a.rs', '/// `// nolint` の理由\nfn f() {}\n'), 'fn f() {}\n')
+    assert.equal(strip('a.rs', '//! `// nolint` の理由\nfn f() {}\n'), 'fn f() {}\n')
+  })
   it('対照: バッククォートの外に出ている本物のディレクティブは保護する', () => {
     assert.equal(strip('a.rs', '// clippy::needless_x\nfn f() {}\n'), '// clippy::needless_x\nfn f() {}\n')
     assert.equal(strip('a.js', '// eslint-disable-next-line no-x `y`\nx\n'), '// eslint-disable-next-line no-x `y`\nx\n')
@@ -282,6 +299,15 @@ describe('del: 削除行の保護語とセキュリティ語', () => {
     assert.equal(awk('del', 'x', diff('-# `coding: latin-1`', '-// `eslint-disable` の理由')), 'PROT=2 SEC=0\n')
     assert.equal(awk('del', 'x', diff('-#![allow(clippy::too_many_arguments)]', '-x')), 'PROT=1 SEC=0\n')
     assert.equal(awk('del', 'x', diff('-// clippy::needless_x', '-// nolint: x `y`')), 'PROT=2 SEC=0\n')
+  })
+  it('星のバナー（/*** 以上・/**/）と ////（4 本以上）は doc ではないので、バッククォート内の保護語も数える', () => {
+    assert.equal(awk('del', 'x', diff('-/*** `// nolint` ***/')), 'PROT=1 SEC=0\n')
+    assert.equal(awk('del', 'x', diff('-/****** `eslint-disable` ******/')), 'PROT=1 SEC=0\n')
+    assert.equal(awk('del', 'x', diff('-/**/ `// nolint`')), 'PROT=1 SEC=0\n')
+    assert.equal(awk('del', 'x', diff('-//// `// nolint`', '-///// `// nolint`')), 'PROT=2 SEC=0\n')
+  })
+  it('対照: /** */・///・//! の行は従来どおり doc としてバッククォート内を数えない', () => {
+    assert.equal(awk('del', 'x', diff('-/** `// nolint` */', '-/// `// nolint`', '-//! `// nolint`')), 'PROT=0 SEC=0\n')
   })
   it('M5: セキュリティ語を数える', () => {
     const out = awk('del', 'x', diff('-// 認証済みの呼び出しだけ', '-// Token を検証する', '-// 説明'))
