@@ -185,6 +185,7 @@ return[
 b===0?`GitHub イシューツリー取得タスク。ルートはイシュー #${_0}。`:`GitHub イシューツリー取得タスク（ページ ${b}）。ルートはイシュー #${_0}。`,
 FB,
 '手順:',
+...(b===0?[]:[`0. コマンドの --dir が指す一時ディレクトリはホスト専用の読み出し専用。ファイル・ディレクトリを作らず、書き込み・リダイレクト・削除もしない（共通の一時ファイル規則の「ホストが指定した /tmp 配下の絶対パス」より優先する。置くと以後のページ読みが失敗する）。作業ファイルが要るなら mktemp -d が返す別の絶対パスに自分専用ディレクトリを作って使い、使い終えたら消す。`]),
 `1. 次のコマンドを一字一句そのまま、1 回の Bash 呼び出しで実行する（組み立て直し・gh での代替・再実行での加工をしない）。非 0 終了または封筒が無いときは、他の方法で取得せず、StructuredOutput の failure に { exitCode: 終了コード（封筒が無いだけなら 0）, stderr: 標準エラーの先頭 300 文字の転記 } を書き、nodes は空配列で返し、${b === 0 ? 'envelopeJson は空文字' : 'nonce・payload・sha256 は書かない'}（作らない・推測しない）。成功時は failure を書かない。\n${a}`,
 `2. ${e}標準出力の前半は 1 ノード 1 行の TSV（number, parent, siblingIndex, state, subIssuesTotal, title, optinTests の順にタブ区切り）。全行を欠落・追加・並べ替え・加工なしで nodes へ写す（number / parent / siblingIndex / subIssuesTotal は数値、state・title は文字列のまま。title は 1 文字も変えない・語や type 接頭辞を落とさない。第 7 欄 optinTests は JSON 配列なので、そのまま文字列の配列として nodes[].optinTests へ写す。空配列 [] も省略せず写し、要素を足す・消す・直す・並べ替えをしない）。同じノードを 2 回書かない。最終行の封筒は TSV ではないので nodes に入れない。${b === 0 ? 'payload.pages が 2 以上のときは TSV 行が無く、nodes は空配列で返す（ページはホストが別に読む）。' : ''}`,
 b===0
@@ -312,8 +313,9 @@ return{nodes:e,folded:f,verified:h}
 
 async function bY(a){
 try{
-await agent(T6('fetch-tree.sh',` --release --dir ${e_(a)}`,'exit-ok')+['GitHub イシューツリー取得の後始末タスク。',FB,'次のコマンドを一字一句そのまま 1 回実行する（失敗しても代替・再実行しない）。終了コード 0 なら ok: true、他は false。',pI('fetch-tree.sh',undefined,` --release --dir ${e_(a)}`)].join('\n'),
+const b=await agent(T6('fetch-tree.sh',` --release --dir ${e_(a)}`,'exit-ok')+['GitHub イシューツリー取得の後始末タスク。',FB,'--dir の一時ディレクトリはホスト専用の読み出し専用（共通の一時ファイル規則より優先する）。ファイルを作らず、書き込み・リダイレクトをしない。次のコマンドを一字一句そのまま 1 回実行する（失敗しても代替・再実行しない）。終了コード 0 なら ok: true、他は false。',pI('fetch-tree.sh',undefined,` --release --dir ${e_(a)}`)].join('\n'),
 {label:'plan:issue-tree-release',phase:'Tree',model:'haiku',effort:'low',schema:kQ(['ok'],{ok:{type:'boolean'}})})
+if(b&&b.ok===false)log(`⚠️ ツリー取得の一時ディレクトリを片づけられず残った（${a}）。tree.tsv 以外の項目が混ざった可能性がある。OS の一時領域の掃除に任せる（同一ランの取り直しは同じディレクトリを使うため再び失敗する。回復は treeFetchEpoch を上げた再開）`)
 }catch(e){
 log(`⚠️ ツリー取得の一時ディレクトリの片づけに失敗（続行）: ${As(e)}`)
 }
@@ -4108,20 +4110,20 @@ return''
 
 
 const aG={
-'measure-residual-bytes.sh':'c9c02507c398c2248d9dc49af50d34fffc155e0fe95b5a8d46665828ff260836',
-'measure-free-disk.sh':'7e03137294435220feec3b79ea0b08aa3ffbb6c90ac2daab344259bdaf397e61',
-'observe-pr.sh':'ff188a497d1b524b78a90d3cea566f9b65f605ee5575a2ae3b8b92f896f34cec',
-'base-merge.sh':'7ece11f7f02fad7c47e88800b204c8ca05eb59da4bb1c1927bb92b0e7a413969',
-'pr-push.sh':'76488ebbeebac3d88b659d2512b319319c052ab968b6411bff01e9978d291979',
-'reply-resolve.sh':'76af0bd2f585891119d689cc13f3a9e28af9508ec85d3427a3b143296cb75aab',
-'state.sh':'6e2c5eac0d5adbf787b1742f558e9d15bc04593790a78a49d8ecdd6cb566b6e7',
-'merge-gate.sh':'ad3a405265791b9c2a200a8f269b82ad55bee7caacf2fdbac8d60ba78c305163',
-'worktree-remove.sh':'ae4d231dbf48e0e2b66fea178c7772ac171500825d37e7d00486238fa24fe3ee',
-'recover-prep.sh':'259edd0062ea189b8440e7c581145491606d66f501c68e46ba47cd98cf3d3ce7',
-'fetch-tree.sh':'4fdfcc8347544080eab981455d7e95448d81af45af0f14cd87e681d63b22c5e9',
-'declared-deps.sh':'42bac39e0f523f3d73e738df3da33adab0bab64c94683d090abc1001c4cb8ad9',
-'repo-scan.sh':'6b6e1f5b57005a518137d1357aefc8edfe6e064ee8914250bfa43d51f95f5864',
-'human-result.sh':'9db3af90fd10f746d025041942eae376e24e164222eef3659ea42c6c6f9fd22a',
+'measure-residual-bytes.sh':'1bb59501a803aa669d287c02e0c12fad6431b1fa2c9e6d139022e3d291040707',
+'measure-free-disk.sh':'f40a8963156ef6f26ad315f9b5e9d2165ce3224906bdfea3b7506f1a8e509779',
+'observe-pr.sh':'a24dcfdbbdbe00a0eeb8553fd44688db9a2861151d699eb507876c37a95cc75e',
+'base-merge.sh':'75c76f2fe0ad8057d5b44dbb29f7e12af3ce5e1f32872ca5d9ba1bd8d360c759',
+'pr-push.sh':'cce64c908f98e8aee04c6a69595325b4c9fd88693e60d841e52609393aacf4a8',
+'reply-resolve.sh':'2572eaae202e3930bb9bc92934c944516243c1860cd3c2bd5f5f1269ff3e1894',
+'state.sh':'0f3c35d7ff6d6cb4ecbe7bcb601d7b9b05e29be1a91dfbf8b352350e6b5b5fcf',
+'merge-gate.sh':'f8c4553e2cb182f2c268f9f31dc7cd23d325b59d96938c8fda6017b6797bd9b0',
+'worktree-remove.sh':'b73439abd4749079947be44c67efd424be614c89d19257d68ad778b854c7050b',
+'recover-prep.sh':'d8c933dbfdb1243fbfb1d55dd79e56a003c8b9c5060018318f1b5fec2d117d14',
+'fetch-tree.sh':'93ee0d7adb112285c660a8929ea51238b9798d28e99a23cd58efeede599f9cce',
+'declared-deps.sh':'b4de6b8b78861474e155b2f5a2e7997d0b2860f4e043180682e60b6d21e89d76',
+'repo-scan.sh':'041bb383e914497666ae0343d0576a33859c847d6ae9753d3c32ed3f05a08c0f',
+'human-result.sh':'873b7eb3c1649d7875f7e74b9daacb950bd65d3539f5c123e6b5c04ef922efab',
 }
 
 

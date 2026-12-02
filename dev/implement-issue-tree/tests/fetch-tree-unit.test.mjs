@@ -7,7 +7,8 @@ import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { readFileSync } from 'node:fs'
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { availableBashes } from './lib/signed-output.mjs'
 import { importDefinitions } from './lib/stub-run.mjs'
 
@@ -52,6 +53,8 @@ while IFS="$US" read -r fn a b c d e f; do
     pslice) out=$(printf '%s\\n' "$a" | ft_page_slice "$b" "$c") || rc=$? ;;
     pinput) out=$(ft_page_input_sha "$a" "$b") || rc=$? ;;
     dname) ft_page_dir_name_ok "$a" || rc=$? ;;
+    dprob) out=$(ft_page_dir_problem "$a") || rc=$? ;;
+    disdir) ft_is_page_dir "$a" || rc=$? ;;
     *) echo "unknown fn $fn" >&2; exit 8 ;;
   esac
   printf '%s %s %s\\n' "$i" "$rc" "$(printf '%s' "$out" | od -An -tx1 | tr -d ' \\n')"
@@ -384,5 +387,39 @@ for (const bash of availableBashes()) {
       else if (out[i] !== '[]') extracted += 1
     })
     assert.ok(opened > 20 && extracted > 20, `生成の偏り: ? ${opened} 件・抽出 ${extracted} 件`)
+  })
+}
+
+// ft_page_dir_problem（Issue #1019）: 検証に落ちた理由を固定語彙で返す。許可条件は ft_is_page_dir と同値（緩めない）
+for (const bash of availableBashes()) {
+  test(`[${bash}] ft_page_dir_problem と ft_is_page_dir の同値（混入は件数だけ・名前を出さない）`, () => {
+    const base = mkdtempSync(join(tmpdir(), 'iit-pd-'))
+    try {
+      const mk = (name, files = []) => {
+        const d = join(base, name)
+        mkdirSync(d)
+        for (const f of files) writeFileSync(join(d, f), 'x')
+        return d
+      }
+      const empty = mk('iit-tree.empty')
+      const only = mk('iit-tree.only', ['tree.tsv'])
+      const one = mk('iit-tree.one', ['tree.tsv', 'work'])
+      const many = mk('iit-tree.many', ['tree.tsv', '.hidden', 'a\nb', 'c d'])
+      const linkTarget = mk('iit-tree.target', ['tree.tsv'])
+      const link = join(base, 'iit-tree.link')
+      symlinkSync(linkTarget, link)
+      const file = join(base, 'iit-tree.file')
+      writeFileSync(file, 'x')
+      const rows = [
+        ['dprob', empty], ['dprob', only], ['dprob', one], ['dprob', many], ['dprob', link], ['dprob', file],
+        ['dprob', join(base, 'other.x')], ['dprob', join(base, 'iit-tree.none')],
+        ['disdir', empty], ['disdir', only], ['disdir', one], ['disdir', many], ['disdir', link], ['disdir', file],
+      ]
+      const res = table(bash, rows)
+      assert.deepEqual(res.slice(0, 8).map((x) => [x.rc, x.out]), [[0, ''], [0, ''], [0, 'extra:1'], [0, 'extra:3'], [0, 'type'], [0, 'type'], [0, 'name'], [0, 'type']])
+      assert.deepEqual(res.slice(8).map((x) => x.rc), [0, 0, 1, 1, 1, 1])
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
   })
 }
