@@ -195,6 +195,28 @@ for (const bash of BASHES) {
       assert.equal(r.status, 1, r.stdout)
     })
 
+    it('Python: docstring の終端の後のコード（`\"\"\"doc\"\"\"; print(1)`）の変更は NG', () => {
+      const r = verify(bash, { 'src/a.py': 'def f():\n    \"\"\"doc\"\"\"; print(1)\n' }, (root) => write(root, 'src/a.py', 'def f():\n    \"\"\"doc\"\"\"; print(2)\n'))
+      assert.equal(r.status, 1, r.stdout)
+    })
+
+    it('Python: 複数行 docstring の終端行（`end\"\"\"; print(1)`）の変更は NG', () => {
+      const r = verify(bash, { 'src/a.py': 'def f():\n    \"\"\"a\n    end\"\"\"; print(1)\n' }, (root) => write(root, 'src/a.py', 'def f():\n    \"\"\"a\n    end\"\"\"; print(2)\n'))
+      assert.equal(r.status, 1, r.stdout)
+    })
+
+    it('sh: 複数行の引用符の中の `# old` の変更は OK 単独にならない（要目視 3）', () => {
+      const r = verify(bash, { 'src/a.sh': "x='\n# old\n'\necho \"$x\"\n" }, (root) => write(root, 'src/a.sh', "x='\n# new\n'\necho \"$x\"\n"))
+      assert.equal(r.status, 3, r.stdout)
+      assert.match(r.stdout, /複数行文字列・ヒアドキュメントの疑い/)
+      assert.doesNotMatch(last(r), /^検証 OK/)
+    })
+
+    it('sh の対照: 引用符が行内で閉じるファイルのコメント削除は OK', () => {
+      const r = verify(bash, { 'src/a.sh': "# 経緯 don't\necho \"it's\" # c\n" }, (root) => write(root, 'src/a.sh', "echo \"it's\" # c\n"))
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+    })
+
     it('M4: doc 内のコードフェンスの中身の変更は NG', () => {
       const base = '/// 説明\n/// ```\n/// let x = 1;\n/// ```\nfn f() {}\n'
       for (const after of ['/// 説明\n/// ```\n/// ```\nfn f() {}\n', '/// 説明\n/// ```\n/// let x = 1;\n/// let y = 2;\n/// ```\nfn f() {}\n']) {

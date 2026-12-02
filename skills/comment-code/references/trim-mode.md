@@ -118,7 +118,7 @@ bash "${SCRIPT}" "${TARGET}" "${BASE}"
 | 2 | 使い方の誤り・検査失敗（BASE 不正・git や awk の失敗・自己テスト失敗・差分なし） | 原因を直して再実行。OK と扱わない |
 | 3 | NG なし。要目視あり | 列挙された項目を目視で確かめるまで OK と書かない |
 
-要目視に数えるもの: ソース以外の変更ファイル・構文検査の未実行（検査器が無い）・全行コメントのファイル・複数行文字列の疑い（Ruby・PHP のヒアドキュメント、Java・Kotlin 等の `"""`、Rust の raw string）・セキュリティ語（認証・権限・信頼・検証・token・secret・unsafe・SAFETY・escape・sanitize 等）を含む削除行。セキュリティ語の行は `git diff -U0 "${BASE}" -- "${TARGET}"` で、前提を消していないか見る。
+要目視に数えるもの: ソース以外の変更ファイル・構文検査の未実行（検査器が無い）・全行コメントのファイル・複数行文字列の疑い（sh・bash の引用符をまたぐ文字列、Ruby・PHP のヒアドキュメント、Java・Kotlin 等の `"""`、Rust の raw string）・セキュリティ語（認証・権限・信頼・検証・token・secret・unsafe・SAFETY・escape・sanitize 等）を含む削除行。セキュリティ語の行は `git diff -U0 "${BASE}" -- "${TARGET}"` で、前提を消していないか見る。
 
 限界: 照合は行頭の記法だけを見る。ディレクティブや doctest を消す変更は保護語の検査が拾うが、抑制コメントの削除は lint でしか出ない。続けてビルド・lint・テスト・doctest を実行する。
 

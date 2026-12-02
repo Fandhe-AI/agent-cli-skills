@@ -75,9 +75,12 @@ syntax() {
   esac >/dev/null 2>&1 && return 0
   return 1
 }
-# 複数行文字列・ヒアドキュメントの疑い（awk が追わない言語）。0 疑いあり / 1 なし / 2 以上 検査失敗
+# 複数行文字列・ヒアドキュメントの疑い（awk が追わないもの）。0 疑いあり / 1 なし / 2 以上 検査失敗
+# sh・bash は引用符の内側で終わるコード行があるか（awk の hint）、他は文法のパターンで見る。
 multiline_hint() {
+  local h
   case "$1" in
+    sh|bash) h="$(LC_ALL=C awk -v mode=hint -v name="x.$1" -f "${AWK}" "$2")" || return 2; [ -n "${h}" ] ;;
     rb|php) grep -qE '<<[-~]?["'"'"']?[A-Za-z_]' "$2" ;;
     java|kt|swift|cs) grep -qF '"""' "$2" ;;
     rs) grep -qE '(^|[^A-Za-z0-9_])r#*"' "$2" ;;

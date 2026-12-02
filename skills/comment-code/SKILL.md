@@ -30,6 +30,8 @@ comment-code <対象ファイルまたはディレクトリ> --trim            #
 
 - 対象ファイルが読み取り可能な状態であること
 - Git リポジトリ内であること
+- 整理モードの必須コマンド: bash 3.2 以上・awk（POSIX）・git。構文検査に使う python3・node・ruby・php は任意で、無ければ該当ファイルが要目視になる
+- 不足の確認: `command -v bash awk git python3 node ruby php` と `bash --version`（macOS の `/bin/bash` は 3.2）。必須が無ければスクリプトは検査失敗（終了コード 2）で止まる
 
 ## コメントの規約（両モード共通）
 

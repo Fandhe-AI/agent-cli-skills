@@ -2,6 +2,7 @@
 # - mode=scan : 目安超えの塊と、Issue 番号が 2 つ以上ある塊を出す
 # - mode=words: 経緯語を含むコメント行の件数をファイル別に出す（"件数 TAB パス"）
 # - mode=strip: コメントと空行を除いたコードを出す（変更前後の照合用）
+# - mode=hint: sh・bash で、引用符の内側で終わるコード行（複数行の文字列の疑い）があれば 1 を出す
 # - mode=del  : 標準入力の unified diff の削除行から、保護語（PROT）・セキュリティ語（SEC）の件数を出す
 # 方針: 迷う行はコードとして残す（strip に残れば、変更が照合で見つかる）。
 # 残す行: ディレクティブ・doc 内のコードフェンスと doctest・ライセンス／生成物の表記がある塊・ヒアドキュメントとテンプレートの本文・`/* x */ foo();` のような閉じの後にコードがある行。
@@ -30,7 +31,7 @@ FNR == 1 { if (NR > 1) fin(); init() }
 END { if (mode == "del") print "PROT=" np + 0 " SEC=" ns + 0; else if (NR > 0) fin() }
 
 function init(  k, part) {
-  N = 0; blk = ""; sd = ""; hd = ""; bt = 0; fence = 0; dt = 0; seen = 0; lastcode = ""
+  N = 0; mq = 0; blk = ""; sd = ""; hd = ""; bt = 0; fence = 0; dt = 0; seen = 0; lastcode = ""
   fn = (name != "") ? name : FILENAME
   k = split(fn, part, "."); ext = tolower(part[k])
   py = (ext == "py"); sh = (ext ~ /^(sh|bash)$/)
@@ -59,6 +60,29 @@ function addc(line,  b, p) {
   if (!p && tolower(line) ~ PROT) p = 1
   add(p ? "P" : "M", line)
 }
+# 終端の引用符の後ろ。引用符が 3 組以上ある行は、コードとして残すために非コメントの文字列を返す。
+function tail(line, d,  n, p, r) {
+  n = cnt(line, d)
+  if (n > 2) return "x"
+  p = index(line, d); r = substr(line, p + 3)
+  if (n == 2) { p = index(r, d); r = substr(r, p + 3) }
+  return r
+}
+# sh の行が引用符の内側で終わるか（複数行の文字列の開始）。
+function openq(line,  i, n, c, s) {
+  n = length(line); s = ""
+  for (i = 1; i <= n; i++) {
+    c = substr(line, i, 1)
+    if (s == "") {
+      if (c == "\\") i++
+      else if (c == "#" && (i == 1 || substr(line, i - 1, 1) ~ /[[:space:]]/)) return 0
+      else if (c == "\047" || c == "\"") s = c
+    } else if (s == "\047") { if (c == "\047") s = "" }
+    else if (c == "\\") i++
+    else if (c == "\"") s = ""
+  }
+  return s != ""
+}
 function after(line) { return substr(line, index(line, "*/") + 2) }
 function classify(line,  w, m, lead) {
   if (hd != "") {
@@ -77,7 +101,9 @@ function classify(line,  w, m, lead) {
   if (blk == "q" || blk == "s") {
     m = blk
     if (cnt(line, sd) % 2 == 1) blk = ""
-    if (m == "q") { addc(line); if (blk == "") brk[N] = 1 } else add("V", line)
+    if (m == "s") add("V", line)
+    else if (blk == "" && tail(line, sd) !~ /^[[:space:]]*(#.*)?$/) code(line)
+    else { addc(line); if (blk == "") brk[N] = 1 }
     return
   }
   if (line ~ /^[[:space:]]*#!/) { code(line); return }
@@ -92,11 +118,12 @@ function classify(line,  w, m, lead) {
     sd = (index(line, "\"\"\"") && (!index(line, "'''") || index(line, "\"\"\"") < index(line, "'''"))) ? "\"\"\"" : "'''"
     lead = (line ~ /^[[:space:]]*[rbRBuU]?("""|''')/) && (!seen || lastcode ~ /:[[:space:]]*(#.*)?$/)
     if (cnt(line, sd) % 2 == 1) { blk = lead ? "q" : "s"; if (lead) addc(line); else code(line) }
-    else if (lead) { addc(line); brk[N] = 1 }
+    else if (lead && tail(line, sd) ~ /^[[:space:]]*(#.*)?$/) { addc(line); brk[N] = 1 }
     else code(line)
     return
   }
   code(line)
+  if (sh && openq(line)) mq = 1
   if (sh && match(line, /(^|[^<])<<-?[[:space:]]*["'\\]?[A-Za-z_][A-Za-z0-9_]*/)) {
     w = substr(line, RSTART, RLENGTH); hdtab = (w ~ /<<-/)
     sub(/^[^<]?<<-?[[:space:]]*["'\\]?/, "", w); hd = w
@@ -106,6 +133,7 @@ function classify(line,  w, m, lead) {
 function iscomment(c) { return c == "M" || c == "P" }
 # 1 ファイル分を出力する。コメントの塊（M と P の連続）ごとに、保護するかを決める。
 function fin(  i, j, k, first, hp, gen, rp, prot, n, lim, kind, ids, hc, t) {
+  if (mode == "hint") { if (mq) print "1"; return }
   first = N + 1
   for (i = 1; i <= N; i++) if (cls[i] == "C" || cls[i] == "V") { first = i; break }
   for (i = 1; i <= N && i <= 30; i++) if (iscomment(cls[i]) && tolower(txt[i]) ~ GEN) gen = 1
