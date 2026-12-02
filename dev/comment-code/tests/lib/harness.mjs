@@ -94,6 +94,25 @@ export function fakeGitFailing(sub) {
   return d
 }
 
+// pathspec magic（`:(` 始まりの引数）を渡されたら exit 1 にする偽 git。除外を pathspec に頼る実装を落とす。
+export function fakeGitRejectingPathspecMagic() {
+  const real = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()
+  const d = tmp('cc-fakegit-')
+  const p = join(d, 'git')
+  writeFileSync(p, `#!/bin/sh\nfor a in "$@"; do case "$a" in ':('*) echo 'pathspec magic rejected' >&2; exit 1 ;; esac; done\nexec '${real}' "$@"\n`)
+  chmodSync(p, 0o755)
+  return d
+}
+
+// 常に exit 2 になる偽コマンドを置いたディレクトリを返す（grep の異常終了の再現）。
+export function fakeCommandFailing(cmd) {
+  const d = tmp('cc-fakecmd-')
+  const p = join(d, cmd)
+  writeFileSync(p, '#!/bin/sh\nexit 2\n')
+  chmodSync(p, 0o755)
+  return d
+}
+
 // 指定したコマンドだけを実物へ symlink した PATH 用ディレクトリを返す（コマンド不在の再現）。
 export function pathWith(cmds) {
   const d = tmp('cc-path-')

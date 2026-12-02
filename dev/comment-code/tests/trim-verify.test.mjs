@@ -5,7 +5,7 @@ import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { chmodSync, cpSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { BASHES, SCRIPTS, cleanup, fakeGitFailing, git, makeRepo, pathWith, runScript, tmp, write } from './lib/harness.mjs'
+import { BASHES, SCRIPTS, cleanup, fakeGitFailing, fakeGitRejectingPathspecMagic, git, makeRepo, pathWith, runScript, tmp, write } from './lib/harness.mjs'
 
 after(cleanup)
 
@@ -323,6 +323,110 @@ for (const bash of BASHES) {
       const r = runScript(bash, root, { ...env, PATH: bin }, 'trim-verify.sh', ['src'])
       assert.equal(r.status, 3, r.stdout + r.stderr)
       assert.match(r.stdout, /構文検査を未実行/)
+    })
+
+    it('M5: セキュリティ語を含む削除行は ファイル:行: 検出語 で列挙し、本文は出さない', () => {
+      const r = verify(bash, { 'src/a.js': 'x()\n// 呼び出し元は認証済みであること\ny()\n' }, (root) => write(root, 'src/a.js', 'x()\ny()\n'))
+      assert.equal(r.status, 3, r.stdout)
+      assert.match(r.stdout, /^  src\/a\.js:2: 認証$/m)
+      assert.doesNotMatch(r.stdout, /呼び出し元/)
+    })
+
+    it('M5: Basic・token・secret の値を含む行でも、値は出力に現れない', () => {
+      const base = '// auth: Basic ZHVtbXk6c2VjcmV0cGFzcw==\n// token: abc123SECRETvalue\n// secret = "s3cr3t-xyz"\nx()\n'
+      const r = verify(bash, { 'src/a.js': base }, (root) => write(root, 'src/a.js', 'x()\n'))
+      assert.equal(r.status, 3, r.stdout)
+      assert.match(r.stdout, /^  src\/a\.js:1: auth$/m)
+      assert.match(r.stdout, /^  src\/a\.js:2: token$/m)
+      assert.match(r.stdout, /^  src\/a\.js:3: secret$/m)
+      assert.doesNotMatch(r.stdout + r.stderr, /ZHVtbXk6|Basic|abc123SECRETvalue|s3cr3t-xyz/)
+    })
+
+    it('M5: 複数ファイルの行番号は変更前のもの', () => {
+      const r = verify(bash, { 'src/a.js': 'x()\n// 認証\n', 'src/b.py': 'y = 1\n# 検証する\nz = 2\n' }, (root) => {
+        write(root, 'src/a.js', 'x()\n')
+        write(root, 'src/b.py', 'y = 1\nz = 2\n')
+      })
+      assert.equal(r.status, 3, r.stdout)
+      assert.match(r.stdout, /^  src\/a\.js:2: 認証$/m)
+      assert.match(r.stdout, /^  src\/b\.py:2: 検証$/m)
+    })
+
+    // #1031 の 4 類型: 検出したら要目視（3）で、OK 単独にしない。
+    it('#1031: Ruby の % リテラル（%q{ … }）の中の # 行の変更は要目視 3', () => {
+      const base = 'x = %q{\n# old\n}\nputs x\n'
+      const r = verify(bash, { 'src/a.rb': base }, (root) => write(root, 'src/a.rb', base.replace('# old\n', '')))
+      assert.equal(r.status, 3, r.stdout)
+      assert.match(r.stdout, /Ruby の % リテラル|構文検査を未実行/)
+      assert.doesNotMatch(last(r), /^検証 OK/)
+    })
+
+    it('#1031 の対照: 1 行で閉じる % リテラルだけの rb は、コメントの削除で OK', () => {
+      const r = verify(bash, { 'src/a.rb': '# c\nx = %w[a b]\n' }, (root) => write(root, 'src/a.rb', 'x = %w[a b]\n'))
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+    })
+
+    it('#1031: JSX らしい行があるファイルの // 行の削除は要目視 3', () => {
+      const base = 'export const A = () => (\n  <pre>\n    // hello\n  </pre>\n)\n'
+      for (const f of ['src/a.jsx', 'src/a.tsx']) {
+        const r = verify(bash, { [f]: base }, (root) => write(root, f, base.replace('    // hello\n', '')))
+        assert.equal(r.status, 3, f + r.stdout)
+        assert.match(r.stdout, /JSX らしい行があるファイルで \/\/ 行を変更/)
+        assert.doesNotMatch(last(r), /^検証 OK/)
+      }
+    })
+
+    it('#1031 の対照: JSX の無い jsx の // 削除・JSX があっても /* */ だけの変更は OK', () => {
+      const a = verify(bash, { 'src/a.jsx': '// c\nconst x = 1 < 2\n' }, (root) => write(root, 'src/a.jsx', 'const x = 1 < 2\n'))
+      assert.equal(a.status, 0, a.stdout + a.stderr)
+      const base = 'export const A = () => <b>x</b>\n/* c */\n'
+      const b = verify(bash, { 'src/b.tsx': base }, (root) => write(root, 'src/b.tsx', 'export const A = () => <b>x</b>\n'))
+      assert.equal(b.status, 0, b.stdout + b.stderr)
+    })
+
+    it('#1031: C 系の行末 \\ の // 行（次の行を巻き込む）の削除は要目視 3', () => {
+      for (const f of ['src/a.c', 'src/a.cpp', 'src/a.h']) {
+        const r = verify(bash, { [f]: '// note \\\nbar();\nint x;\n' }, (root) => write(root, f, 'bar();\nint x;\n'))
+        assert.equal(r.status, 3, f + r.stdout)
+        assert.match(r.stdout, /行末が \\ の \/\/ コメントの疑い/)
+        assert.doesNotMatch(last(r), /^検証 OK/)
+      }
+    })
+
+    it('#1031 の対照: 行末 \\ の無い // 行の削除は C でも OK', () => {
+      const r = verify(bash, { 'src/a.c': '// note\nint x;\n' }, (root) => write(root, 'src/a.c', 'int x;\n'))
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+    })
+
+    it('#1031: Go の `// +build` の後の空行の削除は NG（コードとして保持する）', () => {
+      const r = verify(bash, { 'src/a.go': '// +build linux\n\npackage x\n' }, (root) => write(root, 'src/a.go', '// +build linux\npackage x\n'))
+      assert.equal(r.status, 1, r.stdout)
+      assert.match(r.stdout, /NG: コード行に差分がある: src\/a\.go/)
+    })
+
+    it('#1031 の対照: 通常のコメントの後の空行の削除は Go でも OK', () => {
+      const r = verify(bash, { 'src/a.go': '// c\n\npackage x\n' }, (root) => write(root, 'src/a.go', 'package x\n'))
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+    })
+
+    it('除外の pathspec（:(exclude…)）を git に渡さない。渡すと壊れる git でも動く', () => {
+      const fake = fakeGitRejectingPathspecMagic()
+      const { root, env } = makeRepo({ 'src/a.js': '// c\nx()\n', 'src/vendor/v.js': '// c\ny()\n' })
+      write(root, 'src/a.js', 'x()\n')
+      const r = runScript(bash, root, { ...env, PATH: `${fake}:${env.PATH}` }, 'trim-verify.sh', ['src'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+    })
+
+    it('除外対象の種類（vendor・third_party・testdata・fixtures・dist・node_modules・.agents・min.js・pb.go・_pb2.py）は TARGET 内でも検証対象にしない', () => {
+      const paths = ['src/vendor/a.js', 'src/third_party/a.js', 'src/testdata/a.js', 'src/fixtures/a.js', 'src/dist/a.js', 'src/node_modules/a.js', 'src/.agents/a.js', 'src/a.min.js', 'src/a.pb.go', 'src/a_pb2.py']
+      const files = Object.fromEntries(paths.map((p) => [p, '// c\nx()\n']))
+      const r = verify(bash, { 'src/ok.js': '// c\nx()\n', ...files }, (root) => {
+        write(root, 'src/ok.js', 'x()\n')
+        for (const p of paths) write(root, p, 'x()\n')
+      })
+      assert.equal(r.status, 1, r.stdout)
+      for (const p of paths) assert.match(r.stdout, new RegExp(`NG: TARGET 外か除外対象の変更・未追跡: ${p.replace(/\./g, '\\.')}`), p)
+      assert.match(r.stdout, /OK: src\/ok\.js/)
     })
   })
 }
