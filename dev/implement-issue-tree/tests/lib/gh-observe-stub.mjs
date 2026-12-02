@@ -18,7 +18,7 @@
 //   rulesets-<id> gh api …/rulesets/<id>（merge-gate.sh の G0 が bypass_actors と enforcement を読む）
 //   apps-<slug>   gh api apps/<slug>（外部チェック App の ID）
 //   suite-runs-<id>  gh api …/actions/runs?check_suite_id=<id>（merge-gate.sh の G0 が宣言 workflow の実行を引く。Issue #1015）
-//   head-tree     gh api …/git/trees/<sha>?recursive=1（HEAD の .github/workflows 配下。PR が足した同 path の workflow を見分ける）
+//   tree-<sha>    gh api …/git/trees/<sha>（非再帰。HEAD のルート → .github → workflows の順に下りて HEAD の .github/workflows 直下を得る。PR が足した同 path の workflow を見分ける）
 //   local-workflows  gh api …/actions/workflows（リポジトリ自身の workflow の path。同 path の通常 workflow を組織規則の実行と取り違えないため）
 // 応答: routes[key] は { out, exit } か、その配列（n 回目の呼び出しに配列の n 番目、足りなければ最後の要素）。
 //   out は文字列（そのまま標準出力）、exit は終了コード（既定 0）。gh api は HTTP エラー時に本文を標準出力へ出して
@@ -65,7 +65,7 @@ elif [ "$1" = "api" ]; then
       apps/*) key=apps-\${a##*/} ;;
       repos/*/actions/runs?check_suite_id=*) key=suite-runs-\${a##*=} ;;
       repos/*/actions/workflows) key=local-workflows ;;
-      repos/*/git/trees/*) key=head-tree ;;
+      repos/*/git/trees/*) key=tree-\${a##*/} ;;
       repos/*/pulls/*/reviews) key=reviews ;;
       repos/*/pulls/*/files*) key=pulls-files ;;
       repos/*/compare/*) key=compare ;;

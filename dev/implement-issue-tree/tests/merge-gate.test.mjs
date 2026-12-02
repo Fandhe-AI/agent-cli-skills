@@ -323,6 +323,15 @@ for (const bash of availableBashes()) {
   const suiteRuns = (over = {}) => ok({ total_count: 1, workflow_runs: [{ path: WF_PATH, event: 'pull_request', head_sha: HEAD, status: 'completed', conclusion: 'success', ...over }] })
   const baseRules = (...extra) => ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Cursor Bugbot', integration_id: CURSOR_APP }), prRule(true), ...extra]])
   const crs = (...extra) => ok([{ check_runs: [run('ci', CI_APP), run('Cursor Bugbot', CURSOR_APP), ...extra] }])
+  // HEAD の .github/workflows 直下を、非再帰のツリーを 3 段（ルート → .github → workflows）で下りて得る構成。大規模リポでもルートの 1 階層しか取らない
+  const GH_TREE = 'b1'.repeat(20)
+  const WF_TREE = 'b2'.repeat(20)
+  const tr = (tree, over = {}) => ok({ truncated: false, tree, ...over })
+  const headTrees = (files, { rootExtra = [] } = {}) => ({
+    [`tree-${HEAD}`]: tr([{ type: 'blob', path: 'README.md', sha: 'c0'.repeat(20) }, { type: 'tree', path: '.github', sha: GH_TREE }, ...rootExtra]),
+    [`tree-${GH_TREE}`]: tr([{ type: 'blob', path: 'CODEOWNERS', sha: 'c1'.repeat(20) }, { type: 'tree', path: 'workflows', sha: WF_TREE }]),
+    [`tree-${WF_TREE}`]: tr(files.map((f) => (typeof f === 'string' ? { type: 'blob', path: f, sha: 'c2'.repeat(20) } : f))),
+  })
   // 組織 ruleset（id 28）が workflows 規則を掛け、その check-run（validate。required には載らない）が HEAD に成功している構成
   function orgHappy() {
     const r = happy()
@@ -331,7 +340,7 @@ for (const bash of availableBashes()) {
     r['check-runs'] = crs(actionsRun('validate', 77))
     r['suite-runs-77'] = suiteRuns()
     r['local-workflows'] = ok([{ total_count: 1, workflows: [{ path: '.github/workflows/ci.yml' }] }])
-    r['head-tree'] = ok({ truncated: false, tree: [{ type: 'blob', path: '.github/workflows/ci.yml' }, { type: 'blob', path: 'README.md' }] })
+    Object.assign(r, headTrees(['ci.yml']))
     return r
   }
   const orgArgs = (decl = orgArg) => ['--pr', '5', '--base', 'main', '--repo', REPO, '--external', externalArg, ...(decl === null ? [] : ['--org-workflows', decl])]
@@ -385,10 +394,17 @@ for (const bash of availableBashes()) {
     ['リポジトリ自身に同じ path の workflow がある（組織規則の実行と見分けられない）', orgArg, (r) => { r['local-workflows'] = ok([{ total_count: 1, workflows: [{ path: WF_PATH }] }]) }, 'server-enforcement-missing/g0/client-only/0'],
     ['リポジトリ自身の workflow の一覧が読めない', orgArg, (r) => { r['local-workflows'] = { out: '{"message":"x"}', exit: 1 } }, 'server-enforcement-missing/g0/client-only-fetch/1'],
     ['リポジトリ自身の workflow の一覧の形が崩れる', orgArg, (r) => { r['local-workflows'] = ok({ message: 'x' }) }, 'server-enforcement-missing/g0/client-only-fetch/1'],
-    ['PR の HEAD だけにある同じ path の workflow（既定ブランチの一覧に無い）', orgArg, (r) => { r['head-tree'] = ok({ truncated: false, tree: [{ type: 'blob', path: WF_PATH }] }) }, 'server-enforcement-missing/g0/client-only/0'],
-    ['HEAD のツリーが読めない', orgArg, (r) => { r['head-tree'] = { out: '{"message":"x"}', exit: 1 } }, 'server-enforcement-missing/g0/client-only-fetch/1'],
-    ['HEAD のツリーが切り詰められている', orgArg, (r) => { r['head-tree'] = ok({ truncated: true, tree: [] }) }, 'server-enforcement-missing/g0/client-only-fetch/1'],
-    ['HEAD のツリーの形が崩れる', orgArg, (r) => { r['head-tree'] = ok({ message: 'x' }) }, 'server-enforcement-missing/g0/client-only-fetch/1'],
+    ['PR の HEAD だけにある同じ path の workflow（既定ブランチの一覧に無い）', orgArg, (r) => { Object.assign(r, headTrees(['validate.yml'])) }, 'server-enforcement-missing/g0/client-only/0'],
+    ['HEAD のルートのツリーが読めない', orgArg, (r) => { r[`tree-${HEAD}`] = { out: '{"message":"x"}', exit: 1 } }, 'server-enforcement-missing/g0/client-only-fetch/1', [`tree-${GH_TREE}`, `tree-${WF_TREE}`]],
+    ['HEAD の .github のツリーが読めない', orgArg, (r) => { r[`tree-${GH_TREE}`] = { out: '{"message":"x"}', exit: 1 } }, 'server-enforcement-missing/g0/client-only-fetch/1', [`tree-${WF_TREE}`]],
+    ['HEAD の workflows のツリーが読めない', orgArg, (r) => { r[`tree-${WF_TREE}`] = { out: '{"message":"x"}', exit: 1 } }, 'server-enforcement-missing/g0/client-only-fetch/1'],
+    ['HEAD のルートのツリーが切り詰められている', orgArg, (r) => { r[`tree-${HEAD}`] = tr([], { truncated: true }) }, 'server-enforcement-missing/g0/client-only-fetch/1'],
+    ['HEAD の .github のツリーが切り詰められている', orgArg, (r) => { r[`tree-${GH_TREE}`] = tr([], { truncated: true }) }, 'server-enforcement-missing/g0/client-only-fetch/1'],
+    ['HEAD の workflows のツリーが切り詰められている', orgArg, (r) => { r[`tree-${WF_TREE}`] = tr([{ type: 'blob', path: 'validate.yml' }], { truncated: true }) }, 'server-enforcement-missing/g0/client-only-fetch/1'],
+    ['HEAD のルートのツリーの形が崩れる', orgArg, (r) => { r[`tree-${HEAD}`] = ok({ message: 'x' }) }, 'server-enforcement-missing/g0/client-only-fetch/1'],
+    ['HEAD の .github のツリーの形が崩れる', orgArg, (r) => { r[`tree-${GH_TREE}`] = ok({ truncated: false, tree: 'x' }) }, 'server-enforcement-missing/g0/client-only-fetch/1'],
+    ['HEAD の workflows のツリーの形が崩れる', orgArg, (r) => { r[`tree-${WF_TREE}`] = ok({ message: 'x' }) }, 'server-enforcement-missing/g0/client-only-fetch/1'],
+    ['HEAD のルートのツリーの .github の sha が 40 桁 16 進でない', orgArg, (r) => { r[`tree-${HEAD}`] = tr([{ type: 'tree', path: '.github', sha: 'zz' }]) }, 'server-enforcement-missing/g0/client-only-fetch/1'],
     ['suite の応答の形が崩れる', orgArg, (r) => { r['suite-runs-77'] = ok({ message: 'x' }) }, 'server-enforcement-missing/g0/client-only-fetch/1'],
     ['commit status の同名は除かない', orgArg, (r) => { r['check-runs'] = crs(); r.statuses = ok([[{ context: 'validate', state: 'success' }]]) }, 'server-enforcement-missing/g0/client-only/0'],
     ['suite が 11 件なら照会せず client-only', orgArg, (r) => { r['check-runs'] = crs(...Array.from({ length: 11 }, (_, i) => actionsRun(`v${i}`, 100 + i))) }, 'server-enforcement-missing/g0/client-only/0', ['suite-runs-77', 'suite-runs-100']],
@@ -410,6 +426,54 @@ for (const bash of availableBashes()) {
       for (const k of notCalled) assert.equal(stub.countOf(k), 0, `${k} は呼ばれないはず`)
     })
   }
+
+  t('org: HEAD の .github/workflows は非再帰のツリー 3 段だけで取り、再帰取得（?recursive）を要求しない（大規模リポで切り詰め・16 MiB 超にならない）', async () => {
+    const { r, stub } = await execute(bash, orgHappy(), { args: orgArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'ok/done/ok/0')
+    const treeCalls = stub.calls().filter((c) => c.includes('git/trees/'))
+    assert.deepEqual(treeCalls.map((c) => c.replace(/^.*git\/trees\//, '')), [HEAD, GH_TREE, WF_TREE])
+    assert.ok(!stub.calls().some((c) => c.includes('recursive')), '再帰取得をしてはならない')
+  })
+
+  t('org: HEAD に .github が無ければ（またはディレクトリでなければ）workflows 直下は空として ok。下位のツリーは取らない', async () => {
+    for (const rootTree of [tr([{ type: 'blob', path: 'README.md', sha: 'c0'.repeat(20) }]), tr([{ type: 'blob', path: '.github', sha: GH_TREE }])]) {
+      const routes = orgHappy()
+      routes[`tree-${HEAD}`] = rootTree
+      const { r, stub } = await execute(bash, routes, { args: orgArgs() })
+      assert.equal(verdictOf(payloadOf(r)), 'ok/done/ok/0')
+      assert.equal(stub.countOf(`tree-${GH_TREE}`), 0)
+      assert.equal(stub.countOf(`tree-${WF_TREE}`), 0)
+    }
+  })
+
+  t('org: HEAD に .github はあるが workflows が無ければ空として ok。workflows のツリーは取らない', async () => {
+    const routes = orgHappy()
+    routes[`tree-${GH_TREE}`] = tr([{ type: 'blob', path: 'CODEOWNERS', sha: 'c1'.repeat(20) }])
+    const { r, stub } = await execute(bash, routes, { args: orgArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'ok/done/ok/0')
+    assert.equal(stub.countOf(`tree-${WF_TREE}`), 0)
+  })
+
+  t('org: workflows 直下の同名のサブディレクトリ（tree）は workflow でないので無視して ok', async () => {
+    const routes = orgHappy()
+    Object.assign(routes, headTrees(['ci.yml', { type: 'tree', path: 'validate.yml', sha: 'c3'.repeat(20) }]))
+    const { r } = await execute(bash, routes, { args: orgArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'ok/done/ok/0')
+  })
+
+  t('org: .yaml 拡張子の workflow も HEAD の一覧に入る（HEAD だけにある同じ path の .yaml は client-only）', async () => {
+    const p2 = '.github/workflows/validate.yaml'
+    const routes = orgHappy()
+    routes.rules = baseRules(orgRule([{ path: p2, sha: WF_SHA, repository_id: 7 }]))
+    routes['rulesets-28'] = ok(orgDetail({ rules: [{ type: 'workflows', parameters: { workflows: [{ path: p2, sha: WF_SHA, repository_id: 7 }] } }] }))
+    routes['suite-runs-77'] = suiteRuns({ path: p2 })
+    const decl = J([{ path: p2, sha: WF_SHA }])
+    const ok1 = await execute(bash, routes, { args: orgArgs(decl) })
+    assert.equal(verdictOf(payloadOf(ok1.r)), 'ok/done/ok/0')
+    Object.assign(routes, headTrees(['validate.yaml']))
+    const ng = await execute(bash, routes, { args: orgArgs(decl) })
+    assert.equal(verdictOf(payloadOf(ng.r)), 'server-enforcement-missing/g0/client-only/0')
+  })
 
   t('org: check-run が巨大（output.text 300KB）でも引数の上限で落ちず ok（必要な項目へ射影して渡す）', async () => {
     const routes = orgHappy()
