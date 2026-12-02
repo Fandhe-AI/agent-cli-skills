@@ -39,6 +39,28 @@ describe('strip: 言語ごとの分類', () => {
   }
 })
 
+describe('strip: 保護語は地の文のバッククォート内の言及には反応しない', () => {
+  it('Rust の doc で `#[allow(clippy::x)]` に言及する行は保護せず、落とす', () => {
+    assert.equal(strip('a.rs', '/// 理由: `#[allow(clippy::too_many_arguments)]` を付けている\nfn f() {}\n'), 'fn f() {}\n')
+  })
+  it('他の保護語（nolint・eslint-disable・type: ignore）の言及も、バッククォート内なら保護しない', () => {
+    assert.equal(strip('a.js', '// `eslint-disable` を使う理由\nx\n'), 'x\n')
+    assert.equal(strip('a.go', '// `//nolint` は使わない\nx\n'), 'x\n')
+    assert.equal(strip('a.py', '# `# type: ignore` を避ける\nx = 1\n'), 'x = 1\n')
+  })
+  it('対照: バッククォートの外に出ている本物のディレクティブは保護する', () => {
+    assert.equal(strip('a.rs', '// clippy::needless_x\nfn f() {}\n'), '// clippy::needless_x\nfn f() {}\n')
+    assert.equal(strip('a.js', '// eslint-disable-next-line no-x `y`\nx\n'), '// eslint-disable-next-line no-x `y`\nx\n')
+    assert.equal(strip('a.py', '# type: ignore  # `x`\nx = 1\n'), '# type: ignore  # `x`\nx = 1\n')
+  })
+  it('対照: バッククォートで囲まない地の文の言及は、従来どおり保護する（弱めない）', () => {
+    assert.equal(strip('a.rs', '/// clippy::too_many_arguments を許可している\nfn f() {}\n'), '/// clippy::too_many_arguments を許可している\nfn f() {}\n')
+  })
+  it('バッククォートが閉じていない行（奇数個）は、最後の 1 個を残して判定する', () => {
+    assert.equal(strip('a.js', '// eslint-disable-next-line `x\ny\n'), '// eslint-disable-next-line `x\ny\n')
+  })
+})
+
 describe('strip: `//` 系の全拡張子', () => {
   for (const ext of ['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'rs', 'go', 'java', 'kt', 'swift', 'cs', 'php', 'c', 'cpp', 'h', 'hpp']) {
     it(`.${ext}: // と /* */ を落とす`, () => assert.equal(strip(`a.${ext}`, '// c\n/* d */\nx;\n'), 'x;\n'))
@@ -226,12 +248,23 @@ describe('words: 経緯語', () => {
   it('コード行・語の無いコメント・保護された行は数えない', () => {
     assert.equal(words('const previously = 1\n// 普通の説明\n'), '')
   })
+  for (const w of ['第 2 ラウンドで', '第3ラウンド', '第三ラウンド', '3 巡目の指摘', '3巡目', 'ラウンド2 で追加']) {
+    it(`日本語の巡の表記「${w}」を数える`, () => assert.equal(words(`x()\n// ${w}\n`), '1\ta.js\n'))
+  }
+  for (const w of ['バックグラウンドで実行する', 'ラウンドトリップを検証する', 'ラウンドロビンで選ぶ', 'ラウンド数は呼び出し側が決める', 'around 3 items', 'background 2 workers']) {
+    it(`数字と組になっていない語「${w}」は数えない`, () => assert.equal(words(`x()\n// ${w}\n`), ''))
+  }
 })
 
 describe('del: 削除行の保護語とセキュリティ語', () => {
   const diff = (...lines) => `diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +0,0 @@\n${lines.join('\n')}\n`
   it('保護語を数える。`--- ` で始まる削除行も本文として扱う', () => {
     assert.equal(awk('del', 'x', diff('-// eslint-disable-next-line', '--- sql', '-x')), 'PROT=1 SEC=0\n')
+  })
+  it('保護語は地の文のバッククォート内の言及では数えない。本物のディレクティブは数える', () => {
+    assert.equal(awk('del', 'x', diff('-/// 理由: `#[allow(clippy::too_many_arguments)]` を付けている', '-x')), 'PROT=0 SEC=0\n')
+    assert.equal(awk('del', 'x', diff('-#![allow(clippy::too_many_arguments)]', '-x')), 'PROT=1 SEC=0\n')
+    assert.equal(awk('del', 'x', diff('-// clippy::needless_x', '-// nolint: x `y`')), 'PROT=2 SEC=0\n')
   })
   it('M5: セキュリティ語を数える', () => {
     const out = awk('del', 'x', diff('-// 認証済みの呼び出しだけ', '-// Token を検証する', '-// 説明'))

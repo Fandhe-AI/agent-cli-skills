@@ -234,6 +234,82 @@ for (const bash of BASHES) {
       assert.equal(r.status, 2)
     })
 
+    it('保護語: doc の地の文でバッククォートに囲んだ `clippy::` の言及を含む塊を書き直しても OK（コードは同一）', () => {
+      const before = [
+        '/// 引数が多い。',
+        '/// 当初は構造体にまとめたが、`#[allow(clippy::too_many_arguments)]` を付けている理由は呼び出し側の変更を避けるため。',
+        '/// 以前は 3 巡目のレビュー指摘で追加した。',
+        '#[allow(clippy::too_many_arguments)]',
+        'fn f(a: u8) {}',
+        '',
+      ].join('\n')
+      const after = '/// 引数が多い。呼び出し側の変更を避けるため `#[allow(clippy::too_many_arguments)]` を付けている。\n#[allow(clippy::too_many_arguments)]\nfn f(a: u8) {}\n'
+      const r = verify(bash, { 'src/a.rs': before }, (root) => write(root, 'src/a.rs', after))
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      assert.match(last(r), /^検証 OK/)
+    })
+
+    it('保護語: 本物のディレクティブ行（`// clippy::`・`#![allow(clippy`）の変更・削除は引き続き NG', () => {
+      const r1 = verify(bash, { 'src/a.rs': '// clippy::needless_x\nfn f() {}\n' }, (root) => write(root, 'src/a.rs', 'fn f() {}\n'))
+      assert.equal(r1.status, 1, r1.stdout + r1.stderr)
+      const r2 = verify(bash, { 'src/a.rs': '#![allow(clippy::too_many_arguments)]\nfn f() {}\n' }, (root) => write(root, 'src/a.rs', 'fn f() {}\n'))
+      assert.equal(r2.status, 1, r2.stdout + r2.stderr)
+    })
+
+    describe('複数の TARGET', () => {
+      const two = { 'pkg/a/x.js': '// c\nx()\n', 'pkg/b/y.js': '// c\ny()\n', 'other/z.js': '// c\nz()\n' }
+      const editTwo = (root) => { write(root, 'pkg/a/x.js', 'x()\n'); write(root, 'pkg/b/y.js', 'y()\n') }
+      it('--base 付きで複数の TARGET を渡すと、どれも TARGET 内として検証する（OK）', () => {
+        const r = verify(bash, two, editTwo, ['pkg/a', 'pkg/b', '--base', 'HEAD'])
+        assert.equal(r.status, 0, r.stdout + r.stderr)
+        assert.match(r.stdout, /OK: pkg\/a\/x\.js/)
+        assert.match(r.stdout, /OK: pkg\/b\/y\.js/)
+      })
+      it('--base は TARGET の前でもよい', () => {
+        const r = verify(bash, two, editTwo, ['--base', 'HEAD', 'pkg/a', 'pkg/b'])
+        assert.equal(r.status, 0, r.stdout + r.stderr)
+      })
+      it('どの TARGET にも入らない変更は NG のまま', () => {
+        const r = verify(bash, two, (root) => { editTwo(root); write(root, 'other/z.js', 'z()\n') }, ['pkg/a', 'pkg/b', '--base', 'HEAD'])
+        assert.equal(r.status, 1, r.stdout)
+        assert.match(r.stdout, /TARGET 外.*other\/z\.js/)
+      })
+      it('TARGET を 1 つだけ渡すと、もう一方のパッケージの変更は NG（従来どおり）', () => {
+        const r = verify(bash, two, editTwo, ['pkg/a'])
+        assert.equal(r.status, 1, r.stdout)
+        assert.match(r.stdout, /TARGET 外.*pkg\/b\/y\.js/)
+      })
+      it('--base なしの 3 引数以上は 2（BASE か TARGET か曖昧）', () => {
+        const r = verify(bash, two, editTwo, ['pkg/a', 'pkg/b', 'HEAD'])
+        assert.equal(r.status, 2, r.stdout + r.stderr)
+        assert.equal(r.stdout, '')
+      })
+      it('複数 TARGET のうち 1 つでも不正（.. の成分・絶対パス・- 始まり）なら 2', () => {
+        for (const bad of ['../x', '/abs', '-x', '']) {
+          const r = verify(bash, two, editTwo, ['pkg/a', bad, '--base', 'HEAD'])
+          assert.equal(r.status, 2, `${JSON.stringify(bad)}: ${r.stdout}${r.stderr}`)
+        }
+      })
+      it('--base の値が無い・重複・不正な形式・存在しないコミットは 2。TARGET が 0 個も 2', () => {
+        for (const args of [['pkg/a', '--base'], ['pkg/a', '--base', 'HEAD', '--base', 'HEAD'], ['pkg/a', '--base', '-x'], ['pkg/a', '--base', 'no-such-ref'], ['--base', 'HEAD']]) {
+          const r = verify(bash, two, editTwo, args)
+          assert.equal(r.status, 2, `${args.join(' ')}: ${r.stdout}${r.stderr}`)
+        }
+      })
+      it('既存の `<TARGET> <BASE>` 形式は引き続き使える', () => {
+        const { root, env } = makeRepo({ 'src/a.js': '// c\nx()\n' })
+        write(root, 'src/a.js', 'x()\n')
+        git(root, ['commit', '-qam', 'comment'], env)
+        assert.equal(runScript(bash, root, env, 'trim-verify.sh', ['src', 'HEAD~1']).status, 0)
+        assert.equal(runScript(bash, root, env, 'trim-verify.sh', ['src', '--base', 'HEAD~1']).status, 0)
+      })
+      it('`<TARGET> <別の TARGET>`（--base なし）は、2 番目を BASE として解決できず 2', () => {
+        const r = verify(bash, two, editTwo, ['pkg/a', 'pkg/b'])
+        assert.equal(r.status, 2, r.stdout + r.stderr)
+        assert.match(r.stderr, /BASE がコミットとして解決できない/)
+      })
+    })
+
     it('M1: 除外対象（vendor）の変更は、TARGET が親でも NG', () => {
       const r = verify(bash, { 'vendor/x.js': '// c\nx()\n', 'src/a.js': '// c\ny()\n' }, (root) => {
         write(root, 'vendor/x.js', 'x()\n')
