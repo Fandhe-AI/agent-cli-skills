@@ -428,5 +428,47 @@ for (const bash of BASHES) {
       for (const p of paths) assert.match(r.stdout, new RegExp(`NG: TARGET 外か除外対象の変更・未追跡: ${p.replace(/\./g, '\\.')}`), p)
       assert.match(r.stdout, /OK: src\/ok\.js/)
     })
+
+    it('下流の同期: JSX のフラグメント <> と </> だけの tsx・jsx でも // 行の削除は要目視 3', () => {
+      const base = 'export const A = () => (\n  <>\n    // hello\n  </>\n)\n'
+      for (const f of ['src/a.jsx', 'src/a.tsx']) {
+        const r = verify(bash, { [f]: base }, (root) => write(root, f, base.replace('    // hello\n', '')))
+        assert.equal(r.status, 3, f + r.stdout)
+        assert.match(r.stdout, /JSX らしい行があるファイルで \/\/ 行を変更/)
+      }
+    })
+
+    it('下流の同期: 対照: ジェネリクスの Array<number> は JSX と見なさない', () => {
+      const r = verify(bash, { 'src/a.tsx': '// c\nconst a: Array<number> = []\n' }, (root) => write(root, 'src/a.tsx', 'const a: Array<number> = []\n'))
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+    })
+
+    it('下流の同期: Go の cgo preamble（import "C" の直前のコメント）を消すと NG', () => {
+      const base = 'package a\n\n// #cgo LDFLAGS: -lm\n// #include <math.h>\nimport "C"\n'
+      const r = verify(bash, { 'src/a.go': base }, (root) => write(root, 'src/a.go', 'package a\n\nimport "C"\n'))
+      assert.equal(r.status, 1, r.stdout + r.stderr)
+      assert.match(r.stdout, /NG: コード行に差分がある: src\/a\.go/)
+    })
+
+    it('下流の同期: /* */ と // が続く cgo preamble の前半（/* */ の塊）を消しても NG', () => {
+      const base = 'package a\n\n/* int f(void); */\n// #include <x.h>\nimport "C"\n'
+      const r = verify(bash, { 'src/a.go': base }, (root) => write(root, 'src/a.go', 'package a\n\n// #include <x.h>\nimport "C"\n'))
+      assert.equal(r.status, 1, r.stdout + r.stderr)
+      assert.match(r.stdout, /NG: コード行に差分がある: src\/a\.go/)
+    })
+
+    it('下流の同期: `-` 始まりのファイル名（py・sh・js）もオプションと取り違えず照合できる', () => {
+      for (const [f, base, next] of [['-x.py', '# c\nx = 1\n', 'x = 1\n'], ['-x.sh', '# c\necho a\n', 'echo a\n'], ['-x.js', '// c\nx()\n', 'x()\n']]) {
+        const r = verify(bash, { [f]: base }, (root) => write(root, f, next), ['.'])
+        assert.equal(r.status, 0, f + r.stdout + r.stderr)
+        assert.match(r.stdout, new RegExp(`OK: ${f.replace('.', '\\.')}`))
+      }
+    })
+
+    it('下流の同期: `-` 始まりのファイル名でコードを変えれば NG（照合が素通りしない）', () => {
+      const r = verify(bash, { '-x.js': '// c\nfoo()\n' }, (root) => write(root, '-x.js', 'bar()\n'), ['.'])
+      assert.equal(r.status, 1, r.stdout + r.stderr)
+      assert.match(r.stdout, /NG: コード行に差分がある: -x\.js/)
+    })
   })
 }

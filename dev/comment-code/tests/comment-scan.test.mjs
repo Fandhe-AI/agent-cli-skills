@@ -250,3 +250,54 @@ describe('del: 削除行の保護語とセキュリティ語', () => {
     assert.equal(awk('del', 'x', diff('+// eslint-disable', '-y')), 'PROT=0 SEC=0\n')
   })
 })
+
+describe('下流の同期で見つかった取りこぼし', () => {
+  const lines = (p, n) => Array.from({ length: n }, (_, i) => `${p}${i}`).join('\n')
+  it('Python: shebang・エンコーディング宣言の後ろのモジュール docstring を認識する（strip）', () => {
+    const head = '#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\n'
+    assert.equal(strip('a.py', `${head}"""d\nm\n"""\nimport os\n`), `${head}import os\n`)
+    assert.equal(strip('a.py', '#!/usr/bin/env python3\n"""d"""\nimport os\n'), '#!/usr/bin/env python3\nimport os\n')
+  })
+  it('Python: shebang の直後の長い docstring が scan に出る（出力が空にならない）', () => {
+    const doc = `#!/usr/bin/env python3\n"""要約\n${lines('l', 20)}\n"""\nimport os\n`
+    assert.match(awk('scan', 'a.py', doc), /a\.py:2-23: head 22行（上限 15）/)
+  })
+  it('Python: 対照: import の後の文字列は docstring にしない', () => {
+    const t = '#!/usr/bin/env python3\nimport os\n"""x\n"""\ny = 1\n'
+    assert.equal(strip('a.py', t), t)
+  })
+
+  it('Go: import "C" の直前のコメントブロック（cgo preamble）は strip に残し、scan に出さない', () => {
+    const pre = `// #cgo LDFLAGS: -lm\n// #include <math.h>\n${lines('// int f', 7)}\nimport "C"\n`
+    assert.equal(strip('a.go', `package a\n\n${pre}`), `package a\n${pre}`)
+    assert.equal(awk('scan', 'a.go', `package a\n\n${pre}`), '')
+    const blk = '/*\n#include <stdio.h>\nstatic void f() {}\n*/\nimport "C"\n'
+    assert.equal(strip('a.go', `package a\n\n${blk}`), `package a\n${blk}`)
+  })
+  it('Go: // と /* */ が空行なしで続いてから import "C" でも、連続するコメント行を全部保護する（strip・scan）', () => {
+    const pre = `// #include <x.h>\n/* ${lines('int f', 1)} */\n${lines('// int g', 7)}\n/*\nstatic int h;\n*/\nimport "C"\n`
+    assert.equal(strip('a.go', `package a\n\n${pre}`), `package a\n${pre}`)
+    assert.equal(awk('scan', 'a.go', `package a\n\n${pre}`), '')
+    const rev = '/* a */\n// #include <y.h>\nimport "C"\n'
+    assert.equal(strip('a.go', `package a\n\n${rev}`), `package a\n${rev}`)
+  })
+  it('Go: 対照: 空行で離れた前の塊は保護しない（preamble は import "C" に隣接する連続部分だけ）', () => {
+    assert.equal(strip('a.go', 'package a\n\n// x\n\n/* y */\n// #include <z.h>\nimport "C"\n'), 'package a\n/* y */\n// #include <z.h>\nimport "C"\n')
+  })
+  it('Go: 対照: import "C" と離れたコメント・別の import の直前は保護しない', () => {
+    assert.equal(strip('a.go', 'package a\n\n// c\n\nimport "C"\n'), 'package a\nimport "C"\n')
+    assert.equal(strip('a.go', 'package a\n\n// c\nimport "os"\n'), 'package a\nimport "os"\n')
+  })
+  it('Go: del は #cgo の行を保護語として数える', () => {
+    const d = 'diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +0,0 @@\n-// #cgo LDFLAGS: -lm\n'
+    assert.match(awk('del', 'a.go', d), /^PROT=1 /)
+  })
+
+  it('js: ブロックコメントの閉じの後に始まるバッククォートの複数行文字列の中を落とさない', () => {
+    assert.equal(strip('a.js', '/* x */ var s = `a\n// b\n`\n// c\ny\n'), '/* x */ var s = `a\n// b\n`\ny\n')
+    assert.equal(strip('a.js', '/* a\n b */ var s = `a\n// b\n`\n// c\ny\n'), ' b */ var s = `a\n// b\n`\ny\n')
+  })
+  it('js: ブロックコメントの閉じの後に始まる引用符の文字列は hint に出す', () => {
+    assert.equal(awk('hint', 'a.js', '/* x */ var s = "a\\\n// b"\n'), '1\n')
+  })
+})
