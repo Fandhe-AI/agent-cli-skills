@@ -157,10 +157,11 @@ describe('hint: Ruby の % リテラル・C 系の行末 \\ の //', () => {
   it('rb の対照: 1 行で閉じる % リテラル・書式・剰余・コメント内は出さない', () => {
     for (const l of ['y = %w[a b]\n', 'z = 5 % (2)\n', 'puts "%d" % [1]\n', 'a = "100%(x"\n', '# %q{ は例\n']) assert.equal(awk('hint', 'a.rb', l), '', l)
   })
-  it('C 系: 行末が \\ の // は bs。偶数個の \\ ・他言語・マクロの継続は出さない', () => {
+  it('C 系: 行末が \\ の // は個数によらず bs。末尾に空白がある・他言語・マクロの継続は出さない', () => {
     for (const ext of ['c', 'cpp', 'h', 'hpp']) assert.equal(awk('hint', `a.${ext}`, '// foo \\\nbar();\n'), 'bs\n', ext)
     assert.equal(awk('hint', 'a.c', 'x = 1; // foo \\\ny();\n'), 'bs\n')
-    assert.equal(awk('hint', 'a.c', '// foo \\\\\nbar();\n'), '')
+    assert.equal(awk('hint', 'a.c', '// foo \\\\\nbar();\n'), 'bs\n')
+    assert.equal(awk('hint', 'a.c', '// foo \\ \nbar();\n'), '')
     assert.equal(awk('hint', 'a.js', '// foo \\\nbar();\n'), '')
     assert.equal(awk('hint', 'a.c', '#define X 1 \\\n  2\n'), '')
   })
@@ -170,6 +171,11 @@ describe('strip: Go の build constraint の後の空行', () => {
   it('`// +build` と `//go:build` の直後の空行は残す（消すと package の doc になる）', () => {
     assert.equal(strip('a.go', '// +build linux\n\npackage x\n'), '// +build linux\n\npackage x\n')
     assert.equal(strip('a.go', '//go:build linux\n// +build linux\n\n\npackage x\n'), '//go:build linux\n// +build linux\n\npackage x\n')
+  })
+  it('保持した空行は「最初のコード行」に数えない（後ろの package doc は head 上限 15）', () => {
+    const doc = Array.from({ length: 5 }, (_, i) => `// d${i}`).join('\n')
+    assert.equal(awk('scan', 'a.go', `// +build linux\n\n${doc}\npackage x\n`), '')
+    assert.match(awk('scan', 'a.go', `// +build linux\n\n${doc.replace(/d/g, 'e')}\n${Array.from({ length: 11 }, (_, i) => `// f${i}`).join('\n')}\npackage x\n`), /head 16行（上限 15）/)
   })
   it('対照: 通常のコメントの後の空行・他言語は落とす', () => {
     assert.equal(strip('a.go', '// c\n\npackage x\n'), 'package x\n')
@@ -229,26 +235,16 @@ describe('del: 削除行の保護語とセキュリティ語', () => {
   })
   it('M5: セキュリティ語を数える', () => {
     const out = awk('del', 'x', diff('-// 認証済みの呼び出しだけ', '-// Token を検証する', '-// 説明'))
-    assert.equal(out, 'PROT=0 SEC=2\n  x:1: // 認証済みの呼び出しだけ\n  x:2: // Token を検証する\n')
+    assert.equal(out, 'PROT=0 SEC=2\n  x:1: 認証\n  x:2: token\n')
   })
-  it('セキュリティ語の行は ファイル:行 つきで列挙し、行番号は複数 hunk でも変更前の番号', () => {
+  it('セキュリティ語の行は ファイル:行: 検出語 で列挙し、行番号は複数 hunk でも変更前の番号', () => {
     const d = 'diff --git a/s/a.js b/s/a.js\n--- a/s/a.js\n+++ b/s/a.js\n@@ -3,2 +3,0 @@\n-x\n-// 認証済み\n@@ -9 +7,0 @@\n-  // 信頼する\n'
-    assert.equal(awk('del', 'x', d), 'PROT=0 SEC=2\n  s/a.js:4: // 認証済み\n  s/a.js:9: // 信頼する\n')
+    assert.equal(awk('del', 'x', d), 'PROT=0 SEC=2\n  s/a.js:4: 認証\n  s/a.js:9: 信頼\n')
   })
-  it('値を伴う token・secret・password・Authorization・bearer の行は値を伏せる', () => {
-    const out = awk('del', 'x', diff('-// token: abc123XYZ', '-  const secret = "s3cr3t-value"', '-// Authorization: Bearer zzz.yyy', '-// bearer token abcdef', '-// token の検証は呼び出し元'))
-    assert.match(out, /x:1: \/\/ token: \*\*\*\n/)
-    assert.match(out, /x:2: const secret = \*\*\*\n/)
-    assert.match(out, /x:3: \/\/ Authorization: \*\*\*\n/)
-    assert.match(out, /x:4: \/\/ bearer \*\*\*\n/)
-    assert.match(out, /x:5: \/\/ token の検証は呼び出し元\n/)
-    for (const v of ['abc123XYZ', 's3cr3t-value', 'zzz.yyy', 'abcdef']) assert.ok(!out.includes(v), v)
-  })
-  it('内容は先頭 80 字（日本語は文字単位）で切り、先頭の空白を除く', () => {
-    const out = awk('del', 'x', diff(`-    // 認証${'あ'.repeat(120)}`))
-    const m = out.split('\n')[1]
-    assert.equal(m, `  x:1: // 認証${'あ'.repeat(75)}…`)
-    assert.equal([...m.replace('  x:1: ', '')].length, 81)
+  it('本文は出さない（Basic 認証・token・secret の値を含む行でも、値は出力に現れない）', () => {
+    const out = awk('del', 'x', diff('-// auth: Basic ZHVtbXk6c2VjcmV0cGFzcw==', '-// token: abc123XYZ', '-  const secret = "s3cr3t-value"', '-// Authorization: Bearer zzz.yyy'))
+    assert.equal(out, 'PROT=0 SEC=4\n  x:1: auth\n  x:2: token\n  x:3: secret\n  x:4: auth\n')
+    for (const v of ['ZHVtbXk6c2VjcmV0cGFzcw', 'abc123XYZ', 's3cr3t-value', 'zzz.yyy', 'Basic']) assert.ok(!out.includes(v), v)
   })
   it('追加行とヘッダは数えない', () => {
     assert.equal(awk('del', 'x', diff('+// eslint-disable', '-y')), 'PROT=0 SEC=0\n')

@@ -325,29 +325,31 @@ for (const bash of BASHES) {
       assert.match(r.stdout, /構文検査を未実行/)
     })
 
-    it('M5: セキュリティ語を含む削除行は ファイル:行: 内容 で列挙する', () => {
+    it('M5: セキュリティ語を含む削除行は ファイル:行: 検出語 で列挙し、本文は出さない', () => {
       const r = verify(bash, { 'src/a.js': 'x()\n// 呼び出し元は認証済みであること\ny()\n' }, (root) => write(root, 'src/a.js', 'x()\ny()\n'))
       assert.equal(r.status, 3, r.stdout)
-      assert.match(r.stdout, /^  src\/a\.js:2: \/\/ 呼び出し元は認証済みであること$/m)
+      assert.match(r.stdout, /^  src\/a\.js:2: 認証$/m)
+      assert.doesNotMatch(r.stdout, /呼び出し元/)
     })
 
-    it('M5: token・secret の値は伏せて列挙する（値は出力に現れない）', () => {
-      const r = verify(bash, { 'src/a.js': '// token: abc123SECRETvalue\n// secret = "s3cr3t-xyz"\nx()\n' }, (root) => write(root, 'src/a.js', 'x()\n'))
+    it('M5: Basic・token・secret の値を含む行でも、値は出力に現れない', () => {
+      const base = '// auth: Basic ZHVtbXk6c2VjcmV0cGFzcw==\n// token: abc123SECRETvalue\n// secret = "s3cr3t-xyz"\nx()\n'
+      const r = verify(bash, { 'src/a.js': base }, (root) => write(root, 'src/a.js', 'x()\n'))
       assert.equal(r.status, 3, r.stdout)
-      assert.match(r.stdout, /^  src\/a\.js:1: \/\/ token: \*\*\*$/m)
-      assert.match(r.stdout, /^  src\/a\.js:2: \/\/ secret = \*\*\*$/m)
-      assert.doesNotMatch(r.stdout + r.stderr, /abc123SECRETvalue|s3cr3t-xyz/)
+      assert.match(r.stdout, /^  src\/a\.js:1: auth$/m)
+      assert.match(r.stdout, /^  src\/a\.js:2: token$/m)
+      assert.match(r.stdout, /^  src\/a\.js:3: secret$/m)
+      assert.doesNotMatch(r.stdout + r.stderr, /ZHVtbXk6|Basic|abc123SECRETvalue|s3cr3t-xyz/)
     })
 
-    it('M5: 列挙する内容は先頭 80 字までで、複数ファイルの行番号は変更前のもの', () => {
-      const long = `// 認証${'あ'.repeat(200)}`
-      const r = verify(bash, { 'src/a.js': `x()\n${long}\n`, 'src/b.py': 'y = 1\n# 検証する\nz = 2\n' }, (root) => {
+    it('M5: 複数ファイルの行番号は変更前のもの', () => {
+      const r = verify(bash, { 'src/a.js': 'x()\n// 認証\n', 'src/b.py': 'y = 1\n# 検証する\nz = 2\n' }, (root) => {
         write(root, 'src/a.js', 'x()\n')
         write(root, 'src/b.py', 'y = 1\nz = 2\n')
       })
       assert.equal(r.status, 3, r.stdout)
-      assert.match(r.stdout, new RegExp(`^  src/a\\.js:2: // 認証${'あ'.repeat(75)}…$`, 'm'))
-      assert.match(r.stdout, /^  src\/b\.py:2: # 検証する$/m)
+      assert.match(r.stdout, /^  src\/a\.js:2: 認証$/m)
+      assert.match(r.stdout, /^  src\/b\.py:2: 検証$/m)
     })
 
     // #1031 の 4 類型: 検出したら要目視（3）で、OK 単独にしない。
