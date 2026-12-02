@@ -211,13 +211,13 @@ test('args.repo 未指定: 別の repo（空の repo を含む）で作った封
         return undefined
       },
     })
-    assert.deepEqual(result.externalChecksObserved, [], bad)
-    assert.deepEqual(result.skippedLabels.unknown, ['a'], `${bad}: 取得できなかったものとして全 open ノードを待たせる`)
+    assert.equal(result.stoppedBeforeStart, true, `${bad}: 束縛に通らない封筒は取得できなかったものとして、ノードごとの処理の前に停止する`)
+    assert.deepEqual(result.skippedLabels.unknown, ['a'], bad)
     assert.ok(logs.some((m) => m.includes('出力封筒の照合に失敗した（input）')), bad)
   }
 })
 
-test('args.repo 未指定でツリー取得の封筒の repo が形式不正なら repo-scan.sh を起動しない（観測は未観測・対象外ラベルは全 open ノード待機）', async () => {
+test('args.repo 未指定でツリー取得の封筒の repo が形式不正なら repo-scan.sh を起動しない（観測は未観測・対象外ラベルは取得できず停止）', async () => {
   for (const repo of ['bad repo', 'a/b/c', '-x/y']) {
     const { result, calls, logs } = await runScript({
       args: ARGS({ skipLabels: ['a'] }),
@@ -225,9 +225,10 @@ test('args.repo 未指定でツリー取得の封筒の repo が形式不正な�
       override: (label, _opts, prompt) => (label === 'plan:issue-tree' ? treeReplyWithRepo(prompt, [2, 3], repo) : undefined),
     })
     assert.equal(scanLabels(calls).length, 0, repo)
-    assert.deepEqual(result.skippedLabels.matched, [1, 2, 3], repo)
+    assert.equal(result.stoppedBeforeStart, true, `${repo}: 対象リポジトリを特定できなければ一覧を取れないのでノードごとの処理の前に停止する`)
+    assert.equal(result.reason, 'skip-labels-unavailable', repo)
+    assert.deepEqual(result.skippedLabels.matched, [], repo)
     assert.deepEqual(result.skippedLabels.unknown, ['a'], repo)
-    assert.ok(logs.some((m) => m.includes('観測結果は参考値: 未観測。')), repo)
   }
 })
 
@@ -236,7 +237,7 @@ test('detect:external-checks の返却スキーマは封筒（nonce・payload・
   for (const label of ['detect:external-checks', 'plan:skip-labels']) {
     const schema = calls.find((c) => c.opts.label === label).opts.schema
     assert.deepEqual(schema.required, ['nonce', 'payload', 'sha256'], label)
-    assert.deepEqual(Object.keys(schema.properties.payload.properties).sort(), label === 'plan:skip-labels' ? ['absent', 'entries', 'failed', 'inputSha256'] : ['apps', 'dropped', 'errs', 'inputSha256', 'prs'], label)
+    assert.deepEqual(Object.keys(schema.properties.payload.properties).sort(), label === 'plan:skip-labels' ? ['absent', 'entries', 'failed', 'inputSha256', 'rateLimited', 'resetAt', 'waitSeconds'] : ['apps', 'dropped', 'errs', 'inputSha256', 'prs'], label)
   }
 })
 

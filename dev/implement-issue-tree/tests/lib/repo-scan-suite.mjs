@@ -303,7 +303,11 @@ export function registerRepoScanTests(bash) {
       entries: [{ i: 1, numbers: [3, 5, 9] }, { i: 2, numbers: [] }],
       failed: [],
       inputSha256: skipLabelsInputSha256(REPO, NUMS, ['owner:human', 'owner:joint']),
+      rateLimited: 0,
+      resetAt: '',
+      waitSeconds: 0,
     })
+    assert.equal(stub.callsTo('rate_limit'), 0, '失敗が無いときは rate_limit を引かない（Issue #1021）')
     const signed = H.verifySignedOutput(e, NONCE, H.repoScanInputSha256('skip-labels', REPO, [NUMS, ...['owner:human', 'owner:joint']]))
     assert.equal(signed.ok, true, JSON.stringify(signed))
     const c = H.collectSkipLabelEntries([1, 2], signed.payload, 2)
@@ -413,6 +417,35 @@ export function registerRepoScanTests(bash) {
     const stub = makeGhRepoScanStub({ labels: [{ name: 'a' }], issues: { a: { exit: 1 } } })
     const e = envelopeOf(skip(stub, ['a']))
     assert.deepEqual([e.payload.entries, e.payload.failed], [[], [1]])
+  })
+
+  // Issue #1021: 取得が失敗したときだけ rate_limit（枠を消費しない）を 1 回引き、core の残りが 0 なら rateLimited を立てる
+  const RATE0 = { resources: { core: { limit: 5000, remaining: 0, reset: 4102444800 } } }
+  T('skip-labels: ラベルが失敗し core の残りが 0 なら rateLimited:1・resetAt・waitSeconds が封筒に載り、sha256 は独立計算と一致する', () => {
+    const stub = makeGhRepoScanStub({ labels: [{ name: 'a' }], issues: { a: { exit: 1 } }, rateLimit: RATE0 })
+    const e = envelopeOf(skip(stub, ['a']))
+    assert.equal(e.payload.rateLimited, 1)
+    assert.equal(e.payload.resetAt, '2100-01-01T00:00:00Z')
+    assert.ok(Number.isInteger(e.payload.waitSeconds) && e.payload.waitSeconds > 0 && e.payload.waitSeconds <= 86400)
+    assert.equal(stub.callsTo('rate_limit'), 1)
+    assert.equal(H.verifySignedOutput(e, NONCE, H.repoScanInputSha256('skip-labels', REPO, [NUMS, 'a'])).ok, true)
+    assert.ok(e.payload.waitSeconds === 86400, '1 日を超える復帰までの秒数は上限へ丸める')
+  })
+
+  T('skip-labels: 失敗し残りが 0 でなければ rateLimited:0（resetAt 空・waitSeconds 0）', () => {
+    const stub = makeGhRepoScanStub({ labels: [{ name: 'a' }], issues: { a: { exit: 1 } }, rateLimit: { resources: { core: { remaining: 12, reset: 4102444800 } } } })
+    const e = envelopeOf(skip(stub, ['a']))
+    assert.deepEqual([e.payload.rateLimited, e.payload.resetAt, e.payload.waitSeconds], [0, '', 0])
+  })
+
+  T('skip-labels: rate_limit の取得失敗・形の崩れは rateLimited:0 に倒れる（封筒は出る）', () => {
+    for (const rl of [undefined, { exit: 1 }, { resources: {} }, { resources: { core: { remaining: 'x', reset: 1 } } }, { raw: 'not json', exit: 0 }]) {
+      const stub = makeGhRepoScanStub({ labels: [{ name: 'a' }], issues: { a: { exit: 1 } }, rateLimit: rl })
+      const r = skip(stub, ['a'])
+      assert.equal(r.status, 0, JSON.stringify(rl))
+      const e = envelopeOf(r)
+      assert.deepEqual([e.payload.failed, e.payload.rateLimited, e.payload.resetAt, e.payload.waitSeconds], [[1], 0, '', 0], JSON.stringify(rl))
+    }
   })
 
   // Issue #807: open issue が 5,000 件あるラベルでも、ツリーの open ノード（--numbers）と交わらない番号は出力に入らず、封筒の上限を超えない
