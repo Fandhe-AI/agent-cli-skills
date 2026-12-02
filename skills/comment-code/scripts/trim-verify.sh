@@ -34,10 +34,14 @@ note_fail() { echo "検査失敗: $*" >&2; fail=$((fail + 1)); }
 # 第 1 引数: 出力ファイル（"状態 TAB パス" の行）。残りは pathspec。
 # 追跡済みの変更は BASE と作業ツリーの比較（BASE..HEAD のコミット済みの変更も含む）、未追跡は ls-files で拾う。
 change_list() {
-  local out="$1" st p; shift
-  git diff --name-status -z --no-renames --no-ext-diff "${sha}" -- "$@" > "${tmp}/ch.raw" || return 1
+  local out="$1" meta omode nmode st p; shift
+  git diff --raw -z --no-renames --no-ext-diff "${sha}" -- "$@" > "${tmp}/ch.raw" || return 1
   : > "${out}"
-  while IFS= read -r -d '' st && IFS= read -r -d '' p; do printf '%s\t%s\n' "${st}" "${p}" >> "${out}"; done < "${tmp}/ch.raw"
+  while IFS= read -r -d '' meta && IFS= read -r -d '' p; do
+    read -r omode nmode _ _ st <<< "${meta#:}"
+    if [ "${st}" = "M" ] && [ "${omode}" != "${nmode}" ]; then st="MODE"; fi
+    printf '%s\t%s\n' "${st}" "${p}" >> "${out}"
+  done < "${tmp}/ch.raw"
   git ls-files --others --exclude-standard -z -- "$@" > "${tmp}/un.raw" || return 1
   while IFS= read -r -d '' p; do printf '??\t%s\n' "${p}" >> "${out}"; done < "${tmp}/un.raw"
 }
@@ -51,6 +55,7 @@ mods=(); nm=0
 while IFS="$(printf '\t')" read -r xy p; do
   case "${xy}" in
     M) mods[nm]="${p}"; nm=$((nm + 1)) ;;
+    MODE) note_ng "ファイルモードが変わっている（実行ビット等）: ${p}" ;;
     *) note_ng "追加・削除・型変更・未追跡がある (${xy}): ${p}" ;;
   esac
 done < "${tmp}/in"

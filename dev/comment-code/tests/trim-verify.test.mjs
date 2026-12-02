@@ -3,7 +3,7 @@
 // 各シナリオを /bin/bash（3.2）と PATH の bash の両方で流す。
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { cpSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BASHES, SCRIPTS, cleanup, fakeGitFailing, git, makeRepo, pathWith, runScript, tmp, write } from './lib/harness.mjs'
 
@@ -55,6 +55,18 @@ for (const bash of BASHES) {
       git(root, ['commit', '-qam', 'comment'], env)
       const r = runScript(bash, root, env, 'trim-verify.sh', ['src', 'HEAD~1'])
       assert.equal(r.status, 0, r.stdout + r.stderr)
+    })
+
+    it('ファイルモードだけの変更（実行ビットを落とした sh）は NG', () => {
+      const { root, env } = makeRepo({ 'src/a.sh': '# c\necho a\n' })
+      chmodSync(join(root, 'src/a.sh'), 0o755)
+      git(root, ['add', '-A'], env)
+      git(root, ['commit', '-qm', 'exec'], env)
+      write(root, 'src/a.sh', 'echo a\n')
+      chmodSync(join(root, 'src/a.sh'), 0o644)
+      const r = runScript(bash, root, env, 'trim-verify.sh', ['src'])
+      assert.equal(r.status, 1, r.stdout + r.stderr)
+      assert.match(r.stdout, /NG: ファイルモードが変わっている.*src\/a\.sh/)
     })
 
     it('コードの変更は NG（終了コード 1）', () => {
