@@ -256,6 +256,16 @@ for (const bash of BASHES) {
       assert.equal(r2.status, 1, r2.stdout + r2.stderr)
     })
 
+    it('保護語: バッククォート入りでも有効な `# `coding: latin-1`` の宣言を消すと NG（doc でない行は保護する）', () => {
+      const r = verify(bash, { 'src/a.py': '# `coding: latin-1`\nx = 1\n' }, (root) => write(root, 'src/a.py', 'x = 1\n'))
+      assert.equal(r.status, 1, r.stdout + r.stderr)
+    })
+
+    it('保護語: doc（///）の言及だけを書き直した場合は OK のまま', () => {
+      const r = verify(bash, { 'src/a.rs': '/// 以前は `#[allow(clippy::x)]` を付けていた\nfn f() {}\n' }, (root) => write(root, 'src/a.rs', '/// 呼び出し側の変更を避ける\nfn f() {}\n'))
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+    })
+
     describe('複数の TARGET', () => {
       const two = { 'pkg/a/x.js': '// c\nx()\n', 'pkg/b/y.js': '// c\ny()\n', 'other/z.js': '// c\nz()\n' }
       const editTwo = (root) => { write(root, 'pkg/a/x.js', 'x()\n'); write(root, 'pkg/b/y.js', 'y()\n') }

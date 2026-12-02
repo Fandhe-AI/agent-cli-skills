@@ -39,25 +39,37 @@ describe('strip: 言語ごとの分類', () => {
   }
 })
 
-describe('strip: 保護語は地の文のバッククォート内の言及には反応しない', () => {
-  it('Rust の doc で `#[allow(clippy::x)]` に言及する行は保護せず、落とす', () => {
+describe('strip: 保護語は doc コメントのバッククォート内の言及には反応しない', () => {
+  it('Rust の doc（///・//!）で `#[allow(clippy::x)]` に言及する行は保護せず、落とす', () => {
     assert.equal(strip('a.rs', '/// 理由: `#[allow(clippy::too_many_arguments)]` を付けている\nfn f() {}\n'), 'fn f() {}\n')
+    assert.equal(strip('a.rs', '//! `#![allow(clippy::x)]` の理由\nfn f() {}\n'), 'fn f() {}\n')
   })
-  it('他の保護語（nolint・eslint-disable・type: ignore）の言及も、バッククォート内なら保護しない', () => {
-    assert.equal(strip('a.js', '// `eslint-disable` を使う理由\nx\n'), 'x\n')
-    assert.equal(strip('a.go', '// `//nolint` は使わない\nx\n'), 'x\n')
-    assert.equal(strip('a.py', '# `# type: ignore` を避ける\nx = 1\n'), 'x = 1\n')
+  it('doc の言及は、/** */ とその ` * ` 継続行・Python の docstring の中でも保護しない', () => {
+    assert.equal(strip('a.ts', '/**\n * `@ts-ignore` を避ける理由\n */\nx\n'), 'x\n')
+    assert.equal(strip('a.js', '/** `eslint-disable` を使う理由 */\nx\n'), 'x\n')
+    assert.equal(strip('a.py', 'def f():\n    """\n    `# type: ignore` を避ける\n    """\n    return 1\n'), 'def f():\n    return 1\n')
+    assert.equal(strip('a.py', 'def f():\n    """`# noqa` を避ける"""\n    return 1\n'), 'def f():\n    return 1\n')
+  })
+  it('対照: doc でない普通のコメントは、バッククォート内でも従来どおり保護する（coding 宣言を含む）', () => {
+    const keep = [
+      ['a.py', '# `coding: latin-1`\nx = 1\n', '# `coding: latin-1`\nx = 1\n'],
+      ['a.py', '# -*- `coding: utf-8` -*-\nx = 1\n', '# -*- `coding: utf-8` -*-\nx = 1\n'],
+      ['a.js', '// `eslint-disable` を使う理由\nx\n', '// `eslint-disable` を使う理由\nx\n'],
+      ['a.go', '// `//nolint` は使わない\nx\n', '// `//nolint` は使わない\nx\n'],
+      ['a.py', '# `# type: ignore` を避ける\nx = 1\n', '# `# type: ignore` を避ける\nx = 1\n'],
+      ['a.rs', '// `#[allow(clippy::x)]` の理由\nfn f() {}\n', '// `#[allow(clippy::x)]` の理由\nfn f() {}\n'],
+      ['a.js', '/* `eslint-disable` の理由 */\nx\n', '/* `eslint-disable` の理由 */\nx\n'],
+      ['a.js', '/*\n * `@ts-ignore` を避ける\n */\nx\n', ' * `@ts-ignore` を避ける\nx\n'],
+    ]
+    for (const [f, input, expected] of keep) assert.equal(strip(f, input), expected, `${f}: ${JSON.stringify(input)}`)
   })
   it('対照: バッククォートの外に出ている本物のディレクティブは保護する', () => {
     assert.equal(strip('a.rs', '// clippy::needless_x\nfn f() {}\n'), '// clippy::needless_x\nfn f() {}\n')
     assert.equal(strip('a.js', '// eslint-disable-next-line no-x `y`\nx\n'), '// eslint-disable-next-line no-x `y`\nx\n')
     assert.equal(strip('a.py', '# type: ignore  # `x`\nx = 1\n'), '# type: ignore  # `x`\nx = 1\n')
   })
-  it('対照: バッククォートで囲まない地の文の言及は、従来どおり保護する（弱めない）', () => {
+  it('対照: doc でも、バッククォートで囲まない地の文の言及は従来どおり保護する（弱めない）', () => {
     assert.equal(strip('a.rs', '/// clippy::too_many_arguments を許可している\nfn f() {}\n'), '/// clippy::too_many_arguments を許可している\nfn f() {}\n')
-  })
-  it('バッククォートが閉じていない行（奇数個）は、最後の 1 個を残して判定する', () => {
-    assert.equal(strip('a.js', '// eslint-disable-next-line `x\ny\n'), '// eslint-disable-next-line `x\ny\n')
   })
 })
 
@@ -264,8 +276,10 @@ describe('del: 削除行の保護語とセキュリティ語', () => {
   it('保護語を数える。`--- ` で始まる削除行も本文として扱う', () => {
     assert.equal(awk('del', 'x', diff('-// eslint-disable-next-line', '--- sql', '-x')), 'PROT=1 SEC=0\n')
   })
-  it('保護語は地の文のバッククォート内の言及では数えない。本物のディレクティブは数える', () => {
+  it('doc の行のバッククォート内の言及は数えない。doc でない行と本物のディレクティブは数える', () => {
     assert.equal(awk('del', 'x', diff('-/// 理由: `#[allow(clippy::too_many_arguments)]` を付けている', '-x')), 'PROT=0 SEC=0\n')
+    assert.equal(awk('del', 'x', diff('-//! `#![allow(clippy::x)]` の理由', '- * `@ts-ignore` を避ける', '-/** `eslint-disable` の理由 */')), 'PROT=0 SEC=0\n')
+    assert.equal(awk('del', 'x', diff('-# `coding: latin-1`', '-// `eslint-disable` の理由')), 'PROT=2 SEC=0\n')
     assert.equal(awk('del', 'x', diff('-#![allow(clippy::too_many_arguments)]', '-x')), 'PROT=1 SEC=0\n')
     assert.equal(awk('del', 'x', diff('-// clippy::needless_x', '-// nolint: x `y`')), 'PROT=2 SEC=0\n')
   })
