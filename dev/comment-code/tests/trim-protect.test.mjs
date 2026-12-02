@@ -4,7 +4,7 @@ import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { cpSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { BASHES, SCRIPTS, cleanup, makeRepo, runScript, tmp, write } from './lib/harness.mjs'
+import { BASHES, SCRIPTS, cleanup, fakeCommandFailing, fakeGitRejectingPathspecMagic, makeRepo, runScript, tmp, write } from './lib/harness.mjs'
 
 after(cleanup)
 
@@ -106,6 +106,43 @@ for (const bash of BASHES) {
       const { root, env } = makeRepo({ 'src/a.js': 'x\n' })
       assert.equal(env.GH_TOKEN, '')
       assert.equal(runScript(bash, root, env, 'trim-scan.sh', ['src']).status, 0)
+    })
+
+    it('除外の pathspec（:(exclude…)）に頼らない。渡すと壊れる git でも対象を列挙し、除外も効く', () => {
+      const fake = fakeGitRejectingPathspecMagic()
+      const { root, env } = makeRepo({ 'src/a.js': 'x()\n', 'src/vendor/v.js': 'x()\n', 'src/b.min.js': 'x()\n' })
+      const r = runScript(bash, root, { ...env, PATH: `${fake}:${env.PATH}` }, 'trim-scan.sh', ['src'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      assert.match(r.stdout, /対象 1 ファイル/)
+    })
+    it('除外の種類（vendor・third_party・testdata・fixtures・dist・node_modules・.agents・min.js・pb.go・_pb2.py）は、TARGET が親でも見ない', () => {
+      const ex = ['vendor/a.js', 'x/third_party/a.js', 'testdata/a.js', 'a/fixtures/a.js', 'dist/a.js', 'p/node_modules/a.js', '.agents/skills/a.js', 'a.min.js', 'x/a.pb.go', 'x/a_pb2.py']
+      const { root, env } = makeRepo({ 'src/a.js': 'x()\n', 'src/vendorish.js': 'x()\n', ...Object.fromEntries(ex.map((p) => [p, 'x()\n'])) })
+      const r = runScript(bash, root, env, 'trim-scan.sh', ['.'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      assert.match(r.stdout, /対象 2 ファイル/)
+    })
+    it('全件が除外対象なら 0 件として 2（grep の終了コード 1 を正常に扱ったうえで）', () => {
+      const { root, env } = makeRepo({ 'vendor/a.js': 'x()\n' })
+      const r = runScript(bash, root, env, 'trim-scan.sh', ['vendor'])
+      assert.equal(r.status, 2)
+      assert.match(r.stderr, /対象のソースが 0 件/)
+    })
+    it('除外の grep が構文エラー等（終了コード 2 以上）なら 0 件と誤認せず 2', () => {
+      const fake = fakeCommandFailing('grep')
+      const { root, env } = makeRepo({ 'src/a.js': 'x()\n' })
+      const r = runScript(bash, root, { ...env, PATH: `${fake}:${env.PATH}` }, 'trim-scan.sh', ['src'])
+      assert.equal(r.status, 2, r.stdout + r.stderr)
+      assert.match(r.stderr, /git ls-files か grep が失敗/)
+      assert.doesNotMatch(r.stderr, /0 件/)
+    })
+    it('冒頭のブロックは shebang の後でも上限 15 で数える（inline の 3 で報告しない）', () => {
+      const c = (n) => Array.from({ length: n }, (_, i) => `# h${i}`).join('\n')
+      const { root, env } = makeRepo({ 'src/ok.sh': `#!/usr/bin/env bash\n${c(12)}\nx\n`, 'src/long.sh': `#!/usr/bin/env bash\n${c(16)}\nx\n` })
+      const r = runScript(bash, root, env, 'trim-scan.sh', ['src'])
+      assert.equal(r.status, 0, r.stderr)
+      assert.match(r.stdout, /src\/long\.sh:2-17: head 16行（上限 15）/)
+      assert.doesNotMatch(r.stdout, /ok\.sh/)
     })
   })
 }
