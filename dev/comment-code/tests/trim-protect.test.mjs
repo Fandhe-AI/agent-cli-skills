@@ -136,6 +136,35 @@ for (const bash of BASHES) {
       assert.match(r.stderr, /git ls-files か grep が失敗/)
       assert.doesNotMatch(r.stderr, /0 件/)
     })
+    it('下流の同期: `-` 始まりのファイル名もオプションと取り違えず列挙する（終了コード 0）', () => {
+      const long7 = Array.from({ length: 7 }, (_, i) => `  // 行 ${i}`).join('\n')
+      const { root, env } = makeRepo({ '-x.py': 'x = 1\n', 'src/a.js': `function f() {\n${long7}\n  return 1\n}\n` })
+      const r = runScript(bash, root, env, 'trim-scan.sh', ['.'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      assert.match(r.stdout, /対象 2 ファイル/)
+      assert.match(r.stdout, /src\/a\.js:2-8: inline 7行/)
+    })
+    it('下流の同期: `-` 始まりのファイルの目安超えも出る（-x.py の docstring）', () => {
+      const doc = `"""要約\n${Array.from({ length: 20 }, (_, i) => `l${i}`).join('\n')}\n"""\nimport os\n`
+      const { root, env } = makeRepo({ '-x.py': doc })
+      const r = runScript(bash, root, env, 'trim-scan.sh', ['.'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      assert.match(r.stdout, /-x\.py:1-22: head 22行（上限 15）/)
+    })
+    it('下流の同期: shebang の後に長い Python モジュール docstring があれば scan に出る', () => {
+      const doc = `#!/usr/bin/env python3\n"""要約\n${Array.from({ length: 20 }, (_, i) => `l${i}`).join('\n')}\n"""\nimport os\n`
+      const { root, env } = makeRepo({ 'src/a.py': doc })
+      const r = runScript(bash, root, env, 'trim-scan.sh', ['src'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      assert.match(r.stdout, /src\/a\.py:2-23: head 22行（上限 15）/)
+    })
+    it('下流の同期: cgo preamble は長くても scan に出ない', () => {
+      const pre = Array.from({ length: 20 }, (_, i) => `// int f${i}();`).join('\n')
+      const { root, env } = makeRepo({ 'src/a.go': `package a\n\n${pre}\nimport "C"\n` })
+      const r = runScript(bash, root, env, 'trim-scan.sh', ['src'])
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      assert.doesNotMatch(r.stdout, /a\.go:/)
+    })
     it('冒頭のブロックは shebang の後でも上限 15 で数える（inline の 3 で報告しない）', () => {
       const c = (n) => Array.from({ length: n }, (_, i) => `# h${i}`).join('\n')
       const { root, env } = makeRepo({ 'src/ok.sh': `#!/usr/bin/env bash\n${c(12)}\nx\n`, 'src/long.sh': `#!/usr/bin/env bash\n${c(16)}\nx\n` })
