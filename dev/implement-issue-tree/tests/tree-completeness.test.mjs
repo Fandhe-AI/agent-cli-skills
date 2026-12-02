@@ -107,6 +107,7 @@ test('(f) Tree 取得プロンプトは fetch-tree.sh を launcher 経由で 1 �
   assert.match(p, /payload\.pages が 2 以上のときは TSV 行が無く、nodes は空配列/)
   assert.match(p, /pages が 1 のときだけ/)
   assert.ok(!/--page|--release|FETCH_TREE_DIR/.test(p), 'ページの起動はホストが行う')
+  assert.ok(!/読み出し専用/.test(p), '--dir を持たない取得プロンプトに禁止文言は要らない（Issue #1019）')
   assert.ok(!/--paginate/.test(p), '取得手順そのものはプロンプトに書かない')
   assert.match(p, /dependsOn/)
   // opt-in テスト宣言は取得スクリプトが第 7 欄へ出す。エージェントは写すだけで、本文を読む jq（scan）を手で実行させない
