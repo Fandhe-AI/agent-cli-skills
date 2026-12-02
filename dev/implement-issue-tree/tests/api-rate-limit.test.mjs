@@ -279,3 +279,49 @@ test('結合: 不正な引数は起動時エラー（エージェントを 1 回
     await assert.rejects(runScript({ args: { ...BASE_ARGS, ...bad } }), new RegExp(Object.keys(bad)[0]))
   }
 })
+
+// ---------------------------------------------------------------------------
+// 最初の着手でも待機後の再測定分を予算に数える（Issue #1027）
+// ---------------------------------------------------------------------------
+
+// 開始時の loadState の照合の予備（terminalVerify）で必要量を押し上げ、下限（81）以上の limit で「事前検査がちょうど通る」状態を作る。
+const FIRST_LEAVES = Array.from({ length: 1001 }, (_, i) => i + 2)
+// 測定の lowAt 回目（1 始まり。-1 で無し）だけ下限割れ・待ち 100 秒にする
+const lowAtOverride = (lowAt) => {
+  let n = 0
+  return (label, _o, prompt) => {
+    if (label !== 'rate-limit:measure') return undefined
+    n += 1
+    return rateLimitReply(prompt, n === lowAt ? { core: { Remaining: 10, Wait: 100 } } : {})
+  }
+}
+async function firstStartBaseline() {
+  const { result, calls } = await runScript({ args: { ...BASE_ARGS, agentCallLimit: 1000 }, leaves: FIRST_LEAVES, override: lowAtOverride(-1) })
+  // 最初の着手の周回の測定（orphan-scan の後の最初の測定）の直前までの呼び出し数 = 事前検査時の used
+  const measureIdx = calls.findIndex((c, i) => c.opts.label === 'rate-limit:measure' && calls.slice(0, i).some((x) => x.opts.label === 'worktree:orphan-scan'))
+  return { used: measureIdx, required: 30 + 20 + result.agentBudget.terminalVerify }
+}
+
+test('結合: 最初の着手でも待機後の再測定が予算を割るなら着手せず保留する。待機前の測定だけなら通る（前進保証）(Issue #1027)', async () => {
+  const { used, required } = await firstStartBaseline()
+  const limit = used + required
+  assert.ok(limit >= 81 && limit <= 1000, `limit ${limit}`)
+  // 対照: 待機なし。ゲートの測定（待機前）が使った 1 回は免除される → 事前検査と同条件で着手する
+  const noWait = await withImmediateTimers(() => runScript({ args: { ...BASE_ARGS, agentCallLimit: limit }, leaves: FIRST_LEAVES, override: lowAtOverride(-1) }))
+  assert.ok(noWait.calls.some((c) => c.opts.label === 'plan:#2'), '待機なしなら最初の候補に着手する')
+  assert.deepEqual(noWait.slept, [])
+  // 待機あり: 待機後の再測定 1 回は数える → 残りが必要量に 1 足りず、今回のランでは着手しない
+  const waited = await withImmediateTimers(() => runScript({ args: { ...BASE_ARGS, agentCallLimit: limit }, leaves: FIRST_LEAVES, override: lowAtOverride(2) }))
+  assert.deepEqual(waited.slept, [105_000])
+  assert.ok(!waited.calls.some((c) => c.opts.label === 'plan:#2'), '待機後の再測定で予算を割ったので着手しない')
+  const held = waited.result.agentBudget.held.find((h) => h.issue === 2)
+  assert.ok(held, '保留時の観測値が残る')
+  assert.equal(held.used, used + 2)
+  assert.equal(held.required, required)
+  assert.equal(held.needed, used + 2 + required)
+  assert.equal(waited.result.halted, null)
+  assert.equal(waited.result.failures.length, 0, '待機・保留は失敗に数えない')
+  // 境界: limit を 1 回分増やせば待機ありでも着手する
+  const ok = await withImmediateTimers(() => runScript({ args: { ...BASE_ARGS, agentCallLimit: limit + 1 }, leaves: FIRST_LEAVES, override: lowAtOverride(2) }))
+  assert.ok(ok.calls.some((c) => c.opts.label === 'plan:#2'), '1 回分の余裕があれば着手する')
+})

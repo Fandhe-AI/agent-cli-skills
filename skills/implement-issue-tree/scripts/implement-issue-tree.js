@@ -2099,7 +2099,7 @@ const zi=900
 
 const H1=2
 
-const Ce={thresholds:null,observed:false,reads:0,readFailures:0,failStreak:0,disabled:false,last:null,lastOk:false,readSeq: -1,heldLogged:false,acc:{core:{used:0,windowRolls:0,lowerBound:false},graphql:{used:0,windowRolls:0,lowerBound:false}},waits:{count:0,seconds:0,depsCount:0,depsSeconds:0},stopped:null}
+const Ce={thresholds:null,observed:false,reads:0,readFailures:0,failStreak:0,disabled:false,last:null,lastOk:false,readSeq: -1,heldLogged:false,acc:{core:{used:0,windowRolls:0,lowerBound:false},graphql:{used:0,windowRolls:0,lowerBound:false}},waits:{count:0,seconds:0,depsCount:0,depsSeconds:0},waitCalls:0,stopped:null}
 
 
 async function LE(a,b,c,d={aborted:false}){
@@ -5123,13 +5123,14 @@ return a(...e)
 }
 
 
-function _g(a,{running:b,kind:c,pending:d}){
-const e=a.limit-a.used
-const f=b===0&&(a.starts??0)===0
-const g=Math.ceil(Math.max(d,0) / sJ)
-const h=XY.implement*b+XY[c]+l6 +(a.terminalVerify??0)+(f?0:g)
 
-return e<h?{remaining:e,required:h,chunks:g,needed:a.used+h}:null
+function _g(a,{running:b,kind:c,pending:d,credit:e=0}){
+const f=a.limit-a.used+e
+const g=b===0&&(a.starts??0)===0
+const h=Math.ceil(Math.max(d,0) / sJ)
+const i=XY.implement*b+XY[c]+l6 +(a.terminalVerify??0)+(g?0:h)
+
+return f<i?{remaining:f,required:i,chunks:h,needed:a.used+i}:null
 }
 
 
@@ -7427,34 +7428,39 @@ async function M3(a){
 const b=Ce.thresholds
 if(Ce.stopped)return'hold'
 if(Ce.disabled||(b.coreMin===0&&b.graphqlMin===0))return'go'
+let c=false
 for(;;){
 if(Ce.readSeq!==qx){
 Ce.readSeq=qx
+const a=Gw.used
 await cm()
+
+if(c)Ce.waitCalls+=Gw.used-a
 }
 if(!Ce.lastOk)return'go'
-const c=Nv(Ce.last,b)
-if(!c){
+const d=Nv(Ce.last,b)
+if(!d){
 Ce.heldLogged=false
 return'go'
 }
-const d=GZ({low:c,running:a,waitedSeconds:Ce.waits.seconds,maxWaitSeconds:b.maxWaitSeconds,waits:Ce.waits.count,canSleep:typeof setTimeout==='function'})
-if(d.action==='hold'){
+const e=GZ({low:d,running:a,waitedSeconds:Ce.waits.seconds,maxWaitSeconds:b.maxWaitSeconds,waits:Ce.waits.count,canSleep:typeof setTimeout==='function'})
+if(e.action==='hold'){
 if(!Ce.heldLogged){
 Ce.heldLogged=true
-log(`⚠️ API 残量が下限を下回ったため新規着手・monitoring 再開を保留する（${c.resource} 残 ${c.remaining}・下限 ${c.min}・復帰 ${c.resetAt}）。実行中ノードの完了を優先する`)
+log(`⚠️ API 残量が下限を下回ったため新規着手・monitoring 再開を保留する（${d.resource} 残 ${d.remaining}・下限 ${d.min}・復帰 ${d.resetAt}）。実行中ノードの完了を優先する`)
 }
 return'hold'
 }
-if(d.action==='stop'){
-Ce.stopped={reason:d.reason,resource:c.resource,remaining:c.remaining,min:c.min,resetAt:c.resetAt,waitSeconds:c.waitSeconds,waitedSeconds:Ce.waits.seconds,maxWaitSeconds:b.maxWaitSeconds}
+if(e.action==='stop'){
+Ce.stopped={reason:e.reason,resource:d.resource,remaining:d.remaining,min:d.min,resetAt:d.resetAt,waitSeconds:d.waitSeconds,waitedSeconds:Ce.waits.seconds,maxWaitSeconds:b.maxWaitSeconds}
 log(`⚠️ API 残量が下限を下回り待機できないため新規着手を停止する: ${YS(Ce.stopped)}`)
 return'hold'
 }
-log(`⚠️ API 残量が下限を下回ったため ${d.seconds} 秒待つ（${c.resource} 残 ${c.remaining}・下限 ${c.min}・復帰 ${c.resetAt}）`)
+log(`⚠️ API 残量が下限を下回ったため ${e.seconds} 秒待つ（${d.resource} 残 ${d.remaining}・下限 ${d.min}・復帰 ${d.resetAt}）`)
 Ce.waits.count+=1
-Ce.waits.seconds+=d.seconds
-await new Promise((r)=>setTimeout(r,d.seconds*1000))
+Ce.waits.seconds+=e.seconds
+await new Promise((r)=>setTimeout(r,e.seconds*1000))
+c=true
 Ce.readSeq= -1
 }
 }
@@ -10085,13 +10091,16 @@ if(d!=='ready')continue
 
 const e=RA(n)?'resume':b.kind==='implement'?'implement':'close'
 
-const f=()=>(Gw.enforced?_g(Gw,{running:xA.size,kind:e,pending:a}):null)
+const f=(b=0)=>(Gw.enforced?_g(Gw,{running:xA.size,kind:e,pending:a,credit:b}):null)
 let g=f()
 
 if(!g&& !ML){
+const a=Gw.used
+const b=Ce.waitCalls
 if((await M3(xA.size))==='hold')break
 
-if(xA.size>0||(Gw.starts??0)>0)g=f()
+const c=xA.size===0&&(Gw.starts??0)===0
+g=f(c?Gw.used-a -(Ce.waitCalls-b):0)
 }
 if(g){
 if(Gw.stoppedDispatchAt===null){
