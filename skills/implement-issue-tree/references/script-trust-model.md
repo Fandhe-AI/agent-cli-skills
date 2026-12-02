@@ -673,7 +673,8 @@ worktree の中で git を呼ぶ前に、git を使わずファイルの読み�
 
 ページ経路（pages >= 2）の封筒で、エージェントが `nonce`・`payload` の各欄・`sha256` を欄ごとに選んで写すと `payload.tsvSha256`・`dir` を落とすことがあった（実測は 20 回中 3 回。取り直しでも落として停止した例がある）。取得（page 0）の返却は `TREE_FETCH_SCHEMA` とし、封筒の欄を持たず、標準出力最終行を `envelopeJson` へ 1 文字も変えずに写させる。ホストの `parseTreeEnvelopeJson` が文字列を `{ nonce, payload, sha256 }` に戻し、従来の欄の集合の照合（#892）・`verifySignedOutput` に渡す。
 
-- 署名の定義（`sha256(nonce + "\n" + canonicalJson(payload))`）と `inputSha256` の束縛は変えない。`fetch-tree.sh` の出力も変えない。`--page` の封筒とページ読み（`TREE_SCHEMA`）も従来どおり欄で受ける。
+- 署名の定義（`sha256(nonce + "\n" + canonicalJson(payload))`）と `inputSha256` の束縛は変えない。`fetch-tree.sh` の出力も変えない。ページ読み（`TREE_SCHEMA`）は欄で受けるが、payload はページの封筒の 7 欄（`count`・`inputSha256`・`nodesSha256`・`optinSha256`・`page`・`structSha256`・`taskIdSha256`）だけを全欄必須・`additionalProperties: false` にする（Issue #1020。取得の封筒の欄 `pages`・`dir`・`tsvSha256`・`repo` を任意欄として見せると、エージェントが足して sha256 が合わなくなった）。
+- ページの封筒の欄の集合（Issue #1020）: ホストは署名検査の前にページの返却の欄の過不足を照合し、「ページの封筒に無い欄が足された（…）」「ページの封筒に <欄> が無い（転記漏れ）」と名指しで拒否する。この照合は拒否の方向にしか働かず、署名・件数・ダイジェストの照合は緩めない（署名を作り直した返却も通らない）。未知の欄名は理由・プロンプトに出さず件数だけにする。採らなかった案はページの封筒も `envelopeJson`（文字列 1 本）で受ける形で、この対策で再発する場合の次の手とする。偽エージェントの試験は実モデルでの発生率の証拠ではない。
 - parse の検査（固定語彙の理由・文字列の中身は理由にもログにも入れない）: 文字列でない・空・4096 文字超・JSON として読めない・トップの欄がちょうど `nonce`・`payload`・`sha256` でない・`payload` がオブジェクトでない・トップか `payload` に `__proto__`・`constructor`・`prototype` がある、は 1 回取り直し、2 回目も同じなら停止する。ランナーの禁止キーの検査は文字列の中までは届かないため、ホスト側で見る。
 - 旧形式の欄（`nonce`・`payload`・`sha256`）は読まない。真実の源は `envelopeJson` だけで、旧形式だけの返却は通さない（fail-closed）。
 - 文字列の途中の欠落は、欄の照合が欠けた欄の名前つきで拒否する。`sha256` を作り直していても、欄の集合が合わなければ通らない。
