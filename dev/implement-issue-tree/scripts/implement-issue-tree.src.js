@@ -185,6 +185,7 @@ function treeFetchPrompt(command, page, retryHint = '') {
   page === 0 ? `GitHub イシューツリー取得タスク。ルートはイシュー #${parent}。` : `GitHub イシューツリー取得タスク（ページ ${page}）。ルートはイシュー #${parent}。`,
   COMMON,
   '手順:',
+  ...(page === 0 ? [] : [`0. コマンドの --dir が指す一時ディレクトリはホスト専用の読み出し専用。ファイル・ディレクトリを作らず、書き込み・リダイレクト・削除もしない（共通の一時ファイル規則の「ホストが指定した /tmp 配下の絶対パス」より優先する。置くと以後のページ読みが失敗する）。作業ファイルが要るなら mktemp -d が返す別の絶対パスに自分専用ディレクトリを作って使い、使い終えたら消す。`]),
   `1. 次のコマンドを一字一句そのまま、1 回の Bash 呼び出しで実行する（組み立て直し・gh での代替・再実行での加工をしない）。非 0 終了または封筒が無いときは、他の方法で取得せず、StructuredOutput の failure に { exitCode: 終了コード（封筒が無いだけなら 0）, stderr: 標準エラーの先頭 300 文字の転記 } を書き、nodes は空配列で返し、${page === 0 ? 'envelopeJson は空文字' : 'nonce・payload・sha256 は書かない'}（作らない・推測しない）。成功時は failure を書かない。\n${command}`,
   `2. ${only}標準出力の前半は 1 ノード 1 行の TSV（number, parent, siblingIndex, state, subIssuesTotal, title, optinTests の順にタブ区切り）。全行を欠落・追加・並べ替え・加工なしで nodes へ写す（number / parent / siblingIndex / subIssuesTotal は数値、state・title は文字列のまま。title は 1 文字も変えない・語や type 接頭辞を落とさない。第 7 欄 optinTests は JSON 配列なので、そのまま文字列の配列として nodes[].optinTests へ写す。空配列 [] も省略せず写し、要素を足す・消す・直す・並べ替えをしない）。同じノードを 2 回書かない。最終行の封筒は TSV ではないので nodes に入れない。${page === 0 ? 'payload.pages が 2 以上のときは TSV 行が無く、nodes は空配列で返す（ページはホストが別に読む）。' : ''}`,
   page === 0
@@ -282,8 +283,9 @@ function checkTreeNodes(result, nonce, inputSha, attempt) {
 // 一時ディレクトリの片づけ（best-effort。結果は使わず、失敗しても止めない。残っても OS の一時領域の掃除に任せる）
 async function releaseTreeDir(dir) {
   try {
-    await agent(execSpecLine('fetch-tree.sh', ` --release --dir ${shellSingleQuote(dir)}`, 'exit-ok') + ['GitHub イシューツリー取得の後始末タスク。', COMMON, '次のコマンドを一字一句そのまま 1 回実行する（失敗しても代替・再実行しない）。終了コード 0 なら ok: true、他は false。', scriptInvocation('fetch-tree.sh', undefined, ` --release --dir ${shellSingleQuote(dir)}`)].join('\n'),
+    const rel = await agent(execSpecLine('fetch-tree.sh', ` --release --dir ${shellSingleQuote(dir)}`, 'exit-ok') + ['GitHub イシューツリー取得の後始末タスク。', COMMON, '--dir の一時ディレクトリはホスト専用の読み出し専用（共通の一時ファイル規則より優先する）。ファイルを作らず、書き込み・リダイレクトをしない。次のコマンドを一字一句そのまま 1 回実行する（失敗しても代替・再実行しない）。終了コード 0 なら ok: true、他は false。', scriptInvocation('fetch-tree.sh', undefined, ` --release --dir ${shellSingleQuote(dir)}`)].join('\n'),
       { label: 'plan:issue-tree-release', phase: 'Tree', model: 'haiku', effort: 'low', schema: obj(['ok'], { ok: { type: 'boolean' } }) })
+    if (rel && rel.ok === false) log(`⚠️ ツリー取得の一時ディレクトリを片づけられず残った（${dir}）。tree.tsv 以外の項目が混ざった可能性がある。OS の一時領域の掃除に任せる（同一ランの取り直しは同じディレクトリを使うため再び失敗する。回復は treeFetchEpoch を上げた再開）`)
   } catch (e) {
     log(`⚠️ ツリー取得の一時ディレクトリの片づけに失敗（続行）: ${errText(e)}`)
   }

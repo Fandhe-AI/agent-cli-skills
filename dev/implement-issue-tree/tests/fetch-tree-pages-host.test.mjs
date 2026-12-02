@@ -60,6 +60,28 @@ test('3 ページの正直な返却: ページごとのエージェントで読�
   for (const p of pagePrompts) assert.match(p, /run-verified\.sh' [0-9a-f]*\S* fetch-tree\.sh --nonce [0-9a-z]{28} --page \d+ --dir '\/tmp\/iit-tree\.AbC123'\n/)
   assert.equal(releases.length, 1)
   assert.match(releases[0], /fetch-tree\.sh --release --dir '\/tmp\/iit-tree\.AbC123'/)
+  // --dir は読み出し専用（Issue #1019）: ページ読みと後始末のプロンプトが書き込みを禁じ、作業ファイルは別の絶対パスへ誘導する
+  for (const p of [...pagePrompts, releases[0]]) {
+    assert.match(p, /読み出し専用/)
+    assert.match(p, /共通の一時ファイル規則.*より優先/)
+  }
+  for (const p of pagePrompts) assert.match(p, /mktemp -d が返す別の絶対パス/)
+})
+
+test('後始末が失敗（ok: false）したら dir を含む警告を出すが、ランは止まらず取得は成功する（Issue #1019）', async () => {
+  const parts = chunk(truth(), 2)
+  const { result, logs } = await runScript({
+    args: BASE_ARGS,
+    leaves: LEAVES,
+    override: (label, _o, prompt) => {
+      if (isMain(label)) return treePagesFetchReply(prompt, truth(), { pages: parts.length, dir: DIR, tsvSha: TSV })
+      if (isPage(label)) return treePageReply(prompt, parts[pageOf(prompt) - 1], TSV)
+      if (label === 'plan:issue-tree-release') return { ok: false }
+      return undefined
+    },
+  })
+  assert.equal(result.treeFetch.pages, 3)
+  assert.ok(logs.some((l) => l.includes(DIR) && l.includes('片づけられず残った')), logs.join('\n'))
 })
 
 test('1 ページだけ書き写しを誤ると、そのページだけを取り直して続行する（nonce は試行ごとに違う）', async () => {
