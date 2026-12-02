@@ -2099,7 +2099,7 @@ const RATE_LIMIT_MAX_WAIT_S = 900
 // 1 チャンクあたりに許す復帰待ちの回数。エージェントの自己申告で無限に待たされないための有界化。
 const RATE_LIMIT_MAX_WAITS = 2
 // API 残量ゲート（Issue #1022）の状態。extractDeclaredDeps の待ちの記録がテストの定義部スライスからも参照できるよう定義部に置く。thresholds は駆動部（rateLimitArgs）で入れる。
-const apiRate = { thresholds: null, observed: false, reads: 0, readFailures: 0, failStreak: 0, disabled: false, last: null, lastOk: false, readSeq: -1, heldLogged: false, acc: { core: { used: 0, windowRolls: 0, lowerBound: false }, graphql: { used: 0, windowRolls: 0, lowerBound: false } }, waits: { count: 0, seconds: 0, depsCount: 0, depsSeconds: 0 }, stopped: null }
+const apiRate = { thresholds: null, observed: false, reads: 0, readFailures: 0, failStreak: 0, disabled: false, last: null, lastOk: false, readSeq: -1, heldLogged: false, acc: { core: { used: 0, windowRolls: 0, lowerBound: false }, graphql: { used: 0, windowRolls: 0, lowerBound: false } }, waits: { count: 0, seconds: 0, depsCount: 0, depsSeconds: 0 }, waitCalls: 0, stopped: null }
 
 // items を最大 limit 並列で処理し、結果を items と同じ順序で返す。1 件でも reject したら新規の起動を止め最初の reject を伝播する（Promise.all と同じ意味論）。 signal.aborted は reject 時に立つ共有の中止フラグ。新規の起動を止めるだけでは、既に fn の中で sleep 等に入っているチャンクが目覚めて agent() を呼んでしまう（Issue #593 の Bugbot 指摘）ため、fn 側が sleep の後と agent() の前に確認できるよう呼び出し側から渡す。
 async function mapBounded(items, limit, fn, signal = { aborted: false }) {
@@ -5123,8 +5123,9 @@ function wrapAgentCounting(raw, budget, warn = () => {}) {
 }
 // 新規着手（kind: implement / resume / close）を止めるべきなら { remaining, required } を返す。必要量 = 実行中の件数 × implement の目安 + 候補の目安 + 終了処理の予備（固定 + 終了時の照合の 2 ページ目以降 budget.terminalVerify + 未完了ノードの blocked 一括記録 chunks）。照合の項は最初の着手にも課す（終了時の loadState は無条件に走り、打ち切られると孤立 worktree の判定まで届かない。項は最大 98 で、chunks のように未完了ノード数で際限なく増えない）。非ラッチ: 実行中の issue が終わって running が減れば再び通る。前進保証: このランでまだ 1 件も着手しておらず実行中も 0 の最初の着手には、blocked 一括記録の chunks 分
 // （未完了ノード数に比例）を課さない。未完了ノードが多いと chunks だけで limit を超え、実行中 0・使用量が少ないのに全件が未着手になる（limit を下限に近い値にした大きなツリー）ため。最初の 1 件を終えれば残りは未着手として記録され、chunks 分が limit を超える分は想定上限の超過（警告のみ・呼び出しは止めない）。
-function agentBudgetHold(budget, { running, kind, pending }) {
-  const remaining = budget.limit - budget.used
+// credit: ゲートの測定のうち待機前の分（事前検査が前提にした不可避コスト）を使用量から差し引く量。最初の着手の再判定だけが使う（Issue #1027）。既定 0 は従来と同一。
+function agentBudgetHold(budget, { running, kind, pending, credit = 0 }) {
+  const remaining = budget.limit - budget.used + credit
   const first = running === 0 && (budget.starts ?? 0) === 0
   const chunks = Math.ceil(Math.max(pending, 0) / BLOCKED_STATE_CHUNK_SIZE)
   const required = AGENT_CALLS_PER_ISSUE.implement * running + AGENT_CALLS_PER_ISSUE[kind] + AGENT_CALLS_TERMINAL_BASE + (budget.terminalVerify ?? 0) + (first ? 0 : chunks)
@@ -7427,10 +7428,14 @@ async function rateGate(running) {
   const th = apiRate.thresholds
   if (apiRate.stopped) return 'hold'
   if (apiRate.disabled || (th.coreMin === 0 && th.graphqlMin === 0)) return 'go'
+  let waited = false
   for (;;) {
     if (apiRate.readSeq !== dispatchIterationSeq) {
       apiRate.readSeq = dispatchIterationSeq
+      const before = agentBudget.used
       await rateRead()
+      // 待機後の再測定が使った呼び出し数（Issue #1027）。待機前の測定は事前検査が前提にした不可避コストとして数えない。
+      if (waited) apiRate.waitCalls += agentBudget.used - before
     }
     if (!apiRate.lastOk) return 'go'
     const low = rateGateLow(apiRate.last, th)
@@ -7455,6 +7460,7 @@ async function rateGate(running) {
     apiRate.waits.count += 1
     apiRate.waits.seconds += plan.seconds
     await new Promise((r) => setTimeout(r, plan.seconds * 1000))
+    waited = true
     apiRate.readSeq = -1
   }
 }
@@ -10085,13 +10091,16 @@ while (true) {
       // エージェント呼び出し数の予算（Issue #592）。残りが「実行中 + この候補を終える目安 + 終了処理の予備」を下回るなら着手せず、実行中の issue の完了を優先する。非ラッチ（実行中が減れば再び通る）。
       const budgetKind = isActiveMonitoring(n) ? 'resume' : item.kind === 'implement' ? 'implement' : 'close'
       // 数えられていない（enforced: false）ときは used が 0 のままで判定が成り立たないため、ゲートを適用しない。
-      const holdNow = () => (agentBudget.enforced ? agentBudgetHold(agentBudget, { running: running.size, kind: budgetKind, pending: budgetPending }) : null)
+      const holdNow = (credit = 0) => (agentBudget.enforced ? agentBudgetHold(agentBudget, { running: running.size, kind: budgetKind, pending: budgetPending, credit }) : null)
       let budgetHold = holdNow()
       // API 残量ゲート（Issue #1022）。残量は全候補に共通なので保留なら周回の着手を打ち切る（実行中ノードの完了ごと・停止後は終了処理で再評価）。dryRun は測らない。ゲートは測定・待機のためにエージェントを呼ぶので、通過後に予算を現在の used で再判定する（終了処理用の予算を食って着手しない）。
       if (!budgetHold && !dryRunEnabled) {
+        const used0 = agentBudget.used
+        const wait0 = apiRate.waitCalls
         if ((await rateGate(running.size)) === 'hold') break
-        // 前進保証（agentBudgetHold の first）と同じく、このランの最初の着手（実行中 0・着手 0）は再判定しない。測定が消費した分で最初の 1 件まで止めると全件が未着手になる。 受け入れる限界: 最初の着手は、ゲートの測定・待機（最大 8 回の待ちで最大 18 回の呼び出し）が事前検査で確保した終了処理用の予算を割ったまま始まり得る。呼び出しは止めず想定上限の超過は警告に留まる（wrapAgentCounting）ので、前進を優先してこの余地を許す。測定分の事前予約は必要量を全着手で押し上げ前進保証と両立しないため行わない。
-        if (running.size > 0 || (agentBudget.starts ?? 0) > 0) budgetHold = holdNow()
+        // 最初の着手（実行中 0・着手 0）でも再判定する（Issue #1027）が、ゲートの待機前の測定は事前検査が前提にした不可避コストとして免除する（credit）。待機後の再測定（待機が起きたランだけ）は数える。前進保証との両立: 待機が起きて保留してもそのランが終わるだけで、次のランは待機が起きなければ免除分だけで事前検査と同条件になり通る。測定分の事前予約は必要量を全着手で押し上げ前進保証と両立しないため行わない。
+        const first = running.size === 0 && (agentBudget.starts ?? 0) === 0
+        budgetHold = holdNow(first ? agentBudget.used - used0 - (apiRate.waitCalls - wait0) : 0)
       }
       if (budgetHold) {
         if (agentBudget.stoppedDispatchAt === null) {

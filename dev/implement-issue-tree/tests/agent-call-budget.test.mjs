@@ -121,6 +121,17 @@ test('単体: agentBudgetHold の式は「実行中 × 目安 + 候補の目安 
   assert.equal(manyReq, impl + AGENT_CALLS_TERMINAL_BASE + Math.ceil(1100 / BLOCKED_STATE_CHUNK_SIZE))
 })
 
+test('単体: agentBudgetHold の credit は remaining に加算される。0 と未指定は同一（Issue #1027）', () => {
+  const need = AGENT_CALLS_PER_ISSUE.implement + AGENT_CALLS_TERMINAL_BASE
+  const b = { limit: 1000, used: 1000 - need + 1, starts: 0 }
+  const args = { running: 0, kind: 'implement', pending: 100 }
+  // first なので必要量 = implement + 予備（chunks なし）。1 足りない
+  assert.deepEqual(agentBudgetHold(b, args), { remaining: need - 1, required: need, chunks: 1, needed: 1000 + 1 })
+  assert.deepEqual(agentBudgetHold(b, { ...args, credit: 0 }), agentBudgetHold(b, args))
+  assert.equal(agentBudgetHold(b, { ...args, credit: 1 }), null, 'credit 1 でちょうど通る')
+  assert.deepEqual(agentBudgetHold({ ...b, used: b.used + 1 }, { ...args, credit: 1 }), { remaining: need - 1, required: need, chunks: 1, needed: 1002 }, '使用が 1 増えて credit が同じなら再び 1 足りない')
+})
+
 test('単体: 終了時の照合の予備（terminalVerifyReserve）は 2 ページ目以降 × フォールバック 2 回で、1 ページは 0・上限 50 ページで頭打ち (PR #810 codex P1)', () => {
   const rows = [[0, 0], [1, 0], [100, 0], [101, 2], [200, 2], [201, 4], [1001, 20], [3000, 58], [3001, 60], [5000, 98], [5001, 98], [1e6, 98]]
   for (const [n, want] of rows) assert.equal(terminalVerifyReserve(n), want, `項目 ${n} 件`)
