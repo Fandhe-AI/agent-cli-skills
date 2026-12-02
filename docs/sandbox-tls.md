@@ -87,7 +87,7 @@ SKILL.md との二重管理になり乖離します。
 | `project-update-items` | 要（本スキルは主に API 経由） | `gh project item-edit` |
 | `project-sync-issues` | 要（本スキルは主に API 経由） | 同期 workflow 生成・一括補正 |
 | `project-archive-done` | 要（本スキルは主に API 経由） | `gh project item-archive` |
-| `comment-code` | 不要 | ファイル読解・コメント追記のみで完結。`gh` / `git push` 等のネットワーク越し操作を行わない |
+| `comment-code` | 一部要 | 補強モードと整理モードの候補抽出・書き直しはローカル完結。整理 Step 5 のビルド・テスト（対象リポのコマンド）が依存取得でネットワークを使い得るため、その実行のみコマンド単位で sandbox 無効にする。スクリプトの一時ファイルは `TMPDIR` に作り終了時に消す |
 | `create-commit` | 不要 | `git status` / `git diff` / `git commit` 等ローカル操作のみで完結（`git push` を含まない） |
 | `create-plan` | 不要 | コードベース調査と `_/local-plans/` へのファイル作成のみで完結 |
 | `update-docs` | 不要 | 差分検出と CLAUDE.md か AGENTS.md（ある方）の更新はローカルの `git log` / ファイル I/O のみで完結 |
