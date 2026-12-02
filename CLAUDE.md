@@ -21,7 +21,7 @@ skills/                               -- スキル本体（各ディレクトリ
   create-pr/
   implement-issue/
   implement-issue-tree/
-    references/                       -- 引数の詳細（args-reference.md）・opt-in テスト宣言の詳細（optin-tests.md）・base 取り込み専用ループ（base-merge.md）・cancel された run の残存 check の検知と対処（residual-check.md。residual-check-detection テストが (A) のスクリプトを抽出して実行）・自動マージ設計・検証手順・復旧・レポート書式・スクリプト実行の信頼モデル（script-trust-model.md）・テストの流し方と変異テストの使い方（testing.md）・Codex 版ランナーの使い方・前提・終了コード・制約（runners.md）
+    references/                       -- 引数の詳細（args-reference.md）・opt-in テスト宣言の詳細（optin-tests.md）・base 取り込み専用ループ（base-merge.md）・cancel された run の残存 check の検知と対処（residual-check.md。residual-check-detection テストが (A) のスクリプトを抽出して実行）・API 残量ゲートと使用回数の見積り（api-rate-limit.md）・自動マージ設計・検証手順・復旧・レポート書式・スクリプト実行の信頼モデル（script-trust-model.md）・テストの流し方と変異テストの使い方（testing.md）・Codex 版ランナーの使い方・前提・終了コード・制約（runners.md）
     runner/                           -- Codex 版ランナー（run.mjs が生成物 implement-issue-tree.js を変えずに評価し、agent() だけを adapters/codex.mjs で実装。lib/ にホスト側の直接実行〔agent-host.mjs・cleanup-host.mjs〕・ガード・pin・設定検証、config/default.json。OpenCode は未対応〔#853〕。使い方は references/runners.md）
     sample/                           -- 引数例・ツリー例
     scripts/                          -- 観測（observe-pr.sh・fetch-tree.sh・repo-scan.sh・human-result.sh・declared-deps.sh・measure-*.sh）、封筒つき出力と launcher（lib/signed-output.sh・run-verified.sh）、push・PR（pr-push.sh・base-merge.sh・reply-resolve.sh）、マージ前検証（merge-gate.sh・merge-guard-hook.sh）、worktree 掃除と回復（worktree-remove.sh・recover-prep.sh）、状態書き込み（state.sh）、生成物 implement-issue-tree.js（直接編集禁止・開発ファイルは dev/ 側）。純関数は lib/*-lib.sh（source 専用）。各スクリプトの契約は冒頭コメントと references/script-trust-model.md

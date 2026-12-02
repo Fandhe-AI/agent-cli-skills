@@ -11,6 +11,7 @@
 | `args.skillDir` | スキルディレクトリ（`scripts/` の 1 つ上）の絶対パス。人間（起動手順）が渡す。形式だけをホストが検証する |
 | `scripts/run-verified.sh` | 実行前にスクリプトの SHA-256 を照合する launcher。`bash "<skillDir>/scripts/run-verified.sh" <sha256> <name>.sh …` で起動する（実行ビットに依存しない） |
 | `scripts/measure-residual-bytes.sh` / `measure-free-disk.sh` | 測定本体。入力はパスの一覧（標準入力）または 1 件（引数）。出力は 1 行の封筒 |
+| `scripts/measure-rate-limit.sh` | API 残量（REST core・GraphQL）の測定（Issue #1022）。入力は `--nonce` のみ。読み取り専用の `gh api rate_limit` を 1 回。封筒は転記ミスの検出であり、マージ・push・削除の可否には使わず、新規着手の保留と使用量の推定だけに使う。測定失敗は fail-open（残量不足の証拠ではなく、破壊的資源の保護でもないため）。偽の低残量値で着手が止まり得るが、待ちは有界で停止に収まる |
 | `scripts/observe-pr.sh` | monitor の観測本体（第 2 弾）。入力は PR 番号・base・branch・issue・App slug（引数）。モードは `pr` / `checks` / `required` / `reviews` / `threads` / `threads-detail` / `review-history`（PR の全レビュースレッドの履歴。下の「レビュー履歴の取得」節）/ `push`（第 3 弾）/ `added-files`（Issue #658。下の「新規追加ファイルの衝突ゲート」節）/ `policy-paths`（Issue #760。下の「方針パスのゲート」節）/ `fix-overlap`（Issue #910。下の「同じ行への指摘の連鎖ゲート」節）/ `optin-record`（Issue #603。下の「opt-in テスト記録ゲートの観測」節）。出力は 1 行の封筒（`threads-detail` は外部由来の自由文を含む非信頼データで、封筒ではない。`review-history` は自由文を区切りの内側に出し、最終行だけが封筒）。`--wait` は有界の待機 |
 | `scripts/base-merge.sh` | 自動 base 取り込みの本体（第 3 弾）。入力は PR 番号・branch・base・期待 owner/repo（引数）。**封筒を使わない**。出力の最後の 1 行は `BASE_MERGE_RESULT {…}`（キーは `BASE_MERGE_SCHEMA` と同じ） |
 | `scripts/pr-push.sh` | pr-create と fix の起点の確立・base 取り込み・push・PR 作成（第 4 弾）。リモートの branch の有無・sha は ref 名の完全一致で決め、入れ子の ref で誤判定しない（Issue #770）。モードは `prepare` / `push` / `pr`。**封筒を使わない**。出力の最後の 1 行は `PR_PUSH_RESULT {…}` |
@@ -78,7 +79,7 @@ payload には**入力の束縛** `inputSha256` を入れる。残置バイト�
 | 段（label） | `ret` | `fail` |
 |------|------|------|
 | `state:*` の書き込み | `line:STATE_RESULT` | `{"ok":false}` |
-| `state:load-verify` / `script-hash-precheck` / `worktree:residual-bytes` / `worktree:free-disk-bytes` / `detect:external-checks` / `plan:skip-labels` / `merge:added-files` / `merge:policy-paths` / `merge:fix-overlap` / `optin-record-(verify\|reverify):#N` | `envelope` | `null` |
+| `state:load-verify` / `script-hash-precheck` / `worktree:residual-bytes` / `worktree:free-disk-bytes` / `rate-limit:measure` / `detect:external-checks` / `plan:skip-labels` / `merge:added-files` / `merge:policy-paths` / `merge:fix-overlap` / `optin-record-(verify\|reverify):#N` | `envelope` | `null` |
 | `plan:issue-tree-release` / `free:#N` | `exit-ok` | `{"ok":false}` |
 | `worktree:absent` / 後始末の `remove` | `line:WORKTREE_REMOVE_RESULT` | `{"ok":false,"retained":true,"worktree":""}` |
 | `worktree:sweep` | `line:WORKTREE_REMOVE_RESULT` | `{"removed":[]}` |

@@ -108,8 +108,8 @@ async function runThroughRunner({ args, leaves }) {
 }
 
 const CASES = [
-  { name: '葉 1 件・parallel 1', args: { ...BASE_ARGS }, leaves: [2], ordered: true, count: 30, specCount: 12 },
-  { name: '葉 2 件・parallel 2', args: { ...BASE_ARGS, parallel: 2 }, leaves: [2, 3], ordered: false, count: 43, specCount: 18 },
+  { name: '葉 1 件・parallel 1', args: { ...BASE_ARGS }, leaves: [2], ordered: true, count: 33, specCount: 15 },
+  { name: '葉 2 件・parallel 2', args: { ...BASE_ARGS, parallel: 2 }, leaves: [2, 3], ordered: false, count: 46, specCount: 21 },
   { name: 'dryRun・葉 2 件', args: { ...BASE_ARGS, dryRun: true }, leaves: [2, 3], ordered: true, count: 8, specCount: 2 },
 ]
 

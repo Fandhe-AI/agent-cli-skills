@@ -147,7 +147,7 @@ test('measureFreeDiskKib: プロンプトは TEMP_FILE_POLICY と UNTRUSTED_POLI
 
 test('測定スクリプトと launcher は一時ファイルを作らず、ファイルを削除せず、/dev/null と標準エラー以外へリダイレクトしない', () => {
   const dir = SHIPPED_SCRIPTS
-  for (const name of ['measure-residual-bytes.sh', 'measure-free-disk.sh', 'run-verified.sh', 'lib/signed-output.sh']) {
+  for (const name of ['measure-residual-bytes.sh', 'measure-free-disk.sh', 'measure-rate-limit.sh', 'run-verified.sh', 'lib/signed-output.sh']) {
     const code = readFileSync(join(dir, name), 'utf8')
       .split('\n')
       .filter((l) => !/^\s*#/.test(l)) // コメント行は対象外

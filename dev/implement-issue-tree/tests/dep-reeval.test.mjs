@@ -454,7 +454,7 @@ test('駆動部: プローブ起動ゲートに !halted が含まれない（hal
 })
 
 test('駆動部: 新規イシュー投入ゲート（dispatch for ループ）は !halted を維持する', () => {
-  const dispatchGateIdx = driverPart.indexOf('if (!halted) {')
+  const dispatchGateIdx = driverPart.indexOf('if (!halted && !apiRate.stopped) {')
   assert.ok(dispatchGateIdx >= 0, '新規イシュー投入ゲート if (!halted) が見つからない（halt の新規着手停止の意味論が失われている）')
   const dispatchForIdx = driverPart.indexOf('for (const item of work) {', dispatchGateIdx)
   assert.ok(dispatchForIdx >= 0 && dispatchForIdx - dispatchGateIdx < 50, 'if (!halted) の直後が dispatch for ループでない')

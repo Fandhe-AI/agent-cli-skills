@@ -37,7 +37,7 @@ globalThis.log = () => {}
 const m = await importDefinitions(
   ['execSpecLine', 'shellWords', 'guardExecSpecPrompt', 'ensureBoundaryNonceSeed', 'stateWritePrompt', 'skipLabelsPrompt', 'externalChecksPrompt', 'observeGatePrompt',
     'freeHeldBranch', 'confirmWorktreeAbsent', 'releaseTreeDir', 'sweepClosedWorktrees', 'readStateVerify', 'precheckScriptHashes',
-    'measureResidualBytesOnce', 'measureFreeDiskKib', 'updateStateDetailed', 'cleanupClosedMergedWorktree',
+    'measureResidualBytesOnce', 'measureFreeDiskKib', 'measureApiRate', 'updateStateDetailed', 'cleanupClosedMergedWorktree',
     'treeFetchPrompt', 'declaredDepsPrompt', 'planPrompt', 'closePrompt', 'recoverPrompt', 'baseMergePrompt', 'scriptInvocation'],
   'exec-spec',
 )
@@ -156,6 +156,12 @@ const stages = [
     label: 'worktree:free-disk-bytes',
     script: 'measure-free-disk.sh', ret: 'envelope', stdin: false,
     prompt: async () => (await firstPrompt(() => m.measureFreeDiskKib('/repo/main'))).prompt,
+  },
+  {
+    name: 'rate-limit:measure（measure-rate-limit.sh）',
+    label: 'rate-limit:measure',
+    script: 'measure-rate-limit.sh', ret: 'envelope', stdin: false,
+    prompt: async () => (await firstPrompt(() => m.measureApiRate())).prompt,
   },
   {
     name: 'detect:external-checks（repo-scan.sh --mode external-checks）',
@@ -312,7 +318,7 @@ test('全体の流れ: 仕様を持つ呼び出しは対象の label だけで�
     override: (label) => (label === 'plan:issue-tree' ? { nodes } : undefined),
   })
   const allowed = [
-    /^state:/, /^script-hash-precheck$/, /^plan:issue-tree-release$/, /^free:#/, /^worktree:(absent|sweep|residual-bytes|free-disk-bytes)/,
+    /^state:/, /^script-hash-precheck$/, /^plan:issue-tree-release$/, /^free:#/, /^worktree:(absent|sweep|residual-bytes|free-disk-bytes)/, /^rate-limit:measure$/,
     /^detect:external-checks$/, /^plan:skip-labels/, /^merge:(added-files|policy-paths|fix-overlap|optin-record)/,
   ]
   const withSpec = ran.filter((c) => specOf(c.prompt) !== null)

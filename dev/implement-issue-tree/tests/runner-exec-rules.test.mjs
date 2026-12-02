@@ -118,7 +118,7 @@ test('層 1: 生成物を複数の args で流し、出てきた仕様行がす�
   const refused = flowSpecs.map((s) => ({ s, r: checkExecRule(s.label, s.parsed.spec) })).filter((x) => !x.r.ok).map((x) => `${x.s.source} ${x.s.label}: ${x.r.reason}`)
   assert.deepEqual(refused, [], '許可表に合わない仕様')
   // 空の集合で通らないよう件数を固定する（生成物・既定応答表が変わったら数え直す）
-  assert.equal(flowSpecs.length, 63)
+  assert.equal(flowSpecs.length, 76)
 })
 
 test('層 2: 流れで届かない段を src の関数で作り、仕様行がすべて読め、許可表に合う', async () => {
