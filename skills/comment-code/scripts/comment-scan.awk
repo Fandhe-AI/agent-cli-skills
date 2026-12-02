@@ -53,12 +53,22 @@ function code(line) {
   if (py) track(line)
 }
 # Python: 直前のコード行が def・async def・class の宣言（複数行の署名の閉じを含む）を終えたかを docok に持つ。
-function track(line,  t) {
+# 宣言の `:` の後に本体（`def f(): return 1`）が続けば、docstring の位置にはならないので pend も下ろす。
+function track(line,  t, i, n, c) {
   t = line; sub(/#.*$/, "", t); docok = 0
   if (!pend && t ~ /^[[:space:]]*(async[[:space:]]+def|def|class)[[:space:]]/) { pend = 1; depth = 0 }
   if (!pend) return
-  depth += cnt(t, "[[({]") - cnt(t, "[])}]")
-  if (depth <= 0 && t ~ /:[[:space:]]*$/) { pend = 0; docok = 1 }
+  n = length(t)
+  for (i = 1; i <= n; i++) {
+    c = substr(t, i, 1)
+    if (index("([{", c)) depth++
+    else if (index(")]}", c)) depth--
+    else if (c == ":" && depth <= 0) {
+      pend = 0
+      if (substr(t, i + 1) ~ /^[[:space:]]*$/) docok = 1
+      return
+    }
+  }
 }
 # コメント行（M）。フェンス内・doctest・ディレクティブは残す行（P）にする。
 function addc(line,  b, p) {
@@ -101,6 +111,21 @@ function openq(line,  i, n, c, d, s, p) {
 }
 function bsend(line) { return match(line, /\\+$/) && RLENGTH % 2 == 1 }
 function after(line) { return substr(line, index(line, "*/") + 2) }
+# コード行の後続追跡（引用符・ヒアドキュメント・バッククォート）。継続行（V）にも同じ追跡を適用する。
+function trk(line,  w, nx, q, t, nh) {
+  if (openq(line)) mq = 1
+  if (sh) {
+    cont = bsend(line); t = line; gsub(/<<</, "", t); nh = cnt(t, "<<")
+    if (nh >= 2) mq = 1
+    if (nh >= 1 && match(line, /(^|[^<])<<-?[[:space:]]*["'\\]?[A-Za-z_][A-Za-z0-9_]*/)) {
+      w = substr(line, RSTART, RLENGTH); nx = substr(line, RSTART + RLENGTH, 1); hdtab = (w ~ /<<-/)
+      q = (w ~ /<<-?[[:space:]]*'/) ? "'" : (w ~ /<<-?[[:space:]]*"/) ? "\"" : ""
+      sub(/^[^<]?<<-?[[:space:]]*["'\\]?/, "", w); hd = w
+      if (q != "") { if (nx != q) mq = 1 } else if (nx != "" && nx !~ /^[[:space:];|&<>)]$/) mq = 1
+    } else if (nh >= 1 && t !~ /\(\(/) mq = 1
+  }
+  if (tick && ticks(line) % 2 == 1) bt = 1
+}
 function classify(line,  w, m, lead, t, nh, nx, q) {
   if (hd != "") {
     add("V", line); w = line
@@ -108,7 +133,7 @@ function classify(line,  w, m, lead, t, nh, nx, q) {
     if (w == hd) hd = ""
     return
   }
-  if (cont) { add("V", line); cont = bsend(line); return }
+  if (cont) { add("V", line); cont = bsend(line); trk(line); return }
   if (bt) { add("V", line); if (ticks(line) % 2 == 1) bt = 0; return }
   if (blk == "c") {
     if (!index(line, "*/")) { addc(line); return }
@@ -142,18 +167,7 @@ function classify(line,  w, m, lead, t, nh, nx, q) {
     return
   }
   code(line)
-  if (openq(line)) mq = 1
-  if (sh) {
-    cont = bsend(line); t = line; gsub(/<<</, "", t); nh = cnt(t, "<<")
-    if (nh >= 2) mq = 1
-    if (nh >= 1 && match(line, /(^|[^<])<<-?[[:space:]]*["'\\]?[A-Za-z_][A-Za-z0-9_]*/)) {
-      w = substr(line, RSTART, RLENGTH); nx = substr(line, RSTART + RLENGTH, 1); hdtab = (w ~ /<<-/)
-      q = (w ~ /<<-?[[:space:]]*'/) ? "'" : (w ~ /<<-?[[:space:]]*"/) ? "\"" : ""
-      sub(/^[^<]?<<-?[[:space:]]*["'\\]?/, "", w); hd = w
-      if (q != "") { if (nx != q) mq = 1 } else if (nx != "" && nx !~ /^[[:space:];|&<>)]$/) mq = 1
-    } else if (nh >= 1 && t !~ /\(\(/) mq = 1
-  }
-  if (tick && ticks(line) % 2 == 1) bt = 1
+  trk(line)
 }
 function iscomment(c) { return c == "M" || c == "P" }
 # 1 ファイル分を出力する。コメントの塊（M と P の連続）ごとに、保護するかを決める。

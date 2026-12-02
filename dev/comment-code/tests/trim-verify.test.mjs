@@ -88,6 +88,18 @@ for (const bash of BASHES) {
       assert.match(r.stdout, /NG: コード行に差分がある: src\/a\.sh/)
     })
 
+    it('sh: 継続行で始まるヒアドキュメント本文の `# old` の変更は OK にならない', () => {
+      const r = verify(bash, { 'src/a.sh': 'echo a \\\n  cat <<EOF\n# old\nEOF\n' }, (root) => write(root, 'src/a.sh', 'echo a \\\n  cat <<EOF\n# new\nEOF\n'))
+      assert.equal(r.status, 1, r.stdout)
+      assert.match(r.stdout, /NG: コード行に差分がある: src\/a\.sh/)
+    })
+
+    it('sh: 継続行で開いた引用符の内側の `# old` の変更は OK にならない（要目視 3 以上）', () => {
+      const r = verify(bash, { 'src/a.sh': "echo a \\\n  'x\n# old\n'\n" }, (root) => write(root, 'src/a.sh', "echo a \\\n  'x\n# new\n'\n"))
+      assert.notEqual(r.status, 0, r.stdout)
+      assert.doesNotMatch(last(r), /^検証 OK/)
+    })
+
     it('sh: 行継続の直後の空行の削除も NG', () => {
       const r = verify(bash, { 'src/a.sh': 'echo a \\\n\necho b\n' }, (root) => write(root, 'src/a.sh', 'echo a \\\necho b\n'))
       assert.equal(r.status, 1, r.stdout)
@@ -243,6 +255,11 @@ for (const bash of BASHES) {
 
     it('Python: docstring の終端の後のコード（`\"\"\"doc\"\"\"; print(1)`）の変更は NG', () => {
       const r = verify(bash, { 'src/a.py': 'def f():\n    \"\"\"doc\"\"\"; print(1)\n' }, (root) => write(root, 'src/a.py', 'def f():\n    \"\"\"doc\"\"\"; print(2)\n'))
+      assert.equal(r.status, 1, r.stdout)
+    })
+
+    it('Python: 1 行の本体の def（`def f(): return 1`）の後の if の `\"\"\"old\"\"\"` の変更は NG', () => {
+      const r = verify(bash, { 'src/a.py': 'def f(): return 1\nif x:\n    \"\"\"old\"\"\"\n' }, (root) => write(root, 'src/a.py', 'def f(): return 1\nif x:\n    \"\"\"new\"\"\"\n'))
       assert.equal(r.status, 1, r.stdout)
     })
 
