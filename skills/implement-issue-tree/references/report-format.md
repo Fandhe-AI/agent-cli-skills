@@ -50,4 +50,6 @@
 
 該当のない行は出さない。再実行のたびにコメントが増える。
 
+`args.skipLabels` の一覧を取得できないランは、ノードごとの処理の前に次を返して終了する（`dryRun` も同じ。Issue #1021）: `stoppedBeforeStart: true` / `dryRun` / `parent` / `baseBranch` / `reason: 'skip-labels-unavailable'` / `message`（原因と再実行の案内）/ `retry`（`{ rateLimited, resetAt, waitSeconds }`。API 上限と確認できたときだけ `rateLimited: true` で、`resetAt`・`waitSeconds` は分かるときだけ値が入る）/ `skippedLabels`（`unknown` に取得できなかったラベル）。状態ファイルへは何も書かない。
+
 `dryRun: true` のランは上の返却値の代わりに次を返して終了する（状態ファイル・worktree・PR・issue へは何も書かない。Issue #585）: `dryRun: true` / `parent` / `baseBranch` / `parallel` / `phaseGate` / `phaseOrder` / `total`（ツリー全体の件数）/ `open`（open のノード数）/ `startable`（`{ count, readyNow, first }`。着手できたノードが全て成功する前提の着手見込み） / `blocked`（`{ count, skippedLabel, outOfTree, phaseGate, downstream, optinTestsInvalid, savedBranchMismatch }`。`skippedLabel` は `args.skipLabels` 指定時のみ。各内訳は `{ count, first }`。`first` は先頭 5 件。分類は 対象外ラベルが付いた open ノード → ツリー外の open な前提を直接待つ → 前 Phase 未完了の合成辺 → それ以外の下流・子の保留 の順に最初に当てはまる 1 つ。前提は満たすが opt-in テスト宣言不備（`optinTestsInvalid`）・状態ファイルの branch の命名不一致（`savedBranchMismatch`）により通常実行の `runImplement` 冒頭で blocked になる実装ノードは、依存で止まらない場合に限りこの 2 区分へ数える） / `preBlocked`（状態ファイルの照合不成立等で最初から止まる番号） / `undetermined` / `outOfTreeDeps` / `skippedLabels`（`args.skipLabels` 指定時のみ。上の通常ランと同じ形で、`matched` は先頭 5 件に切らない全番号。ラベルの取得は読み取りとして dryRun でも行う）。

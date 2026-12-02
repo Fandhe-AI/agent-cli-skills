@@ -221,6 +221,8 @@ export function registerFetchTreeTests(bash) {
       const pn = `pn${p}`
       const pr = run(bash, stub, ['--nonce', pn, '--page', String(p), '--dir', dir])
       assert.equal(pr.status, 0, pr.stderr)
+      // ページ取得役の手順どおりの実行は --dir へ何も書かない（Issue #1019）
+      assert.deepEqual(readdirSync(dir), ['tree.tsv'], `ページ ${p} の後`)
       assert.ok(Buffer.byteLength(pr.stdout) <= BYTES_LIMIT, `ページ ${p} が ${Buffer.byteLength(pr.stdout)} バイト`)
       const { rows, envelope: pe } = parseOut(pr.stdout)
       assert.equal(pe.nonce, pn)
@@ -307,6 +309,22 @@ export function registerFetchTreeTests(bash) {
     ]) {
       assert.equal(run(bash, stub, args).status, 2, args.join(' '))
     }
+    // 混入の診断（Issue #1019）: 件数だけを出し、名前と中身は出さない。他の失敗とは文言が違う。--release でも片づけず、何も消さない
+    writeFileSync(join(dir, 'secret-name.txt'), 'SECRETBODY')
+    for (const args of [[...PG, '--dir', dir], ['--release', '--dir', dir]]) {
+      const x = run(bash, stub, args)
+      assert.equal(x.status, 4)
+      assert.match(x.stderr, /tree\.tsv 以外の項目が 2 件ある/)
+      assert.ok(!/secret-name|extra|SECRETBODY/.test(x.stderr + x.stdout), '名前・中身を出さない')
+    }
+    assert.deepEqual(readdirSync(dir).sort(), ['extra', 'secret-name.txt', 'tree.tsv'])
+    // 対照: 形・シンボリックリンクの失敗では混入の文言を出さない
+    for (const bad of [`${tmp}/other.x`, link]) {
+      const x = run(bash, stub, [...PG, '--dir', bad])
+      assert.equal(x.status, 4)
+      assert.ok(!/以外の項目/.test(x.stderr), bad)
+    }
+    rmSync(join(dir, 'secret-name.txt'))
     // 後始末
     rmSync(join(dir, 'extra'))
     unlinkSync(link)

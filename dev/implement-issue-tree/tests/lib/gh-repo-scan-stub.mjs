@@ -8,6 +8,7 @@
 //     gh pr list [-R repo] --state merged --limit 3 --json headRefOid --jq F   → prs.json（応答は [{headRefOid}, ...]）
 //     gh api [--paginate] repos/…/commits/<sha>/check-runs[?per_page=100&page=N] [--jq F]  → check_<sha>.json の N ページ目（既定 1）
 //     gh api [--paginate] repos/…/labels?per_page=100 [--jq F]                  → labels.json
+//     gh api rate_limit [--jq F]                                                → rate_limit.json（Issue #1021。登録が無ければ 404 相当の失敗）
 //     gh api [--paginate] repos/…/issues?state=open&labels=<ENC>&per_page=100    → issues_<ENC の % を = にした文字列>.json
 //     （旧コマンドの形 `gh api -X GET repos/…/issues -f labels=<L> …` と `repos/…/labels -f per_page=100` も同じ応答に解決する）
 //   応答の登録: JSON（オブジェクト / 配列）か { pages: [[…], …] } か { raw, exit }（そのままの標準出力と終了コード）か { exit }（失敗）。
@@ -35,7 +36,7 @@ for a in "$@"; do
   esac
   case "$a" in
     --jq|-f|-X) prev=$a ;;
-    repos/*) route=$a ;;
+    repos/*|rate_limit) route=$a ;;
   esac
 done
 case "$1" in
@@ -58,6 +59,7 @@ case "$1" in
         [ -n "$pg" ] || pg=1
         if [ -f "$dir/r/\${key}_p$pg.out" ]; then key="\${key}_p$pg"; cap=""; fi
         ;;
+      rate_limit) key="rate_limit" ;;
       */labels|*/labels\\?*) key="labels" ;;
       */issues\\?*) enc=\${route#*labels=}; enc=\${enc%%&*}; key="issues_$(printf '%s' "$enc" | tr '%' '=')" ;;
       */issues) enc=$(printf '%s' "$flab" | jq -sRr @uri); key="issues_$(printf '%s' "$enc" | tr '%' '=')" ;;
@@ -101,7 +103,7 @@ const keyForLabel = (label) => `issues_${uriEncode(label).replace(/%/g, '=')}`
  * @param {{ prs?: any, checkRuns?: Record<string, any>, labels?: any, issues?: Record<string, any> }} routes
  *   prs = pr list の応答（[{headRefOid}] など）、checkRuns = sha → 応答、labels = ラベル一覧の応答、issues = ラベル名 → 応答
  */
-export function makeGhRepoScanStub({ prs, checkRuns = {}, labels, issues = {}, repoView = { owner: { login: 'o' }, name: 'r' } } = {}) {
+export function makeGhRepoScanStub({ prs, checkRuns = {}, labels, rateLimit, issues = {}, repoView = { owner: { login: 'o' }, name: 'r' } } = {}) {
   const dir = trackTmp(mkdtempSync(join(tmpdir(), 'iit-gh-scan-')))
   const bin = join(dir, 'bin')
   mkdirSync(bin)
@@ -136,6 +138,7 @@ export function makeGhRepoScanStub({ prs, checkRuns = {}, labels, issues = {}, r
   // キー <sha>@N は N ページ目だけの応答（失敗の注入など。Issue #809）
   for (const [sha, resp] of Object.entries(checkRuns)) put(`check_${sha.replace('@', '_p')}`, resp)
   put('labels', labels)
+  put('rate_limit', rateLimit)
   for (const [label, resp] of Object.entries(issues)) put(keyForLabel(label), resp)
   return {
     dir,

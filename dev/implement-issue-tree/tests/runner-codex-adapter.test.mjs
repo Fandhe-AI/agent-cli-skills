@@ -113,13 +113,14 @@ test('strictify: 元が任意のキーの説明に「省くときは null」を�
   assert.equal(s.properties.o.properties.x.description, undefined, '入れ子の required のキーには足さない')
 })
 
-test('strictify: ツリー取得の封筒（TREE_SCHEMA）の任意の欄 dir・tsvSha256・page・repo に「省くときは null」が付き、null は戻すときに落ちる', async () => {
+test('strictify: ページ読み（TREE_SCHEMA）の payload はページの封筒の 7 欄が全欄必須で、「省くときは null」が付かず、そのまま戻る（Issue #1020）', async () => {
   const { TREE_SCHEMA } = await importDefinitions(['TREE_SCHEMA'], 'runner-codex-strict')
   const p = strictifySchema(TREE_SCHEMA).properties.payload.properties
-  for (const k of ['dir', 'tsvSha256', 'page', 'repo']) assert.ok(p[k].description.endsWith(`（${OMIT_HINT}）`), `${k}: ${p[k].description}`)
-  for (const k of ['count', 'inputSha256']) assert.ok(!p[k].description.includes(OMIT_HINT), k)
-  const back = JSON.parse(decodeStrictText(TREE_SCHEMA, JSON.stringify({ nonce: 'n', sha256: 's', failure: null, nodes: [], payload: { pages: 1, page: null, dir: null, tsvSha256: null, count: 1, inputSha256: 'a', nodesSha256: 'b', optinSha256: 'c', structSha256: 'd', taskIdSha256: 'e', repo: 'o/r' } })))
-  assert.deepEqual(Object.keys(back.payload).sort(), ['count', 'inputSha256', 'nodesSha256', 'optinSha256', 'pages', 'repo', 'structSha256', 'taskIdSha256'])
+  const keys = ['count', 'inputSha256', 'nodesSha256', 'optinSha256', 'page', 'structSha256', 'taskIdSha256']
+  assert.deepEqual(Object.keys(p).sort(), keys)
+  for (const k of keys) assert.ok(!p[k].description.includes(OMIT_HINT), k)
+  const back = JSON.parse(decodeStrictText(TREE_SCHEMA, JSON.stringify({ nonce: 'n', sha256: 's', failure: null, nodes: [], payload: { page: 2, count: 1, inputSha256: 'a', nodesSha256: 'b', optinSha256: 'c', structSha256: 'd', taskIdSha256: 'e' } })))
+  assert.deepEqual(Object.keys(back.payload).sort(), keys)
 })
 
 test('strictify: ツリー取得（TREE_FETCH_SCHEMA）の envelopeJson は required のまま null を許さず、failure は省略時 null で戻すと落ちる（Issue #893）', async () => {
