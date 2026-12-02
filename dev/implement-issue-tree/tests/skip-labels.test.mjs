@@ -5,7 +5,8 @@
 //   - skipLabels の形式不正は agent を呼ぶ前に起動時エラーで止める。notifyBlocked は boolean だけ。
 //   - ラベルごとにリポジトリ全体の open issue を 1 体の agent で列挙し（scripts/repo-scan.sh --mode skip-labels の封筒を転記させる）、
 //     ホストがツリーのノード番号と突き合わせる。封筒の不一致（nonce・sha256・入力の束縛）は 1 回だけ再試行し、なお取得できないラベルがあれば
-//     open ノードを全て対象外にする（fail-closed）。実スクリプトの実行は repo-scan.test.mjs・repo-scan-host.test.mjs。
+//     ノードごとの処理（キュー構築・状態の初期化・blocked の記録・エージェントの起動）の前にランを停止する（fail-closed。Issue #1021）。
+//     レート制限の申告つきなら復帰まで待って取り直す（待ちの規則は依存宣言の抽出と同じ。skip-labels-rate-limit.test.mjs）。実スクリプトの実行は repo-scan.test.mjs・repo-scan-host.test.mjs。
 //   - 一致した open ノードは blocked（halt に数えない）。ラベルは本人だけに効き子孫へ継承しない。
 //   - dryRun は blocked.skippedLabel と skippedLabels.matched を返し、書き込み系の agent を起動しない。
 //   - notifyBlocked: 待ちがあるときだけルート issue へ 1 回コメントし、本文は整数と固定の文言だけ。
@@ -141,21 +142,12 @@ test('sig は番号の改変・脱落・並べ替えで変わる（転記の誤�
 test('classifySkipLabels: open のノードだけが該当し、複数ラベルに該当すれば先のラベル、ツリー外の番号は無視する', () => {
   const nodes = [node(1, 0), node(2, 1), node(3, 1, { state: 'closed' }), node(4, 1)]
   const byIndex = new Map([[1, [2, 3, 99]], [2, [2, 4]]])
-  const r = D.classifySkipLabels(nodes, ['owner:human', 'owner:joint'], byIndex, [])
+  const r = D.classifySkipLabels(nodes, byIndex, ['owner:human', 'owner:joint'])
   assert.deepEqual([...r.hit], [[2, 'owner:human'], [4, 'owner:joint']])
-  assert.deepEqual(r.unknownLabels, [])
 })
 
-test('classifySkipLabels: 取得できないラベルが 1 つでもあれば open ノードを全て対象外にする（fail-closed）', () => {
-  const nodes = [node(1, 0), node(2, 1), node(3, 1, { state: 'closed' })]
-  const r = D.classifySkipLabels(nodes, ['a', 'b'], new Map([[1, [2]]]), [2])
-  assert.deepEqual([...r.hit], [[1, null], [2, null]])
-  assert.deepEqual(r.unknownLabels, ['b'])
-})
-
-test('skipLabelNote: 該当時は仕様の文言、取得不能時は別の文言', () => {
-  assert.equal(D.skipLabelNote('owner:human', []), '対象外ラベル（owner:human）のため未着手（close するかラベルを外して再実行すると着手する）')
-  assert.match(D.skipLabelNote(null, ['a', 'b']), /対象外ラベル（a, b）の一覧を取得できず未着手/)
+test('skipLabelNote: 該当ラベルの文言（取得不能は停止するので文言を持たない）', () => {
+  assert.equal(D.skipLabelNote('owner:human'), '対象外ラベル（owner:human）のため未着手（close するかラベルを外して再実行すると着手する）')
 })
 
 test('estimateDispatch: skippedLabel は preBlocked に入らず blocked.skippedLabel に数え、下流は downstream', () => {
@@ -321,7 +313,17 @@ test('封筒の不一致（sha256・nonce・入力の束縛）は 1 回だけ再
   }
 })
 
-test('封筒の照合に 2 回とも失敗したら、open ノードを全て待たせて何も着手しない（fail-closed）', async () => {
+// 取得できないときの停止の形: ノードごとのエージェントを 1 回も呼ばず、状態ファイルへも書かない（Issue #1021）
+const assertStoppedEarly = (result, calls, labels, unknown) => {
+  assert.equal(result.stoppedBeforeStart, true)
+  assert.equal(result.reason, 'skip-labels-unavailable')
+  assert.deepEqual(result.skippedLabels, { labels, matched: [], unknown, absent: [] })
+  assert.deepEqual(startedLabels(calls), [], '取得できないのに着手した')
+  const others = labelsOf(calls).filter((l) => !l.startsWith('plan:skip-labels'))
+  assert.ok(!others.some((l) => /^(plan|impl):#|^state:update|^state:init-all|^notify-blocked/.test(l)), `ノードごとの処理を起動した: ${others.join(',')}`)
+}
+
+test('封筒の照合に 2 回とも失敗したら、ノードごとの処理の前に停止して何も着手しない（fail-closed）', async () => {
   const labels = ['owner:human']
   for (const broken of [(prompt) => ({ ...skipLabelsReply(prompt, { entries: [{ i: 1, numbers: [] }] }), sha256: '0'.repeat(64) }), () => null]) {
     const { result, calls, logs } = await runScript({
@@ -330,10 +332,10 @@ test('封筒の照合に 2 回とも失敗したら、open ノードを全て待
       override: (label, opts, prompt) => (label.startsWith('plan:skip-labels') ? broken(prompt) : undefined),
     })
     assert.deepEqual(labelsOf(calls).filter((l) => l.startsWith('plan:skip-labels')), ['plan:skip-labels', 'plan:skip-labels-retry'])
-    assert.deepEqual(startedLabels(calls), [], '取得できないのに着手した')
-    assert.deepEqual(result.skippedLabels, { labels, matched: [1, 2, 3], unknown: ['owner:human'], absent: [] })
+    assertStoppedEarly(result, calls, labels, ['owner:human'])
+    assert.deepEqual(result.retry, { rateLimited: false, resetAt: '', waitSeconds: null })
+    assert.match(result.message, /原因: 取得の失敗/)
     assert.ok(logs.some((m) => m.includes('出力封筒の照合に失敗した（sha256）') || m.includes('出力封筒の照合に失敗した（missing）')))
-    for (const n of [1, 2, 3]) assert.equal(result.done.find((r) => r.issue === n).status, 'blocked')
   }
 })
 
@@ -352,7 +354,7 @@ test('呼び出しごとに nonce が違う（再試行の nonce は 1 回目と
   assert.notEqual(nonces[0], nonces[1])
 })
 
-test('欠落したラベルだけでも再試行は 1 回で、なお取れなければ open ノードを全て待たせる（fail-closed）', async () => {
+test('欠落したラベルだけでも再試行は 1 回で、なお取れなければ停止する（fail-closed）', async () => {
   const labels = ['owner:human', 'owner:joint']
   const { result, calls } = await runScript({
     args: ARGS({ skipLabels: labels }),
@@ -363,11 +365,31 @@ test('欠落したラベルだけでも再試行は 1 回で、なお取れな�
     },
   })
   assert.deepEqual(labelsOf(calls).filter((l) => l.startsWith('plan:skip-labels')), ['plan:skip-labels', 'plan:skip-labels-retry'])
-  assert.deepEqual(startedLabels(calls), [], '取得できないのに着手した')
-  assert.deepEqual(result.skippedLabels, { labels, matched: [1, 2, 3], unknown: ['owner:joint'], absent: [] })
-  for (const n of [1, 2, 3]) assert.equal(result.done.find((r) => r.issue === n).status, 'blocked')
-  assert.match(result.done.find((r) => r.issue === 2).note, /対象外ラベル（owner:joint）の一覧を取得できず未着手/)
-  assert.equal(result.halted, null)
+  assertStoppedEarly(result, calls, labels, ['owner:joint'])
+  assert.match(result.message, /owner:joint/)
+})
+
+test('dryRun でも取得できなければ同じ停止になる（一覧が無い見積りを全件 blocked として返さない）', async () => {
+  const labels = ['owner:human']
+  const { result, calls } = await runScript({
+    args: ARGS({ skipLabels: labels, dryRun: true }),
+    leaves: [2, 3],
+    override: (label) => (label.startsWith('plan:skip-labels') ? { entries: [] } : undefined),
+  })
+  assertStoppedEarly(result, calls, labels, ['owner:human'])
+  assert.equal(result.dryRun, true)
+})
+
+test('大きいツリー（葉 300 件）で一覧の取得が常に失敗しても、ノードに比例してエージェントを呼ばずに止まる（Issue #1021 の受け入れ）', async () => {
+  const labels = ['owner:human']
+  const leaves = Array.from({ length: 300 }, (_, k) => k + 2)
+  const { result, calls } = await runScript({
+    args: ARGS({ skipLabels: labels }),
+    leaves,
+    override: (label) => (label.startsWith('plan:skip-labels') ? { entries: [] } : undefined),
+  })
+  assertStoppedEarly(result, calls, labels, ['owner:human'])
+  assert.ok(calls.length < 20, `エージェントを ${calls.length} 回呼んだ: ${labelsOf(calls).join(',')}`)
 })
 
 test('agent の例外が続いても fail-closed（着手しない）', async () => {
@@ -379,8 +401,7 @@ test('agent の例外が続いても fail-closed（着手しない）', async ()
       return undefined
     },
   })
-  assert.deepEqual(startedLabels(calls), [])
-  assert.deepEqual(result.skippedLabels.unknown, ['owner:human'])
+  assertStoppedEarly(result, calls, ['owner:human'], ['owner:human'])
 })
 
 // --- dryRun ---
@@ -546,18 +567,24 @@ const batchEntries = (calls) => calls
   .flatMap((c) => c.prompt.split('\n').filter((l) => l.startsWith('[{"numbers"')).flatMap((l) => JSON.parse(l)))
 const batchNumbers = (calls) => batchEntries(calls).flatMap((e) => e.numbers)
 
-for (const [name, o] of [['対象外ラベル', {}], ['取得失敗の fail-closed', { failClosed: true }]]) {
-  test(`${name}: 保存状態が merged（pr・branch あり）で open のノードは、一括書き込みに含めない`, async () => {
-    const { result, calls } = await withSaved({ status: 'merged', branch: 'feat/2-x', pr: 77 }, o)
-    assert.ok(!batchNumbers(calls).includes(2), `merged の #2 を書いた: ${JSON.stringify(batchEntries(calls))}`)
-    assert.equal(result.done.find((r) => r.issue === 2).status, 'blocked', 'このランでは着手しない')
-    assert.equal(startedLabels(calls).filter((l) => l.endsWith('#2')).length, 0)
-  })
-  test(`${name}: 保存状態が closed で open のノードも、一括書き込みに含めない`, async () => {
-    const { calls } = await withSaved({ status: 'closed', pr: 0 }, o)
-    assert.ok(!batchNumbers(calls).includes(2), `closed の #2 を書いた: ${JSON.stringify(batchEntries(calls))}`)
-  })
-}
+test('対象外ラベル: 保存状態が merged（pr・branch あり）で open のノードは、一括書き込みに含めない', async () => {
+  const { result, calls } = await withSaved({ status: 'merged', branch: 'feat/2-x', pr: 77 })
+  assert.ok(!batchNumbers(calls).includes(2), `merged の #2 を書いた: ${JSON.stringify(batchEntries(calls))}`)
+  assert.equal(result.done.find((r) => r.issue === 2).status, 'blocked', 'このランでは着手しない')
+  assert.equal(startedLabels(calls).filter((l) => l.endsWith('#2')).length, 0)
+})
+test('対象外ラベル: 保存状態が closed で open のノードも、一括書き込みに含めない', async () => {
+  const { calls } = await withSaved({ status: 'closed', pr: 0 })
+  assert.ok(!batchNumbers(calls).includes(2), `closed の #2 を書いた: ${JSON.stringify(batchEntries(calls))}`)
+})
+test('取得失敗の停止: 保存状態があっても状態ファイルへ何も書かない（一括書き込み・初期化を起動しない）', async () => {
+  for (const saved of [{ status: 'merged', branch: 'feat/2-x', pr: 77 }, { status: 'closed', pr: 0 }]) {
+    const { result, calls } = await withSaved(saved, { failClosed: true })
+    assert.equal(result.stoppedBeforeStart, true)
+    assert.deepEqual(batchEntries(calls), [])
+    assert.ok(!labelsOf(calls).some((l) => /^state:(update|init-all)/.test(l)), labelsOf(calls).join(','))
+  }
+})
 
 test('保存状態が blocked・pr>0（再開情報としては無効な branch なし）のノードを対象外にしても、書き込む patch に pr:0 を入れない', async () => {
   const { calls } = await withSaved({ status: 'blocked', note: 'old', pr: 77 })
@@ -639,7 +666,7 @@ test('起動行の --numbers はツリーの open ノードの番号（昇順・
   assert.deepEqual(result.skippedLabels.matched, [12])
 })
 
-test('ノード番号の集合を束縛しない封筒（--numbers 無しの旧い入力・別の集合）は入力の束縛で拒否され、取得できなかったラベルとして全 open ノードを待たせる', async () => {
+test('ノード番号の集合を束縛しない封筒（--numbers 無しの旧い入力・別の集合）は入力の束縛で拒否され、取得できなかったラベルとして停止する', async () => {
   for (const numbers of [null, '1,2']) {
     const { result, logs } = await runScript({
       args: ARGS({ skipLabels: ['a'] }),
@@ -651,8 +678,8 @@ test('ノード番号の集合を束縛しない封筒（--numbers 無しの旧�
         return makeEnvelope(c.nonce, { absent: [], entries: [{ i: 1, numbers: [] }], failed: [], inputSha256: D.sha256Hex(['repo-scan', 'skip-labels', c.repo, ...rest].join('\n')) })
       },
     })
+    assert.equal(result.stoppedBeforeStart, true, String(numbers))
     assert.deepEqual(result.skippedLabels.unknown, ['a'], String(numbers))
-    assert.deepEqual(result.skippedLabels.matched, [1, 2, 3], String(numbers))
     assert.ok(logs.some((m) => m.includes('出力封筒の照合に失敗した（input）')), String(numbers))
   }
 })

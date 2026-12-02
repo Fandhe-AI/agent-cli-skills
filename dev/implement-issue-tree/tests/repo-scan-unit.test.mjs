@@ -124,7 +124,7 @@ const CASES = [
   ['JSON: 空の配列', 'rs_json_slugs', '', '', '', 0, '[]'],
   // payload
   ['payload: external-checks はキー昇順', 'rs_payload_external', '["a"]', '3', '1', 0, '{"apps":["a"],"dropped":0,"errs":1,"inputSha256":"h","prs":3}'],
-  ['payload: skip-labels はキー昇順', 'rs_payload_skip', '[2]', '[{"i":1,"numbers":[3]}]', '[3]', 0, '{"absent":[2],"entries":[{"i":1,"numbers":[3]}],"failed":[3],"inputSha256":"h"}'],
+  ['payload: skip-labels はキー昇順', 'rs_payload_skip', '[2]', '[{"i":1,"numbers":[3]}]', '[3]', 0, '{"absent":[2],"entries":[{"i":1,"numbers":[3]}],"failed":[3],"inputSha256":"h","rateLimited":0,"resetAt":"","waitSeconds":0}'],
   // 入力の束縛
   ['束縛: external-checks（repo なし）', 'input_sha', 'external-checks', '', '', 0, repoScanInputSha256('external-checks', '')],
   ['束縛: external-checks（repo あり）', 'input_sha', 'external-checks', 'Fandhe-AI/x', '', 0, repoScanInputSha256('external-checks', 'Fandhe-AI/x')],
@@ -140,7 +140,7 @@ export LC_ALL
 . "$2" || exit 9
 rs_payload_external '["a"]' 3 1 0 h
 printf '\\n'
-rs_payload_skip '[2]' '[{"i":1,"numbers":[3]}]' '[3]' h
+rs_payload_skip '[2]' '[{"i":1,"numbers":[3]}]' '[3]' h 0 '' 0
 printf '\\n'
 rs_input_sha skip-labels Fandhe-AI/x 'owner:human' '人手 x' 'it'"'"'s'
 printf '\\n'
@@ -166,7 +166,7 @@ for (const bash of availableBashes()) {
     assert.equal(r.status, 0, r.stderr)
     const [pe, ps, i1, i2] = r.stdout.split('\n')
     assert.equal(pe, '{"apps":["a"],"dropped":0,"errs":1,"inputSha256":"h","prs":3}')
-    assert.equal(ps, '{"absent":[2],"entries":[{"i":1,"numbers":[3]}],"failed":[3],"inputSha256":"h"}')
+    assert.equal(ps, '{"absent":[2],"entries":[{"i":1,"numbers":[3]}],"failed":[3],"inputSha256":"h","rateLimited":0,"resetAt":"","waitSeconds":0}')
     assert.equal(i1, repoScanInputSha256('skip-labels', 'Fandhe-AI/x', ['owner:human', '人手 x', "it's"]), '残りの欄を順に連結する（skip-labels のスクリプトは numbers を先頭に渡す）')
     assert.equal(i2, repoScanInputSha256('skip-labels', '', ['a']))
     // 正規形は JSON として読め、キーが昇順である
@@ -174,6 +174,21 @@ for (const bash of availableBashes()) {
       const keys = Object.keys(JSON.parse(line))
       assert.deepEqual(keys, [...keys].sort())
     }
+  })
+
+  test(`[${bash}] repo-scan-lib: rs_parse_rate は残り 0 で形が正しいときだけ rateLimited を立て、崩れた出力は 0 へ倒し、1 日超は 86400 へ丸める（Issue #1021）`, () => {
+    const drv = `
+set -u
+. "$1" || exit 9
+. "$2" || exit 9
+T=$(printf '\\t')
+for line in "0\${T}2030-01-01T00:00:00Z\${T}42" "0\${T}2030-01-01T00:00:00Z\${T}230627426500" "5\${T}2030-01-01T00:00:00Z\${T}42" "0\${T}garbage\${T}42" "0\${T}2030-01-01T00:00:00Z\${T}-1" "0\${T}2030-01-01T00:00:00Z" "" "0\${T}2030-01-01T00:00:00Z\${T}007"; do
+  rs_parse_rate "$line"; printf '%s|%s|%s;' "$RS_RATE_LIMITED" "$RS_RATE_RESET_AT" "$RS_RATE_WAIT"
+done
+`
+    const r = spawnSync(bash, ['-c', drv, 'driver', SIGNED, LIB], { encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stdout, '1|2030-01-01T00:00:00Z|42;1|2030-01-01T00:00:00Z|86400;0||0;0||0;0||0;0||0;0||0;1|2030-01-01T00:00:00Z|7;')
   })
 
   test(`[${bash}] repo-scan-lib: LC_ALL=C のとき slug の判定は ASCII の小文字英数字とハイフンだけ（大文字・全角・アクセント付きは不可）`, () => {

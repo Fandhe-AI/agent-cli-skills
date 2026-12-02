@@ -2416,11 +2416,14 @@ return`ツリー外の前提イシュー ${Os(a)} が open のため未着手（
 
 
 const TY={type:'array',items:f7}
-const gM=_x(kQ(['absent','entries','failed','inputSha256'],{
+const gM=_x(kQ(['absent','entries','failed','inputSha256','rateLimited','resetAt','waitSeconds'],{
 absent:TY,
 entries:{type:'array',items:kQ(['i','numbers'],{i:f7,numbers:TY})},
 failed:TY,
 inputSha256:dv,
+rateLimited:f7,
+resetAt:dv,
+waitSeconds:f7,
 }))
 
 function xu(a,b,c=[]){
@@ -2456,23 +2459,60 @@ const g=new Map(d.filter((e)=>c.has(e.i)).map((e)=>[e.i,e.numbers]))
 return{byIndex:g,absent:p.absent.filter((i)=>c.has(i)),missing:a.filter((i)=> !g.has(i))}
 }
 
-function gU(a,b,c,d){
-const e=a.filter((n)=>n.state==='open').map((n)=>n.number)
-const f=new Map()
-if(d.length>0){
-for(const n of e)f.set(n,null)
-return{hit:f,unknownLabels:d.map((i)=>b[i- 1])}
-}
-for(const[i,a]of[...c].sort((a,b)=>a[0]-b[0])){
+function gU(a,b,c){
+const d=a.filter((n)=>n.state==='open').map((n)=>n.number)
+const e=new Map()
+for(const[i,a]of[...b].sort((a,b)=>a[0]-b[0])){
 const s=new Set(a)
-for(const n of e)if(s.has(n)&& !f.has(n))f.set(n,b[i- 1])
+for(const n of d)if(s.has(n)&& !e.has(n))e.set(n,c[i- 1])
 }
-return{hit:f,unknownLabels:[]}
+return{hit:e}
 }
-function VH(a,b){
-return a===null
-?`対象外ラベル（${b.map(c0).join(', ')}）の一覧を取得できず未着手（再実行で再取得する）`
-:`対象外ラベル（${c0(a)}）のため未着手（close するかラベルを外して再実行すると着手する）`
+function VH(a){
+return`対象外ラベル（${c0(a)}）のため未着手（close するかラベルを外して再実行すると着手する）`
+}
+
+
+
+async function vo(a,b,c,d=typeof setTimeout==='function'?(a)=>new Promise((r)=>setTimeout(r,a)):null){
+const e=new Map()
+const f=new Set()
+let g=a.map((_,k)=>k+ 1)
+let h=null
+let i=0
+let j=0
+for(let k=1;k<=2&&g.length>0&&b;){
+h=null
+try{
+
+const d=bL(`skip-labels:${k}:${i}:${b}:${g.join(',')}`)
+const j=await agent(c1(a,d,b,c),{label:`plan:skip-labels${i++ > 0 ? '-retry' : ''}`,phase:'Tree',model:'haiku',effort:'low',schema:gM})
+const l=ut(j,d,xu('skip-labels',b,[c, ...a]))
+if(!l.ok){
+log(`⚠️ 対象外ラベルの取得（${k} 回目）を破棄した: 出力封筒の照合に失敗した（${l.reason}）`)
+k++
+continue
+}
+
+h=rJ({rateLimited:l.payload.rateLimited===1,waitSeconds:l.payload.waitSeconds,resetAt:l.payload.resetAt})
+const r=b2(g,l.payload,a.length)
+for(const[i,a]of r.byIndex)e.set(i,a)
+g=r.missing
+for(const i of r.absent)f.add(i)
+}catch(e){
+log(`⚠️ 対象外ラベルの取得（${k} 回目）を破棄した: ${As(e)}`)
+}
+if(g.length>0&&h){
+if(!d||j>=H1||(h.waitSeconds??0)>zi)break
+j++
+const a=Math.max((h.waitSeconds??60)+ 5,30)
+log(`⚠️ GitHub API のレート制限のため ${a} 秒待って対象外ラベルの取得を再試行する（復帰 ${h.resetAt || '不明'}）`)
+await d(a*1000)
+continue
+}
+k++
+}
+return{byIndex:e,absent:f,pending:g,rate:g.length>0?h:null}
 }
 
 function Sj(a,w){
@@ -4070,20 +4110,20 @@ return''
 
 
 const aG={
-'measure-residual-bytes.sh':'48ed528286cc43be2210a1c7ca3ef2cddd05fcacaeb4e9855aef27be3f361644',
-'measure-free-disk.sh':'53daf5e895d6740ab05943c5aa072db4d506682e41b0978c2f58cb2676fd68df',
-'observe-pr.sh':'af7a1d2163056640b2b6afe39f12d5867c65c850be9bd78e56b21b231d9be39a',
-'base-merge.sh':'39697870719ca69406d532ba089da1d06ec370715ef9c1cf2fc268294a98263b',
-'pr-push.sh':'ca1784188371a707c4f495a2d8ea81a3722a81d2e6c5f2c80cdf37ccfafc7dce',
-'reply-resolve.sh':'4338c76397dcfcb734cdabf6398062446c13309707e1ae9f41653a3507f61d07',
-'state.sh':'96eda67154d96e9160a303c88aed6fcf4b58ad214360d0c509d47ee7ae23bdca',
-'merge-gate.sh':'f42e6fd18b177d9510051a6b3a80bf2f52495ed63d789020b3c7a2c7d618b042',
-'worktree-remove.sh':'3de202e32fa3576fafcd6b8471a6ee7614b9645cddc23ce28754c6eb8faa9f59',
-'recover-prep.sh':'ad4e0d87dcef919117c610405dd27d467b35f239a3a4a94a0bc34f3035487d8a',
-'fetch-tree.sh':'bbb6b672d64834dafbe81dc98c97ca59f90ae97dbbb97d1d12140a62fddbeb0e',
-'declared-deps.sh':'9494b65aa2f6db3bbbf967ae9cce20ac8e11821332421a4019ee024bda777399',
-'repo-scan.sh':'2a1ca982d54a92aa6a8f6600bba6e99597a545ae3531f44143fee8427f8bb964',
-'human-result.sh':'3f8e6589bfe4777239473352bf7101fa65f56f8cac60bee897657abf91108864',
+'measure-residual-bytes.sh':'1bb59501a803aa669d287c02e0c12fad6431b1fa2c9e6d139022e3d291040707',
+'measure-free-disk.sh':'f40a8963156ef6f26ad315f9b5e9d2165ce3224906bdfea3b7506f1a8e509779',
+'observe-pr.sh':'a24dcfdbbdbe00a0eeb8553fd44688db9a2861151d699eb507876c37a95cc75e',
+'base-merge.sh':'75c76f2fe0ad8057d5b44dbb29f7e12af3ce5e1f32872ca5d9ba1bd8d360c759',
+'pr-push.sh':'cce64c908f98e8aee04c6a69595325b4c9fd88693e60d841e52609393aacf4a8',
+'reply-resolve.sh':'2572eaae202e3930bb9bc92934c944516243c1860cd3c2bd5f5f1269ff3e1894',
+'state.sh':'0f3c35d7ff6d6cb4ecbe7bcb601d7b9b05e29be1a91dfbf8b352350e6b5b5fcf',
+'merge-gate.sh':'f8c4553e2cb182f2c268f9f31dc7cd23d325b59d96938c8fda6017b6797bd9b0',
+'worktree-remove.sh':'b73439abd4749079947be44c67efd424be614c89d19257d68ad778b854c7050b',
+'recover-prep.sh':'d8c933dbfdb1243fbfb1d55dd79e56a003c8b9c5060018318f1b5fec2d117d14',
+'fetch-tree.sh':'93ee0d7adb112285c660a8929ea51238b9798d28e99a23cd58efeede599f9cce',
+'declared-deps.sh':'b4de6b8b78861474e155b2f5a2e7997d0b2860f4e043180682e60b6d21e89d76',
+'repo-scan.sh':'041bb383e914497666ae0343d0576a33859c847d6ae9753d3c32ed3f05a08c0f',
+'human-result.sh':'873b7eb3c1649d7875f7e74b9daacb950bd65d3539f5c123e6b5c04ef922efab',
 }
 
 
@@ -6889,36 +6929,22 @@ const Ud={labels:RL??[],matched:[],unknown:[],absent:[]}
 
 const xD=Pc.nodes.filter((n)=>n.state==='open').map((n)=>n.number).sort((a,b)=>a-b).join(',')
 if(RL&&xD){
-const a=new Map()
-const b=new Set()
-let c=RL.map((_,k)=>k+ 1)
-for(let d=1;d<=2&&c.length>0&&Km;d++){
-try{
+const f=await vo(RL,Km,xD)
+if(f.pending.length>0){
 
-const e=bL(`skip-labels:${d}:${Km}:${c.join(',')}`)
-const f=await agent(c1(RL,e,Km,xD),{label:`plan:skip-labels${d > 1 ? '-retry' : ''}`,phase:'Tree',model:'haiku',effort:'low',schema:gM})
-const g=ut(f,e,xu('skip-labels',Km,[xD, ...RL]))
-if(!g.ok){
-log(`⚠️ 対象外ラベルの取得（${d} 回目）を破棄した: 出力封筒の照合に失敗した（${g.reason}）`)
-continue
+const a=f.pending.map((i)=>c0(RL[i- 1]))
+const b={rateLimited:f.rate!==null,resetAt:f.rate?.resetAt??'',waitSeconds:f.rate?.waitSeconds??null}
+const c=b.rateLimited?`GitHub API のレート制限（復帰 ${b.resetAt || '不明'}・復帰まで ${b.waitSeconds ?? '不明'} 秒）`:Km?'取得の失敗（原因を特定できない。secondary rate limit を含み得る）':'対象リポジトリを特定できない'
+const d=`対象外ラベル ${a.join(', ')} の一覧を取得できないため、ノードごとの処理の前に停止した（原因: ${c}）。一覧が無いまま対象外ラベルのノードに着手しない。復帰後に同じ args で再実行すること`
+log(`⚠️ ${d}`)
+return{stoppedBeforeStart:true,dryRun:ML,parent:_0,baseBranch:I$,reason:'skip-labels-unavailable',message:d,retry:b,skippedLabels:{labels:RL,matched:[],unknown:a,absent:[]}}
 }
-const r=b2(c,g.payload,RL.length)
-for(const[i,b]of r.byIndex)a.set(i,b)
-c=r.missing
-for(const i of r.absent)b.add(i)
-}catch(e){
-log(`⚠️ 対象外ラベルの取得（${d} 回目）を破棄した: ${As(e)}`)
-}
-}
-const d=gU(Pc.nodes,RL,a,c)
-for(const[n,l]of d.hit)y4.set(n,l)
-Ud.matched=[...d.hit.keys()].sort((a,b)=>a-b)
-Ud.unknown=d.unknownLabels
-Ud.absent=[...b].sort((a,b)=>a-b).map((i)=>c0(RL[i- 1]))
-if(b.size>0)log(`⚠️ 対象外ラベル ${Ud.absent.join(', ')} はリポジトリに存在しない（typo か未作成）`)
-log(d.unknownLabels.length>0
-?`⚠️ 対象外ラベル ${d.unknownLabels.map(c0).join(', ')} の一覧を取得できず、open ノード ${d.hit.size} 件を全て待たせる（fail-closed）`
-:`対象外ラベルの open ノード: ${Os([...d.hit.keys()])}`)
+const c=gU(Pc.nodes,f.byIndex,RL)
+for(const[n,l]of c.hit)y4.set(n,l)
+Ud.matched=[...c.hit.keys()].sort((a,b)=>a-b)
+Ud.absent=[...f.absent].sort((a,b)=>a-b).map((i)=>c0(RL[i- 1]))
+if(f.absent.size>0)log(`⚠️ 対象外ラベル ${Ud.absent.join(', ')} はリポジトリに存在しない（typo か未作成）`)
+log(`対象外ラベルの open ノード: ${Os([...c.hit.keys()])}`)
 }
 
 const be=new Map()
@@ -9166,7 +9192,7 @@ const b=or[String(a.number)]??{}
 
 const c=y4.get(a.number)
 if(c!==undefined){
-const b=VH(c,Ud.unknown)
+const b=VH(c)
 v_({issue:a.number,reason:b,status:'blocked'})
 lH.add(a.number)
 To.push({number:a.number,note:b})

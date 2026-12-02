@@ -2416,11 +2416,14 @@ function outOfTreeBlockNote(deps) {
 // 取得は scripts/repo-scan.sh --mode skip-labels（以前はプロンプトに埋め込んだ gh + jq のコマンドをエージェントが転記して実行していた）。エージェントは起動行を実行して封筒（nonce・payload・sha256）を転記するだけで、ホストは封筒を再計算して照合する（verifySignedOutput）。payload の inputSha256 はラベルの並び・repo・ノード番号の集合を束縛する（添字がラベルの意味を決めるため。転記でラベルが欠けたり入れ替わったりした出力を別のラベルの結果として採らない）。
 // 失敗は payload.failed の添字（entries に含めない）。ラベル一覧を取得できなかったときは absent を判定しない。
 const INT_ARRAY_SCHEMA = { type: 'array', items: SV_INT }
-const SKIP_LABELS_SCHEMA = signedOutputSchema(obj(['absent', 'entries', 'failed', 'inputSha256'], {
+const SKIP_LABELS_SCHEMA = signedOutputSchema(obj(['absent', 'entries', 'failed', 'inputSha256', 'rateLimited', 'resetAt', 'waitSeconds'], {
     absent: INT_ARRAY_SCHEMA,
     entries: { type: 'array', items: obj(['i', 'numbers'], { i: SV_INT, numbers: INT_ARRAY_SCHEMA }) },
     failed: INT_ARRAY_SCHEMA,
     inputSha256: SV_STR,
+    rateLimited: SV_INT,
+    resetAt: SV_STR,
+    waitSeconds: SV_INT,
   }))
 // repo-scan.sh の入力の束縛（scripts/lib/repo-scan-lib.sh の rs_input_sha と同じ定義）。mode は external-checks か skip-labels。rest は skip-labels の [ノード番号のカンマ区切り, ...ラベル]（Issue #807）
 function repoScanInputSha256(mode, repo, rest = []) {
@@ -2455,24 +2458,61 @@ function collectSkipLabelEntries(requested, p, total) {
   const byIndex = new Map(es.filter((e) => want.has(e.i)).map((e) => [e.i, e.numbers]))
   return { byIndex, absent: p.absent.filter((i) => want.has(i)), missing: requested.filter((i) => !byIndex.has(i)) }
 }
-// 対象外にする open ノードを決める。戻り値 hit: Map<番号, ラベル | null>。1 つでも取得できなかったラベルがあれば、どのノードがそのラベルを持つか分からないため open ノードを全て対象外（label = null）にする。
-function classifySkipLabels(nodes, labels, byIndex, missing) {
+// 対象外にする open ノードを決める。戻り値 hit: Map<番号, ラベル>。全ラベルの一覧を取得できた場合だけ呼ぶ（取得できなければ駆動部がノードごとの処理の前に停止する。Issue #1021）。
+function classifySkipLabels(nodes, byIndex, labels) {
   const open = nodes.filter((n) => n.state === 'open').map((n) => n.number)
   const hit = new Map()
-  if (missing.length > 0) {
-    for (const n of open) hit.set(n, null)
-    return { hit, unknownLabels: missing.map((i) => labels[i - 1]) }
-  }
   for (const [i, nums] of [...byIndex].sort((a, b) => a[0] - b[0])) {
     const s = new Set(nums)
     for (const n of open) if (s.has(n) && !hit.has(n)) hit.set(n, labels[i - 1])
   }
-  return { hit, unknownLabels: [] }
+  return { hit }
 }
-function skipLabelNote(label, unknownLabels) {
-  return label === null
-    ? `対象外ラベル（${unknownLabels.map(sanitize).join(', ')}）の一覧を取得できず未着手（再実行で再取得する）`
-    : `対象外ラベル（${sanitize(label)}）のため未着手（close するかラベルを外して再実行すると着手する）`
+function skipLabelNote(label) {
+  return `対象外ラベル（${sanitize(label)}）のため未着手（close するかラベルを外して再実行すると着手する）`
+}
+// 対象外ラベルの一覧を取得する（Issue #1021）。1 回再試行しても取れないラベルが残れば pending に残して返す（呼び出し側はノードごとの処理の前に停止する）。
+// 取得できなかった原因が API 上限（封筒の rateLimited。repo-scan.sh が失敗時に rate_limit を 1 回引いて申告する）なら、依存宣言の抽出と同じ規則（RATE_LIMIT_MAX_WAIT_S・RATE_LIMIT_MAX_WAITS）で復帰まで待って取り直す。
+// 待機は通常の再試行（2 回）を消費しない。sleep が無い環境・待ち上限超過・待ち回数の上限では待たずに返す。戻り値 rate は最後の回の申告（取得できたら null）。
+async function fetchSkipLabelSets(labels, repo, nums, sleep = typeof setTimeout === 'function' ? (ms) => new Promise((r) => setTimeout(r, ms)) : null) {
+  const byIndex = new Map()
+  const absent = new Set()
+  let pending = labels.map((_, k) => k + 1)
+  let rate = null
+  let calls = 0
+  let waits = 0
+  for (let attempt = 1; attempt <= 2 && pending.length > 0 && repo;) {
+    rate = null
+    try {
+      // 呼び出しごとの nonce（試行・呼び出し回数・依頼する添字で変える。前回の封筒を実行せず流用しても受理されない）。封筒の照合に通らない転記は契約違反としてこの回を破棄する
+      const nonce = boundaryNonce(`skip-labels:${attempt}:${calls}:${repo}:${pending.join(',')}`)
+      const reply = await agent(skipLabelsPrompt(labels, nonce, repo, nums), { label: `plan:skip-labels${calls++ > 0 ? '-retry' : ''}`, phase: 'Tree', model: 'haiku', effort: 'low', schema: SKIP_LABELS_SCHEMA })
+      const signed = verifySignedOutput(reply, nonce, repoScanInputSha256('skip-labels', repo, [nums, ...labels]))
+      if (!signed.ok) {
+        log(`⚠️ 対象外ラベルの取得（${attempt} 回目）を破棄した: 出力封筒の照合に失敗した（${signed.reason}）`)
+        attempt++
+        continue
+      }
+      // 申告は封筒の照合に通った payload だけから読む。rateLimited は 1 だけを真とし、resetAt・waitSeconds は parseRateLimit が形を検査する（不正は無視）
+      rate = parseRateLimit({ rateLimited: signed.payload.rateLimited === 1, waitSeconds: signed.payload.waitSeconds, resetAt: signed.payload.resetAt })
+      const r = collectSkipLabelEntries(pending, signed.payload, labels.length)
+      for (const [i, ns] of r.byIndex) byIndex.set(i, ns)
+      pending = r.missing
+      for (const i of r.absent) absent.add(i)
+    } catch (e) {
+      log(`⚠️ 対象外ラベルの取得（${attempt} 回目）を破棄した: ${errText(e)}`)
+    }
+    if (pending.length > 0 && rate) {
+      if (!sleep || waits >= RATE_LIMIT_MAX_WAITS || (rate.waitSeconds ?? 0) > RATE_LIMIT_MAX_WAIT_S) break
+      waits++
+      const waitS = Math.max((rate.waitSeconds ?? 60) + 5, 30)
+      log(`⚠️ GitHub API のレート制限のため ${waitS} 秒待って対象外ラベルの取得を再試行する（復帰 ${rate.resetAt || '不明'}）`)
+      await sleep(waitS * 1000)
+      continue
+    }
+    attempt++
+  }
+  return { byIndex, absent, pending, rate: pending.length > 0 ? rate : null }
 }
 // 待機中の issue をルート issue へ知らせるコメントのプロンプト（opt-in。lowFindingsCommentPrompt と同じ型）。本文は整数と固定の文言だけで組み、外部由来の文字列（issue 本文・タイトル・ラベル名）は入れない。
 function notifyBlockedPrompt(root, w) {
@@ -6883,42 +6923,28 @@ const rejectedPrereqs = new Set()
   if (requested.length > 0) log(`ツリー外の前提イシュー: open ${outOfTreeDeps.open.length} 件${outOfTreeDeps.open.length > 0 ? `（${outOfTreeDeps.open.map((d) => `#${d}`).join(', ')}）` : ''}・closed ${outOfTreeDeps.closed.length} 件・取得不能 ${outOfTreeDeps.unknown.length} 件`)
 }
 
-// 対象外ラベル（args.skipLabels。Issue #720）の open ノードを毎ラン取得する（状態ファイルへは保存しない。 dryRun でも読み取りとして行う）。未指定なら agent を 1 回も呼ばない。1 回再試行しても取得できないラベルがあれば、open ノードを全て対象外にする（fail-closed。classifySkipLabels）。適用は実行キュー構築後の closed ループ。
+// 対象外ラベル（args.skipLabels。Issue #720）の open ノードを毎ラン取得する（状態ファイルへは保存しない。 dryRun でも読み取りとして行う）。未指定なら agent を 1 回も呼ばない。取得できないラベルがあれば（レート制限なら復帰まで待って取り直した後も）、ノードごとの処理の前にランを停止する（fail-closed。fetchSkipLabelSets・Issue #1021）。適用は実行キュー構築後の closed ループ。
 const skipLabelHit = new Map()
 const skippedLabels = { labels: skipLabelsInput ?? [], matched: [], unknown: [], absent: [] }
 // スクリプトへ渡すツリーの open ノードの番号（昇順のカンマ区切り。Issue #807）。スクリプトはこの集合との交わりだけを返し、入力の束縛にも入れる（リポジトリ全体の数千件で封筒の上限を超え、全 open ノードが待機になる経路を塞ぐ）。classifySkipLabels も open ノードとしか突き合わせない。open ノードが無ければ待たせる対象も無いので呼ばない
 const skipNums = tree.nodes.filter((n) => n.state === 'open').map((n) => n.number).sort((a, b) => a - b).join(',')
 if (skipLabelsInput && skipNums) {
-  const byIndex = new Map()
-  const absent = new Set()
-  let pending = skipLabelsInput.map((_, k) => k + 1)
-  for (let attempt = 1; attempt <= 2 && pending.length > 0 && scanRepo; attempt++) {
-    try {
-      // 呼び出しごとの nonce（試行・依頼する添字で変える。前回の封筒を実行せず流用しても受理されない）。封筒の照合に通らない転記は契約違反としてこの回を破棄する
-      const nonce = boundaryNonce(`skip-labels:${attempt}:${scanRepo}:${pending.join(',')}`)
-      const reply = await agent(skipLabelsPrompt(skipLabelsInput, nonce, scanRepo, skipNums), { label: `plan:skip-labels${attempt > 1 ? '-retry' : ''}`, phase: 'Tree', model: 'haiku', effort: 'low', schema: SKIP_LABELS_SCHEMA })
-      const signed = verifySignedOutput(reply, nonce, repoScanInputSha256('skip-labels', scanRepo, [skipNums, ...skipLabelsInput]))
-      if (!signed.ok) {
-        log(`⚠️ 対象外ラベルの取得（${attempt} 回目）を破棄した: 出力封筒の照合に失敗した（${signed.reason}）`)
-        continue
-      }
-      const r = collectSkipLabelEntries(pending, signed.payload, skipLabelsInput.length)
-      for (const [i, nums] of r.byIndex) byIndex.set(i, nums)
-      pending = r.missing
-      for (const i of r.absent) absent.add(i)
-    } catch (e) {
-      log(`⚠️ 対象外ラベルの取得（${attempt} 回目）を破棄した: ${errText(e)}`)
-    }
+  const f = await fetchSkipLabelSets(skipLabelsInput, scanRepo, skipNums)
+  if (f.pending.length > 0) {
+    // 一覧を取れないまま進むと、全 open ノードを 1 件ずつ待機として記録するために数百のエージェントを動かしてから全件 blocked になる（Issue #1021）。ノードごとの処理（キュー構築・状態の初期化・blocked の記録・エージェントの起動）の前に停止する。状態ファイルへは何も書かない（ラベルは元々保存しない。再実行で取り直す）。
+    const unknownLabels = f.pending.map((i) => sanitize(skipLabelsInput[i - 1]))
+    const retry = { rateLimited: f.rate !== null, resetAt: f.rate?.resetAt ?? '', waitSeconds: f.rate?.waitSeconds ?? null }
+    const cause = retry.rateLimited ? `GitHub API のレート制限（復帰 ${retry.resetAt || '不明'}・復帰まで ${retry.waitSeconds ?? '不明'} 秒）` : scanRepo ? '取得の失敗（原因を特定できない。secondary rate limit を含み得る）' : '対象リポジトリを特定できない'
+    const message = `対象外ラベル ${unknownLabels.join(', ')} の一覧を取得できないため、ノードごとの処理の前に停止した（原因: ${cause}）。一覧が無いまま対象外ラベルのノードに着手しない。復帰後に同じ args で再実行すること`
+    log(`⚠️ ${message}`)
+    return { stoppedBeforeStart: true, dryRun: dryRunEnabled, parent, baseBranch, reason: 'skip-labels-unavailable', message, retry, skippedLabels: { labels: skipLabelsInput, matched: [], unknown: unknownLabels, absent: [] } }
   }
-  const c = classifySkipLabels(tree.nodes, skipLabelsInput, byIndex, pending)
+  const c = classifySkipLabels(tree.nodes, f.byIndex, skipLabelsInput)
   for (const [n, l] of c.hit) skipLabelHit.set(n, l)
   skippedLabels.matched = [...c.hit.keys()].sort((a, b) => a - b)
-  skippedLabels.unknown = c.unknownLabels
-  skippedLabels.absent = [...absent].sort((a, b) => a - b).map((i) => sanitize(skipLabelsInput[i - 1]))
-  if (absent.size > 0) log(`⚠️ 対象外ラベル ${skippedLabels.absent.join(', ')} はリポジトリに存在しない（typo か未作成）`)
-  log(c.unknownLabels.length > 0
-    ? `⚠️ 対象外ラベル ${c.unknownLabels.map(sanitize).join(', ')} の一覧を取得できず、open ノード ${c.hit.size} 件を全て待たせる（fail-closed）`
-    : `対象外ラベルの open ノード: ${formatIssueList([...c.hit.keys()])}`)
+  skippedLabels.absent = [...f.absent].sort((a, b) => a - b).map((i) => sanitize(skipLabelsInput[i - 1]))
+  if (f.absent.size > 0) log(`⚠️ 対象外ラベル ${skippedLabels.absent.join(', ')} はリポジトリに存在しない（typo か未作成）`)
+  log(`対象外ラベルの open ノード: ${formatIssueList([...c.hit.keys()])}`)
 }
 
 const byParent = new Map()
@@ -9166,7 +9192,7 @@ for (const item of queue) {
     // 対象外ラベル（Issue #720）: blocked（halt 非カウント）で待たせ、依存する後続・親は cascade が止める。状態ファイルへは blockedStateBatch で一括記録する（下の skipLabelBlocked の合流部）。
     const skipLabel = skipLabelHit.get(item.number)
     if (skipLabel !== undefined) {
-      const note = skipLabelNote(skipLabel, skippedLabels.unknown)
+      const note = skipLabelNote(skipLabel)
       recordFailure({ issue: item.number, reason: note, status: 'blocked' })
       failedSet.add(item.number)
       skipLabelBlocked.push({ number: item.number, note })
