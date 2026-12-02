@@ -2060,6 +2060,8 @@ const DECLARED_DEPS_CONCURRENCY = 3
 const RATE_LIMIT_MAX_WAIT_S = 900
 // 1 チャンクあたりに許す復帰待ちの回数。エージェントの自己申告で無限に待たされないための有界化。
 const RATE_LIMIT_MAX_WAITS = 2
+// API 残量ゲート（Issue #1022）の状態。extractDeclaredDeps の待ちの記録がテストの定義部スライスからも参照できるよう定義部に置く。thresholds は駆動部（rateLimitArgs）で入れる。
+const apiRate = { thresholds: null, observed: false, reads: 0, readFailures: 0, failStreak: 0, disabled: false, last: null, lastOk: false, readSeq: -1, heldLogged: false, acc: { core: { used: 0, windowRolls: 0, lowerBound: false }, graphql: { used: 0, windowRolls: 0, lowerBound: false } }, waits: { count: 0, seconds: 0, depsCount: 0, depsSeconds: 0 }, stopped: null }
 
 // items を最大 limit 並列で処理し、結果を items と同じ順序で返す。1 件でも reject したら新規の起動を止め最初の reject を伝播する（Promise.all と同じ意味論）。 signal.aborted は reject 時に立つ共有の中止フラグ。新規の起動を止めるだけでは、既に fn の中で sleep 等に入っているチャンクが目覚めて agent() を呼んでしまう（Issue #593 の Bugbot 指摘）ため、fn 側が sleep の後と agent() の前に確認できるよう呼び出し側から渡す。
 async function mapBounded(items, limit, fn, signal = { aborted: false }) {
@@ -2139,6 +2141,8 @@ async function extractDeclaredDeps(chunks, sleep = typeof setTimeout === 'functi
         if (!sleep || waits >= RATE_LIMIT_MAX_WAITS || (rate.waitSeconds ?? 0) > RATE_LIMIT_MAX_WAIT_S) break
         waits++
         const waitS = Math.max((rate.waitSeconds ?? 60) + 5, 30)
+        apiRate.waits.depsCount++
+        apiRate.waits.depsSeconds += waitS
         log(`⚠️ GitHub API のレート制限のため ${waitS} 秒待って再試行する（チャンク ${index + 1}・復帰 ${rate.resetAt || '不明'}）`)
         await sleep(waitS * 1000)
         continue
@@ -4034,6 +4038,7 @@ function implBranchViolation(branch, issueNumber) {
 const SCRIPT_SHA256 = {
   'measure-residual-bytes.sh': '@@SCRIPT_SHA256:measure-residual-bytes.sh@@',
   'measure-free-disk.sh': '@@SCRIPT_SHA256:measure-free-disk.sh@@',
+  'measure-rate-limit.sh': '@@SCRIPT_SHA256:measure-rate-limit.sh@@',
   'observe-pr.sh': '@@SCRIPT_SHA256:observe-pr.sh@@',
   'base-merge.sh': '@@SCRIPT_SHA256:base-merge.sh@@',
   'pr-push.sh': '@@SCRIPT_SHA256:pr-push.sh@@',
@@ -4577,6 +4582,54 @@ async function measureFreeDiskKib(path) {
   }
 }
 
+// API 残量の返却スキーマ（measure-rate-limit.sh の payload。Issue #1022）。core・graphql ごとに limit・remaining・reset（epoch）・resetAt（ISO）・used・wait（待ち秒）。
+const RATE_LIMIT_SCHEMA = (() => {
+  const props = { err: uintD('測定失敗なら 1（成功時 0）'), inputSha256: strD('固定文字列の SHA-256') }
+  for (const k of ['core', 'graphql']) {
+    for (const f of ['Limit', 'Remaining', 'Reset', 'Used', 'Wait']) props[k + f] = uintD(`${k} の ${f}`)
+    props[`${k}ResetAt`] = strD(`${k} の復帰時刻（ISO 8601）`)
+  }
+  return obj(Object.keys(props), props)
+})()
+// API 残量を読む（読み取り専用。rate_limit エンドポイントは core 枠を消費しない）。転記失敗・err!==0・例外は 1 回だけ別エージェント（sonnet）で取り直し、なお失敗なら null（呼び出し側は fail-open。残量の読み取り失敗は残量不足の証拠ではなく、このゲートは破壊的資源の保護ではないため）。返り値は { core, graphql }（各 { limit, remaining, reset, resetAt, used, wait }）。
+let rateMeasureCallSeq = 0
+async function measureApiRate() {
+  try {
+    rateMeasureCallSeq += 1
+    for (let attempt = 0; attempt <= 1; attempt += 1) {
+      const nonce = boundaryNonce(`rate-limit:${rateMeasureCallSeq}:${attempt}`)
+      const command = scriptInvocation('measure-rate-limit.sh', nonce, '')
+      let v = null
+      try {
+        v = await runSignedScript(
+          'GitHub API の残量測定タスク（読み取り専用。削除・変更は一切行わない）。',
+          '次のコマンドを一字一句そのまま（改変・条件追加・分岐追加をしない）、1 回の Bash 呼び出しで実行する:',
+          command,
+          'rate-limit:measure',
+          attempt,
+          RATE_LIMIT_SCHEMA,
+          execSpecLine('measure-rate-limit.sh', scriptArgs(nonce, ''), 'envelope'),
+        )
+      } catch (e) {
+        log(`⚠️ API 残量測定の agent 呼び出しが例外を投げた（${e?.message ?? e}）`)
+      }
+      const signed = verifySignedOutput(v, nonce, sha256Hex('measure-rate-limit'))
+      if (!signed.ok && v !== null && v !== undefined) log(`⚠️ API 残量測定の出力封筒の照合に失敗した（${signed.reason}）`)
+      const p = signed.ok ? signed.payload : null
+      const ok = (x) => Number.isInteger(x) && x >= 0
+      if (p?.err === 0 && ['core', 'graphql'].every((k) => ['Limit', 'Remaining', 'Reset', 'Used', 'Wait'].every((f) => ok(p[k + f])) && isStr(p[`${k}ResetAt`]) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(p[`${k}ResetAt`]))) {
+        const pick = (k) => ({ limit: p[`${k}Limit`], remaining: p[`${k}Remaining`], reset: p[`${k}Reset`], resetAt: p[`${k}ResetAt`], used: p[`${k}Used`], wait: p[`${k}Wait`] })
+        return { core: pick('core'), graphql: pick('graphql') }
+      }
+      log('⚠️ API 残量測定が失敗として報告された')
+    }
+    return null
+  } catch (e) {
+    log(`⚠️ API 残量測定中に${thrownText(e)}`)
+    return null
+  }
+}
+
 // メイン worktree の未追跡ファイル検査の返却スキーマ（Issue #497 AC2）。git status の porcelain
 // 出力を独立に読み、`?? ` 行数（count）とパス一覧（paths）の両方を返させることで、一覧の転記
 // 漏れを count との突き合わせで検出できるようにする（scanOrphanWorktrees と同じ二重化の考え方）。
@@ -5001,11 +5054,58 @@ function agentBudgetHold(budget, { running, kind, pending }) {
   return remaining < required ? { remaining, required, chunks, needed: budget.used + required } : null
 }
 
+// --- API 残量ゲート（Issue #1022）--- 並行ランは同じトークンの API 上限（REST は 1 時間 5,000 回）を分け合う。残量が下限を割ったら新規着手と monitoring 再開を控え、復帰まで有界に待つ。実行中ノードの完了は優先し、待たない。待ちの上限を超えるなら理由と再開可能時刻を返して止める。待ちは他の失敗の再試行の回数（monitorsLeft・fixCount・consecutiveFailures・agentRetryOnce・依存宣言の attempt）に数えない。
+// 以下 4 つは実時間・駆動部の状態に依存しない純粋関数（テストが定義部のスライスから直接実行する）。
+const RATE_LIMIT_DEFAULT_MIN = 500
+// 1 ランで待てる回数の上限と、1 回の待ちの余裕・下限（秒。extractDeclaredDeps の待ちと同じ）
+const RATE_GATE_MAX_WAITS = 8
+const RATE_GATE_MARGIN_S = 5
+const RATE_GATE_MIN_SLEEP_S = 30
+function parseRateLimitArgs(get) {
+  const one = (key, def, max) => {
+    const v = get(key)
+    if (v == null) return def
+    if (isInt(v) && v >= 0 && v <= max) return v
+    throw new Error(`args.${key} は 0〜${max} の整数で指定すること（省略時 ${def}。Issue #1022）`)
+  }
+  return { coreMin: one('rateLimitCoreMin', RATE_LIMIT_DEFAULT_MIN, 100000), graphqlMin: one('rateLimitGraphqlMin', RATE_LIMIT_DEFAULT_MIN, 100000), maxWaitSeconds: one('rateLimitMaxWaitSeconds', 3600, 14400) }
+}
+// reading = { core, graphql }（各 { remaining, reset, resetAt, wait }）。下限（min）を割った軸があれば { axes, waitSeconds（最大）, resetAt（その軸の復帰時刻） }、なければ null。min が 0 の軸は対象外
+function rateGateLow(reading, th) {
+  const axes = [['core', th.coreMin], ['graphql', th.graphqlMin]]
+    .filter(([k, min]) => min > 0 && reading[k].remaining < min)
+    .map(([k, min]) => ({ resource: k, remaining: reading[k].remaining, min, resetAt: reading[k].resetAt, waitSeconds: reading[k].wait }))
+  if (axes.length === 0) return null
+  const top = axes.reduce((m, a) => (a.waitSeconds > m.waitSeconds ? a : m))
+  return { axes, waitSeconds: top.waitSeconds, resetAt: top.resetAt, resource: top.resource, remaining: top.remaining, min: top.min }
+}
+// 次の動作: hold（実行中ノードがある。完了を優先して待たない）・wait（seconds 待つ）・stop（待てない。reason は no-timer / wait-count / wait-budget）。waitedSeconds は要求した待ちの合計、waits は待った回数
+function rateGatePlan({ low, running, waitedSeconds, maxWaitSeconds, waits, canSleep }) {
+  if (running > 0) return { action: 'hold' }
+  const seconds = Math.max(low.waitSeconds + RATE_GATE_MARGIN_S, RATE_GATE_MIN_SLEEP_S)
+  if (!canSleep) return { action: 'stop', reason: 'no-timer' }
+  if (waits >= RATE_GATE_MAX_WAITS) return { action: 'stop', reason: 'wait-count' }
+  if (waitedSeconds + seconds > maxWaitSeconds) return { action: 'stop', reason: 'wait-budget' }
+  return { action: 'wait', seconds }
+}
+// 軸ごとの推定消費の累積。acc = { used, windowRolls, lowerBound }、prev・cur = { used, reset } の 2 標本。同じ窓（reset が同じ）の差分は max(0, 差)（他ランの窓リセット等で減っても負にしない）。窓が切り替わったときは新しい窓の used だけを足し、古い窓の末尾の消費は不明なので lowerBound（下限値）にする。prev が無い（基準標本）は加算しない
+function rateUsageAccumulate(acc, prev, cur) {
+  if (!prev) return acc
+  if (prev.reset === cur.reset) return { ...acc, used: acc.used + Math.max(0, cur.used - prev.used) }
+  return { used: acc.used + cur.used, windowRolls: acc.windowRolls + 1, lowerBound: true }
+}
+// 終了時 note の文面。観測した事実（残量・下限・復帰時刻・待った秒）だけを書き、次ランの挙動は予測しない。stop = { reason, resource, remaining, min, resetAt, waitSeconds, waitedSeconds, maxWaitSeconds }
+function rateStopNote(stop) {
+  return `API 残量が下限を下回り、待機できないため新規着手を停止（${stop.resource} 残 ${stop.remaining}・下限 ${stop.min}・復帰 ${stop.resetAt || '不明'}・復帰まで約 ${stop.waitSeconds} 秒・待機済み ${stop.waitedSeconds}/${stop.maxWaitSeconds} 秒・理由 ${stop.reason}）`
+}
+const rateLimitArgs = parseRateLimitArgs(argOf)
+
 // 終了時に着手・再開できなかったノードの note の停止理由（Issue #600）。止めた理由を「1 つ選ぶ」と、修正のたびに 1 つの組み合わせだけを塞ぎ未テストの組み合わせが残った（#595〜#599）ため、成立している理由をすべて集めて固定の優先順（halt → 新規着手抑止のラッチ → 再開ゲート → 予算保留）で並べる。note の種別（未着手の result と状態ファイルへ保存する blocked の note は同じ文字列、monitoring 再開の中断 note）はすべてこの 2 関数を通る。
 // 入力 f はドライバの状態から組んだ 1 ノード分の事実: resume（再開候補か）・kind（implement / verify-close）・ halted・latch（newStartSuppressed）・gate（再開ゲートで defer した理由の文字列）・held（予算で保留した記録）。駆動部の状態を参照しない純粋関数なので、テストが定義部のスライスから全組み合わせを直接実行する。ラッチは新規着手にだけ効く（再開は対象外。implementOnly は implement にだけ効く）ので shouldSkip を通す。
 function stopReasons(f) {
   const r = []
   if (f.halted) r.push('halt')
+  if (f.rate) r.push('rate')
   if (!f.resume && shouldSkipForNewStartSuppressed(f.latch, f.kind)) r.push('latch')
   if (f.waiting?.length || f.failedDeps?.length) r.push('dep')
   if (f.gate) r.push('gate')
@@ -5024,6 +5124,7 @@ function stopNote(f, b) {
   if (r.length === 0) return f.resume ? '再実行すると monitor からの再開を試みる' : 'スケジューラ終了時に未着手（キュー未到達）'
   const part = {
     halt: `${f.resume ? 'halt のため再開しなかった' : 'halted により未着手'}（理由: ${f.halted?.reason}）`,
+    rate: f.rate ? rateStopNote(f.rate) : '',
     latch: `残置 worktree 上限ゲートにより新規着手を抑止（理由: ${f.latch?.reason}）`,
     dep: [f.waiting?.length && `前提 ${formatIssueList(f.waiting)} が未完了のため待機`, f.failedDeps?.length && `前提 ${formatIssueList(f.failedDeps)} は完了していない（失敗・ブロックとして記録済み）`].filter(Boolean).join('。'),
     gate: f.held ? `${f.gate}（この理由は前回の評価。予算で保留した周回では再評価していない）` : f.gate,
@@ -6640,6 +6741,9 @@ await ensureBoundaryNonceSeed()
 
 // スクリプトの版ずれ・改ざんを着手前に止める（Issue #603 第 4 弾）。skillDir は全ランで必須（上の検証）。dryRun を含む全ランで 1 回行う。
 if (skillDir) await precheckScriptHashes()
+apiRate.thresholds = rateLimitArgs
+// API 残量の基準標本（Issue #1022）。dryRun は読み取り専用の見積りなので測らない。失敗は fail-open で続行する
+if (!dryRunEnabled) await rateRead()
 
 const {
   items: savedItems,
@@ -7233,6 +7337,77 @@ const markPrResumable = (n, pr, status, branch) => {
 }
 // 予算不足で今回見送った issue（番号 → { used: 保留時の使用量, required: agentBudgetHold の必要量, chunks: 未完了数 ÷ 100 の切り上げ, needed: 保留時の観測でこの周回に要った上限の目安 }）。終了時 note の停止理由（stopReasons の budget）と、starved 判定・必要な最小値の算出に使う。予算を通ったら外す。
 const agentBudgetHeld = new Map()
+// API 残量ゲート（Issue #1022）。標本を 1 回読んで apiRate に積む。失敗は false（呼び出し側は fail-open）で、連続 2 回失敗したらこのランの測定を止める（エージェント呼び出しが増え続けない）。
+async function rateRead() {
+  const r = await measureApiRate()
+  if (!r) {
+    apiRate.readFailures += 1
+    apiRate.failStreak += 1
+    apiRate.lastOk = false
+    if (apiRate.failStreak >= 2 && !apiRate.disabled) {
+      apiRate.disabled = true
+      log('⚠️ API 残量の測定が連続 2 回失敗したため、このランでは残量ゲートを無効にした（fail-open）')
+    }
+    return false
+  }
+  apiRate.failStreak = 0
+  for (const k of ['core', 'graphql']) apiRate.acc[k] = rateUsageAccumulate(apiRate.acc[k], apiRate.last && apiRate.last[k], r[k])
+  apiRate.last = r
+  apiRate.lastOk = true
+  apiRate.observed = true
+  apiRate.reads += 1
+  return true
+}
+// 新規着手・monitoring 再開の前のゲート。'go' か 'hold'。残量の読み取りは dispatch 周回ごとに 1 回まで。実行中ノードがあれば保留して完了を優先し（待たない）、実行中が 0 のときだけ復帰まで有界に待つ。待てないときは apiRate.stopped を立てて 'hold'。待ちは再試行の回数（monitorsLeft・fixCount・consecutiveFailures 等）に触れない。
+async function rateGate(running) {
+  const th = apiRate.thresholds
+  if (apiRate.stopped) return 'hold'
+  if (apiRate.disabled || (th.coreMin === 0 && th.graphqlMin === 0)) return 'go'
+  for (;;) {
+    if (apiRate.readSeq !== dispatchIterationSeq) {
+      apiRate.readSeq = dispatchIterationSeq
+      await rateRead()
+    }
+    if (!apiRate.lastOk) return 'go'
+    const low = rateGateLow(apiRate.last, th)
+    if (!low) {
+      apiRate.heldLogged = false
+      return 'go'
+    }
+    const plan = rateGatePlan({ low, running, waitedSeconds: apiRate.waits.seconds, maxWaitSeconds: th.maxWaitSeconds, waits: apiRate.waits.count, canSleep: typeof setTimeout === 'function' })
+    if (plan.action === 'hold') {
+      if (!apiRate.heldLogged) {
+        apiRate.heldLogged = true
+        log(`⚠️ API 残量が下限を下回ったため新規着手・monitoring 再開を保留する（${low.resource} 残 ${low.remaining}・下限 ${low.min}・復帰 ${low.resetAt}）。実行中ノードの完了を優先する`)
+      }
+      return 'hold'
+    }
+    if (plan.action === 'stop') {
+      apiRate.stopped = { reason: plan.reason, resource: low.resource, remaining: low.remaining, min: low.min, resetAt: low.resetAt, waitSeconds: low.waitSeconds, waitedSeconds: apiRate.waits.seconds, maxWaitSeconds: th.maxWaitSeconds }
+      log(`⚠️ API 残量が下限を下回り待機できないため新規着手を停止する: ${rateStopNote(apiRate.stopped)}`)
+      return 'hold'
+    }
+    log(`⚠️ API 残量が下限を下回ったため ${plan.seconds} 秒待つ（${low.resource} 残 ${low.remaining}・下限 ${low.min}・復帰 ${low.resetAt}）`)
+    apiRate.waits.count += 1
+    apiRate.waits.seconds += plan.seconds
+    await new Promise((r) => setTimeout(r, plan.seconds * 1000))
+    apiRate.readSeq = -1
+  }
+}
+// 返却値 apiRate（推定であることを basis に明記）。数値・固定語彙・検証済みの ISO 時刻だけを入れる。
+function rateSummary() {
+  const th = apiRate.thresholds
+  const axis = (k) => ({ remaining: apiRate.last[k].remaining, limit: apiRate.last[k].limit, resetAt: apiRate.last[k].resetAt })
+  return {
+    enabled: th.coreMin > 0 || th.graphqlMin > 0,
+    thresholds: { ...th },
+    observed: apiRate.observed,
+    usage: { estimated: true, basis: 'rate_limit の used の差分による推定。同じトークンを共有する他のランや人手の gh 操作の消費も含む上界。窓が切り替わった場合（windowRolls）は下限値（lowerBound）', core: { ...apiRate.acc.core }, graphql: { ...apiRate.acc.graphql }, reads: apiRate.reads },
+    waits: { ...apiRate.waits, readFailures: apiRate.readFailures },
+    last: apiRate.last ? { core: axis('core'), graphql: axis('graphql') } : null,
+    stopped: apiRate.stopped,
+  }
+}
 let consecutiveFailures = 0
 // consecutiveFailures が最後に 0 へリセットされた「世代」。外部完了回復時の failure 減算は同一世代のみに限る（Issue #442 codex/Bugbot: 世代を見ない一律デクリメントは別世代の failure で現行カウントまで削り halt 検知が弱まる）。
 let failureEpoch = 0
@@ -9825,7 +10000,7 @@ while (true) {
   // 予算ゲート（Issue #592）用の未完了ノード数（blocked 一括記録の chunks 見積り）。done は開始時の merged/closed を含み work に居ないため、件数の引き算ではなく work の絞り込みで数える。
   const budgetPending = work.filter((q) => !done.has(q.number) && !failedSet.has(q.number)).length
   // 空きスロットへ post-order 順に投入する（halted 後は新規着手しない）
-  if (!halted) {
+  if (!halted && !apiRate.stopped) {
     for (const item of work) {
       if (running.size >= concurrency) break
       const n = item.number
@@ -9858,6 +10033,8 @@ while (true) {
         continue
       }
       agentBudgetHeld.delete(n)
+      // API 残量ゲート（Issue #1022）。残量は全候補に共通なので保留なら周回の着手を打ち切る（実行中ノードの完了ごと・停止後は終了処理で再評価）。dryRun は測らない。
+      if (!dryRunEnabled && (await rateGate(running.size)) === 'hold') break
       // active monitoring の再開も依存ゲート通過後にのみ行う（monitor ループは依存の done / failedSet を確認しないため、依存未充足のまま再開すると依存順のマージ契約が破れる）。
       if (isActiveMonitoring(n)) {
         // 残置上限ゲートを monitoring 再開にも適用。再開は fix-routing-error worktree を最大 1 件作成し得るため projected 判定を再開前にも適用し、超過見込みなら defer する（恒久停止ではなく予約解放後に再評価）。kind は implement 限定（verify-close は予約 0）。観測失敗時は fail-closed で defer。
@@ -10194,7 +10371,7 @@ const workKind = new Map(work.map((q) => [q.number, q.kind]))
 const workItem = new Map(work.map((q) => [q.number, q]))
 // 前提は done / failedSet / 未決着（work に居て done でも failedSet でもない）のいずれかに分かれる（ツリー外で open の前提も failedSet に入れてある）。
 const unmetDeps = (n) => [...depsOf(workItem.get(n))].filter((d) => !done.has(d))
-const stopFacts = (n) => ({ resume: isActiveMonitoring(n), kind: workKind.get(n), halted, latch: newStartSuppressed, waiting: unmetDeps(n).filter((d) => !failedSet.has(d)), failedDeps: unmetDeps(n).filter((d) => failedSet.has(d)), gate: monitoringResumeGateDeferred.get(n), held: agentBudgetHeld.get(n) })
+const stopFacts = (n) => ({ resume: isActiveMonitoring(n), kind: workKind.get(n), halted, latch: newStartSuppressed, waiting: unmetDeps(n).filter((d) => !failedSet.has(d)), failedDeps: unmetDeps(n).filter((d) => failedSet.has(d)), gate: monitoringResumeGateDeferred.get(n), held: agentBudgetHeld.get(n), rate: apiRate.stopped })
 const budgetOnly = (n) => { const r = stopReasons(stopFacts(n)); return r.length === 1 && r[0] === 'budget' }
 // 予算枯渇による停滞（Issue #592・Bugbot 指摘）: このランで 1 件も着手せず、予算だけが理由の保留ノードがある。着手の可否はループ中にしか分からない（再開ゲートの defer、プローブで ready になったノード）ため、ループ前では断定せず終了時に判定する。neededLimit は着手の有無に関わらず「予算だけが理由の保留ノードの保留時の観測値 needed の最小値」（保留時の観測に基づく目安。次ランの消費は予測しない。ノードごとの文言は budgetHeldText）。
 // held: 予算で保留した全ノード（他の停止理由と併存するものも含む）の観測値の記録。プログラムから読むなら held、人が読むなら note。次ランの挙動は主張しない。note・終了ログ・neededLimit はこの行と同じ記録（agentBudgetHeld）の値から作る。
@@ -10390,6 +10567,8 @@ if (residualBytesOverLimit) {
 }
 
 // --- メイン worktree 未追跡ファイル検査（終了時） --- Issue #497 AC2。residual-bytes 測定・最終スイープを含むすべてのエージェント呼び出しが終わった直後、return 直前に実行する（それらの測定自体が残置を生む経路になり得るため最後に置く）。削除は一切行わない（警告のみ）。並行ランや人間の並行作業も拾い得るため帰属は推定と明記する。
+if (!dryRunEnabled && !apiRate.disabled) await rateRead()
+if (apiRate.observed) log(`API 使用量の推定: core ${apiRate.acc.core.used}・graphql ${apiRate.acc.graphql.used}（窓切替 ${apiRate.acc.core.windowRolls + apiRate.acc.graphql.windowRolls} 回）。上限待ち ${apiRate.waits.count + apiRate.waits.depsCount} 回・${apiRate.waits.seconds + apiRate.waits.depsSeconds} 秒`)
 const mainUntrackedEnd = await scanMainWorktreeUntracked('end')
 const mainUntrackedDiff = diffMainWorktreeUntracked(mainUntrackedBaseline, mainUntrackedEnd, STATE_FILE)
 if (!mainUntrackedDiff.observed) {
@@ -10413,4 +10592,4 @@ if (!mainHeadDiff.observed) {
 // residualWorktrees: 残置上限ゲート観測。prereqTransitions: 前提の外部完了遷移（Issue #442）。
 // mainWorktreeUntracked: メイン worktree への一時ファイル残置検出（Issue #497 AC2。削除はしない）。
 // mainWorktreeHead: メイン worktree の HEAD 変化検出（Issue #591。警告のみで戻さない）。
-return { parent, baseBranch, parallel: concurrency, phaseGate: phaseGateEnabled, phaseOrder, models: agentModels, securityReview: { enabled: securityReviewEnabled, model: securityReviewModel }, autoMerge: autoMergeEnabled && externalChecksConfirmed && externalChecksContextsConfirmed, autoMergeRequested: autoMergeEnabled, externalChecks: externalCheckApps, externalCheckContexts: externalCheckEntries.map((e) => ({ app: e.app, contexts: e.contexts })), externalChecksConfirmed, externalChecksContextsConfirmed, externalChecksObserved: observedCheckApps, mergeGuard: { hookDenyOnly: true }, residualWorktrees: { observed: residualObserved, observedAtStart: residualObservedAtStart, addedThisRun: residualAddedThisRun, limit: maxResidualWorktrees, overLimit: residualOverLimit, suppressed: newStartSuppressed !== null, paths: residualPathsAtStart, bytesObserved: residualBytesObserved, bytesAtStart: residualBytesAtRunStart, bytesLastMeasured: residualBytesAtStart, bytesAtEnd: residualBytesAtEnd, bytesEndObserved: residualBytesEndObserved, bytesLimit: maxResidualWorktreeBytes, perWorktreeByteReserve }, treeFetch: { attempts: treeFetch.attempts, pages: treeFetch.pages, foldedDuplicates: treeFetch.folded, titleMismatch: treeFetch.titleMismatch }, total: queue.length, done: results, closedCleanup: closedCleanupRun, failures, outOfTreeDeps, notStarted, interrupted, halted, blockedStateWrite, agentBudget: { ...agentBudget, reached: agentBudget.used >= agentBudget.limit }, unmonitoredPrs: unmonitoredPrList, sweptWorktrees, ephemeralWorktrees: disposableWorktrees, retainedWorktrees: retainedLedger, prereqTransitions, mainWorktreeUntracked: { observed: mainUntrackedDiff.observed, baselineCount: mainUntrackedDiff.baselineCount, added: mainUntrackedDiff.added.slice(0, 50).map((p) => sanitize(p)) }, mainWorktreeHead: { observed: mainHeadDiff.observed, changed: mainHeadDiff.changed, shaChanged: mainHeadDiff.shaChanged, baselineRef: sanitize(mainHeadDiff.baselineRef ?? ''), endRef: sanitize(mainHeadDiff.endRef ?? '') }, ...(skipLabelsInput ? { skippedLabels } : {}), ...(notifyBlockedEnabled ? { blockedWaiting } : {}) }
+return { parent, baseBranch, parallel: concurrency, phaseGate: phaseGateEnabled, phaseOrder, models: agentModels, securityReview: { enabled: securityReviewEnabled, model: securityReviewModel }, autoMerge: autoMergeEnabled && externalChecksConfirmed && externalChecksContextsConfirmed, autoMergeRequested: autoMergeEnabled, externalChecks: externalCheckApps, externalCheckContexts: externalCheckEntries.map((e) => ({ app: e.app, contexts: e.contexts })), externalChecksConfirmed, externalChecksContextsConfirmed, externalChecksObserved: observedCheckApps, mergeGuard: { hookDenyOnly: true }, residualWorktrees: { observed: residualObserved, observedAtStart: residualObservedAtStart, addedThisRun: residualAddedThisRun, limit: maxResidualWorktrees, overLimit: residualOverLimit, suppressed: newStartSuppressed !== null, paths: residualPathsAtStart, bytesObserved: residualBytesObserved, bytesAtStart: residualBytesAtRunStart, bytesLastMeasured: residualBytesAtStart, bytesAtEnd: residualBytesAtEnd, bytesEndObserved: residualBytesEndObserved, bytesLimit: maxResidualWorktreeBytes, perWorktreeByteReserve }, treeFetch: { attempts: treeFetch.attempts, pages: treeFetch.pages, foldedDuplicates: treeFetch.folded, titleMismatch: treeFetch.titleMismatch }, total: queue.length, done: results, closedCleanup: closedCleanupRun, failures, outOfTreeDeps, notStarted, interrupted, halted, blockedStateWrite, agentBudget: { ...agentBudget, reached: agentBudget.used >= agentBudget.limit }, apiRate: rateSummary(), unmonitoredPrs: unmonitoredPrList, sweptWorktrees, ephemeralWorktrees: disposableWorktrees, retainedWorktrees: retainedLedger, prereqTransitions, mainWorktreeUntracked: { observed: mainUntrackedDiff.observed, baselineCount: mainUntrackedDiff.baselineCount, added: mainUntrackedDiff.added.slice(0, 50).map((p) => sanitize(p)) }, mainWorktreeHead: { observed: mainHeadDiff.observed, changed: mainHeadDiff.changed, shaChanged: mainHeadDiff.shaChanged, baselineRef: sanitize(mainHeadDiff.baselineRef ?? ''), endRef: sanitize(mainHeadDiff.endRef ?? '') }, ...(skipLabelsInput ? { skippedLabels } : {}), ...(notifyBlockedEnabled ? { blockedWaiting } : {}) }

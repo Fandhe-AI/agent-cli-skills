@@ -698,4 +698,8 @@ export const MUTATIONS = [
   { id: "RH2-marker-not-anchored-to-end", file: 'scripts/lib/review-history-lib.sh', from: "(?<c>codex-review-finding)) -->\\\\z\"", to: "(?<c>codex-review-finding)) -->\"", tests: ["review-history-unit.test.mjs", "observe-pr-review-history.test.mjs"], note: "AI マーカーを末尾に固定しない（本文の途中に書かれたマーカーで人の指摘を AI 指摘と誤認する）" },
   { id: "RH3-fetch-failure-exit-zero", file: OBS, from: "if [ \"${mode}\" = review-history ] && [ \"${err}\" -ne 0 ]; then exit 5; fi\n", to: "", tests: ["observe-pr-review-history.test.mjs"], note: "取得失敗でも終了コード 0 で返す（手元の CLI で失敗が分からず、0 件と読み違える）" },
   { id: "RH4-fix-prompt-drops-history-step", file: SRC, from: "...(pushAfterFix ? reviewHistoryInstruction(item, impl, finding) : []),", to: "...[],", tests: ["fix-review-history.test.mjs"], note: "push する fix の手順から review-history の取得を外す" },
+  { id: "RL1-gate-ignores-running", file: SRC, from: "  if (running > 0) return { action: 'hold' }\n", to: "", tests: ["api-rate-limit.test.mjs"], note: "実行中ノードがあっても保留せず待つ（実行中の完了を優先せず、長く待つ間に実行中の完了の検知が遅れる）" },
+  { id: "RL2-window-roll-not-added", file: SRC, from: "return { used: acc.used + cur.used, windowRolls", to: "return { used: acc.used, windowRolls", tests: ["api-rate-limit.test.mjs"], note: "窓が切り替わったとき新しい窓の使用回数を足さない（使用回数が過少に出て、並行ラン数を多く見積もる）" },
+  { id: "RL3-wait-budget-off-by-one", file: SRC, from: "if (waitedSeconds + seconds > maxWaitSeconds)", to: "if (waitedSeconds + seconds >= maxWaitSeconds)", tests: ["api-rate-limit.test.mjs"], note: "待ちの合計がちょうど上限のとき待たずに止める（比較の反転）" },
+  { id: "RL4-read-failure-fail-closed", file: SRC, from: "    if (!apiRate.lastOk) return 'go'\n", to: "    if (!apiRate.lastOk) return 'hold'\n", tests: ["api-rate-limit.test.mjs"], note: "残量の読み取り失敗で新規着手を止める（読み取り失敗は残量不足の証拠ではない。全件が未着手のまま終わる）" },
 ]

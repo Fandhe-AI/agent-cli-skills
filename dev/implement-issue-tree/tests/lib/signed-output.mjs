@@ -74,6 +74,14 @@ export function hashPrecheckReply(prompt, overrides = {}) {
   return makeEnvelope(nonce, { count, firstBad: 0, inputSha256: inputSha256(m[2]), mismatch: 0, missing: 0, ok: count, ...overrides })
 }
 
+// API 残量の測定（measure-rate-limit.sh。Issue #1022）への正直な応答。既定は十分な残量（下限 500 を大きく上回る）。over で差し替えて残量不足・窓の切替・測定失敗を模せる
+export function rateLimitReply(prompt, over = {}) {
+  const side = (o = {}) => ({ Limit: 5000, Remaining: 4000, Reset: 1900000000, ResetAt: '2030-03-17T17:46:40Z', Used: 1000, Wait: 3000, ...o })
+  const payload = { err: 0, inputSha256: inputSha256('measure-rate-limit') }
+  for (const k of ['core', 'graphql']) for (const [f, v] of Object.entries(side(over[k]))) payload[k + f] = v
+  return makeEnvelope(nonceOf(prompt), { ...payload, ...(over.err === undefined ? {} : { err: over.err }) })
+}
+
 // 方針パスのゲート（observe-pr.sh --mode policy-paths。Issue #760）への正直な応答。コマンドの --pr / --allow から入力のハッシュを作る
 // （repo は空の args を前提）。over で件数を差し替えて計画外の変更・切り詰めを模せる
 export function policyPathsReply(prompt, over = {}) {

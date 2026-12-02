@@ -215,7 +215,7 @@ return''
 
 const EL=['count','inputSha256','nodesSha256','optinSha256','pages','repo','structSha256','taskIdSha256']
 const Vu=[...EL,'dir','tsvSha256']
-const jc={count:'整数',pages:'整数',dir:'一時ディレクトリの絶対パス',repo:'owner/name の文字列'}
+const jd={count:'整数',pages:'整数',dir:'一時ディレクトリの絶対パス',repo:'owner/name の文字列'}
 
 function Mt(a){
 const b=Number.isInteger(a.pages)&&a.pages>=2?'pages':a.pages===1?'single':'unknown'
@@ -240,7 +240,7 @@ return`ツリー取得の封筒の欄（試行 ${b}・pages ${p}）: 期待 ${a.
 
 function w9(a){
 if(a.pagesKind==='unknown')return'前回、envelopeJson の封筒から pages（整数）が欠けていた。最終行を 1 文字も変えずに写す。'
-const b=(k)=>jc[k]??'64 桁の hex'
+const b=(k)=>jd[k]??'64 桁の hex'
 return`前回、envelopeJson の封筒から ${a.missing.map((k) => `${k}（${b(k)}）`).join('・')}が欠けていた。最終行を 1 文字も変えずに写す（payload の欄は全部で ${a.expected.length}）。`
 }
 
@@ -1146,7 +1146,7 @@ const n=Pv(b).length
 return a==='ready'||(a==='unresolved-comments'&&n>0&&n<20)
 }
 
-function je(a,b,c,d){
+function jf(a,b,c,d){
 const e=Pv(a).map((e)=>({ ...e}))
 for(const a of Pv(b).slice(0,20)){
 const b=X7(a?.threadId??'')
@@ -2061,6 +2061,8 @@ const zi=900
 
 const H1=2
 
+const Ce={thresholds:null,observed:false,reads:0,readFailures:0,failStreak:0,disabled:false,last:null,lastOk:false,readSeq: -1,heldLogged:false,acc:{core:{used:0,windowRolls:0,lowerBound:false},graphql:{used:0,windowRolls:0,lowerBound:false}},waits:{count:0,seconds:0,depsCount:0,depsSeconds:0},stopped:null}
+
 
 async function LE(a,b,c,d={aborted:false}){
 const e=new Array(a.length)
@@ -2139,6 +2141,8 @@ if(j&&g.length>0){
 if(!b||i>=H1||(j.waitSeconds??0)>zi)break
 i++
 const a=Math.max((j.waitSeconds??60)+ 5,30)
+Ce.waits.depsCount++
+Ce.waits.depsSeconds+=a
 log(`⚠️ GitHub API のレート制限のため ${a} 秒待って再試行する（チャンク ${e + 1}・復帰 ${j.resetAt || '不明'}）`)
 await b(a*1000)
 continue
@@ -3677,7 +3681,7 @@ const u=t?.cleanupOk===true&&t?.cleanupRetained===false
 if(f&&u)hD.add(f)
 
 if(we(c.replacementWorktree)){
-jd(a,f,c.replacementWorktree,f!==''&&t?.cleanupRetained===false,f!==''&&u)
+je(a,f,c.replacementWorktree,f!==''&&t?.cleanupRetained===false,f!==''&&u)
 }else if(f&&t?.cleanupRetained!==false){
 kb(a,f)
 }
@@ -4034,6 +4038,7 @@ return''
 const aG={
 'measure-residual-bytes.sh':'e0127edca6f0f8e67e3a7d9169425b4a232abe7835a82b3383c2ce595c16347a',
 'measure-free-disk.sh':'7fd105389ebb8ce89802deaf1cfd540bc803af9014356404b400816111db8540',
+'measure-rate-limit.sh':'089bca7a347527e4124ab0c498d96495f37c1558865d114fae8443ee2deb7213',
 'observe-pr.sh':'02553903de8fd9a6eca04a6feb7d0c4d46e45a51d4d1e365afa811703a422249',
 'base-merge.sh':'a975bbc1a9b2b5b81d1f93ecffff9d002aa71af68cde5456e5f43e94f049fe5f',
 'pr-push.sh':'aeeb361e43a7794db5bb8be34c2b9027f092e510fea7a20dca28a7747f207986',
@@ -4578,6 +4583,54 @@ return null
 }
 
 
+const jc=(()=>{
+const a={err:hU('測定失敗なら 1（成功時 0）'),inputSha256:SL('固定文字列の SHA-256')}
+for(const k of['core','graphql']){
+for(const f of['Limit','Remaining','Reset','Used','Wait'])a[k+f]=hU(`${k} の ${f}`)
+a[`${k}ResetAt`]=SL(`${k} の復帰時刻（ISO 8601）`)
+}
+return kQ(Object.keys(a),a)
+})()
+
+let Zf=0
+async function Be(){
+try{
+Zf+=1
+for(let a=0;a<=1;a+=1){
+const b=bL(`rate-limit:${Zf}:${a}`)
+const c=pI('measure-rate-limit.sh',b,'')
+let v=null
+try{
+v=await $Y(
+'GitHub API の残量測定タスク（読み取り専用。削除・変更は一切行わない）。',
+'次のコマンドを一字一句そのまま（改変・条件追加・分岐追加をしない）、1 回の Bash 呼び出しで実行する:',
+c,
+'rate-limit:measure',
+a,
+jc,
+T6('measure-rate-limit.sh',i$(b,''),'envelope'),
+)
+}catch(e){
+log(`⚠️ API 残量測定の agent 呼び出しが例外を投げた（${e?.message ?? e}）`)
+}
+const d=ut(v,b,UF('measure-rate-limit'))
+if(!d.ok&&v!==null&&v!==undefined)log(`⚠️ API 残量測定の出力封筒の照合に失敗した（${d.reason}）`)
+const p=d.ok?d.payload:null
+const e=(x)=>Number.isInteger(x)&&x>=0
+if(p?.err===0&&['core','graphql'].every((k)=>['Limit','Remaining','Reset','Used','Wait'].every((f)=>e(p[k+f]))&&we(p[`${k}ResetAt`])&& /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(p[`${k}ResetAt`]))) {
+const a=(k)=>({limit:p[`${k}Limit`],remaining:p[`${k}Remaining`],reset:p[`${k}Reset`],resetAt:p[`${k}ResetAt`],used:p[`${k}Used`],wait:p[`${k}Wait`]})
+return{core:a('core'),graphql:a('graphql')}
+}
+log('⚠️ API 残量測定が失敗として報告された')
+}
+return null
+}catch(e){
+log(`⚠️ API 残量測定中に${cX(e)}`)
+return null
+}
+}
+
+
 
 
 const HM={
@@ -4830,7 +4883,7 @@ inheritUnknown:false,
 }
 
 
-function jd(a,b,c,d,e=d){
+function je(a,b,c,d,e=d){
 const f=B7(c??'')
 const g=FN({oldPath:b,oldRemoved:d,newPath:f,oldCounted:ai(b),newCounted:ai(f)})
 if(g.addRetainedOld)kb(a,b)
@@ -5003,9 +5056,56 @@ return e<h?{remaining:e,required:h,chunks:g,needed:a.used+h}:null
 
 
 
+const gm=500
+
+const pJ=8
+const V$=5
+const XB=30
+function On(a){
+const b=(b,c,d)=>{
+const v=a(b)
+if(v==null)return c
+if(M1(v)&&v>=0&&v<=d)return v
+throw new Error(`args.${b} は 0〜${d} の整数で指定すること（省略時 ${c}。Issue #1022）`)
+}
+return{coreMin:b('rateLimitCoreMin',gm,100000),graphqlMin:b('rateLimitGraphqlMin',gm,100000),maxWaitSeconds:b('rateLimitMaxWaitSeconds',3600,14400)}
+}
+
+function Nv(a,b){
+const c=[['core',b.coreMin],['graphql',b.graphqlMin]]
+.filter(([k,b])=>b>0&&a[k].remaining<b)
+.map(([k,b])=>({resource:k,remaining:a[k].remaining,min:b,resetAt:a[k].resetAt,waitSeconds:a[k].wait}))
+if(c.length===0)return null
+const d=c.reduce((m,a)=>(a.waitSeconds>m.waitSeconds?a:m))
+return{axes:c,waitSeconds:d.waitSeconds,resetAt:d.resetAt,resource:d.resource,remaining:d.remaining,min:d.min}
+}
+
+function GZ({low:a,running:b,waitedSeconds:c,maxWaitSeconds:d,waits:e,canSleep:f}){
+if(b>0)return{action:'hold'}
+const g=Math.max(a.waitSeconds+V$,XB)
+if(!f)return{action:'stop',reason:'no-timer'}
+if(e>=pJ)return{action:'stop',reason:'wait-count'}
+if(c+g>d)return{action:'stop',reason:'wait-budget'}
+return{action:'wait',seconds:g}
+}
+
+function TQ(a,b,c){
+if(!b)return a
+if(b.reset===c.reset)return{ ...a,used:a.used+Math.max(0,c.used-b.used)}
+return{used:a.used+c.used,windowRolls:a.windowRolls+ 1,lowerBound:true}
+}
+
+function YS(a){
+return`API 残量が下限を下回り、待機できないため新規着手を停止（${a.resource} 残 ${a.remaining}・下限 ${a.min}・復帰 ${a.resetAt || '不明'}・復帰まで約 ${a.waitSeconds} 秒・待機済み ${a.waitedSeconds}/${a.maxWaitSeconds} 秒・理由 ${a.reason}）`
+}
+const x2=On(SV)
+
+
+
 function WG(f){
 const r=[]
 if(f.halted)r.push('halt')
+if(f.rate)r.push('rate')
 if(!f.resume&&dN(f.latch,f.kind))r.push('latch')
 if(f.waiting?.length||f.failedDeps?.length)r.push('dep')
 if(f.gate)r.push('gate')
@@ -5024,6 +5124,7 @@ const r=WG(f)
 if(r.length===0)return f.resume?'再実行すると monitor からの再開を試みる':'スケジューラ終了時に未着手（キュー未到達）'
 const a={
 halt:`${f.resume ? 'halt のため再開しなかった' : 'halted により未着手'}（理由: ${f.halted?.reason}）`,
+rate:f.rate?YS(f.rate):'',
 latch:`残置 worktree 上限ゲートにより新規着手を抑止（理由: ${f.latch?.reason}）`,
 dep:[f.waiting?.length&&`前提 ${Os(f.waiting)} が未完了のため待機`,f.failedDeps?.length&&`前提 ${Os(f.failedDeps)} は完了していない（失敗・ブロックとして記録済み）`].filter(Boolean).join('。'),
 gate:f.held?`${f.gate}（この理由は前回の評価。予算で保留した周回では再評価していない）`:f.gate,
@@ -6588,7 +6689,7 @@ return{ok:true,paths:e}
 
 
 
-function Be(a,b){
+function Bf(a,b){
 const c=new Set()
 const d=[]
 for(const p of[...(Pv(a)), ...(Pv(b))]){
@@ -6640,10 +6741,13 @@ await aA()
 
 
 if(V1)await wX()
+Ce.thresholds=x2
+
+if(!ML)await cm()
 
 const{
 items:or,
-noteHashes:GZ,
+noteHashes:G_,
 highWaterBytes:eZ,
 highWaterVersion:ac,
 verified:b0,
@@ -7233,6 +7337,77 @@ if(e&&e.pr===a&&(b==='monitoring'||b==='blocked')&&M1(a)&&a>0&&F_(c)&&Nk(c,n))e.
 }
 
 const Fm=new Map()
+
+async function cm(){
+const r=await Be()
+if(!r){
+Ce.readFailures+=1
+Ce.failStreak+=1
+Ce.lastOk=false
+if(Ce.failStreak>=2&& !Ce.disabled){
+Ce.disabled=true
+log('⚠️ API 残量の測定が連続 2 回失敗したため、このランでは残量ゲートを無効にした（fail-open）')
+}
+return false
+}
+Ce.failStreak=0
+for(const k of['core','graphql'])Ce.acc[k]=TQ(Ce.acc[k],Ce.last&&Ce.last[k],r[k])
+Ce.last=r
+Ce.lastOk=true
+Ce.observed=true
+Ce.reads+=1
+return true
+}
+
+async function M3(a){
+const b=Ce.thresholds
+if(Ce.stopped)return'hold'
+if(Ce.disabled||(b.coreMin===0&&b.graphqlMin===0))return'go'
+for(;;){
+if(Ce.readSeq!==qx){
+Ce.readSeq=qx
+await cm()
+}
+if(!Ce.lastOk)return'go'
+const c=Nv(Ce.last,b)
+if(!c){
+Ce.heldLogged=false
+return'go'
+}
+const d=GZ({low:c,running:a,waitedSeconds:Ce.waits.seconds,maxWaitSeconds:b.maxWaitSeconds,waits:Ce.waits.count,canSleep:typeof setTimeout==='function'})
+if(d.action==='hold'){
+if(!Ce.heldLogged){
+Ce.heldLogged=true
+log(`⚠️ API 残量が下限を下回ったため新規着手・monitoring 再開を保留する（${c.resource} 残 ${c.remaining}・下限 ${c.min}・復帰 ${c.resetAt}）。実行中ノードの完了を優先する`)
+}
+return'hold'
+}
+if(d.action==='stop'){
+Ce.stopped={reason:d.reason,resource:c.resource,remaining:c.remaining,min:c.min,resetAt:c.resetAt,waitSeconds:c.waitSeconds,waitedSeconds:Ce.waits.seconds,maxWaitSeconds:b.maxWaitSeconds}
+log(`⚠️ API 残量が下限を下回り待機できないため新規着手を停止する: ${YS(Ce.stopped)}`)
+return'hold'
+}
+log(`⚠️ API 残量が下限を下回ったため ${d.seconds} 秒待つ（${c.resource} 残 ${c.remaining}・下限 ${c.min}・復帰 ${c.resetAt}）`)
+Ce.waits.count+=1
+Ce.waits.seconds+=d.seconds
+await new Promise((r)=>setTimeout(r,d.seconds*1000))
+Ce.readSeq= -1
+}
+}
+
+function Fv(){
+const a=Ce.thresholds
+const b=(k)=>({remaining:Ce.last[k].remaining,limit:Ce.last[k].limit,resetAt:Ce.last[k].resetAt})
+return{
+enabled:a.coreMin>0||a.graphqlMin>0,
+thresholds:{ ...a},
+observed:Ce.observed,
+usage:{estimated:true,basis:'rate_limit の used の差分による推定。同じトークンを共有する他のランや人手の gh 操作の消費も含む上界。窓が切り替わった場合（windowRolls）は下限値（lowerBound）',core:{ ...Ce.acc.core},graphql:{ ...Ce.acc.graphql},reads:Ce.reads},
+waits:{ ...Ce.waits,readFailures:Ce.readFailures},
+last:Ce.last?{core:b('core'),graphql:b('graphql')}:null,
+stopped:Ce.stopped,
+}
+}
 let Jo=0
 
 let dI=0
@@ -8840,7 +9015,7 @@ const c=I
 
 const d=bB(x,f?.unresolvedComments)
 
-u=je(u,f?.unresolvedComments,o+ 1,s)
+u=jf(u,f?.unresolvedComments,o+ 1,s)
 
 const e=sD(v,f?.unresolvedComments)
 
@@ -9518,7 +9693,7 @@ const[d,e]=await U1()
 const f=xj(d,e)
 if(f.ok){
 
-b=Be(f.paths,b)
+b=Bf(f.paths,b)
 log(
 `残置 worktree バイト実測: 台帳に未検証エントリ ${a} 件があるため物理一覧 ${b.length} 件を実測する`,
 )
@@ -9825,7 +10000,7 @@ await nn()
 
 const a=u3.filter((q)=> !j_.has(q.number)&& !lH.has(q.number)).length
 
-if(!_$){
+if(!_$&& !Ce.stopped){
 for(const b of u3){
 if(xA.size>=hg)break
 const n=b.number
@@ -9858,6 +10033,8 @@ Fm.set(n,{used:Gw.used,required:f.required,chunks:f.chunks,needed:f.needed})
 continue
 }
 Fm.delete(n)
+
+if(!ML&&(await M3(xA.size))==='hold')break
 
 if(RA(n)){
 
@@ -10190,15 +10367,15 @@ const d_=u3
 const Fl=d_.filter((n)=> !RA(n))
 const Iu=d_.filter((n)=>RA(n))
 
-const Bf=new Map(u3.map((q)=>[q.number,q.kind]))
+const Bg=new Map(u3.map((q)=>[q.number,q.kind]))
 const hb=new Map(u3.map((q)=>[q.number,q]))
 
 const Ua=(n)=>[...dR(hb.get(n))].filter((d)=> !j_.has(d))
-const e0=(n)=>({resume:RA(n),kind:Bf.get(n),halted:_$,latch:Cz,waiting:Ua(n).filter((d)=> !lH.has(d)),failedDeps:Ua(n).filter((d)=>lH.has(d)),gate:t0.get(n),held:Fm.get(n)})
+const e0=(n)=>({resume:RA(n),kind:Bg.get(n),halted:_$,latch:Cz,waiting:Ua(n).filter((d)=> !lH.has(d)),failedDeps:Ua(n).filter((d)=>lH.has(d)),gate:t0.get(n),held:Fm.get(n),rate:Ce.stopped})
 const EW=(n)=>{const r=WG(e0(n));return r.length===1&&r[0]==='budget'}
 
 
-Gw.held=d_.filter((n)=>Fm.has(n)).sort((a,b)=>a-b).map((n)=>{const h=Fm.get(n);return{issue:n,kind:Bf.get(n),resume:RA(n),used:h.used,required:h.required,chunks:h.chunks,needed:h.needed,budgetOnly:EW(n)}})
+Gw.held=d_.filter((n)=>Fm.has(n)).sort((a,b)=>a-b).map((n)=>{const h=Fm.get(n);return{issue:n,kind:Bg.get(n),resume:RA(n),used:h.used,required:h.required,chunks:h.chunks,needed:h.needed,budgetOnly:EW(n)}})
 const z5=Gw.held.filter((h)=>h.budgetOnly)
 Gw.starved=Gw.starts===0&&z5.length>0
 const SH=z5.length>0?z5.reduce((m,h)=>(h.needed<m.needed?h:m)):null
@@ -10225,7 +10402,7 @@ log(`monitor 再開可能な中断: ${Os(Iu)}`)
 
 
 
-const Du=await xQ(iU.filter((e)=> !j_.has(e.number)),or,GZ)
+const Du=await xQ(iU.filter((e)=> !j_.has(e.number)),or,G_)
 if(Du.requested>0){
 log(`blocked の状態ファイル記録: 対象 ${Du.requested} 件（保存済みと同一で省略 ${Du.unchanged} 件・書き込み ${Du.written} / ${Du.attempted} 件・エージェント ${Du.chunks} 回）`)
 }
@@ -10354,7 +10531,7 @@ let c=null
 if(!b&&tu>0){
 const[d,e]=await U1()
 const f=xj(d,e)
-if(f.ok)c=Be(f.paths,a.filter((p)=> !hD.has(p)))
+if(f.ok)c=Bf(f.paths,a.filter((p)=> !hD.has(p)))
 else b=true
 }
 if(b){
@@ -10390,6 +10567,8 @@ log(`⚠️ ラン終了時の残置 worktree ディスク使用量が容量上�
 }
 
 
+if(!ML&& !Ce.disabled)await cm()
+if(Ce.observed)log(`API 使用量の推定: core ${Ce.acc.core.used}・graphql ${Ce.acc.graphql.used}（窓切替 ${Ce.acc.core.windowRolls + Ce.acc.graphql.windowRolls} 回）。上限待ち ${Ce.waits.count + Ce.waits.depsCount} 回・${Ce.waits.seconds + Ce.waits.depsSeconds} 秒`)
 const c$=await vQ('end')
 const Yw=oE(J1,c$,Hz)
 if(!Yw.observed){
@@ -10413,4 +10592,4 @@ if(a)log(a)
 
 
 
-return{parent:_0,baseBranch:I$,parallel:hg,phaseGate:xU,phaseOrder:UO,models:iO,securityReview:{enabled:wH,model:Vh},autoMerge:Gx&&Tm&&mu,autoMergeRequested:Gx,externalChecks:hP,externalCheckContexts:Vq.map((e)=>({app:e.app,contexts:e.contexts})),externalChecksConfirmed:Tm,externalChecksContextsConfirmed:mu,externalChecksObserved:xK,mergeGuard:{hookDenyOnly:true},residualWorktrees:{observed:Wa,observedAtStart:DR,addedThisRun:qk,limit:pM,overLimit:nw,suppressed:Cz!==null,paths:oI,bytesObserved:I9,bytesAtStart:cP,bytesLastMeasured:aX,bytesAtEnd:cc,bytesEndObserved:S9,bytesLimit:Co,perWorktreeByteReserve:Xy},treeFetch:{attempts:vT.attempts,pages:vT.pages,foldedDuplicates:vT.folded,titleMismatch:vT.titleMismatch},total:om.length,done:w1,closedCleanup:CK,failures:cp,outOfTreeDeps:H3,notStarted:Fl,interrupted:Iu,halted:_$,blockedStateWrite:Du,agentBudget:{ ...Gw,reached:Gw.used>=Gw.limit},unmonitoredPrs:YO,sweptWorktrees:Cj,ephemeralWorktrees:ak,retainedWorktrees:_s,prereqTransitions:eo,mainWorktreeUntracked:{observed:Yw.observed,baselineCount:Yw.baselineCount,added:Yw.added.slice(0,50).map((p)=>c0(p))},mainWorktreeHead:{observed:k2.observed,changed:k2.changed,shaChanged:k2.shaChanged,baselineRef:c0(k2.baselineRef??''),endRef:c0(k2.endRef??'')}, ...(RL?{skippedLabels:Ud}:{}), ...(Ka?{blockedWaiting:AC}:{})}
+return{parent:_0,baseBranch:I$,parallel:hg,phaseGate:xU,phaseOrder:UO,models:iO,securityReview:{enabled:wH,model:Vh},autoMerge:Gx&&Tm&&mu,autoMergeRequested:Gx,externalChecks:hP,externalCheckContexts:Vq.map((e)=>({app:e.app,contexts:e.contexts})),externalChecksConfirmed:Tm,externalChecksContextsConfirmed:mu,externalChecksObserved:xK,mergeGuard:{hookDenyOnly:true},residualWorktrees:{observed:Wa,observedAtStart:DR,addedThisRun:qk,limit:pM,overLimit:nw,suppressed:Cz!==null,paths:oI,bytesObserved:I9,bytesAtStart:cP,bytesLastMeasured:aX,bytesAtEnd:cc,bytesEndObserved:S9,bytesLimit:Co,perWorktreeByteReserve:Xy},treeFetch:{attempts:vT.attempts,pages:vT.pages,foldedDuplicates:vT.folded,titleMismatch:vT.titleMismatch},total:om.length,done:w1,closedCleanup:CK,failures:cp,outOfTreeDeps:H3,notStarted:Fl,interrupted:Iu,halted:_$,blockedStateWrite:Du,agentBudget:{ ...Gw,reached:Gw.used>=Gw.limit},apiRate:Fv(),unmonitoredPrs:YO,sweptWorktrees:Cj,ephemeralWorktrees:ak,retainedWorktrees:_s,prereqTransitions:eo,mainWorktreeUntracked:{observed:Yw.observed,baselineCount:Yw.baselineCount,added:Yw.added.slice(0,50).map((p)=>c0(p))},mainWorktreeHead:{observed:k2.observed,changed:k2.changed,shaChanged:k2.shaChanged,baselineRef:c0(k2.baselineRef??''),endRef:c0(k2.endRef??'')}, ...(RL?{skippedLabels:Ud}:{}), ...(Ka?{blockedWaiting:AC}:{})}
