@@ -53,6 +53,8 @@ function init(  k, part) {
 }
 # 保護語を含むか。`...` で囲んだ言及は地の文として外す（閉じていない `  は外さない）。
 function isprot(line,  t) { t = tolower(line); gsub(/`[^`]*`/, "", t); return t ~ PROT }
+# 経緯語を含むか。カタカナはバイト単位で境界を引けないので、「ラウンド」を含む既知の複合語を先に取り除く。
+function ishist(line,  t) { t = tolower(line); gsub(/グラウンド|ラウンドトリップ|ラウンドロビン|ラウンドアップ|ラウンドダウン|ラウンドテーブル/, "", t); return t ~ HIST }
 function cnt(str, d,  t) { t = str; return gsub(d, "", t) }
 # バッククォートの数。js 系は \` をエスケープとして除く（Go の raw string にエスケープは無い）。
 function ticks(line,  t) { t = line; if (ext != "go") gsub(/\\./, "", t); return cnt(t, "`") }
@@ -225,7 +227,7 @@ function fin(  i, j, k, first, hp, gen, rp, cp, prot, n, lim, kind, ids, hc, t) 
       n = 0; ids = 0
       for (k = i; k < j; k++) if (cls[k] == "M") {
         n++; t = txt[k]; ids += gsub(/#[0-9][0-9]*/, "&", t)
-        if (tolower(txt[k]) ~ HIST) hc++
+        if (ishist(txt[k])) hc++
       }
       kind = (i < first) ? "head" : (txt[i] ~ /^[[:space:]]*(\/\/\/|\/\/!|\/\*\*|\/\*!|[rbRBuU]?("""|'''))/) ? "doc" : "inline"
       lim = (kind == "head") ? 15 : (kind == "doc") ? 6 : 3
