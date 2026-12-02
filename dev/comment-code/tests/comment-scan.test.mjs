@@ -76,6 +76,19 @@ describe('strip: コードとして残す行（fail-closed）', () => {
   it('js のテンプレート内の \\` はエスケープとして数える（Markdown のフェンスを含む本文を壊さない）', () => {
     assert.equal(strip('a.js', 'const h = `\n\\`\\`\\`js\n// x\n\\`\\`\\`\n`\nfoo()\n// y\nbar()\n'), 'const h = `\n\\`\\`\\`js\n// x\n\\`\\`\\`\n`\nfoo()\nbar()\n')
   })
+  it('Python: docstring になるのは宣言（def・async def・class・複数行の署名の閉じ）の直後とモジュール先頭だけ', () => {
+    assert.equal(strip('a.py', 'd = {\n    "key":\n        """old""",\n}\n'), 'd = {\n    "key":\n        """old""",\n}\n')
+    assert.equal(strip('a.py', 'def f(\n    a,\n) -> int:\n    """d"""\n    return 1\n'), 'def f(\n    a,\n) -> int:\n    return 1\n')
+    assert.equal(strip('a.py', 'async def f():\n    """d"""\n    return 1\nclass C:\n    """d"""\n'), 'async def f():\n    return 1\nclass C:\n')
+    assert.equal(strip('a.py', '"""m"""\n"""second"""\nx = 1\n'), '"""second"""\nx = 1\n')
+    assert.equal(strip('a.py', 'if x:\n    """s"""\n'), 'if x:\n    """s"""\n')
+    assert.equal(strip('a.py', 'def f(a={\n  "k":\n}):\n    """d"""\n'), 'def f(a={\n  "k":\n}):\n')
+  })
+  it('sh: 行末 \\ の直後の行（コメント風・空行）はコード。\\\\ は継続ではない', () => {
+    assert.equal(strip('a.sh', 'echo a \\\n# c\n\nb\n# d\n'), 'echo a \\\n# c\nb\n')
+    assert.equal(strip('a.sh', 'echo a \\\n\nb\n'), 'echo a \\\n\nb\n')
+    assert.equal(strip('a.sh', 'echo a \\\\\n# c\nb\n'), 'echo a \\\\\nb\n')
+  })
   it('Python: docstring の終端の後にコードがある行はコード（1 行・複数行の終端行）', () => {
     assert.equal(strip('a.py', 'def f():\n    \"\"\"doc\"\"\"; print(1)\n'), 'def f():\n    \"\"\"doc\"\"\"; print(1)\n')
     assert.equal(strip('a.py', 'def f():\n    \"\"\"a\n    end\"\"\"; print(1)\n    x = 1\n'), 'def f():\n    end\"\"\"; print(1)\n    x = 1\n')
@@ -109,11 +122,28 @@ describe('strip: コードとして残す行（fail-closed）', () => {
   it('stdin が空なら何も出さない', () => assert.equal(strip('a.js', ''), ''))
 })
 
-describe('hint: sh・bash の複数行の引用符', () => {
+describe('hint: 複数行の引用符・追えないヒアドキュメント', () => {
   const hint = (input) => awk('hint', 'a.sh', input)
   it('引用符の内側で終わるコード行があれば 1 を出す', () => {
     assert.equal(hint("x='\n# old\n'\n"), '1\n')
     assert.equal(hint('x="a\n# old\nb"\n'), '1\n')
+  })
+  it('rb・php・js の引用符をまたぐ文字列', () => {
+    assert.equal(awk('hint', 'a.rb', "x = 'a\n# old\nb'\n"), '1\n')
+    assert.equal(awk('hint', 'a.php', "$x = 'a\n# old\nb';\n"), '1\n')
+    assert.equal(awk('hint', 'a.js', "const x = 'a\\\n// old\\\nb'\n"), '1\n')
+  })
+  it('対照: 他言語でも、閉じた引用符・コメント内の引用符・Rust の寿命・バッククォートは出さない', () => {
+    assert.equal(awk('hint', 'a.js', "const a = 'x' // don't\nconst b = `it's`\n/* it's */ f()\n"), '')
+    assert.equal(awk('hint', 'a.rs', "fn f<'a>(x: &'a str) -> &'a str { x } // don't\n"), '')
+    assert.equal(awk('hint', 'a.rb', "x = 'a' # don't\ny = \"b\"\n"), '')
+    assert.equal(awk('hint', 'a.py', 'x = """a\n# b\n"""\n'), '')
+  })
+  it('sh: 追えないヒアドキュメント（数字始まりの終端語・1 行に << が 2 つ・終端語の後の文字）は 1', () => {
+    for (const l of ['cat <<1\n1\n', 'cat <<A <<B\nA\nB\n', "cat <<'END FILE'\nEND FILE\n", 'cat <<EOF-1\nEOF-1\n']) assert.equal(awk('hint', 'a.sh', l), '1\n', l)
+  })
+  it('sh の対照: 通常のヒアドキュメント・<<<・算術シフトは出さない', () => {
+    for (const l of ["cat <<EOF\nit's\nEOF\n", "cat <<-'E'\n\tx\n\tE\n", 'x <<< y\n', 'n=$((1 << 2))\n', 'cat <<EOF >out\nEOF\n']) assert.equal(awk('hint', 'a.sh', l), '', l)
   })
   it('対照: 閉じた引用符・コメント内の引用符・${#x}・エスケープは出さない', () => {
     assert.equal(hint('echo "it\'s" # don\'t\nn=${#x}\n# a\'b\necho it\\\'s\ncat <<\'EOF\'\nit\'s\nEOF\n'), '')

@@ -5,6 +5,7 @@
 #   変更ファイルの構文（py・sh・bash・js・mjs・cjs・rb・php）、削除行のディレクティブ・doctest・保護語
 # - 要目視に数えるもの: ソース以外の変更・構文検査の未実行・全行コメントのファイル・複数行文字列の疑い・削除行のセキュリティ語
 # - 終了コード: 0 OK / 1 NG / 2 使い方の誤り・検査失敗 / 3 NG なし・要目視あり（OK とは言わない）。優先は 2 > 1 > 3 > 0
+# 限界: 照合は行頭記法による近似で、構文解析ではない。OK でも全差分を目視する。保証しないこと: 言語の全文字列形式
 set -u
 SELF="${BASH_SOURCE[0]}"; case "${SELF}" in */*) SELF="${SELF%/*}" ;; *) SELF="." ;; esac
 HERE="$(cd "${SELF}" && pwd)" || { echo "エラー: スクリプトの場所を解決できない" >&2; exit 2; }
@@ -76,11 +77,12 @@ syntax() {
   return 1
 }
 # 複数行文字列・ヒアドキュメントの疑い（awk が追わないもの）。0 疑いあり / 1 なし / 2 以上 検査失敗
-# sh・bash は引用符の内側で終わるコード行があるか（awk の hint）、他は文法のパターンで見る。
+# 全言語で awk の hint（引用符の内側で終わる行・追えないヒアドキュメント）を見て、言語別の文法のパターンも足す。
 multiline_hint() {
   local h
+  h="$(LC_ALL=C awk -v mode=hint -v name="x.$1" -f "${AWK}" "$2")" || return 2
+  [ -z "${h}" ] || return 0
   case "$1" in
-    sh|bash) h="$(LC_ALL=C awk -v mode=hint -v name="x.$1" -f "${AWK}" "$2")" || return 2; [ -n "${h}" ] ;;
     rb|php) grep -qE '<<[-~]?["'"'"']?[A-Za-z_]' "$2" ;;
     java|kt|swift|cs) grep -qF '"""' "$2" ;;
     rs) grep -qE '(^|[^A-Za-z0-9_])r#*"' "$2" ;;

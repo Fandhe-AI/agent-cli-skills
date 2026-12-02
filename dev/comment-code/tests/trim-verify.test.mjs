@@ -70,11 +70,45 @@ for (const bash of BASHES) {
       assert.match(r.stdout, /変更後に構文エラーになる.*src\/e\.py/)
     })
 
-    it('H1: sh の行継続の後のコメント行を消すと構文が壊れ、bash -n で NG', () => {
+    it('sh: 行継続（行末 \\）の直後のコメント行の削除は NG（継続行はコード）', () => {
       const r = verify(bash, { 'src/a.sh': 'if true; then\n  echo a \\\n# c\nfi\n' }, (root) => write(root, 'src/a.sh', 'if true; then\n  echo a \\\nfi\n'))
       assert.equal(r.status, 1, r.stdout)
-      assert.match(r.stdout, /構文エラー/)
+      assert.match(r.stdout, /NG: コード行に差分がある: src\/a\.sh/)
     })
+
+    it('sh: 行継続の直後の空行の削除も NG', () => {
+      const r = verify(bash, { 'src/a.sh': 'echo a \\\n\necho b\n' }, (root) => write(root, 'src/a.sh', 'echo a \\\necho b\n'))
+      assert.equal(r.status, 1, r.stdout)
+    })
+
+    it('Python: 辞書値の三重引用文字列（直前の行が : で終わる）の変更は NG', () => {
+      const r = verify(bash, { 'src/a.py': 'd = {\n    "key":\n        """old""",\n}\n' }, (root) => write(root, 'src/a.py', 'd = {\n    "key":\n        """new""",\n}\n'))
+      assert.equal(r.status, 1, r.stdout)
+    })
+
+    for (const [lang, file, base] of [
+      ['rb', 'src/a.rb', "x = 'a\n# old\nb'\nputs x\n"],
+      ['php', 'src/a.php', "<?php\n$x = 'a\n# old\nb';\n"],
+      ['js', 'src/a.js', "const x = 'a\\\n// old\\\nb'\n"],
+    ]) {
+      it(`${lang}: 引用符をまたぐ文字列の中の行の変更は OK 単独にならない（要目視 3）`, () => {
+        const r = verify(bash, { [file]: base }, (root) => write(root, file, base.replace('old', 'new')))
+        assert.equal(r.status, 3, r.stdout)
+        assert.match(r.stdout, /複数行文字列・ヒアドキュメントの疑い|構文検査を未実行/)
+        assert.doesNotMatch(last(r), /^検証 OK/)
+      })
+    }
+
+    for (const [name, base] of [
+      ['終端語が数字始まり（<<1）', 'cat <<1\n# old\n1\n'],
+      ['1 行に << が 2 つ', 'cat <<A <<B\na\nA\n# old\nB\n'],
+    ]) {
+      it(`sh: 追えないヒアドキュメント（${name}）は要目視 3`, () => {
+        const r = verify(bash, { 'src/a.sh': base }, (root) => write(root, 'src/a.sh', base.replace('old', 'new')))
+        assert.equal(r.status, 3, r.stdout)
+        assert.match(r.stdout, /複数行文字列・ヒアドキュメントの疑い/)
+      })
+    }
 
     it('H1 の対照: js はコメントだけの本体を消しても構文が壊れず OK', () => {
       const r = verify(bash, { 'src/a.js': 'function a() {\n  // only\n}\n' }, (root) => write(root, 'src/a.js', 'function a() {\n}\n'))

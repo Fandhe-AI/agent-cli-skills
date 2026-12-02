@@ -2,11 +2,11 @@
 # - mode=scan : 目安超えの塊と、Issue 番号が 2 つ以上ある塊を出す
 # - mode=words: 経緯語を含むコメント行の件数をファイル別に出す（"件数 TAB パス"）
 # - mode=strip: コメントと空行を除いたコードを出す（変更前後の照合用）
-# - mode=hint: sh・bash で、引用符の内側で終わるコード行（複数行の文字列の疑い）があれば 1 を出す
+# - mode=hint: 引用符の内側で終わるコード行・追えないヒアドキュメントがあれば 1 を出す（要目視にする）
 # - mode=del  : 標準入力の unified diff の削除行から、保護語（PROT）・セキュリティ語（SEC）の件数を出す
 # 方針: 迷う行はコードとして残す（strip に残れば、変更が照合で見つかる）。
 # 残す行: ディレクティブ・doc 内のコードフェンスと doctest・ライセンス／生成物の表記がある塊・ヒアドキュメントとテンプレートの本文・`/* x */ foo();` のような閉じの後にコードがある行。
-# 追わないもの: Ruby・PHP のヒアドキュメント、Java・Kotlin 等の複数行文字列（trim-verify.sh が要目視にする）。
+# 追わないもの: Ruby・PHP のヒアドキュメント、Java・Kotlin 等の複数行文字列、言語の全文字列形式（trim-verify.sh が要目視にする）。
 # パターンは ERE で、小文字化した行に当てる（小文字で書く）。ここが保護語の唯一の定義。
 # 移植性: BSD awk・mawk・gawk で動かす。区間式 {n} と gawk 拡張は使わない。呼び出し側は LC_ALL=C で流す。
 BEGIN {
@@ -32,6 +32,7 @@ END { if (mode == "del") print "PROT=" np + 0 " SEC=" ns + 0; else if (NR > 0) f
 
 function init(  k, part) {
   N = 0; mq = 0; blk = ""; sd = ""; hd = ""; bt = 0; fence = 0; dt = 0; seen = 0; lastcode = ""
+  docok = 0; docdone = 0; pend = 0; depth = 0; cont = 0
   fn = (name != "") ? name : FILENAME
   k = split(fn, part, "."); ext = tolower(part[k])
   py = (ext == "py"); sh = (ext ~ /^(sh|bash)$/)
@@ -49,6 +50,15 @@ function code(line) {
   fence = 0; dt = 0
   if (line ~ /^[[:space:]]*$/) { add("B", line); return }
   add("C", line); seen = 1; lastcode = line
+  if (py) track(line)
+}
+# Python: 直前のコード行が def・async def・class の宣言（複数行の署名の閉じを含む）を終えたかを docok に持つ。
+function track(line,  t) {
+  t = line; sub(/#.*$/, "", t); docok = 0
+  if (!pend && t ~ /^[[:space:]]*(async[[:space:]]+def|def|class)[[:space:]]/) { pend = 1; depth = 0 }
+  if (!pend) return
+  depth += cnt(t, "[[({]") - cnt(t, "[])}]")
+  if (depth <= 0 && t ~ /:[[:space:]]*$/) { pend = 0; docok = 1 }
 }
 # コメント行（M）。フェンス内・doctest・ディレクティブは残す行（P）にする。
 function addc(line,  b, p) {
@@ -68,29 +78,37 @@ function tail(line, d,  n, p, r) {
   if (n == 2) { p = index(r, d); r = substr(r, p + 3) }
   return r
 }
-# sh の行が引用符の内側で終わるか（複数行の文字列の開始）。
-function openq(line,  i, n, c, s) {
+# コード行が引用符の内側で終わるか（複数行の文字列の疑い）。バッククォートは bt が追うので数えない。Rust は ' が寿命なので除く。
+function openq(line,  i, n, c, d, s, p) {
+  if (py && line ~ /("""|''')/) return 0
   n = length(line); s = ""
   for (i = 1; i <= n; i++) {
-    c = substr(line, i, 1)
+    c = substr(line, i, 1); d = substr(line, i + 1, 1)
     if (s == "") {
       if (c == "\\") i++
-      else if (c == "#" && (i == 1 || substr(line, i - 1, 1) ~ /[[:space:]]/)) return 0
-      else if (c == "\047" || c == "\"") s = c
-    } else if (s == "\047") { if (c == "\047") s = "" }
-    else if (c == "\\") i++
-    else if (c == "\"") s = ""
+      else if (hash && c == "#" && (i == 1 || substr(line, i - 1, 1) ~ /[[:space:]]/)) return 0
+      else if (slash && c == "/" && d == "/") return 0
+      else if (slash && c == "/" && d == "*") {
+        p = index(substr(line, i + 2), "*/")
+        if (!p) return 0
+        i = i + p + 2
+      }
+      else if (c == "\"" || c == "`" || (c == "\047" && ext != "rs")) s = c
+    } else if (c == "\\" && !(sh && s == "\047")) i++
+    else if (c == s) s = ""
   }
-  return s != ""
+  return s != "" && s != "`"
 }
+function bsend(line) { return match(line, /\\+$/) && RLENGTH % 2 == 1 }
 function after(line) { return substr(line, index(line, "*/") + 2) }
-function classify(line,  w, m, lead) {
+function classify(line,  w, m, lead, t, nh, nx, q) {
   if (hd != "") {
     add("V", line); w = line
     if (hdtab) sub(/^\t+/, "", w)
     if (w == hd) hd = ""
     return
   }
+  if (cont) { add("V", line); cont = bsend(line); return }
   if (bt) { add("V", line); if (ticks(line) % 2 == 1) bt = 0; return }
   if (blk == "c") {
     if (!index(line, "*/")) { addc(line); return }
@@ -116,17 +134,24 @@ function classify(line,  w, m, lead) {
   }
   if (py && line ~ /("""|''')/) {
     sd = (index(line, "\"\"\"") && (!index(line, "'''") || index(line, "\"\"\"") < index(line, "'''"))) ? "\"\"\"" : "'''"
-    lead = (line ~ /^[[:space:]]*[rbRBuU]?("""|''')/) && (!seen || lastcode ~ /:[[:space:]]*(#.*)?$/)
+    lead = (line ~ /^[[:space:]]*[rbRBuU]?("""|''')/) && ((!seen && !docdone) || docok)
+    if (lead) { docok = 0; docdone = 1 }
     if (cnt(line, sd) % 2 == 1) { blk = lead ? "q" : "s"; if (lead) addc(line); else code(line) }
     else if (lead && tail(line, sd) ~ /^[[:space:]]*(#.*)?$/) { addc(line); brk[N] = 1 }
     else code(line)
     return
   }
   code(line)
-  if (sh && openq(line)) mq = 1
-  if (sh && match(line, /(^|[^<])<<-?[[:space:]]*["'\\]?[A-Za-z_][A-Za-z0-9_]*/)) {
-    w = substr(line, RSTART, RLENGTH); hdtab = (w ~ /<<-/)
-    sub(/^[^<]?<<-?[[:space:]]*["'\\]?/, "", w); hd = w
+  if (openq(line)) mq = 1
+  if (sh) {
+    cont = bsend(line); t = line; gsub(/<<</, "", t); nh = cnt(t, "<<")
+    if (nh >= 2) mq = 1
+    if (nh >= 1 && match(line, /(^|[^<])<<-?[[:space:]]*["'\\]?[A-Za-z_][A-Za-z0-9_]*/)) {
+      w = substr(line, RSTART, RLENGTH); nx = substr(line, RSTART + RLENGTH, 1); hdtab = (w ~ /<<-/)
+      q = (w ~ /<<-?[[:space:]]*'/) ? "'" : (w ~ /<<-?[[:space:]]*"/) ? "\"" : ""
+      sub(/^[^<]?<<-?[[:space:]]*["'\\]?/, "", w); hd = w
+      if (q != "") { if (nx != q) mq = 1 } else if (nx != "" && nx !~ /^[[:space:];|&<>)]$/) mq = 1
+    } else if (nh >= 1 && t !~ /\(\(/) mq = 1
   }
   if (tick && ticks(line) % 2 == 1) bt = 1
 }
