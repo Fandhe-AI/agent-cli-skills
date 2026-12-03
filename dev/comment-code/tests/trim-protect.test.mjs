@@ -22,6 +22,8 @@ const PROTECTED = [
   ['rb', '# rubocop:disable Foo'], ['swift', '// swift-tools-version:5.9'], ['sh', '# shellcheck disable=SC2086'],
   ['sh', '# SPDX-License-Identifier: MIT'], ['js', '// Copyright 2020 X'], ['js', '// istanbul ignore next'], ['js', '// prettier-ignore'],
   ['js', '// biome-ignore lint: x'], ['js', '/* @preserve */'], ['py', '# pyright: ignore'], ['go', '//go:generate stringer'], ['c', '#pragma once'],
+  ['rs', '// rustfmt-max_width: 80'], ['rs', '//@ rustfmt-edition: 2018'], ['py', '# vim: set fileencoding=utf-8 :'], ['py', '# encoding: utf-8'],
+  ['rb', '# encoding: utf-8'],
 ]
 
 for (const bash of BASHES) {

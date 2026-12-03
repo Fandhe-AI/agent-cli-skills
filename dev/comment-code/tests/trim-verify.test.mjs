@@ -261,6 +261,12 @@ for (const bash of BASHES) {
       assert.equal(r.status, 1, r.stdout + r.stderr)
     })
 
+    it('保護語: 散文で rustfmt に触れるだけの行を消すのは OK（指示の形ではない）', () => {
+      const src = 'const A: &[(&str, u32)] = &[\n    // 置換に\n    // 伴う rustfmt の折り返し。\n    ("a.rs", 1),\n];\n'
+      const r = verify(bash, { 'src/a.rs': src }, (root) => write(root, 'src/a.rs', 'const A: &[(&str, u32)] = &[\n    ("a.rs", 1),\n];\n'))
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+    })
+
     it('保護語: doc（///）の言及だけを書き直した場合は OK のまま', () => {
       const r = verify(bash, { 'src/a.rs': '/// 以前は `#[allow(clippy::x)]` を付けていた\nfn f() {}\n' }, (root) => write(root, 'src/a.rs', '/// 呼び出し側の変更を避ける\nfn f() {}\n'))
       assert.equal(r.status, 0, r.stdout + r.stderr)
