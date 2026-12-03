@@ -283,13 +283,13 @@ describe('words: 経緯語', () => {
   for (const w of ['第 2 ラウンドで', '第3ラウンド', '第三ラウンド', '3 巡目の指摘', '3巡目', 'ラウンド2 で追加']) {
     it(`日本語の巡の表記「${w}」を数える`, () => assert.equal(words(`x()\n// ${w}\n`), '1\ta.js\n'))
   }
-  for (const w of ['2ラウンドアップデートで直した', '3 ラウンドダウンの後に戻した', 'we used to parse', 'it used to be slow']) {
+  for (const w of ['2ラウンドアップデートで直した', '第2ラウンドダウンロード', 'we used to parse', 'it used to be slow']) {
     it(`複合語と重なる経緯語「${w}」を数える`, () => assert.equal(words(`x()\n// ${w}\n`), '1\ta.js\n'))
   }
   for (const w of ['is used to parse', 'they are used to parse', 'was used to build', 'been used to parse']) {
     it(`受け身の「${w}」は数えない`, () => assert.equal(words(`x()\n// ${w}\n`), ''))
   }
-  for (const w of ['バックグラウンドで実行する', 'ラウンドトリップを検証する', 'ラウンドロビンで選ぶ', 'ラウンド数は呼び出し側が決める', 'バックグラウンド 3 件', '3 ラウンドトリップ', 'グラウンド 2 面', 'ラウンドロビン 4 本', 'around 3 items', 'background 2 workers']) {
+  for (const w of ['バックグラウンドで実行する', 'ラウンドトリップを検証する', 'ラウンドロビンで選ぶ', 'ラウンド数は呼び出し側が決める', 'バックグラウンド 3 件', '3 ラウンドトリップ', '3 ラウンドアップ', '5ラウンドダウン', 'グラウンド 2 面', 'ラウンドロビン 4 本', 'around 3 items', 'background 2 workers']) {
     it(`数字と組になっていない語「${w}」は数えない`, () => assert.equal(words(`x()\n// ${w}\n`), ''))
   }
 })
