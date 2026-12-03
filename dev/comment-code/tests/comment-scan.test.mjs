@@ -294,6 +294,42 @@ describe('words: 経緯語', () => {
   }
 })
 
+describe('保護語: rustfmt と coding は指示の形だけを保護する', () => {
+  const diff = (...lines) => `diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +0,0 @@\n${lines.join('\n')}\n`
+  const prose = [
+    ['a.rs', '// 伴う rustfmt の折り返し。'],
+    ['a.rs', '// Encoding::Utf8 を使う'],
+    ['a.py', '# encoding: の値を読む'],
+    ['a.rb', '# encoding: の値を読む'],
+    ['a.rs', '// encoding: utf-8 で保存する'],
+  ]
+  const directives = [
+    ['a.rs', '// rustfmt::skip'],
+    ['a.rs', '// rustfmt-max_width: 80'],
+    ['a.rs', '//@ rustfmt-edition: 2018'],
+    ['a.rs', '// @generated'],
+    ['a.py', '# -*- coding: utf-8 -*-'],
+    ['a.py', '# coding=utf-8'],
+    ['a.py', '# vim: set fileencoding=utf-8 :'],
+    ['a.py', '# `coding: latin-1`'],
+    ['a.py', '# encoding: utf-8'],
+    ['a.py', '# This Python file uses the following encoding: utf-8'],
+    ['a.rb', '# encoding: utf-8'],
+  ]
+  for (const [f, line] of prose) {
+    it(`散文は保護しない（strip で落ち、del で数えない）: ${line}`, () => {
+      assert.equal(strip(f, `${line}\nx\n`), 'x\n')
+      assert.equal(awk('del', f, diff(`-${line}`)), 'PROT=0 SEC=0\n')
+    })
+  }
+  for (const [f, line] of directives) {
+    it(`指示の形は保護する（strip に残り、del で数える）: ${line}`, () => {
+      assert.equal(strip(f, `${line}\nx\n`), `${line}\nx\n`)
+      assert.equal(awk('del', f, diff(`-${line}`)), 'PROT=1 SEC=0\n')
+    })
+  }
+})
+
 describe('del: 削除行の保護語とセキュリティ語', () => {
   const diff = (...lines) => `diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +0,0 @@\n${lines.join('\n')}\n`
   it('保護語を数える。`--- ` で始まる削除行も本文として扱う', () => {
