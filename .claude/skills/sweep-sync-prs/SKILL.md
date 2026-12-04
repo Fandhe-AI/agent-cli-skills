@@ -109,7 +109,7 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
    結論を次に分類する。「run 0 件」（終了コード 0・出力が空）と「workflow なし」（一覧に `$W` が無い）は別の分類にする。
    - success / failure / cancelled / in_progress
    - run なし（workflow はあるが run 0 件）
-   - workflow なし / 無効化（`disabled_*`）
+   - workflow なし / 無効化（`disabled_*`）（報告のみ。ラベル作成・dispatch はしない。`references/triage.md`「新設リポ」）
    - run が止まっている（最新 run の `createdAt` が 48 時間より古い。schedule は日次のため、結論が success でも success に数えない）
 4. PR が無いリポは open PR の検索だけでは漏れる。鮮度は、リポ自身の `skills-lock.json` に載るスキルごとに、下流の tree sha と上流の tree sha を比べて判定する。`.claude/skills/<name>` は symlink でも実ディレクトリでもよい（`.claude/rules/skill-vendoring-layout.md`）ので、下流の取得先は `.agents/skills/<name>` を先に試し、404 のときだけ `.claude/skills/<name>` を見る。lock が無いリポは 1 で別枠にしたので、ここでは扱わない。
    - 対象は `source` が `Fandhe-AI/` で始まるエントリだけ。上流は `source` リポの既定ブランチで、`skillPath` の dirname（SKILL.md を指す値なので `skills/<name>`）。
@@ -122,8 +122,14 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
      f="repos/$1/contents/${2%/*}"; base="${2##*/}"
      code=$(gh api -i "$f" 2>/dev/null | awk 'NR==1{print $2}')
      case "$code" in
-       200) s=$(gh api "$f" --jq ".[] | select(.name==\"$base\" and .type==\"dir\") | .sha") || { echo "unknown 200"; return; }
-            echo "${s:-404}" ;;
+       200) j=$(gh api "$f") || { echo "unknown 200"; return; }
+            s=$(printf '%s\n' "$j" | jq -r --arg b "$base" '.[] | select(.name==$b and .type=="dir") | .sha') \
+              || { echo "unknown 200"; return; }
+            case "$s" in
+              "") echo 404 ;;
+              *[!0-9a-f]*) echo "unknown 200" ;;
+              *) if [ "${#s}" -eq 40 ]; then echo "$s"; else echo "unknown 200"; fi ;;
+            esac ;;
        404) echo 404 ;;
        *)   echo "unknown ${code:-?}" ;;
      esac
@@ -147,6 +153,14 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
    printf '%s\n' "$rows" |
    while IFS=$'\t' read -r name src sp; do
      [ -n "$name" ] || continue
+     ok=1
+     case "$name" in .|..|*[!A-Za-z0-9._-]*) ok=0 ;; esac
+     case "$src" in Fandhe-AI/*) rn="${src#Fandhe-AI/}" ;; *) ok=0; rn="" ;; esac
+     case "$rn" in ""|*[!A-Za-z0-9._-]*) ok=0 ;; esac
+     case "$sp" in
+       *[!A-Za-z0-9._/-]*|/*|*//*|..|../*|*/..|*/../*) ok=0 ;;
+     esac
+     [ "$ok" = 1 ] || { echo "判定不能 $name lock の値が不正"; continue; }
      if [ -z "$sp" ]; then echo "skillPath欠落 $name $src"; continue; fi
      up=$(tree_sha "$src" "${sp%/*}")
      case "$up" in
@@ -159,7 +173,7 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
      if [ "$up" = "$d" ]; then echo "最新 $name"; else echo "古い $name 上流 ${up:0:7} 下流 ${d:0:7}"; fi
    done
    ```
-   `while read` の区切りは `IFS=$'\t'` で明示する（zsh でも同じ。「進め方の原則」の注意と揃える）。lock の取得・解析のどの段が失敗しても「判定不能」とし、0 件・最新・古いのどれにも数えない（fail-closed）。404 は「スキル未導入」で別枠、403・5xx・通信失敗は判定不能に分ける。取得に失敗した行も同じ。lock に `implement-issue-tree` があるリポに限り、補助判定として `implement-issue-tree.js` の blob sha を `origin/main` と比べてもよい（`git fetch origin` のうえ `git rev-parse origin/main:skills/implement-issue-tree/scripts/implement-issue-tree.js` と、下流の `.agents/skills/implement-issue-tree/scripts/implement-issue-tree.js` の `.sha`）。
+   `while read` の区切りは `IFS=$'\t'` で明示する（zsh でも同じ。「進め方の原則」の注意と揃える）。lock 由来の値は検証してから使い、jq には `--arg` で渡す（式へ埋め込まない）。lock の取得・解析のどの段が失敗しても「判定不能」とし、0 件・最新・古いのどれにも数えない（fail-closed）。404 は「スキル未導入」で別枠、403・5xx・通信失敗は判定不能に分ける。取得に失敗した行も同じ。lock に `implement-issue-tree` があるリポに限り、補助判定として `implement-issue-tree.js` の blob sha を `origin/main` と比べてもよい（`git fetch origin` のうえ `git rev-parse origin/main:skills/implement-issue-tree/scripts/implement-issue-tree.js` と、下流の `.agents/skills/implement-issue-tree/scripts/implement-issue-tree.js` の `.sha`）。
 5. 各 PR について、mergeStateStatus・autoMergeRequest・失敗または pending のチェック・未解決のレビュースレッド（GraphQL の `reviewThreads`）・`Cursor Bugbot` の check-run の有無と、それが HEAD に対するものかを取得する。
 
 ### Step 2: 詰まりの類型を判定する
