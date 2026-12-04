@@ -32,7 +32,7 @@ metadata:
 
 | 区分 | コマンド |
 | --- | --- |
-| 常時必要 | `gh`(認証済み)、`git`、`jq`、`awk`(Step 1 の HTTP status 判定で使用)、`wc`・`printf`(POSIX 標準) |
+| 常時必要 | `gh`(認証済み)、`git`、`jq`、`awk`(Step 1 の HTTP status 判定と lock 本文の切り出しで使用)、`wc`・`printf`(POSIX 標準) |
 | 上流修正のときだけ必要 | `node`(implement-issue-tree のビルド `build-workflow.mjs` とテスト `node --test`) |
 
 開始時に次を実行し、不足があれば処理を始めずに停止して、導入を案内する(`gh` は `brew install gh` など、`jq` は `brew install jq` など)。`Fandhe-AI` 組織のリポジトリを参照できない場合も停止して報告する。
@@ -78,7 +78,7 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
    続けて、`repos` のうち既定ブランチに `skills-lock.json` が無いリポは「スキル未導入」として別枠で報告し、3（workflow）と 4（鮮度）の判定対象から外す。存在は HTTP status で判定する（`gh api` のエラーは stdout に出るため、終了コードや出力の有無では見ない）。404 以外の失敗は「判定不能」とし、未導入にしない。
    ```bash
    code=$(gh api -i "repos/Fandhe-AI/$r/contents/skills-lock.json" 2>/dev/null | awk 'NR==1{print $2}')
-   case "$code" in 200) ;; 404) echo "スキル未導入: $r" ;; *) echo "判定不能: $r（HTTP ${code:-?}）" ;; esac
+   case "$code" in 200) ;; 404) echo "スキル未導入: $r" ;; *) echo "判定不能: ${r}（HTTP ${code:-?}）" ;; esac
    ```
 2. open の同期 PR: **取得方法はここが唯一の定義**で、Step 7 の完了確認も同じ手順を使う。`chore/submodule-update-*`（docs/spec などの submodule 更新）はスキル同期ではないので、報告に載せるだけで対象外にする。
    `gh search prs` は `--limit` を付けないと 30 件で打ち切られるため、主経路にしない。1 で作った `repos` をリポごとにループし、`gh pr list` を `--limit 100` で呼ぶ。head が `chore/skills-update-` で始まるか、タイトルに「エージェントスキルを最新に更新」を含むものを jq で絞る（2 条件の和集合）。zsh でも壊れないよう、ループは `while read -r r` で書く。
@@ -87,12 +87,12 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
    printf '%s\n' "$repos" | while read -r r; do
      [ -n "$r" ] || continue
      out=$(gh pr list -R "Fandhe-AI/$r" --state open --json number,headRefName,title --limit "$limit") \
-       || { echo "取得失敗: $r（判定不能として報告する。0 件とは扱わない）"; continue; }
+       || { echo "取得失敗: ${r}（判定不能として報告する。0 件とは扱わない）"; continue; }
      printf '%s\n' "$out" | jq -r --arg r "$r" '.[]
        | select((.headRefName | startswith("chore/skills-update-")) or (.title | contains("エージェントスキルを最新に更新")))
        | "\($r)\t\(.number)\t\(.headRefName)"'
      n=$(printf '%s\n' "$out" | jq length)
-     [ "$n" -lt "$limit" ] || echo "打ち切りの可能性あり: $r（取得 ${n} 件が limit に到達）"
+     [ "$n" -lt "$limit" ] || echo "打ち切りの可能性あり: ${r}（取得 ${n} 件が limit に到達）"
    done
    ```
    取得件数が limit に達したリポは「打ち切りの可能性あり」として報告に載せ、`--limit` を増やすか `--search "head:chore/skills-update-"` で絞って取り直す。補助として全体検索（`gh search prs --owner Fandhe-AI --state open --head chore/skills-update- --limit 1000`）を併用してもよいが、結果が 1000 件に達したら期間やリポで分割して取り直す。補助の結果だけで「0 件」と判定しない。
@@ -102,7 +102,7 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
    W=$([ "$r" = actions ] && echo update-external-self.yml || echo update-external.yml)
    st=$(gh api "repos/Fandhe-AI/$r/actions/workflows" --paginate \
      --jq ".workflows[] | select(.path==\".github/workflows/$W\") | .state") \
-     || { echo "判定不能: $r（workflow 一覧の取得失敗）"; continue; }
+     || { echo "判定不能: ${r}（workflow 一覧の取得失敗）"; continue; }
    # st が空なら「workflow なし」、active 以外（disabled_*）なら「無効化」。active のときだけ run を見る
    gh run list --workflow "$W" -R "Fandhe-AI/$r" -L 1 --json conclusion,status,createdAt
    ```
@@ -128,10 +128,23 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
        *)   echo "unknown ${code:-?}" ;;
      esac
    }
-   lock=$(gh api "repos/Fandhe-AI/$r/contents/skills-lock.json" --jq .content | base64 -d) \
-     || { echo "判定不能: $r（lock 取得失敗）"; continue; }
-   printf '%s\n' "$lock" | jq -r '.skills | to_entries[] | select(.value.source | startswith("Fandhe-AI/"))
-     | [.key, .value.source, (.value.skillPath // "")] | @tsv' |
+   # lock は raw 形式で 1 回だけ取り、HTTP status で 404（スキル未導入）と取得失敗を分ける。段ごとに成功を確かめてから次へ渡す
+   out=$(gh api -i -H "Accept: application/vnd.github.raw+json" "repos/Fandhe-AI/$r/contents/skills-lock.json" 2>/dev/null)
+   code=$(printf '%s\n' "$out" | awk 'NR==1{print $2}')
+   case "$code" in
+     200) ;;
+     404) echo "スキル未導入 ${r}（lock なし）"; continue ;;
+     *)   echo "判定不能: ${r}（lock 取得失敗 HTTP ${code:-?}）"; continue ;;
+   esac
+   lock=$(printf '%s\n' "$out" | awk 'f{print} /^\r?$/{f=1}')
+   [ -n "$lock" ] || { echo "判定不能: ${r}（lock の本文が空）"; continue; }
+   printf '%s\n' "$lock" | jq -e '.skills | type == "object"' >/dev/null 2>&1 \
+     || { echo "判定不能: ${r}（lock が JSON でない、または skills が無い）"; continue; }
+   rows=$(printf '%s\n' "$lock" | jq -r '.skills | to_entries[] | select(.value.source | startswith("Fandhe-AI/"))
+     | [.key, .value.source, (.value.skillPath // "")] | @tsv') \
+     || { echo "判定不能: ${r}（lock の行生成に失敗）"; continue; }
+   [ -n "$rows" ] || { echo "対象スキルなし $r"; continue; }
+   printf '%s\n' "$rows" |
    while IFS=$'\t' read -r name src sp; do
      [ -n "$name" ] || continue
      if [ -z "$sp" ]; then echo "skillPath欠落 $name $src"; continue; fi
@@ -146,7 +159,7 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
      if [ "$up" = "$d" ]; then echo "最新 $name"; else echo "古い $name 上流 ${up:0:7} 下流 ${d:0:7}"; fi
    done
    ```
-   `while read` の区切りは `IFS=$'\t'` で明示する（zsh でも同じ。「進め方の原則」の注意と揃える）。取得に失敗した行は「判定不能」とし、最新にも古いにも数えない。lock に `implement-issue-tree` があるリポに限り、補助判定として `implement-issue-tree.js` の blob sha を `origin/main` と比べてもよい（`git fetch origin` のうえ `git rev-parse origin/main:skills/implement-issue-tree/scripts/implement-issue-tree.js` と、下流の `.agents/skills/implement-issue-tree/scripts/implement-issue-tree.js` の `.sha`）。
+   `while read` の区切りは `IFS=$'\t'` で明示する（zsh でも同じ。「進め方の原則」の注意と揃える）。lock の取得・解析のどの段が失敗しても「判定不能」とし、0 件・最新・古いのどれにも数えない（fail-closed）。404 は「スキル未導入」で別枠、403・5xx・通信失敗は判定不能に分ける。取得に失敗した行も同じ。lock に `implement-issue-tree` があるリポに限り、補助判定として `implement-issue-tree.js` の blob sha を `origin/main` と比べてもよい（`git fetch origin` のうえ `git rev-parse origin/main:skills/implement-issue-tree/scripts/implement-issue-tree.js` と、下流の `.agents/skills/implement-issue-tree/scripts/implement-issue-tree.js` の `.sha`）。
 5. 各 PR について、mergeStateStatus・autoMergeRequest・失敗または pending のチェック・未解決のレビュースレッド（GraphQL の `reviewThreads`）・`Cursor Bugbot` の check-run の有無と、それが HEAD に対するものかを取得する。
 
 ### Step 2: 詰まりの類型を判定する
@@ -214,11 +227,13 @@ gh api "repos/Fandhe-AI/$r/rules/branches/$db_enc" --jq '{
 
 1. スレッドは**未解決のまま**残す。
 2. 上流への issue 起票案（タイトル・本文の案・対象リポ）を作る。**起票は承認なしで行わない。** Step 4 の承認一覧に載せ、承認を得てから作る。承認が無ければ起票せず、起票案を報告に載せるだけにする。
-3. スレッドへの「issue へのリンク」の返信は、issue を起票した後に限る（resolve はしない）。
+3. スレッドへの「issue へのリンク」の返信は、issue を起票した後に限る（resolve はしない。例外は下の「受容の例外」）。
 4. 停止してオーナーの判断を待つ。報告に「オーナー判断待ち」として載せる。
 5. リポに `required_review_thread_resolution` が無く auto-merge が武装済みなら、`gh pr merge <n> -R "Fandhe-AI/$r" --disable-auto` で解除し、報告する。
 
 オーナーが「直して」と明示したら続ける。
+
+**受容の例外。** オーナーが、既知の不具合として受容する（追跡 issue を残し、修正を待たずに resolve する）と明示した場合に限り、そのスレッドを Step 4 の承認一覧に載せて resolve してよい。前提は、追跡 issue が起票済みであることと、スレッドへ issue へのリンクを返信済みであること。issue は open のまま残し、報告では「一部完了」とする。
 
 ### Step 4: 承認ゲートとマージ系操作の前提
 
@@ -237,7 +252,7 @@ gh api "repos/Fandhe-AI/$r/rules/branches/$db_enc" --jq '{
 - HEAD sha(main が直前に `gh pr view <n> -R Fandhe-AI/<r> --json headRefOid` で自分で取得したもの)
 - スレッド ID(resolve の場合)
 - 起票するタイトル・本文の案・対象リポ(issue 起票の場合)
-- 根拠。誤検出なら実測のコマンドと結果。修正済みなら、修正が入った上流 PR と、新しい HEAD の該当箇所が直っていることの diff または grep の結果。
+- 根拠。誤検出なら実測のコマンドと結果。修正済みなら、修正が入った上流 PR と、新しい HEAD の該当箇所が直っていることの diff または grep の結果。受容なら、追跡 issue の番号と、受容がオーナーの明示判断であること。
 
 **マージ系操作の前提(fail-closed)。** 武装と手動マージの前に、main が自分で次を確認する。サブエージェントの申告値は使わない。1 つでも確認できなければ、武装もマージもせずに報告する。
 
