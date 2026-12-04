@@ -32,7 +32,7 @@ metadata:
 
 | 区分 | コマンド |
 | --- | --- |
-| 常時必要 | `gh`(認証済み)、`git`、`jq`、`awk`(Step 1 の canary 判定で使用)、`wc`・`printf`(POSIX 標準) |
+| 常時必要 | `gh`(認証済み)、`git`、`jq`、`awk`(Step 1 の HTTP status 判定で使用)、`wc`・`printf`(POSIX 標準) |
 | 上流修正のときだけ必要 | `node`(implement-issue-tree のビルド `build-workflow.mjs` とテスト `node --test`) |
 
 開始時に次を実行し、不足があれば処理を始めずに停止して、導入を案内する(`gh` は `brew install gh` など、`jq` は `brew install jq` など)。`Fandhe-AI` 組織のリポジトリを参照できない場合も停止して報告する。
@@ -75,6 +75,11 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
    [ -n "$repos" ] || echo "対象 0 件: 取得は成功したが直近 ${days} 日に更新のあるリポが無い（取得失敗ではない）"
    ```
    `gh` と `jq` の終了コードを段ごとに確認し、取得失敗を空の一覧にしない。失敗したときは停止して「判定不能」と報告する。取得に成功して一覧が空なら、「対象 0 件」と明示して報告し、取得失敗と区別する。一覧が 300 件に達したら打ち切りの可能性があるので、その旨を報告する。以降の手順と Step 7 が `repos` を使うのは、この取得が成功したときに限る。
+   続けて、`repos` のうち既定ブランチに `skills-lock.json` が無いリポは「スキル未導入」として別枠で報告し、3（workflow）と 4（鮮度）の判定対象から外す。存在は HTTP status で判定する（`gh api` のエラーは stdout に出るため、終了コードや出力の有無では見ない）。404 以外の失敗は「判定不能」とし、未導入にしない。
+   ```bash
+   code=$(gh api -i "repos/Fandhe-AI/$r/contents/skills-lock.json" 2>/dev/null | awk 'NR==1{print $2}')
+   case "$code" in 200) ;; 404) echo "スキル未導入: $r" ;; *) echo "判定不能: $r（HTTP ${code:-?}）" ;; esac
+   ```
 2. open の同期 PR: **取得方法はここが唯一の定義**で、Step 7 の完了確認も同じ手順を使う。`chore/submodule-update-*`（docs/spec などの submodule 更新）はスキル同期ではないので、報告に載せるだけで対象外にする。
    `gh search prs` は `--limit` を付けないと 30 件で打ち切られるため、主経路にしない。1 で作った `repos` をリポごとにループし、`gh pr list` を `--limit 100` で呼ぶ。head が `chore/skills-update-` で始まるか、タイトルに「エージェントスキルを最新に更新」を含むものを jq で絞る（2 条件の和集合）。zsh でも壊れないよう、ループは `while read -r r` で書く。
    ```bash
@@ -92,43 +97,56 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
    ```
    取得件数が limit に達したリポは「打ち切りの可能性あり」として報告に載せ、`--limit` を増やすか `--search "head:chore/skills-update-"` で絞って取り直す。補助として全体検索（`gh search prs --owner Fandhe-AI --state open --head chore/skills-update- --limit 1000`）を併用してもよいが、結果が 1000 件に達したら期間やリポで分割して取り直す。補助の結果だけで「0 件」と判定しない。
 3. 各リポの同期 workflow の最新 run。workflow 名はここで 1 か所だけ定義し、Step 7 と `references/triage.md` でも同じ定義を使う。
+   `gh run list --workflow` は、workflow ファイルを削除したリポでも過去の run を返して終了コード 0 になる。run を見る前に、`$W` が既定ブランチに存在し有効かを workflow 一覧で確かめる。
    ```bash
    W=$([ "$r" = actions ] && echo update-external-self.yml || echo update-external.yml)
+   st=$(gh api "repos/Fandhe-AI/$r/actions/workflows" --paginate \
+     --jq ".workflows[] | select(.path==\".github/workflows/$W\") | .state") \
+     || { echo "判定不能: $r（workflow 一覧の取得失敗）"; continue; }
+   # st が空なら「workflow なし」、active 以外（disabled_*）なら「無効化」。active のときだけ run を見る
    gh run list --workflow "$W" -R "Fandhe-AI/$r" -L 1 --json conclusion,status,createdAt
    ```
-   結論を次に分類する。「run 0 件」（終了コード 0・出力が空）と「workflow なし」（workflow が存在せず終了コード 1 で失敗）は別の分類にする。
+   結論を次に分類する。「run 0 件」（終了コード 0・出力が空）と「workflow なし」（一覧に `$W` が無い）は別の分類にする。
    - success / failure / cancelled / in_progress
    - run なし（workflow はあるが run 0 件）
-   - workflow なし
-4. PR が無いリポは open PR の検索だけでは漏れる。canary の blob sha で鮮度を判定する。`.claude/skills/<name>` は symlink でも実ディレクトリでもよい（`.claude/rules/skill-vendoring-layout.md`）ので、取得先は 2 か所を順に試す。まず `.agents/skills/...`、404 のときだけ `.claude/skills/...`。
+   - workflow なし / 無効化（`disabled_*`）
+   - run が止まっている（最新 run の `createdAt` が 48 時間より古い。schedule は日次のため、結論が success でも success に数えない）
+4. PR が無いリポは open PR の検索だけでは漏れる。鮮度は、リポ自身の `skills-lock.json` に載るスキルごとに、下流の tree sha と上流の tree sha を比べて判定する。`.claude/skills/<name>` は symlink でも実ディレクトリでもよい（`.claude/rules/skill-vendoring-layout.md`）ので、下流の取得先は `.agents/skills/<name>` を先に試し、404 のときだけ `.claude/skills/<name>` を見る。lock が無いリポは 1 で別枠にしたので、ここでは扱わない。
+   - 対象は `source` が `Fandhe-AI/` で始まるエントリだけ。上流は `source` リポの既定ブランチで、`skillPath` の dirname（SKILL.md を指す値なので `skills/<name>`）。
+   - 比べる値は、親ディレクトリの contents（`gh api repos/<o>/<r>/contents/<親>`）にある、対象ディレクトリ（`type` が `dir`）の `.sha`。一致しなければ古い。
+   - 同期 run が success でも黙ってスキップされる既知の型を、古いとは別に報告する。(a) `skillPath` が null または無い、(b) 上流に `skillPath` のディレクトリが無い（スキルの改名）。
+   - lock のスキルが 0 件のリポ（`template-skills`）は鮮度判定の対象外。上流リポ自身（`agent-cli-skills`）の lock は別リポ（`agent-reference-skills`）由来なので、同じ方法で比べられる。
    ```bash
-   git fetch origin
-   git rev-parse origin/main:skills/implement-issue-tree/scripts/implement-issue-tree.js
-   p=skills/implement-issue-tree/scripts/implement-issue-tree.js
-   # 出力は "file <sha>" / "other <type>" / "404" / "unknown <HTTP>" のいずれか 1 行
-   probe() {
-     f="repos/Fandhe-AI/$r/contents/$1/$p"
+   # 出力は "<tree sha>" / "404" / "unknown <HTTP>" の 1 行。$1 はリポ全名、$2 はディレクトリのパス
+   tree_sha() {
+     f="repos/$1/contents/${2%/*}"; base="${2##*/}"
      code=$(gh api -i "$f" 2>/dev/null | awk 'NR==1{print $2}')
      case "$code" in
-       200) gh api "$f" --jq 'if type=="array" then "other dir" elif .type=="file" then "file \(.sha)" else "other \(.type)" end' \
-              || echo "unknown $code" ;;
+       200) s=$(gh api "$f" --jq ".[] | select(.name==\"$base\" and .type==\"dir\") | .sha") || { echo "unknown 200"; return; }
+            echo "${s:-404}" ;;
        404) echo 404 ;;
        *)   echo "unknown ${code:-?}" ;;
      esac
    }
-   a=$(probe .agents)
-   case "$a" in
-     404) c=$(probe .claude) ;;
-     *)   c="" ;;
-   esac
-   echo "agents: $a / claude: ${c:--}"
+   lock=$(gh api "repos/Fandhe-AI/$r/contents/skills-lock.json" --jq .content | base64 -d) \
+     || { echo "判定不能: $r（lock 取得失敗）"; continue; }
+   printf '%s\n' "$lock" | jq -r '.skills | to_entries[] | select(.value.source | startswith("Fandhe-AI/"))
+     | [.key, .value.source, (.value.skillPath // "")] | @tsv' |
+   while IFS=$'\t' read -r name src sp; do
+     [ -n "$name" ] || continue
+     if [ -z "$sp" ]; then echo "skillPath欠落 $name $src"; continue; fi
+     up=$(tree_sha "$src" "${sp%/*}")
+     case "$up" in
+       404) echo "上流なし $name $src:${sp%/*}"; continue ;;
+       unknown*) echo "判定不能 $name 上流 $up"; continue ;;
+     esac
+     d=$(tree_sha "Fandhe-AI/$r" ".agents/skills/$name")
+     [ "$d" = 404 ] && d=$(tree_sha "Fandhe-AI/$r" ".claude/skills/$name")
+     case "$d" in 404|unknown*) echo "判定不能 $name 下流 $d"; continue ;; esac
+     if [ "$up" = "$d" ]; then echo "最新 $name"; else echo "古い $name 上流 ${up:0:7} 下流 ${d:0:7}"; fi
+   done
    ```
-   判定は次のとおり。比較に使うのは `type` が `file` のときの `.sha` だけ。
-   - `.agents` が `file` なら、その sha を使う（`.claude` 側は見ない）。
-   - `.agents` が 404 で `.claude` が `file` なら、その sha を使う（実ディレクトリ配置）。
-   - 両方が 404 のときだけ「未導入」とし、鮮度は判定不能として報告する。
-   - 上記以外（403・5xx などの `unknown`、`symlink`・`dir` など `file` でない `other`）は「判定不能」とする。`.agents` が 404 で `.claude` が symlink の場合は、`.agents` 側に実体が無い壊れた配置なので、「判定不能(symlink)」として報告する。
-   取得した sha と `origin/main` の sha が一致しなければ古い。
+   `while read` の区切りは `IFS=$'\t'` で明示する（zsh でも同じ。「進め方の原則」の注意と揃える）。取得に失敗した行は「判定不能」とし、最新にも古いにも数えない。lock に `implement-issue-tree` があるリポに限り、補助判定として `implement-issue-tree.js` の blob sha を `origin/main` と比べてもよい（`git fetch origin` のうえ `git rev-parse origin/main:skills/implement-issue-tree/scripts/implement-issue-tree.js` と、下流の `.agents/skills/implement-issue-tree/scripts/implement-issue-tree.js` の `.sha`）。
 5. 各 PR について、mergeStateStatus・autoMergeRequest・失敗または pending のチェック・未解決のレビュースレッド（GraphQL の `reviewThreads`）・`Cursor Bugbot` の check-run の有無と、それが HEAD に対するものかを取得する。
 
 ### Step 2: 詰まりの類型を判定する
@@ -149,6 +167,7 @@ PR ごとに下表の入口で類型を決め、対処の詳細は `references/t
 | 条件は満たすのに resolve 後も auto-merge が発火しない | 発火漏れ |
 | 同期 run が cancel / ハングして PR が無い | run 異常 |
 | run なし・workflow なし・ラベル欠落・ruleset 無し | 新設リポ |
+| PR が無いのに鮮度が古い・skillPath 欠落・上流の改名・run が止まっている・削除済み workflow | 鮮度の見落とし |
 
 ### Step 3: 承認なしで進める対処（順序規則と停止ルールの正典）
 
@@ -260,12 +279,12 @@ gh pr merge <n> -R "Fandhe-AI/$r" --squash --match-head-commit "${approved_sha}"
    ```
 2. open の同期 PR が 0 件であることを、head 前方一致・タイトル一致の 2 条件の絞り込み結果で示す。
    Step 1 の 2 で定義した取得手順(リポごとの `gh pr list --limit 100`)を、Step 1 の 1 が成功して得た同じ `repos` に対してもう一度実行する。リポ一覧の取得に失敗していたら、0 件とは宣言しない。「対象 0 件」(取得成功で一覧が空)は取得失敗と区別して報告する。「打ち切りの可能性あり」「取得失敗」が 1 件でもあれば 0 件とは宣言せず、取り直すか報告に載せる。
-3. 対象リポの同期 run の最新結論に success 以外が無いことを、Step 1 の `W` の定義で示す。
+3. 対象リポの同期 run の最新結論に success 以外が無いことを、Step 1 の `W` の定義で示す。最新 run の `createdAt` が 48 時間より古ければ、success でも「run が止まっている」として報告し、success に数えない。
    ```bash
-   gh run list --workflow "$W" -R "Fandhe-AI/$r" -L 1 --json conclusion
+   gh run list --workflow "$W" -R "Fandhe-AI/$r" -L 1 --json conclusion,createdAt
    ```
 
-報告は表(PR・止まっていた理由・対応)にする。あわせて、対象外にしたもの(submodule 更新等)・オーナーの判断が要るもの(承認が得られなかった項目、3 巡ルールで止めたもの、ruleset 無しのリポ)・翌日の schedule 待ちのもの・作成したラベルを書く。新設リポの「run なし」「workflow なし」は分けて載せる。再発し得る新しい類型は、メモリへの記録を提案する。
+報告は表(PR・止まっていた理由・対応)にする。あわせて、対象外にしたもの(submodule 更新等)・オーナーの判断が要るもの(承認が得られなかった項目、3 巡ルールで止めたもの、ruleset 無しのリポ)・翌日の schedule 待ちのもの・作成したラベルを書く。新設リポの「run なし」「workflow なし」は分けて載せる。「スキル未導入」（lock 無し）・「skillPath 欠落」・「上流なし」（改名）・「run が止まっている」・「無効化」も別枠で載せる。再発し得る新しい類型は、メモリへの記録を提案する。
 
 「オーナー判断待ち」や「翌日の schedule 待ち」が 1 件でも残るときは、「完了」ではなく「一部完了」と宣言する。
 

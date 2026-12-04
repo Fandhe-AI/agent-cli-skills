@@ -54,10 +54,17 @@ resolve・`--auto` の武装・手動マージは、いずれも `SKILL.md` Step
 4. 実在するバグなら、`SKILL.md` Step 3 の「上流修正の順序」に従う。配布後に残ったスレッドも、修正が新しい HEAD に入っていることを確かめてから承認一覧に載せる。
    - 事例: 2026-11-02 に skipLabels の「空出力で fail-closed」という High 指摘を、`printf '%s\n' "" | jq -s` が `[]`・rc=0 になると示して resolve し、3 件がマージされた。この日は承認ゲートを通さずに resolve したが、現行の手順は上のとおりゲートつきである。
    - → 判断基準: 指摘が jq・shell の挙動なら、実フィルタでの再現結果を引用できるときだけ誤検出と判定する。resolve には承認を取る。
+   - 事例: 2026-12-04、上流修正（#1048）を再配布したら、team-hub #1894 の PROT スレッドを Bugbot が自分で resolve し、auto-merge まで進んだ。
+     - → 判断基準: 再配布後は Bugbot の新 HEAD に対する完了を待ち、自己 resolve されたものは承認一覧に載せない。
+   - 事例: 同日、再配布後の HEAD に、別の行への新しいスレッドが付いた（agent-specialist-skills #446 の ishist）。
+     - → 判断基準: 再配布のたびにスレッドを取り直し、新しいスレッドは新しい巡として数える。
 
 ## 連鎖指摘
 
 `SKILL.md` Step 3 の 3 巡ルールに従う(修正しない・スレッドは未解決のまま・issue 起票案を作って Step 4 の承認を得てから起票・起票後に限り issue へのリンクを返信・停止。承認が無ければ起票せず報告のみ)。
+
+- 事例: 2026-12-04、3 巡ルールで上流 issue（#1047）にした既知のバグを、オーナー承認のうえ「既知のバグとして受容」して 10 スレッドを resolve した。auto-merge が即座に発火し、10 件がマージされた。
+  - → 判断基準: 受容 resolve は、承認一覧に issue リンクと「受容」の旨を明記する。issue は open のまま残し、報告では「一部完了」とする。
 
 ## CI 失敗
 
@@ -136,3 +143,23 @@ gh workflow run "$W" -R "Fandhe-AI/$r" -f target=skill
   2. 通ったら、ラベルを作成し(承認不要・報告に載せる)、経路 (ii) の前提を確かめて dispatch する。
 - 事例: 2026-11-02 の fandhe-auth。保護なしで dispatch したため、同期 PR が CI の完了前にマージされた(現行手順では dispatch しない)。
   - → 判断基準: 新設リポは、まず保護(ruleset)を確かめる。無ければ報告して停止し、導入は提案までで、勝手に適用しない。
+
+## 鮮度の見落とし
+
+同期 run が success でも、PR が無いまま下流が古いことがある。`SKILL.md` Step 1 の 1・3・4 の判定が拾う型。
+
+- 見分け方:
+  - 最新 run が success なのに、`$W` が既定ブランチに無い、または `createdAt` が 48 時間より古い。
+  - lock のスキルの tree sha が上流と違う。
+  - lock の `skillPath` が null、または上流に `skillPath` のディレクトリが無い。
+  - `skills-lock.json` が無い（スキル未導入）。
+- 事例（2026-12-04）:
+  - mcp_hub-app-backend は `update-external.yml` が既定ブランチに無いのに、`gh run list --workflow` が 2026-06-22 の success を返した。workflow 一覧で存在を確かめずに数えると「success」に誤分類する。
+  - template-frontend-react_router は `skillPath` が null の 17 スキルが同期から黙ってスキップされ、古いままだった。run は success。
+  - hobby-keyboard の `kicad_10` は上流が #580 で `kicad` に改名済みで、上流にパスが無く古いままだった。
+  - workflow なしの 14 リポは、いずれも lock も `.agents/skills` も無く、配布漏れではなくスキル未導入だった。
+- 対処: 下流リポへの PR で直す。PR 作成・マージは Step 4 の承認一覧に載せ、オーナー承認を通す。
+  - `skillPath` 欠落は `npx skills add <source> -a universal -s <name>` で再取得する。`-a claude-code` は配置を壊すので使わない。
+  - 改名は lock の旧名を外し、新名を add する。
+  - 削除済み・無効化の workflow は、意図したものか確かめて報告する（勝手に再導入しない）。
+  - → 判断基準: success を鵜呑みにせず、workflow の存在と有効、run の新しさ、lock と上流の tree sha で確かめる。lock が無いリポは配布漏れに数えない。
