@@ -137,7 +137,7 @@ gh workflow run "$W" -R "Fandhe-AI/$r" -f target=skill
 ## 新設リポ
 
 - 症状: schedule が一度も起動していない、`dependencies` / `automated` ラベルが無い(PR 作成で exit 1)、ruleset が無い。
-- 分類: run 0 件(終了コード 0・出力が空)は「run なし」、workflow が存在せず終了コード 1 で失敗するのは「workflow なし」。報告では分けて載せる。
+- 分類: 「workflow なし」(一覧に `$W` が無い、または state が `deleted`)・「無効化」・「run なし」は `SKILL.md` Step 1 の 3 を正典とする。報告では分けて載せる。
 - 対処: 次の順に進める。
   1. `SKILL.md` Step 3 の保護ゲートを確認する。通らなければ、ラベル作成も dispatch もマージ系操作もせず、報告して `setup-repo-guards` の導入を提案するだけにして停止する。
   2. 通ったら、ラベルを作成し(承認不要・報告に載せる)、経路 (ii) の前提を確かめて dispatch する。

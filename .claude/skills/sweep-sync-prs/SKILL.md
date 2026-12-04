@@ -103,7 +103,7 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
    st=$(gh api "repos/Fandhe-AI/$r/actions/workflows" --paginate \
      --jq ".workflows[] | select(.path==\".github/workflows/$W\") | .state") \
      || { echo "判定不能: ${r}（workflow 一覧の取得失敗）"; continue; }
-   # st が空なら「workflow なし」、active 以外（disabled_*）なら「無効化」。active のときだけ run を見る
+   # st が空または deleted なら「workflow なし」、active 以外（disabled_*）なら「無効化」。active のときだけ run を見る
    gh run list --workflow "$W" -R "Fandhe-AI/$r" -L 1 --json conclusion,status,createdAt
    ```
    結論を次に分類する。「run 0 件」（終了コード 0・出力が空）と「workflow なし」（一覧に `$W` が無い）は別の分類にする。
@@ -294,8 +294,13 @@ gh pr merge <n> -R "Fandhe-AI/$r" --squash --match-head-commit "${approved_sha}"
    ```
 2. open の同期 PR が 0 件であることを、head 前方一致・タイトル一致の 2 条件の絞り込み結果で示す。
    Step 1 の 2 で定義した取得手順(リポごとの `gh pr list --limit 100`)を、Step 1 の 1 が成功して得た同じ `repos` に対してもう一度実行する。リポ一覧の取得に失敗していたら、0 件とは宣言しない。「対象 0 件」(取得成功で一覧が空)は取得失敗と区別して報告する。「打ち切りの可能性あり」「取得失敗」が 1 件でもあれば 0 件とは宣言せず、取り直すか報告に載せる。
-3. 対象リポの同期 run の最新結論に success 以外が無いことを、Step 1 の `W` の定義で示す。最新 run の `createdAt` が 48 時間より古ければ、success でも「run が止まっている」として報告し、success に数えない。
+3. 対象リポの同期 run の最新結論に success 以外が無いことを、Step 1 の `W` の定義で示す。棚卸し後に workflow が削除・無効化されても過去の success が残るため、run を見る前に Step 1 の 3 と同じ workflow 一覧の確認を再実行する。st が空または `deleted` は「workflow なし」、`disabled_*` は「無効化」、取得失敗は「判定不能」とし、どれも success に数えない。active のときだけ run の結論を見る。最新 run の `createdAt` が 48 時間より古ければ、success でも「run が止まっている」として報告し、success に数えない。
    ```bash
+   W=$([ "$r" = actions ] && echo update-external-self.yml || echo update-external.yml)
+   st=$(gh api "repos/Fandhe-AI/$r/actions/workflows" --paginate \
+     --jq ".workflows[] | select(.path==\".github/workflows/$W\") | .state") \
+     || { echo "判定不能: ${r}（workflow 一覧の取得失敗）"; continue; }
+   # st が空または deleted なら「workflow なし」、active 以外（disabled_*）なら「無効化」。active のときだけ run を見る
    gh run list --workflow "$W" -R "Fandhe-AI/$r" -L 1 --json conclusion,createdAt
    ```
 
@@ -307,7 +312,7 @@ gh pr merge <n> -R "Fandhe-AI/$r" --squash --match-head-commit "${approved_sha}"
 
 - [ ] 対象 PR 全件で `gh pr view` が MERGED を返すことを確認した
 - [ ] open の同期 PR が 0 件であることを、打ち切り・取得失敗なしの取得結果で確認した
-- [ ] 対象リポの同期 run の最新結論に success 以外が無いことを確認した
+- [ ] 対象リポの同期 run の最新結論に success 以外が無いことを、workflow の存在・有効状態を再確認したうえで確認した
 - [ ] マージした PR ごとに、HEAD sha に対する `Cursor Bugbot` の完了とスレッド 0 件を確認した
 - [ ] サブエージェントが報告した PR・マージは `gh pr view` で実在を確認した
 - [ ] resolve・武装・マージ・issue 起票の各操作に、同じセッションでのオーナー承認があった(承認のない項目は実行せず報告に載せた)
