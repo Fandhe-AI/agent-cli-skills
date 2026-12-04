@@ -185,6 +185,19 @@ describe('create-commit Step 2 (a) のブロック', () => {
       assert.ok(!r.out.includes('高信頼パターン: 検出なし'), `検出なしと扱った: ${r.out}`)
     })
 
+    it(`サブディレクトリから実行しても、追加行の検出がルート相対のパスで出る（${bash}）`, async () => {
+      const { dir, env, git } = setup()
+      mkdirSync(join(dir, 'sub'))
+      writeFileSync(join(dir, 'sub', 'x.txt'), `l1\nkey=${SECRET}\n`)
+      git('add', '-A')
+      const r = await run(bash, ['-c', block], { cwd: join(dir, 'sub'), env })
+      assert.equal(r.code, 0, `終了コードが 0 でない: ${r.err}`)
+      assert.ok(!r.out.includes(SECRET) && !r.err.includes(SECRET), '秘密値が出力に出た')
+      const lines = r.out.split('\n')
+      assert.ok(lines.includes('高信頼パターン: 1 件'), `サブディレクトリで検出が漏れた: ${r.out}`)
+      assert.ok(lines.includes('  sub/x.txt:2'), `ルート相対の sub/x.txt:2 が出ない: ${r.out}`)
+    })
+
     it(`引用形になるパスの認証情報ファイルと、リネーム前の認証情報ファイルを検出する（${bash}）`, async () => {
       const { dir, env, git } = setup()
       mkdirSync(join(dir, '日本語 dir'))

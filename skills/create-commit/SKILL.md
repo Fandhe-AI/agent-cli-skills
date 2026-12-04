@@ -116,7 +116,7 @@ git diff --staged --name-only -z --diff-filter=ACMR > "${LIST}" || stop "git dif
 while IFS= read -r -d '' f; do
   check_path "${f}"
   NAMES="${NAMES}${f}${NL}"
-  d=$(git diff --staged -U0 --inter-hunk-context=0 --no-color --no-ext-diff --diff-filter=ACMR -- ":(literal)${f}") \
+  d=$(git diff --staged -U0 --inter-hunk-context=0 --no-color --no-ext-diff --diff-filter=ACMR -- ":(top,literal)${f}") \
     || stop "git diff が異常終了"
   r=$(printf '%s\n' "${d}" | F="${f}" awk -v T="${TAB}" "${AWK_ADDED}") || stop "追加行の抽出が異常終了"
   [ -z "${r}" ] || ADDED="${ADDED}${r}${NL}"
