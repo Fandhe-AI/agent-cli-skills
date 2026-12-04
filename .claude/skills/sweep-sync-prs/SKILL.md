@@ -34,6 +34,7 @@ metadata:
 | --- | --- |
 | 常時必要 | `gh`(認証済み)、`git`、`jq`、`awk`(Step 1 の HTTP status 判定と lock 本文の切り出しで使用)、`wc`・`printf`(POSIX 標準) |
 | 上流修正のときだけ必要 | `node`(implement-issue-tree のビルド `build-workflow.mjs` とテスト `node --test`) |
+| 下流の skillPath 欠落を再取得するときだけ必要 | `npx`(`npx skills add`。`references/triage.md`「鮮度の見落とし」) |
 
 開始時に次を実行し、不足があれば処理を始めずに停止して、導入を案内する(`gh` は `brew install gh` など、`jq` は `brew install jq` など)。`Fandhe-AI` 組織のリポジトリを参照できない場合も停止して報告する。
 
@@ -44,7 +45,7 @@ for c in gh git jq awk; do command -v "$c" >/dev/null 2>&1 || missing="$missing 
 gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案内して停止する"; exit 1; }
 ```
 
-上流修正を行う場合は、そのときに `command -v node` も確認する。ネットワーク越しの GitHub 操作（`gh`・`git fetch`）を必須とするため、該当コマンドはコマンド単位で sandbox 無効にして実行する（`docs/sandbox-tls.md` 参照）。ネットワーク遮断を解除できない環境では実行できない。
+上流修正を行う場合は、そのときに `command -v node` も確認する。下流の `skillPath` 欠落を再取得する場合は、そのときに `command -v npx` も確認し、無ければ Node.js の導入（`brew install node` など）を案内して再取得をしない。ネットワーク越しの GitHub 操作（`gh`・`git fetch`）を必須とするため、該当コマンドはコマンド単位で sandbox 無効にして実行する（`docs/sandbox-tls.md` 参照）。ネットワーク遮断を解除できない環境では実行できない。
 
 ## 進め方の原則
 

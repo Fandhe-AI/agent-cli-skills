@@ -141,7 +141,9 @@ gh workflow run "$W" -R "Fandhe-AI/$r" -f target=skill
 - 対処: 次の順に進める。
   1. `SKILL.md` Step 3 の保護ゲートを確認する。通らなければ、ラベル作成も dispatch もマージ系操作もせず、報告して `setup-repo-guards` の導入を提案するだけにして停止する。
   2. 通ったら、分類で分ける。
-     - 「run なし」(workflow が active で run 0 件)とラベル欠落のときだけ、ラベルを作成し(承認不要・報告に載せる)、経路 (ii) の前提を確かめて dispatch する。
+     - workflow が active(「workflow なし」「無効化」以外)で、次のどちらかに当たるときは、経路 (ii) の前提を確かめて dispatch する。ラベルが欠けていれば dispatch の前に作成する(承認不要・報告に載せる)。
+       - 「run なし」(run 0 件)。ラベルがそろっていても dispatch する。
+       - ラベル欠落(直近 run が PR 作成の exit 1 で failure)。
      - 「workflow なし」(一覧に無い、または `deleted`)と「無効化」(`disabled_*`)は、ラベル作成も dispatch もせず報告だけにする。オーナーが意図して止めた可能性があるため、workflow を戻す(再配布する)かはオーナーの判断とし、「鮮度の見落とし」の型として扱う。
 - 事例: 2026-11-02 の fandhe-auth。保護なしで dispatch したため、同期 PR が CI の完了前にマージされた(現行手順では dispatch しない)。
   - → 判断基準: 新設リポは、まず保護(ruleset)を確かめる。無ければ報告して停止し、導入は提案までで、勝手に適用しない。
