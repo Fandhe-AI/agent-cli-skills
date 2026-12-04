@@ -118,16 +118,22 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
    - 同期 run が success でも黙ってスキップされる既知の型を、古いとは別に報告する。(a) `skillPath` が null または無い、(b) 上流に `skillPath` のディレクトリが無い（スキルの改名）。
    - lock のスキルが 0 件のリポ（`template-skills`）は鮮度判定の対象外。上流リポ自身（`agent-cli-skills`）の lock は別リポ（`agent-reference-skills`）由来なので、同じ方法で比べられる。
    ```bash
-   # 出力は "<tree sha>" / "404" / "unknown <HTTP>" の 1 行。$1 はリポ全名、$2 はディレクトリのパス
+   # 出力は "<tree sha>" / "404" / "unknown <HTTP>" / "unknown type"（名前は一致するがディレクトリでない）の 1 行。$1 はリポ全名、$2 はディレクトリのパス
    tree_sha() {
      f="repos/$1/contents/${2%/*}"; base="${2##*/}"
      code=$(gh api -i "$f" 2>/dev/null | awk 'NR==1{print $2}')
      case "$code" in
        200) j=$(gh api "$f") || { echo "unknown 200"; return; }
-            s=$(printf '%s\n' "$j" | jq -r --arg b "$base" '.[] | select(.name==$b and .type=="dir") | .sha') \
-              || { echo "unknown 200"; return; }
+            s=$(printf '%s\n' "$j" | jq -r --arg b "$base" '
+              if type != "array" then "!notarray"
+              else [.[] | select(.name==$b)] |
+                if length == 0 then ""
+                elif length == 1 and .[0].type == "dir" then .[0].sha
+                else "!type" end
+              end') || { echo "unknown 200"; return; }
             case "$s" in
               "") echo 404 ;;
+              "!type") echo "unknown type" ;;
               *[!0-9a-f]*) echo "unknown 200" ;;
               *) if [ "${#s}" -eq 40 ]; then echo "$s"; else echo "unknown 200"; fi ;;
             esac ;;
@@ -174,7 +180,7 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
      if [ "$up" = "$d" ]; then echo "最新 $name"; else echo "古い $name 上流 ${up:0:7} 下流 ${d:0:7}"; fi
    done
    ```
-   `while read` の区切りは `IFS=$'\t'` で明示する（zsh でも同じ。「進め方の原則」の注意と揃える）。lock 由来の値は検証してから使い、jq には `--arg` で渡す（式へ埋め込まない）。lock の取得・解析のどの段が失敗しても「判定不能」とし、0 件・最新・古いのどれにも数えない（fail-closed）。404 は「スキル未導入」で別枠、403・5xx・通信失敗は判定不能に分ける。取得に失敗した行も同じ。lock に `implement-issue-tree` があるリポに限り、補助判定として `implement-issue-tree.js` の blob sha を `origin/main` と比べてもよい（`git fetch origin` のうえ `git rev-parse origin/main:skills/implement-issue-tree/scripts/implement-issue-tree.js` と、下流の `.agents/skills/implement-issue-tree/scripts/implement-issue-tree.js` の `.sha`）。
+   `while read` の区切りは `IFS=$'\t'` で明示する（zsh でも同じ。「進め方の原則」の注意と揃える）。lock 由来の値は検証してから使い、jq には `--arg` で渡す（式へ埋め込まない）。lock の取得・解析のどの段が失敗しても「判定不能」とし、0 件・最新・古いのどれにも数えない（fail-closed）。404 は「スキル未導入」で別枠、名前が一致してもディレクトリでなければ判定不能にし、`.claude` 側へフォールバックしない。403・5xx・通信失敗は判定不能に分ける。取得に失敗した行も同じ。lock に `implement-issue-tree` があるリポに限り、補助判定として `implement-issue-tree.js` の blob sha を `origin/main` と比べてもよい（`git fetch origin` のうえ `git rev-parse origin/main:skills/implement-issue-tree/scripts/implement-issue-tree.js` と、下流の `.agents/skills/implement-issue-tree/scripts/implement-issue-tree.js` の `.sha`）。
 5. 各 PR について、mergeStateStatus・autoMergeRequest・失敗または pending のチェック・未解決のレビュースレッド（GraphQL の `reviewThreads`）・`Cursor Bugbot` の check-run の有無と、それが HEAD に対するものかを取得する。
 
 ### Step 2: 詰まりの類型を判定する
