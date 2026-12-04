@@ -49,16 +49,18 @@ MILESTONE_COUNT=$(gh api "repos/{owner}/{repo}/milestones?state=all" --jq 'lengt
   - 一覧にない新規 milestone 名を使う場合は、`gh issue create --milestone` が既存名しか
     受け付けないため、先に `gh api --method POST "repos/{owner}/{repo}/milestones" -f "title=<名前>"`
     で作成する（同名の closed milestone があると 422 になるため reopen か別名をユーザーに確認する）
-  - 決定した名前を `MILESTONE` に設定する
-  - 親 Issue 番号が分かっていて親が milestone 未設定の場合は、決定した `MILESTONE` を
-    親にも `gh issue edit <親番号> --milestone "${MILESTONE}"` で反映する
+  - 決定した名前を覚えておく。コードブロックはそれぞれ別のシェルで実行され、変数は引き継がれない。
+    Step 2・3 では各コードブロックの先頭の `MILESTONE='...'` へ、決定した名前を単一引用符で書き込む
+  - 親 Issue 番号が分かっていて親が milestone 未設定の場合は、決定した名前を
+    親にも `gh issue edit <親番号> --milestone '<決定した名前>'` で反映する
     （子だけ milestone が付き親が未設定のまま残る不整合を防ぐ。冪等）
-- 割り当てない場合: `MILESTONE` は空のまま Step 2 以降へ進む（Issue は milestone なしで作成する）
+- 割り当てない場合: Step 2・3 の `MILESTONE` は空文字のまま進む（Issue は milestone なしで作成する）
 
 ### Step 2: 親 Issue を作成する
 
 ```bash
-# MILESTONE が空でなければ --milestone を付与する（Step 1.5 で決定済み）
+# Step 1.5 で決めた milestone 名を書き込む（割り当てないなら空文字のまま。名前に ' を含むなら '\'' と書く）
+MILESTONE='<Step 1.5 で決めた milestone 名>'
 PARENT_ARGS=(--title "feat: 機能名")
 if [[ -n "${MILESTONE}" ]]; then
   PARENT_ARGS+=(--milestone "${MILESTONE}")
@@ -87,9 +89,10 @@ EOF
 
 ### Step 3: 子 Issue を作成する
 
-各個別タスクを子 Issue として作成（`MILESTONE` は親と同じ値を使う）:
+各個別タスクを子 Issue として作成する。`MILESTONE` は親と同じ名前を、このコードブロックの先頭にも書き込む:
 
 ```bash
+MILESTONE='<Step 1.5 で決めた milestone 名>'
 CHILD_ARGS=(--title "feat: タスク名")
 if [[ -n "${MILESTONE}" ]]; then
   CHILD_ARGS+=(--milestone "${MILESTONE}")
