@@ -84,22 +84,46 @@ RE_ASSIGN_OK='\$\{|\$\(|%[A-Za-z_]+%|process\.env|os\.environ|ENV\[|getenv|<[A-Z
 # 2 以上は検出なしにせず検査失敗として中止する（fail-closed）。
 # 検査用の関数は $(...) の中で呼ばない（サブシェルの exit は中止にならず fail-open する）。
 
-stop() { echo "検査失敗: $1。検出なしと扱わず原因を調査する。コミットを中止する" >&2; exit 1; }
+stop() { echo "検査失敗: ${1}。検出なしと扱わず原因を調査する。コミットを中止する" >&2; exit 1; }
 
-# 追加行を「ファイル<TAB>行番号<TAB>内容」の記録にする。ヘッダの +++ はハンクの外でだけ読み、
-# 内容が +++ で始まる追加行を取りこぼさない
+# パスは git の表示（引用・エスケープ）を読まず、-z の生のパスで扱う。TAB・改行を含むパスは
+# 記録の区切りを壊すため、黙って進めず検査失敗にする
 TAB=$(printf '\t')
+NL='
+'
+LIST=$(mktemp) || stop "一時ファイルを作れない"
+trap 'rm -f "${LIST}"' EXIT
+check_path() {
+  case "$1" in *"${TAB}"*|*"${NL}"*) stop "TAB・改行を含むパスは検査できない" ;; esac
+}
+
+# 追加行を「ファイル<TAB>行番号<TAB>内容」の記録にする。ファイル名は環境変数 F で渡す
+# （awk -v はバックスラッシュを解釈する）。+++ ヘッダは読まず、@@ と追加行だけを読む
 PFX="^[^${TAB}]*${TAB}[0-9]+${TAB}.*"
 AWK_ADDED='
-  rem == 0 && /^\+\+\+ / { f = substr($0, 7); sub(/\t.*$/, "", f); next }
   /^@@ / { s = $3; sub(/^\+/, "", s); split(s, a, ","); n = a[1]; rem = (a[2] == "" ? 1 : a[2]); next }
-  rem > 0 && /^\+/ { print f T n T substr($0, 2); n++; rem-- }
+  rem > 0 && /^\+/ { print ENVIRON["F"] T n T substr($0, 2); n++; rem-- }
 '
-[ "$(printf '+++ b/x\n@@ -0,0 +3,2 @@\n+a\n++++ k\n' | awk -v T="${TAB}" "${AWK_ADDED}" | tail -n 1)" = "x${TAB}4${TAB}+++ k" ] \
+[ "$(printf '@@ -0,0 +3,2 @@\n+a\n++++ k\n' | F='a\b' awk -v T="${TAB}" "${AWK_ADDED}" | tail -n 1)" = "a\\b${TAB}4${TAB}+++ k" ] \
   || stop "行番号の抽出が機能していない"
-DIFF=$(git diff --staged -U0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --diff-filter=ACMR) \
-  || stop "git diff が異常終了"
-ADDED=$(printf '%s\n' "${DIFF}" | awk -v T="${TAB}" "${AWK_ADDED}") || stop "追加行の抽出が異常終了"
+
+NAMES=""; ADDED=""
+git diff --staged --name-only -z --diff-filter=ACMR > "${LIST}" || stop "git diff が異常終了"
+while IFS= read -r -d '' f; do
+  check_path "${f}"
+  NAMES="${NAMES}${f}${NL}"
+  d=$(git diff --staged -U0 --no-color --no-ext-diff --diff-filter=ACMR -- ":(literal)${f}") \
+    || stop "git diff が異常終了"
+  r=$(printf '%s\n' "${d}" | F="${f}" awk -v T="${TAB}" "${AWK_ADDED}") || stop "追加行の抽出が異常終了"
+  [ -z "${r}" ] || ADDED="${ADDED}${r}${NL}"
+done < "${LIST}"
+
+OLDNAMES=""
+git diff --staged --name-status -z --diff-filter=R > "${LIST}" || stop "git diff が異常終了"
+while IFS= read -r -d '' st && IFS= read -r -d '' old && IFS= read -r -d '' new; do
+  check_path "${old}"
+  OLDNAMES="${OLDNAMES}${old}${NL}"
+done < "${LIST}"
 
 # 名前の一覧から include($2) に一致し exclude($3) に一致しないものを OUT へ入れる
 scan_names() {
@@ -138,7 +162,6 @@ report() {
 
 # 1. 認証情報ファイルの検出（.env・秘密鍵等）。追加・変更（--diff-filter=ACMR）のみを対象とし、
 # 削除コミット（漏洩した .env の除去等の是正コミット）はブロックしない。
-NAMES=$(git diff --staged --name-only --diff-filter=ACMR) || stop "git diff が異常終了"
 scan_names "${NAMES}" "${RE_CREDFILE}" "${RE_CREDFILE_OK}" || exit 1
 report "認証情報ファイル"
 
@@ -157,8 +180,6 @@ report "代入形パターン"
 # 旧パスが認証情報パターンに一致するリネーム（例: .env → config.txt）を別途検出する。
 # .env の中身（KEY=VALUE 形式）は高信頼パターンに一致しないことが多く、
 # 名前照合が主防御線であるため、名前を変えて内容が残るケースを見逃さない。
-RENAMES=$(git diff --staged --name-status --diff-filter=R) || stop "git diff が異常終了"
-OLDNAMES=$(printf '%s\n' "${RENAMES}" | cut -f2)
 scan_names "${OLDNAMES}" "${RE_CREDFILE}" "${RE_CREDFILE_OK}" || exit 1
 report "認証情報ファイルのリネーム（旧パス）"
 ```
