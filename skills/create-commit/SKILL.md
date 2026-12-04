@@ -103,16 +103,20 @@ PFX="^[^${TAB}]*${TAB}[0-9]+${TAB}.*"
 AWK_ADDED='
   /^@@ / { s = $3; sub(/^\+/, "", s); split(s, a, ","); n = a[1]; rem = (a[2] == "" ? 1 : a[2]); next }
   rem > 0 && /^\+/ { print ENVIRON["F"] T n T substr($0, 2); n++; rem-- }
+  rem > 0 && /^ / { n++; rem-- }
 '
 [ "$(printf '@@ -0,0 +3,2 @@\n+a\n++++ k\n' | F='a\b' awk -v T="${TAB}" "${AWK_ADDED}" | tail -n 1)" = "a\\b${TAB}4${TAB}+++ k" ] \
   || stop "行番号の抽出が機能していない"
+# 文脈行（先頭が空白 1 文字）は出力せず、行番号と残行数だけ進める。削除行は進めない
+[ "$(printf '@@ -1,3 +3,3 @@\n+a\n b\n-x\n+c\n' | F=f awk -v T="${TAB}" "${AWK_ADDED}" | tail -n 1)" = "f${TAB}5${TAB}c" ] \
+  || stop "文脈行を挟んだ行番号の抽出が機能していない"
 
 NAMES=""; ADDED=""
 git diff --staged --name-only -z --diff-filter=ACMR > "${LIST}" || stop "git diff が異常終了"
 while IFS= read -r -d '' f; do
   check_path "${f}"
   NAMES="${NAMES}${f}${NL}"
-  d=$(git diff --staged -U0 --no-color --no-ext-diff --diff-filter=ACMR -- ":(literal)${f}") \
+  d=$(git diff --staged -U0 --inter-hunk-context=0 --no-color --no-ext-diff --diff-filter=ACMR -- ":(literal)${f}") \
     || stop "git diff が異常終了"
   r=$(printf '%s\n' "${d}" | F="${f}" awk -v T="${TAB}" "${AWK_ADDED}") || stop "追加行の抽出が異常終了"
   [ -z "${r}" ] || ADDED="${ADDED}${r}${NL}"

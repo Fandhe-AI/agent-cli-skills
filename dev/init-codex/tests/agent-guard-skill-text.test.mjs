@@ -133,6 +133,24 @@ describe('create-commit Step 2 (a) のブロック', () => {
       for (const n of names) assert.ok(lines.includes(`  ${n}:3`), `${n}:3 が出ない: ${r.out}`)
     })
 
+    for (const inter of [null, '5']) {
+      it(`間に既存行を挟んだ 2 か所の追加でも実際の行番号を指す（${bash}・interHunkContext=${inter}）`, async () => {
+        const { dir, env, git } = setup()
+        writeFileSync(join(dir, 'a.txt'), 'l1\nl2\nl3\nl4\n')
+        git('add', '-A')
+        git('-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '-m', 'init')
+        if (inter) git('config', 'diff.interHunkContext', inter)
+        writeFileSync(join(dir, 'a.txt'), `l1\nk=${SECRET}\nl2\nk=${SECRET}\nl3\nl4\n`)
+        git('add', '-A')
+        const r = await run(bash, ['-c', block], { cwd: dir, env })
+        assert.equal(r.code, 0, `終了コードが 0 でない: ${r.err}`)
+        assert.ok(!r.out.includes(SECRET) && !r.err.includes(SECRET), '秘密値が出力に出た')
+        const lines = r.out.split('\n')
+        assert.ok(lines.includes('高信頼パターン: 2 件'), `件数が出ない: ${r.out}`)
+        assert.ok(lines.includes('  a.txt:2') && lines.includes('  a.txt:4'), `行番号がずれた: ${r.out}`)
+      })
+    }
+
     it(`TAB を含むパスは検査失敗で中止する（${bash}）`, async () => {
       const { dir, env, git } = setup()
       writeFileSync(join(dir, 'a\tb.txt'), `key=${SECRET}\n`)
