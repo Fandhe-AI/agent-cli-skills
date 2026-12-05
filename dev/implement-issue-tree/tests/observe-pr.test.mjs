@@ -135,10 +135,11 @@ for (const bash of BASHES) {
     const scenarios = [
       { 'check-runs-total': ERR_BODY, status: okStatus },
       { 'check-runs-total': okRuns, status: ERR_BODY },
-      { 'check-runs-total': { out: '{"message":"Bad credentials"}' }, status: okStatus },
-      { 'check-runs-total': okRuns, status: { out: '{"message":"Bad credentials"}' } },
       { 'check-runs-total': { out: '{"total_count":"3"}' }, status: okStatus },
       { 'check-runs-total': okRuns, status: okStatus, prview: { out: '', exit: 1 } },
+      // GraphQL の応答の崩れは取得失敗
+      { 'graphql-snapshot': { out: '{"errors":[{"message":"x"}],"data":null}' } },
+      { 'graphql-snapshot': { out: '{"message":"Bad credentials"}' } },
     ]
     for (const s of scenarios) {
       const stub = createObserveStub({ prview: { out: prJson() }, ...s })
@@ -156,11 +157,11 @@ for (const bash of BASHES) {
     const stub = createObserveStub({ prview: { out: prJson() }, 'check-runs-total': [zero, zero, one], status: st })
     const p = envelope(run(bash, stub, ['--mode', 'checks', '--pr', '12', '--wait', '--attempt', '2']))
     assert.deepEqual({ o: p.outcome, total: p.total, a: p.attempt, m: p.maxAttempts }, { o: 'met', total: 1, a: 2, m: 7 })
-    assert.equal(stub.countOf('check-runs-total'), 3)
+    assert.equal(stub.countOf('graphql-snapshot'), 3)
     const never = createObserveStub({ prview: { out: prJson() }, 'check-runs-total': zero, status: st })
     const q = envelope(run(bash, never, ['--mode', 'checks', '--pr', '12', '--wait', '--attempt', '3']))
     assert.deepEqual({ o: q.outcome, total: q.total, a: q.attempt }, { o: 'pending', total: 0, a: 3 })
-    assert.equal(never.countOf('check-runs-total'), 3, '1 回の起動の観測は OBSERVE_PR_POLLS 回で打ち切る（有界）')
+    assert.equal(never.countOf('graphql-snapshot'), 3, '1 回の起動の観測は OBSERVE_PR_POLLS 回で打ち切る（有界）')
   })
 
   t('checks --wait: --attempt が上限に達しても未成立なら exhausted、取得失敗が続けば error', () => {
@@ -238,7 +239,8 @@ for (const bash of BASHES) {
       statuses: { out: '[[]]' },
     }
     for (const key of ['rules', 'check-runs', 'statuses', 'prview']) {
-      for (const bad of [ERR_BODY, { out: '{"message":"Bad credentials"}' }]) {
+      // check-runs・statuses は GraphQL の合成に使うだけなので、HTTP エラー（非 0 終了）の再現だけが意味を持つ
+      for (const bad of key === 'rules' || key === 'prview' ? [ERR_BODY, { out: '{"message":"Bad credentials"}' }] : [ERR_BODY]) {
         const stub = createObserveStub({ ...good, [key]: bad })
         const p = envelope(run(bash, stub, ['--mode', 'required', '--pr', '12', '--base', 'main']))
         assert.equal(p.err, 1, `${key} ${JSON.stringify(bad)}`)
@@ -314,8 +316,10 @@ for (const bash of BASHES) {
     assert.deepEqual({ t: p.threads, u: p.unresolved, e: p.err }, { t: 4, u: 3, e: 0 })
     const gql = stub.calls().filter((c) => c.startsWith('api graphql'))
     assert.equal(gql.length, 2)
-    assert.ok(!gql[0].includes('cursor='), '1 ページ目は cursor なし')
-    assert.ok(gql[1].includes('cursor=CUR1'))
+    assert.ok(!gql[0].includes(' tc='), '1 ページ目は cursor なし')
+    assert.ok(gql[1].includes(' tc=CUR1'))
+    assert.ok(gql[0].includes('withThreads=true') && gql[0].includes('withChecks=false') && gql[0].includes('withReviews=false'), '要る接続だけを取る')
+    assert.equal(stub.countOf('graphql-snapshot'), 2)
     assert.ok(gql[0].includes('owner=o') && gql[0].includes('name=r'))
   })
 
@@ -353,8 +357,7 @@ for (const bash of BASHES) {
     const stub = createObserveStub({ prview: { out: prJson() }, 'check-runs-total': { out: '{"total_count":1}' }, status: { out: '{"statuses":[]}' } })
     const p = envelope(run(bash, stub, ['--mode', 'checks', '--pr', '12', '--repo', 'Fandhe-AI/agent-cli-skills']))
     assert.equal(p.total, 1)
-    assert.ok(stub.calls().every((c) => !c.startsWith('pr view') || c.includes('-R Fandhe-AI/agent-cli-skills')))
-    assert.ok(stub.calls().some((c) => c.includes('repos/Fandhe-AI/agent-cli-skills/commits/')))
+    assert.ok(stub.calls().every((c) => c.startsWith('api graphql') && c.includes('owner=Fandhe-AI') && c.includes('name=agent-cli-skills')), 'GraphQL の変数で対象リポジトリへ束縛する（gh pr view は呼ばない）')
     assert.equal(p.inputSha256, inputSha256(inputOf({ mode: 'checks', pr: '12', repo: 'Fandhe-AI/agent-cli-skills' })))
   })
 

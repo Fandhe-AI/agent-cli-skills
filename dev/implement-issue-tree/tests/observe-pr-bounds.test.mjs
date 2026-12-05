@@ -83,13 +83,13 @@ BASHES.forEach((bash, bi) => {
       'check-runs-total': { out: '{"total_count":0,"check_runs":[]}' },
       status: { out: '{"statuses":[]}' },
     })
-    // 1 観測 = gh 3 回 × 遅延 1 秒 ≒ 3 秒。壁時計 5 秒では 2 回目の観測を始められない
+    // 1 観測 = gh 1 回（GraphQL）× 遅延 3 秒 ≒ 3 秒。壁時計 5 秒では 2 回目の観測を始められない
     const p = payloadOf(await runA(bash, stub, ['--mode', 'checks', '--pr', '12', '--wait', '--attempt', '1'], {
-      GH_STUB_DELAY: '1', OBSERVE_PR_GH_TIMEOUT_SEC: '5', OBSERVE_PR_WALL_SEC: '5', OBSERVE_PR_POLLS: '10',
+      GH_STUB_DELAY: '3', OBSERVE_PR_GH_TIMEOUT_SEC: '5', OBSERVE_PR_WALL_SEC: '5', OBSERVE_PR_POLLS: '10',
     }))
     assert.equal(p.outcome, 'pending')
     assert.equal(p.err, 0, '観測は成功しており、取得失敗ではない')
-    assert.equal(stub.countOf('prview'), 1, '2 回目の観測を始めていない')
+    assert.equal(stub.countOf('graphql-snapshot'), 1, '2 回目の観測を始めていない')
   })
 })
 })
@@ -239,12 +239,13 @@ function runAsync(bash, stub, args, env) {
   })
 }
 const SCALED = { OBSERVE_PR_WALL_SEC: '8', OBSERVE_PR_SLEEP_SEC: '1', OBSERVE_PR_POLLS: '10', OBSERVE_PR_GH_TIMEOUT_SEC: '25' }
-const UNMET = () => createObserveStub({
+// checks は件数 1 件以上で met なので、check-run のフィクスチャを持たせない（0 件のまま = 条件未成立）
+const UNMET = (mode = 'reviews') => createObserveStub({
   prview: { out: prJson({ mergeable: 'UNKNOWN' }) },
   'check-runs-total': { out: '{"total_count":0,"check_runs":[]}' },
   status: { out: '{"statuses":[]}' },
   rules: { out: lines(reqRule2('a', 'b')) },
-  'check-runs': { out: lines({ check_runs: [{ name: 'a', app: { slug: 'cursor' }, status: 'in_progress', conclusion: null }] }) },
+  ...(mode === 'checks' ? {} : { 'check-runs': { out: lines({ check_runs: [{ name: 'a', app: { slug: 'cursor' }, status: 'in_progress', conclusion: null }] }) } }),
   statuses: { out: lines([]) },
   reviews: { out: lines([]) },
 })
@@ -260,12 +261,12 @@ const MODES = {
 // 同時実行の describe に入れず単独で走らせる（旧テストと同じ条件。2 つの bash で約 6 秒）。
 for (const bash of BASHES) {
   test(`[${bash}] 余裕: 残りが「最長の 1 観測 + 間隔」ちょうど（整数秒の誤差の範囲）なら次の観測を始めず pending を返す`, { skip: !jqAvailable }, () => {
-    const stub = UNMET()
-    // 1 観測 = gh 3 回 × 1 秒 ≒ 3 秒。壁時計 8 秒・間隔 1 秒では、1 回目のあとに残り約 5 秒 < 3 + 1 + 余裕。始めない
-    const r = run(bash, stub, ['--mode', 'checks', '--pr', '5', '--wait', '--attempt', '1'], { ...SCALED, GH_STUB_DELAY: '1' })
+    const stub = UNMET('checks')
+    // 1 観測 = gh 1 回（GraphQL）× 3 秒 ≒ 3 秒。壁時計 8 秒・間隔 1 秒では、1 回目のあとに残り約 5 秒 < 3 + 1 + 余裕。始めない
+    const r = run(bash, stub, ['--mode', 'checks', '--pr', '5', '--wait', '--attempt', '1'], { ...SCALED, GH_STUB_DELAY: '3' })
     const p = payloadOf(r)
     assert.deepEqual({ o: p.outcome, e: p.err }, { o: 'pending', e: 0 })
-    assert.equal(stub.countOf('prview'), 1, '2 回目の観測を始めていない')
+    assert.equal(stub.countOf('graphql-snapshot'), 1, '2 回目の観測を始めていない')
   })
 }
 
@@ -273,10 +274,12 @@ describe('待機の窓の境界・壁時計の打ち切り（実時間を待つ�
 BASHES.forEach((bash, bi) => {
   test(`[${bash}] 条件未成立の --wait は、gh の遅延が観測時間の整数秒の境界をまたぐ帯でも、全モードで pending を返す（正常な gh を取得失敗にしない）`, { skip: !jqAvailable }, async () => {
     const delays = ['0.3', '0.5', '0.7', '1.0', '1.3', '1.6', '2.0', '2.4']
+    // 1 観測の gh 回数（checks・reviews は GraphQL 1 回、required は GraphQL + rules の 2 回）。1 観測の所要が d × 3 秒前後になるよう遅延を合わせる
+    const scale = { checks: 3, reviews: 3, required: 1.5 }
     const jobs = []
     for (const d of delays) {
       for (const [name, args] of Object.entries(MODES)) {
-        jobs.push(runAsync(bash, UNMET(), [...args, '--pr', '5'], { ...SCALED, GH_STUB_DELAY: d }).then((r) => ({ d, name, ...r })))
+        jobs.push(runAsync(bash, UNMET(name), [...args, '--pr', '5'], { ...SCALED, GH_STUB_DELAY: String(Number(d) * scale[name]) }).then((r) => ({ d, name, ...r })))
       }
     }
     const results = await Promise.all(jobs)
