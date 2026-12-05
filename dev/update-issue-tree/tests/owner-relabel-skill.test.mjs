@@ -139,17 +139,22 @@ test('Step 1: 1 ページ目の取得に失敗すると 1 回で止まる', { sk
   assert.equal(r.calls, 1)
 })
 
-contract('Step 1 は子を持つ issue ごとに同じ関数で取得し、非ゼロで止まる（呼び出し側も止める）', (md) => {
+contract('Step 1 は子を持つ issue を fetch_tree で段ごとに取得し、非ゼロで止まる（呼び出し側も止める）', (md) => {
   const s1 = step(md, 1)
-  assert.match(s1, /\nfetch_sub_issues "\$\{ROOT_NUMBER\}" \|\| exit 1\n/)
-  assert.match(s1, /\n子を持つ issue ごとにも同じ `fetch_sub_issues` で子を取得する。1 件でも非ゼロで返れば棚卸しを止める（取得できた分だけでツリーマップを作らない）。\n/)
+  assert.match(s1, /\nfetch_tree "\$\{ROOT_NUMBER\}" \|\| exit 1\n/)
+  assert.match(s1, /\n`fetch_tree` がルートから子を持つ issue を段ごとにたどって取得する。1 件でも取得できず非ゼロで返れば棚卸しを止める（取得できた分だけでツリーマップを作らない）。\n/)
+  const tree = /\nfetch_tree\(\) \{\n[\s\S]*?\n\}\n/.exec(s1)
+  assert.ok(tree, 'Step 1 に fetch_tree の定義が無い')
+  assert.match(tree[0], /KIDS=\$\(fetch_sub_issues "\$\{N\}"\) \|\| return 1\n/)
+  assert.match(tree[0], /\[ "\$\{MODE\}" != "rest" \]/)
   assert.match(s1, /\n止めるのは Step 2 より前のこの最初の取得だけで、Step 8 の前の取得し直し（Step 2 の owner ラベルの再判定）では止めない。\n/)
   const fn = fetchFn(md)
   assert.match(fn, /page=\$\{PAGE\}"\) \\\n {6}\|\| \{ echo "エラー: [^\n]*return 1; \}\n/)
   assert.match(fn, /jq -e 'if type == "array" then length else error\("not an array"\) end'\) \\\n {6}\|\| \{ echo "エラー: [^\n]*return 1; \}\n/)
 }, [
-  ['fetch_sub_issues "${ROOT_NUMBER}" || exit 1\n', 'fetch_sub_issues "${ROOT_NUMBER}"\n'],
-  ['1 件でも非ゼロで返れば棚卸しを止める（取得できた分だけでツリーマップを作らない）。', '取得に失敗した親は飛ばす。'],
+  ['fetch_tree "${ROOT_NUMBER}" || exit 1\n', 'fetch_tree "${ROOT_NUMBER}"\n'],
+  ['1 件でも取得できず非ゼロで返れば棚卸しを止める（取得できた分だけでツリーマップを作らない）。', '取得に失敗した親は飛ばす。'],
+  ['KIDS=$(fetch_sub_issues "${N}") || return 1\n', 'KIDS=$(fetch_sub_issues "${N}")\n'],
   ['止めるのは Step 2 より前のこの最初の取得だけで、', '止めるのはどの取得でも同じで、'],
   ['の取得し直し（Step 2 の owner ラベルの再判定）では止めない。', 'の取得し直しでも止める。'],
   ['ページ目）を取得できない。中止する。" >&2; return 1; }', 'ページ目）を取得できない。" >&2; }'],
@@ -160,10 +165,10 @@ contract('Step 1 は子を持つ issue ごとに同じ関数で取得し、非�
 
 contract('Step 1 は repository_url・id・sub_issues_summary.total とルートの repository_url を記録する', (md) => {
   const s1 = step(md, 1)
-  assert.match(s1, /各 issue の `id`・`repository_url`・`sub_issues_summary\.total`（sub_issues API の応答にある）も記録する。/)
+  assert.match(s1, /各 issue の `id`・`repository_url`・`sub_issues_summary\.total`（`fetch_tree` の出力にある。GraphQL で読んだ子も REST と同じ形にそろえてある）も記録する。/)
   assert.match(s1, /`ROOT_REPO_URL` として記録する（gh のエラーは stdout に出るため成否は終了コードで判定する）。読めなければ棚卸し全体は止めず、owner ラベルの再判定だけを全件維持にして/)
 }, [
-  ['`id`・`repository_url`・`sub_issues_summary.total`（sub_issues API の応答にある）も記録する。', '`id` も記録する。'],
+  ['`id`・`repository_url`・`sub_issues_summary.total`（`fetch_tree` の出力にある。GraphQL で読んだ子も REST と同じ形にそろえてある）も記録する。', '`id` も記録する。'],
   ['`ROOT_REPO_URL` として記録する', '記録する'],
   ['読めなければ棚卸し全体は止めず、', '読めなければ棚卸し全体を止め、'],
 ])
@@ -358,7 +363,7 @@ contract('Step 2 が 5 種類の判定（表の行数と一致）と根拠の提
   assert.match(s2, /\| 子を持つ issue \| 受け入れ条件が子の完了の集約だけなら「除去（人の結果を使わない）」。親自身に人の行為が残るなら「分割」 \| 前者は、子を全件取得でき、人の行為に当たる子（`owner:joint` だけの子は数えない）のすべてに `owner:human` が付いていると確かめた場合だけ。確かめられなければ維持 \|/)
   assert.match(s2, /\| 分割 \|[^\n]*`owner:joint` は全件ここ/)
   assert.match(s2, /人の結果を使う issue は前提なしで外す提案をしない。`owner:joint` を外す提案もしない/)
-  assert.match(s2, /子の確認はその親の子のラベルで行う。判定に使ったツリーでその親の子を全ページ取得できた（`fetch_sub_issues` が 0 で返った）場合だけ除去を提案し、取得できなければ維持にする。/)
+  assert.match(s2, /子の確認はその親の子のラベルで行う。判定に使ったツリーでその親の子を全ページ取得できた（`fetch_tree` が 0 で返り、その親の行がある）場合だけ除去を提案し、取得できなければ維持にする。/)
 }, [
   ['判定は次の 5 種類とし、', '判定は次のとおりとし、'],
   ['判定は次の 5 種類とし、', '判定は次の 4 種類とし、'],
@@ -373,7 +378,7 @@ contract('Step 2 が 5 種類の判定（表の行数と一致）と根拠の提
   ['（`owner:joint` は全件ここ）', ''],
   ['前提なしで外す提案をしない', '前提なしで外してよい'],
   ['`owner:joint` を外す提案もしない', ''],
-  ['判定に使ったツリーでその親の子を全ページ取得できた（`fetch_sub_issues` が 0 で返った）場合だけ除去を提案し、', '取得できた子だけで判定し、'],
+  ['判定に使ったツリーでその親の子を全ページ取得できた（`fetch_tree` が 0 で返り、その親の行がある）場合だけ除去を提案し、', '取得できた子だけで判定し、'],
   ['判定に使ったツリーでその親の子', 'Step 1 のツリーでその親の子'],
   ['場合だけ除去を提案し、取得できなければ維持にする。', '場合だけ除去を提案し、取得できなければ取得できた子で判定する。'],
 ])
@@ -438,7 +443,7 @@ contract('Step 7.5 は承認をコマンドに結びつけ、非対話では実�
 contract('前提にできる番号は completed で閉じたものか open の人手 issue に限り、提案する辺をすべて足したグラフで循環を見る', (md) => {
   const s2 = step(md, 2)
   assert.match(s2, /「除去 \+ 前提追記」は、対象が入力に使う人の作業の結果をすべて特定でき、そのそれぞれに次をすべて満たす前提の番号を対応付けられる場合だけ提案する。1 つでも対応付けられなければ維持にする。/)
-  assert.match(s2, /\n\*\*Step 8 の前に判定をやり直す。\*\* Step 3〜7 を終えたら、Step 8 の前に Step 1 の手順でツリーを取得し直し、Step 2 の判定（除去・子を持つ issue の除去・除去 \+ 前提追記の前提の条件すべて）をそのツリーでやり直す（Step 3〜7 で issue が移り、Step 7 で葉に子が付くと、Step 1 のツリーでの判定は古くなる。やり直しでは上の「Step 1 のツリー」を取得し直したツリーと読み替える）。Step 1 のツリーでの判定とやり直した判定を、判定の種類（表の行）ではなく、次の比較キーで比べる。[^\n]*1 つでも違うもの、確かめられないものは維持に倒す。\n\n\| Step 1 の判定 \| やり直した判定 \| 扱い \|[\s\S]*?\n\n「子を持つ issue の除去」は、やり直したツリーでも上の件数照合を通ることを条件にする。取得し直しでは `fetch_sub_issues` の終了コードを見るだけで `\|\| exit 1` を付けず、非ゼロでも棚卸しは止めずに owner の提案をすべて維持に倒し、Step 9 にその旨を書く（Step 3〜7 の書き込みの後に止めると Step 8・Step 9 の報告が抜けるため）。上の \(a\) で Step 3〜8 へ進まない場合は取得し直さず、Step 1 のツリーで判定した結果を載せてそう書く。やり直した判定を、Step 7\.5 の提示と Step 9 の報告に使う。\n/)
+  assert.match(s2, /\n\*\*Step 8 の前に判定をやり直す。\*\* Step 3〜7 を終えたら、Step 8 の前に `fetch_tree "\$\{ROOT_NUMBER\}" rest`（書き込みの後なので GraphQL を使わず REST の正本で読む）でツリーを取得し直し、Step 2 の判定（除去・子を持つ issue の除去・除去 \+ 前提追記の前提の条件すべて）をそのツリーでやり直す（Step 3〜7 で issue が移り、Step 7 で葉に子が付くと、Step 1 のツリーでの判定は古くなる。やり直しでは上の「Step 1 のツリー」を取得し直したツリーと読み替える）。Step 1 のツリーでの判定とやり直した判定を、判定の種類（表の行）ではなく、次の比較キーで比べる。[^\n]*1 つでも違うもの、確かめられないものは維持に倒す。\n\n\| Step 1 の判定 \| やり直した判定 \| 扱い \|[\s\S]*?\n\n「子を持つ issue の除去」は、やり直したツリーでも上の件数照合を通ることを条件にする。取得し直しでは `fetch_tree "\$\{ROOT_NUMBER\}" rest` の終了コードを見るだけで `\|\| exit 1` を付けず、非ゼロでも棚卸しは止めずに owner の提案をすべて維持に倒し、Step 9 にその旨を書く（Step 3〜7 の書き込みの後に止めると Step 8・Step 9 の報告が抜けるため）。上の \(a\) で Step 3〜8 へ進まない場合は取得し直さず、Step 1 のツリーで判定した結果を載せてそう書く。やり直した判定を、Step 7\.5 の提示と Step 9 の報告に使う。\n/)
   assert.match(s2, /\n- open で `owner:human` が付いている、または `state_reason` が `completed` で閉じている（closed の前提は `completed` で閉じたものだけを結果が出たとみなす。`state` と `state_reason` は `gh api repos\/\{owner\}\/\{repo\}\/issues\/<n>` の応答で読み、取得できなければ維持にする）\n/)
   assert.match(s2, /対象より後ろの Phase に無い（Phase の前後はルート直下の sub-issues のリスト順で見る。`phase:N` ラベルの番号順ではない。/)
   assert.match(s2, /\n- 判定に使ったツリーの中にあり、対象自身・対象の祖先ではなく、対象より後ろの Phase に無い/)
@@ -461,7 +466,7 @@ contract('前提にできる番号は completed で閉じたものか open の�
   ['そのそれぞれに次をすべて満たす前提の番号を対応付けられる場合だけ', '次を満たす前提の番号が 1 つあれば'],
   ['（除去・子を持つ issue の除去・除去 + 前提追記の前提の条件すべて）', '（除去 + 前提追記の循環）'],
   ['・子を持つ issue の除去・', '・'],
-  ['Step 3〜7 を終えたら、Step 8 の前に Step 1 の手順でツリーを取得し直し、', 'Step 3〜7 を終えたら、'],
+  ['Step 3〜7 を終えたら、Step 8 の前に `fetch_tree "${ROOT_NUMBER}" rest`（書き込みの後なので GraphQL を使わず REST の正本で読む）でツリーを取得し直し、', 'Step 3〜7 を終えたら、'],
   ['をそのツリーでやり直す', 'を Step 1 のツリーのまま使う'],
   ['1 つでも違うもの、確かめられないものは維持に倒す。', '違うものは新しい判定に置き換える。'],
   ['を付けず、非ゼロでも棚卸しは止めずに', 'を付け、非ゼロなら棚卸しを止めて'],
