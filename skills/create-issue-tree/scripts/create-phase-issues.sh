@@ -960,7 +960,7 @@ record_why() {
 }
 
 # 応答を得られなかった・rate limit を受けた要素（引数のキー）が作られているかを、floor（INFLIGHT_FLOOR）より新しい issue の走査で照合する。
-# 走査の前に、各要素の送信時の spec（${INFLIGHT} の elems）が今の spec と同じかを確かめ、違えば走査も記録もせず止まる（題名が変わると候補から消えて再起票するため）。
+# 走査の前に、各要素の送信時の spec（${INFLIGHT} の elems）が今の spec と同じかを確かめ、違う要素は走査も記録も再送もせず止まる（題名が変わると候補から消えて再起票するため）。同じ要素は照合を続ける。
 # 候補は本文 1 行目が起票マーカー（root・phase・key）と一致する issue（題名は採用時の実物の検証が spec と照らす）。一覧の null の要素（削除・アクセス不能な issue）は除いて走査を続ける。
 # 0 件は未作成（RECON_PENDING）、1 件（別のキーで記録済みでない）は状態ファイルへ記録、それ以外（複数・走査の上限・取得の失敗・応答の崩れ）は
 # 判断できないとして案内を出し 1 を返す（記録できた分は記録済み）。die は使わない。query は固定で、値は variables で渡す
@@ -969,17 +969,22 @@ SCAN_QUERY='query($login:String!,$name:String!,$after:String){repository(owner:$
 SCAN_PAGES_MAX=10
 RECON_PENDING=''
 reconcile_keys() {
-  local keys_json page=0 after='' out line a b cands='' why='' k nums n ck cn taken unknown=0 done_scan=0 cur saved adopt_why mnum
+  local keys_json page=0 after='' out line a b cands='' why='' k nums n ck cn taken unknown=0 done_scan=0 cur saved adopt_why mnum okk=''
   RECON_PENDING=''
   for k in "$@"; do
     cur=$(elem_snapshot "${k}" 2>/dev/null) || cur=''
     saved=$(jq -c --arg k "${k}" '.elems[$k] // empty' "${INFLIGHT}" 2>/dev/null) || saved=''
     if [[ -z "${cur}" || -z "${saved}" || "${cur}" != "${saved}" ]]; then
       unknown=1
-      report_unknown_number "${k}" "照合: 送信時の ${k} の要素（題名・本文・sub の件数）が今の spec と違う（送ってから spec を変えた）。送った issue を今の spec で作成済みと記録できず、題名の変更で候補から外れて二重に作りかねないので、走査も再送もせず止めます。spec を送信時のものに戻してから再実行する。" lost
+      report_unknown_number "${k}" "照合: 送信時の ${k} の要素（題名・本文・sub の件数）が今の spec と違う（送ってから spec を変えた）。送った issue を今の spec で作成済みと記録できず、題名の変更で候補から外れて二重に作りかねないので、この要素は走査も再送もしません。spec を送信時のものに戻してから再実行する（同じバッチの他の要素は、送信時と同じなら照合して記録する）。" lost
+    else
+      okk="${okk} ${k}"
     fi
   done
-  [[ "${unknown}" == 0 ]] || return 1
+  [[ -n "${okk}" ]] || return 1
+  # 違う要素だけを外し、送信時と同じ要素は照合を続ける（作成済みは記録し、未作成は spec を戻した再実行で送る）
+  # shellcheck disable=SC2086  # キーは phase|cI|cI.sJ だけ（空白区切りを意図して分割する）
+  set -- ${okk}
   keys_json=$(printf '%s\n' "$@" | jq -R . | jq -sc .) || { echo "照合する要素の一覧を組み立てられません。" >&2; return 1; }
   while [[ "${done_scan}" == 0 ]]; do
     page=$((page + 1))

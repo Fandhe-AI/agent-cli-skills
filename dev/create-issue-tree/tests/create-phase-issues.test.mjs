@@ -3687,6 +3687,13 @@ test('(rc8) 送ってから再開の前に spec の要素（本文）を変え�
     assert.ok(!stateKeys(ctx).includes('c0'), '変更後の spec で古い issue を作成済みと記録した')
     assert.ok(existsSync(INFLIGHT_OF(ctx)), '送信中の記録は残す')
     assert.equal(mutations(ctx).length, 1, '送らずに止まる')
+    // 送信時と同じ兄弟の要素は照合して記録する（違う要素 1 件で兄弟の記録を止めない）
+    assert.ok(stateKeys(ctx).includes('phase') && stateKeys(ctx).includes('c1'), '兄弟の作成済みを記録しなかった')
+    // spec を戻した再実行は、残りの c0 だけを照合して完走し、二重に作らない
+    const back = run(ctx, { spec: LEAF_SPEC() })
+    assert.equal(back.status, 0, back.stderr)
+    noDuplicates(db(ctx))
+    assert.equal(reachable(db(ctx)).size, 3)
   } finally { cleanup(ctx) }
 })
 
@@ -3721,7 +3728,7 @@ test('(rc11) 応答を失った後に spec の題名を変えて再実行する�
     assert.equal(r.status, 3, r.stderr)
     assert.match(r.stderr, /送信時の c0 の要素/)
     assert.equal(mutations(ctx).length, 1, '再送した')
-    assert.ok(!db(ctx).count.scan, '走査まで進んだ')
+    assert.ok(!stateKeys(ctx).includes('c0'), '違う要素を記録した')
     assert.ok(existsSync(INFLIGHT_OF(ctx)), '送信中の記録は残す')
     assert.ok(!existsSync(ctx.state) || !stateKeys(ctx).includes('c0'), '記録した')
   } finally { cleanup(ctx) }
