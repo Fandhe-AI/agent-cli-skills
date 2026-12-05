@@ -22,6 +22,10 @@
 //   gh api --hostname <h> graphql --method POST --input <file>   alias（i<n>）を並べた createIssue の mutation。query が雛形と
 //                                                      一致し二重引用符を含まないこと、repositoryId・labelIds・milestoneId の実在を検証する。
 //                                                      db.graphql に {query, count} を記録する。REST の gh issue create は使わせない（失敗する）
+//   gh api --hostname <h> graphql --method POST --input <file>   照合の走査: 固定の雛形（SCAN_QUERY）と完全一致を要求し、PR を除く
+//                                                      issue を番号の降順に 50 件ずつ（カーソルは C<開始位置>）返す。db.scans に after を記録する
+//   gh api -i …（作成の mutation だけ）                  応答の前に状態行・ヘッダ・空行を付ける（実物の gh api -i の出力の形を想定。実物は未検証）
+//   ID の query は latest（PR を除く最新の issue 番号。照合の floor）も返す
 //   gh api --hostname <h> graphql --method POST --input <file>   （query が "query(" で始まるもの）番号 → node id（I_<番号>）と
 //                                                      親の sub-issues の読み取り。kN:issue(number:$nN) を並べた固定の雛形と完全一致し、
 //                                                      二重引用符を含まないこと。subIssues は先頭 100 件（超えれば hasNextPage: true）
@@ -38,6 +42,12 @@
 //   createFrom: k        k 件目以降の作成をすべて errors にする（k 件目の手前までが記録された状態を作る。バッチをまたいでも効く）
 //   createNoUrl: [k]     k 件目の作成は作るが issue: null を返す
 //   graphqlLost: [r]     r 回目の作成リクエストは全件を作ったうえで、何も出さずに exit 1（応答の喪失）
+//   graphqlLostAfter: {r, k}   r 回目の作成リクエストは先頭 k 件だけ作ったうえで、何も出さずに exit 1
+//   badGatewayAfter: {r, k}    r 回目の作成リクエストは先頭 k 件だけ作ったうえで、JSON の本文つきの 502 を返す（data なし）
+//   rateLimit: [{r, status, retryAfter?, remaining?, resetIn?, createFirst?}]   r 回目の作成リクエストは先頭 createFirst 件
+//                        （既定 0）だけ作ったうえで、403・429 とヘッダ（retry-after・x-ratelimit-remaining・x-ratelimit-reset）で返す
+//   rateLimitAlias: {r, from}  r 回目の作成リクエストは alias from 以降を作らず、type: RATE_LIMITED の errors にする
+//   reconcileFail: true  照合の走査（issues の一覧）を失敗させる。db.reconcileRaw があればその応答を返す
 //   idQuery: true        ID の query を失敗させる
 //   link: [k]            k 件目の紐付け（通し番号。alias 単位）を紐付けずに errors にする。後ろの alias は続けて処理する
 //   linkAfterSave: [k]   k 件目の紐付けは紐付けたうえで errors にする（保存後に応答が途切れた場合）
@@ -226,12 +236,38 @@ function addSubIssues(req) {
   process.exit(0)
 }
 
+// 応答の喪失の照合用の issues の走査。固定の雛形と完全一致を要求し、値は variables（login・name・after）だけ。
+// 作成の新しい順（番号の降順）に 50 件ずつ返し、PR は含めない。カーソルは C<開始位置>
+const SCAN_QUERY = 'query($login:String!,$name:String!,$after:String){repository(owner:$login,name:$name){nameWithOwner issues(first:50,after:$after,states:[OPEN,CLOSED],orderBy:{field:CREATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number title body}}}}'
+function scan(req) {
+  if (req.query !== SCAN_QUERY) fail(`scan の query が雛形と違う: ${req.query}`)
+  if (Object.keys(req).sort().join() !== 'query,variables') fail('request のキーが query・variables 以外')
+  const vars = req.variables || {}
+  if (Object.keys(vars).some((k) => !['login', 'name', 'after'].includes(k))) fail(`scan の variables に余分なキー: ${Object.keys(vars)}`)
+  if (`${vars.login}/${vars.name}` !== repo.slug) fail(`scan の login/name が対象リポジトリと違う: ${vars.login}/${vars.name}`)
+  db.count.scan = (db.count.scan || 0) + 1
+  db.scans = db.scans || []
+  db.scans.push({ after: vars.after ?? null })
+  save()
+  if (db.fail.reconcileFail) fail('HTTP 502: injected scan failure')
+  if (db.reconcileRaw !== undefined) { process.stdout.write(typeof db.reconcileRaw === 'string' ? db.reconcileRaw : JSON.stringify(db.reconcileRaw)); process.exit(0) }
+  const all = Object.values(db.issues).filter((i) => !i.pr).sort((a, b) => b.number - a.number)
+  const m = vars.after === undefined ? [null, '0'] : /^C(\d+)$/.exec(vars.after)
+  if (!m) fail(`scan のカーソルが不正: ${vars.after}`)
+  const off = Number(m[1])
+  const page = all.slice(off, off + 50)
+  const hasNextPage = off + 50 < all.length
+  process.stdout.write(JSON.stringify({ data: { repository: { nameWithOwner: repo.slug, issues: { pageInfo: { hasNextPage, endCursor: hasNextPage ? `C${off + 50}` : null }, nodes: [...(db.scanNulls ? [null] : []), ...page.map((i) => ({ number: i.number, title: i.title, body: i.body ?? '' }))] } } } }))
+  process.exit(0)
+}
+
 // gh api graphql。ID の query（-f query=…）と、作成の mutation（--method POST --input <file>）だけを扱う
 function graphql(rest, method) {
   const input = opt(rest, '--input')
   if (input.length === 0) {
     const f = Object.fromEntries(opt(rest, '-f').map((x) => [x.slice(0, x.indexOf('=')), x.slice(x.indexOf('=') + 1)]))
     if (!/repository\(owner:\$login,name:\$name\)/.test(f.query || '')) fail(`unexpected graphql query: ${f.query}`)
+    if (!(f.query || '').includes('latest:issues(first:1,states:[OPEN,CLOSED],')) fail(`latest の query が states に OPEN と CLOSED を含まない: ${f.query}`)
     if (db.fail.idQuery) fail('HTTP 502: injected id query failure')
     if (`${f.login}/${f.name}` !== repo.slug) fail(`graphql login/name が対象リポジトリと違う: ${f.login}/${f.name}`)
     if (db.idRaw !== undefined) { process.stdout.write(typeof db.idRaw === 'string' ? db.idRaw : JSON.stringify(db.idRaw)); process.exit(0) }
@@ -239,11 +275,14 @@ function graphql(rest, method) {
       const i = db.labels.findIndex((l) => l.toLowerCase() === String(name).toLowerCase())
       return i < 0 ? null : { id: labelId(i), name: db.labels[i] }
     }
-    process.stdout.write(JSON.stringify({ data: { repository: { id: repoId(), nameWithOwner: repo.slug, phase: lab(f.phase), human: lab(f.human) } } }))
+    const nums = Object.values(db.issues).filter((i) => !i.pr).map((i) => i.number)
+    const latest = { nodes: nums.length > 0 ? [{ number: Math.max(...nums) }] : [] }
+    process.stdout.write(JSON.stringify({ data: { repository: { id: repoId(), nameWithOwner: repo.slug, phase: lab(f.phase), human: lab(f.human), latest } } }))
     process.exit(0)
   }
   if (method !== 'POST' || input.length !== 1) fail('graphql の作成は --method POST --input <file> が 1 つ必要')
   const req = JSON.parse(fs.readFileSync(input[0], 'utf8'))
+  if (req.query === SCAN_QUERY) return scan(req)
   if (typeof req.query === 'string' && req.query.startsWith('query(')) return lookup(req)
   if (typeof req.query === 'string' && req.query.startsWith('mutation($l')) return addSubIssues(req)
   const vars = req.variables || {}
@@ -256,11 +295,22 @@ function graphql(rest, method) {
   db.graphql = db.graphql || []
   db.graphql.push({ query: req.query, count: n })
   db.count.gql = (db.count.gql || 0) + 1
+  const withHeaders = rest.includes('-i')
+  const rl = [].concat(db.fail.rateLimit || []).find((x) => x.r === db.count.gql) || null
+  const rlAlias = [].concat(db.fail.rateLimitAlias || []).find((x) => x.r === db.count.gql) || null
+  const lostAfter = db.fail.graphqlLostAfter && db.fail.graphqlLostAfter.r === db.count.gql ? db.fail.graphqlLostAfter : null
+  const bad = db.fail.badGatewayAfter && db.fail.badGatewayAfter.r === db.count.gql ? db.fail.badGatewayAfter : null
+  let made = 0
   const data = {}
   const errors = []
   for (const i of idx) {
     const v = vars[`in${i}`]
     const alias = `i${i}`
+    if (rl && made >= (rl.createFirst || 0)) break
+    if (lostAfter && made >= lostAfter.k) break
+    if (bad && made >= bad.k) break
+    if (rlAlias && i >= rlAlias.from) { data[alias] = null; errors.push({ type: 'RATE_LIMITED', path: [alias], message: 'API rate limit exceeded (injected)' }); continue }
+    made++
     db.count.create++
     const k = db.count.create
     if (has(db.fail.create, k) || (db.fail.createFrom !== undefined && k >= db.fail.createFrom)) { data[alias] = null; errors.push({ path: [alias], message: `injected create failure #${k}` }); continue }
@@ -290,15 +340,32 @@ function graphql(rest, method) {
     const ro = db.fail.readonlyAfterCreate
     if (ro && ro.k === k) fs.chmodSync(ro.path, 0o400)
   }
-  // 応答の喪失: 全件を作ったうえで、何も出さずに失敗する
-  if (has(db.fail.graphqlLost, db.count.gql)) fail('injected: response lost after creating', 1)
+  // 応答の喪失: 全件（graphqlLostAfter は先頭 k 件）を作ったうえで、何も出さずに失敗する
+  if (has(db.fail.graphqlLost, db.count.gql) || lostAfter) fail('injected: response lost after creating', 1)
   save()
+  // 先頭 k 件を作ったうえで、JSON のオブジェクトの本文つきの 502 を返す（data が無い失敗の応答）
+  if (bad) {
+    process.stdout.write(`HTTP/2.0 502 Bad Gateway\r\nContent-Type: application/json\r\n\r\n${JSON.stringify({ message: 'Server Error' })}`)
+    process.stderr.write('gh: Server Error (HTTP 502)\n')
+    process.exit(1)
+  }
+  // 要求全体の rate limit: createFirst 件だけ作ったうえで、403・429 とヘッダを返す（gh api -i の出力の形）
+  if (rl) {
+    const hdr = [`HTTP/2.0 ${rl.status} ${rl.status === 429 ? 'Too Many Requests' : 'Forbidden'}`, 'Content-Type: application/json']
+    if (rl.retryAfter !== undefined) hdr.push(`Retry-After: ${rl.retryAfter}`)
+    if (rl.remaining !== undefined) hdr.push(`X-Ratelimit-Remaining: ${rl.remaining}`)
+    if (rl.resetIn !== undefined) hdr.push(`X-Ratelimit-Reset: ${Math.floor(Date.now() / 1000) + rl.resetIn}`)
+    process.stdout.write(`${hdr.join('\r\n')}\r\n\r\n${JSON.stringify({ message: 'You have exceeded a secondary rate limit. (injected)' })}`)
+    process.stderr.write('gh: You have exceeded a secondary rate limit (HTTP 403)\n')
+    process.exit(1)
+  }
+  const head = withHeaders ? 'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n' : ''
   if (errors.length > 0) {
-    process.stdout.write(JSON.stringify({ data, errors }))
+    process.stdout.write(head + JSON.stringify({ data, errors }))
     process.stderr.write(`gh: ${errors.map((e) => e.message).join('; ')}\n`)
     process.exit(1)
   }
-  process.stdout.write(JSON.stringify({ data }))
+  process.stdout.write(head + JSON.stringify({ data }))
   process.exit(0)
 }
 
