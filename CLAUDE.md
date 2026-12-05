@@ -79,6 +79,8 @@ dev/                                  -- 開発専用（配布物 skills/ の外
     tests/                            -- node:test 回帰テスト（合格形・1 項目ずつの変異で不合格・型付き scalar × 文字列の位置の直積と引用符つきの対照・concurrency の group 必須・実行できる全 bash〔/bin/bash 3.2 と PATH の bash 5〕で結果が一致すること・上流テンプレートの実物 fixture〔fixtures/〕・PyYAML による oracle〔値の型まで str を要求〕・空ファイルとエラー JSON・使い方の誤り・出力に内容を含めないこと）
   sync-skills-lock/
     tests/                            -- node:test 回帰テスト（checker・restore・scope-guard・version-pin 等）
+  sweep-sync-prs/
+    tests/                            -- node:test 回帰テスト（api-budget.md と SKILL.md の関数を偽 gh で実行: 残量ゲート・rate limit の 403/429 を判定不能に・保護ゲートの 4 語・条件付き取得）
   update-claude/
     tests/                            -- node:test 回帰テスト（version-pin）
   update-codex/

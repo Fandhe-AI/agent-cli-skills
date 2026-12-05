@@ -19,13 +19,13 @@ resolve・`--auto` の武装・手動マージは、いずれも `SKILL.md` Step
 ## 手動 run 待ち
 
 - 見分け方: オーナーの workflow_dispatch が in_progress、または直後に後続 PR ができた。
-- 対処: 待機する。重ねて dispatch しない。手動 run が作った後続 PR も、マージまで見届ける。
+- 対処: 待機する（周回は `api-budget.md` 9 の `cond_get` で `repos/Fandhe-AI/$r/actions/workflows/$W/runs?per_page=1` を見る）。重ねて dispatch しない。手動 run が作った後続 PR も、マージまで見届ける。
 
 ## auto-merge 欠落
 
 - 見分け方: PR はあるが autoMergeRequest が null。
 - 対処: 次の順に進める。
-  1. 失敗ログで原因を確かめる。
+  1. 失敗ログで原因を確かめる。複数リポのログ（`gh run view --log-failed`）を続けて取る前に、`api-budget.md` 10 の残量ゲートを通す。取得の失敗は判定不能とし、原因の断定に使わない。
   2. `SKILL.md` Step 4 のマージ系操作の前提(サーバー側強制の実測など)を、main が自分で確認する。確認できなければ武装せず報告する。
   3. 前提を満たしたら、承認一覧に載せる。承認を得たものだけ武装する。
      ```bash
@@ -69,6 +69,7 @@ resolve・`--auto` の武装・手動マージは、いずれも `SKILL.md` Step
 ## CI 失敗
 
 - まず main の CI(schedule / push)も同じ理由で落ちているかを確かめる。落ちているなら修正先は main。
+  - 複数リポのログ取得は上の auto-merge 欠落と同じく、先に残量ゲートを通し、取得の失敗を原因の断定に使わない。
   - 例: RUSTSEC の新しい advisory は、依存の更新か、根拠付きの ignore(`deny.toml` と `.cargo/audit.toml` の両方)。
   - main を直したら、同期 PR は `gh pr update-branch` で CI を通し直す。
 - **main の潜在赤**: 同期 PR だけが赤で、落ちた検査が同期 PR の差分と無関係（依存監査・clippy・examples など）なら、main 側の潜在赤を疑う。
@@ -128,7 +129,7 @@ gh pr merge <n> -R "Fandhe-AI/$r" --squash --match-head-commit "${approved_sha}"
 
 ## run 異常(cancel / ハング)
 
-同期 run が cancel またはハングして PR が無い場合は、`SKILL.md` Step 3 の保護ゲートと経路 (ii) の前提を確かめてから再 dispatch する。保護ゲートを通らないリポには dispatch しない。
+同期 run が cancel またはハングして PR が無い場合は、`SKILL.md` Step 3 の保護ゲートと経路 (ii) の前提を確かめてから再 dispatch する（`SKILL.md` Step 3 の一括 dispatch の段落に従い、重複を確かめる）。保護ゲートを通らないリポ（`fail`）と判定不能のリポには dispatch しない。
 
 ```bash
 gh workflow run "$W" -R "Fandhe-AI/$r" -f target=skill
@@ -139,7 +140,7 @@ gh workflow run "$W" -R "Fandhe-AI/$r" -f target=skill
 - 症状: schedule が一度も起動していない、`dependencies` / `automated` ラベルが無い(PR 作成で exit 1)、ruleset が無い。
 - 分類: 「workflow なし」(一覧に `$W` が無い、または state が `deleted`)・「無効化」・「run なし」は `SKILL.md` Step 1 の 3 を正典とする。報告では分けて載せる。
 - 対処: 次の順に進める。
-  1. `SKILL.md` Step 3 の保護ゲートを確認する。通らなければ、ラベル作成も dispatch もマージ系操作もせず、報告して `setup-repo-guards` の導入を提案するだけにして停止する。
+  1. `SKILL.md` Step 3 の保護ゲートを確認する。`fail` なら（判定不能なら再試行し、提案はしない）、ラベル作成も dispatch もマージ系操作もせず、報告して `setup-repo-guards` の導入を提案するだけにして停止する。
   2. 通ったら、分類で分ける。
      - workflow が active(「workflow なし」「無効化」以外)で、次のどちらかに当たるときは、経路 (ii) の前提を確かめて dispatch する。ラベルが欠けていれば dispatch の前に作成する(承認不要・報告に載せる)。
        - 「run なし」(run 0 件)。ラベルがそろっていても dispatch する。
