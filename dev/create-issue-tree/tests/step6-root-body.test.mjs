@@ -39,8 +39,14 @@ const LIB = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'ski
 
 // gh スタブ。api .../issues/<n>/sub_issues?...page=<p> には fixture/sub_<n>_<p>.json を返し、
 // 無ければ exit 1（API 失敗）。issue edit は引数と --body-file の中身を記録する。
+const GQL_JS = join(dirname(fileURLToPath(import.meta.url)), 'lib', 'gql-fixtures.cjs')
+// api graphql は偽の GraphQL 応答（lib/gql-fixtures.cjs が同じ fixture から組み立てる）で答え、GH_GQL_LOG へ記録する
+const GQL_BRANCH = `if [ "$1" = "api" ] && { [ "$2" = "graphql" ] || [ "$4" = "graphql" ]; }; then
+  GQL_LOG="\${GH_GQL_LOG:-}" exec node '${GQL_JS}' "$@"
+fi
+`
 const GH_STUB = `#!/usr/bin/env bash
-if [ "$1" = "api" ]; then
+${GQL_BRANCH}if [ "$1" = "api" ]; then
   path="$2"
   n=$(printf '%s' "$path" | sed -E 's#.*issues/([0-9]+)/sub_issues.*#\\1#')
   p=$(printf '%s' "$path" | sed -E 's#.*page=([0-9]+).*#\\1#')
@@ -272,7 +278,7 @@ test('(f) 一時ファイルは成功時も失敗時も残らない', () => {
 // title を返す。issue edit は --body-file - の stdin を GH_BODY_OUT へ記録し、EDIT_EXIT で終了コードを変えられる。
 // 全 gh 呼び出しは GH_ALL_LOG へ記録する（引数検証で gh が 1 回も呼ばれないことの確認用）。
 const ROOT_GH_STUB = `#!/usr/bin/env bash
-echo "CALL $*" >> "$GH_ALL_LOG"
+${GQL_BRANCH}echo "CALL $*" >> "$GH_ALL_LOG"
 if [ "$1" = "api" ]; then
   path="$2"
   n=$(printf '%s' "$path" | sed -E 's#.*issues/([0-9]+)/sub_issues.*#\\1#')
@@ -1700,6 +1706,7 @@ const ri = (...a) => ({ ...issue(...a), repository_url: 'https://api.github.com/
 // 引数なしの list_subs を再帰で呼ぶと、孫以降は {owner}/{repo} の解決先（別リポジトリかもしれない）の同じ番号から取得される。
 // 偽 gh は --hostname と repos/o/r/ の形式だけに応答し、それ以外は記録して失敗する
 const REPO_GH_STUB = `#!/usr/bin/env bash
+if [ "$1" = "api" ] && { [ "$2" = "graphql" ] || [ "$4" = "graphql" ]; }; then echo GQL >> "$GH_ALL_LOG"; exit 1; fi
 echo "CALL $*" >> "$GH_ALL_LOG"
 if [ "$1" = "api" ]; then
   if [ "$2" != "--hostname" ] || [ "$3" != "github.com" ]; then echo "stub: repo not pinned: $*" >&2; exit 1; fi
