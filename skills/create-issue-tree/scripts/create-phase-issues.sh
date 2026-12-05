@@ -3,6 +3,7 @@
 # （起票は GraphQL の createIssue を alias で並べたバッチ。REST の issue 作成へは切り替えない）
 #
 # 呼び出し元: skills/create-issue-tree/SKILL.md Step 5（入力の spec は Step 4 でエージェントがファイル作成で書く）。
+# 紐付けは GraphQL の addSubIssue を alias で並べたバッチ。node id は番号から GraphQL で引く（database id の取得は不要）。
 # 役割: 題名・本文を JSON から読み、シェルで再評価せず（`$(...)` や heredoc の終端を踏ませず）、jq が組み立てた GraphQL の
 #       variables（一時ファイル）で渡す。依存は複数書け、番号やフラグはスクリプト内で完結する。
 #
@@ -54,8 +55,15 @@
 #         分かる不備（下の終了コード 1）では書き込まずに止める。
 #         起票: リポジトリとラベルの node id を 1 回読み、未作成の要素を作成順（phase → c0 → c0.s0 → … → c1 → …）に、依存の参照先が
 #         同じバッチにある・10 件に達するたびに区切って、1 リクエストの mutation（alias i<添字>）で作る。応答は alias ごとに記録する。
-#         紐付けは全件を作ってから下から: sub → child、child → Phase 親、最後に全 child が済んでから Phase 親 → ルート
-#         （新設した Phase 親が子の無いまま実装候補にならないように）。
+#         紐付け: 全件を作ってから、番号 → node id と親の sub-issues を GraphQL で 25 件ずつまとめて読み、3 段を下から順に送る。
+#         段 A: sub → child、段 B: child → Phase 親、段 C: Phase 親 → ルート（新設した Phase 親が子の無いまま実装候補に
+#         ならないように）。各段は spec の順に 10 件ずつ 1 リクエストへまとめ、段をまたいで 1 リクエストに混ぜない
+#         （alias が失敗の後ろも続いても、sub の揃わない child が Phase 親へ紐付かない）。紐付け済みの組は送らず、
+#         確認できない組が 1 つでもあれば後続のリクエストも次の段も送らずに exit 3 で止まる。
+#         順序: 1 リクエスト内の alias は GraphQL 仕様の serial execution に従い spec の順に実行される前提（実物は未検証）。
+#         部分失敗で親の sub-issues が spec の順の先頭からの並びでなくなったら、自動の並べ替え（reprioritizeSubIssue）は
+#         使わず、親の番号と並びを出して exit 3 で止める（外してから再実行する）。紐付けは状態ファイルに記録しない
+#         （再実行は親の sub-issues の読み取りで判断する）。
 #
 # 状態ファイル（JSON Lines。1 行目はヘッダ
 #   {"v":3,"root":n,"phase":"N","milestone":"<確定した milestone。無ければ空>","repo":"<host>/<owner>/<repo>"}、
@@ -80,7 +88,7 @@
 #   - 題名・本文はシェルで再評価しない（jq が GraphQL の variables として一時ファイルへ直接書き、gh へは --input で渡す。
 #     query は整数の添字と固定の文字列だけ）。node id はリポジトリ・ラベルの照合に通ったものだけを使う（実物は未検証の
 #     限界: Repository.label(name:) の大小の扱い・部分的な errors での gh の終了コードと出力・1 リクエスト内の mutation が
-#     失敗の後ろも続くこと。どれも外れれば exit 3 で止まる）。milestone の node id は存在確認の REST 一覧の node_id を使う。
+#     失敗の後ろも続くこと・alias の実行順。どれも外れれば exit 3 で止まる）。milestone の node id は存在確認の REST 一覧の node_id を使う。
 #   - 依存は `## 前提` 節を本文の末尾に足して行頭 `- #N` で全件書く。番号は状態ファイルに記録した検証済みの番号
 #     （depends_on のパスで引く）と depends_on_issues だけから組み立てる。本文のコードフェンス・HTML コメントが閉じていない spec と、implement-issue-tree が本文から
 #     依存として拾う表現（依存の見出し・`Depends on #N`・兄弟のタスク ID の完了後・前の工程 等）を持つ spec は拒否する。
@@ -101,12 +109,13 @@
 #   - --phase-number と、状態ファイルの再利用した Phase 親（created:false）は phase:N ラベルが必須（起票後の検証と条件をそろえる）。
 #     ラベルは自動では付けない（承認を得て利用者が付ける。新しい承認経路を作らない）。
 #   - 再開時は状態ファイルの Phase 親を今回の読み取りで確かめ直す（閉じられた・ルートから外された親へは起票しない）。
-#   - 紐付けの前に親の sub_issues（全ページ）を読み、紐付いていれば POST しない。POST が失敗しても直後に読み直して
-#     紐付いていれば成功とみなす（保存後に応答が途切れた場合）。sub_issues の要素は repository_url の末尾が
-#     /repos/<owner>/<repo>（大小を区別しない）のものだけを対象リポジトリの issue とする（別リポジトリの sub-issue は
-#     番号が同じでも別物。紐付けの確認・Phase 親の判定から除く）。取得は同じディレクトリの tree-lib.sh の list_subs で行い、
-#     repository_url が無い・文字列でない・形式が違う要素、単一の配列でないページは取得の失敗（exit 3・書き込み前）とする
-#     （要素を黙って除かない。複数の JSON 値が来てもページングを続けない）。tree-lib.sh は同じディレクトリにあるので source する。
+#   - 紐付けの前に親の sub-issues を読み、紐付いていれば送らない。送った組が ok でなくても、親を読み直して紐付いていれば
+#     成功とみなす（保存後に応答が途切れた場合）。node id は番号から毎回対象リポジトリで引き直し、応答の number・
+#     repository.nameWithOwner（大小を区別しない）・id の形（^[A-Za-z0-9_=+/-]+$）を確かめる（状態ファイルの値は使わない）。
+#     別リポジトリの sub-issue は番号が同じでも別物として除く。要素の repository が無い・形が違う場合は exit 3。
+#     100 件を超える親・ルートの取得は同じディレクトリの tree-lib.sh の list_subs（REST・全ページ。repository_url が無い・
+#     形式が違う要素、単一の配列でないページは取得の失敗）で行う。tree-lib.sh は同じディレクトリにあるので source する。
+#     replaceParent は使わない（別の親に付いた issue を奪わない）。
 #   - ラベル名は GitHub と同じく大小を区別せずに比べる（既存の Phase:1 を phase:1 として確保・判定する）。
 #   - ラベル（phase:N と spec が使う owner ラベル）は最初の issue 作成より前に確保する。確保できなければ issue を作らない。
 #   - milestone を付ける場合は、open な milestone に同じ題名（完全一致）があることを最初の書き込みの前に確かめる。
@@ -727,11 +736,6 @@ get_issue() {
 # （$1 = 番号。ホストと owner/repo は確定した値を渡す）。repository_url が無い・形式が違う要素や、単一の配列でない
 # ページは取得の失敗（非ゼロ）になり、呼び出し側が書き込みの前に exit 3 で止める。
 
-# 指定 issue の sub-issues に number が含まれるか（$1 = sub_issues の JSON、$2 = 番号）
-has_sub() {
-  printf '%s' "$1" | jq -e --argjson n "$2" 'any(.[]; .number == $n)' >/dev/null
-}
-
 # ---- ルートの確認（最初の書き込みより前）----
 # SKILL.md Step 2.5 も確かめるが、Step 5 だけを直接（再）実行した場合に備えてここでも確かめる。issues API は PR も返すので
 # pull_request の有無で区別する（PR を親にした sub-issue のツリーは implement-issue-tree が辿らない）
@@ -1159,30 +1163,149 @@ create_all() {
   if [[ ${#BATCH_KEYS[@]} -gt 0 ]]; then send_batch "${BATCH_KEYS[@]}"; fi
 }
 
-# child を parent の sub-issue にする。紐付け済みなら POST しない。POST 失敗後も読み直して紐付いていれば成功とする
-ensure_linked() {
-  local parent="$1" child="$2" subs res id
-  subs=$(list_subs "${parent}" "${REPO_HOST}" "${REPO_SLUG}") || die 3 "#${parent} の sub-issues を取得できません。"
-  if has_sub "${subs}" "${child}"; then
-    echo "紐付け済み: #${child} → #${parent}"
-    return 0
-  fi
-  # sub_issue_id は issue 番号ではなく database id（GitHub sub-issues API の仕様）
-  res=$(get_issue "${child}") || die 3 "#${child} の id を取得できません。"
-  id=$(printf '%s' "${res}" | jq -r '.id // empty') || die 3 "#${child} の id を読めません。"
-  [[ "${id}" =~ ^[1-9][0-9]*$ ]] || die 3 "#${child} の id が正整数ではありません。"
-  if gh api --hostname "${REPO_HOST}" --method POST "repos/${REPO_SLUG}/issues/${parent}/sub_issues" -F "sub_issue_id=${id}" >/dev/null; then
-    echo "紐付け: #${child} → #${parent}"
-    return 0
-  fi
-  subs=$(list_subs "${parent}" "${REPO_HOST}" "${REPO_SLUG}") || die 3 "#${parent} の sub-issues を取得できません（紐付けの確認）。"
-  if has_sub "${subs}" "${child}"; then
-    echo "紐付け: #${child} → #${parent}（POST は失敗したが紐付いていることを確認）"
-    return 0
-  fi
-  die 3 "#${child} を #${parent} へ紐付けられません。"
+# ---- 紐付け（GraphQL の addSubIssue のバッチ）----
+LINK_BATCH_MAX=10
+LOOKUP_MAX=25
+# 番号 → node id と、親の番号 → その sub-issues の番号（対象リポジトリのものだけ・並び順どおり）。どちらも JSON の連想配列
+NODE_IDS='{}'
+SUBS_MAP='{}'
+
+# 番号の一覧 $1（JSON [{n, subs}]。subs が true の番号は sub-issues も読む）の node id と sub-issues を読み、NODE_IDS・SUBS_MAP へ足す。
+# 応答の number・repository・id の形を確かめ、満たさなければ exit 3（null=PR・存在しない番号を含む）。subs は先頭 100 件までを読み、
+# それを超える親だけ list_subs（REST・全ページ）で読み直す。query は整数の添字と固定の文字列だけで、値は variables で渡す
+read_nodes() {
+  local chunks chunk parsed rest_parents p s
+  chunks=$(jq -c --argjson m "${LOOKUP_MAX}" '. as $a | [range(0; length; $m)] | map($a[.: (. + $m)])[]' <<<"$1") \
+    || die 3 "node id の読み取りの対象を分割できません。紐付けは行っていません。"
+  while IFS= read -r chunk; do
+    [[ -n "${chunk}" ]] || continue
+    jq -n --argjson c "${chunk}" --arg login "${REPO_SLUG%%/*}" --arg name "${REPO_SLUG#*/}" '
+      {query: ("query($login:String!,$name:String!" + ([range(0; $c | length) | ",$n\(.):Int!"] | join("")) + "){repository(owner:$login,name:$name){nameWithOwner "
+          + ([range(0; $c | length) as $i | "k\($i):issue(number:$n\($i)){id number repository{nameWithOwner}"
+            + (if $c[$i].subs then " subIssues(first:100){pageInfo{hasNextPage} nodes{number repository{nameWithOwner}}}" else "" end) + "}"] | join(" ")) + "}}"),
+        variables: ({login: $login, name: $name} + ([range(0; $c | length) as $i | {("n\($i)"): $c[$i].n}] | add))}' >"${REQ_FILE}" \
+      || die 3 "node id の読み取りの要求を組み立てられません。紐付けは行っていません。"
+    : >"${OUT_FILE}" || die 3 "一時ファイルを空にできません。紐付けは行っていません。"
+    gh api --hostname "${REPO_HOST}" graphql --method POST --input "${REQ_FILE}" >"${OUT_FILE}" </dev/null \
+      || die 3 "紐付け対象の node id・sub-issues を取得できません。紐付けは行っていません。"
+    parsed=$(jq -c --argjson c "${chunk}" --arg slug "${REPO_SLUG}" '
+      def same: type == "string" and (ascii_downcase == ($slug | ascii_downcase));
+      .data.repository as $r
+      | if ($r | type) != "object" or (($r.nameWithOwner // null) | same | not) then error("repo") else . end
+      | [range(0; $c | length) as $i | $c[$i] as $e | $r["k\($i)"] as $x
+        | if ($x | type) != "object" or $x.number != $e.n or (($x.repository.nameWithOwner // null) | same | not)
+            or ($x.id | type) != "string" or ($x.id | test("^[A-Za-z0-9_=+/-]+$") | not) then error("node \($e.n)")
+          else {n: $e.n, id: $x.id, subs: (if $e.subs | not then "none"
+            elif ($x.subIssues | type) != "object" or ($x.subIssues.nodes | type) != "array" or ($x.subIssues.pageInfo.hasNextPage | type) != "boolean" then error("subs \($e.n)")
+            elif $x.subIssues.pageInfo.hasNextPage then null
+            else [$x.subIssues.nodes[] | if (.number | type) != "number" or (.repository.nameWithOwner | type) != "string" then error("sub of \($e.n)") else . end
+              | select(.repository.nameWithOwner | same) | .number] end)} end]
+      | {ids: (map({(.n | tostring): .id}) | add), subs: (map(select(.subs != "none") | {(.n | tostring): .subs}) | add // {})}' "${OUT_FILE}" 2>/dev/null) \
+      || die 3 "node id・sub-issues の応答が対象リポジトリ・依頼の番号と一致しません（応答の形の崩れ・PR・存在しない番号）。紐付けは行っていません。"
+    NODE_IDS=$(jq -cn --argjson a "${NODE_IDS}" --argjson b "${parsed}" '$a + $b.ids') || die 3 "node id を集計できません。"
+    SUBS_MAP=$(jq -cn --argjson a "${SUBS_MAP}" --argjson b "${parsed}" '$a + $b.subs') || die 3 "sub-issues を集計できません。"
+  done <<<"${chunks}"
+  rest_parents=$(jq -r 'to_entries[] | select(.value == null) | .key' <<<"${SUBS_MAP}") || die 3 "sub-issues を集計できません。"
+  for p in ${rest_parents}; do
+    s=$(list_subs "${p}" "${REPO_HOST}" "${REPO_SLUG}") || die 3 "#${p} の sub-issues を取得できません。紐付けは行っていません。"
+    SUBS_MAP=$(jq -cn --argjson a "${SUBS_MAP}" --arg p "${p}" --argjson s "${s}" '$a + {($p): ($s | map(.number))}') || die 3 "sub-issues を集計できません。"
+  done
 }
 
+# 親ごとに、spec の順（$1 = [[親, 子]…]）のうち紐付いている子が先頭からの並びで、実物の並びも spec の順であることを確かめる。
+# $2 は確かめる親の番号の配列（空配列は全部）。外れていれば案内を stderr に出して exit 3
+check_link_order() {
+  local bad
+  bad=$(jq -r --argjson m "${SUBS_MAP}" --argjson only "$2" '
+    group_by(.[0])[] | .[0][0] as $p | select(($only | length) == 0 or any($only[]; . == $p)) | map(.[1]) as $want | ($m[($p | tostring)] // []) as $act
+    | ($want | map(. as $w | any($act[]; . == $w))) as $pres
+    | ($pres | map(select(.)) | length) as $k
+    | ($act | map(select(. as $a | any($want[]; . == $a)))) as $ord
+    | select((($pres[0:$k] | all) and $ord == $want[0:$k]) | not)
+    | "#\($p) の sub-issues の並びが spec の順と違う（spec の順: \($want | tojson)・実物の並び: \($act | tojson)）"' <<<"$1") \
+    || die 3 "sub-issues の並びを検査できません。"
+  if [[ -n "${bad}" ]]; then
+    printf '%s\n' "${bad}" >&2
+    die 3 "親の sub-issues が spec の順の先頭からの並びになっていません（途中の紐付けの失敗の後で後ろの組だけが紐付いた等）。自動では並べ替えません。spec で後ろにある紐付け済みの要素を GitHub の画面で親から外してから、同じ spec と状態ファイルで再実行する。"
+  fi
+}
+
+# 組 $1（JSON [[親, 子]…]）を 1 リクエストの mutation で送り、組ごとの結果（ok / err <文言> / unknown）を LINK_RES へ入れる。
+# 応答が 1 つのオブジェクトでない・行数が合わないときは全件 unknown。gh の終了コードでは捨てない
+send_links() {
+  local cnt i line
+  cnt=$(jq 'length' <<<"$1") || die 3 "紐付けの件数を数えられません。"
+  jq --argjson ids "${NODE_IDS}" '. as $p | {query: ("mutation(" + ([range(0; length) | "$l\(.):AddSubIssueInput!"] | join(",")) + "){"
+      + ([range(0; length) | "l\(.):addSubIssue(input:$l\(.)){issue{number} subIssue{number}}"] | join(" ")) + "}"),
+      variables: ([range(0; length) as $i | {("l\($i)"): {issueId: $ids[($p[$i][0] | tostring)], subIssueId: $ids[($p[$i][1] | tostring)]}}] | add)}
+    | if any(.variables[]; (.issueId | type) != "string" or (.subIssueId | type) != "string") then error("id") else . end' <<<"$1" >"${REQ_FILE}" \
+    || die 3 "紐付けの要求を組み立てられません（node id が無い）。"
+  : >"${OUT_FILE}" || die 3 "一時ファイルを空にできません。"
+  gh api --hostname "${REPO_HOST}" graphql --method POST --input "${REQ_FILE}" >"${OUT_FILE}" </dev/null || true
+  LINK_RES=()
+  if line=$(jq -r --argjson pairs "$1" '
+      if type != "object" then empty else . as $r | range(0; $pairs | length) as $i | "l\($i)" as $a | $pairs[$i] as $p
+      | ($r.data | if type == "object" then .[$a] else null end) as $d
+      | if ($d | type) == "object" and ($d.issue | type) == "object" and ($d.subIssue | type) == "object" and $d.issue.number == $p[0] and $d.subIssue.number == $p[1] then "ok"
+        else ([$r.errors[]? | select((.path | type) == "array" and .path[0] == $a) | (.message // "") | tostring][0]) as $e
+          | if $e != null then "err \($e | gsub("[[:cntrl:]]"; " ") | .[0:200])" else "unknown" end end end' "${OUT_FILE}" 2>/dev/null) \
+    && [[ "$(printf '%s\n' "${line}" | grep -c '')" == "${cnt}" ]]; then
+    while IFS= read -r line; do LINK_RES+=("${line}"); done <<<"${line}"
+  else
+    for ((i = 0; i < cnt; i++)); do LINK_RES+=(unknown); done
+  fi
+}
+
+# 組 $2（JSON [[親, 子]…]）が親 $1 の sub-issues（SUBS_MAP）に紐付いているか
+is_linked() {
+  jq -e --argjson m "${SUBS_MAP}" --arg p "$1" --argjson c "$2" 'any(($m[$p] // [])[]; . == $c)' >/dev/null <<<'null'
+}
+
+# 1 段（$1 = 名前、$2 = JSON [[親, 子]…]。spec の順）を紐付ける。紐付け済みの組は送らない。確認できない組があれば exit 3
+link_stage() {
+  local name="$1" pairs="$2" pending chunks chunk cnt i res p c failed
+  check_link_order "${pairs}" '[]'
+  jq -r --argjson m "${SUBS_MAP}" '.[] | select(. as $x | any(($m[($x[0] | tostring)] // [])[]; . == $x[1])) | "紐付け済み: #\(.[1]) → #\(.[0])"' <<<"${pairs}" \
+    || die 3 "紐付け済みの組を判定できません。"
+  pending=$(jq -c --argjson m "${SUBS_MAP}" '[.[] | select(. as $x | any(($m[($x[0] | tostring)] // [])[]; . == $x[1]) | not)]' <<<"${pairs}") \
+    || die 3 "紐付けの組を判定できません。"
+  chunks=$(jq -c --argjson m "${LINK_BATCH_MAX}" '. as $a | [range(0; length; $m)] | map($a[.: (. + $m)])[]' <<<"${pending}") \
+    || die 3 "紐付けの組を分割できません。"
+  while IFS= read -r chunk; do
+    [[ -n "${chunk}" ]] || continue
+    cnt=$(jq 'length' <<<"${chunk}")
+    send_links "${chunk}"
+    failed=0
+    for ((i = 0; i < cnt; i++)); do
+      res="${LINK_RES[$i]-unknown}"
+      p=$(jq -r --argjson i "${i}" '.[$i][0]' <<<"${chunk}")
+      c=$(jq -r --argjson i "${i}" '.[$i][1]' <<<"${chunk}")
+      if [[ "${res}" == ok ]]; then
+        echo "紐付け: #${c} → #${p}"
+      else
+        failed=1
+        [[ "${res}" == err* ]] && printf 'GitHub の応答（#%s → #%s）: %s\n' "${c}" "${p}" "${res#err }" >&2
+      fi
+    done
+    [[ "${failed}" == 0 ]] && continue
+    # ok でない組がある。親を読み直し、紐付いていれば成功とみなす（保存後に応答が途切れた場合）。確認できない組があれば止める
+    read_nodes "$(jq -c '[.[] | {n: .[0], subs: true}] | unique_by(.n)' <<<"${chunk}")"
+    failed=0
+    for ((i = 0; i < cnt; i++)); do
+      [[ "${LINK_RES[$i]-unknown}" == ok ]] && continue
+      p=$(jq -r --argjson i "${i}" '.[$i][0]' <<<"${chunk}")
+      c=$(jq -r --argjson i "${i}" '.[$i][1]' <<<"${chunk}")
+      if is_linked "${p}" "${c}"; then
+        echo "紐付け: #${c} → #${p}（紐付けは失敗を返したが紐付いていることを確認）"
+      else
+        failed=$((failed + 1))
+        echo "エラー: #${c} を #${p} へ紐付けられません（段 ${name}）。" >&2
+      fi
+    done
+    check_link_order "${pairs}" "$(jq -c '[.[][0]] | unique' <<<"${chunk}")"
+    [[ "${failed}" == 0 ]] || die 3 "段 ${name} の紐付けに確認できない組が ${failed} 件あります。後続の紐付けと次の段は送っていません。同じ spec と状態ファイルで再実行する（紐付け済みの組は送り直さない）。"
+  done <<<"${chunks}"
+}
 CREATE_PLAN=$(jq -r --argjson withphase "$([[ "${PHASE_CREATED}" == 1 && -z "${PHASE_NUMBER}" ]] && echo true || echo false)" '
   def row($k; $e): [$k, (($e.depends_on // []) | if length == 0 then "-" else join(" ") end), ($e.owner // "")] | join("|");
   (if $withphase then ["phase|-|"] else [] end)[],
@@ -1190,28 +1313,36 @@ CREATE_PLAN=$(jq -r --argjson withphase "$([[ "${PHASE_CREATED}" == 1 && -z "${P
     | row("c\($c.key)"; $c.value),
       ((($c.value.subs // []) | to_entries[]) | row("c\($c.key).s\(.key)"; .value)))' "${SPEC_SNAP}") \
   || die 3 "作成の計画を組み立てられません。issue は作っていません。"
+# この実行で作る要素（状態ファイルに記録の無いもの）。紐付けで sub-issues を読まない親の判定に使う
+FRESH_KEYS=''
+while IFS='|' read -r K _ _; do
+  [[ -n "${K}" && -z "$(state_num "${K}")" ]] && FRESH_KEYS="${FRESH_KEYS} ${K}"
+done <<<"${CREATE_PLAN}"
 create_all
 if [[ "${PHASE_CREATED}" == 1 && -z "${PHASE_NUMBER}" ]]; then
   PHASE_NUMBER=$(state_num phase)
   [[ -n "${PHASE_NUMBER}" ]] || die 3 "Phase 親の番号が状態ファイルにありません。"
 fi
 
-# 作成した issue を下から順に紐付ける: sub → child、child → Phase 親、最後に Phase 親 → ルート
-for ((i = 0; i < N_CHILDREN; i++)); do
-  CHILD_NUMBER=$(state_num "c${i}")
-  [[ -n "${CHILD_NUMBER}" ]] || die 3 "c${i} の番号が状態ファイルにありません。"
-  N_SUBS=$(jq --argjson i "${i}" '.children[$i] | (if has("subs") then .subs else [] end) | length' "${SPEC_SNAP}") \
-    || die 3 "children[${i}] の sub 件数を読めません。"
-  for ((j = 0; j < N_SUBS; j++)); do
-    SUB_NUMBER=$(state_num "c${i}.s${j}")
-    [[ -n "${SUB_NUMBER}" ]] || die 3 "c${i}.s${j} の番号が状態ファイルにありません。"
-    ensure_linked "${CHILD_NUMBER}" "${SUB_NUMBER}"
-  done
-  # child はその sub がすべて紐付いてから Phase 親へ紐付ける（途中で止まった child をツリーに出さない）
-  ensure_linked "${PHASE_NUMBER}" "${CHILD_NUMBER}"
-done
-
-# 新設した Phase 親は全 child が済んでから最後にルートへ紐付ける（子の無い Phase 親を実装候補にしない）
-ensure_linked "${ROOT_NUMBER}" "${PHASE_NUMBER}"
+# 作成した issue を下から順に紐付ける: 段 A sub → child、段 B child → Phase 親、段 C Phase 親 → ルート（全 child が済んでから）。
+# 今回作った親は sub-issues が空と分かっているので読まない。ルートの sub-issues は冒頭で読んだ ROOT_SUBS を使う
+NUMS=$(jq -cs '[.[1:][] | {(.key): .number}] | add // {}' "${STATE}") || die 3 "状態ファイルの記録を読めません。"
+FRESH_JSON=$(printf '%s' "${FRESH_KEYS}" | tr ' ' '\n' | jq -R . | jq -sc .) || die 3 "作成したキーの一覧を組み立てられません。"
+STAGES=$(jq -c --argjson m "${NUMS}" --argjson root "${ROOT_NUMBER}" "${JQ_DEFS}"'
+  def need: if . == null then error("番号が状態ファイルに無い") else . end;
+  ($m.phase | need) as $ph
+  | {a: [.children | to_entries[] | .key as $i | ($m["c\($i)"] | need) as $cn | (.value | arr("subs") | to_entries[] | [$cn, ($m["c\($i).s\(.key)"] | need)])],
+     b: [.children | to_entries[] | [$ph, ($m["c\(.key)"] | need)]],
+     c: [[$root, $ph]]}' "${SPEC_SNAP}") \
+  || die 3 "紐付けの組を組み立てられません（番号が状態ファイルにありません）。"
+NODES=$(jq -c --argjson m "${NUMS}" --argjson root "${ROOT_NUMBER}" --argjson fresh "${FRESH_JSON}" "${JQ_DEFS}"'
+  . as $s | [{n: $root, subs: false}] + [$m | to_entries[] | .key as $k | .value as $n
+    | {n: $n, subs: (($k == "phase" or (($k | test("^c[0-9]+$")) and ($s | nsubs($k)) > 0)) and (any($fresh[]; . == $k) | not))}]' "${SPEC_SNAP}") \
+  || die 3 "紐付けの対象を組み立てられません。"
+SUBS_MAP=$(jq -cn --argjson r "${ROOT_NUMBER}" --argjson s "${ROOT_SUBS}" '{($r | tostring): ($s | map(.number))}') || die 3 "ルートの sub-issues を集計できません。"
+read_nodes "${NODES}"
+link_stage A "$(jq -c .a <<<"${STAGES}")"
+link_stage B "$(jq -c .b <<<"${STAGES}")"
+link_stage C "$(jq -c .c <<<"${STAGES}")"
 
 echo "result=created root=${ROOT_NUMBER} phase=${PHASE} phase_number=${PHASE_NUMBER} children=${N_CHILDREN}"

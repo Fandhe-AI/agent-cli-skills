@@ -445,8 +445,8 @@ for (const bash of BASHES) {
       const ctx = setup()
       try {
         if (linkFail) {
-          // c0 → s0 の紐付け（1 件目の POST）で止める
-          patchDb(ctx, (d) => { d.fail = { link: [1] } })
+          // c0 の sub の紐付け（s0・s1 の 2 件。どちらも紐付かない）で止める
+          patchDb(ctx, (d) => { d.fail = { link: [1, 2] } })
           const first = run(ctx, { spec: SUBS_SPEC(), bash })
           assert.equal(first.status, 3, first.stderr)
           patchDb(ctx, (d) => { d.fail = {} })
