@@ -81,6 +81,8 @@ dev/                                  -- 開発専用（配布物 skills/ の外
     tests/                            -- node:test 回帰テスト（gql-classify.jq の null・エラー分類表、gql-scan.sh を偽 gh で実行〔値は変数渡し・不正名は gh 0 回・失敗は判定不能・/bin/bash 3.2〕）
   sync-skills-lock/
     tests/                            -- node:test 回帰テスト（checker・restore・scope-guard・version-pin 等）
+  sweep-sync-prs/
+    tests/                            -- node:test 回帰テスト（api-budget.md と SKILL.md の関数を偽 gh で実行: 残量ゲート・rate limit の 403/429 を判定不能に・保護ゲートの 4 語・条件付き取得）
   update-claude/
     tests/                            -- node:test 回帰テスト（version-pin）
   update-codex/

@@ -36,12 +36,14 @@ def valid_row:
   and ((.sp | startswith("/")) | not) and ((.sp | contains("//")) | not)
   and (((.sp | split("/")) | any(. == "..")) | not);
 
-# 入力は lock の skills。source が Fandhe-AI/ で始まるエントリだけを許可リストで検証して返す。
+# 入力は lock の skills。source が Fandhe-AI/ 以外の文字列のエントリは対象外にする。
+# 値が object でない・source が文字列でない壊れたエントリは捨てず、ok=false の行として残す（fail-closed）。
 def lock_rows:
   to_entries
-  | map(select((.value | type) == "object" and ((.value.source | type) == "string") and (.value.source | startswith("Fandhe-AI/")))
-    | {name: .key, src: .value.source, sp: (.value.skillPath // "")}
-    | .ok = valid_row);
+  | map(select(((.value | type) != "object") or ((.value.source | type) != "string") or (.value.source | startswith("Fandhe-AI/")))
+    | if ((.value | type) != "object") or ((.value.source | type) != "string")
+      then {name: .key, src: "", sp: "", ok: false}
+      else {name: .key, src: .value.source, sp: (.value.skillPath // "")} | .ok = valid_row end);
 
 # 入力は親ディレクトリの object 値（Tree / null）。sha・"404"・"unknown ..." のいずれか 1 つ。
 def tree_lookup($name):

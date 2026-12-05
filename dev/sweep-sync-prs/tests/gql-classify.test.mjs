@@ -170,6 +170,16 @@ test("fresh_lines: lock の状態", () => {
   assert.deepEqual(fresh([row({ lock: lockOf({ s: { source: "Fandhe-AI/up", skillPath: "../x/SKILL.md" } }) })], []), ["d\t判定不能 s lock の値が不正"]);
 });
 
+test("fresh_lines: 壊れた lock エントリは判定不能（対象スキルなしにしない）", () => {
+  for (const v of [null, 5, "str", [], { source: 5, skillPath: "a/b" }, { skillPath: "a/b" }]) {
+    assert.deepEqual(fresh([row({ lock: lockOf({ s: v }) })], []), ["d\t判定不能 s lock の値が不正"], JSON.stringify(v));
+  }
+  assert.deepEqual(
+    fresh([row({ lock: lockOf({ x: { source: "other/y", skillPath: "a/b" }, s: null }) })], []),
+    ["d\t判定不能 s lock の値が不正"],
+  );
+});
+
 test("fresh_lines: 取得に失敗したリポは判定不能（最新に倒さない）", () => {
   assert.deepEqual(fresh([{ repo: "d", status: "unknown", reason: "取得エラー" }], []), ["d\t判定不能: 取得エラー"]);
 });
