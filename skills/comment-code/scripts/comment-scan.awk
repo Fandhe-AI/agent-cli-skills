@@ -42,7 +42,7 @@ END {
 }
 
 function init(  k, part) {
-  N = 0; mq = 0; dblk = 0; blk = ""; sd = ""; hd = ""; bt = 0; fence = 0; dt = 0; seen = 0; lastcode = ""
+  N = 0; mq = 0; shu = 0; dblk = 0; blk = ""; sd = ""; hd = ""; bt = 0; fence = 0; dt = 0; seen = 0; lastcode = ""
   split("", cg); docok = 0; docdone = 0; pend = 0; depth = 0; cont = 0; pc = 0; bs = 0; prev = ""
   fn = (name != "") ? name : FILENAME
   sub(/^\.\//, "", fn)
@@ -163,32 +163,41 @@ function openq(line,  i, n, c, d, s, p) {
 }
 function bsend(line) { return match(line, /\\+$/) && RLENGTH % 2 == 1 }
 function after(line) { return substr(line, index(line, "*/") + 2) }
-# sh の行から、ヒアドキュメントを始めない区間を除く。迷う形は除かない（除かなければ従来どおり、本文を残す側に倒れる）。
-# - 行末コメント: 引用符・( )・[[ ]]・${ } の外で、行頭か空白の後の # から
-# - 算術: arith() が確定した ((…))（"…" の中の $((…)) を含む）を () に置き換える
-# - ${…} の中に $・{・引用符・` ・\ があれば入れ子を追えないので、行をそのまま返す
-function shcode(line,  i, j, n, c, s, o, pd, bk) {
-  n = length(line); s = ""; o = ""; pd = 0; bk = 0
+# sh の行から、ヒアドキュメントを始めない区間を除く。確定できない形は除かず、main と同じく行全体で照合させる。
+# - 行末コメント: 最上位（引用符・$( )・${ }・( )・[[ ]] の外）で、行頭かエスケープでない空白の後の # から
+# - 算術: arith() が確定した ((…)) と "…" の中の $((…)) を () に置き換える
+# - 追えない形（`・$'…'・${ } の入れ子・$( ) の中の #）は行をそのまま返す。行末で文脈が閉じていなければ、
+#   以降の行も除かない（shu。前の行から続く文字列・算術の中の # をコメントと取り違えないため）
+function shcode(line,  i, j, n, c, k, o, st, dp, bk, e, ua) {
+  if (shu) return line
+  n = length(line); o = ""; k = 1; st[1] = "c"; dp[1] = 0; bk = 0; e = 0; ua = 0
   for (i = 1; i <= n; i++) {
     c = substr(line, i, 1)
-    if ((s == "" || (s == "\"" && substr(line, i - 1, 1) == "$")) && c == "(" && (j = arith(line, i))) { o = o "()"; i = j; continue }
-    if (s == "}") {
-      if (index("${\"`\\\047", c)) return line
-      if (c == "}") s = ""
-    } else if (s == "") {
-      if (c == "\\") { o = o substr(line, i, 2); i++; continue }
-      if (c == "#" && pd == 0 && bk == 0 && (i == 1 || substr(line, i - 1, 1) ~ /[[:space:]]/)) return o
-      if (c == "(") pd++
-      else if (c == ")") pd--
-      else if (substr(line, i, 2) == "[[") bk++
-      else if (substr(line, i, 2) == "]]") bk--
-      if (c == "\047") s = (substr(line, i - 1, 1) == "$") ? "\001" : c
-      else if (c == "\"") s = c
-      else if (c == "{" && substr(line, i - 1, 1) == "$") s = "}"
-    } else if (c == "\\" && s != "\047") { o = o substr(line, i, 2); i++; continue }
-    else if (s == "\001" ? c == "\047" : c == s) s = ""
+    if (c == "`" && st[k] != "s") { shu = 1; return line }
+    if (st[k] == "s") { if (c == "\047") k--; o = o c; continue }
+    if (st[k] == "b") {
+      if (index("${\"\\\047", c)) { shu = 1; return line }
+      if (c == "}") k--
+      o = o c; continue
+    }
+    if (c == "\\") { o = o substr(line, i, 2); i++; e = i; continue }
+    if (c == "(" && (st[k] == "c" || substr(line, i - 1, 1) == "$") && (j = arith(line, i))) { o = o "()"; i = j; continue }
+    if (c == "$" && substr(line, i + 1, 1) == "(" && !arith(line, i + 1)) { o = o "$("; i++; st[++k] = "c"; dp[k] = 0; continue }
+    if (c == "$" && substr(line, i + 1, 1) == "{") { o = o "${"; i++; st[++k] = "b"; continue }
+    if (st[k] == "q") { if (c == "\"") k--; o = o c; continue }
+    if (c == "#" && (i == 1 || (i - 1 != e && substr(line, i - 1, 1) ~ /[[:space:]]/))) {
+      if (k == 1 && dp[1] == 0 && bk == 0) return o
+      shu = 1; return line
+    }
+    if (c == "\047") { if (substr(line, i - 1, 1) == "$") { shu = 1; return line } st[++k] = "s" }
+    else if (c == "\"") st[++k] = "q"
+    else if (c == "(") { dp[k]++; if (substr(line, i + 1, 1) == "(") ua = 1 }
+    else if (c == ")") { if (k > 1 && dp[k] == 0) k--; else dp[k]-- }
+    else if (k == 1 && substr(line, i, 2) == "[[") bk++
+    else if (k == 1 && substr(line, i, 2) == "]]") bk--
     o = o c
   }
+  if (k != 1 || bk != 0 || (ua && dp[1] > 0)) shu = 1
   return o
 }
 # i 文字目からの (( が算術と確定すれば、閉じの )) の 2 文字目の位置を返す。違えば 0。

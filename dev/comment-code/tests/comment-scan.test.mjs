@@ -128,6 +128,18 @@ describe('strip: コードとして残す行（fail-closed）', () => {
       assert.equal(strip('a.sh', `${l}\n# c\ny\n`), `${l}\ny\n`, l)
     }
   })
+  it('main が追うヒアドキュメントは、追い切れない文脈（"$(…)" の中の引用符・` ・${} の入れ子・エスケープした空白・前の行から続く文字列）でも見落とさない', () => {
+    const cases = [
+      'x="$(echo " # "; cat <<EOF\n# in\nEOF\n)"\n',
+      'echo `echo a # b` <<EOF\n# in\nEOF\n',
+      'echo "${x:-"a # b"}" <<EOF\n# in\nEOF\n',
+      'echo a\\ #b <<EOF\n# in\nEOF\n',
+      'x="$(echo " # ")\nmore # x" <<EOF\n# in\nEOF\n',
+      'x="a\nb\nc # d" <<EOF\n# in\nEOF\n',
+      '(( x = 1 +\n2 # c )) <<EOF\n# in\nEOF\n',
+    ]
+    for (const input of cases) assert.match(strip('a.sh', `${input}# c\ny\n`), /\n# in\nEOF\n/, input)
+  })
   it('対照: 行末コメント・算術・引用符と同じ行の本物のヒアドキュメントは追う', () => {
     const cases = [
       ['cat <<EOF # 1 << k\n# in\nEOF\n# c\nx\n', 'cat <<EOF # 1 << k\n# in\nEOF\nx\n'],
