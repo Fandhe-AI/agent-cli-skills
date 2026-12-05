@@ -6016,13 +6016,18 @@ function classifyFailedChecks(raw, nonce, inputSha) {
   }
   return { kind: 'ok', names: p.names, failed: p.failed, headSha: p.headSha, reason: '' }
 }
-// 名前ごとに落ちた PR の集合（map: 名前 → Set<PR>）へ pr を足し、BASE_RED_MIN_PRS 件以上の PR で落ちた名前（昇順）を返す
+// 名前ごとに落ちた PR の集合（map: 名前 → Set<PR>）で、pr の分を今回の観測の名前に置き換え（前に落ちて今は通った名前からは外す）、BASE_RED_MIN_PRS 件以上の PR で落ちた名前（昇順）を返す
 function noteFailedChecks(map, pr, names) {
+  forgetFailedChecks(map, pr)
   for (const nm of names) {
     if (!map.has(nm)) map.set(nm, new Set())
     map.get(nm).add(pr)
   }
   return names.filter((nm) => map.get(nm).size >= BASE_RED_MIN_PRS).sort()
+}
+// pr をすべての名前の集合から外す（その PR の CI が通った = その PR では落ちていない）
+function forgetFailedChecks(map, pr) {
+  for (const set of map.values()) set.delete(pr)
 }
 function baseRedBlockedReason(prNumber, red) {
   return `PR #${prNumber} で失敗したチェック（${red.checks.join(', ')}）は、同じランの ${red.prs.length} 件の PR（${prRefs(red.prs)}）で落ちている。base 側の失敗とみて、fix を起動せず停止した（fix の回数は使わない。このランの新規着手も控える）。`
@@ -8766,7 +8771,8 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
         lastUnresolvedComments = normalizeUnresolvedComments(m.unresolvedComments)
       }
     }
-    // monitor が ready（CI 全 green）を観測したら、base 側の失敗とみた新規着手の控えを解除し、名前の集計を数え直す
+    // monitor が ready（CI 全 green）を観測したら、その PR を名前の集計から外す（直った PR を数え続けない）。控えが立っていれば解除し、集計を数え直す
+    if (lastState === 'ready' && !seededConflictRound) forgetFailedChecks(failedCheckPrs, impl.prNumber)
     if (lastState === 'ready' && !seededConflictRound && baseRedHold) {
       log(`base 側の失敗とみたチェック（${baseRedHold.checks.join(', ')}）の控えを解除する（PR #${impl.prNumber} の CI が通った）`)
       baseRedHold = null

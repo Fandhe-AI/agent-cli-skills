@@ -732,6 +732,7 @@ export const MUTATIONS = [
   { id: 'SP8-budget-kind-dropped', file: SRC, from: "        terminalStrandedKind = 'fix-budget-exhausted'\n", to: '', tests: ['fix-budget.test.mjs'], note: 'fix の上限に届いた PR を分類しない' },
   { id: 'SP9-observe-retry-consumes-monitor', file: SRC, from: "          monitorsLeft++\n          // 救済ラウンドの予約は持ち越す", to: "          // 救済ラウンドの予約は持ち越す", tests: ['observe-fail-retry.test.mjs'], note: '観測の失敗の再試行で監視の回数を消費する' },
   { id: 'SP10-observe-retry-unbounded-kind', file: SRC, from: "        terminalStrandedKind = 'observe-failed'\n", to: '', tests: ['observe-fail-retry.test.mjs'], note: '観測の失敗が続いた PR を分類しない' },
+  { id: 'SP14-base-red-remembers-fixed-pr', file: SRC, from: '  forgetFailedChecks(map, pr)\n  for (const nm of names) {', to: '  for (const nm of names) {', tests: ['base-red-gate.test.mjs'], note: '直った PR の名前を集計から外さない（後の PR の自前の失敗を base 側の失敗とみる）' },
   { id: 'SP11-stranded-keeps-merged', file: SRC, from: "    if (r.status === 'merged' || r.status === 'closed') continue\n", to: '', tests: ['stranded-prs.test.mjs'], note: 'merged / closed の PR も strandedPrs に入れる' },
   { id: 'SP12-state-snap-in-tmpdir', file: ST_LIB, from: 'ST_SNAP=$(mktemp "${f}.snap.XXXXXX")', to: 'ST_SNAP=$(mktemp "${TMPDIR:-/tmp}/state-snap.XXXXXX")', tests: STATE_SCRIPT, note: 'スナップショットを TMPDIR に作る（tmpfs が埋まると状態を記録できない）' },
   { id: 'SP13-state-in-tmpdir', file: ST, from: 'pf=$(mktemp "${file}.in.XXXXXX")', to: 'pf=$(mktemp "${TMPDIR:-/tmp}/state-in.XXXXXX")', tests: STATE_SCRIPT, note: '入力の一時ファイルを TMPDIR に作る' },

@@ -561,9 +561,9 @@ fix では直せない理由で止まる PR が、fix の回数を空費した�
 - **背景**: 依存に新しい advisory が出るなど、base 側の理由で全 PR の同じチェックが落ちることがある。fix は依存の更新などをできない（承認が要る）ので、PR ごとに fix が回数の上限まで空回りし、新規着手も止まらなかった。
 - **起動の合図**: monitor が needs-fix で `failedChecks`（失敗したチェックの名前）を申告した、または `baseFailureSuspected: true` を返したときだけ観測する。申告が無いラウンド（旧エージェント出力を含む）は従来どおり。
 - **数える値**: 合図のあと、fix の前に `observe-pr.sh --mode failed-checks` の署名済み封筒（`merge:failed-checks:#N`。haiku・取り直しは sonnet）で HEAD の不合格のチェック名を取り直す。monitor の申告の名前は数えない。名前は check-run の `name` と commit status の `context` で、`checks --until settled` と同じ分類・重複排除（`lib/observe-checks-lib.sh`）。封筒に入れるのは安全な文字集合（先頭が英数字・英数字と空白 `. _ : / ( ) + , = @ # [ ] -`・100 文字以内）に合う名前だけで、合わないものは `unsafe` に数えるだけにする。
-- **判定**: 同じランで同じ名前が `BASE_RED_MIN_PRS`（2）件以上の PR で落ちたら base 側の失敗とみて、その PR を fix を起動せず `blocked`（`base-red`）で止める。最初に落ちた 1 件はその時点では判定できないので fix へ進む（1 回は使う）。2 件目以降は fix を使わない。最初の PR も次の needs-fix で同じ判定に当たる。
+- **判定**: 名前ごとに落ちた PR の集合を持つ。PR を観測するたびにその PR の分を今回の名前に置き換え、monitor がその PR の `ready` を観測したら集合から外す（直った PR を数え続けない）。同じランで同じ名前が `BASE_RED_MIN_PRS`（2）件以上の PR で落ちていたら base 側の失敗とみて、その PR を fix を起動せず `blocked`（`base-red`）で止める。最初に落ちた 1 件はその時点では判定できないので fix へ進む（1 回は使う）。2 件目以降は fix を使わない。最初の PR も次の needs-fix で同じ判定に当たる。
 - **新規着手の控え**: 判定したら `baseRedHold` を立て、実装の新規着手を控える（halt とは別。再開・verify-close は止めない）。未着手のノードの note に理由が出る。同じランで monitor が `ready`（CI 全 green）を観測したら控えを解除し、名前の集計を数え直す。
-- **誤検知**: 無関係な PR が同じ名前のチェック（lint・test 等）をそれぞれの変更で落とした場合も一致する。止める向きにだけ働き、次のランで monitoring から再開する。続くなら `baseRedGate: false` で無効にする。
+- **誤検知**: 無関係な PR が同じ名前のチェック（lint・test 等）をそれぞれの変更で同時に落としている場合も一致する。止める向きにだけ働き、次のランで monitoring から再開する。続くなら `baseRedGate: false` で無効にする。
 - **観測できないとき**: 封筒の照合・取得・形の失敗はゲートを飛ばして従来どおり fix へ進む（このゲートは空回りを省くためのもので、止めないときの最悪は従来の挙動 = fix の上限で有界）。
 
 ### 対象外と記録したスレッドだけが残った PR

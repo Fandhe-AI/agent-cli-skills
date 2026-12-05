@@ -24,7 +24,7 @@ const LIB = join(SCRIPTS, 'lib', 'observe-checks-lib.sh')
 const jq = toolExists('jq')
 const HEAD = 'a1'.repeat(20)
 
-const m = await importDefinitions(['classifyFailedChecks', 'noteFailedChecks', 'baseRedBlockedReason', 'BASE_RED_MIN_PRS', 'observeInputText', 'observeCommand', 'stopNote'], 'base-red-gate')
+const m = await importDefinitions(['classifyFailedChecks', 'noteFailedChecks', 'forgetFailedChecks', 'baseRedBlockedReason', 'BASE_RED_MIN_PRS', 'observeInputText', 'observeCommand', 'stopNote'], 'base-red-gate')
 
 const cr = (id, name, status, conclusion = null, app = 1) => ({ id, name, status, conclusion, app: { id: app } })
 const st = (id, context, state) => ({ id, context, state })
@@ -97,12 +97,15 @@ test('classifyFailedChecks: 照合を通った封筒だけを ok にする。形
   }
 })
 
-test('noteFailedChecks: 同じ名前が 2 件以上の PR で落ちたら返す（同じ PR の繰り返しは数えない）', () => {
+test('noteFailedChecks: 同じ名前が 2 件以上の PR で落ちたら返す。同じ PR の繰り返しは数えず、PR の分は最新の観測に置き換える', () => {
   assert.equal(m.BASE_RED_MIN_PRS, 2)
   const map = new Map()
   assert.deepEqual(m.noteFailedChecks(map, 1001, ['lint', 'audit deps']), [])
-  assert.deepEqual(m.noteFailedChecks(map, 1001, ['audit deps']), [], '同じ PR')
-  assert.deepEqual(m.noteFailedChecks(map, 1002, ['test', 'audit deps', 'lint']), ['audit deps', 'lint'])
+  assert.deepEqual(m.noteFailedChecks(map, 1001, ['audit deps']), [], '同じ PR（lint は直った）')
+  assert.deepEqual(m.noteFailedChecks(map, 1002, ['test', 'audit deps', 'lint']), ['audit deps'], '1001 の lint は直ったので数えない')
+  m.forgetFailedChecks(map, 1001)
+  assert.deepEqual(m.noteFailedChecks(map, 1003, ['audit deps']), ['audit deps'], '1002 と 1003')
+  assert.deepEqual(m.noteFailedChecks(map, 1004, ['lint']), ['lint'], '1002 と 1004')
   assert.match(m.baseRedBlockedReason(1002, { checks: ['audit deps'], prs: [1001, 1002] }), /PR #1002 で失敗したチェック（audit deps）は、同じランの 2 件の PR（#1001, #1002）で落ちている。base 側の失敗とみて、fix を起動せず停止した/)
 })
 
@@ -205,4 +208,16 @@ test('結合: 控えの後に ready を観測したら解除する（返却値�
   })
   assert.deepEqual(result.baseRed, { checks: ['audit deps'], prs: [1002, 1003], active: false })
   assert.ok(logs.some((l) => /base 側の失敗とみたチェック（audit deps）の控えを解除する（PR #1004 の CI が通った）/.test(l)))
+})
+
+test('結合: 先に落ちた PR が直った（ready）後に、別の PR が同じ名前のチェックを落としても base 側の失敗とみない', async () => {
+  // 直列: #2 が落ちる → fix → ready。続いて #3 が同じ名前で落ちる → fix が呼ばれる
+  const { result, fixes } = await runTree({
+    parallel: 1,
+    leaves: [2, 3],
+    monitor: (n, k) => (n === 2 ? (k === 1 ? failingMonitor() : { state: 'ready', summary: 'ok', headSha: HEAD }) : k === 1 ? failingMonitor() : { state: 'blocked', blockedReason: 'quality', summary: '打ち切り' }),
+  })
+  assert.equal(fixes[3], 1, '#3 は fix へ進む')
+  assert.equal(result.baseRed, null)
+  assert.notEqual(entry(result, 3).strandedKind, 'base-red')
 })

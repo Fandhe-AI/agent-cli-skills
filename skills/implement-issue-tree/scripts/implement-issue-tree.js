@@ -6018,11 +6018,16 @@ return{kind:'ok',names:p.names,failed:p.failed,headSha:p.headSha,reason:''}
 }
 
 function sV(a,b,c){
+xv(a,b)
 for(const d of c){
 if(!a.has(d))a.set(d,new Set())
 a.get(d).add(b)
 }
 return c.filter((b)=>a.get(b).size>=Wy).sort()
+}
+
+function xv(a,b){
+for(const c of a.values())c.delete(b)
 }
 function ZW(a,b){
 return`PR #${a} で失敗したチェック（${b.checks.join(', ')}）は、同じランの ${b.prs.length} 件の PR（${aJ(b.prs)}）で落ちている。base 側の失敗とみて、fix を起動せず停止した（fix の回数は使わない。このランの新規着手も控える）。`
@@ -8767,6 +8772,7 @@ H=UT(f.unresolvedComments)
 }
 }
 
+if(n==='ready'&& !c)xv(Hd,b.prNumber)
 if(n==='ready'&& !c&&l2){
 log(`base 側の失敗とみたチェック（${l2.checks.join(', ')}）の控えを解除する（PR #${b.prNumber} の CI が通った）`)
 l2=null
