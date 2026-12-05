@@ -48,6 +48,10 @@
 # このマーカーのある孤児を既定で紐付けない（reassign-sub-issue.sh の exit 12）。行には #N・依存の語・タスク ID 形を
 # 入れない。既知の限界: 状態ファイルに記録しないまま再実行して残った重複にも付く（紐付けないだけで害は無い）。
 #
+# 書き込みの間隔: 書き込み（ラベル作成・milestone 設定・createIssue と addSubIssue のバッチ）を送る直前に、環境変数
+#   WRITE_INTERVAL_SEC（0〜60 の整数・既定 1）× そのリクエストの書き込み件数の秒だけ待つ（GitHub の二次制限への配慮。
+#   バッチも作成 1 件ずつ数えられる前提）。0 は待たない（テスト専用）。不正な値は gh を呼ぶ前に exit 1。
+#   書き込みの無い経路（既に作成・紐付け済みの再実行）では待たない。毎時 500 件の上限は待ちでは守れない。
 # 処理順: 引数 → gh・jq → spec の全件検証（owner の値を含む）→ ロック → 状態ファイルの照合（番号の重複を含む）→
 #         対象リポジトリの確定（最初の gh 呼び出し）と状態ファイルのリポジトリとの照合 → 読み取り（ルート・ルート直下・
 #         Phase 親の探索と再確認・状態ファイルの番号の実物との照合・milestone の実在・depends_on_issues の参照先）→
@@ -236,6 +240,12 @@ done
 [[ -z "${REPO_ARG}" || "${REPO_ARG}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
   || die 1 "--repo は host/owner/repo の形式で指定してください。${USAGE}"
 [[ -n "${SPEC}" ]] || die 1 "--spec がありません。${USAGE}"
+# 書き込みどうしの間隔（秒）。字句（1〜2 桁の数字）で検査してから算術に使い、最初の gh 呼び出しより前に拒否する
+WRITE_INTERVAL="${WRITE_INTERVAL_SEC-1}"
+[[ -n "${WRITE_INTERVAL}" ]] || WRITE_INTERVAL=1
+[[ "${WRITE_INTERVAL}" =~ ^[0-9]{1,2}$ ]] && [[ $((10#${WRITE_INTERVAL})) -le 60 ]] \
+  || die 1 "WRITE_INTERVAL_SEC は 0〜60 の整数で指定してください（既定 1。0 は待たないのでテスト専用）。書き込みは行っていません。"
+WRITE_INTERVAL=$((10#${WRITE_INTERVAL}))
 [[ -n "${STATE}" ]] || die 1 "--state がありません。${USAGE}"
 # ハイフンで始まる相対パスは ./ を付けて 1 回だけ正規化する。以降は jq・chmod・dirname・mkdir・rmdir・rm（ロックは
 # <状態ファイル>.lock）に位置引数で渡すので、そのままではオプションとして解釈される（jq は Unknown option、mkdir・dirname は
@@ -844,6 +854,15 @@ wait_sleep() {
   SLEEP_PID=''
 }
 
+# 書き込みを送る直前に「間隔 × そのリクエストの書き込み件数 $1」秒待つ。前の書き込みの時刻は追わず、毎回待つので、
+# 任意の T 秒の窓に入る書き込みは高々 T / 間隔 + 1 リクエスト分（最大 10 件）になり、既定の 1 秒なら毎分 70 件以下で
+# 毎分 80 件の内側に収まる（毎時 500 件は件数の上限で、待ちでは守れない）。読み取りの前には置かない。
+# 間隔 0 は待たない。rate limit の待ちの回数・合計（RATE_RETRY_MAX・RATE_WAIT_TOTAL_MAX）には数えない
+write_gap() {
+  [[ "${WRITE_INTERVAL}" -gt 0 ]] || return 0
+  wait_sleep "$((WRITE_INTERVAL * $1))"
+}
+
 # 照合の前に、直近の送信（INFLIGHT_SENT）から RECONCILE_GRACE 秒たつまで待つ（作成が一覧へ反映されるまでの間を見込む）
 wait_for_grace() {
   local rest=$((RECONCILE_GRACE - ($(date +%s) - INFLIGHT_SENT)))
@@ -1373,6 +1392,7 @@ fi
 # ラベルを確保する。作成に失敗したら（既にある場合を含む）実在を読んで確かめ、無ければ失敗にする
 ensure_label() {
   local name="$1" color="$2" err enc res
+  write_gap 1
   if err=$(gh label create "${name}" --color "${color}" --repo "${REPO}" 2>&1 >/dev/null); then
     echo "ラベルを作成: ${name}"
     return 0
@@ -1406,6 +1426,7 @@ done
 # 再利用する Phase 親が milestone 未設定の場合はここで揃える（新規の子だけに milestone が付く不整合を防ぐ）。
 # 既に付いている milestone は上書きしない（人が付け替えた値を消さない）
 if [[ "${SET_PHASE_MILESTONE}" == 1 ]]; then
+  write_gap 1
   gh issue edit "${PHASE_NUMBER}" --milestone "${MILESTONE}" --repo "${REPO}" >/dev/null \
     || die 3 "Phase 親 #${PHASE_NUMBER} に milestone を設定できません。"
 fi
@@ -1417,6 +1438,7 @@ fi
 # BATCH_MAX の既定は 10 件。根拠: (1) 作成系の secondary rate limit（コンテンツ作成は毎分 80・毎時 500 程度）は、バッチでも
 # 作成 1 件ずつ数えられる前提で、1 リクエストの件数を絞って超過後の再送の幅を小さくする。(2) 1 リクエストを GraphQL の
 # 処理時間の上限（約 10 秒）に収める。(3) 応答を失ったときに照合する要素の数を小さく保つ。環境変数では上書きしない
+# 各バッチは送る前に「WRITE_INTERVAL_SEC × 件数」秒待つ（write_gap。ヘッダの「書き込みの間隔」）。
 BATCH_MAX=10
 # リポジトリとラベルの node id と、対象リポジトリの最新の issue 番号（latest）を 1 回だけ読む。応答は対象リポジトリ・ラベル名と
 # 照合し、食い違えば issue を作らずに止める（Repository.label(name:) が大小を区別せず引けるかは実物で未確認。引けなければ
@@ -1479,6 +1501,8 @@ send_once() {
               + (if $mid != "" then {milestoneId: $mid} else {} end))}] | add)}' "${SPEC_SNAP}" >"${REQ_FILE}" \
     || die 3 "バッチの要求を組み立てられません。issue は作っていません。"
   : >"${OUT_FILE}" || die 3 "一時ファイルを空にできません。issue は作っていません。"
+  # 間隔の待ちは送信の記録（INFLIGHT）より前に置く。待ちの最中の中断は未送信で、照合の猶予の起点も実際の送信時刻のまま
+  write_gap "${cnt}"
   INFLIGHT_SENT=$(date +%s)
   inflight_write "$@" || die 3 "送信中の記録 ${INFLIGHT} を書けません。issue は作っていません。"
   # 出力はコマンド置換ではなくファイルへ受ける。bash は前景の子（gh）の終了を待ってから trap を動かすので、送信中に
@@ -1645,6 +1669,7 @@ send_links() {
     | if any(.variables[]; (.issueId | type) != "string" or (.subIssueId | type) != "string") then error("id") else . end' <<<"$1" >"${REQ_FILE}" \
     || die 3 "紐付けの要求を組み立てられません（node id が無い）。"
   : >"${OUT_FILE}" || die 3 "一時ファイルを空にできません。"
+  write_gap "${cnt}"
   gh api --hostname "${REPO_HOST}" graphql --method POST --input "${REQ_FILE}" >"${OUT_FILE}" </dev/null || true
   LINK_RES=()
   if line=$(jq -r --argjson pairs "$1" '

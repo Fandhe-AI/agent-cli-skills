@@ -536,6 +536,10 @@ exit 3・4・5・7・8 も「呼び出し側の扱い」欄に「要確認事項
 **後続の全件に共通して波及する可能性が高い**ため、1 件で切り上げて原因究明を優先する。
 この境界線は exit 10 / 11 に限定したものであり、3/4/5/7/8 へ安易に拡張しない。
 
+**書き込みの間隔**
+
+GitHub のコンテンツ作成の二次制限（毎分 80 件・毎時 500 件。Web・REST・GraphQL の合計）に当たらないよう、スクリプトは DELETE・POST・補償 POST の直前に環境変数 `WRITE_INTERVAL_SEC`（0〜60 の整数・既定 1 秒。`0` は待たないのでテスト専用）の秒数だけ待つ。待ちはスクリプトの中にあるので、Step 3・4 のループで別に待つ必要は無い（呼び出しごとに最初の書き込みの前で待つため、続けて呼んでも間隔が空く）。不正な値は API を呼ぶ前に exit 1（無変更）。書き込む前に止まる経路（`already-attached`・exit 6・7 等）では待たない。代償として、DELETE と POST の間で孤児になっている時間が間隔の分（既定 1 秒）だけ伸びる。DELETE の後の待ちに失敗しても POST へ進む（止まると孤児が残るため）。毎時 500 件は件数の上限で、待ちでは守れないので、大量の付け替えは時間を分ける。同じ認証で並行して書き込む別のエージェントの分は数えない。
+
 **引数**
 
 | 引数 | 必須 | 意味 |
@@ -557,7 +561,7 @@ stdout 最終行が `result=<state> issue=<n> new_parent=<n> old_parent=<n|->` �
 | 0 | `reassigned` | DELETE→POST を実施 | 「付け替え」件数へ計上 | 変更あり（成功） |
 | 0 | `already-attached` | 既に新親配下（no-op） | 件数へ計上しない | 無変更（no-op） |
 | 0 | `posted-only` | 旧親配下になく POST のみ | 「孤児の再配置」件数へ計上（Step 4 と同一スクリプト） | 変更あり（POST のみ） |
-| 1 | — | 引数・使い方エラー（**`--new-parent` の自己参照を含む**） | 実行者の誤り。修正して再実行 | **無変更**（API 未実行） |
+| 1 | — | 引数・使い方エラー（**`--new-parent` の自己参照・`WRITE_INTERVAL_SEC` が 0〜60 の整数でないことを含む**） | 実行者の誤り。修正して再実行 | **無変更**（API 未実行） |
 | 2 | — | 前提不備。2 類型が混在し、**stderr のマーカー行で機械的に判定する**: `reason=cross-repository-parent` が出ていれば (b)、無ければ (a)。(a) 解消して再実行できるもの（`gh`/`jq` 不在・未認証・issue 取得失敗・**新親が存在しない**・**新親が Pull Request**・**新親が別リポジトリ**）と、(b) **恒久的に対象外**の cross-repository 親（同一コマンドの再実行では解決しない。親リポジトリ側で親リンクが外れるまで本スキルでは処理できない） | (a) は原因を解消して再実行。(b) は要確認事項へ記載し、棚卸し対象から除外する（Step 2 参照） | **無変更**（DELETE / POST 未実行） |
 | 3 | — | DELETE 失敗（gh の非ゼロ終了）。**POST は実行していない。** DELETE の応答だけを信頼せず実状態を再取得・安定確認したうえで、実測でも旧親配下のままであることを確認して初めて確定する（応答取得だけが失敗しサーバー側では成立していた場合は孤児として POST 工程へ進むため、この exit には到達しない） | 要確認事項へ記載。旧親配下のまま | **無変更**（実測で確認済み。DELETE 失敗・旧親配下のまま） |
 | 4 | — | POST 失敗（**孤児経路のみ**。DELETE を伴わないため孤児化リスク自体は無い）。POST の応答だけを信頼せず実状態を再取得・安定確認したうえで、実測でも孤児のままであることを確認して初めて確定する（応答取得だけが失敗しサーバー側では成立していた場合は `posted-only` として exit 0 になるため、この exit には到達しない） | 要確認事項へ記載 | **無変更**（実測で確認済み。DELETE 未実行） |
@@ -756,11 +760,23 @@ fatal にせず次の 1 件へ進む。exit 12（起票マーカー付きの孤�
 自明な issue への単発 POST であり、DELETE パス・冪等性判定の対象外のため）
 
 ```bash
+# 書き込みどうしの間隔（秒）。0〜60 の整数だけを許す（既定 1。0 は待たないのでテスト専用）。gh を呼ぶ前に検証する
+WRITE_INTERVAL="${WRITE_INTERVAL_SEC-1}"
+[ -n "${WRITE_INTERVAL}" ] || WRITE_INTERVAL=1
+case "${WRITE_INTERVAL}" in
+  [0-9]|[0-5][0-9]|60) ;;
+  *) echo "エラー: WRITE_INTERVAL_SEC は 0〜60 の整数にする（gh は呼んでいない）" >&2; exit 1 ;;
+esac
+# 書き込み（gh label create・gh issue create・gh issue edit・gh api --method POST）の直前に呼ぶ
+write_gap() { [ "${WRITE_INTERVAL}" = 0 ] || sleep "${WRITE_INTERVAL}"; }
+
 # phase ラベルが存在しないリポジトリでは issue 作成が失敗するため、必ず事前作成する
 # （作成済みの場合は失敗を無視して続行する）
+write_gap
 gh label create "phase:N" --color "0075ca" 2>/dev/null || true
 
 # gh issue create は URL を出力する（--json 非対応）。URL 末尾から番号を抽出する
+write_gap
 NEW_PHASE_URL=$(gh issue create \
   --title "feat(phase-N): Phase N タイトル" \
   --label "phase:N" \
@@ -779,6 +795,7 @@ NEW_PHASE_NUMBER=$(printf '%s' "${NEW_PHASE_URL}" | grep -oE '([0-9]+$)')
 
 # ルートへ紐付け。sub_issue_id は issue 番号ではなく database id を渡す（GitHub sub-issues API 仕様）
 NEW_PHASE_ID=$(gh api "repos/{owner}/{repo}/issues/${NEW_PHASE_NUMBER}" --jq '.id')
+write_gap
 gh api \
   --method POST \
   "repos/{owner}/{repo}/issues/${ROOT_NUMBER}/sub_issues" \
@@ -789,12 +806,22 @@ gh api \
 
 各 issue の phase ラベルが親 Phase と一致しているか確認し、不一致のラベルを修正する。
 
-```bash
-# ラベルを追加
-gh issue edit "${ISSUE_NUMBER}" --add-label "phase:1"
+追加と削除は 1 回の `gh issue edit` にまとめる（書き込みが 1 件で済み、ラベルが一時的に無い状態も作らない）。
 
-# 古いラベルを削除
-gh issue edit "${ISSUE_NUMBER}" --remove-label "phase:0"
+```bash
+# 書き込みどうしの間隔（秒）。0〜60 の整数だけを許す（既定 1。0 は待たないのでテスト専用）。gh を呼ぶ前に検証する
+WRITE_INTERVAL="${WRITE_INTERVAL_SEC-1}"
+[ -n "${WRITE_INTERVAL}" ] || WRITE_INTERVAL=1
+case "${WRITE_INTERVAL}" in
+  [0-9]|[0-5][0-9]|60) ;;
+  *) echo "エラー: WRITE_INTERVAL_SEC は 0〜60 の整数にする（gh は呼んでいない）" >&2; exit 1 ;;
+esac
+# 書き込み（gh label create・gh issue create・gh issue edit・gh api --method POST）の直前に呼ぶ
+write_gap() { [ "${WRITE_INTERVAL}" = 0 ] || sleep "${WRITE_INTERVAL}"; }
+
+# ラベルを追加し、古いラベルを削除する
+write_gap
+gh issue edit "${ISSUE_NUMBER}" --add-label "phase:1" --remove-label "phase:0"
 ```
 
 ### Step 7: 粒度基準超の issue を sub-issue に分解する
@@ -831,6 +858,15 @@ case "${SUB_OWNER_LABEL}" in
   ''|owner:human) ;;
   *) fail "SUB_OWNER_LABEL は空か owner:human だけ" ;;
 esac
+# 書き込みどうしの間隔（秒）。0〜60 の整数だけを許す（既定 1。0 は待たないのでテスト専用）。gh を呼ぶ前に検証する
+WRITE_INTERVAL="${WRITE_INTERVAL_SEC-1}"
+[ -n "${WRITE_INTERVAL}" ] || WRITE_INTERVAL=1
+case "${WRITE_INTERVAL}" in
+  [0-9]|[0-5][0-9]|60) ;;
+  *) fail "WRITE_INTERVAL_SEC は 0〜60 の整数にする" ;;
+esac
+# 書き込み（gh label create・gh issue create・gh api --method POST）の直前に呼ぶ
+write_gap() { [ "${WRITE_INTERVAL}" = 0 ] || sleep "${WRITE_INTERVAL}"; }
 
 WORK_DIR=$(mktemp -d) || fail "mktemp -d に失敗した"
 [ -n "${WORK_DIR}" ] && [ -d "${WORK_DIR}" ] || fail "作業ディレクトリを確かめられない"
@@ -850,9 +886,11 @@ IFS= read -r SUB_TITLE < "${WORK_DIR}/title" || fail "題名を読めない"
 case "${SUB_TITLE}" in *[![:space:]]*) ;; *) fail "題名が空" ;; esac
 [ -s "${WORK_DIR}/body" ] || fail "本文が空"
 
+write_gap
 gh label create "${PHASE_LABEL}" --color "0075ca" >/dev/null 2>&1 || true
 if [ -n "${SUB_OWNER_LABEL}" ]; then
   if ! gh api "repos/{owner}/{repo}/labels/owner%3Ahuman" >/dev/null 2>&1; then
+    write_gap
     gh label create "owner:human" --color "d93f0b" >/dev/null 2>&1 || true
     gh api "repos/{owner}/{repo}/labels/owner%3Ahuman" >/dev/null 2>&1 \
       || fail "owner:human ラベルを用意できない。起票しない"
@@ -861,6 +899,7 @@ fi
 
 SUB_ARGS=(--title "${SUB_TITLE}" --label "${PHASE_LABEL}" --body-file "${WORK_DIR}/body")
 if [ -n "${SUB_OWNER_LABEL}" ]; then SUB_ARGS+=(--label "${SUB_OWNER_LABEL}"); fi
+write_gap
 SUB_URL=$(gh issue create "${SUB_ARGS[@]}"); rc=$?
 [ "${rc}" -eq 0 ] || fail "gh issue create が exit ${rc}。ラベル無しで作り直さない"
 case "${SUB_URL}" in
@@ -875,6 +914,7 @@ case "${SUB_NUMBER}" in ''|*[!0-9]*|0*) fail "作成した issue の番号を取
 SUB_ID=$(gh api "repos/{owner}/{repo}/issues/${SUB_NUMBER}" --jq '.id'); rc=$?
 case "${SUB_ID}" in ''|*[!0-9]*|0*) rc=1 ;; esac
 [ "${rc}" -eq 0 ] || fail "作成済み #${SUB_NUMBER} は親に紐付いていない（id を取れない）。作成をやり直さず Step 9 へ"
+write_gap
 gh api --method POST "repos/{owner}/{repo}/issues/${ISSUE_NUMBER}/sub_issues" \
   -F "sub_issue_id=${SUB_ID}" >/dev/null; rc=$?
 [ "${rc}" -eq 0 ] || fail "作成済み #${SUB_NUMBER} は親に紐付いていない（POST が exit ${rc}）。作成をやり直さず Step 9 へ"
@@ -949,7 +989,7 @@ fi
 | exit | 意味 | 本文 | ラベル |
 |------|------|------|--------|
 | 0 | dry-run・applied・unchanged（ラベルが既に無く前提が宣言済み） | applied のとき変わり得る | applied のとき外れる |
-| 1 | 引数の誤り、またはこのフェンスが `SKILL_DIR` を確かめられない（`gh` を呼ばない） | なし | 残る |
+| 1 | 引数の誤り（`WRITE_INTERVAL_SEC` が 0〜60 の整数でない場合を含む）、またはこのフェンスが `SKILL_DIR` を確かめられない（`gh` を呼ばない） | なし | 残る |
 | 2 | 前提不備（`gh`・`jq`・sha256 の手段・同梱フィルタが無い、取得失敗、PR、closed、`owner:joint` 付き、前提の state が不適、ラベルが無いのに前提が足りない） | なし | 残る |
 | 3 | 本文へ安全に追記できない（閉じていないコードフェンス、`## 前提` が複数、追記後に前提が依存として読めない） | なし | 残る |
 | 4 | `## 人の作業の結果` の節が無い | なし | 残る |
@@ -1440,6 +1480,7 @@ printf '%s\n' "${ROWS}"
 - 起票マーカーのある孤児は黙って紐付けない（Step 2 の別枠の確認。承認の語 `creation-confirmed` は起動時の「確認なしで」や非対話実行では付けない）。マーカーが無い旧ツリーの起票途中の issue と、人がマーカーを消した issue は、この保護の外にある
 - Step 7 の分解は owner を sub-issue ごとに判定し、分解元のラベルを複写しない。題名と本文はシェルに評価させず、検証が済むまで `gh` を呼ばない。作成に失敗したらラベル無しで作り直さない
 - Step 7.5 の owner ラベルの除去は `scripts/apply-owner-relabel.sh` だけで行う（前提の追記が先・失敗時はラベルが残る）。承認が無ければラベルも本文も変えない。`owner:joint` と分割は提案だけで、適用しない
+- 続けて書き込むとき（Step 3・4 のスクリプト、Step 5〜7 のフェンス、Step 7.5）は、書き込みの直前に `WRITE_INTERVAL_SEC`（既定 1 秒）だけ待つ。Step 5〜7 のフェンスは自分で待ちを持ち、素の `gh` を並列や間隔なしの連打にしない。二次制限（HTTP 403・429 で `secondary rate limit`）の応答を受けたら、そこで止めて待ち（`retry-after` があればその秒数、無ければ 60 秒以上）、実状態を読んで未完了の分だけ再開する。毎時 500 件を超える量は時間を分ける
 - 同梱スクリプトは `SKILL_DIR` 基準で実行し、作業ディレクトリの 3 レイアウトを探索する形に戻さない（理由は「同梱スクリプトの場所」節を参照）
 
 ## sandbox 環境での実行

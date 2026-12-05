@@ -77,6 +77,7 @@ function setup(tree) {
     HOME: dir,
     GH_TOKEN: '',
     GH_CONFIG_DIR: dir,
+    WRITE_INTERVAL_SEC: '0',
     TMPDIR: tmp,
     FIXTURE_DIR: fx,
     GH_GQL_LOG: join(dir, 'gql.log'),

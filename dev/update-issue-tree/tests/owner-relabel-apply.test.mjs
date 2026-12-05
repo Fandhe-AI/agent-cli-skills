@@ -44,14 +44,25 @@ function setup(over = {}, cfg = {}) {
   const log = join(dir, 'gh.log')
   writeFileSync(join(dir, 'bin', 'gh'), `#!/bin/sh\nexec '${process.execPath}' '${FAKE}' "$@"\n`)
   chmodSync(join(dir, 'bin', 'gh'), 0o755)
-  const env = { PATH: `${join(dir, 'bin')}:${process.env.PATH}`, HOME: join(dir, 'home'), GH_CONFIG_DIR: join(dir, 'ghconf'), GH_TOKEN: '', GITHUB_TOKEN: '', FAKE_DIR: join(dir, 'fake'), FAKE_LOG: log }
+  // 書き込みの間隔の sleep。0 でない秒数だけを FAKE_LOG へ ["sleep","<秒>"] と書き、実時間は待たない。
+  // <fake>/sleepfail に数字 N があれば、N 回目以降の sleep を失敗させる
+  writeFileSync(join(dir, 'bin', 'sleep'), `#!/bin/sh
+[ "$1" = 0 ] && exit 0
+printf '["sleep","%s"]\\n' "$1" >> "${join(dir, 'gh.log')}"
+c="${join(dir, 'fake', 'sleepcount')}"; n=$(cat "$c" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$c"
+f="${join(dir, 'fake', 'sleepfail')}"
+if [ -e "$f" ] && [ "$n" -ge "$(cat "$f")" ]; then exit 1; fi
+exit 0
+`)
+  chmodSync(join(dir, 'bin', 'sleep'), 0o755)
+  const env = { PATH: `${join(dir, 'bin')}:${process.env.PATH}`, HOME: join(dir, 'home'), GH_CONFIG_DIR: join(dir, 'ghconf'), GH_TOKEN: '', GITHUB_TOKEN: '', FAKE_DIR: join(dir, 'fake'), FAKE_LOG: log, WRITE_INTERVAL_SEC: '0' }
   const w = spawnSync('bash', ['-c', 'command -v gh'], { encoding: 'utf8', env }).stdout.trim()
   assert.equal(w, join(dir, 'bin', 'gh'), '偽 gh を指していない')
   const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [])
   const writes = () => calls().filter((c) => c[0] === 'issue')
   const cur = (n) => JSON.parse(readFileSync(join(dir, 'fake', 'issues', `${n}.json`), 'utf8'))
-  const run = (args, { bash = 'bash' } = {}) => {
-    const r = spawnSync(bash, [SCRIPT, ...args], { cwd: join(dir, 'work'), encoding: 'utf8', env, timeout: 60000 })
+  const run = (args, { bash = 'bash', env: extra = {} } = {}) => {
+    const r = spawnSync(bash, [SCRIPT, ...args], { cwd: join(dir, 'work'), encoding: 'utf8', env: { ...env, ...extra }, timeout: 60000 })
     if (r.error) throw r.error
     return r
   }
@@ -60,7 +71,7 @@ function setup(over = {}, cfg = {}) {
     assert.equal(r.status, 0, r.stderr)
     return /sha256=([0-9a-f]{64})/.exec(r.stdout)[1]
   }
-  return { dir, calls, writes, cur, run, dry }
+  return { dir, calls, writes, cur, run, dry, failSleepFrom: (n) => writeFileSync(join(dir, 'fake', 'sleepfail'), String(n)) }
 }
 const apply = (s, sha, prereq = '20', o = {}) => s.run(['--issue', '10', '--prereq', prereq, '--expect-sha256', sha], o)
 const noLeak = (r) => { for (const m of [TITLE_MARK, BODY_MARK]) assert.ok(!r.stdout.includes(m) && !r.stderr.includes(m), '題名か本文が出力に出た') }
@@ -236,4 +247,76 @@ test('/bin/bash（3.2 の環境）と PATH の bash で同じ結果になる', {
   })
   assert.deepEqual(outs[0], outs[1])
   assert.equal(outs[0][1], 0)
+})
+
+// ---- 書き込みの間隔（Issue #1086）----
+const T1 = { env: { WRITE_INTERVAL_SEC: '1' } }
+const kindsOf = (s) => s.calls().map((c) => {
+  if (c[0] === 'sleep') return `sleep ${c[1]}`
+  if (c[0] === 'api') return 'GET'
+  if (c[3] === '--body-file') return 'BODY'
+  return 'LABEL'
+})
+
+test('間隔: dry-run と unchanged では待たない', { skip }, () => {
+  const s = setup()
+  assert.equal(s.run(['--issue', '10', '--prereq', '20', '--dry-run'], T1).status, 0)
+  assert.ok(!kindsOf(s).some((k) => k.startsWith('sleep')))
+  const done = `## 前提\n- #20\n\n## 人の作業の結果\nX\n`
+  const t = setup({ 10: issue(10, { body: done }) })
+  assert.equal(t.run(['--issue', '10', '--prereq', '20', '--expect-sha256', 'a'.repeat(64)], T1).status, 0)
+  assert.ok(!kindsOf(t).some((k) => k.startsWith('sleep')))
+})
+
+test('間隔: 適用では再取得の前と、本文を書いた後のラベル除去の前に待つ', { skip }, () => {
+  const s = setup()
+  const sha = s.dry()
+  const r = apply(s, sha, '20', T1)
+  assert.equal(r.status, 0, r.stderr)
+  const k = kindsOf(s)
+  const b = k.indexOf('BODY')
+  assert.deepEqual(k.slice(b - 2, b + 1), ['sleep 1', 'GET', 'BODY'], `本文の書き込みの前: ${k}`)
+  const l = k.indexOf('LABEL')
+  assert.equal(k[l - 1], 'sleep 1', `ラベル除去の前: ${k}`)
+  assert.equal(k.filter((x) => x.startsWith('sleep')).length, 2)
+})
+
+test('間隔: 本文を書かない（宣言済み）ときは再取得の前の 1 回だけ待つ', { skip }, () => {
+  const body = `## 前提\n- #20\n\n## 人の作業の結果\nX\n`
+  const s = setup({ 10: issue(10, { title: TITLE_MARK, body, labels: human }) })
+  const r0 = s.run(['--issue', '10', '--prereq', '20', '--dry-run'])
+  const r = apply(s, /sha256=([0-9a-f]{64})/.exec(r0.stdout)[1], '20', T1)
+  assert.equal(r.status, 0, r.stderr)
+  const k = kindsOf(s)
+  assert.equal(k.filter((x) => x.startsWith('sleep')).length, 1)
+  assert.equal(k[k.indexOf('LABEL') - 1], 'GET')
+})
+
+test('間隔: WRITE_INTERVAL_SEC が不正なら exit 1 で gh を 1 回も呼ばない。0 は待たない', { skip }, () => {
+  for (const bad of ['abc', '-1', '1.5', '61', '999', '１', '001']) {
+    const s = setup()
+    const r = s.run(['--issue', '10', '--prereq', '20', '--dry-run'], { env: { WRITE_INTERVAL_SEC: bad } })
+    assert.equal(r.status, 1, `${JSON.stringify(bad)}: ${r.stderr}`)
+    assert.match(r.stderr, /WRITE_INTERVAL_SEC/)
+    assert.deepEqual(s.calls(), [])
+  }
+  const s = setup()
+  assert.equal(apply(s, s.dry(), '20', { env: { WRITE_INTERVAL_SEC: '0' } }).status, 0)
+  assert.ok(!kindsOf(s).some((k) => k.startsWith('sleep')))
+})
+
+test('間隔: 再取得の前の待ちに失敗したら何も書かず exit 2。ラベル除去の前の待ちに失敗しても除去まで進み、終了コードは変わらない', { skip }, () => {
+  const a = setup()
+  const sha = a.dry()
+  a.failSleepFrom(1)
+  const r = apply(a, sha, '20', T1)
+  assert.equal(r.status, 2, r.stderr)
+  assert.equal(a.writes().length, 0)
+  const b = setup()
+  const sha2 = b.dry()
+  b.failSleepFrom(2)
+  const r2 = apply(b, sha2, '20', T1)
+  assert.equal(r2.status, 0, r2.stderr)
+  assert.deepEqual(b.writes().map((c) => c[3]), ['--body-file', '--remove-label'])
+  assert.deepEqual(b.cur(10).labels, [])
 })

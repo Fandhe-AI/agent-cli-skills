@@ -80,10 +80,21 @@ function setup(db = newDb()) {
   const bin = join(dir, 'bin')
   const tmp = join(dir, 'tmp')
   for (const d of [bin, tmp, join(dir, 'home'), join(dir, 'ghconf')]) mkdirSync(d)
-  writeFileSync(join(bin, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_GH}" "$@"\n`, { mode: 0o755 })
+  // <dir>/trace があれば、書き込み（W <件数>）と読み取り（R）を sleep（S <秒>）と同じ順で <dir>/trace.log へ 1 行ずつ記録する
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh
+if [ -e "${dir}/trace" ]; then
+  f=''; p=0
+  for a in "$@"; do [ "$p" = 1 ] && f=$a; p=0; [ "$a" = --input ] && p=1; done
+  case "$*" in
+    *"label create"*|*"issue edit"*) echo "W 1" >> "${dir}/trace.log" ;;
+    *) if [ -n "$f" ] && grep -q 'mutation(' "$f"; then echo "W $(grep -oE 'createIssue\\(|addSubIssue\\(' "$f" | wc -l | tr -d ' ')" >> "${dir}/trace.log"; else echo R >> "${dir}/trace.log"; fi ;;
+  esac
+fi
+exec "${process.execPath}" "${FAKE_GH}" "$@"
+`, { mode: 0o755 })
   // 実時間を待たない sleep。引数を <dir>/sleep.log へ 1 行ずつ追記して即終了する（<dir>/sleep.block があれば本物の sleep で長く待つ）
   // <dir>/sleep.hook があれば、待ちの最中に起きる実物の変化を再現するために /bin/sh で実行する
-  writeFileSync(join(bin, 'sleep'), `#!/bin/sh\necho "$1" >> "${dir}/sleep.log"\nif [ -e "${dir}/sleep.hook" ]; then /bin/sh "${dir}/sleep.hook"; fi\nif [ -e "${dir}/sleep.block" ]; then exec /bin/sleep 30; fi\nexit 0\n`, { mode: 0o755 })
+  writeFileSync(join(bin, 'sleep'), `#!/bin/sh\necho "$1" >> "${dir}/sleep.log"\nif [ -e "${dir}/trace" ]; then echo "S $1" >> "${dir}/trace.log"; fi\nif [ -e "${dir}/sleep.hook" ]; then /bin/sh "${dir}/sleep.hook"; fi\nif [ -e "${dir}/sleep.block" ]; then exec /bin/sleep 30; fi\nexit 0\n`, { mode: 0o755 })
   const ctx = { dir, bin, tmp, dbPath: join(dir, 'db.json'), logPath: join(dir, 'gh.log'), spec: join(dir, 'spec.json'), state: join(dir, 'state.jsonl') }
   writeFileSync(ctx.dbPath, JSON.stringify(db))
   writeFileSync(ctx.logPath, '')
@@ -95,26 +106,27 @@ const db = (ctx) => JSON.parse(readFileSync(ctx.dbPath, 'utf8'))
 const patchDb = (ctx, f) => { const d = db(ctx); f(d); writeFileSync(ctx.dbPath, JSON.stringify(d)) }
 const ghCalls = (ctx) => readFileSync(ctx.logPath, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
 
-function baseEnv(ctx, path) {
+// WRITE_INTERVAL_SEC は既定で 0（実時間を待たない）。間隔のテストだけ extra で上書きする
+function baseEnv(ctx, path, extra = {}) {
   const env = {}
   for (const [k, v] of Object.entries(process.env)) {
     if (/^(GH_|GITHUB_)/.test(k) || /TOKEN/.test(k) || ['BASH_ENV', 'ENV', 'ZDOTDIR', 'CDPATH'].includes(k)) continue
     env[k] = v
   }
-  return { ...env, PATH: path, HOME: join(ctx.dir, 'home'), GH_CONFIG_DIR: join(ctx.dir, 'ghconf'), TMPDIR: ctx.tmp, FAKE_DB: ctx.dbPath, FAKE_LOG: ctx.logPath }
+  return { ...env, PATH: path, HOME: join(ctx.dir, 'home'), GH_CONFIG_DIR: join(ctx.dir, 'ghconf'), TMPDIR: ctx.tmp, FAKE_DB: ctx.dbPath, FAKE_LOG: ctx.logPath, WRITE_INTERVAL_SEC: '0', ...extra }
 }
 
 // umask を渡すと、その umask の親シェルからスクリプトを起動する（継承した値に頼らず明示する）
 const withUmask = (bash, umask, argv) => (umask === undefined ? argv : ['-c', `umask ${umask}; exec "$0" "$@"`, bash, ...argv])
 
-function run(ctx, { spec, args, bash = BASH_IN_PATH, path, script = SCRIPT, umask, timeout } = {}) {
+function run(ctx, { spec, args, bash = BASH_IN_PATH, path, script = SCRIPT, umask, timeout, env } = {}) {
   if (spec !== undefined) writeFileSync(ctx.spec, typeof spec === 'string' ? spec : JSON.stringify(spec))
   const argv = args ?? ['--root', String(ROOT), '--phase', '1', '--spec', ctx.spec, '--state', ctx.state]
   const r = spawnSync(bash, withUmask(bash, umask, [script, ...argv]), {
     cwd: ctx.dir,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: baseEnv(ctx, path ?? `${ctx.bin}:${process.env.PATH}`),
+    env: baseEnv(ctx, path ?? `${ctx.bin}:${process.env.PATH}`, env),
     ...(timeout ? { timeout, killSignal: 'SIGKILL' } : {}),
   })
   return { ...r, lastLine: r.stdout.trimEnd().split('\n').pop(), leftovers: readdirSync(ctx.tmp) }
@@ -2104,10 +2116,10 @@ test('(ab) 再開時、状態ファイルの番号の issue が spec の題名�
 
 // ---- 作成の最中のシグナル ----
 
-function spawnScript(ctx, { spec, bash = BASH_IN_PATH, detached = false } = {}) {
+function spawnScript(ctx, { spec, bash = BASH_IN_PATH, detached = false, env } = {}) {
   if (spec !== undefined) writeFileSync(ctx.spec, JSON.stringify(spec))
   const argv = ['--root', String(ROOT), '--phase', '1', '--spec', ctx.spec, '--state', ctx.state]
-  const child = spawn(bash, [SCRIPT, ...argv], { cwd: ctx.dir, detached, stdio: ['ignore', 'pipe', 'pipe'], env: baseEnv(ctx, `${ctx.bin}:${process.env.PATH}`) })
+  const child = spawn(bash, [SCRIPT, ...argv], { cwd: ctx.dir, detached, stdio: ['ignore', 'pipe', 'pipe'], env: baseEnv(ctx, `${ctx.bin}:${process.env.PATH}`, env) })
   let stdout = ''
   let stderr = ''
   child.stdout.on('data', (b) => { stdout += b })
@@ -4025,5 +4037,128 @@ test('(rc7) data の無い失敗の応答（JSON の本文つきの 502）も応
     assert.deepEqual(mutations(ctx).map((m) => m.count), [3, 1], '作成済みの 2 件は送り直さない')
     noDuplicates(db(ctx))
     assert.equal(reachable(db(ctx)).size, 3)
+  } finally { cleanup(ctx) }
+})
+
+
+// ---- 書き込みの間隔（Issue #1086）----
+// gh の wrapper と sleep の stub が <dir>/trace.log へ W <件数>（書き込み）・R（読み取り）・S <秒>（待ち）を実行順に残す。
+
+const traceOf = (ctx) => (existsSync(join(ctx.dir, 'trace.log')) ? readFileSync(join(ctx.dir, 'trace.log'), 'utf8').split('\n').filter(Boolean) : [])
+const withTrace = (ctx) => writeFileSync(join(ctx.dir, 'trace'), '')
+// どの書き込みの直前にも「間隔 × 件数」の待ちがあり、待ちの直後は必ず書き込みで、読み取りの直前に待ちは無い
+function assertGaps(tr, interval) {
+  tr.forEach((l, i) => {
+    if (l.startsWith('W ')) assert.equal(tr[i - 1], `S ${interval * Number(l.slice(2))}`, `書き込み ${l} の直前に待ちが無い: ${tr.slice(Math.max(0, i - 2), i + 1)}`)
+    if (l.startsWith('S ')) assert.ok(tr[i + 1]?.startsWith('W '), `待ちの後が書き込みでない: ${tr.slice(i, i + 2)}`)
+  })
+}
+
+for (const bash of BASHES) {
+  test(`(wi1) 書き込みの直前ごとに「間隔 × 件数」秒待ち、読み取りの前には待たない（ラベル・milestone・作成・紐付け）[${bash}]`, () => {
+    for (const interval of [1, 2]) {
+      const ctx = setup()
+      try {
+        withTrace(ctx)
+        const spec = SUBS_SPEC()
+        spec.children.push(node('feat: C'))
+        const r = run(ctx, { spec, bash, env: { WRITE_INTERVAL_SEC: String(interval) } })
+        assert.equal(r.status, 0, r.stderr)
+        const tr = traceOf(ctx)
+        assertGaps(tr, interval)
+        const waits = tr.filter((l) => l.startsWith('S ')).map((l) => Number(l.slice(2)))
+        assert.ok(waits.length >= 5, `待ちが少ない: ${tr}`)
+        assert.ok(waits.includes(interval * 3), `作成のバッチ（3 件）の待ちが無い: ${waits}`)
+        assert.deepEqual(waits.filter((w) => w >= 100), [], '待ちが想定より長い')
+      } finally { cleanup(ctx) }
+    }
+  })
+}
+
+test('(wi2) 12 件の作成は 10 件と 2 件のバッチに分かれ、待ちも 10 秒と 2 秒になる。紐付けも件数に比例する', () => {
+  const ctx = setup()
+  try {
+    withTrace(ctx)
+    const children = Array.from({ length: 11 }, (_, i) => node(`feat: 子 ${i}`))
+    const r = run(ctx, { spec: { phase: { ...PHASE }, children }, env: { WRITE_INTERVAL_SEC: '1' } })
+    assert.equal(r.status, 0, r.stderr)
+    const tr = traceOf(ctx)
+    assertGaps(tr, 1)
+    const batches = tr.filter((l) => l.startsWith('W ')).map((l) => Number(l.slice(2)))
+    assert.ok(batches.includes(10) && batches.includes(2), `10 件と 2 件のバッチが無い: ${batches}`)
+    assert.ok(tr.includes('S 10') && tr.includes('S 2'), `待ちが件数に比例しない: ${tr}`)
+  } finally { cleanup(ctx) }
+})
+
+test('(wi3) WRITE_INTERVAL_SEC が不正なら gh を 1 回も呼ばず exit 1。0・60・未設定・空は受け付ける', () => {
+  for (const bad of ['abc', '-1', '1.5', '61', '999', '１', '001', ' 1', '1 ', '0x1']) {
+    const ctx = setup()
+    try {
+      const r = run(ctx, { spec: LEAF_SPEC(), env: { WRITE_INTERVAL_SEC: bad } })
+      assert.equal(r.status, 1, `${JSON.stringify(bad)}: ${r.stderr}`)
+      assert.match(r.stderr, /WRITE_INTERVAL_SEC/)
+      assert.deepEqual(ghCalls(ctx), [], `${JSON.stringify(bad)} で gh を呼んだ`)
+      assert.deepEqual(writes(ctx), [])
+    } finally { cleanup(ctx) }
+  }
+  for (const ok of ['0', '00', '60']) {
+    const ctx = setup()
+    try {
+      withTrace(ctx)
+      const r = run(ctx, { spec: LEAF_SPEC(), env: { WRITE_INTERVAL_SEC: ok } })
+      assert.equal(r.status, 0, `${ok}: ${r.stderr}`)
+      if (Number(ok) === 0) assert.deepEqual(traceOf(ctx).filter((l) => l.startsWith('S ')), [], '0 は待たない')
+      else assertGaps(traceOf(ctx), 60)
+    } finally { cleanup(ctx) }
+  }
+  // 空は既定（1 秒）になる
+  const ctx = setup()
+  try {
+    withTrace(ctx)
+    const r = run(ctx, { spec: LEAF_SPEC(), env: { WRITE_INTERVAL_SEC: '' } })
+    assert.equal(r.status, 0, r.stderr)
+    assertGaps(traceOf(ctx), 1)
+  } finally { cleanup(ctx) }
+})
+
+test('(wi4) 間隔の待ちは rate limit の待ちの回数・合計に数えない（上限のテストと同じ結果）', () => {
+  const ctx = setup(newDb({ fail: { rateLimit: [1, 2, 3, 4, 5, 6].map((r) => ({ r, status: 403, retryAfter: 100 })) } }))
+  try {
+    const r = run(ctx, { spec: LEAF_SPEC(), env: { WRITE_INTERVAL_SEC: '1' } })
+    assert.equal(r.status, 3, r.stderr)
+    assert.equal(mutations(ctx).length, 6)
+    assert.deepEqual(sleeps(ctx).filter((w) => w >= 100), [100, 100, 100, 100, 100])
+  } finally { cleanup(ctx) }
+})
+
+test('(wi5) 間隔の待ちの最中に TERM を受けると、未送信として「issue の作成中ではない」と案内し、送信中の記録は書かれない', async () => {
+  const ctx = setup()
+  try {
+    writeFileSync(join(ctx.dir, 'sleep.block'), '')
+    const { child, done } = spawnScript(ctx, { spec: LEAF_SPEC(), env: { WRITE_INTERVAL_SEC: '1' } })
+    await waitFor(() => existsSync(join(ctx.dir, 'sleep.log')), '待ちの開始')
+    child.kill('SIGTERM')
+    const r = await done
+    assert.equal(r.status, 143, r.stderr)
+    assert.match(r.stderr, /issue の作成中ではない/)
+    assert.ok(!existsSync(INFLIGHT_OF(ctx)), '送信前なのに送信中の記録がある')
+    assert.equal(mutations(ctx).length, 0)
+    rmSync(join(ctx.dir, 'sleep.block'))
+    const again = run(ctx)
+    assert.equal(again.status, 0, again.stderr)
+    noDuplicates(db(ctx))
+  } finally { cleanup(ctx) }
+})
+
+test('(wi6) 全件を作成・紐付け済みの再実行では、ラベルの確保（1 件ずつ）以外に待たない', () => {
+  const ctx = setup()
+  try {
+    assert.equal(run(ctx, { spec: LEAF_SPEC() }).status, 0)
+    withTrace(ctx)
+    const r = run(ctx, { env: { WRITE_INTERVAL_SEC: '1' } })
+    assert.equal(r.status, 0, r.stderr)
+    assertGaps(traceOf(ctx), 1)
+    assert.deepEqual(traceOf(ctx).filter((l) => l.startsWith('W ') && l !== 'W 1'), [], '作成・紐付けのバッチを送った')
+    assert.ok(traceOf(ctx).filter((l) => l === 'S 1').length <= 2, `ラベル以外で待った: ${traceOf(ctx)}`)
   } finally { cleanup(ctx) }
 })

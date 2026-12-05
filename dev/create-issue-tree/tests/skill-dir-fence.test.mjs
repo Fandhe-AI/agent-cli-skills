@@ -60,7 +60,7 @@ function isolatedEnv(work, extraEnv) {
   chmodSync(join(bin, 'gh'), 0o755)
   return {
     log,
-    env: { PATH: `${bin}:${process.env.PATH}`, HOME: join(iso, 'home'), GH_CONFIG_DIR: join(iso, 'ghconf'), ...extraEnv },
+    env: { PATH: `${bin}:${process.env.PATH}`, HOME: join(iso, 'home'), GH_CONFIG_DIR: join(iso, 'ghconf'), WRITE_INTERVAL_SEC: '0', ...extraEnv },
   }
 }
 

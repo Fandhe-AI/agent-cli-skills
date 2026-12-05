@@ -20,7 +20,7 @@ const SCRIPT_PATH = join(
   '..', '..', '..', 'skills', 'update-issue-tree', 'scripts', 'reassign-sub-issue.sh',
 )
 
-function run(args, fixture) {
+function run(args, fixture, extraEnv = {}) {
   const stub = createGhStub(fixture)
   let status = 0
   let stdout = ''
@@ -29,7 +29,7 @@ function run(args, fixture) {
     stdout = execFileSync(SCRIPT_PATH, args, {
       // RECOVERY_RECHECK_DELAY_SEC=0: 補償復旧の反映遅延再確認（Issue #352 追加分）が
       // 挟む sleep をテストではゼロにし、決定性・速度を保つ（本番既定値は変えない）
-      env: { ...process.env, ...stub.env, RECOVERY_RECHECK_DELAY_SEC: '0' },
+      env: { ...process.env, ...stub.env, RECOVERY_RECHECK_DELAY_SEC: '0', WRITE_INTERVAL_SEC: '0', ...extraEnv },
       encoding: 'utf8',
     })
   } catch (err) {
@@ -1002,4 +1002,66 @@ test('ケース48: DELETE 後の POST 失敗 → 復旧取得・安定確認が�
   const posts = calls(r.logPath).filter((l) => l.includes('--method POST'))
   assert.equal(posts.length, 2, '有効な孤児応答なら補償 POST が撃たれること')
   assert.match(posts[1], /issues\/5\/sub_issues/)
+})
+
+// ---- 書き込みの間隔（Issue #1086）----
+// gh-stub の sleep が 0 でない秒数だけを calls.log へ "sleep <秒>" と書く。書き込みの直前にだけ待つことを順序で確かめる。
+
+const kindsOf = (logPath) => calls(logPath).map((l) => {
+  if (l.startsWith('sleep')) return l
+  if (l.includes('--method DELETE')) return 'DELETE'
+  if (l.includes('--method POST')) return 'POST'
+  if (l.startsWith('api')) return 'GET'
+  return null
+}).filter(Boolean)
+
+test('間隔1: 付け替えは DELETE と POST のそれぞれの直前に待つ（読み取りの前には待たない）', () => {
+  const r = run(['--issue', '12', '--old-parent', '5', '--new-parent', '7'], { parentBefore: '5', parentAfter: '7' }, { WRITE_INTERVAL_SEC: '2' })
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(kindsOf(r.logPath), ['GET', 'GET', 'sleep 2', 'DELETE', 'sleep 2', 'POST', 'GET'])
+})
+
+test('間隔2: 孤児の再配置は POST の直前に待つ', () => {
+  const r = run(['--issue', '12', '--new-parent', '7'], { parentBefore: '', parentAfter: '7' }, { WRITE_INTERVAL_SEC: '1' })
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(kindsOf(r.logPath), ['GET', 'GET', 'sleep 1', 'POST', 'GET'])
+})
+
+test('間隔3: already-attached・承認不一致（書き込まずに止まる経路）では待たない', () => {
+  const a = run(['--issue', '12', '--old-parent', '5', '--new-parent', '7'], { parentBefore: '7' }, { WRITE_INTERVAL_SEC: '1' })
+  assert.equal(a.status, 0, a.stderr)
+  assert.deepEqual(kindsOf(a.logPath).filter((k) => k.startsWith('sleep')), [])
+  const b = run(['--issue', '12', '--old-parent', '5', '--new-parent', '7'], { parentBefore: '9' }, { WRITE_INTERVAL_SEC: '1' })
+  assert.equal(b.status, 6)
+  assert.deepEqual(kindsOf(b.logPath).filter((k) => k.startsWith('sleep')), [])
+})
+
+test('間隔4: WRITE_INTERVAL_SEC が不正なら API を呼ばず exit 1（無変更）。0・60・空は受け付ける', () => {
+  for (const bad of ['abc', '-1', '1.5', '61', '999', '１', '001', '0x1', ' 1']) {
+    const r = run(['--issue', '12', '--new-parent', '7'], { parentBefore: '', parentAfter: '7' }, { WRITE_INTERVAL_SEC: bad })
+    assert.equal(r.status, 1, `${JSON.stringify(bad)}: ${r.stderr}`)
+    assert.match(r.stderr, /WRITE_INTERVAL_SEC/)
+    assert.deepEqual(calls(r.logPath), [], `${JSON.stringify(bad)} で API を呼んだ`)
+  }
+  for (const ok of ['0', '60', '']) {
+    const r = run(['--issue', '12', '--new-parent', '7'], { parentBefore: '', parentAfter: '7' }, { WRITE_INTERVAL_SEC: ok })
+    assert.equal(r.status, 0, `${JSON.stringify(ok)}: ${r.stderr}`)
+  }
+})
+
+test('間隔5: DELETE の前の待ちに失敗したら何も書かず exit 2。DELETE の後の待ちに失敗しても POST へ進む（孤児で止まらない）', () => {
+  const before = run(['--issue', '12', '--old-parent', '5', '--new-parent', '7'], { parentBefore: '5', parentAfter: '7', sleepFailFrom: 1 }, { WRITE_INTERVAL_SEC: '1' })
+  assert.equal(before.status, 2, before.stderr)
+  assert.deepEqual(kindsOf(before.logPath).filter((k) => k === 'DELETE' || k === 'POST'), [])
+  const after = run(['--issue', '12', '--old-parent', '5', '--new-parent', '7'], { parentBefore: '5', parentAfter: '7', sleepFailFrom: 2 }, { WRITE_INTERVAL_SEC: '1' })
+  assert.equal(after.status, 0, after.stderr)
+  assert.deepEqual(kindsOf(after.logPath), ['GET', 'GET', 'sleep 1', 'DELETE', 'sleep 1', 'POST', 'GET'])
+})
+
+test('間隔6: 補償 POST（旧親へ戻す）の直前にも待つ', () => {
+  const r = run(['--issue', '30', '--old-parent', '5', '--new-parent', '7'], { parentBefore: '5', parentAfter: '', parentAfter3: '5', postExit: 1, postBody: '500 Internal Server Error' }, { WRITE_INTERVAL_SEC: '1' })
+  assert.equal(r.status, 10, r.stderr)
+  const k = kindsOf(r.logPath)
+  k.forEach((x, i) => { if (x === 'DELETE' || x === 'POST') assert.equal(k[i - 1], 'sleep 1', `${x} の直前に待ちが無い: ${k}`) })
+  assert.equal(k.filter((x) => x === 'POST').length, 2)
 })
