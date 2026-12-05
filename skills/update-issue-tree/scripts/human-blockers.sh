@@ -400,7 +400,7 @@ deps_rest() {
 # shellcheck disable=SC2016  # jq の $ 変数
 GQL_NODE_JQ='. as $n | ($n.repository.url | capture("^https?://(?<h>[^/]+)").h) as $h
   | {number: $n.number,
-     repository_url: (if $h == "github.com" then "https://api.github.com/repos/" + $n.repository.nameWithOwner
+      repository_url: (if $h == "github.com" then "https://api.github.com/repos/" + $n.repository.nameWithOwner
                       else "https://" + $h + "/api/v3/repos/" + $n.repository.nameWithOwner end)}
     + (if $n | has("body") then {body: $n.body} else {} end)
     + (if $n.__typename == "PullRequest" then {pull_request: {}} else {} end)'
