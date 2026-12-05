@@ -1188,6 +1188,34 @@ function isFullThreadScan(state, comments) {
   const n = arr(comments).length
   return state === 'ready' || (state === 'unresolved-comments' && n > 0 && n < 20)
 }
+// --- 対象外の記録だけが残ったスレッドのゲート --- fix が outOfScopeComments に記録したスレッドは resolve されないため、マージ条件（全スレッドの resolve）を満たさず、fix を呼び直しても同じ判断が繰り返されるだけになる。全件の観測（isFullThreadScan）の unresolved-comments で、未解決スレッドの threadId がすべて記録済みなら、その id の配列を返す（呼び出し側は fix を起動せず blocked で止める）。
+// それ以外は null（止めない）。記録は fix の自己申告なので、止める向き（fix を呼ばない・fix の入力から外す）にだけ使い、monitor・merge-exec には渡さない。P0/P1・セキュリティを対象外にしない方針は fix の手順側にある（ホストは重要度を読まない）。
+function outOfScopeOnlyThreads(state, comments, seen) {
+  if (state !== 'unresolved-comments' || !isFullThreadScan(state, comments)) return null
+  const ids = arr(comments).map((c) => sanitizeThreadId(c?.threadId ?? ''))
+  return ids.every((id) => id && seen.has(id)) ? ids : null
+}
+// 表示用の詳細 { threadId, url, reason }（先頭 20 件）。url は monitor の一覧から検証を通ったものだけ、理由は outOfScopeLog の記録から引く
+function outOfScopeThreadDetails(ids, comments, log) {
+  const byId = new Map(arr(comments).map((c) => [sanitizeThreadId(c?.threadId ?? ''), c]))
+  const reasons = new Map()
+  for (const e of arr(log)) {
+    const hit = /^threadId: ([A-Za-z0-9_-]{1,100}) \/ reason: ([^]*)$/.exec(isStr(e) ? e : '')
+    if (hit && !reasons.has(hit[1])) reasons.set(hit[1], hit[2])
+  }
+  return arr(ids).slice(0, 20).map((id) => ({ threadId: id, url: sanitizeCommentUrl(byId.get(id)?.url ?? ''), reason: reasons.get(id) ?? '' }))
+}
+function outOfScopeOnlyBlockedReason(prNumber, threads) {
+  return `PR #${prNumber} の未解決スレッドは、fix が前の巡で対象外と記録したものだけになった（${threads.length} 件: ${threads.map((t) => `${t.url || t.threadId}${t.reason ? `〔理由: ${t.reason}〕` : ''}`).join(' / ')}）。`
+    + 'fix を起動せず停止した（fix の回数は使わない）。人がスレッドを確かめ、対象外でよければ返信して resolve し、直すなら直してから、同じ args で再実行する'
+}
+// fix へ渡す finding から、記録済みの対象外スレッドを外す（外した threadId は skippedOutOfScope に入れ、fix のプロンプトに id だけを示す）。外すものが無ければ finding をそのまま返す
+function withoutRecordedOutOfScope(finding, seen) {
+  const list = arr(finding?.unresolvedComments)
+  const kept = list.filter((c) => !seen.has(sanitizeThreadId(c?.threadId ?? '')))
+  if (kept.length === list.length) return finding
+  return { ...finding, unresolvedComments: kept, skippedOutOfScope: list.filter((c) => !kept.includes(c)).map((c) => sanitizeThreadId(c?.threadId ?? '')) }
+}
 // 履歴の台帳（プロセス内）を 1 巡ぶん更新する純関数。round は起動する fix の巡番号。既存の threadId は最新の抜粋へ更新し、再出現したら未解決へ戻す。上限超過は解決済みで lastRound の古いものから落とす。
 function recordReviewHistory(ledger, comments, round, head) {
   const next = arr(ledger).map((e) => ({ ...e }))
@@ -6341,6 +6369,9 @@ function fixPrompt(item, impl, finding, pushAfterFix = true, permittedNoPushReso
             : []),
         ]
       : []
+  // 前の巡で対象外と記録済みのため一覧から外したスレッド（threadId だけ。ホストが withoutRecordedOutOfScope で外す）
+  const skippedOos = arr(finding?.skippedOutOfScope).map((v) => sanitizeThreadId(v)).filter(Boolean).slice(0, 20)
+  if (skippedOos.length > 0) unresolvedThreadLines.push(`対象外として記録済みのため一覧から外したスレッド（扱わず、outOfScopeComments へ再記録もしない）: ${skippedOos.join(', ')}`)
   const historyLines = pushAfterFix ? reviewHistoryLines(reviewContext, stripNonce) : []
   // push しない Review fix は、取得から作業・コミットまで detached HEAD で行い、ブランチへ付くのは手順 4 のコミット後の先端更新の数コマンドの間だけにする（Issue #878）。隔離 worktree のガードは refs/heads/* を直接書き換える git コマンド（update-ref・branch -f）を拒否するが、git checkout <branch>・git merge --ff-only・git checkout --detach は拒否されない。以前の update-ref 方式は拒否され、名前指定で取得する方式は手順 1〜3 の早い出口（マージ解消不能・P0/P1 修正不能・テスト不通過）や detach 失敗でブランチを握ったまま終わり、次の fix ラウンドが already used で commitFailed になった。detached で作業すれば、失敗したラウンドはブランチを一切握らない。ブランチを握ったままだと次の fix・recover-prep・push が失敗するため、付いた後は成否にかかわらず直ちに detach する。
   const checkoutInstructions = pushAfterFix
@@ -9099,6 +9130,15 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
     }
     // needs-fix 以降は上のチェーンへ else if で連結しない: conflicting 分岐が conflict 委譲で lastState = 'needs-fix' と finding を設定した場合に、次ラウンドの monitor（CONFLICTING を再観測して 'conflicting' へ戻してしまう）を経ず同一周回で fix を起動するための再ディスパッチ（merge-exec 不一致時の合成 finding と同型の 2 段チェーン構造）。
     if (lastState === 'needs-fix' || lastState === 'unresolved-comments') {
+      // 対象外の記録だけが残ったゲート（根拠は outOfScopeOnlyThreads 付近のコメント）。fix の回数の上限判定より前に置く（上限に届いた PR でも、この分類で返す）。 __OUT_OF_SCOPE_ONLY_GATE__
+      const oosOnly = finding === m ? outOfScopeOnlyThreads(lastState, m?.unresolvedComments, seenOutOfScopeThreadIds) : null
+      if (oosOnly) {
+        const threads = outOfScopeThreadDetails(oosOnly, m?.unresolvedComments, outOfScopeLog)
+        const oosReason = outOfScopeOnlyBlockedReason(impl.prNumber, threads)
+        warnItem(item, oosReason)
+        return await failMergeTerminal(capText(oosReason), 'blocked', 'out-of-scope-threads', { threads })
+      }
+      finding = withoutRecordedOutOfScope(finding, seenOutOfScopeThreadIds)
       if (fixCount >= 6) {
         // 修正上限到達時の再開可否は「上限到達時点で観測していた状態」で決める（'blocked' 上書き前に分類）。'unresolved-comments' は人間の resolve で進めるため 'quality'、'needs-fix' は予算が尽き再開しても即 blocked の繰り返しのため 'unrecoverable' へ倒す。
         lastBlockedReason = lastState === 'unresolved-comments' ? 'quality' : 'unrecoverable'
