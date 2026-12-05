@@ -296,7 +296,7 @@ echo "MILESTONE_COUNT=${MILESTONE_COUNT}"
 
 優先順位は **`--milestone` > `--root` からの継承 > ユーザーへの確認** の順。
 
-- `--milestone` が指定されている場合: 下の一覧のフェンスの出力（番号・state・題名）から、題名が完全に一致する 1 件の番号を `MILESTONE_NUMBER` にする
+- `--milestone` が指定されている場合: 下の一覧のフェンスの出力（番号・state・JSON 文字列の題名）から、題名が完全に一致する 1 件の番号を `MILESTONE_NUMBER` にする
   （一致が 0 件なら新規作成の流れに入る。closed のものだけが一致したときは下の reopen / 別名の確認に従う）。
   （`--root` も同時指定されている場合、ルート側の milestone より `--milestone` を優先する。
   ルート側と異なる値の場合は、ルートの milestone も合わせて更新してよいかユーザーに確認する
@@ -337,10 +337,10 @@ echo "MILESTONE_COUNT=${MILESTONE_COUNT}"
     || { echo "エラー: REPO は Step 0 の host/owner/repo の形式にする" >&2; exit 1; }
   HOST="${REPO%%/*}"; SLUG="${REPO#*/}"
   gh api --hostname "${HOST}" --paginate "repos/${SLUG}/milestones?state=all" \
-    --jq '.[] | [.number, .state, .title] | @tsv'
+    --jq '.[] | "\(.number)\t\(.state)\t\(.title | @json)"'
   ```
 
-  出力は「番号 TAB state TAB 題名」。ユーザーに提示するのは `open` のものだけにする。
+  出力は「番号 TAB state TAB 題名（JSON 文字列）」。題名は `@tsv` を通さず JSON 文字列で出すため、`\`・タブ・改行を含む題名も欠けずに照合できる（`--milestone` の値も JSON 文字列にして比べる）。ユーザーに提示するのは `open` のものだけにする。
 
   ユーザーが一覧にない新規 milestone 名を入力した場合、`gh issue create --milestone` は
   既存の milestone 名しか受け付けないため、使用前に milestone 自体を作成する。

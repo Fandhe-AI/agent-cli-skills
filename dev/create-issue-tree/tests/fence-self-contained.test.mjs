@@ -385,6 +385,25 @@ test('(d4) Step 2.5: 不正・未置換の値は書き込みの gh を呼ばず�
   })
 })
 
+test('(d6) Step 2.5: milestone 一覧は題名を @tsv に通さず、/・タブ・改行を含む題名も欠けずに照合できる', () => {
+  const t = fenceWith('milestones?state=all"', '--paginate')
+  assert.ok(!t.includes('@tsv'), '@tsv は題名の \\・タブ・改行をエスケープして照合を壊す')
+  const m = /--jq '([^']+)'/.exec(t)
+  assert.ok(m, 'jq 式を取り出せない')
+  const titles = ['plain', 'a/b', 'tab\there', 'line\nbreak', 'back\\slash']
+  const input = JSON.stringify(titles.map((title, i) => ({ number: i + 1, state: 'open', title })))
+  const r = spawnSync('jq', ['-r', m[1]], { input, encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  const lines = r.stdout.split('\n').filter(Boolean)
+  assert.equal(lines.length, titles.length, '1 件 1 行にならない')
+  titles.forEach((title, i) => {
+    const [num, state, quoted] = lines[i].split('\t')
+    assert.equal(num, String(i + 1))
+    assert.equal(state, 'open')
+    assert.equal(JSON.parse(quoted), title, `題名が復元できない: ${JSON.stringify(title)}`)
+  })
+})
+
 test('(d5) Step 1: 引数の検証は gh より前。ルートの粒度マーカーを継承する', () => {
   const t = fenceWith('ROOT_ARG=\'<')
   withCtx((ctx, bash) => {
