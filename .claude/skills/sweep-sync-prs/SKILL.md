@@ -32,7 +32,7 @@ metadata:
 
 | 区分 | コマンド |
 | --- | --- |
-| 常時必要 | `gh`(認証済み)、`git`、`jq`、`awk`(Step 1 の HTTP status 判定と lock 本文の切り出しで使用)、`wc`・`printf`(POSIX 標準) |
+| 常時必要 | `gh`(認証済み)、`git`、`jq`、`bash`(同梱の `scripts/gql-scan.sh` の実行)、`awk`(gql-scan.sh が HTTP status と応答本文を分けるときに使用)、`wc`・`printf`(POSIX 標準) |
 | 上流修正のときだけ必要 | `node`(implement-issue-tree のビルド `build-workflow.mjs` とテスト `node --test`) |
 | 下流の skillPath 欠落を再取得するときだけ必要 | `npx`(`npx skills add`。`references/triage.md`「鮮度の見落とし」) |
 
@@ -64,6 +64,18 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
 
 ### Step 1: 棚卸し（haiku サブエージェントに委譲）
 
+2・4・5 の取得は、同梱の `scripts/gql-scan.sh`（GraphQL の一括取得・読み取り専用）で行う。複数のリポをエイリアスでまとめて 1 回の問い合わせにするので、REST の消費はほぼ 0 になる。未導入・判定不能・ディレクトリでない、の分類は `scripts/gql-classify.jq` が正典で、取得の失敗や部分エラーは 0 件・最新に倒さず判定不能にする（fail-closed）。実行前に `references/api-budget.md` の GraphQL の残量ゲートを通す（見積りは問い合わせ数 + 500。`scan` は 15 リポ、`fresh` は上流の親 20 件、`prs` は 20 PR ごとに 1 問い合わせ）。各問い合わせの `rateLimit` は stderr に出る。
+
+スクリプトは読み込んだこの SKILL.md の場所から実行する（作業ディレクトリの探索はしない）。`SKILL_DIR` の取得元は、起動結果の `Base directory for this skill:` の行など、ツールが実際に読み込んだスキルに紐付けて示す信頼済みの情報だけ。取得元を識別できなければ、実行せず止めて報告する。以降の `bash "$GQL"` を使うフェンスは、各フェンスの先頭に次の 5 行を置く（フェンスは独立したシェルで実行され得る）。
+
+```bash
+SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
+case "${SKILL_DIR}" in /*) ;; *) echo "SKILL_DIR が絶対パスでない。停止する" >&2; exit 1 ;; esac
+case "${SKILL_DIR}" in *'<'*|*'>'*|*$'\n'*|*/../*|*/..|*/./*|*/.) echo "SKILL_DIR が不正。停止する" >&2; exit 1 ;; esac
+[ "${SKILL_DIR##*/}" = sweep-sync-prs ] && [ -f "${SKILL_DIR}/scripts/gql-scan.sh" ] || { echo "SKILL_DIR の場所を確かめられない。停止する" >&2; exit 1; }
+GQL="${SKILL_DIR}/scripts/gql-scan.sh"
+```
+
 1. 対象リポ: `gh repo list Fandhe-AI --limit 300 --no-archived --json name,pushedAt` のうち、`pushedAt` が N 日以内のもの。結果を改行区切りの変数 `repos` に入れる（以降の手順で共通に使う）。`days` は数字だけであることを確かめてから渡す。
    ```bash
    case "$days" in ''|*[!0-9]*) echo "days は整数で指定する"; exit 1 ;; esac
@@ -77,27 +89,17 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
    [ -n "$repos" ] || echo "対象 0 件: 取得は成功したが直近 ${days} 日に更新のあるリポが無い（取得失敗ではない）"
    ```
    `gh` と `jq` の終了コードを段ごとに確認し、取得失敗を空の一覧にしない。失敗したときは停止して「判定不能」と報告する。取得に成功して一覧が空なら、「対象 0 件」と明示して報告し、取得失敗と区別する。一覧が 300 件に達したら打ち切りの可能性があるので、その旨を報告する。以降の手順と Step 7 が `repos` を使うのは、この取得が成功したときに限る。
-   続けて、`repos` のうち既定ブランチに `skills-lock.json` が無いリポは「スキル未導入」として別枠で報告し、3（workflow）と 4（鮮度）の判定対象から外す。存在は HTTP status で判定する（`gh api` のエラーは stdout に出るため、終了コードや出力の有無では見ない）。404 以外の失敗は「判定不能」とし、未導入にしない。
+   続けて、`repos` を 2 の `scan` に渡す。`lock` が null（既定ブランチに `skills-lock.json` が無い。エラーなしの null）のリポは「スキル未導入」として別枠で報告し、3（workflow）と 4（鮮度）の判定対象から外す。`status` が `unknown` のリポ（リポの取得エラー・バッチ全体の失敗）は「判定不能」とし、未導入にしない。
+2. open の同期 PR・lock・スキルのツリー: **取得方法はここが唯一の定義**で、Step 7 の完了確認も同じ手順（`scan`）を使う。`chore/submodule-update-*`（docs/spec などの submodule 更新）はスキル同期ではないので、報告に載せるだけで対象外にする。
+   `repos` を `scan` に渡す。1 リポにつき 1 回の問い合わせで、`lock`（`skills-lock.json`）・`agents` と `claude`（`.agents/skills` と `.claude/skills` の entries）・open PR（最大 100 件）を取り、同期 PR だけに絞って NDJSON 1 行で出す。同期 PR は、head が `chore/skills-update-` で始まるか、タイトルに「エージェントスキルを最新に更新」を含むもの（2 条件の和集合）。
    ```bash
-   code=$(gh api -i "repos/Fandhe-AI/$r/contents/skills-lock.json" 2>/dev/null | awk 'NR==1{print $2}')
-   case "$code" in 200) ;; 404) echo "スキル未導入: $r" ;; *) echo "判定不能: ${r}（HTTP ${code:-?}）" ;; esac
+   # 先頭に上の SKILL_DIR の 5 行を置く
+   scan=$(mktemp) || exit 1
+   printf '%s\n' "$repos" | bash "$GQL" scan >"$scan"
+   jq -r '.repo as $r | if .status != "ok" then "取得失敗: \($r)（判定不能として報告する。0 件とは扱わない）: \(.reason)"
+     else (.prs[] | "\($r)\t\(.number)\t\(.headRefName)"), (if .prTruncated then "打ち切りの可能性あり: \($r)（open PR が 100 件に到達）" else empty end) end' "$scan"
    ```
-2. open の同期 PR: **取得方法はここが唯一の定義**で、Step 7 の完了確認も同じ手順を使う。`chore/submodule-update-*`（docs/spec などの submodule 更新）はスキル同期ではないので、報告に載せるだけで対象外にする。
-   `gh search prs` は `--limit` を付けないと 30 件で打ち切られるため、主経路にしない。1 で作った `repos` をリポごとにループし、`gh pr list` を `--limit 100` で呼ぶ。head が `chore/skills-update-` で始まるか、タイトルに「エージェントスキルを最新に更新」を含むものを jq で絞る（2 条件の和集合）。zsh でも壊れないよう、ループは `while read -r r` で書く。
-   ```bash
-   limit=100
-   printf '%s\n' "$repos" | while read -r r; do
-     [ -n "$r" ] || continue
-     out=$(gh pr list -R "Fandhe-AI/$r" --state open --json number,headRefName,title --limit "$limit") \
-       || { echo "取得失敗: ${r}（判定不能として報告する。0 件とは扱わない）"; continue; }
-     printf '%s\n' "$out" | jq -r --arg r "$r" '.[]
-       | select((.headRefName | startswith("chore/skills-update-")) or (.title | contains("エージェントスキルを最新に更新")))
-       | "\($r)\t\(.number)\t\(.headRefName)"'
-     n=$(printf '%s\n' "$out" | jq length)
-     [ "$n" -lt "$limit" ] || echo "打ち切りの可能性あり: ${r}（取得 ${n} 件が limit に到達）"
-   done
-   ```
-   取得件数が limit に達したリポは「打ち切りの可能性あり」として報告に載せ、`--limit` を増やすか `--search "head:chore/skills-update-"` で絞って取り直す。補助として全体検索（`gh search prs --owner Fandhe-AI --state open --head chore/skills-update- --limit 1000`）を併用してもよいが、結果が 1000 件に達したら期間やリポで分割して取り直す。補助の結果だけで「0 件」と判定しない。
+   `status` が `unknown` の行と `prTruncated` が true の行は、報告に載せて 0 件とは扱わない（打ち切りは、`gh pr list --search "head:chore/skills-update-" --limit 100` などで絞って取り直す）。`$scan` は 4・5 でも使い、Step 1 の終了時に `rm -f` で消す。別のシェルで実行するときは、同じ `repos` で `scan` をもう一度実行する。補助として全体検索（`gh search prs --owner Fandhe-AI --state open --head chore/skills-update- --limit 1000`）を併用してもよいが、結果が 1000 件に達したら期間やリポで分割して取り直す。補助の結果だけで「0 件」と判定しない。
 3. 各リポの同期 workflow の最新 run。workflow 名はここで 1 か所だけ定義し、Step 7 と `references/triage.md` でも同じ定義を使う。
    `gh run list --workflow` は、workflow ファイルを削除したリポでも過去の run を返して終了コード 0 になる。run を見る前に、`$W` が既定ブランチに存在し有効かを workflow 一覧で確かめる。
    ```bash
@@ -113,76 +115,30 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
    - run なし（workflow はあるが run 0 件）
    - workflow なし / 無効化（`disabled_*`）（報告のみ。ラベル作成・dispatch はしない。`references/triage.md`「新設リポ」）
    - run が止まっている（最新 run の `createdAt` が 48 時間より古い。schedule は日次のため、結論が success でも success に数えない）
-4. PR が無いリポは open PR の検索だけでは漏れる。鮮度は、リポ自身の `skills-lock.json` に載るスキルごとに、下流の tree sha と上流の tree sha を比べて判定する。`.claude/skills/<name>` は symlink でも実ディレクトリでもよい（`.claude/rules/skill-vendoring-layout.md`）ので、下流の取得先は `.agents/skills/<name>` を先に試し、404 のときだけ `.claude/skills/<name>` を見る。lock が無いリポは 1 で別枠にしたので、ここでは扱わない。
+4. PR が無いリポは open PR の検索だけでは漏れる。鮮度は、リポ自身の `skills-lock.json` に載るスキルごとに、下流の tree sha と上流の tree sha を比べて判定する。`.claude/skills/<name>` は symlink でも実ディレクトリでもよい（`.claude/rules/skill-vendoring-layout.md`）ので、下流の取得先は `.agents/skills/<name>` を先に試し、見つからない（404 相当）ときだけ `.claude/skills/<name>` を見る。lock が無いリポは 1 で別枠にしたので、ここでは扱わない。
    - 対象は `source` が `Fandhe-AI/` で始まるエントリだけ。上流は `source` リポの既定ブランチで、`skillPath` の dirname（SKILL.md を指す値なので `skills/<name>`）。
-   - 比べる値は、親ディレクトリの contents（`gh api repos/<o>/<r>/contents/<親>`）にある、対象ディレクトリ（`type` が `dir`）の `.sha`。一致しなければ古い。
+   - 比べる値は、親ディレクトリ（下流は `.agents/skills`・`.claude/skills`、上流は `skillPath` の親）の entries にある、`type` が `tree` の対象ディレクトリの oid。一致しなければ古い。スキル名ごとに `object(expression: "HEAD:<パス>")` を引かず親の entries を使うのは、(a) gitlink などで返る null を 404 と読んで `.claude` 側へ誤ってフォールバックしないため、(b) スキル名は lock を読むまで分からず往復が 2 段になるため。
    - 同期 run が success でも黙ってスキップされる既知の型を、古いとは別に報告する。(a) `skillPath` が null または無い、(b) 上流に `skillPath` のディレクトリが無い（スキルの改名）。
    - lock のスキルが 0 件のリポ（`template-skills`）は鮮度判定の対象外。上流リポ自身（`agent-cli-skills`）の lock は別リポ（`agent-reference-skills`）由来なので、同じ方法で比べられる。
    ```bash
-   # 出力は "<tree sha>" / "404" / "unknown <HTTP>" / "unknown type"（名前は一致するがディレクトリでない）の 1 行。$1 はリポ全名、$2 はディレクトリのパス
-   tree_sha() {
-     f="repos/$1/contents/${2%/*}"; base="${2##*/}"
-     code=$(gh api -i "$f" 2>/dev/null | awk 'NR==1{print $2}')
-     case "$code" in
-       200) j=$(gh api "$f") || { echo "unknown 200"; return; }
-            s=$(printf '%s\n' "$j" | jq -r --arg b "$base" '
-              if type != "array" then "!notarray"
-              else [.[] | select(.name==$b)] |
-                if length == 0 then ""
-                elif length == 1 and .[0].type == "dir" then .[0].sha
-                else "!type" end
-              end') || { echo "unknown 200"; return; }
-            case "$s" in
-              "") echo 404 ;;
-              "!type") echo "unknown type" ;;
-              *[!0-9a-f]*) echo "unknown 200" ;;
-              *) if [ "${#s}" -eq 40 ]; then echo "$s"; else echo "unknown 200"; fi ;;
-            esac ;;
-       404) echo 404 ;;
-       *)   echo "unknown ${code:-?}" ;;
-     esac
-   }
-   # lock は raw 形式で 1 回だけ取り、HTTP status で 404（スキル未導入）と取得失敗を分ける。段ごとに成功を確かめてから次へ渡す
-   out=$(gh api -i -H "Accept: application/vnd.github.raw+json" "repos/Fandhe-AI/$r/contents/skills-lock.json" 2>/dev/null)
-   code=$(printf '%s\n' "$out" | awk 'NR==1{print $2}')
-   case "$code" in
-     200) ;;
-     404) echo "スキル未導入 ${r}（lock なし）"; continue ;;
-     *)   echo "判定不能: ${r}（lock 取得失敗 HTTP ${code:-?}）"; continue ;;
-   esac
-   lock=$(printf '%s\n' "$out" | awk 'f{print} /^\r?$/{f=1}')
-   [ -n "$lock" ] || { echo "判定不能: ${r}（lock の本文が空）"; continue; }
-   printf '%s\n' "$lock" | jq -e '.skills | type == "object"' >/dev/null 2>&1 \
-     || { echo "判定不能: ${r}（lock が JSON でない、または skills が無い）"; continue; }
-   rows=$(printf '%s\n' "$lock" | jq -r '.skills | to_entries[] | select(.value.source | startswith("Fandhe-AI/"))
-     | [.key, .value.source, (.value.skillPath // "")] | @tsv') \
-     || { echo "判定不能: ${r}（lock の行生成に失敗）"; continue; }
-   [ -n "$rows" ] || { echo "対象スキルなし $r"; continue; }
-   printf '%s\n' "$rows" |
-   while IFS=$'\t' read -r name src sp; do
-     [ -n "$name" ] || continue
-     ok=1
-     case "$name" in .|..|*[!A-Za-z0-9._-]*) ok=0 ;; esac
-     case "$src" in Fandhe-AI/*) rn="${src#Fandhe-AI/}" ;; *) ok=0; rn="" ;; esac
-     case "$rn" in ""|*[!A-Za-z0-9._-]*) ok=0 ;; esac
-     case "$sp" in
-       *[!A-Za-z0-9._/-]*|/*|*//*|..|../*|*/..|*/../*) ok=0 ;;
-     esac
-     [ "$ok" = 1 ] || { echo "判定不能 $name lock の値が不正"; continue; }
-     if [ -z "$sp" ]; then echo "skillPath欠落 $name $src"; continue; fi
-     up=$(tree_sha "$src" "${sp%/*}")
-     case "$up" in
-       404) echo "上流なし $name $src:${sp%/*}"; continue ;;
-       unknown*) echo "判定不能 $name 上流 $up"; continue ;;
-     esac
-     d=$(tree_sha "Fandhe-AI/$r" ".agents/skills/$name")
-     [ "$d" = 404 ] && d=$(tree_sha "Fandhe-AI/$r" ".claude/skills/$name")
-     case "$d" in 404|unknown*) echo "判定不能 $name 下流 $d"; continue ;; esac
-     if [ "$up" = "$d" ]; then echo "最新 $name"; else echo "古い $name 上流 ${up:0:7} 下流 ${d:0:7}"; fi
-   done
+   # 先頭に上の SKILL_DIR の 5 行を置く。$scan は 2 の出力
+   bash "$GQL" fresh <"$scan"
    ```
-   `while read` の区切りは `IFS=$'\t'` で明示する（zsh でも同じ。「進め方の原則」の注意と揃える）。lock 由来の値は検証してから使い、jq には `--arg` で渡す（式へ埋め込まない）。lock の取得・解析のどの段が失敗しても「判定不能」とし、0 件・最新・古いのどれにも数えない（fail-closed）。404 は「スキル未導入」で別枠、名前が一致してもディレクトリでなければ判定不能にし、`.claude` 側へフォールバックしない。403・5xx・通信失敗は判定不能に分ける。取得に失敗した行も同じ。lock に `implement-issue-tree` があるリポに限り、補助判定として `implement-issue-tree.js` の blob sha を `origin/main` と比べてもよい（`git fetch origin` のうえ `git rev-parse origin/main:skills/implement-issue-tree/scripts/implement-issue-tree.js` と、下流の `.agents/skills/implement-issue-tree/scripts/implement-issue-tree.js` の `.sha`）。
-5. 各 PR について、mergeStateStatus・autoMergeRequest・失敗または pending のチェック・未解決のレビュースレッド（GraphQL の `reviewThreads`）・`Cursor Bugbot` の check-run の有無と、それが HEAD に対するものかを取得する。
+   出力は 1 行 1 判定で、`リポ名<TAB>判定` の形。判定は `最新 <スキル>`・`古い <スキル> 上流 <sha7> 下流 <sha7>`・`skillPath欠落 <スキル> <source>`・`上流なし <スキル> <source>:<パス>`・`判定不能 …`・`スキル未導入（lock なし）`・`対象スキルなし`。null とエラーの扱いは次のとおり。
+   | 取得結果 | 扱い |
+   | --- | --- |
+   | エラーなしの null（ファイル・親ディレクトリが無い） | lock は「スキル未導入」、親は 404 相当（下流は `.claude` へフォールバック、上流は「上流なし」） |
+   | 親が Tree でない・名前の一致がディレクトリでない（blob・symlink・commit） | 判定不能。`.claude` 側へフォールバックしない |
+   | lock が Blob でない・切り詰め・バイナリ・JSON でない・`skills` が無い | 判定不能 |
+   | `errors[]` の `path` が指すエイリアス（リポの取得エラー・権限なし） | そのリポだけ判定不能（`scan`）。上流のリポは「判定不能 … 上流 取得エラー」 |
+   | HTTP 403・429・5xx・`RATE_LIMITED`・JSON でない応答・`path` の無い error | バッチ内の全リポが判定不能。残量を確かめてから再実行する（`references/api-budget.md`） |
+   lock 由来の値（スキル名・source・`skillPath`）は許可リストで検証してから使い、検証に通らない行は「判定不能」にする。問い合わせ本文には値を埋め込まず、GraphQL 変数で渡す。取得に失敗した行は 0 件・最新・古いのどれにも数えない（fail-closed）。リポジトリ自体の取得エラーは、従来の REST（404 を「未導入」「上流なし」にした）と違い判定不能にする。lock に `implement-issue-tree` があるリポに限り、補助判定として `implement-issue-tree.js` の blob sha を `origin/main` と比べてもよい（`git fetch origin` のうえ `git rev-parse origin/main:skills/implement-issue-tree/scripts/implement-issue-tree.js` と、下流の `.agents/skills/implement-issue-tree/scripts/implement-issue-tree.js` の `.sha`）。
+5. 各 PR（2 で絞った同期 PR）の状態を `prs` で取る。入力は `リポ名<TAB>PR 番号` の行。20 PR ごとに 1 回の問い合わせで、PR ごとに NDJSON 1 行を出す。
+   ```bash
+   # 先頭に上の SKILL_DIR の 5 行を置く。$scan は 2 の出力
+   jq -r 'select(.status == "ok") | .repo as $r | .prs[] | "\($r)\t\(.number)"' "$scan" | bash "$GQL" prs
+   ```
+   主なフィールドは、`mergeStateStatus`・`autoMerge`（autoMergeRequest の有無）・`failing`・`pending`（チェック名）・`unresolvedThreads`（未解決のレビュースレッド数）・`bugbot`（`Cursor Bugbot` の check-run の `present`・`status`・`conclusion`・`onHead`）・`truncated`。チェックと Bugbot は最新コミットが `headRefOid` と一致するときだけ読み、一致しなければ `bugbot.present` は false（HEAD に対する結果なし）。`mergeStateStatus` が `UNKNOWN` のときは GitHub が計算中なので、少し待って `prs` を取り直す（`CLEAN` と扱わない）。`status` が `unknown` の行と `truncated` が true の行（スレッド・チェックが 100 件に到達）は、報告に載せて完了判定（CLEAN・未解決 0）に使わない。
 
 ### Step 2: 詰まりの類型を判定する
 
@@ -315,7 +271,7 @@ gh pr merge <n> -R "Fandhe-AI/$r" --squash --match-head-commit "${approved_sha}"
    gh pr view <n> -R Fandhe-AI/<r> --json state,mergedAt
    ```
 2. open の同期 PR が 0 件であることを、head 前方一致・タイトル一致の 2 条件の絞り込み結果で示す。
-   Step 1 の 2 で定義した取得手順(リポごとの `gh pr list --limit 100`)を、Step 1 の 1 が成功して得た同じ `repos` に対してもう一度実行する。リポ一覧の取得に失敗していたら、0 件とは宣言しない。「対象 0 件」(取得成功で一覧が空)は取得失敗と区別して報告する。「打ち切りの可能性あり」「取得失敗」が 1 件でもあれば 0 件とは宣言せず、取り直すか報告に載せる。
+   Step 1 の 2 で定義した取得手順(`scan`)を、Step 1 の 1 が成功して得た同じ `repos` に対してもう一度実行する。リポ一覧の取得に失敗していたら、0 件とは宣言しない。「対象 0 件」(取得成功で一覧が空)は取得失敗と区別して報告する。「打ち切りの可能性あり」「取得失敗」が 1 件でもあれば 0 件とは宣言せず、取り直すか報告に載せる。
 3. 対象リポの同期 run の最新結論に success 以外が無いことを、Step 1 の `W` の定義で示す。棚卸し後に workflow が削除・無効化されても過去の success が残るため、run を見る前に Step 1 の 3 と同じ workflow 一覧の確認を再実行する。st が空または `deleted` は「workflow なし」、`disabled_*` は「無効化」、取得失敗は「判定不能」とし、どれも success に数えない。active のときだけ run の結論を見る。最新 run の `createdAt` が 48 時間より古ければ、success でも「run が止まっている」として報告し、success に数えない。
    ```bash
    W=$([ "$r" = actions ] && echo update-external-self.yml || echo update-external.yml)
