@@ -721,4 +721,18 @@ export const MUTATIONS = [
   { id: "RL6-first-start-no-credit", file: SRC, from: "budgetHold = holdNow(first ? agentBudget.used - used0 - (apiRate.waitCalls - wait0) : 0)", to: "budgetHold = holdNow(0)", tests: ["api-rate-limit.test.mjs"], note: "Issue #1027: 待機前の測定分を免除せず全消費を数える（下限付近の limit で待機なしでも最初の着手が保留され、前進保証が退行する）" },
   { id: "RL7-wait-calls-counts-pre-wait", file: SRC, from: "if (waited) apiRate.waitCalls += agentBudget.used - before", to: "apiRate.waitCalls += agentBudget.used - before", tests: ["api-rate-limit.test.mjs"], note: "Issue #1027: 待機前の測定も待機後の再測定として数える（免除分が 0 になり前進保証が退行する）" },
   { id: "RL8-hold-ignores-credit", file: SRC, from: "const remaining = budget.limit - budget.used + credit", to: "const remaining = budget.limit - budget.used", tests: ["agent-call-budget.test.mjs", "api-rate-limit.test.mjs"], note: "Issue #1027: agentBudgetHold が credit を無視する（免除が効かない）" },
+  // PR を取り残さないための停止と分類（base 側の失敗・対象外の記録だけ・fix の上限・観測の失敗・strandedPrs・state.sh の一時ファイル）
+  { id: 'SP1-base-red-min-prs-one', file: SRC, from: 'const BASE_RED_MIN_PRS = 2', to: 'const BASE_RED_MIN_PRS = 1', tests: ['base-red-gate.test.mjs'], note: '1 件の PR の失敗だけで base 側の失敗とみる（PR 自身の失敗でも fix を呼ばない）' },
+  { id: 'SP2-base-red-hold-ignored', file: SRC, from: "if (baseRedHold && item.kind === 'implement') continue", to: '', tests: ['base-red-gate.test.mjs'], note: 'base 側の失敗とみても新規着手を控えない' },
+  { id: 'SP3-base-red-not-released', file: SRC, from: "    if (lastState === 'ready' && !seededConflictRound && baseRedHold) {", to: '    if (false) {', tests: ['base-red-gate.test.mjs'], note: 'ready を観測しても控えを解除しない' },
+  { id: 'SP4-failed-checks-name-unchecked', file: SRC, from: '|| !p.names.every((nm) => isStr(nm) && FAILED_CHECK_NAME_RE.test(nm))', to: '', tests: ['base-red-gate.test.mjs'], note: '封筒の名前の形をホストで確かめ直さない' },
+  { id: 'SP5-failed-names-include-pending', file: OBS_LIB, from: 'select($c.b[.] == "f")', to: 'select($c.b[.] != "p")', tests: ['base-red-gate.test.mjs'], note: '未完了のチェックも不合格の名前に数える' },
+  { id: 'SP6-oos-gate-partial', file: SRC, from: "return ids.every((id) => id && seen.has(id)) ? ids : null", to: "return ids.some((id) => id && seen.has(id)) ? ids : null", tests: ['out-of-scope-only-gate.test.mjs'], note: '記録済みが 1 件でもあれば止める（未記録のスレッドに fix を呼ばない）' },
+  { id: 'SP7-oos-not-filtered', file: SRC, from: '      finding = withoutRecordedOutOfScope(finding, seenOutOfScopeThreadIds)\n', to: '', tests: ['out-of-scope-only-gate.test.mjs'], note: '記録済みの対象外スレッドを fix の入力から外さない' },
+  { id: 'SP8-budget-kind-dropped', file: SRC, from: "        terminalStrandedKind = 'fix-budget-exhausted'\n", to: '', tests: ['fix-budget.test.mjs'], note: 'fix の上限に届いた PR を分類しない' },
+  { id: 'SP9-observe-retry-consumes-monitor', file: SRC, from: "          monitorsLeft++\n          // 救済ラウンドの予約は持ち越す", to: "          // 救済ラウンドの予約は持ち越す", tests: ['observe-fail-retry.test.mjs'], note: '観測の失敗の再試行で監視の回数を消費する' },
+  { id: 'SP10-observe-retry-unbounded-kind', file: SRC, from: "        terminalStrandedKind = 'observe-failed'\n", to: '', tests: ['observe-fail-retry.test.mjs'], note: '観測の失敗が続いた PR を分類しない' },
+  { id: 'SP11-stranded-keeps-merged', file: SRC, from: "    if (r.status === 'merged' || r.status === 'closed') continue\n", to: '', tests: ['stranded-prs.test.mjs'], note: 'merged / closed の PR も strandedPrs に入れる' },
+  { id: 'SP12-state-snap-in-tmpdir', file: ST_LIB, from: 'ST_SNAP=$(mktemp "${f}.snap.XXXXXX")', to: 'ST_SNAP=$(mktemp "${TMPDIR:-/tmp}/state-snap.XXXXXX")', tests: STATE_SCRIPT, note: 'スナップショットを TMPDIR に作る（tmpfs が埋まると状態を記録できない）' },
+  { id: 'SP13-state-in-tmpdir', file: ST, from: 'pf=$(mktemp "${file}.in.XXXXXX")', to: 'pf=$(mktemp "${TMPDIR:-/tmp}/state-in.XXXXXX")', tests: STATE_SCRIPT, note: '入力の一時ファイルを TMPDIR に作る' },
 ]
