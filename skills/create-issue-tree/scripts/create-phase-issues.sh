@@ -1105,13 +1105,13 @@ send_batch() {
     | [range(0; $keys | length)] as $idx
     | {query: ("mutation(" + ([$idx[] | "$in\(.):CreateIssueInput!"] | join(",")) + "){"
         + ([$idx[] | "i\(.):createIssue(input:$in\(.)){issue{number}}"] | join(" ")) + "}"),
-       variables: ([$idx[] as $n | $keys[$n] as $k | elem($k) as $e
-         | expdeps($k; $m) as $deps
-         | ("<!-- create-issue-tree:node root=\($root) phase=\($phase) key=\($k) -->\n\n") as $mk
-         | bodywithdeps($k; $deps) as $b
-         | {("in\($n)"): ({repositoryId: $rid, title: $e.title, body: ($mk + $b),
-             labelIds: ([$pid] + (if $owners[$n] == "owner:human" then [$hid] else [] end))}
-             + (if $mid != "" then {milestoneId: $mid} else {} end))}] | add)}' "${SPEC_SNAP}" >"${REQ_FILE}" \
+        variables: ([$idx[] as $n | $keys[$n] as $k | elem($k) as $e
+          | expdeps($k; $m) as $deps
+          | ("<!-- create-issue-tree:node root=\($root) phase=\($phase) key=\($k) -->\n\n") as $mk
+          | bodywithdeps($k; $deps) as $b
+          | {("in\($n)"): ({repositoryId: $rid, title: $e.title, body: ($mk + $b),
+              labelIds: ([$pid] + (if $owners[$n] == "owner:human" then [$hid] else [] end))}
+              + (if $mid != "" then {milestoneId: $mid} else {} end))}] | add)}' "${SPEC_SNAP}" >"${REQ_FILE}" \
     || die 3 "バッチの要求を組み立てられません。issue は作っていません。"
   : >"${OUT_FILE}" || die 3 "一時ファイルを空にできません。issue は作っていません。"
   # 出力はコマンド置換ではなくファイルへ受ける。bash は前景の子（gh）の終了を待ってから trap を動かすので、送信中に
