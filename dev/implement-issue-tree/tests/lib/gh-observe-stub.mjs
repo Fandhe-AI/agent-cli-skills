@@ -4,7 +4,7 @@
 // 偽 `gh` は POSIX sh と jq だけで書く（docker の alpine でも node 無しで動かせるよう、スタブ側は node に依存しない）。
 // 呼び出しを「経路キー」に分類し、キーごとに用意した応答を呼び出し回数順に返す:
 //   prview        gh pr view <n> [-R repo] --json …（--jq が付けば応答 JSON を jq -r で絞る。実 gh と同じ）
-//   check-runs-total  gh api …/commits/<sha>/check-runs?per_page=1（件数だけを見る呼び出し）
+//   check-runs-total  旧: gh api …/commits/<sha>/check-runs?per_page=1（件数だけを見る呼び出し）。今は REST を呼ばず、フィクスチャの total_count だけを件数として graphql-snapshot の合成に使う
 //   check-runs    gh api … …/commits/<sha>/check-runs（--paginate --slurp 付き。名前・app.slug を見る呼び出し）
 //   status        gh api …/commits/<sha>/status
 //   statuses      gh api … …/commits/<sha>/statuses
@@ -13,7 +13,8 @@
 //   pulls         gh api …/pulls/<n>（policy-paths: state・merged・changed_files）
 //   pulls-files   gh api … …/pulls/<n>/files?per_page=100（policy-paths: ページごとの配列）
 //   compare       gh api … repos/<repo>/compare/<from>...<head>?per_page=100（fix-overlap。--paginate --jq 付き。pulls-files と同じくページ（1 行 1 ページ）ごとに jq -c を当てる）
-//   graphql       gh api graphql …
+//   graphql       gh api graphql …（PrObserveSnapshot 以外。threads-detail・review-history・added-files・fix-overlap）
+//   graphql-snapshot  gh api graphql の PrObserveSnapshot（observe-pr.sh の観測 1 回分）。応答が無ければ prview・check-runs・status・statuses・reviews・graphql の旧フィクスチャから snapshot-synth.jq が合成する
 //   prchecks      gh pr checks <n> [-R repo] --json state [--jq …]（--jq は prview と同じ扱い。第 6 弾 merge-gate.sh）
 //   rulesets-<id> gh api …/rulesets/<id>（merge-gate.sh の G0 が bypass_actors と enforcement を読む）
 //   apps-<slug>   gh api apps/<slug>（外部チェック App の ID）
@@ -29,7 +30,10 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { trackTmp } from './tmp-track.mjs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const SYNTH_JQ = join(dirname(fileURLToPath(import.meta.url)), 'snapshot-synth.jq')
 
 const STUB_SH = `#!/bin/sh
 # 生成スタブ（テスト専用）
@@ -56,6 +60,7 @@ elif [ "$1" = "api" ]; then
   for a in "$@"; do
     case "$a" in
       graphql) key=graphql ;;
+      query=*PrObserveSnapshot*) snap=1 ;;
       repos/*/check-runs?per_page=1) key=check-runs-total ;;
       repos/*/check-runs) key=check-runs ;;
       repos/*/status) key=status ;;
@@ -73,6 +78,7 @@ elif [ "$1" = "api" ]; then
     esac
   done
 fi
+[ "$key" = graphql ] && [ "\${snap:-0}" = 1 ] && key=graphql-snapshot
 if [ -z "$key" ]; then
   echo "gh stub: 未定義の呼び出し: $*" >&2
   exit 99
@@ -93,6 +99,35 @@ outf=$(pick out)
 exitf=$(pick exit)
 code=0
 [ -n "$exitf" ] && code=$(cat "$exitf")
+if [ "$key" = graphql-snapshot ] && [ -z "$outf" ]; then
+  # graphql-snapshot の応答が無ければ、REST 形の旧フィクスチャから合成する（snapshot-synth.jq）。使う経路は withChecks / withReviews / withThreads が真のものだけ。
+  # 使う経路のどれかが非 0 終了のフィクスチャなら、その本文と終了コードをそのまま返す（取得失敗の再現）
+  pickfor() {
+    i=$n
+    while [ "$i" -ge 1 ]; do
+      if [ -f "$dir/$1.$i.$2" ]; then printf '%s' "$dir/$1.$i.$2"; return; fi
+      i=$((i - 1))
+    done
+  }
+  want="prview"
+  case "$*" in *withChecks=true*) want="$want check-runs check-runs-total status statuses" ;; esac
+  case "$*" in *withReviews=true*) want="$want reviews" ;; esac
+  case "$*" in *withThreads=true*) want="$want graphql" ;; esac
+  for k in $want; do
+    e=$(pickfor "$k" exit)
+    if [ -n "$e" ] && [ "$(cat "$e")" != 0 ]; then
+      o=$(pickfor "$k" out); [ -n "$o" ] && cat "$o"
+      exit "$(cat "$e")"
+    fi
+  done
+  f_pv=$(pickfor prview out); f_cr=$(pickfor check-runs out); f_crt=$(pickfor check-runs-total out); f_st=$(pickfor status out); [ -n "$f_st" ] || f_st=$(pickfor statuses out)
+  f_rv=$(pickfor reviews out); f_th=$(pickfor graphql out)
+  wc=0; case "$*" in *withChecks=true*) wc=1 ;; esac
+  # check-runs / reviews / statuses のページは 1 行 1 ページの JSON。--slurpfile が複数の値を配列にまとめる
+  jq -n -c --argjson wc "$wc" --slurpfile pv "\${f_pv:-/dev/null}" --slurpfile cr "\${f_cr:-/dev/null}" --slurpfile crt "\${f_crt:-/dev/null}" --slurpfile st "\${f_st:-/dev/null}" \
+    --slurpfile rv "\${f_rv:-/dev/null}" --slurpfile th "\${f_th:-/dev/null}" -f "\${SNAPSHOT_SYNTH_JQ:?}" || exit 1
+  exit 0
+fi
 if [ -n "$outf" ]; then
   if [ "$key" = prview ] || [ "$key" = prchecks ]; then
     jq_expr=""
@@ -149,7 +184,7 @@ export function createObserveStub(routes = {}) {
       return readFileSync(join(dir, 'calls.log'), 'utf8').split('\n').filter(Boolean)
     },
     env(extra = {}) {
-      return { ...process.env, PATH: `${dir}:${process.env.PATH}`, GH_STUB_DIR: dir, ...extra }
+      return { ...process.env, PATH: `${dir}:${process.env.PATH}`, GH_STUB_DIR: dir, SNAPSHOT_SYNTH_JQ: SYNTH_JQ, ...extra }
     },
   }
   for (const [k, v] of Object.entries(routes)) stub.set(k, v)
@@ -174,4 +209,25 @@ export function createObserveStubPages(routes = {}) {
     return Array.isArray(spec) ? spec.map(one) : one(spec)
   }
   return createObserveStub(Object.fromEntries(Object.entries(routes).map(([k, v]) => [k, convert(k, v)])))
+}
+
+// PrObserveSnapshot の GraphQL 応答（graphql-snapshot の out）を明示して組み立てる。ページ分割・取得失敗・形の崩れを再現するテスト用。
+//   contexts: { nodes, next }（next は次ページの endCursor。無ければ最後のページ）。rollup: null で statusCheckRollup が null の応答
+//   commitOid: 最新コミットの oid（既定は head と同じ。違えば取得失敗の応答）
+export const ctxRun = (databaseId, name, status, conclusion = null, app = { databaseId: 15368, slug: 'github-actions' }) => ({
+  __typename: 'CheckRun', databaseId, name, status, conclusion, checkSuite: { app },
+})
+export const ctxStatus = (context, state, createdAt = '2026-01-01T00:00:00Z') => ({ __typename: 'StatusContext', context, state, createdAt })
+export function snapshotResponse({
+  state = 'OPEN', head, mergeable = 'MERGEABLE', headRefName = 'feat/x', baseRefName = 'main', isCrossRepository = false, commitOid = head,
+  contexts = { nodes: [] }, rollup, reviews, threads, errors,
+}) {
+  const conn = (c) => ({ pageInfo: { hasNextPage: c.next != null, endCursor: c.next ?? null }, nodes: c.nodes })
+  const pr = {
+    state, headRefOid: head, mergeable, headRefName, baseRefName, isCrossRepository,
+    commits: { nodes: [{ commit: { oid: commitOid, statusCheckRollup: rollup === null ? null : { contexts: conn(contexts) } } }] },
+  }
+  if (reviews) pr.reviews = conn(reviews)
+  if (threads) pr.reviewThreads = conn(threads)
+  return JSON.stringify({ ...(errors ? { errors } : {}), data: { repository: { pullRequest: pr } } })
 }

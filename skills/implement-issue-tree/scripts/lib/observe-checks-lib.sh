@@ -8,6 +8,7 @@
 # - 重複: 同じ (app.id, name) の check-run は id が最大の 1 件だけを数える（REST は古い check suite の cancelled を新しい success と並べて返し、
 #   gh pr checks と merge-gate.sh は最新だけを見るため）。commit status は同じ context の id 最大の 1 件。id か名前を持たない要素は畳まずそのまま数える
 # - 進行中: status が未完了の語彙の check-run は conclusion を持っていても未完了
+# - 入力の形: GraphQL の rollup の応答は lib/observe-snapshot-lib.sh が REST 形（小文字の語彙）へ写してから渡す。重複の畳み込みはこの規則のまま
 # - commit status: state が success なら合格、pending なら未完了、それ以外は不合格。combined status の最上位の state は使わない（status が 0 件でも pending を返す）
 # - 互換: macOS（bash 3.2）と Linux。paste・bc・mapfile・GNU 専用フラグを使わない
 # 単体実行しない。run-verified.sh のハッシュ照合は scripts/lib/*.sh も対象。読み込み済み変数でのガードは置かない（環境から継承した変数で偽の関数が使われるのを防ぐ）。

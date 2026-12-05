@@ -158,7 +158,7 @@ for (const bash of availableBashes()) {
   })
 
   test(`[${bash}] 実際の checks の封筒がホストで採用され、タンパ・別 PR・別 nonce は採用されない`, { skip: !jqAvailable }, () => {
-    const stub = createObserveStub({ ...stubRoutes(), 'check-runs-total': { out: '{"total_count":0,"check_runs":[]}' }, status: { out: '{"statuses":[]}' } })
+    const stub = createObserveStub({ ...stubRoutes(), 'check-runs-total': { out: '{"total_count":0,"check_runs":[]}' }, 'check-runs': { out: '{"check_runs":[]}' }, status: { out: '{"statuses":[]}' } })
     const r = spawnSync(bash, [OBSERVE_SH, '--nonce', NONCE, '--mode', 'checks', '--pr', String(PR)], { encoding: 'utf8', env: stub.env() })
     const env = JSON.parse(r.stdout)
     assert.equal(apply({ ...base, checksObservation: env }).result.checksTotal, 0)
@@ -469,6 +469,6 @@ test('observeInputText: repo は args.repo（未指定は空）で、明示の r
     assert.ok(mr.verifySignedOutput(env, NONCE, mr.sha256Hex(mr.observeInputText({ mode: 'checks', pr: 12 }))).ok)
     assert.equal(mr.verifySignedOutput(env, NONCE, mr.sha256Hex(m.observeInputText({ mode: 'checks', pr: 12 }))).reason, 'input')
     const calls = stub.calls()
-    assert.ok(calls.length >= 2 && calls.every((c) => /(^| )-R Fandhe-AI\/agent-cli-skills( |$)|repos\/Fandhe-AI\/agent-cli-skills\//.test(c)), `全ての gh 呼び出しが対象リポジトリに束縛される:\n${calls.join('\n')}`)
+    assert.ok(calls.length >= 1 && calls.every((c) => /(^| )-R Fandhe-AI\/agent-cli-skills( |$)|repos\/Fandhe-AI\/agent-cli-skills\/| -F owner=Fandhe-AI -F name=agent-cli-skills /.test(c)), `全ての gh 呼び出しが対象リポジトリに束縛される:\n${calls.join('\n')}`)
   })
 }
