@@ -184,6 +184,17 @@ test("fresh_lines: 取得に失敗したリポは判定不能（最新に倒さ�
   assert.deepEqual(fresh([{ repo: "d", status: "unknown", reason: "取得エラー" }], []), ["d\t判定不能: 取得エラー"]);
 });
 
+test("fresh_lines: タブ・改行・CR を含むキー名でも 1 行 1 判定で偽の最新行を作れない", () => {
+  for (const name of ["a\t最新 s", "a\n d\t最新 s", "a\r最新", "a\u0001b", "a\u007fb"]) {
+    for (const sk of [skill, { source: "Fandhe-AI/up" }, { source: 5, skillPath: "x/y" }, null]) {
+      const out = fresh([row({ lock: lockOf({ [name]: sk }), agents: tree([dirE(name, SHA)]) })], [up(tree([dirE(name, SHA)]))]);
+      assert.equal(out.length, 1);
+      assert.match(out[0], /^d\t[^\t\r\n]*$/, JSON.stringify(out));
+      assert.match(out[0], /不正な名前/);
+    }
+  }
+});
+
 test("needed: 上流の (src, parent) を重複なしで集める", () => {
   const rows = [row(), row({ repo: "e" }), row({ repo: "f", status: "unknown", reason: "x" })];
   assert.deepEqual(one(`${q(rows)} | needed`), [{ src: "Fandhe-AI/up", parent: "skills" }]);

@@ -110,38 +110,41 @@ def upstream_rows($keys; $code):
     end;
 
 # 入力は scan の行を slurp した配列。$ups は upstream_rows の出力の配列。"リポ名<TAB>判定" の文字列を出す。
+# lock 由来の文字列を判定行へ埋め込む前の無害化。タブ・改行・制御文字を含む値は行を分断できるため出さない。
+def safe: if type == "string" and test("[\\x00-\\x1f\\x7f]") then "(不正な名前)" else . end;
+
 def fresh_lines($ups):
   ($ups | map({key: (.src + "\t" + .parent), value: .}) | from_entries) as $u
   | .[] | . as $row | .repo as $r
   | (
-    if .status != "ok" then "判定不能: \(.reason)"
+    if .status != "ok" then "判定不能: \(.reason | safe)"
     else
       (.lock | lock_state) as $ls
       | if $ls.state == "none" then "スキル未導入（lock なし）"
-        elif $ls.state == "unknown" then "判定不能: \($ls.reason)"
+        elif $ls.state == "unknown" then "判定不能: \($ls.reason | safe)"
         else
           ($ls.skills | lock_rows) as $rows
           | if ($rows | length) == 0 then "対象スキルなし"
             else
-              $rows[] | . as $s
-              | if ($s.ok | not) then "判定不能 \($s.name) lock の値が不正"
-                elif $s.sp == "" then "skillPath欠落 \($s.name) \($s.src)"
+              $rows[] | . as $s | ($s.name | safe) as $n | ($s.src | safe) as $src
+              | if ($s.ok | not) then "判定不能 \($n) lock の値が不正"
+                elif $s.sp == "" then "skillPath欠落 \($n) \($src)"
                 else
                   ($s.sp | up_target) as $t
-                  | if $t == null then "判定不能 \($s.name) skillPath の形式が不正"
+                  | if $t == null then "判定不能 \($n) skillPath の形式が不正"
                     else
                       $u[$s.src + "\t" + $t.parent] as $e
-                      | if $e == null or $e.err then "判定不能 \($s.name) 上流 取得エラー"
+                      | if $e == null or $e.err then "判定不能 \($n) 上流 取得エラー"
                         else
                           ($e.tree | tree_lookup($t.base)) as $up
-                          | if $up == "404" then "上流なし \($s.name) \($s.src):\($t.dir)"
-                            elif ($up | startswith("unknown")) then "判定不能 \($s.name) 上流 \($up)"
+                          | if $up == "404" then "上流なし \($n) \($src):\($t.dir | safe)"
+                            elif ($up | startswith("unknown")) then "判定不能 \($n) 上流 \($up)"
                             else
                               ($row.agents | tree_lookup($s.name)) as $a
                               | (if $a == "404" then ($row.claude | tree_lookup($s.name)) else $a end) as $d
-                              | if $d == "404" or ($d | startswith("unknown")) then "判定不能 \($s.name) 下流 \($d)"
-                                elif $up == $d then "最新 \($s.name)"
-                                else "古い \($s.name) 上流 \($up[:7]) 下流 \($d[:7])" end
+                              | if $d == "404" or ($d | startswith("unknown")) then "判定不能 \($n) 下流 \($d)"
+                                elif $up == $d then "最新 \($n)"
+                                else "古い \($n) 上流 \($up[:7]) 下流 \($d[:7])" end
                             end
                         end
                     end
