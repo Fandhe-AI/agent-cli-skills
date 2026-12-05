@@ -1169,6 +1169,8 @@ LOOKUP_MAX=25
 # 番号 → node id と、親の番号 → その sub-issues の番号（対象リポジトリのものだけ・並び順どおり）。どちらも JSON の連想配列
 NODE_IDS='{}'
 SUBS_MAP='{}'
+# read_nodes の失敗文言の末尾。送信後の再読込では link_stage が差し替える
+LINK_NOTE='紐付けは行っていません。'
 
 # 番号の一覧 $1（JSON [{n, subs}]。subs が true の番号は sub-issues も読む）の node id と sub-issues を読み、NODE_IDS・SUBS_MAP へ足す。
 # 応答の number・repository・id の形を確かめ、満たさなければ exit 3（null=PR・存在しない番号を含む）。subs は先頭 100 件までを読み、
@@ -1176,7 +1178,7 @@ SUBS_MAP='{}'
 read_nodes() {
   local chunks chunk parsed rest_parents p s
   chunks=$(jq -c --argjson m "${LOOKUP_MAX}" '. as $a | [range(0; length; $m)] | map($a[.: (. + $m)])[]' <<<"$1") \
-    || die 3 "node id の読み取りの対象を分割できません。紐付けは行っていません。"
+    || die 3 "node id の読み取りの対象を分割できません。${LINK_NOTE}"
   while IFS= read -r chunk; do
     [[ -n "${chunk}" ]] || continue
     jq -n --argjson c "${chunk}" --arg login "${REPO_SLUG%%/*}" --arg name "${REPO_SLUG#*/}" '
@@ -1184,10 +1186,10 @@ read_nodes() {
           + ([range(0; $c | length) as $i | "k\($i):issue(number:$n\($i)){id number repository{nameWithOwner}"
             + (if $c[$i].subs then " subIssues(first:100){pageInfo{hasNextPage} nodes{number repository{nameWithOwner}}}" else "" end) + "}"] | join(" ")) + "}}"),
         variables: ({login: $login, name: $name} + ([range(0; $c | length) as $i | {("n\($i)"): $c[$i].n}] | add))}' >"${REQ_FILE}" \
-      || die 3 "node id の読み取りの要求を組み立てられません。紐付けは行っていません。"
-    : >"${OUT_FILE}" || die 3 "一時ファイルを空にできません。紐付けは行っていません。"
+      || die 3 "node id の読み取りの要求を組み立てられません。${LINK_NOTE}"
+    : >"${OUT_FILE}" || die 3 "一時ファイルを空にできません。${LINK_NOTE}"
     gh api --hostname "${REPO_HOST}" graphql --method POST --input "${REQ_FILE}" >"${OUT_FILE}" </dev/null \
-      || die 3 "紐付け対象の node id・sub-issues を取得できません。紐付けは行っていません。"
+      || die 3 "紐付け対象の node id・sub-issues を取得できません。${LINK_NOTE}"
     parsed=$(jq -c --argjson c "${chunk}" --arg slug "${REPO_SLUG}" '
       def same: type == "string" and (ascii_downcase == ($slug | ascii_downcase));
       .data.repository as $r
@@ -1201,14 +1203,14 @@ read_nodes() {
             else [$x.subIssues.nodes[] | if (.number | type) != "number" or (.repository.nameWithOwner | type) != "string" then error("sub of \($e.n)") else . end
               | select(.repository.nameWithOwner | same) | .number] end)} end]
       | {ids: (map({(.n | tostring): .id}) | add), subs: (map(select(.subs != "none") | {(.n | tostring): .subs}) | add // {})}' "${OUT_FILE}" 2>/dev/null) \
-      || die 3 "node id・sub-issues の応答が対象リポジトリ・依頼の番号と一致しません（応答の形の崩れ・PR・存在しない番号）。紐付けは行っていません。"
+      || die 3 "node id・sub-issues の応答が対象リポジトリ・依頼の番号と一致しません（応答の形の崩れ・PR・存在しない番号）。${LINK_NOTE}"
     NODE_IDS=$(jq -cn --argjson a "${NODE_IDS}" --argjson b "${parsed}" '$a + $b.ids') || die 3 "node id を集計できません。"
     SUBS_MAP=$(jq -cn --argjson a "${SUBS_MAP}" --argjson b "${parsed}" '$a + $b.subs') || die 3 "sub-issues を集計できません。"
   done <<<"${chunks}"
   rest_parents=$(jq -r 'to_entries[] | select(.value == null) | .key' <<<"${SUBS_MAP}") || die 3 "sub-issues を集計できません。"
   for p in ${rest_parents}; do
-    s=$(list_subs "${p}" "${REPO_HOST}" "${REPO_SLUG}") || die 3 "#${p} の sub-issues を取得できません。紐付けは行っていません。"
-    SUBS_MAP=$(jq -cn --argjson a "${SUBS_MAP}" --arg p "${p}" --argjson s "${s}" '$a + {($p): ($s | map(.number))}') || die 3 "sub-issues を集計できません。"
+    s=$(list_subs "${p}" "${REPO_HOST}" "${REPO_SLUG}") || die 3 "#${p} の sub-issues を取得できません。${LINK_NOTE}"
+    SUBS_MAP=$(printf '%s' "${s}" | jq -c --argjson a "${SUBS_MAP}" --arg p "${p}" '$a + {($p): map(.number)}') || die 3 "sub-issues を集計できません。"
   done
 }
 
@@ -1289,7 +1291,9 @@ link_stage() {
     done
     [[ "${failed}" == 0 ]] && continue
     # ok でない組がある。親を読み直し、紐付いていれば成功とみなす（保存後に応答が途切れた場合）。確認できない組があれば止める
+    LINK_NOTE='送信済みのため紐付けは一部または全部済みの可能性がある。同じ spec と状態ファイルで再実行すれば冪等に回復する。'
     read_nodes "$(jq -c '[.[] | {n: .[0], subs: true}] | unique_by(.n)' <<<"${chunk}")"
+    LINK_NOTE='紐付けは行っていません。'
     failed=0
     for ((i = 0; i < cnt; i++)); do
       [[ "${LINK_RES[$i]-unknown}" == ok ]] && continue
@@ -1332,14 +1336,14 @@ STAGES=$(jq -c --argjson m "${NUMS}" --argjson root "${ROOT_NUMBER}" "${JQ_DEFS}
   def need: if . == null then error("番号が状態ファイルに無い") else . end;
   ($m.phase | need) as $ph
   | {a: [.children | to_entries[] | .key as $i | ($m["c\($i)"] | need) as $cn | (.value | arr("subs") | to_entries[] | [$cn, ($m["c\($i).s\(.key)"] | need)])],
-     b: [.children | to_entries[] | [$ph, ($m["c\(.key)"] | need)]],
-     c: [[$root, $ph]]}' "${SPEC_SNAP}") \
+    b: [.children | to_entries[] | [$ph, ($m["c\(.key)"] | need)]],
+    c: [[$root, $ph]]}' "${SPEC_SNAP}") \
   || die 3 "紐付けの組を組み立てられません（番号が状態ファイルにありません）。"
 NODES=$(jq -c --argjson m "${NUMS}" --argjson root "${ROOT_NUMBER}" --argjson fresh "${FRESH_JSON}" "${JQ_DEFS}"'
   . as $s | [{n: $root, subs: false}] + [$m | to_entries[] | .key as $k | .value as $n
     | {n: $n, subs: (($k == "phase" or (($k | test("^c[0-9]+$")) and ($s | nsubs($k)) > 0)) and (any($fresh[]; . == $k) | not))}]' "${SPEC_SNAP}") \
   || die 3 "紐付けの対象を組み立てられません。"
-SUBS_MAP=$(jq -cn --argjson r "${ROOT_NUMBER}" --argjson s "${ROOT_SUBS}" '{($r | tostring): ($s | map(.number))}') || die 3 "ルートの sub-issues を集計できません。"
+SUBS_MAP=$(printf '%s' "${ROOT_SUBS}" | jq -c --argjson r "${ROOT_NUMBER}" '{($r | tostring): map(.number)}') || die 3 "ルートの sub-issues を集計できません。"
 read_nodes "${NODES}"
 link_stage A "$(jq -c .a <<<"${STAGES}")"
 link_stage B "$(jq -c .b <<<"${STAGES}")"
