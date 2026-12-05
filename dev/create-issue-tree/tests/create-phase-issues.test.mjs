@@ -87,7 +87,7 @@ if [ -e "${dir}/trace" ]; then
   for a in "$@"; do [ "$p" = 1 ] && f=$a; p=0; [ "$a" = --input ] && p=1; done
   case "$*" in
     *"label create"*|*"issue edit"*) echo "W 1" >> "${dir}/trace.log" ;;
-    *) if [ -n "$f" ] && grep -q 'mutation(' "$f"; then echo "W $(grep -o 'createIssue(\\|addSubIssue(' "$f" | wc -l | tr -d ' ')" >> "${dir}/trace.log"; else echo R >> "${dir}/trace.log"; fi ;;
+    *) if [ -n "$f" ] && grep -q 'mutation(' "$f"; then echo "W $(grep -oE 'createIssue\\(|addSubIssue\\(' "$f" | wc -l | tr -d ' ')" >> "${dir}/trace.log"; else echo R >> "${dir}/trace.log"; fi ;;
   esac
 fi
 exec "${process.execPath}" "${FAKE_GH}" "$@"

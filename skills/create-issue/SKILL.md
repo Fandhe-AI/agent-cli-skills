@@ -73,6 +73,8 @@ MILESTONE_COUNT=$(gh api "repos/{owner}/{repo}/milestones?state=all" --jq 'lengt
            || { echo "milestone の取得に失敗。中止する" >&2; exit 1; } ;;
     esac
     if [[ -n "${MILESTONE}" ]]; then
+      # 書き込みどうしの間隔（秒）。0〜60 の整数だけを許す（既定 1。0 は待たないのでテスト専用）
+      case "${WRITE_INTERVAL_SEC:-1}" in [0-9]|[0-5][0-9]|60) ;; *) echo "WRITE_INTERVAL_SEC は 0〜60 の整数にする" >&2; exit 1 ;; esac
       sleep "${WRITE_INTERVAL_SEC:-1}"
       gh issue edit <親番号> --milestone "${MILESTONE}"
     fi

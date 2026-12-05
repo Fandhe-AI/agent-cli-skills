@@ -115,6 +115,7 @@ Issue タイトルは Conventional Commits 形式を推奨: `feat:`, `fix:`, `ch
 ```bash
 # 子 Issue の database id（ノード ID ではない数値 id）を取得する
 child_id=$(gh api "repos/{owner}/{repo}/issues/{child_number}" --jq '.id')
+sleep 1
 gh api \
   --method POST \
   "repos/{owner}/{repo}/issues/{parent_number}/sub_issues" \
