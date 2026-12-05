@@ -1369,13 +1369,13 @@ if GQL=$(gh api graphql -F owner='{owner}' -F name='{repo}' -F root="${ROOT_NUMB
     def lab: [.labels.nodes[].name] | join(",");
     def full: type == "object" and .pageInfo.hasNextPage == false and all(.nodes[]; .labels.pageInfo.hasNextPage == false);
     def row($p): [$p, .number, (.state | ascii_downcase), lab, .title] | @tsv;
+    def same($cur): (.repository.nameWithOwner? // "" | ascii_downcase) == $cur and $cur != "";
     (.data.repository.r.subIssues // null) as $s
     | (.data.repository.nameWithOwner // "" | ascii_downcase) as $cur
-    | def same: (.repository.nameWithOwner? // "" | ascii_downcase) == $cur and $cur != "";
-    if (.errors // null) != null or ($s | type) != "object" or ($s | full | not)
-        or ($s.nodes | all(.[]; (same | not) or ((.subIssues | type) == "object" and (.subIssues | full)))) == false
+    | if (.errors // null) != null or ($s | type) != "object" or ($s | full | not)
+        or ($s.nodes | all(.[]; (same($cur) | not) or ((.subIssues | type) == "object" and (.subIssues | full)))) == false
       then error("fallback")
-      else ($s.nodes[] | row($root)), ($s.nodes[] | select(same) | .number as $p | .subIssues.nodes[] | row($p)) end'); then
+      else ($s.nodes[] | row($root)), ($s.nodes[] | select(same($cur)) | .number as $p | .subIssues.nodes[] | row($p)) end'); then
     USE_REST=0
   else
     ROWS=''
