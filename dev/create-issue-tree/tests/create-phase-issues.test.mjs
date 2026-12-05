@@ -3529,19 +3529,27 @@ test('(rc4) 判断できない・候補にならない場合: 候補が複数・
     assert.equal(mutations(ctx).length, 1)
     assert.match(r.stderr, /上限/)
   } finally { cleanup(ctx) }
-  // 候補にならないもの: 題名が違う・root が違う・別の key のマーカー → 未作成として送る（作り直す）
+  // 候補にならないもの: root が違う・別の key のマーカー → 未作成として送る（作り直す）。題名が変わった issue は候補のまま（下で止まる）
   ctx = lost()
   try {
     patchDb(ctx, (d) => {
-      byTitle(d, 'feat: A').title = 'feat: A（改題）'
       const b = byTitle(d, 'feat: B')
       b.body = b.body.replace(`root=${ROOT}`, 'root=999')
       const p = byTitle(d, PHASE.title)
-      p.body = p.body.replace('key=phase', 'key=c0')
+      p.body = p.body.replace('key=phase', 'key=c9')
     })
     const r = run(ctx)
     assert.equal(r.status, 0, r.stderr)
-    assert.equal(mutations(ctx).at(-1).count, 3, '候補が無いので 3 件とも作る')
+    assert.equal(mutations(ctx).at(-1).count, 2, '候補にならない B と phase を作る')
+  } finally { cleanup(ctx) }
+  // 題名が変わった issue も候補として拾い、実物の検証で止める（候補から外して作り直さない）
+  ctx = lost()
+  try {
+    patchDb(ctx, (d) => { byTitle(d, 'feat: A').title = 'feat: A（改題）' })
+    const r = run(ctx)
+    assert.equal(r.status, 3, r.stderr)
+    assert.match(r.stderr, /題名が spec と違う/)
+    assert.equal(mutations(ctx).length, 1, '再送した')
   } finally { cleanup(ctx) }
   // floor を上げると、作られた issue は floor 以下になり候補にならない
   ctx = lost()
@@ -3680,6 +3688,47 @@ test('(rc8) 送ってから再開の前に spec の要素（本文）を変え�
     assert.ok(existsSync(INFLIGHT_OF(ctx)), '送信中の記録は残す')
     assert.equal(mutations(ctx).length, 1, '送らずに止まる')
   } finally { cleanup(ctx) }
+})
+
+test('(rc10) 照合の一覧に null のノード（削除・アクセス不能な issue）があっても、除いて走査を続け、作成済みを記録して二重に作らない', () => {
+  const ctx = setup(newDb({ fail: { graphqlLost: [1] } }))
+  try {
+    assert.equal(run(ctx, { spec: LEAF_SPEC() }).status, 3)
+    patchDb(ctx, (d) => { d.fail = {}; d.scanNulls = true })
+    const r = run(ctx)
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(mutations(ctx).length, 1, 'null のノードで照合が止まり再送した')
+    noDuplicates(db(ctx))
+    // null 以外の不正な要素は引き続き拒否する
+    const ctx2 = setup(newDb({ fail: { graphqlLost: [1] } }))
+    try {
+      assert.equal(run(ctx2, { spec: LEAF_SPEC() }).status, 3)
+      patchDb(ctx2, (d) => { d.fail = {}; d.reconcileRaw = { data: { repository: { nameWithOwner: 'o/r', issues: { pageInfo: { hasNextPage: false }, nodes: [null, 'x'] } } } } })
+      assert.equal(run(ctx2).status, 3)
+      assert.equal(mutations(ctx2).length, 1)
+    } finally { cleanup(ctx2) }
+  } finally { cleanup(ctx) }
+})
+
+test('(rc11) 応答を失った後に spec の題名を変えて再実行すると、走査も再送もせず exit 3 で止まる（題名の変更で候補から消えて二重に作らない）', () => {
+  const ctx = setup(newDb({ fail: { graphqlLost: [1] } }))
+  try {
+    assert.equal(run(ctx, { spec: LEAF_SPEC() }).status, 3)
+    patchDb(ctx, (d) => { d.fail = {} })
+    const changed = LEAF_SPEC()
+    changed.children[0].title = 'feat: A 改'
+    const r = run(ctx, { spec: changed })
+    assert.equal(r.status, 3, r.stderr)
+    assert.match(r.stderr, /送信時の c0 の要素/)
+    assert.equal(mutations(ctx).length, 1, '再送した')
+    assert.ok(!db(ctx).count.scan, '走査まで進んだ')
+    assert.ok(existsSync(INFLIGHT_OF(ctx)), '送信中の記録は残す')
+    assert.ok(!existsSync(ctx.state) || !stateKeys(ctx).includes('c0'), '記録した')
+  } finally { cleanup(ctx) }
+})
+
+test('(rc12) 最新の issue 番号（floor）の query は closed も含める', () => {
+  assert.ok(readFileSync(SCRIPT, 'utf8').includes('latest:issues(first:1,states:[OPEN,CLOSED],'))
 })
 
 test('(rc9) 送信中の記録は、送った要素ごとの spec（elems）を持つ。無い・keys と食い違う記録は gh を呼ばずに exit 1', () => {

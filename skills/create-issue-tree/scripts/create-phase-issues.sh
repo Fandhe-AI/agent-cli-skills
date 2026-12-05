@@ -960,7 +960,8 @@ record_why() {
 }
 
 # 応答を得られなかった・rate limit を受けた要素（引数のキー）が作られているかを、floor（INFLIGHT_FLOOR）より新しい issue の走査で照合する。
-# 候補は本文 1 行目が起票マーカー（root・phase・key）と一致し、題名（前後の空白を除く）が spec と一致する issue。
+# 走査の前に、各要素の送信時の spec（${INFLIGHT} の elems）が今の spec と同じかを確かめ、違えば走査も記録もせず止まる（題名が変わると候補から消えて再起票するため）。
+# 候補は本文 1 行目が起票マーカー（root・phase・key）と一致する issue（題名は採用時の実物の検証が spec と照らす）。一覧の null の要素（削除・アクセス不能な issue）は除いて走査を続ける。
 # 0 件は未作成（RECON_PENDING）、1 件（別のキーで記録済みでない）は状態ファイルへ記録、それ以外（複数・走査の上限・取得の失敗・応答の崩れ）は
 # 判断できないとして案内を出し 1 を返す（記録できた分は記録済み）。die は使わない。query は固定で、値は variables で渡す
 # shellcheck disable=SC2016  # GraphQL の $ 変数
@@ -970,6 +971,15 @@ RECON_PENDING=''
 reconcile_keys() {
   local keys_json page=0 after='' out line a b cands='' why='' k nums n ck cn taken unknown=0 done_scan=0 cur saved adopt_why mnum
   RECON_PENDING=''
+  for k in "$@"; do
+    cur=$(elem_snapshot "${k}" 2>/dev/null) || cur=''
+    saved=$(jq -c --arg k "${k}" '.elems[$k] // empty' "${INFLIGHT}" 2>/dev/null) || saved=''
+    if [[ -z "${cur}" || -z "${saved}" || "${cur}" != "${saved}" ]]; then
+      unknown=1
+      report_unknown_number "${k}" "照合: 送信時の ${k} の要素（題名・本文・sub の件数）が今の spec と違う（送ってから spec を変えた）。送った issue を今の spec で作成済みと記録できず、題名の変更で候補から外れて二重に作りかねないので、走査も再送もせず止めます。spec を送信時のものに戻してから再実行する。" lost
+    fi
+  done
+  [[ "${unknown}" == 0 ]] || return 1
   keys_json=$(printf '%s\n' "$@" | jq -R . | jq -sc .) || { echo "照合する要素の一覧を組み立てられません。" >&2; return 1; }
   while [[ "${done_scan}" == 0 ]]; do
     page=$((page + 1))
@@ -981,19 +991,18 @@ reconcile_keys() {
     gh api --hostname "${REPO_HOST}" graphql --method POST --input "${REQ_FILE}" >"${SCAN_FILE}" </dev/null \
       || { why='issue の一覧を取得できない（gh が失敗）'; break; }
     out=$(jq -r --arg slug "${REPO_SLUG}" --argjson floor "${INFLIGHT_FLOOR}" --argjson keys "${keys_json}" --argjson root "${ROOT_NUMBER}" \
-      --arg phase "${PHASE}" --slurpfile sp "${SPEC_SNAP}" "${JQ_DEFS}"'
-      def trim: sub("^[ \t\r\n]+"; "") | sub("[ \t\r\n]+$"; "");
+      --arg phase "${PHASE}" '
       .data.repository as $r
       | if ($r | type) != "object" or (($r.nameWithOwner | type) != "string") or (($r.nameWithOwner | ascii_downcase) != ($slug | ascii_downcase))
           or (($r.issues | type) != "object") or (($r.issues.nodes | type) != "array") or (($r.issues.pageInfo | type) != "object")
-          or ($r.issues.nodes | any(.[]; (type != "object") or ((.number | type) != "number") or ((.title | type) != "string")))
+          or ($r.issues.nodes | any(.[]; . != null and ((type != "object") or ((.number | type) != "number") or ((.title | type) != "string"))))
         then error("shape")
-        else $r.issues.nodes as $n
+        else ($r.issues.nodes | map(select(. != null))) as $n
           | (($n[] | select(.number > $floor) | . as $i
               | (if ($i.body | type) == "string" then ($i.body | split("\n") | (.[0] // "") | sub("\r$"; "")) else "" end) as $l
               | $keys[] | . as $k
               | select($l == "<!-- create-issue-tree:node root=\($root) phase=\($phase) key=\($k) -->")
-              | select(($i.title | trim) == ($sp[0] | elem($k).title | trim)) | "M \($k) \($i.number)"),
+              | "M \($k) \($i.number)"),
             (if ($n | any(.[]; .number <= $floor)) or ($r.issues.pageInfo.hasNextPage != true) then "END"
               elif ($r.issues.pageInfo.endCursor | type) == "string" and ($r.issues.pageInfo.endCursor | test("^[A-Za-z0-9_=+/.:-]{1,200}$"))
               then "NEXT \($r.issues.pageInfo.endCursor)" else error("cursor") end))
@@ -1026,20 +1035,14 @@ reconcile_keys() {
     if [[ "${n}" == 0 ]]; then
       RECON_PENDING="${RECON_PENDING} ${k}"
     elif [[ "${n}" == 1 ]]; then
-      # 送信時の要素と今の spec が同じで、採用する候補が実物の検証（状態・ラベル・依存。起動時の状態ファイルの照合と同じ判定）に
-      # 通るときだけ記録する。待っている間・再開の前に spec や実物が変わっていれば、古い issue を作成済みと記録しない
-      cur=$(elem_snapshot "${k}" 2>/dev/null) || cur=''
-      saved=$(jq -c --arg k "${k}" '.elems[$k] // empty' "${INFLIGHT}" 2>/dev/null) || saved=''
+      # 採用する候補が実物の検証（題名・状態・ラベル・依存。起動時の状態ファイルの照合と同じ判定）に通るときだけ記録する。
+      # 待っている間・再開の前に実物が変わっていれば、古い issue を作成済みと記録しない（送信時の spec との一致は走査の前に確認済み）
       adopt_why=''
-      if [[ -z "${cur}" || -z "${saved}" || "${cur}" != "${saved}" ]]; then
-        adopt_why="送信時の ${k} の要素（題名・本文・sub の件数）が今の spec と違う（送ってから spec を変えた）。送った issue を今の spec で作成済みと記録できない"
+      mnum=$(jq -cs '[.[1:][] | {(.key): .number}] | add // {}' "${STATE}" 2>/dev/null) || mnum=''
+      if [[ -z "${mnum}" ]]; then
+        adopt_why='状態ファイルの記録を読めない'
       else
-        mnum=$(jq -cs '[.[1:][] | {(.key): .number}] | add // {}' "${STATE}" 2>/dev/null) || mnum=''
-        if [[ -z "${mnum}" ]]; then
-          adopt_why='状態ファイルの記録を読めない'
-        else
-          adopt_why=$(record_why "${k}" "${a}" "${mnum}" </dev/null) || adopt_why="候補 #${a} を実物として読めない（取得・解析の失敗）"
-        fi
+        adopt_why=$(record_why "${k}" "${a}" "${mnum}" </dev/null) || adopt_why="候補 #${a} を実物として読めない（取得・解析の失敗）"
       fi
       taken=$(jq -rs --argjson n "${a}" '[.[1:][] | select(.number == $n)] | length' "${STATE}" 2>/dev/null) || taken=1
       line=$(state_line "${k}" "${a}" true) || line=''
@@ -1413,7 +1416,7 @@ BATCH_MAX=10
 # リポジトリとラベルの node id と、対象リポジトリの最新の issue 番号（latest）を 1 回だけ読む。応答は対象リポジトリ・ラベル名と
 # 照合し、食い違えば issue を作らずに止める（Repository.label(name:) が大小を区別せず引けるかは実物で未確認。引けなければ
 # null で止まる）。latest は照合の下限（floor）: これから作る issue の番号は必ずこれより大きい（issue が無ければ 0）
-ID_QUERY='query($login:String!,$name:String!,$phase:String!,$human:String!){repository(owner:$login,name:$name){id nameWithOwner phase:label(name:$phase){id name} human:label(name:$human){id name} latest:issues(first:1,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number}}}}'
+ID_QUERY='query($login:String!,$name:String!,$phase:String!,$human:String!){repository(owner:$login,name:$name){id nameWithOwner phase:label(name:$phase){id name} human:label(name:$human){id name} latest:issues(first:1,states:[OPEN,CLOSED],orderBy:{field:CREATED_AT,direction:DESC}){nodes{number}}}}'
 REPO_ID=''
 PHASE_LABEL_ID=''
 HUMAN_LABEL_ID=''

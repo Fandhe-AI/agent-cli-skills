@@ -257,7 +257,7 @@ function scan(req) {
   const off = Number(m[1])
   const page = all.slice(off, off + 50)
   const hasNextPage = off + 50 < all.length
-  process.stdout.write(JSON.stringify({ data: { repository: { nameWithOwner: repo.slug, issues: { pageInfo: { hasNextPage, endCursor: hasNextPage ? `C${off + 50}` : null }, nodes: page.map((i) => ({ number: i.number, title: i.title, body: i.body ?? '' })) } } } }))
+  process.stdout.write(JSON.stringify({ data: { repository: { nameWithOwner: repo.slug, issues: { pageInfo: { hasNextPage, endCursor: hasNextPage ? `C${off + 50}` : null }, nodes: [...(db.scanNulls ? [null] : []), ...page.map((i) => ({ number: i.number, title: i.title, body: i.body ?? '' }))] } } } }))
   process.exit(0)
 }
 
@@ -267,6 +267,7 @@ function graphql(rest, method) {
   if (input.length === 0) {
     const f = Object.fromEntries(opt(rest, '-f').map((x) => [x.slice(0, x.indexOf('=')), x.slice(x.indexOf('=') + 1)]))
     if (!/repository\(owner:\$login,name:\$name\)/.test(f.query || '')) fail(`unexpected graphql query: ${f.query}`)
+    if (!(f.query || '').includes('latest:issues(first:1,states:[OPEN,CLOSED],')) fail(`latest の query が states に OPEN と CLOSED を含まない: ${f.query}`)
     if (db.fail.idQuery) fail('HTTP 502: injected id query failure')
     if (`${f.login}/${f.name}` !== repo.slug) fail(`graphql login/name が対象リポジトリと違う: ${f.login}/${f.name}`)
     if (db.idRaw !== undefined) { process.stdout.write(typeof db.idRaw === 'string' ? db.idRaw : JSON.stringify(db.idRaw)); process.exit(0) }
