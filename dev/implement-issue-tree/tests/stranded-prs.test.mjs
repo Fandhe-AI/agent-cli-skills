@@ -21,16 +21,18 @@ test('buildStrandedPrs: done・merged・closed・pr なしを除き、写しを�
     5: { status: 'monitoring', pr: 1005 },
     6: { status: 'failed', pr: 1006, strandedKind: 'bogus' },
     7: { status: 'blocked', pr: 1007 },
+    10: { status: 'blocked', pr: 0, unverifiedPr: 1010 },
   }
   const mirror = new Map([[5, { status: 'merged' }], [7, { pr: 0 }], [8, { status: 'blocked', pr: 1008, strandedKind: 'fix-budget-exhausted' }]])
   const done = new Set([9])
   const unmonitored = new Map([[4, { pr: 1004, resumable: false }], [9, { pr: 1009 }]])
-  const out = m.buildStrandedPrs([9, 8, 7, 6, 5, 4, 3, 2], saved, mirror, done, unmonitored)
+  const out = m.buildStrandedPrs([10, 9, 8, 7, 6, 5, 4, 3, 2], saved, mirror, done, unmonitored)
   assert.deepEqual(out, [
     { issue: 2, pr: 1002, status: 'blocked', kind: 'base-red' },
     { issue: 4, pr: 1004, status: 'blocked', kind: 'other' },
     { issue: 6, pr: 1006, status: 'failed', kind: 'other' },
     { issue: 8, pr: 1008, status: 'blocked', kind: 'fix-budget-exhausted' },
+    { issue: 10, pr: 1010, status: 'blocked', kind: 'other' },
   ])
 })
 
@@ -70,6 +72,7 @@ test('駆動部: 終端の patch に strandedKind を書き、再開時の同期
   assert.match(driverPart, /async function failMergeTerminal\(baseReason, terminalStatus = 'failed', strandedKind = '', detail = \{\}\)/)
   assert.match(driverPart, /note: reason, strandedKind, outOfScopeLog/)
   assert.match(driverPart, /\{ status: 'monitoring', pr: impl\.prNumber, unverifiedPr: 0, strandedKind: '' \}/)
+  assert.match(driverPart, /const monitoringPatch = \{ status: 'monitoring', pr: impl\.prNumber, unverifiedPr: 0, strandedKind: '',/)
   assert.match(driverPart, /unmonitoredPrs: unmonitoredPrList, strandedPrs, /)
   assert.match(driverPart, /notifyBlockedPrompt\(parent, blockedWaiting, strandedPrs\)/)
 })

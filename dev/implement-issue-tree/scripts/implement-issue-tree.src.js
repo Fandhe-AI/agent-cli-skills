@@ -3685,14 +3685,15 @@ function mirrorStatePatch(n, patch) {
   const picked = Object.fromEntries(['status', 'pr', 'strandedKind'].filter((k) => hasOwn(patch ?? {}, k)).map((k) => [k, patch[k]]))
   if (Object.keys(picked).length > 0) stateMirror.set(n, { ...(stateMirror.get(n) ?? {}), ...picked })
 }
-// 純関数（strandedPrs の組み立て）。issues の順に、done（merged / closed）でなく、記録の pr（無ければ未監視の PR）が正のものを入れる。kind は strandedKind が固定語彙なら採り、無ければ other。detail（このランで止めた分の補足: checks・threads）は issue ごとに足す
+// 純関数（strandedPrs の組み立て）。issues の順に、done（merged / closed）でなく、記録の pr（無ければ照合待ちの unverifiedPr、それも無ければ未監視の PR）が正のものを入れる。kind は strandedKind が固定語彙なら採り、無ければ other。detail（このランで止めた分の補足: checks・threads）は issue ごとに足す
 function buildStrandedPrs(issues, saved, mirror, done, unmonitored, detail = new Map()) {
   const out = []
   for (const n of issues) {
     if (done.has(n)) continue
     const r = { ...(saved?.[String(n)] ?? {}), ...(mirror.get(n) ?? {}) }
     if (r.status === 'merged' || r.status === 'closed') continue
-    const pr = isInt(r.pr) && r.pr > 0 ? r.pr : isInt(unmonitored.get(n)?.pr) && unmonitored.get(n).pr > 0 ? unmonitored.get(n).pr : 0
+    const pos = (v) => (isInt(v) && v > 0 ? v : 0)
+    const pr = pos(r.pr) || pos(r.unverifiedPr) || pos(unmonitored.get(n)?.pr)
     if (pr === 0) continue
     const d = detail.get(n) ?? {}
     const kind = STRANDED_KINDS.includes(d.kind) ? d.kind : STRANDED_KINDS.includes(r.strandedKind) ? r.strandedKind : 'other'
@@ -8448,7 +8449,7 @@ async function runImplement(item) {
     // PR 作成完了: monitoring へ更新して Merge ループへ引き継ぐ。pr 未永続化のまま続行すると重複 PR を作成するため成功を検証し、失敗時は 1 回リトライ、それでも失敗なら終端で停止する。
     {
       // pushChecksStarted / pushMergeable は Issue #479 の観測記録（診断用。再開時の判定には使わない — 再開後は monitor がサーバー側の実値を再観測する）。
-      const monitoringPatch = { status: 'monitoring', pr: impl.prNumber, unverifiedPr: 0, pushChecksStarted: prCreateChecksStarted, pushMergeable: prCreatePushMergeable }
+      const monitoringPatch = { status: 'monitoring', pr: impl.prNumber, unverifiedPr: 0, strandedKind: '', pushChecksStarted: prCreateChecksStarted, pushMergeable: prCreatePushMergeable }
       const monitoringAttempt1 = await updateStateDetailed(item.number, monitoringPatch)
       const monitoringAttempt = monitoringAttempt1.ok ? monitoringAttempt1 : await updateStateDetailed(item.number, monitoringPatch)
       const monitoringSawSystemicFailure = sawSystemicStateWriteFailure(monitoringAttempt1, monitoringAttempt)

@@ -3692,11 +3692,12 @@ for(const n of a){
 if(d.has(n))continue
 const r={ ...(b?.[String(n)]??{}), ...(c.get(n)??{})}
 if(r.status==='merged'||r.status==='closed')continue
-const a=M1(r.pr)&&r.pr>0?r.pr:M1(e.get(n)?.pr)&&e.get(n).pr>0?e.get(n).pr:0
-if(a===0)continue
-const h=f.get(n)??{}
-const i=zO.includes(h.kind)?h.kind:zO.includes(r.strandedKind)?r.strandedKind:'other'
-g.push({issue:n,pr:a,status:we(r.status)?r.status:'',kind:i, ...(Pv(h.checks).length>0?{checks:h.checks}:{}), ...(Pv(h.threads).length>0?{threads:h.threads}:{})})
+const a=(v)=>(M1(v)&&v>0?v:0)
+const h=a(r.pr)||a(r.unverifiedPr)||a(e.get(n)?.pr)
+if(h===0)continue
+const i=f.get(n)??{}
+const j=zO.includes(i.kind)?i.kind:zO.includes(r.strandedKind)?r.strandedKind:'other'
+g.push({issue:n,pr:h,status:we(r.status)?r.status:'',kind:j, ...(Pv(i.checks).length>0?{checks:i.checks}:{}), ...(Pv(i.threads).length>0?{threads:i.threads}:{})})
 }
 return g.sort((a,b)=>a.issue -b.issue)
 }
@@ -8448,7 +8449,7 @@ BV(a,`push 直後の CI 起動確認（自己申告） checksStarted=${r} mergea
 
 {
 
-const b={status:'monitoring',pr:h.prNumber,unverifiedPr:0,pushChecksStarted:r,pushMergeable:s}
+const b={status:'monitoring',pr:h.prNumber,unverifiedPr:0,strandedKind:'',pushChecksStarted:r,pushMergeable:s}
 const c=await hc(a.number,b)
 const d=c.ok?c:await hc(a.number,b)
 const e=Y4(c,d)
