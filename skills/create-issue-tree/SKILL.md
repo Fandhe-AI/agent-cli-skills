@@ -164,20 +164,24 @@ fi
 
 終了コードは 0 が成功（0 件を含む）、1 が引数の誤りかルートが PR か別リポジトリの issue、2 が前提の不備、3 が GitHub の読み取りの失敗か応答の形の崩れ（`repository_url` の欠落・番号の食い違いを含む）である。0 以外は決定 issue の有無を判定せず、書き込まずに理由を報告して止める。
 
-`--granularity` の値は代入前にエージェント側でも同じ正規表現（`^[1-9][0-9]*h$`）で検証し、
+`--granularity` の値は代入前にエージェント側でも同じ正規表現（`^[1-9][0-9]*h$`）で、`--root` の値は `^[1-9][0-9]*$` で検証し、
 不一致なら**このフェンスを実行せず**ユーザーに再指定を求める（未信頼値を生成済みシェルへ
-埋め込まない）。優先順位は使い方節のとおり、**`--granularity` > ルートのマーカー > 既定 2h** の順。
+埋め込まない）。どちらも単一引用符のプレースホルダへ埋める（二重引用符にしない）。優先順位は使い方節のとおり、**`--granularity` > ルートのマーカー > 既定 2h** の順。
 
 ```bash
-# --granularity で渡された時間を実際の値で代入する（実行時にエージェントが置き換える）
-# 例: --granularity 4h が指定された場合 → GRANULARITY_ARG="4h" / 未指定の場合は空文字
-GRANULARITY_ARG="<--granularity で渡された時間（未指定なら空文字）>"
-# --root で渡された Issue 番号（未指定なら空文字）。Step 2.5 で ROOT_NUMBER として
-# OPEN 検証込みで正式に確定する前に、粒度継承の参照のためここでも読む
-ROOT_ARG="<--root で渡された Issue 番号（未指定なら空文字）>"
+# 実行時にエージェントが単一引用符の中を実際の値へ置き換える（二重引用符にしない）
+# 例: --granularity 4h が指定された場合 → GRANULARITY_ARG='4h' / 未指定の場合は空文字
+GRANULARITY_ARG='<--granularity で渡された時間（未指定なら空文字）>'
+# --root で渡された Issue 番号（未指定なら空文字）。Step 2.5 で OPEN 検証込みで
+# 正式に確かめる前に、粒度継承の参照のためここでも読む
+ROOT_ARG='<--root で渡された Issue 番号（未指定なら空文字）>'
 REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'
 [[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
   || { echo "エラー: REPO は Step 0 の host/owner/repo の形式にする" >&2; exit 1; }
+[[ -z "${ROOT_ARG}" || "${ROOT_ARG}" =~ ^[1-9][0-9]*$ ]] \
+  || { echo "エラー: --root の値は正整数にする" >&2; exit 1; }
+[[ -z "${GRANULARITY_ARG}" || "${GRANULARITY_ARG}" =~ ^[1-9][0-9]*h$ ]] \
+  || { echo "エラー: --granularity の値は正整数+h にする（例 2h）" >&2; exit 1; }
 
 if [[ -n "${GRANULARITY_ARG}" ]]; then
   GRANULARITY="${GRANULARITY_ARG}"
@@ -216,7 +220,8 @@ fi
 echo "粒度基準: ${GRANULARITY}（由来: ${GRANULARITY_SOURCE}）"
 ```
 
-以降の Step は Step 1 で出力された `GRANULARITY` の値を使う（既定 2h と読み替えない）。
+出力の `粒度基準:` の値を控え、Step 3 のフェンスの `GRANULARITY='<...>'` に埋める（既定 2h と読み替えない）。
+フェンスをまたいでシェル変数は残らないため、後続のフェンスは使う値を自分で単一引用符のプレースホルダに埋めて検証する。
 
 - 各タスクの依存関係・実行順を把握する。人手タスクに依存する実装タスクは、spec の `depends_on` / `depends_on_issues` に人手 issue を書き、本文の `## 前提` 節の行頭 `- #N` はスクリプトが足す（Step 4 参照）。依存される issue は担当ラベル（`owner:*` の有無）にかかわらず先に起票する。そのため依存される issue を spec の前の位置に置く（既存の issue なら `depends_on_issues` に番号を書く）。判断材料の作成と人の承認を分けた場合は、判断材料 → 承認（`owner:human`）→ 承認結果を使う作業の順に置く。承認を却下するときは、承認の issue を not planned で閉じる（Step 4 の雛形。承認結果を使う作業は implement-issue-tree がその前提で blocked にする）。却下なのに completed で閉じると close の理由では止まらず、反映の issue の `## 人の作業の結果` の確認で止まる。混在タスクを 3 段に分けた場合も同じ形で、準備 → 人の作業（`owner:human`）→ 反映の順に置く
 - タスク数を集計し、Phase 分割の要否を判断する（目安: 10 件超で Phase 分割を検討）
@@ -243,15 +248,18 @@ echo "粒度基準: ${GRANULARITY}（由来: ${GRANULARITY_SOURCE}）"
 
 `--root` が指定されている場合は、ここで先に `ROOT_NUMBER` を設定し、milestone の
 継承・書き込みを行う前に OPEN 状態を検証する（closed なルートの milestone を
-書き換えてから中断する事故を防ぐ。Step 3 側では再代入・再検証しない）。
+書き換えてから中断する事故を防ぐ）。ここで確かめた番号は、以降のフェンスの `ROOT_NUMBER='<...>'` に
+エージェントが埋める（フェンスをまたいでシェル変数は残らない。各フェンスが自分で形式を検証する）。
 
 ```bash
-# --root で渡された Issue 番号を実際の値で代入する（実行時にエージェントが置き換える）
-# 例: --root 123 が指定された場合 → ROOT_NUMBER="123" / --root 未指定の場合 → ROOT_NUMBER=""
-ROOT_NUMBER="<--root で渡された Issue 番号（未指定なら空文字）>"
+# 実行時にエージェントが単一引用符の中を実際の値へ置き換える（二重引用符にしない）
+# 例: --root 123 が指定された場合 → ROOT_NUMBER='123' / --root 未指定の場合 → ROOT_NUMBER=''
+ROOT_NUMBER='<--root で渡された Issue 番号（未指定なら空文字）>'
 REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'
 [[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
   || { echo "エラー: REPO は Step 0 の host/owner/repo の形式にする" >&2; exit 1; }
+[[ -z "${ROOT_NUMBER}" || "${ROOT_NUMBER}" =~ ^[1-9][0-9]*$ ]] \
+  || { echo "エラー: ROOT_NUMBER は正整数か空文字にする" >&2; exit 1; }
 
 # --root 指定時のみ: OPEN でなければ milestone 操作より前に中止する
 # （新規ツリー作成で ROOT_NUMBER が空の場合はこの検証をスキップする）
@@ -266,8 +274,12 @@ fi
 
 **milestone 非運用リポジトリのガード**: `--milestone` が明示されていない場合、リポジトリに
 milestone が 1 件も存在しなければ（closed 含む）milestone 非運用リポジトリとみなし、
-以降の確認をすべてスキップして `MILESTONE` は空のまま Step 3 へ進む
-（milestone を使わないリポジトリの起票フローに確認を増やさない）。
+以降の確認をすべてスキップして `MILESTONE_NUMBER` は空のまま Step 3 へ進む
+（milestone を使わないリポジトリの起票フローに確認を増やさない）。出力の `MILESTONE_COUNT=` をエージェントが読んで判断する。
+
+milestone は**番号**で次のフェンスへ運ぶ（題名は自由文字列で `'` や改行を含み得るため、シェルへ埋め込まない）。
+エージェントは `MILESTONE_NUMBER='<...>'` に埋める前に `^([1-9][0-9]*)?$` を確かめる（空は「割り当てない」）。
+題名が要るフェンスは、番号から `gh api` で取り直す。
 
 ```bash
 REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'
@@ -275,13 +287,17 @@ REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'
   || { echo "エラー: REPO は Step 0 の host/owner/repo の形式にする" >&2; exit 1; }
 HOST="${REPO%%/*}"
 SLUG="${REPO#*/}"
-MILESTONE_COUNT=$(gh api --hostname "${HOST}" "repos/${SLUG}/milestones?state=all" --jq 'length')
-# MILESTONE_COUNT が 0 かつ --milestone 未指定なら、このステップの残りをスキップする
+MILESTONE_COUNT=$(gh api --hostname "${HOST}" "repos/${SLUG}/milestones?state=all" --jq 'length') \
+  || { echo "エラー: milestone の一覧を取得できません。中止します。" >&2; exit 3; }
+[[ "${MILESTONE_COUNT}" =~ ^[0-9]+$ ]] || { echo "エラー: milestone 件数の形が不正です" >&2; exit 3; }
+# 0 かつ --milestone 未指定なら、エージェントはこのステップの残りをスキップする
+echo "MILESTONE_COUNT=${MILESTONE_COUNT}"
 ```
 
 優先順位は **`--milestone` > `--root` からの継承 > ユーザーへの確認** の順。
 
-- `--milestone` が指定されている場合: その値をそのまま `MILESTONE` として使用する
+- `--milestone` が指定されている場合: 下の一覧のフェンスの出力（番号・state・題名）から、題名が完全に一致する 1 件の番号を `MILESTONE_NUMBER` にする
+  （一致が 0 件なら新規作成の流れに入る。closed のものだけが一致したときは下の reopen / 別名の確認に従う）。
   （`--root` も同時指定されている場合、ルート側の milestone より `--milestone` を優先する。
   ルート側と異なる値の場合は、ルートの milestone も合わせて更新してよいかユーザーに確認する
   （起動時の指示にルートの milestone の変更・継承の指定があるときだけ確認を省ける。それ以外は対話なら確認し、非対話なら更新せず報告して止める）。
@@ -291,13 +307,20 @@ MILESTONE_COUNT=$(gh api --hostname "${HOST}" "repos/${SLUG}/milestones?state=al
   （milestone が取得できた場合のみユーザーへの確認は不要）
 
   ```bash
+  ROOT_NUMBER='<--root で渡された Issue 番号>'
   REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'
+  [[ "${ROOT_NUMBER}" =~ ^[1-9][0-9]*$ ]] \
+    || { echo "エラー: ROOT_NUMBER は正整数にする" >&2; exit 1; }
   [[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
     || { echo "エラー: REPO は Step 0 の host/owner/repo の形式にする" >&2; exit 1; }
-  MILESTONE=$(gh issue view "${ROOT_NUMBER}" --repo "${REPO}" --json milestone --jq '.milestone.title // empty')
+  MILESTONE_NUMBER=$(gh issue view "${ROOT_NUMBER}" --repo "${REPO}" --json milestone --jq '.milestone.number // empty') \
+    || { echo "エラー: ルートの milestone を取得できません。中止します。" >&2; exit 3; }
+  [[ -z "${MILESTONE_NUMBER}" || "${MILESTONE_NUMBER}" =~ ^[1-9][0-9]*$ ]] \
+    || { echo "エラー: milestone 番号の形が不正です" >&2; exit 3; }
+  echo "MILESTONE_NUMBER=${MILESTONE_NUMBER}"
   ```
 
-  `MILESTONE` が空（既存ルートに milestone が未設定）の場合は自動継承とみなさず、
+  `MILESTONE_NUMBER` が空（既存ルートに milestone が未設定）の場合は自動継承とみなさず、
   「どちらも未指定の場合」と同じユーザー確認フローへ進む（リポジトリに milestone が
   存在するのにサイレントに milestone なしで進行しない。milestone が 1 件もない場合は
   冒頭の非運用ガードが先に働くため、この確認には到達しない）。
@@ -305,7 +328,7 @@ MILESTONE_COUNT=$(gh api --hostname "${HOST}" "repos/${SLUG}/milestones?state=al
 - どちらも未指定の場合、または `--root` 指定時に継承すべき milestone が空だった場合:
   milestone を割り当てるかユーザーに確認する（起動時の指示に milestone の指定または不要の明示があれば確認を省ける。無ければ対話なら聞き、非対話では書き込まずに報告して止める）。
   割り当てる場合はオープン中の milestone 一覧を提示して選ばせるか、新規 milestone 名の
-  入力を受け付けて `MILESTONE` に設定する。割り当てないと回答されたら `MILESTONE` は
+  入力を受け付けて `MILESTONE_NUMBER` に設定する。割り当てないと回答されたら `MILESTONE_NUMBER` は
   空のまま Step 3 以降へ進む（issue は milestone なしで作成される）。
 
   ```bash
@@ -313,33 +336,54 @@ MILESTONE_COUNT=$(gh api --hostname "${HOST}" "repos/${SLUG}/milestones?state=al
   [[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
     || { echo "エラー: REPO は Step 0 の host/owner/repo の形式にする" >&2; exit 1; }
   HOST="${REPO%%/*}"; SLUG="${REPO#*/}"
-  gh api --hostname "${HOST}" "repos/${SLUG}/milestones" --jq '.[] | select(.state=="open") | .title'
+  gh api --hostname "${HOST}" --paginate "repos/${SLUG}/milestones?state=all" \
+    --jq '.[] | [.number, .state, .title] | @tsv'
   ```
+
+  出力は「番号 TAB state TAB 題名」。ユーザーに提示するのは `open` のものだけにする。
 
   ユーザーが一覧にない新規 milestone 名を入力した場合、`gh issue create --milestone` は
   既存の milestone 名しか受け付けないため、使用前に milestone 自体を作成する。
   同名の closed milestone が既に存在すると作成が 422（already_exists）で失敗するため、
   その場合は reopen するか別名にするかをユーザーに確認する（選択なので、起動時の指示に指定が無ければ対話なら聞き、非対話では作成せず報告して止める）。
 
+  題名は `MILESTONE_TITLE='<新規 milestone 名>'` に埋める。埋める前にエージェントが、空でない・`'` を含まない・改行を含まないことを確かめ、
+  満たさなければこのフェンスを実行せず別名を求めて止める。
+
   ```bash
+  MILESTONE_TITLE='<新規 milestone 名>'
   REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'
+  [[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
+    || { echo "エラー: REPO は Step 0 の host/owner/repo の形式にする" >&2; exit 1; }
+  [[ -n "${MILESTONE_TITLE}" && "${MILESTONE_TITLE}" != '<新規 milestone 名>' ]] \
+    || { echo "エラー: MILESTONE_TITLE が空か未置換です" >&2; exit 1; }
+  HOST="${REPO%%/*}"; SLUG="${REPO#*/}"
+  MILESTONE_NUMBER=$(gh api --hostname "${HOST}" --method POST "repos/${SLUG}/milestones" -f "title=${MILESTONE_TITLE}" --jq '.number') \
+    || { echo "エラー: milestone を作成できません。中止します。" >&2; exit 3; }
+  [[ "${MILESTONE_NUMBER}" =~ ^[1-9][0-9]*$ ]] \
+    || { echo "エラー: 作成した milestone の番号を読めません" >&2; exit 3; }
+  echo "MILESTONE_NUMBER=${MILESTONE_NUMBER}"
+  ```
+
+  `--root` 指定時に継承すべき milestone が空でこのフローに合流した場合と、`--milestone` がルートと異なり更新を承認された場合は、決定した
+  milestone を既存ルート issue にも反映する（子だけ milestone が付き、ルートが
+  未設定のまま残る不整合を防ぐ）。両方の値が決まっているときだけ実行する。
+
+  ```bash
+  ROOT_NUMBER='<--root で渡された Issue 番号>'
+  MILESTONE_NUMBER='<決定した milestone 番号>'
+  REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'
+  [[ "${ROOT_NUMBER}" =~ ^[1-9][0-9]*$ ]] \
+    || { echo "エラー: ROOT_NUMBER は正整数にする" >&2; exit 1; }
+  [[ "${MILESTONE_NUMBER}" =~ ^[1-9][0-9]*$ ]] \
+    || { echo "エラー: MILESTONE_NUMBER は正整数にする" >&2; exit 1; }
   [[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
     || { echo "エラー: REPO は Step 0 の host/owner/repo の形式にする" >&2; exit 1; }
   HOST="${REPO%%/*}"; SLUG="${REPO#*/}"
-  gh api --hostname "${HOST}" --method POST "repos/${SLUG}/milestones" -f "title=${MILESTONE}"
-  ```
-
-  `--root` 指定時に継承すべき milestone が空でこのフローに合流した場合、決定した
-  `MILESTONE` を既存ルート issue にも反映する（子だけ milestone が付き、ルートが
-  未設定のまま残る不整合を防ぐ）。
-
-  ```bash
-  REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'
-  [[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
-    || { echo "エラー: REPO は Step 0 の host/owner/repo の形式にする" >&2; exit 1; }
-  if [[ -n "${ROOT_NUMBER}" && -n "${MILESTONE}" ]]; then
-    gh issue edit "${ROOT_NUMBER}" --repo "${REPO}" --milestone "${MILESTONE}"
-  fi
+  MILESTONE=$(gh api --hostname "${HOST}" "repos/${SLUG}/milestones/${MILESTONE_NUMBER}" --jq '.title') \
+    || { echo "エラー: milestone の題名を取得できません。中止します。" >&2; exit 3; }
+  [[ -n "${MILESTONE}" ]] || { echo "エラー: milestone の題名が空です" >&2; exit 3; }
+  gh issue edit "${ROOT_NUMBER}" --repo "${REPO}" --milestone "${MILESTONE}"
   ```
 
 ### Step 3: ルート（トラッキング）issue を作成する
@@ -348,19 +392,30 @@ MILESTONE_COUNT=$(gh api --hostname "${HOST}" "repos/${SLUG}/milestones?state=al
 
 **`--root` 指定時は新規作成をスキップする。** `--phase` での 2 回目以降の部分起票で
 ルート issue を重複作成しないため、Step 2.5 で設定・OPEN 検証済みの `ROOT_NUMBER` を
-そのまま再利用する（ここで再代入・再検証しない）。
+そのまま使い、Step 5 以降のプレースホルダへ埋める（このフェンスは実行しない）。
 
 `--root` 未指定の場合のみ、以下でルート issue を新規作成する。
 表のプレースホルダー行は `scripts/merge-root-body.sh`（Step 6 の `--root` 経路）が追記位置として読む。
 文言を変えるときは同スクリプトの awk とテスト (n) を合わせて直す。
 
 ```bash
-# MILESTONE が空でなければ --milestone を付与する（Step 2.5 で決定済み）
+# 実行時にエージェントが単一引用符の中を実際の値へ置き換える（二重引用符にしない）
+# MILESTONE_NUMBER は Step 2.5 で決めた番号（割り当てないなら空文字）、GRANULARITY は Step 1 の出力
+MILESTONE_NUMBER='<Step 2.5 で決めた milestone 番号（割り当てないなら空文字）>'
+GRANULARITY='<Step 1 で出力された粒度（例 2h）>'
 REPO='<Step 0 の対象リポジトリ（host/owner/repo）>'
 [[ "${REPO}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] \
   || { echo "エラー: REPO は Step 0 の host/owner/repo の形式にする" >&2; exit 1; }
+[[ -z "${MILESTONE_NUMBER}" || "${MILESTONE_NUMBER}" =~ ^[1-9][0-9]*$ ]] \
+  || { echo "エラー: MILESTONE_NUMBER は正整数か空文字にする" >&2; exit 1; }
+[[ "${GRANULARITY}" =~ ^[1-9][0-9]*h$ ]] \
+  || { echo "エラー: GRANULARITY は正整数+h にする（例: 2h）" >&2; exit 1; }
 ROOT_ARGS=(--repo "${REPO}" --title "chore: 全 open issue の Phase 別トラッキング ($(date +%Y-%m-%d))")
-if [[ -n "${MILESTONE}" ]]; then
+if [[ -n "${MILESTONE_NUMBER}" ]]; then
+  HOST="${REPO%%/*}"; SLUG="${REPO#*/}"
+  MILESTONE=$(gh api --hostname "${HOST}" "repos/${SLUG}/milestones/${MILESTONE_NUMBER}" --jq '.title') \
+    || { echo "エラー: milestone の題名を取得できません。中止します。" >&2; exit 3; }
+  [[ -n "${MILESTONE}" ]] || { echo "エラー: milestone の題名が空です" >&2; exit 3; }
   ROOT_ARGS+=(--milestone "${MILESTONE}")
 fi
 
@@ -384,8 +439,10 @@ ROOT_URL=$(gh issue create "${ROOT_ARGS[@]}" \
 - closed 親の下に open issue を残置しない
 - implement-issue-tree が post-order DFS で消化可能な構造を維持する
 EOF
-)")
-ROOT_NUMBER=$(printf '%s' "${ROOT_URL}" | grep -oE '([0-9]+$)')
+)") || { echo "エラー: ルート issue を作成できません。中止します。" >&2; exit 3; }
+ROOT_NUMBER=$(printf '%s' "${ROOT_URL}" | grep -oE '([0-9]+$)') || ROOT_NUMBER=''
+[[ "${ROOT_NUMBER}" =~ ^[1-9][0-9]*$ ]] \
+  || { echo "エラー: ルート issue の番号を読めません: ${ROOT_URL}" >&2; exit 3; }
 echo "ルート issue: ${ROOT_NUMBER}"
 ```
 
@@ -457,7 +514,7 @@ echo "WORK_DIR=${WORK_DIR}"
 
 | キー | 内容 |
 |------|------|
-| `milestone` | Step 2.5 で決めた `MILESTONE`（割り当てないなら `""` か省略）。子・sub-issue と新設した Phase 親に付く。再利用する Phase 親は milestone が無ければ付け、別の milestone が付いていれば変えずに知らせる（例外）。対象リポジトリの open な milestone に同じ題名が無ければ、スクリプトは書き込まずに exit 1 で止まる |
+| `milestone` | Step 2.5 で決めた milestone の題名（`MILESTONE_NUMBER` から `gh api` で取り直す。割り当てないなら `""` か省略）。子・sub-issue と新設した Phase 親に付く。再利用する Phase 親は milestone が無ければ付け、別の milestone が付いていれば変えずに知らせる（例外）。対象リポジトリの open な milestone に同じ題名が無ければ、スクリプトは書き込まずに exit 1 で止まる |
 | `phase` | Phase 親を新設するときの題名と本文。題名は `feat(phase-N):` で始める（再実行・棚卸しで Phase 親として見つけるため）。ルート直下に同じ Phase の open な親があれば再利用し、`phase` は使わない |
 | `children` | Phase 親の直下に並べる子 issue（1 件以上・並べた順に起票し、sub-issues リストもこの順になる） |
 | `title` / `body` | 題名（空・改行・256 文字超は不可）と本文（空・60000 文字超は不可） |
@@ -1071,8 +1128,8 @@ close した直後も B は A の完了を待つ。A に別の未完了の前提
 - 未回答の決定を決定 issue へ切り替えた場合は、その issue に `owner:human` だけが付き、題名が `chore(decision): ` で始まり、使う issue の本文末尾の `## 前提` にその番号があることを確認する（範囲外の既存の決定 issue は完全一致 1 件だけを使う）
 - `gh issue view "${ROOT_NUMBER}"` でルート issue 本文の Phase 別表が正しく生成されていることを確認する
 - `gh issue view "${ROOT_NUMBER}" --json body --jq .body` に `<phaseN_number>`・`#N`・`(作成後に更新)`・素の `N` セルが残っていないことを確認する（残っていれば Step 6 を再実行する）
-- `MILESTONE` を割り当てた場合、`gh issue view <N> --json milestone --jq '.milestone.title'`
-  でルート・子・sub-issue と新設した Phase 親が `${MILESTONE}` と一致することを確認する。再利用した Phase 親に
+- milestone を割り当てた場合、`gh issue view <N> --json milestone --jq '.milestone.title'`
+  でルート・子・sub-issue と新設した Phase 親が割り当てた題名と一致することを確認する。再利用した Phase 親に
   別の milestone が付いていた場合は例外で、スクリプトは変えずに「別の milestone が付いているので変えない」と
   知らせる（その親は元の milestone のままでよい。揃えるかはユーザーが決める）
 - Phase ごとに次のフェンスを実行し、Phase 親がルートの sub-issue にあることと、Phase 親の子と各子の sub-issue の
