@@ -46,7 +46,7 @@ SKILL.md「引数」表のうち説明が長い行の全文を置く。表には
 
 API 残量ゲート（Issue #1022）。REST の core と GraphQL の残量を、ラン開始時・新規着手と monitoring 再開の前（dispatch の周回ごとに 1 回まで）・ラン終了時に読む（`gh api rate_limit`。core 枠は消費しない）。
 
-- `rateLimitCoreMin` / `rateLimitGraphqlMin`: 軸ごとの残量の下限（0〜100000 の整数）。下回ると新規着手と monitoring 再開を保留する。実行中ノードの完了は優先し、実行中がある間は待たない。`0` でその軸のゲートを無効にする（残量の記録は続ける）。
+- `rateLimitCoreMin` / `rateLimitGraphqlMin`: 軸ごとの残量の下限（0〜100000 の整数）。下回ると新規着手と monitoring 再開を保留する。実行中ノードの完了は優先し、実行中がある間は待たない。`0` でその軸のゲートを無効にする（残量の記録は続ける）。既定 500 の妥当性とラン開始時の取得の消費は [api-rate-limit.md](api-rate-limit.md) の「ラン開始時の取得の消費」節。
 - `rateLimitMaxWaitSeconds`: 実行中が 0 のときの復帰待ちに、1 ランで使える**合計**秒数（0〜14400 の整数）。1 回の待ちは「復帰までの秒 + 5 秒・下限 30 秒」で、1 ランで 8 回まで。超えるなら待たずに新規着手を止め、返却値 `apiRate.stopped` と未着手の note に理由・残量・下限・再開可能時刻を返す。`0` は待たずに即停止。
 - 範囲外・非整数・文字列は**起動時エラーで停止**する（エージェントを 1 回も呼ばない）。
 - 待ちは `fixCount`・`monitorsLeft`・連続失敗・依存宣言の attempt などの再試行の回数に数えない。

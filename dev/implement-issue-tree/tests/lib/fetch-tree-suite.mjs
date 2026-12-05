@@ -120,9 +120,11 @@ export function registerFetchTreeTests(bash) {
     assert.deepEqual(envelope.payload, { count: 5, inputSha256: inputShaOf(1, 'o/r'), nodesSha256: independentNodesSha(rows), optinSha256: independentOptinSha(rows), pages: 1, repo: 'o/r', structSha256: independentStructSha(rows), taskIdSha256: independentTaskIdSha(rows) })
     assert.equal(envelope.nonce, NONCE)
     assert.equal(envelope.sha256, expectedSha256(NONCE, envelope.payload))
-    assert.equal(stub.callsTo('issues/3/sub_issues'), 0)
-    assert.equal(stub.callsTo('issues/5/sub_issues'), 0)
-    assert.equal(stub.callsTo('issues/2/sub_issues'), 1)
+    // GraphQL の階層ごとの一括取得: ルート 1 回 + 子を持つ #2・#4 を 1 件ずつの階層で 2 回。total 0 の #3・#5 は問い合わせない。REST は 0 回
+    assert.equal(stub.restCalls().length, 0, stub.restCalls().join('\n'))
+    assert.equal(stub.gqlCalls().length, 3)
+    assert.ok(!stub.gqlCalls().some((c) => /issue\(number:(3|5)\)/.test(c)))
+    assert.equal(stub.gqlCalls().filter((c) => /p0:issue\(number:2\)/.test(c)).length, 1)
   })
 
   test(`${tag} 子が 100 件超（2 ページ）でも siblingIndex がページをまたいで連続する`, () => {
@@ -373,11 +375,11 @@ export function registerFetchTreeTests(bash) {
     const withRepo = makeGhTreeStub({ [`${P}/issues/7`]: issue(7) })
     const a = run(bash, withRepo, ['--nonce', NONCE, '--root', '7', '--repo', 'o/r'])
     assert.equal(a.status, 0, a.stderr)
-    assert.ok(withRepo.calls().every((c) => c.includes('repos/o/r/issues/7')), withRepo.calls().join('|'))
+    assert.ok(withRepo.calls().every((c) => / -f owner=o -f name=r$/.test(c) && c.includes('issue(number:7)')), withRepo.calls().join('|'))
     const without = makeGhTreeStub({ 'repos/{owner}/{repo}/issues/7': issue(7) })
     const b = run(bash, without, ['--nonce', NONCE, '--root', '7'])
     assert.equal(b.status, 0, b.stderr)
-    assert.ok(without.calls().every((c) => c.includes('repos/{owner}/{repo}/issues/7')))
+    assert.ok(without.calls().every((c) => / -F owner=\{owner\} -F name=\{repo\}$/.test(c) && c.includes('issue(number:7)')), without.calls().join('|'))
     const pa = parseOut(a.stdout).envelope.payload
     const pb = parseOut(b.stdout).envelope.payload
     assert.equal(pa.inputSha256, inputShaOf(7, 'o/r'))
