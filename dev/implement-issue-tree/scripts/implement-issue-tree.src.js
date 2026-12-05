@@ -2035,9 +2035,9 @@ function declaredDepsPrompt(numbers, table = EMPTY_SIBLING_TASK_TABLE) {
     declaredDepsFetchCommand(numbers, table),
     '標準出力は成功したイシューにつき 1 行の JSON（{"number": N, "deps": [...], "sig": S}）。標準出力の全行を entries 配列へそのまま転記して返す（number・deps〔要素の順序も含む〕・sig を出力どおりに写す。行の省略以外の加工・推測による追加をしない。sig はホストが deps との整合を検査する値）。',
     '標準エラーに FAILED と出たイシューは entries に含めない（ホストが欠落を検出して再試行する）。' + RV_EXIT + '（entries を空で返し、gh / jq で代替して抽出しない）。declared-deps.sh の exit 2（標準エラーは INPUT_MISMATCH または使い方）は起動行の転記ミス（entries を空で返す。ホストが欠落として再試行する）。',
-    // REST の core 枠を使う（GraphQL 枠を消費しない）。待機はホストが行うため自分で sleep しない。 HTTP 403 を無条件にレート制限とみなさない: 権限不足・SSO 等の恒久的な 403 で core の復帰まで待って「一過性」と報告すると、再実行しても同じ 403 で失敗する。レート制限と確認できたときだけ待たせ、それ以外は rateLimited を立てず通常の失敗（再試行・抽出失敗による停止）へ回す。secondary rate limit は
+    // 本文の取得は GraphQL 1 回（予備は REST の core 枠）で、残量の確認は core と graphql の少ない方を見る。待機はホストが行うため自分で sleep しない。 HTTP 403 を無条件にレート制限とみなさない: 権限不足・SSO 等の恒久的な 403 で core の復帰まで待って「一過性」と報告すると、再実行しても同じ 403 で失敗する。レート制限と確認できたときだけ待たせ、それ以外は rateLimited を立てず通常の失敗（再試行・抽出失敗による停止）へ回す。secondary rate limit は
     // core の reset と無関係なので retry-after（無ければ省略。ホストが 60 秒に余裕 5 秒を足して 65 秒待つ）を waitSeconds に使う。
-    `標準エラーのメッセージに rate limit・secondary rate limit・RATE_LIMITED がある、または HTTP 403・429 で ${declaredDepsCommand(' --rate-limit')} を一字一句そのまま実行した出力の remaining が 0 のときだけ rateLimited を true にする。権限・SSO など他の 403 は rateLimited にしない（通常の失敗として扱う）。core の枯渇なら resetAt と waitSeconds を出力どおりに返し、secondary rate limit なら resetAt は省略して waitSeconds に retry-after の秒数を入れる（無ければ省略）。待機はホストが行う。sleep しない。`,
+    `標準エラーのメッセージに rate limit・secondary rate limit・RATE_LIMITED がある、または HTTP 403・429 で ${declaredDepsCommand(' --rate-limit')} を一字一句そのまま実行した出力の remaining が 0 のときだけ rateLimited を true にする。権限・SSO など他の 403 は rateLimited にしない（通常の失敗として扱う）。残量の枯渇（remaining が 0）なら resetAt と waitSeconds を出力どおりに返し、secondary rate limit なら resetAt は省略して waitSeconds に retry-after の秒数を入れる（無ければ省略）。待機はホストが行う。sleep しない。`,
   ].join('\n')
 }
 
@@ -2092,7 +2092,7 @@ function mergeDeclaredDeps(nodes, declaredByNumber) {
   return added
 }
 
-// 依存宣言抽出の同時起動チャンク数の上限。Issue #589: 上限が無かった頃は 14 チャンクが同時に起動し、同じ GitHub アカウントの他の gh 操作と合わせて API のレート枠を使い切って起動直後に停止した。本文の取得は REST（core 枠）へ移したが、並行ランと共有する枠を一度に叩かないよう 3 に絞る。
+// 依存宣言抽出の同時起動チャンク数の上限。Issue #589: 上限が無かった頃は 14 チャンクが同時に起動し、同じ GitHub アカウントの他の gh 操作と合わせて API のレート枠を使い切って起動直後に停止した。本文の取得は 1 チャンク 1 回の GraphQL（予備は REST の core 枠）へ移したが、並行ランと共有する枠を一度に叩かないよう 3 に絞る。
 const DECLARED_DEPS_CONCURRENCY = 3
 // レート制限の復帰を待つ上限（秒）。これを超える復帰時刻なら待たず、再開可能時刻を示して停止する（ラン全体を無人で長時間止めるより、人間が時刻を見て再実行する方が運用しやすい）。
 const RATE_LIMIT_MAX_WAIT_S = 900

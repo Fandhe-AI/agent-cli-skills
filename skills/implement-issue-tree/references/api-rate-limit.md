@@ -6,7 +6,7 @@
 
 ## 上限は並行ランで分け合う
 
-- REST（core）は認証主体ごとに 1 時間 5,000 回（enterprise は上限が違う）。GraphQL は別枠で、`gh pr` / `gh issue` / `gh project` 系や Projects が使う。
+- REST（core）は認証主体ごとに 1 時間 5,000 回（enterprise は上限が違う）。GraphQL は別枠で、`gh pr` / `gh issue` / `gh project` 系や Projects が使う。ラン開始時のツリー取得（`fetch-tree.sh`）と依存宣言の抽出（`declared-deps.sh`）も GraphQL を主経路にする（下の「ラン開始時の取得の消費」節）。
 - 同じトークンで動くすべてのラン・人手の `gh` 操作・CI がこの枠を共有する。N 並行ランは 1 ランの N 倍の速さで枠を消費する。
 - 枠を使い切ると、取得の失敗でランが止まったり、着手 0 のまま多数のエージェントが動いたりする。
 
@@ -21,6 +21,22 @@
 | 停止 | 待ちの上限を超える・タイマーが無い環境では、新規着手を止めて返却値 `apiRate.stopped` と未着手の note に理由・残量・下限・再開可能時刻（復帰時刻）を出す。実行中のノードは完了まで進む |
 | 測定失敗 | fail-open（着手を止めない）。残量の読み取り失敗は残量不足の証拠ではなく、このゲートは API 浪費の抑制でありディスク枯渇のような破壊的資源の保護ではないため。連続 2 回失敗したらこのランの測定を止める。`apiRate.waits.readFailures` に残る |
 | 再試行との関係 | 待ちは他の失敗の再試行の回数（`monitorsLeft`・`fixCount`・連続失敗・`agentRetryOnce`・依存宣言の attempt）に数えない |
+
+## ラン開始時の取得の消費（Issue #1081）
+
+開始時の取得は、子を持つノード数を K、依存抽出の対象ノード数を N として、以前は REST（core 枠）を約 K + N 回使っていた（`fetch-tree.sh` は親ごとに `sub_issues`、`declared-deps.sh` は番号ごとに `issues/<N>`）。今は GraphQL のエイリアスで階層ごと・チャンクごとにまとめ、REST を使わない。
+
+| 実測（2026-12-06・32 ノードのツリー・依存抽出の対象 12 件・読み取りのみ） | REST（core）の呼び出し | GraphQL の呼び出し |
+|----|----|----|
+| 以前の `fetch-tree.sh` | 9 回（ルート 1 + `sub_issues` 8） | 0 |
+| 以前の `declared-deps.sh` | 12 回 | 0 |
+| 今の `fetch-tree.sh` | 0 回 | 3 回（階層ごと） |
+| 今の `declared-deps.sh` | 0 回 | 1 回（チャンク 1 つ） |
+
+- 呼び出し回数は `gh` を包む記録用ラッパーで数えた値で、新旧の標準出力は同一だった（`fetch-tree.sh` は `--repo` あり・なしの両方、`declared-deps.sh` は同じ `--numbers`・`--input-sha256`）。`rate_limit` の `used` の前後差は、同じトークンを使う他の消費で揺れて新旧の比較に使えなかった（新の `fetch-tree.sh` の `--repo` あり: core・graphql とも差 0）ため、回数を主な証拠にする。
+- GraphQL の 1 クエリの cost は `rateLimit.cost` で 1（読み取りの query に `rateLimit{cost}` を足して実測。子 100 件の `subIssues` を含むエイリアス 4 件と 20 件のどちらも 1）。`--repo` を省いた起動（`{owner}/{repo}` を gh が解決する経路）でも REST は 0 回・GraphQL は `fetch-tree.sh` 3 回・`declared-deps.sh` 1 回だった。1 回の問い合わせの親は 20 個・子の見込み 100 件までに分ける。
+- 失敗・形の崩れ・応答の欠落は途中結果を捨てて REST の予備経路で取り直す。予備経路の消費は以前と同じ（K + N 回）で、GraphQL 枠が尽きて core が満タンの場合（#589 の実例）でも取得を続けられる。
+- 下限（`rateLimitCoreMin`・`rateLimitGraphqlMin` の既定 500）は据え置く。開始時の GraphQL の消費は数ポイントで下限に対して無視でき、REST の予備経路でも以前を超えない。`declared-deps.sh --rate-limit` は core と graphql の少ない方（どちらかが 0 なら復帰が遅い方）を返し、依存抽出が枠の枯渇を見るときに両軸を見る。
 
 ## 返却値 `apiRate` の読み方
 

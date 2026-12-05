@@ -262,16 +262,17 @@ test('declaredDepsPrompt は表なしなら --table を付けず、表があれ�
   assert.ok(declaredDepsPrompt([1], { f: { 1: [['TASK-1-2', 12]] }, n: { 12: ['1', 0] } }).includes(` --table '{"f":{"1":[["TASK-1-2",12]]},"n":{"12":["1",0]}}'`))
 })
 
-// Issue #589: 本文の取得は REST（core 枠）で行い、GraphQL 枠をイシュー 1 件ごとに消費しない。
-test('declaredDepsPrompt は gh issue view（GraphQL）を使わず gh api（REST）を指示する (#589)', () => {
+// Issue #589・#1081: 本文の取得は gh issue view（1 件ごとに GraphQL を消費する）を使わない。主経路は gh api graphql のエイリアス 1 回、予備が REST の gh api。
+test('declaredDepsPrompt は gh issue view を使わず、スクリプトが GraphQL の一括取得と REST の予備で本文を読む (#589・#1081)', () => {
   const p = declaredDepsPrompt([1])
-  assert.ok(!p.includes('gh issue view'), 'GraphQL を使う gh issue view を指示しない')
+  assert.ok(!p.includes('gh issue view'), 'gh issue view を指示しない')
   assert.ok(!p.includes('gh repo view'), 'リポジトリ解決で GraphQL を使わない（{owner}/{repo} は gh がローカルで展開する）')
-  // gh の呼び出しはスクリプトにある。REST の core 枠で、リポジトリは gh が展開する {owner}/{repo}（--repo 指定時はそれ）
+  // gh の呼び出しはスクリプトにある。主経路は読み取りの query だけの gh api graphql、予備は REST（リポジトリは gh が展開する {owner}/{repo}。--repo 指定時はそれ）
   const sh = SCRIPT_TEXT('declared-deps.sh')
   assert.ok(sh.includes('gh api "repos/${repo_path}/issues/${n}" --jq "${filter}"'))
   assert.ok(sh.includes("repo_path='{owner}/{repo}'"))
-  assert.ok(!sh.includes('gh issue view') && !sh.includes('gh repo view') && !sh.includes('graphql'))
+  assert.ok(sh.includes('gh api graphql -f query="${gq}"'))
+  assert.ok(!sh.includes('gh issue view') && !sh.includes('gh repo view') && !/\bmutation\b/.test(sh))
 })
 
 test('declaredDepsPrompt は gh を sandbox 無効で実行する指示を含む', () => {
@@ -541,13 +542,13 @@ test('extractDeclaredDeps: レート制限の申告があっても全件返却�
 })
 
 // Bugbot B（fandhe-edge-model#537・ideas#447）: HTTP 403 を無条件にレート制限とみなさない。
-test('declaredDepsPrompt: レート制限と判定するのはメッセージに rate limit 系の語がある、または core の remaining が 0 のときに限る (Bugbot B)', () => {
+test('declaredDepsPrompt: レート制限と判定するのはメッセージに rate limit 系の語がある、または残量（remaining）が 0 のときに限る (Bugbot B)', () => {
   const p = declaredDepsPrompt([1])
   assert.match(p, /rate limit・secondary rate limit・RATE_LIMITED/, 'メッセージ側の判定語')
-  assert.match(p, /remaining/, 'core の残量（remaining）で判定する')
+  assert.match(p, /remaining/, '残量（remaining）で判定する')
   assert.match(p, /declared-deps\.sh --rate-limit/, 'remaining を取得するコマンド（スクリプトの --rate-limit）')
   assert.ok(!p.includes('gh api rate_limit'), 'rate_limit の jq はプロンプトに転記させずスクリプトに置く')
-  assert.ok(SCRIPT_TEXT('lib/declared-deps-lib.sh').includes(`DD_RATE_LIMIT_JQ='.resources.core | {remaining, resetAt: (.reset | todate), waitSeconds: ([.reset - now, 0] | max | ceil)}'`))
+  assert.ok(SCRIPT_TEXT('lib/declared-deps-lib.sh').includes(`DD_RATE_LIMIT_JQ='.resources | [.core, .graphql] as $a | (([$a[] | select(.remaining == 0)] | sort_by(.reset) | .[-1]) // ($a | sort_by([.remaining, .reset]) | .[0])) | {remaining, resetAt: (.reset | todate), waitSeconds: ([.reset - now, 0] | max | ceil)}'`))
   assert.match(p, /remaining が 0 のときだけ rateLimited を true/, '条件を限定する')
   assert.match(p, /権限・SSO など他の 403 は rateLimited にしない/, '権限系の 403 は対象外と明記')
   assert.match(p, /通常の失敗として扱う/)
