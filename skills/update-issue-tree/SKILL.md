@@ -1359,8 +1359,8 @@ Step 4 のループ自体が fatal 扱いせず継続する**ため（終了コ�
 ```bash
 # ルートと全 Phase 親の sub-issues を「親 番号 state ラベル 題名」のタブ区切りで出す（GitHub へは書き込まない）。
 # GraphQL の 1 回で読み（ノード数は約 212,100 で上限 500,000 の内側）、失敗・errors・形の崩れ・100 件（ラベルは 20 件）に
-# 収まらないときは stderr に知らせて REST の全ページ読みへ戻る。題名はシェルへ展開しない
-Q='query($owner:String!,$name:String!,$root:Int!){repository(owner:$owner,name:$name){r:issue(number:$root){subIssues(first:100){pageInfo{hasNextPage} nodes{number state title labels(first:20){pageInfo{hasNextPage} nodes{name}} subIssues(first:100){pageInfo{hasNextPage} nodes{number state title labels(first:20){pageInfo{hasNextPage} nodes{name}}}}}}}}}'
+# 収まらないときは stderr に知らせて REST の全ページ読みへ戻る。別リポジトリの子は、REST と同じくその子孫を辿らない（番号が現在のリポジトリの同番号 issue と区別できないため）。題名はシェルへ展開しない
+Q='query($owner:String!,$name:String!,$root:Int!){repository(owner:$owner,name:$name){nameWithOwner r:issue(number:$root){subIssues(first:100){pageInfo{hasNextPage} nodes{number state title repository{nameWithOwner} labels(first:20){pageInfo{hasNextPage} nodes{name}} subIssues(first:100){pageInfo{hasNextPage} nodes{number state title labels(first:20){pageInfo{hasNextPage} nodes{name}}}}}}}}}'
 ROWS=''
 USE_REST=1
 if GQL=$(gh api graphql -F owner='{owner}' -F name='{repo}' -F root="${ROOT_NUMBER}" -f query="${Q}" 2>/dev/null); then
@@ -1370,10 +1370,12 @@ if GQL=$(gh api graphql -F owner='{owner}' -F name='{repo}' -F root="${ROOT_NUMB
     def full: type == "object" and .pageInfo.hasNextPage == false and all(.nodes[]; .labels.pageInfo.hasNextPage == false);
     def row($p): [$p, .number, (.state | ascii_downcase), lab, .title] | @tsv;
     (.data.repository.r.subIssues // null) as $s
-    | if (.errors // null) != null or ($s | type) != "object" or ($s | full | not)
-        or ($s.nodes | all(.[]; (.subIssues | type) == "object" and (.subIssues | full))) == false
+    | (.data.repository.nameWithOwner // "" | ascii_downcase) as $cur
+    | def same: (.repository.nameWithOwner? // "" | ascii_downcase) == $cur and $cur != "";
+    if (.errors // null) != null or ($s | type) != "object" or ($s | full | not)
+        or ($s.nodes | all(.[]; (same | not) or ((.subIssues | type) == "object" and (.subIssues | full)))) == false
       then error("fallback")
-      else ($s.nodes[] | row($root)), ($s.nodes[] | .number as $p | .subIssues.nodes[] | row($p)) end'); then
+      else ($s.nodes[] | row($root)), ($s.nodes[] | select(same) | .number as $p | .subIssues.nodes[] | row($p)) end'); then
     USE_REST=0
   else
     ROWS=''

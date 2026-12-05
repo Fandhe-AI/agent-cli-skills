@@ -60,6 +60,7 @@ if (args[0] === 'api' && args[1] === 'graphql') {
   if (fx.gql !== 'shape' && q.includes('r:issue(')) {
     const root = Number(args[args.indexOf('-F', args.findIndex((a) => a.startsWith('root='))) ]) || Number((args.find((a) => /^root=/.test(a)) || 'root=1').slice(5))
     const sub = (n) => ({ pageInfo: { hasNextPage: (fx.hasNext || []).includes(n) }, nodes: (fx.tree[n] || []).map((c) => ({ ...mk(n, c), subIssues: { pageInfo: { hasNextPage: false }, nodes: (fx.tree[c.number] || []).map((d) => mk(c.number, d)) } })) })
+    repo.nameWithOwner = slug
     repo.r = { subIssues: sub(root) }
   } else if (fx.gql !== 'shape') {
     for (const m of q.matchAll(/i(\\d+):issue\\(number:(\\d+)\\)/g)) {
@@ -244,6 +245,13 @@ for (const sh of bashes) {
     assert.equal(r.restSub, 0)
     const rows = r.stdout.trim().split('\n').map((l) => l.split('\t'))
     assert.deepEqual(rows.map((x) => x.slice(0, 4).join('|')), ['1|2|open|phase:1', '1|3|open|phase:2', '2|4|open|owner:human', '2|5|open|'])
+  })
+
+  test(`検証フェンス (${sh}): 別リポジトリの子は行に出すが子孫は出さない`, opt, () => {
+    const r = run({ tree: { 1: [kid(2, { repo: 'Other/repo' }), kid(3)], 2: [kid(9)], 3: [kid(5)] } }, `ROOT_NUMBER=1\n${verifyFence()}`, { shell: sh })
+    assert.equal(r.status, 0, r.stderr)
+    const rows = r.stdout.trim().split('\n').map((l) => l.split('\t').slice(0, 2).join('|'))
+    assert.deepEqual(rows, ['1|2', '1|3', '3|5'])
   })
 
   test(`検証フェンス (${sh}): hasNextPage なら REST に戻り全ページ（per_page=100・--paginate）を読む`, opt, () => {
