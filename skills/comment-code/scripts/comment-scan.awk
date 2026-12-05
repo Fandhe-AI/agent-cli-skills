@@ -168,8 +168,9 @@ function after(line) { return substr(line, index(line, "*/") + 2) }
 # - 算術: arith() が確定した ((…)) と "…" の中の $((…)) を () に置き換える
 # - 追えない形（`・$'…'・${ } の入れ子・$( ) の中の #）は行をそのまま返す。行末で文脈が閉じていなければ、
 #   以降の行も除かない（shu。前の行から続く文字列・算術の中の # をコメントと取り違えないため）
-function shcode(line,  i, j, n, c, k, o, st, dp, bk, e, ua) {
-  if (shu) return line
+# - cl（行継続の次の行）は除かない。行頭が前の行の語の続き（foo\ の次の #bar、$\ の次の '…'）になり得るため
+function shcode(line, cl,  i, j, n, c, k, o, st, dp, bk, e, ua) {
+  if (shu || cl) return line
   n = length(line); o = ""; k = 1; st[1] = "c"; dp[1] = 0; bk = 0; e = 0; ua = 0
   for (i = 1; i <= n; i++) {
     c = substr(line, i, 1)
@@ -215,10 +216,10 @@ function arith(line, i,  j, n, c, d) {
 }
 # コード行の後続追跡（引用符・ヒアドキュメント・バッククォート）。継続行（V）にも同じ追跡を適用する。
 # sh のヒアドキュメントは shcode() で行末コメントと算術を除いた部分だけで探す。
-function trk(line,  w, nx, q, t, nh, h) {
+function trk(line, cl,  w, nx, q, t, nh, h) {
   if (openq(line)) mq = 1
   if (sh) {
-    cont = bsend(line); h = shcode(line); t = h; gsub(/<<</, "", t); nh = cnt(t, "<<")
+    cont = bsend(line); h = shcode(line, cl); t = h; gsub(/<<</, "", t); nh = cnt(t, "<<")
     if (nh >= 2) mq = 1
     if (nh >= 1 && match(h, /(^|[^<])<<-?[[:space:]]*["'\\]?[A-Za-z_][A-Za-z0-9_]*/)) {
       w = substr(h, RSTART, RLENGTH); nx = substr(h, RSTART + RLENGTH, 1); hdtab = (w ~ /<<-/)
@@ -251,7 +252,7 @@ function classify(line,  w, m, lead, t, nh, nx, q) {
     if (w == hd) hd = ""
     return
   }
-  if (cont) { add("V", line); cont = bsend(line); trk(line); return }
+  if (cont) { add("V", line); cont = bsend(line); trk(line, 1); return }
   if (bt) { add("V", line); if (ticks(line) % 2 == 1) bt = 0; return }
   if (blk == "c") {
     if (!index(line, "*/")) { addc(line, dblk); return }
