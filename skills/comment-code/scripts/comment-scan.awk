@@ -42,7 +42,7 @@ END {
 }
 
 function init(  k, part) {
-  N = 0; mq = 0; shu = 0; dblk = 0; blk = ""; sd = ""; hd = ""; bt = 0; fence = 0; dt = 0; seen = 0; lastcode = ""
+  N = 0; mq = 0; shu = 0; cj = 0; dblk = 0; blk = ""; sd = ""; hd = ""; bt = 0; fence = 0; dt = 0; seen = 0; lastcode = ""
   split("", cg); docok = 0; docdone = 0; pend = 0; depth = 0; cont = 0; pc = 0; bs = 0; prev = ""
   fn = (name != "") ? name : FILENAME
   sub(/^\.\//, "", fn)
@@ -166,11 +166,11 @@ function after(line) { return substr(line, index(line, "*/") + 2) }
 # sh の行から、ヒアドキュメントを始めない区間を除く。確定できない形は除かず、main と同じく行全体で照合させる。
 # - 行末コメント: 最上位（引用符・$( )・${ }・( )・[[ ]] の外）で、行頭かエスケープでない空白の後の # から
 # - 算術: arith() が確定した ((…)) と "…" の中の $((…)) を () に置き換える
-# - 追えない形（`・$'…'・${ } の入れ子・$( ) の中の #）は行をそのまま返す。行末で文脈が閉じていなければ、
-#   以降の行も除かない（shu。前の行から続く文字列・算術の中の # をコメントと取り違えないため）
-# - cl（行継続の次の行）は除かない。行頭が前の行の語の続き（foo\ の次の #bar、$\ の次の '…'）になり得るため
+# - 追えない形（`・$'…'・${ } の入れ子・$( ) の中の #）と、空白なしの \ の次の行（cj。foo\ の次の #bar のように語が続く）は
+#   行をそのまま返す。これらと、行末で文脈が閉じない行の後は、以降の行も除かない（shu）
 function shcode(line, cl,  i, j, n, c, k, o, st, dp, bk, e, ua) {
-  if (shu || cl) return line
+  if (shu) return line
+  if (cl && cj) { shu = 1; return line }
   n = length(line); o = ""; k = 1; st[1] = "c"; dp[1] = 0; bk = 0; e = 0; ua = 0
   for (i = 1; i <= n; i++) {
     c = substr(line, i, 1)
@@ -219,7 +219,7 @@ function arith(line, i,  j, n, c, d) {
 function trk(line, cl,  w, nx, q, t, nh, h) {
   if (openq(line)) mq = 1
   if (sh) {
-    cont = bsend(line); h = shcode(line, cl); t = h; gsub(/<<</, "", t); nh = cnt(t, "<<")
+    h = shcode(line, cl); cont = bsend(line); cj = cont && substr(line, length(line) - 1, 1) !~ /[[:space:]]/; t = h; gsub(/<<</, "", t); nh = cnt(t, "<<")
     if (nh >= 2) mq = 1
     if (nh >= 1 && match(h, /(^|[^<])<<-?[[:space:]]*["'\\]?[A-Za-z_][A-Za-z0-9_]*/)) {
       w = substr(h, RSTART, RLENGTH); nx = substr(h, RSTART + RLENGTH, 1); hdtab = (w ~ /<<-/)
