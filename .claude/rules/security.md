@@ -47,7 +47,15 @@ applies_to: create-pr, implement-issue, implement-review, implement-review-pr, s
 # パイプ全体へ `|| true` を付けたり空値を `${hits:-0}` でゼロ扱いすると exit 2 まで
 # 「検出なし」へ倒れる fail-open になるため、段ごとに終了コードを受け取り 0 / 1 のみを
 # 正常とし、2 以上は「検出なし」ではなく検査自体の失敗として中止する（fail-closed）。
-staged_diff="$(git diff --staged --diff-filter=ACMR)" \
+#
+# パスの基準をリポジトリのトップに固定する。サブディレクトリで実行され diff.relative=true だと
+# git diff が cwd 相対の追加行しか返さず、外側の変更を見落として「検出なし」になる（fail-open）。
+TOP="$(git rev-parse --show-toplevel)" \
+  || { echo "検査失敗: リポジトリのトップを取れない。検出なしと扱わず原因を調査せよ"; exit 1; }
+cd "${TOP}" \
+  || { echo "検査失敗: リポジトリのトップへ移動できない。検出なしと扱わず原因を調査せよ"; exit 1; }
+
+staged_diff="$(git diff --staged --no-relative --diff-filter=ACMR)" \
   || { echo "検査失敗: git diff が異常終了（exit $?）。検出なしと扱わず原因を調査せよ"; exit 1; }
 
 rc=0; added="$(printf '%s\n' "${staged_diff}" | grep -E '^\+')" || rc=$?
