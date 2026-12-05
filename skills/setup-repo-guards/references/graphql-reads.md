@@ -20,7 +20,7 @@ setup-repo-guards の読み取り（実在確認・ruleset 一覧・マージ設
 | `rules/branches`（実効ルール） | GraphQL に同等のフィールドが無い |
 | Step 1 の write 権限者の確認（`collaborators`・`teams`・`forks`） | カスタムロールの `role_name` が要る安全確認。`fork`・`allow_forking` だけは scan の `preflight` で置き換える |
 | Organization・Enterprise source の ruleset の詳細 | 実測できない写像を使わない。`rest_fallback` に出し、`orgs/{org}/rulesets/{id}` を REST で読む |
-| classic BP が present のときの詳細 | 200 経路の `app_id` と GraphQL の対応が未実測。present のリポジトリだけ REST（手順 B の修正済みの式）で読む |
+| classic BP が present のときの詳細 | 200 経路の `app_id` と GraphQL の対応が未実測。present と unknown のリポジトリだけ REST（SKILL.md の classic の式）で読む |
 
 ## フィールド対応
 

@@ -637,11 +637,25 @@ REPOS_EOF_7f3a9c
 | `rulesets` | 全 ruleset の `id`・`name`・`target`・`enforcement`・`source` | 旧 `GET rulesets` の一覧に相当 |
 | `merge` | `allow_squash_merge` 等 5 項目 | 旧 `GET repos/{repo}` のマージ設定に相当 |
 | `sweep` | branch target の Repository ruleset ごとに `name`・`enforcement`・`bypass`・`strict`・`total`・`unbound` | 手順 A の出力と同じ。`strict` は false、`bypass` は 0、`unbound` は空かつ `total >= 1` が green |
-| `rest_fallback` | `org-ruleset`（組織 ruleset）・`unknown-source` | `org-ruleset` は `gh api "orgs/${org}/rulesets/${id}"` で手順 A と同じ jq 式を適用する。`unknown-source` は手動確認 |
-| `classic` | `none` / `present` / `unknown` | `none` は classic BP なし。`unknown`（非 admin で判別不能）は green と扱わない。`present` のリポジトリだけ下の REST で読む |
+| `rest_fallback` | `org-ruleset`（組織 ruleset）・`unknown-source` | `org-ruleset` は下の REST（完全なコマンド）で読む。`unknown-source` は手動確認 |
+| `classic` | `none` / `present` / `unknown` | `none` は classic BP なし。`unknown`（App トークン・非 admin で判別不能）は green と扱わない。`present` と `unknown` のリポジトリだけ下の REST で読み、200 は内容を判定・404 は classic BP なし・他は判定不能のまま報告する |
 
 ```bash
-# classic が present のリポジトリだけ: 既定ブランチの classic branch protection を REST で読む（strict と app_id 束縛）
+# rest_fallback が org-ruleset の ruleset だけ: 組織 ruleset を REST で読み 3 軸（strict・bypass・unbound）を判定する
+repo="Fandhe-AI/<REPO>"   # Step 0 の検証を通過した値のみ
+id="<rest_fallback の id>"   # 数字のみ。それ以外なら止める
+org="${repo%%/*}"
+case "${id}" in ''|*[!0-9]*) echo "id が数字でない。判定不能として止める" >&2; exit 1 ;; esac
+gh api "orgs/${org}/rulesets/${id}" --jq '{
+  name: .name, enforcement: .enforcement, bypass: (.bypass_actors | length),
+  strict: ([.rules[]? | select(.type=="required_status_checks") | .parameters.strict_required_status_checks_policy] | first),
+  total: ([.rules[]? | select(.type=="required_status_checks") | .parameters.required_status_checks[]?] | length),
+  unbound: [.rules[]? | select(.type=="required_status_checks") | .parameters.required_status_checks[]? | select(.integration_id == null) | .context]
+}' || echo "取得失敗 — 判定不能。green と扱わない"
+```
+
+```bash
+# classic が present または unknown のリポジトリだけ: 既定ブランチの classic branch protection を REST で読む（strict と app_id 束縛）
 repo="Fandhe-AI/<REPO>"   # Step 0 の検証を通過した値のみ
 # db は対象 repo の既定ブランチ（scan の preflight.default_branch と同じ値）。取れない・空・改行入りなら止める（空で照会しない）
 db=$(gh repo view "${repo}" --json defaultBranchRef --jq '.defaultBranchRef.name // empty') || db=""
