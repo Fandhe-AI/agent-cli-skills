@@ -104,6 +104,9 @@ function run({ title = TITLE_LINE, body = BODY_LINES, issue = '12', phase = 'pha
   mkdirSync(bin)
   writeFileSync(join(bin, 'gh'), FAKE_GH)
   chmodSync(join(bin, 'gh'), 0o755)
+  // 書き込みの間隔の sleep。0 でない秒数だけを gh と同じ gh.log へ CALL として記録し、実時間は待たない
+  writeFileSync(join(bin, 'sleep'), '#!/bin/sh\n[ "$1" = 0 ] && exit 0\n{ echo CALL; printf \'A:sleep\\nA:%s\\n\' "$1"; } >> "$FAKE_DIR/gh.log"\nexit 0\n')
+  chmodSync(join(bin, 'sleep'), 0o755)
   if (mktemp) {
     writeFileSync(join(bin, 'mktemp'), mktemp)
     chmodSync(join(bin, 'mktemp'), 0o755)
@@ -120,7 +123,7 @@ function run({ title = TITLE_LINE, body = BODY_LINES, issue = '12', phase = 'pha
   mkdirSync(home)
   const e = {
     PATH: `${bin}:${process.env.PATH}`, HOME: home, GH_CONFIG_DIR: join(dir, 'ghcfg'),
-    GH_TOKEN: '', GITHUB_TOKEN: '', FAKE_DIR: dir, TMPDIR: dir, ...env,
+    GH_TOKEN: '', GITHUB_TOKEN: '', FAKE_DIR: dir, TMPDIR: dir, WRITE_INTERVAL_SEC: '0', ...env,
   }
   const probe = spawnSync('/bin/sh', ['-c', 'command -v gh'], { env: e, encoding: 'utf8' })
   assert.equal(probe.stdout.trim(), join(bin, 'gh'), '偽 gh が PATH の先頭に解決されない')
@@ -315,3 +318,28 @@ contract('Step 9・よくある失敗: 分解の提案のみと紐付け失敗�
   assert.match(md, /作成済みで紐付けに失敗した sub-issue（Step 7/)
   assert.match(md, /判定が混ざる sub-issue を同じ親の下に作る/)
 }, [['分解の提案のみ（Step 7', '提案（Step 7'], ['作成済みで紐付けに失敗した sub-issue（Step 7', '失敗（Step 7'], ['判定が混ざる sub-issue を同じ親の下に作る', '別の失敗']])
+
+// ---- 書き込みの間隔（Issue #1086）----
+
+const isWrite = (c) => (c[0] === 'label' && c[1] === 'create') || (c[0] === 'issue' && c[1] === 'create') || (c[0] === 'api' && c.includes('POST'))
+
+for (const sh of [...BASHES, ...(HAS_ZSH ? [{ name: 'zsh', cmd: ['zsh', ['-f']] }] : [])]) {
+  test(`分解のフェンスは書き込み（ラベル作成・作成・POST）の直前に WRITE_INTERVAL_SEC 秒待ち、読み取りの前には待たない（${sh.name}）`, () => {
+    const r = run({ owner: 'owner:human', env: { WRITE_INTERVAL_SEC: '3', GH_LABEL_GET_RC: '1' }, shell: sh.cmd })
+    ok(r)
+    r.calls.forEach((c, i) => {
+      if (isWrite(c)) assert.deepEqual(r.calls[i - 1], ['sleep', '3'], `書き込み ${c.join(' ')} の直前に待ちが無い`)
+      if (c[0] === 'sleep') assert.ok(isWrite(r.calls[i + 1] ?? []), '待ちの後が書き込みでない')
+    })
+    assert.ok(r.calls.filter((c) => c[0] === 'sleep').length >= 4, 'phase ラベル・owner ラベル・作成・POST の 4 回')
+  })
+
+  test(`WRITE_INTERVAL_SEC が不正なら gh を呼ばずに止まる。0 は待たない（${sh.name}）`, () => {
+    for (const bad of ['abc', '-1', '1.5', '61', '100', '１', '001', '0x1']) {
+      failedBeforeGh(run({ env: { WRITE_INTERVAL_SEC: bad }, shell: sh.cmd }), bad)
+    }
+    const r = run({ env: { WRITE_INTERVAL_SEC: '0' }, shell: sh.cmd })
+    ok(r)
+    assert.ok(!r.calls.some((c) => c[0] === 'sleep'))
+  })
+}

@@ -126,7 +126,7 @@ function runBlock(block, tmp, preludeOpts) {
   const r = spawnSync('bash', [file], {
     cwd,
     encoding: 'utf8',
-    env: { PATH: process.env.PATH ?? '' },
+    env: { PATH: process.env.PATH ?? '', WRITE_INTERVAL_SEC: '0' },
   })
   if (r.error) throw r.error
   return { status: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }

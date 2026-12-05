@@ -85,7 +85,7 @@ const ghLog = (sb) => (existsSync(sb.log) ? readFileSync(sb.log, 'utf8').split('
 function run(sb, [name, fence, pre], skillDirValue, { shell = ['bash', '-c'], extraEnv = {} } = {}) {
   let f = name === 'Step 9' ? step9Fill(fence) : name === 'Step 7.5' ? step75Fill(fence) : fence
   f = fillSkillDir(f, skillDirValue)
-  const e = { PATH: `${sb.bin}:${process.env.PATH}`, HOME: join(sb.dir, 'home'), GH_CONFIG_DIR: join(sb.dir, 'ghconf'), GH_TOKEN: '', GITHUB_TOKEN: '', ...extraEnv }
+  const e = { PATH: `${sb.bin}:${process.env.PATH}`, HOME: join(sb.dir, 'home'), GH_CONFIG_DIR: join(sb.dir, 'ghconf'), GH_TOKEN: '', GITHUB_TOKEN: '', WRITE_INTERVAL_SEC: '0', ...extraEnv }
   const w = spawnSync('bash', ['-c', 'command -v gh'], { encoding: 'utf8', env: e }).stdout.trim()
   assert.equal(w, join(sb.bin, 'gh'), '偽 gh を指していない')
   // stdin がソケットだと bash は BASH_ENV を読まない（リモートシェルとみなす）ので、BASH_ENV を渡す検査では stdin を閉じる

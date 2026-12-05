@@ -71,7 +71,7 @@ function runZsh(fence, pre, kind, code) {
   const r = spawnSync(ZSH, ['-f', '-c', pre + fillArgs(fillSkillDir(fence, skillDir))], {
     cwd: join(dir, 'work'),
     encoding: 'utf8',
-    env: { PATH: `${bin}:/usr/bin:/bin`, GH_TOKEN: '', GITHUB_TOKEN: '', HOME: dir },
+    env: { PATH: `${bin}:/usr/bin:/bin`, GH_TOKEN: '', GITHUB_TOKEN: '', HOME: dir, WRITE_INTERVAL_SEC: '0' },
     timeout: 10000,
   })
   if (r.error) throw r.error

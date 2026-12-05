@@ -69,6 +69,8 @@ function shQuote(value) {
  *   JSON 本文を丸ごと差し替える（未指定なら通常の応答）
  * @param {string|null} [fixture.body] 対象 issue の本文（既定 null = 本文なし。Issue #921 の起票マーカーの検査に使う）
  * @param {*} [fixture.bodyRaw] 対象 issue の body キーの生の JSON 値（'omit' ならキーごと省く。body より優先）
+ * @param {number} [fixture.sleepFailFrom] 0 でない秒数の sleep（書き込みの間隔）を、この回数目から非ゼロで失敗させる（既定 0 = 失敗しない）。
+ *   0 秒の sleep（RECOVERY_RECHECK_DELAY_SEC=0）は何も記録せず成功する
  * @param {boolean} [fixture.newParentGetFail] 新親 GET を非ゼロ終了させる（存在しない番号の再現）
  * @param {string} [fixture.newParentRepo] 新親の repository_url の owner/repo（既定 'o/r' = 対象 issue と同一。'other/repo' で転送済み issue を再現）
  * @param {boolean} [fixture.newParentIsPullRequest] 新親 GET のレスポンスへ `.pull_request` を含める（issues API が PR も返す仕様の再現）
@@ -269,6 +271,17 @@ fi
 
   writeFileSync(ghPath, script)
   chmodSync(ghPath, 0o755)
+
+  // 書き込みの間隔の sleep。0 でない秒数だけを calls.log へ "sleep <秒>" として記録し、実時間は待たない
+  const sleepCountPath = join(dir, 'sleep_count')
+  writeFileSync(sleepCountPath, '0')
+  writeFileSync(join(dir, 'sleep'), `#!/bin/sh
+if [ "$1" = 0 ]; then exit 0; fi
+echo "sleep $1" >> ${shQuote(logPath)}
+n=$(cat ${shQuote(sleepCountPath)}); n=$((n + 1)); echo "$n" > ${shQuote(sleepCountPath)}
+if [ ${Number(f.sleepFailFrom ?? 0)} -gt 0 ] && [ "$n" -ge ${Number(f.sleepFailFrom ?? 0)} ]; then exit 1; fi
+exit 0
+`, { mode: 0o755 })
 
   return {
     dir,
