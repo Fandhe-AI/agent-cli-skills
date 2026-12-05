@@ -1059,7 +1059,8 @@ END {
 AWK
 
 cred_pending=0
-git_verdict=$(printf '%s\n' "$cmd" | awk "$GIT_AWK") || finish deny internal-error
+# awk は LC_ALL=C で動かす。UTF-8 ロケールの macOS awk は、マルチバイト文字の 1 バイトに正規表現を当てると異常終了するため。
+git_verdict=$(printf '%s\n' "$cmd" | LC_ALL=C awk "$GIT_AWK") || finish deny internal-error
 case "$git_verdict" in
   ok) : ;;
   ok-cred) cred_pending=1 ;;
@@ -1252,7 +1253,7 @@ norm_of() {
   # グローバルの pipefail は grep -q の SIGPIPE で fail-open になるため使わない）
   set -o pipefail
   printf '%s\n' "$1" \
-    | awk '{ if (sub(/\\$/, "")) printf "%s", $0; else print }' \
+    | LC_ALL=C awk '{ if (sub(/\\$/, "")) printf "%s", $0; else print }' \
     | tr '\n' ' ' \
     | sed -e 's/[$]{IFS}/ /g' -e 's/[$]IFS/ /g' \
     | tr -d "'\"" \
@@ -1292,7 +1293,7 @@ tokenized=$(tokenize_of "$norm") || finish deny internal-error
 # fail-closed に倒す。マージ系・REST / GraphQL 証拠・明示の書き込み判定は常に全体で行う
 # （merge-guard-hook.sh の segment_scan_text と同じ・Issue #537）。
 segment_scan_text() {
-  printf '%s\n' "$1" | awk '
+  printf '%s\n' "$1" | LC_ALL=C awk '
     BEGIN {
       n = split("grep egrep fgrep jq head tail sort uniq wc cut tr column cat", a, " ")
       for (k = 1; k <= n; k++) ok[a[k]] = 1
@@ -1372,7 +1373,7 @@ evidence() {
 # $1 が keep のとき ( ) { } ` $ < > をトークン文字として残し、それ以外は空白と同じ扱いにする。
 SEP_MARK=$'\001SEP'
 shell_tokens() {
-  printf '%s\n' "$cmd" | awk -v keep="$1" '
+  printf '%s\n' "$cmd" | LC_ALL=C awk -v keep="$1" '
     function flush() { if (have) print cur; cur = ""; have = 0 }
     { text = text $0 "\n" }
     END {
