@@ -78,3 +78,14 @@ test('結合: 合図の無い blocked と unrecoverable は再試行しない', 
 test('observeRetryWaitSeconds の型不正は起動時に止まる', async () => {
   await assert.rejects(runScript({ args: { ...BASE_ARGS, observeRetryWaitSeconds: -1 } }), /args\.observeRetryWaitSeconds/)
 })
+
+test('結合: 再試行したラウンドは blocked の判定を残さない（その後の終端は再試行なしと同じ status で、note に blocked の文が無い）', async () => {
+  const needsFix = { state: 'needs-fix', summary: 'CI 失敗' }
+  const retried = await runTree((k) => (k === 1 ? blocked({ observeFailed: true }) : needsFix), { maxFixes: 1 })
+  const plain = await runTree(() => needsFix, { maxFixes: 1 })
+  const a = entry(retried.result)
+  const b = entry(plain.result)
+  assert.equal(a.status, b.status)
+  assert.equal(a.strandedKind, b.strandedKind)
+  assert.doesNotMatch(a.note, /監視エージェントが blocked と判定/)
+})

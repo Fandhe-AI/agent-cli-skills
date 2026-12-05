@@ -8728,6 +8728,17 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
         lastUnresolvedComments = normalizeUnresolvedComments(m.unresolvedComments)
       }
     } else if (lastState === 'blocked') {
+      // 観測の失敗（gh の取得失敗）だけの blocked は、待って監視し直す（上限 OBSERVE_FAIL_RETRY_MAX。監視の回数は消費しない）。合図は monitor の observeFailed か、checks 封筒の取得失敗。この分岐の代入（lastBlockedReason・terminalReasonOverride・未解決の一覧）より前で判定し、再試行するラウンドは何も残さない。上限に届いたら従来どおり blocked（分類 observe-failed）で終える。 __OBSERVE_FAIL_RETRY__
+      const observeFailedBlock = normalizeBlockedReason(m?.blockedReason) === 'quality' && (m?.observeFailed === true || checksFetchError)
+      if (observeFailedBlock && observeFailRetries < OBSERVE_FAIL_RETRY_MAX) {
+        observeFailRetries++
+        logItem(item, `監視が観測の失敗で blocked を返した。${observeRetryWaitSeconds} 秒待って監視し直す（${observeFailRetries}/${OBSERVE_FAIL_RETRY_MAX} 回目）`)
+        if (observeRetryWaitSeconds > 0 && typeof setTimeout === 'function') await new Promise((r) => setTimeout(r, observeRetryWaitSeconds * 1000))
+        monitorsLeft++
+        // 救済ラウンドの予約は持ち越す（観測の失敗で救済枠を使い切らせない）
+        if (rescueRoundActive) rescueRoundPending = true
+        continue
+      }
       // monitor 自身の blocked 判定の分類（省略・enum 外は 'unrecoverable' へ倒す）。
       lastBlockedReason = normalizeBlockedReason(m?.blockedReason)
       logItem(item, `監視エージェントが blocked と判定（blockedReason: ${lastBlockedReason}）`)
@@ -8743,17 +8754,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
       }
       // 空/省略なら直前ラウンドの値を保持する。monitor 自身の blocked 判定理由を終端 note へ引き継ぐ（m.summary は非信頼データのため sanitize + capText を通す）。
       terminalReasonOverride = capText(`監視エージェントが blocked と判定: ${sanitize(m?.summary ?? '')}`)
-      // 観測の失敗（gh の取得失敗）だけの blocked は、待って監視し直す（上限 OBSERVE_FAIL_RETRY_MAX。監視の回数は消費しない）。合図は monitor の observeFailed か、checks 封筒の取得失敗。上限に届いたら従来どおり blocked（分類 observe-failed）で終える。 __OBSERVE_FAIL_RETRY__
-      if (lastBlockedReason === 'quality' && (m?.observeFailed === true || checksFetchError)) {
-        if (observeFailRetries < OBSERVE_FAIL_RETRY_MAX) {
-          observeFailRetries++
-          logItem(item, `監視が観測の失敗で blocked を返した。${observeRetryWaitSeconds} 秒待って監視し直す（${observeFailRetries}/${OBSERVE_FAIL_RETRY_MAX} 回目）`)
-          if (observeRetryWaitSeconds > 0 && typeof setTimeout === 'function') await new Promise((r) => setTimeout(r, observeRetryWaitSeconds * 1000))
-          monitorsLeft++
-          // 救済ラウンドの予約は持ち越す（観測の失敗で救済枠を使い切らせない）
-          if (rescueRoundActive) rescueRoundPending = true
-          continue
-        }
+      if (observeFailedBlock) {
         terminalStrandedKind = 'observe-failed'
         terminalReasonOverride = capText(`${terminalReasonOverride}（観測の失敗で ${OBSERVE_FAIL_RETRY_MAX} 回監視し直しても解消しなかった）`)
       }

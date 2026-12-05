@@ -8729,6 +8729,17 @@ H=UT(f.unresolvedComments)
 }
 }else if(n==='blocked'){
 
+const c=wQ(f?.blockedReason)==='quality'&&(f?.observeFailed===true||e)
+if(c&&D<E8){
+D++
+BV(a,`監視が観測の失敗で blocked を返した。${OM} 秒待って監視し直す（${D}/${E8} 回目）`)
+if(OM>0&&typeof setTimeout==='function')await new Promise((r)=>setTimeout(r,OM*1000))
+L++
+
+if(R)Q=true
+continue
+}
+
 E=wQ(f?.blockedReason)
 BV(a,`監視エージェントが blocked と判定（blockedReason: ${E}）`)
 
@@ -8743,17 +8754,7 @@ H=UT(f.unresolvedComments)
 }
 
 B=O2(`監視エージェントが blocked と判定: ${c0(f?.summary ?? '')}`)
-
-if(E==='quality'&&(f?.observeFailed===true||e)){
-if(D<E8){
-D++
-BV(a,`監視が観測の失敗で blocked を返した。${OM} 秒待って監視し直す（${D}/${E8} 回目）`)
-if(OM>0&&typeof setTimeout==='function')await new Promise((r)=>setTimeout(r,OM*1000))
-L++
-
-if(R)Q=true
-continue
-}
+if(c){
 C='observe-failed'
 B=O2(`${B}（観測の失敗で ${E8} 回監視し直しても解消しなかった）`)
 }
