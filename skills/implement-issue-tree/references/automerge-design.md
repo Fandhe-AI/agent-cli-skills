@@ -573,6 +573,17 @@ fix では直せない理由で止まる PR が、fix の回数を空費した�
 - **入力から外す**: 記録済みと未記録が混ざるときは、記録済みのスレッドを fix の入力（`finding.unresolvedComments`）から外し、外した threadId だけをプロンプトに示す。
 - **信頼境界**: 記録は fix の自己申告なので、止める向きにだけ使う。monitor・merge-exec には従来どおり渡さない。P0/P1・セキュリティを対象外にしない方針は fix の手順にあり、ホストは重要度を読まない。
 
+### 観測の失敗の再試行（`args.observeRetryWaitSeconds`）
+
+- **背景**: 監視中に gh の check-runs の取得が続けて失敗すると、監視エージェントが `blocked` を返し、その PR はそのランで止まった。
+- **合図**: monitor の `blocked` / `quality` に、`observeFailed: true`（観測コマンドの取得失敗だけが理由。自己申告）が付くか、手順 2 の checks 封筒が取得失敗（`err:1`。照合を通ったスクリプトの出力）だった。
+- **動き**: `observeRetryWaitSeconds`（既定 60 秒）待ってから同じランの中で監視し直す。回数は `OBSERVE_FAIL_RETRY_MAX`（2）で、監視の回数（`monitorsLeft`）は消費しない。救済ラウンドの予約は持ち越す。上限に届いたら従来どおり `blocked` で終え、分類 `observe-failed` を返す。`unrecoverable`・`unbound` は再試行しない。
+- **信頼境界**: 合図が偽でも、監視を最大 2 回余分に回すだけ（マージ判定には関わらない）。
+
+### open のまま残った PR の分類（`strandedPrs`）
+
+Merge ループの終端（`failMergeTerminal`）は分類を固定語彙の 1 欄 `strandedKind`（`base-red` / `out-of-scope-threads` / `fix-budget-exhausted` / `observe-failed`。どれでもなければ `''`）として状態ファイルへ書き、monitoring 再開の同期で `''` に戻す。チェック名・URL・理由などの自由文は欄にせず、note と返却値にだけ載せる（読込エージェントの書き写しを増やして照合に落ちないようにするため。note を射影から外した理由と同じ）。終了時は、開始時の状態ファイルの記録に、このランで書けた `status` / `pr` / `strandedKind` の写し（`updateStateDetailed` と終了時の一括書き込みが成功した patch だけ）を重ね、merged / closed でない PR を返却値 `strandedPrs` に入れる。状態ファイルに `pr` が無い未監視の PR（`unmonitoredPrs`）も含める。`notifyBlocked: true` のルート issue へのコメントには番号と固定の分類だけを載せる。
+
 ## opt-in テスト実行記録ゲート（Issue #495）
 
 `#[ignore]` 付きテストや opt-in の e2e ターゲットのように既定の CI・テストでは走らないテストを

@@ -832,6 +832,15 @@ function parseMaxFixes(raw) {
   throw new Error('args.maxFixes は 1〜20 の整数で指定すること（省略時 6。Review と Merge の fix の合計回数の上限）')
 }
 const maxFixes = parseMaxFixes(argOf('maxFixes'))
+// 監視が観測の失敗（gh の取得失敗）だけで blocked を返したとき、監視し直す前に待つ秒数（0〜600 の整数。省略時 60）。回数の上限は OBSERVE_FAIL_RETRY_MAX
+function parseObserveRetryWaitSeconds(raw) {
+  if (raw == null) return 60
+  if (isInt(raw) && raw >= 0 && raw <= 600) return raw
+  throw new Error('args.observeRetryWaitSeconds は 0〜600 の整数で指定すること（省略時 60。観測の失敗で監視し直す前に待つ秒数）')
+}
+const observeRetryWaitSeconds = parseObserveRetryWaitSeconds(argOf('observeRetryWaitSeconds'))
+// 観測の失敗で監視し直す回数の上限（Merge ループ 1 回あたり）。上限に届いたら従来どおり blocked（分類 observe-failed）で終える
+const OBSERVE_FAIL_RETRY_MAX = 2
 // 残置 worktree 上限ゲートの既定値（Issue #348。linked worktree は working tree 分のみ消費・実測 ≈ 3.4 MB/件）。件数軸は配布先サイズ依存のためバイト軸と OR 評価で併用する（安全側）。
 const DEFAULT_MAX_RESIDUAL_WORKTREES = 100
 // バイト軸を maxResidualWorktreeBytes: 0 で明示オプトアウトし件数軸未指定の場合のみ、件数軸を安全側の旧既定値へ自動的に引き下げる（parseMaxResidualWorktrees の bytesAxisDisabled 引数）。
@@ -2688,6 +2697,8 @@ const MERGE_SCHEMA = obj(['state', 'summary'], {
     changedFiles: { type: 'array', maxItems: 200, items: { type: 'string', maxLength: 300 }, description: '同 compare の .files[].filename' },
     // base 側の失敗のゲートの起動の合図（自己申告。ホストは名前を採らず、observe-pr.sh --mode failed-checks の封筒で数え直す）
     failedChecks: { type: 'array', maxItems: 20, items: { type: 'string', maxLength: 100 }, description: 'needs-fix のとき、失敗したチェックの名前（手順 3c）' },
+    // 観測の失敗の再試行の合図（自己申告。立っていても再監視の回数は OBSERVE_FAIL_RETRY_MAX で有界）
+    observeFailed: boolD('観測コマンドの取得失敗（err が 1・非 0 終了・JSON なし）だけを理由に blocked を返すとき true'),
     baseFailureSuspected: boolD('needs-fix のとき、失敗が PR の変更と無関係に base 側で起きているとみられれば true（手順 3c）'),
   })
 
@@ -6185,6 +6196,7 @@ function monitorPrompt(item, impl, externalApps, externalChecksConfirmed, client
       ? `6. CI 全 green（pending/failure 0 件）・外部チェック指摘なし・未解決レビューコメントなし・required context の不足 0 件の実測（手順 3g。取得不能のまま ready にしない）の全条件が揃ったら state: ready を返して終了する（マージ・イシュークローズは自ら実行しない。本ランは autoMerge opt-in のため、後続のマージ実行エージェントが checks・HEAD sha・未解決スレッド数・外部チェック起動を独立に再検証したうえで squash merge を実行する）。summary には確認した全チェックの結論件数・未解決スレッド数を実測値として書き、「PR #${impl.prNumber} はマージ条件充足（後続エージェントが独立再検証のうえマージを実行する）」と明記する。`
       : `6. CI 全 green（pending/failure 0 件）・外部チェック指摘なし（または外部チェックなし確定）・未解決レビューコメントなしの全条件が揃ったら state: ready を返して終了する（マージ・イシュークローズは実行しない。本ランでは新規マージを行わないため、後続エージェントは checks・HEAD sha・未解決スレッド数の独立再検証とマージ済み PR のクローズ回復のみを行う）。summary には確認した全チェックの結論件数・未解決スレッド数を実測値として書く。本ランは自動マージ無効（autoMerge: true + externalChecks 確定 + 全 App の信頼済み context 宣言の opt-in ではない）のため、ready 返却後も新規マージはホスト側ゲートにより実行されない。summary には「PR #${impl.prNumber} はマージ可能状態で停止（マージは GitHub 上で人間が行う）」と明記する。`,
     `7. state: timeout を返してよいのは「チェックが 1 件以上存在し、それが pending（queued / in_progress）のまま監視上限に達した場合」${clientMergeActive ? '、および手順 3g で待機後も required context が不足し 3e 相当の再判定にも当たらない場合（取得不能は timeout ではなく手順 3g の blocked / "quality"）' : ''}だけに限定する（Issue #479）。チェック総数が 0 件のまま上限へ達した場合は timeout を返さず、手順 3e の判定（state: conflicting、または ${BLOCK_Q}）を返す — ホストは checksTotal: 0 の timeout を受理しない。timeout を返すときは checksTotal に状態 1 の総数（1 以上）を入れる。状態 2 は timeout を返さず手順 3e、状態 3 は blocked / "quality"。自力で解決できない事象（state を blocked と判断する場合）は blockedReason を必ず付与し（手順 1 の PR 照合不成立に限り "unbound"、再監視・再実行で解消し得るなら "quality"、PR が CLOSED 等で回復し得ないなら "unrecoverable"。判断できない場合は "unrecoverable"）、その時点の残存 unresolved スレッドを summary だけでなく unresolvedComments 配列側の該当要素（{ threadId, text, url }）にも【残存未解決】マーカー付きで列挙して返す（呼び出し元は summary より unresolvedComments 配列を優先するため、配列側にマーカーがないと記録が失われる）。`,
+    '観測コマンドの取得失敗だけを理由に blocked を返すときは observeFailed: true を付ける（ホストが待って監視し直す）。',
     '返却: state / summary / headSha（手順 1 で取得した 40 桁の HEAD sha。state: ready のとき必須） / blockedReason（state: blocked のとき必須。"quality"・"unrecoverable"、手順 1 の PR 照合不成立に限り "unbound"。省略・enum 外はホスト側で "unrecoverable" として扱われ、次回実行時の自動再開対象から外れる） / unresolvedComments（未解決スレッドがある場合、{ threadId, text, url, path } の配列。url・path は取得できた場合のみ） / checksTotal（手順 2 で取得した HEAD sha に対するチェック総数 = check-run + commit status の合計。確定値が得られた場合のみ返し、取得失敗時は省略する。timeout を返す場合は状態 1 の総数で 1 以上） / compareStatus・changedFiles（手順 1b の結果。resolve (b) の許可判定専用）。マージ可否の判定は手順 3〜6 で自ら収集した証拠のみで行う。',
   ].join('\n')
 }
@@ -8544,6 +8556,8 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
   let terminalReasonOverride = ''
   // ループ退出後の終端（choke point）が状態ファイルへ書く分類（STRANDED_KINDS の 1 語か ''）。fix の上限・観測の失敗の終端で立てる
   let terminalStrandedKind = ''
+  // 観測の失敗で監視し直した回数（上限 OBSERVE_FAIL_RETRY_MAX）
+  let observeFailRetries = 0
   // blocked の再開可否分類（Issue #142）。'quality' = 再監視で解消し得る / 'unrecoverable' = 回復し得ない。終端 status を決める唯一の分類根拠。既定は fail-safe 側の 'unrecoverable'。
   let lastBlockedReason = 'unrecoverable'
   const dispatchExec = (reason) => { ({ lastState, lastBlockedReason } = classifyMergeExecDispatch(reason, lastBlockedReason)) }
@@ -8642,6 +8656,8 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
       : null
     if (seededConflictRound) logItem(item, `push 直後の CI 起動確認が CONFLICTING を報告、base 取り込みへ直行する`)
     lastObservedHead = ''
+    // 今ラウンドの checks 封筒が取得失敗（err:1）だったか（観測の失敗の再試行の合図。スクリプトの出力が根拠）
+    let checksFetchError = false
     let m = null
     if (seededConflictRound) {
       m = seededMonitorResult
@@ -8659,6 +8675,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
       const checksApplied = applyChecksObservation(m, [observeNonces[monitorAttempt.n === 2 ? 1 : 0], `${observeNonces[monitorAttempt.n === 2 ? 1 : 0]}w`], sha256Hex(observeInputText({ mode: 'checks', pr: impl.prNumber })))
       m = checksApplied.result
       lastObservedHead = checksApplied.head
+      checksFetchError = checksApplied.reason === 'fetch-error'
       if (checksApplied.reason && checksApplied.claimed !== undefined) {
         warnItem(item, `監視エージェントの checksTotal（${String(checksApplied.claimed).slice(0, 12)}）を採用しない（checksObservation: ${checksApplied.reason}）。checksTotal を省略する`)
       }
@@ -8720,6 +8737,20 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
       }
       // 空/省略なら直前ラウンドの値を保持する。monitor 自身の blocked 判定理由を終端 note へ引き継ぐ（m.summary は非信頼データのため sanitize + capText を通す）。
       terminalReasonOverride = capText(`監視エージェントが blocked と判定: ${sanitize(m?.summary ?? '')}`)
+      // 観測の失敗（gh の取得失敗）だけの blocked は、待って監視し直す（上限 OBSERVE_FAIL_RETRY_MAX。監視の回数は消費しない）。合図は monitor の observeFailed か、checks 封筒の取得失敗。上限に届いたら従来どおり blocked（分類 observe-failed）で終える。 __OBSERVE_FAIL_RETRY__
+      if (lastBlockedReason === 'quality' && (m?.observeFailed === true || checksFetchError)) {
+        if (observeFailRetries < OBSERVE_FAIL_RETRY_MAX) {
+          observeFailRetries++
+          logItem(item, `監視が観測の失敗で blocked を返した。${observeRetryWaitSeconds} 秒待って監視し直す（${observeFailRetries}/${OBSERVE_FAIL_RETRY_MAX} 回目）`)
+          if (observeRetryWaitSeconds > 0 && typeof setTimeout === 'function') await new Promise((r) => setTimeout(r, observeRetryWaitSeconds * 1000))
+          monitorsLeft++
+          // 救済ラウンドの予約は持ち越す（観測の失敗で救済枠を使い切らせない）
+          if (rescueRoundActive) rescueRoundPending = true
+          continue
+        }
+        terminalStrandedKind = 'observe-failed'
+        terminalReasonOverride = capText(`${terminalReasonOverride}（観測の失敗で ${OBSERVE_FAIL_RETRY_MAX} 回監視し直しても解消しなかった）`)
+      }
       // 構成未確定のランでは再実行手順を必ず添える（監視 summary が要点を落としても人間が次の行動を取れるように）。context 未宣言も同様（autoMerge opt-in ランに限る）。
       if (!externalChecksConfirmed) {
         terminalReasonOverride = `${terminalReasonOverride}。${EXTERNAL_CHECKS_UNCONFIRMED_REASON}`

@@ -351,6 +351,7 @@ jq '{hw: .perWorktreeByteReserveHighWater, v: .perWorktreeByteReserveHighWaterVe
 | `base-red` | 同じ名前のチェックが同じランの 2 件以上の PR で落ちた（base 側の失敗とみた）。fix を呼ばずに止め、新規着手も控えた | base の CI を直す（依存の更新など、承認が要る変更を含む）。PR ごとの変更による同名チェックの失敗（誤検知）なら `args.baseRedGate: false` で再実行する |
 | `out-of-scope-threads` | 未解決スレッドが、fix が対象外と記録したものだけになった | `threads` の URL と理由を読み、対象外でよければ返信して resolve する。直すなら直して push する |
 | `fix-budget-exhausted` | fix の回数が上限（`args.maxFixes`）に届いた | PR を確かめ、人が直すか、`args.maxFixes` を上げて再実行する（保存済みの `fixCount` は引き継がれる）。`failed` の項目は monitoring から再開しない（Recover へ進む） |
+| `observe-failed` | 監視が観測の失敗（gh の取得失敗）で止まり、`args.observeRetryWaitSeconds` 待って 2 回監視し直しても解消しなかった | GitHub の障害・API の残量・認証を確かめ、解消してから再実行する |
 | `other` | 上のどれでもない（監視の中断・halt・照合不成立など） | `done` の note と終了ログで理由を確かめる |
 
 ### 状態ファイルが壊れている場合
