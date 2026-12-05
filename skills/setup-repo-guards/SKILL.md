@@ -638,7 +638,7 @@ REPOS_EOF_7f3a9c
 | `merge` | `allow_squash_merge` 等 5 項目 | 旧 `GET repos/{repo}` のマージ設定に相当 |
 | `sweep` | branch target の Repository ruleset ごとに `name`・`enforcement`・`bypass`・`strict`・`total`・`unbound` | 手順 A の出力と同じ。`strict` は false、`bypass` は 0、`unbound` は空かつ `total >= 1` が green |
 | `rest_fallback` | `org-ruleset`（組織 ruleset）・`unknown-source` | `org-ruleset` は下の REST（完全なコマンド）で読む。`unknown-source` は手動確認 |
-| `classic` | `none` / `present` / `unknown` | `none`（ADMIN で rule なし）は classic BP なし。`unknown`（rule が見えず非 ADMIN。未保護と不可視を区別できない）は green と扱わない。`present` と `unknown` のリポジトリだけ下の REST で読み、200 は内容を判定する。404 は `present` なら classic BP なしだが、`unknown` では未保護と断定せず判定不能として報告する（strict・unbound の検査を省略しない）。他の status も判定不能 |
+| `classic` | `none` / `present` / `unknown` | `none`（ADMIN で rule なし）は classic BP なし。`unknown`（rule が見えず非 ADMIN。未保護と不可視を区別できない）は green と扱わない。`present` と `unknown` のリポジトリだけ下の REST で読み、200 は内容を判定する。404 は `present` でも `unknown` でも「classic BP なし」と断定せず判定不能として報告する（権限不足と不存在を区別できない。strict・unbound の検査を省略しない）。他の status も判定不能 |
 
 ```bash
 # rest_fallback が org-ruleset の ruleset だけ: 組織 ruleset を REST で読み 3 軸（strict・bypass・unbound）を判定する
@@ -665,7 +665,7 @@ code=$(gh api -i "repos/${repo}/branches/${db_enc}/protection" 2>/dev/null | awk
 case "${code}" in
   200) gh api "repos/${repo}/branches/${db_enc}/protection" --jq \
          '{strict: (if .required_status_checks == null then "none" else .required_status_checks.strict end), unbound: [.required_status_checks.checks[]? | select(.app_id == null) | .context]}' ;;
-  404) echo "404: scan の classic が none/present なら classic BP なし。unknown なら不可視の可能性があり判定不能（green と扱わない）（${db}）" ;;
+  404) echo "404: present でも unknown でも判定不能（Administration: read の権限不足と不存在を区別できない。classic BP なしとも green とも扱わない）（${db}）" ;;
   *)   echo "判定不能 (HTTP ${code:-?}) — Administration: read 権限を確認。green と扱わない" ;;
 esac
 ```
