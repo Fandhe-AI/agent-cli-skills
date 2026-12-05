@@ -163,16 +163,25 @@ function openq(line,  i, n, c, d, s, p) {
 }
 function bsend(line) { return match(line, /\\+$/) && RLENGTH % 2 == 1 }
 function after(line) { return substr(line, index(line, "*/") + 2) }
-# sh の行から、ヒアドキュメントを始めない区間を除く: 行頭か空白の後の # からの行末コメントと、同じ行で閉じた算術 ((…))（"…" の中の $((…)) を含む。() に置き換える）。
-# 引用符と ${…} の中のその他は除かない（"$(cat <<EOF" を追うため）。閉じない引用符・((・${ は残す（迷えば残す）。
-function shcode(line,  i, j, n, c, s, o) {
-  n = length(line); s = ""; o = ""
+# sh の行から、ヒアドキュメントを始めない区間を除く。迷う形は除かない（除かなければ従来どおり、本文を残す側に倒れる）。
+# - 行末コメント: 引用符・( )・[[ ]]・${ } の外で、行頭か空白の後の # から
+# - 算術: arith() が確定した ((…))（"…" の中の $((…)) を含む）を () に置き換える
+# - ${…} の中に $・{・引用符・` ・\ があれば入れ子を追えないので、行をそのまま返す
+function shcode(line,  i, j, n, c, s, o, pd, bk) {
+  n = length(line); s = ""; o = ""; pd = 0; bk = 0
   for (i = 1; i <= n; i++) {
     c = substr(line, i, 1)
     if ((s == "" || (s == "\"" && substr(line, i - 1, 1) == "$")) && c == "(" && (j = arith(line, i))) { o = o "()"; i = j; continue }
-    if (s == "") {
+    if (s == "}") {
+      if (index("${\"`\\\047", c)) return line
+      if (c == "}") s = ""
+    } else if (s == "") {
       if (c == "\\") { o = o substr(line, i, 2); i++; continue }
-      if (c == "#" && (i == 1 || substr(line, i - 1, 1) ~ /[[:space:]]/)) return o
+      if (c == "#" && pd == 0 && bk == 0 && (i == 1 || substr(line, i - 1, 1) ~ /[[:space:]]/)) return o
+      if (c == "(") pd++
+      else if (c == ")") pd--
+      else if (substr(line, i, 2) == "[[") bk++
+      else if (substr(line, i, 2) == "]]") bk--
       if (c == "\047") s = (substr(line, i - 1, 1) == "$") ? "\001" : c
       else if (c == "\"") s = c
       else if (c == "{" && substr(line, i - 1, 1) == "$") s = "}"
@@ -182,12 +191,17 @@ function shcode(line,  i, j, n, c, s, o) {
   }
   return o
 }
-# i 文字目からの (( が同じ行で算術として閉じれば、閉じの )) の 2 文字目の位置を返す。違えば 0。
+# i 文字目からの (( が算術と確定すれば、閉じの )) の 2 文字目の位置を返す。違えば 0。
 # bash と同じく、2 つ目の ( に対応する ) の直後が ) のときだけ算術とする（`((cat <<EOF); (cmd))` は二重サブシェル）。
+# 中身は英数字・空白・算術の演算子だけを許す（引用符・;・$( 等があれば確定しない）。
 function arith(line, i,  j, n, c, d) {
   if (substr(line, i, 2) != "((") return 0
   n = length(line); d = 1
-  for (j = i + 2; j <= n; j++) { c = substr(line, j, 1); if (c == "(") d++; else if (c == ")" && --d == 0) break }
+  for (j = i + 2; j <= n; j++) {
+    c = substr(line, j, 1)
+    if (!(c ~ /[[:alnum:]]/ || index(" \t_+*/%<>=!&|^~?:,.#@[]{}()$-", c)) || substr(line, j, 2) == "$(") return 0
+    if (c == "(") d++; else if (c == ")" && --d == 0) break
+  }
   return (j < n && substr(line, j + 1, 1) == ")") ? j + 1 : 0
 }
 # コード行の後続追跡（引用符・ヒアドキュメント・バッククォート）。継続行（V）にも同じ追跡を適用する。
