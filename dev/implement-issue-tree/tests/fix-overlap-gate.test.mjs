@@ -98,7 +98,7 @@ test('fix の固定文: 受け入れ条件の文が UNTRUSTED 境界より前の
 test('ゲートの位置: fixCount の上限判定の後・fix の起動の前に 1 か所。起点は pushed のラウンドだけ記録する', () => {
   assert.equal(driverPart.split('__SAME_LINE_GATE__').length, 2)
   const gate = driverPart.indexOf('__SAME_LINE_GATE__')
-  const cap = driverPart.lastIndexOf('if (fixCount >= 6) {', gate)
+  const cap = driverPart.lastIndexOf('if (fixCount >= maxFixes) {', gate)
   assert.ok(cap > 0 && cap < gate, '上限判定の後')
   assert.ok(driverPart.indexOf('label: `fix:#${item.number}`', gate) > gate, 'fix 起動の前')
   assert.match(driverPart, /fixRangeFrom = f\.pushed === true \? lastObservedHead : ''/)

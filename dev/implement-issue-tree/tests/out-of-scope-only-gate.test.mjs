@@ -51,7 +51,7 @@ test('withoutRecordedOutOfScope: 記録済みを外し、外した id を skippe
 test('駆動部: ゲートは fixCount の上限判定より前・fix 起動の前に 1 か所', () => {
   assert.equal(driverPart.split('__OUT_OF_SCOPE_ONLY_GATE__').length, 2)
   const gate = driverPart.indexOf('__OUT_OF_SCOPE_ONLY_GATE__')
-  assert.ok(driverPart.indexOf('if (fixCount >= 6) {', gate) > gate, '上限判定より前')
+  assert.ok(driverPart.indexOf('if (fixCount >= maxFixes) {', gate) > gate, '上限判定より前')
   assert.ok(driverPart.indexOf('label: `fix:#${item.number}`', gate) > gate, 'fix 起動の前')
   assert.match(driverPart, /failMergeTerminal\(capText\(oosReason\), 'blocked', 'out-of-scope-threads', \{ threads \}\)/)
 })

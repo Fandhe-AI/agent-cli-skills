@@ -825,6 +825,13 @@ function parseMaxBaseMerges(raw) {
   throw new Error('args.maxBaseMerges は 0〜10 の整数で指定すること（省略時 3。0 で自動 base 取り込みを無効化。Issue #441）')
 }
 const maxBaseMerges = parseMaxBaseMerges(argOf('maxBaseMerges'))
+// fix の回数の上限（Review ループと Merge ループで共有する fixCount の上限）。省略時 6。マージゲートの入力ではないが、誤記を黙って既定へ読み替えないよう型不正は throw する。上限に届いた PR は分類 fix-budget-exhausted で返す（strandedPrs）
+function parseMaxFixes(raw) {
+  if (raw == null) return 6
+  if (isInt(raw) && raw >= 1 && raw <= 20) return raw
+  throw new Error('args.maxFixes は 1〜20 の整数で指定すること（省略時 6。Review と Merge の fix の合計回数の上限）')
+}
+const maxFixes = parseMaxFixes(argOf('maxFixes'))
 // 残置 worktree 上限ゲートの既定値（Issue #348。linked worktree は working tree 分のみ消費・実測 ≈ 3.4 MB/件）。件数軸は配布先サイズ依存のためバイト軸と OR 評価で併用する（安全側）。
 const DEFAULT_MAX_RESIDUAL_WORKTREES = 100
 // バイト軸を maxResidualWorktreeBytes: 0 で明示オプトアウトし件数軸未指定の場合のみ、件数軸を安全側の旧既定値へ自動的に引き下げる（parseMaxResidualWorktrees の bytesAxisDisabled 引数）。
@@ -1174,7 +1181,7 @@ function bumpPathRounds(entries, comments) {
   }
   return { entries: next, dropped }
 }
-// saved.pathRounds（{ pr, entries }）の復元バリデーション。保存時の PR と saved.pr が一致するときだけ受理し（PR の作り直しで別 PR の値を拾わない）、path と整数の rounds を検証する（rounds は fix の総数上限 6 へ収める）。表示専用でマージ・停止の判定には使わない。
+// saved.pathRounds（{ pr, entries }）の復元バリデーション。保存時の PR と saved.pr が一致するときだけ受理し（PR の作り直しで別 PR の値を拾わない）、path と整数の rounds を検証する（rounds は fix の総数上限 maxFixes へ収める）。表示専用でマージ・停止の判定には使わない。
 function restorePathRounds(saved) {
   const p = saved?.pathRounds
   if (!p || typeof p !== 'object' || !isInt(p.pr) || p.pr !== saved.pr || !Array.isArray(p.entries)) return []
@@ -1182,7 +1189,7 @@ function restorePathRounds(saved) {
   for (const e of p.entries) {
     if (out.length >= PATH_ROUNDS_MAX) break
     if (!e || !isHistoryPath(e.path) || !isInt(e.rounds) || out.some((o) => o.path === e.path)) continue
-    out.push({ path: e.path, rounds: Math.min(6, Math.max(1, e.rounds)) })
+    out.push({ path: e.path, rounds: Math.min(maxFixes, Math.max(1, e.rounds)) })
   }
   return out
 }
@@ -7773,7 +7780,7 @@ async function runImplement(item) {
   // 保存済み fixCount は monitor ループからの正常再開時のみ引き継ぐ。impl からやり直す場合は新 PR のため 0 にリセット（旧 fixCount を引き継ぐと fix が走る前に上限到達しうる）。
   const savedFixCount =
     isResumeFromMonitoring && isInt(saved.fixCount)
-      ? Math.min(Math.max(saved.fixCount, 0), 6)
+      ? Math.min(Math.max(saved.fixCount, 0), maxFixes)
       : 0
   // fixCount と同じ理由で base 取り込み回数（baseMergeCount）も正常再開時のみ引き継ぐ（Issue #441。独立予算のため fixCount とは別に永続化・クランプする）。
   const savedBaseMergeCount =
@@ -8290,8 +8297,8 @@ async function runImplement(item) {
         }
         break
       }
-      if (fixCount >= 6) {
-        const reason = `Review ループで修正上限（6 回）に到達した: ${sanitize(lastReviewSummary)}`
+      if (fixCount >= maxFixes) {
+        const reason = `Review ループで修正上限（${maxFixes} 回）に到達した: ${sanitize(lastReviewSummary)}`
         // push 前のため pr: 0 のまま記録する（PR 未作成）
         await updateState(item.number, { status: 'failed', pr: 0, fixCount, note: reason })
         recordFailure({ issue: item.number, reason })
@@ -8535,6 +8542,8 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
   let mergedButIssueOpen = false
   // 終端 note の基底文言の上書き値（空文字なら汎用文言）。停止理由が追えない終端で使う。 lastUnresolvedInfo に一般的な停止理由を混ぜると未解決コメントとして誤記録されるため別変数。
   let terminalReasonOverride = ''
+  // ループ退出後の終端（choke point）が状態ファイルへ書く分類（STRANDED_KINDS の 1 語か ''）。fix の上限・観測の失敗の終端で立てる
+  let terminalStrandedKind = ''
   // blocked の再開可否分類（Issue #142）。'quality' = 再監視で解消し得る / 'unrecoverable' = 回復し得ない。終端 status を決める唯一の分類根拠。既定は fail-safe 側の 'unrecoverable'。
   let lastBlockedReason = 'unrecoverable'
   const dispatchExec = (reason) => { ({ lastState, lastBlockedReason } = classifyMergeExecDispatch(reason, lastBlockedReason)) }
@@ -8553,7 +8562,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
   // 現在追跡中の worktree パス。Merge ループ開始時点の最新値を呼び出し元から受け取り、以降は最後の fix の worktreePath を常に最新に保つ。merged 時・fix 時の削除対象として使用する
   let currentWorktreePath = initialWorktreePath ?? impl.worktreePath ?? ''
   // 監視は timeout 再試行を含め 7 回まで。fix は最大 6 回で、push 後は必ず 1 回以上の再監視を確保する（push した fix が再監視されないままループ終了しないように）
-  let monitorsLeft = 7
+  let monitorsLeft = Math.max(7, maxFixes + 1)
   // Issue #479: 直前の push（pr-create / Merge ループの fix）の CI 起動確認が
   // mergeableAfterPush: 'CONFLICTING' を報告したときに立つ一発限りの分岐ヒント。次ラウンドの monitor を起動せず conflicting 分岐（base 取り込み）へ直行させる。コンフリクト PR は pull_request トリガの check-run が構造的に 0 件になり、monitor を回しても待つだけで収束しないため。値はエージェントの自己申告でありマージ判定には一切使わない（信頼境界: 誤申告の最悪ケースは baseMergeCount を 1 消費するだけで maxBaseMerges により有界。
   // expectedRepo 未確定ガード・上限到達時の quality+blocked 終端もそのまま効く）。立てられる回数も pr-create 1 回 + fix 回数（<= 6）に有界。
@@ -9209,7 +9218,9 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
         return await failMergeTerminal(capText(oosReason), 'blocked', 'out-of-scope-threads', { threads })
       }
       finding = withoutRecordedOutOfScope(finding, seenOutOfScopeThreadIds)
-      if (fixCount >= 6) {
+      if (fixCount >= maxFixes) {
+        // 上限に届いた PR は分類 fix-budget-exhausted で返す（strandedPrs。終端の choke point が状態ファイルへ書く）
+        terminalStrandedKind = 'fix-budget-exhausted'
         // 修正上限到達時の再開可否は「上限到達時点で観測していた状態」で決める（'blocked' 上書き前に分類）。'unresolved-comments' は人間の resolve で進めるため 'quality'、'needs-fix' は予算が尽き再開しても即 blocked の繰り返しのため 'unrecoverable' へ倒す。
         lastBlockedReason = lastState === 'unresolved-comments' ? 'quality' : 'unrecoverable'
         lastState = 'blocked'
@@ -9229,7 +9240,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
           return await failMergeTerminal(capText(slReason), 'blocked')
         }
       }
-      log(`PR #${impl.prNumber} に修正が必要（${lastState}）、修正エージェントを起動する（${fixCount + 1}/6 回目）`)
+      log(`PR #${impl.prNumber} に修正が必要（${lastState}）、修正エージェントを起動する（${fixCount + 1}/${maxFixes} 回目）`)
       const oldWorktreePath = currentWorktreePath
       // Merge ループの fix は push が必要（pushAfterFix: true）。finding は監視結果（既定）または merge-exec の不一致検出時の合成結果。resolve (b) 許可リストは同じ finding から算出（#430）。
       const permittedNoPushResolveIds = computePermittedNoPushResolveIds(resolveProof, finding?.unresolvedComments)
@@ -9459,7 +9470,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
     if (lastState === 'blocked') {
       logItem(item, `blocked 終端の分類 — blockedReason: ${lastBlockedReason} → status: ${terminalStatus}（${terminalStatus === 'blocked' ? '次回実行で monitoring 再開の対象' : '再開対象外。halt カウント対象'}）`)
     }
-    return await failMergeTerminal(baseReason, terminalStatus)
+    return await failMergeTerminal(baseReason, terminalStatus, terminalStrandedKind)
   }
   return true
 }
