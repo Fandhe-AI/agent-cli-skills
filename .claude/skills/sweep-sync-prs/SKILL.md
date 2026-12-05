@@ -56,7 +56,7 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
 - 待機には Monitor かバックグラウンドの `until` ループを使い、フォアグラウンドで sleep しない。
 - zsh では未クォートの展開が単語分割されない。ループで複数の値を渡すときは `set -- $x` ではなく `read -r a b` で分割する。
 - `gh api` のエラーは stdout に出る。存在の判定は終了コードか HTTP status で行う。
-- GitHub API は REST と GraphQL で枠が別。読み取りは GraphQL に寄せ、REST のループの前は残量ゲート（閾値 500）を通す。rate limit の 403・429 は判定不能に倒す。詳細は `references/api-budget.md`。
+- GitHub API は REST と GraphQL で枠が別。読み取りは GraphQL に寄せ、REST のループの前は残量ゲート（閾値 500）を通す。待機ループは条件付きリクエスト（`cond_get`）にする。rate limit の 403・429 は判定不能に倒し、不通過・run なしに数えない。詳細は `references/api-budget.md`。
 - サブエージェントの「PR を作った」報告は捏造があり得る。`gh pr view` で実在を確かめる。
 - 外部 API を叩くサブエージェントへの指示、秘密情報・メールアドレスの扱いは「注意事項」に従う。
 
@@ -98,15 +98,17 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
    done
    ```
    取得件数が limit に達したリポは「打ち切りの可能性あり」として報告に載せ、`--limit` を増やすか `--search "head:chore/skills-update-"` で絞って取り直す。補助として全体検索（`gh search prs --owner Fandhe-AI --state open --head chore/skills-update- --limit 1000`）を併用してもよいが、結果が 1000 件に達したら期間やリポで分割して取り直す。補助の結果だけで「0 件」と判定しない。
-3. 各リポの同期 workflow の最新 run。workflow 名はここで 1 か所だけ定義し、Step 7 と `references/triage.md` でも同じ定義を使う。
+3. 各リポの同期 workflow の最新 run。workflow 名はここで 1 か所だけ定義し、Step 7 と `references/triage.md` でも同じ定義を使う。ループの前に `rate_wait_secs core $((3 * リポ数 + 500))`（`references/api-budget.md` 6・10）を通し、`unknown` なら取得を始めない。取得が失敗したリポ（rate limit を含む）は判定不能として再試行リストへ入れる（同 10）。`gh run list` は本文とヘッダーを返さないため、失敗の分岐では `gh api -i` の軽い取得（`per_page=1`）の応答を `rl_kind`（同 8。同じシェルに読み込む）へ渡し、429・`retry-after` の `limit <秒>` を待機時間として記録する（`rate_wait_secs` は primary の core 残量だけを見るため、secondary limit では 0 を返し得る）。
    `gh run list --workflow` は、workflow ファイルを削除したリポでも過去の run を返して終了コード 0 になる。run を見る前に、`$W` が既定ブランチに存在し有効かを workflow 一覧で確かめる。
    ```bash
    W=$([ "$r" = actions ] && echo update-external-self.yml || echo update-external.yml)
    st=$(gh api "repos/Fandhe-AI/$r/actions/workflows" --paginate \
      --jq ".workflows[] | select(.path==\".github/workflows/$W\") | .state") \
-     || { echo "判定不能: ${r}（workflow 一覧の取得失敗）"; continue; }
+     || { k=$(gh api -i "repos/Fandhe-AI/$r/actions/workflows?per_page=1" 2>/dev/null | rl_kind); echo "判定不能: ${r}（workflow 一覧の取得失敗。${k}）"; continue; }
    # st が空または deleted なら「workflow なし」、active 以外（disabled_*）なら「無効化」。active のときだけ run を見る
-   gh run list --workflow "$W" -R "Fandhe-AI/$r" -L 1 --json conclusion,status,createdAt
+   runs=$(gh run list --workflow "$W" -R "Fandhe-AI/$r" -L 1 --json conclusion,status,createdAt) \
+     || { k=$(gh api -i "repos/Fandhe-AI/$r/actions/workflows?per_page=1" 2>/dev/null | rl_kind); echo "判定不能: ${r}（run 一覧の取得失敗。run なしにしない。${k}）"; continue; }
+   printf '%s\n' "$runs"
    ```
    結論を次に分類する。「run 0 件」（終了コード 0・出力が空）と「workflow なし」（一覧に `$W` が無い）は別の分類にする。
    - success / failure / cancelled / in_progress
@@ -216,19 +218,39 @@ PR ごとに下表の入口で類型を決め、対処の詳細は `references/t
 2. CI 全 green と、Bugbot の HEAD に対する結果を確認してから、上流の修正 PR をマージする。
 3. 5 分待つ（raw キャッシュが古いまま配られるのを避ける）。
 4. 止まっているリポにだけ dispatch する（経路 (i)。下記）。
-5. 同期 run が PR ブランチを更新したのを確かめる。
-6. 新しい HEAD に対する Bugbot の完了を待つ。Bugbot が自分で resolve したものはそれでよい。
+5. 同期 run が PR ブランチを更新したのを確かめる。待機の周回は `cond_get`（`references/api-budget.md` 9）で `repos/Fandhe-AI/$r/pulls/$n` の `.head.sha` を見る。
+6. 新しい HEAD に対する Bugbot の完了を待つ（周回は `cond_get` で `repos/Fandhe-AI/$r/commits/$sha/check-runs?check_name=Cursor%20Bugbot`）。Bugbot が自分で resolve したものはそれでよい。
 7. 残ったスレッドは、修正が新しい HEAD に入っていることを確かめてから Step 4 の承認一覧に載せる。**同期ブランチが更新されたことだけを根拠に resolve しない。**
 
 **保護ゲート(サーバー側保護の確認・ここが唯一の定義)。** main が自分で、対象リポの既定ブランチについて次を確認する。サブエージェントの申告値は使わない。Step 3 の dispatch と Step 4 のマージ系操作の両方がこのゲートを参照する。既定ブランチは `defaultBranchRef` から解決し、`main` に決め打ちしない。
 ```bash
-db=$(gh repo view "Fandhe-AI/$r" --json defaultBranchRef --jq .defaultBranchRef.name)
-db_enc=$(printf '%s' "$db" | jq -sRr @uri)
-gh api "repos/Fandhe-AI/$r/rules/branches/$db_enc" --jq '{
-  checks: ([.[] | select(.type=="required_status_checks") | .parameters.required_status_checks[]?] | length),
-  threadRes: ([.[] | select(.type=="pull_request") | .parameters.required_review_thread_resolution] | any)}'
+# protect_gate <repo>   出力 1 行: pass / fail checks=N threadRes=B / limit <秒> / unknown <理由>
+# rl_kind は references/api-budget.md 8 の定義を同じシェルに読み込んでおく
+protect_gate() {
+  local r="$1" db db_enc out code body v checks thr k
+  db=$(gh repo view "Fandhe-AI/$r" --json defaultBranchRef --jq .defaultBranchRef.name 2>/dev/null) || { echo "unknown repo-view"; return; }
+  [ -n "$db" ] || { echo "unknown default-branch"; return; }
+  db_enc=$(printf '%s' "$db" | jq -sRr @uri) || { echo "unknown encode"; return; }
+  out=$(gh api -i "repos/Fandhe-AI/$r/rules/branches/$db_enc" 2>/dev/null) || true
+  code=$(printf '%s\n' "$out" | awk 'NR==1{print $2}')
+  case "$code" in
+    200)
+      body=$(printf '%s\n' "$out" | awk 'f{print} /^\r?$/{f=1}')
+      v=$(printf '%s\n' "$body" | jq -r 'if type == "array" then
+          "\([.[] | select(.type=="required_status_checks") | .parameters.required_status_checks[]?] | length) \([.[] | select(.type=="pull_request") | .parameters.required_review_thread_resolution] | any)"
+        else empty end' 2>/dev/null) || { echo "unknown parse"; return; }
+      read -r checks thr <<<"$v"
+      case "$checks" in ''|*[!0-9]*) echo "unknown parse"; return ;; esac
+      case "$thr" in true|false) ;; *) echo "unknown parse"; return ;; esac
+      if [ "$checks" -ge 1 ] && [ "$thr" = true ]; then echo pass; else echo "fail checks=$checks threadRes=$thr"; fi ;;
+    403|429)
+      k=$(printf '%s\n' "$out" | rl_kind)
+      case "$k" in limit*) echo "$k" ;; *) echo "unknown $code" ;; esac ;;
+    *) echo "unknown ${code:-?}" ;;
+  esac
+}
 ```
-`checks` が 1 以上かつ `threadRes` が true であること。取得に失敗した場合(終了コード非 0・HTTP エラー)も満たしたと扱わない。確認できない、または満たさないリポには、dispatch もマージ系操作もしない。報告に載せ、`setup-repo-guards` の導入を提案するだけにする。理由: 同期 workflow 自身が auto-merge を武装するので、保護が無いリポでは dispatch が CI の完了前のマージに直結し、Step 4 の承認ゲートを迂回する。
+判定は 4 語に固定する。`pass` は `checks` が 1 以上かつ `threadRes` が true。`fail` は HTTP 200 で本文を解析でき、条件を満たさない。`limit <秒>` は rate limit の 403・429。`unknown <理由>` はそれ以外の失敗（`gh repo view` の失敗・既定ブランチ名が空・他の HTTP・本文が配列でない・jq の失敗）。**「保護ゲートを通らない」のは `fail` だけ**で、`setup-repo-guards` の導入提案と「ruleset 無し」の報告も `fail` に限る。`limit` と `unknown` は「判定不能」で、不通過とは数えず、導入提案もしない。判定不能のリポにも dispatch とマージ系操作はしない（fail-closed）。`limit` は `references/api-budget.md` 10 の手順で待って再試行し、`unknown` は報告して 1 回だけ再試行してよい。理由: 同期 workflow 自身が auto-merge を武装するので、保護が無いリポでは dispatch が CI の完了前のマージに直結し、Step 4 の承認ゲートを迂回する。
 
 **dispatch の前提条件(2 経路)。** 共通の前提として、まず保護ゲートを通過していること。`gh workflow run "$W" -R "Fandhe-AI/$r" -f target=skill`(`Fandhe-AI/actions` の `update-external-self.yml` も `target` 入力を持ち、同じ形)。経路ごとに前提が異なるので混ぜない。
 
@@ -240,6 +262,8 @@ gh api "repos/Fandhe-AI/$r/rules/branches/$db_enc" --jq '{
   - open の同期 PR が無い。
   - 直近 run が cancel / failure / run なし のいずれかである。
   - オーナーの手動 run が in_progress でない。
+
+**一括 dispatch。** 複数リポへ続けて dispatch するときは、ループの前に残量ゲートを通す（REST は `3 × 件数 + 500`、GraphQL は `件数 + 500`。`references/api-budget.md` 10）。リポごとに `protect_gate` を通し、`pass` で経路 (i)・(ii) の前提を満たすものだけに dispatch する。`gh workflow run` が非 0 で終わったら判定不能として再試行リストへ入れ、再 dispatch の前に最初の試行以降の `workflow_dispatch` の run が無いことを確かめる（失敗しても受理されていた場合の二重 dispatch を防ぐ。確かめられなければ dispatch しない）。
 
 マージ済みのリポへは dispatch しない（後続 PR が新しくできる。翌日 00:00 UTC の schedule で届く）。フリート全体への再 dispatch は、オーナーが明示したときだけ行う。上流の作業が途中なら最新化しない。
 
@@ -321,9 +345,11 @@ gh pr merge <n> -R "Fandhe-AI/$r" --squash --match-head-commit "${approved_sha}"
    W=$([ "$r" = actions ] && echo update-external-self.yml || echo update-external.yml)
    st=$(gh api "repos/Fandhe-AI/$r/actions/workflows" --paginate \
      --jq ".workflows[] | select(.path==\".github/workflows/$W\") | .state") \
-     || { echo "判定不能: ${r}（workflow 一覧の取得失敗）"; continue; }
+     || { k=$(gh api -i "repos/Fandhe-AI/$r/actions/workflows?per_page=1" 2>/dev/null | rl_kind); echo "判定不能: ${r}（workflow 一覧の取得失敗。${k}）"; continue; }
    # st が空または deleted なら「workflow なし」、active 以外（disabled_*）なら「無効化」。active のときだけ run を見る
-   gh run list --workflow "$W" -R "Fandhe-AI/$r" -L 1 --json conclusion,createdAt
+   runs=$(gh run list --workflow "$W" -R "Fandhe-AI/$r" -L 1 --json conclusion,createdAt) \
+     || { k=$(gh api -i "repos/Fandhe-AI/$r/actions/workflows?per_page=1" 2>/dev/null | rl_kind); echo "判定不能: ${r}（run 一覧の取得失敗。success にしない。${k}）"; continue; }
+   printf '%s\n' "$runs"
    ```
 
 報告は表(PR・止まっていた理由・対応)にする。あわせて、対象外にしたもの(submodule 更新等)・オーナーの判断が要るもの(承認が得られなかった項目、3 巡ルールで止めたもの、ruleset 無しのリポ)・翌日の schedule 待ちのもの・作成したラベルを書く。新設リポの「run なし」「workflow なし」は分けて載せる。「スキル未導入」（lock 無し）・「skillPath 欠落」・「上流なし」（改名）・「run が止まっている」・「無効化」も別枠で載せる。再発し得る新しい類型は、メモリへの記録を提案する。
@@ -338,6 +364,7 @@ gh pr merge <n> -R "Fandhe-AI/$r" --squash --match-head-commit "${approved_sha}"
 - [ ] マージした PR ごとに、HEAD sha に対する `Cursor Bugbot` の完了とスレッド 0 件を確認した
 - [ ] サブエージェントが報告した PR・マージは `gh pr view` で実在を確認した
 - [ ] resolve・武装・マージ・issue 起票の各操作に、同じセッションでのオーナー承認があった(承認のない項目は実行せず報告に載せた)
+- [ ] 判定不能（rate limit を含む）を、不通過・run なし・0 件・success に数えていない
 - [ ] 残件があるときは「一部完了」と宣言した
 
 ## 注意事項
@@ -347,7 +374,7 @@ gh pr merge <n> -R "Fandhe-AI/$r" --squash --match-head-commit "${approved_sha}"
 - **秘密情報とメールアドレス。** トークン・メールアドレスをコマンド・PR 本文・サブエージェントへの指示に含めない。外部 API を叩くサブエージェントには、ユーザーのメールアドレスを UA などに入れないよう明記する。秘密情報を検出した場合は処理を中止してユーザーに警告する（`.claude/rules/security.md`）。
 - **CI の広域失敗。** 広い範囲での失敗を、自分の操作のせいと即断しない。GitHub status と runner の状態で先に反証する。
 - **rerun。** flaky の `gh run rerun --failed` は 1 回だけ。同じ失敗が続くなら根本原因の調査に移る（`.claude/rules/debugging.md`）。
-- **ruleset 無しのリポ。** 同期 PR が CI の完了前に即マージされる。保護ゲートを通らないので dispatch もマージ系操作もせず、オーナーへ報告して `setup-repo-guards` の導入を提案する。
+- **ruleset 無しのリポ。** 同期 PR が CI の完了前に即マージされる。保護ゲートが `fail`（HTTP 200 で条件を満たさない）のときは、dispatch もマージ系操作もせず、オーナーへ報告して `setup-repo-guards` の導入を提案する。`limit`・`unknown` は判定不能で、提案はせず Step 3 の手順で再試行する。
 - 出力は日本語・常体（`.claude/rules/japanese-style.md`）。
 
 ## 関連
