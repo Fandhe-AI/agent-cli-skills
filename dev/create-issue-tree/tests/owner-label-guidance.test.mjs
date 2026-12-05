@@ -467,10 +467,10 @@ contract('表の並びは実行時の着手の可否とは条件が違い、ル�
 
 contract('sandbox 節は Step 7 のスクリプトが読み取りだけで、書き込みもファイルの作成もしないと書く', (md) => {
   const s = section(md, /^## sandbox 環境での実行/)
-  assert.match(s, /Step 7 の `scripts\/human-blockers\.sh` は `gh api \.\.\.\/sub_issues` と `gh api \.\.\.\/issues\/<N>` を読むだけで、書き込みもファイルの作成もしない/)
+  assert.match(s, /Step 7 の `scripts\/human-blockers\.sh` は `gh api graphql`（query のみ）と、読み切れない分の `gh api \.\.\.\/sub_issues`・`gh api \.\.\.\/issues\/<N>` を読むだけで、書き込みもファイルの作成もしない/)
   // スクリプトの冒頭コメントと一致する（一時ファイルも作らない）
   const sh = readFileSync(join(dirname(SKILL_MD), 'scripts', 'human-blockers.sh'), 'utf8')
-  assert.match(sh, /# 自衛: gh api の GET だけ。書き込みはせず、ファイルも作らない（一時ファイルも使わない）。/)
+  assert.match(sh, /# 自衛: gh api の GET と GraphQL の query（読み取り。[^\n]*）だけ。書き込みはせず、ファイルも作らない（一時ファイルも使わない）。/)
   assert.doesNotMatch(sh, /\bmktemp\b|--method|\s-X\s|\bgh (issue|label|pr) /)
 }, [
   ['を読むだけで、書き込みもファイルの作成もしない', 'を読む'],

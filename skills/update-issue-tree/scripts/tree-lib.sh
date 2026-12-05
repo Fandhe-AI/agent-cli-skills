@@ -2,8 +2,8 @@
 # tree-lib.sh — イシューツリーの実ツリー取得と表セル無害化の共通ヘルパー（source 専用）
 #
 # 呼び出し元: create-root-body.sh（Step 6 新規作成経路）と merge-root-body.sh（Step 6 --root 経路）、
-#           human-blockers.sh（Step 7 の人手 issue の数え方。list_subs と CELL だけを使う）、
-#           list-decision-issues.sh（Step 1。list_subs を使う）、create-phase-issues.sh（Step 5。list_subs だけを使う）。
+#           human-blockers.sh（Step 7 の人手 issue の数え方。tree_prefetch・list_subs・CELL を使う）、
+#           list-decision-issues.sh（Step 1。tree_prefetch・list_subs を使う）、create-phase-issues.sh（Step 5。list_subs だけを使う）。
 # 写し: update-issue-tree の scripts/ に同じ内容の写しがある（そちらの human-blockers.sh が読む）。このファイルを変えたら、
 #       human-blockers.sh の冒頭コメントの「写し」の cp で写し直す（一致は上流の dev/update-issue-tree/tests/human-queue.test.mjs が確かめる）。
 # 役割: sub_issues API のページング取得・open 子孫の再帰集計・issue タイトルの表セル無害化・
@@ -87,17 +87,17 @@ list_subs() {
 
 # --- GraphQL による先読み（tree_prefetch） ---
 # 1 回の問い合わせで起点の直下から 3 階層分の subIssues（と最下段の件数）を読む。段ごとの件数は f1/f2/f3 の変数で渡す。
-# 実測（#1063 のツリー）: f1/f2/f3 = 10/30/10・各段 labels(first:20) で rateLimit.cost = 36・nodeCount = 69,510
+# 実測（#1063 のツリー）: f1/f2/f3 = 10/30/10・各段 labels(first:20) で rateLimit.cost = 36・nodeCount = 69,510（stateReason はスカラーでコストは変わらない）
 # （上限 500,000。REST とは別枠の GraphQL 5000 ポイント/時間を使う。コストは件数ではなく件数の上限で決まる）。
 # subIssues(first:100) の 3 段入れ子は 100 万ノードで拒否されるため、段を絞って足りない分は追加の取得で読む
 _TREE_GQL_QUERY='query($owner:String!,$name:String!,$n:Int!,$after:String,$f1:Int!,$f2:Int!,$f3:Int!){
 repository(owner:$owner,name:$name){nameWithOwner url issue(number:$n){
 subIssues(first:$f1,after:$after){pageInfo{hasNextPage endCursor}nodes{
-number state title databaseId repository{nameWithOwner url} labels(first:20){pageInfo{hasNextPage}nodes{name}}
+number state stateReason title databaseId repository{nameWithOwner url} labels(first:20){pageInfo{hasNextPage}nodes{name}}
 subIssues(first:$f2){pageInfo{hasNextPage}nodes{
-number state title databaseId repository{nameWithOwner url} labels(first:20){pageInfo{hasNextPage}nodes{name}}
+number state stateReason title databaseId repository{nameWithOwner url} labels(first:20){pageInfo{hasNextPage}nodes{name}}
 subIssues(first:$f3){pageInfo{hasNextPage}nodes{
-number state title databaseId repository{nameWithOwner url} labels(first:20){pageInfo{hasNextPage}nodes{name}}
+number state stateReason title databaseId repository{nameWithOwner url} labels(first:20){pageInfo{hasNextPage}nodes{name}}
 subIssuesSummary{total}}}}}}}}}}'
 
 # 応答 1 ページを検証して正規化する。入力は gh の stdout、--arg slug は絞り込み先（空なら全要素）。
@@ -111,14 +111,15 @@ def okrepo: (.repository | type) == "object" and (.repository.nameWithOwner | ty
 def labok: (.labels | type) == "object" and .labels.pageInfo.hasNextPage == false and (.labels.nodes | type) == "array"
   and all(.labels.nodes[]; type == "object" and (.name | type) == "string");
 def eok: type == "object" and (.number | type) == "number" and .number >= 1 and .number == (.number | floor)
-  and (.state == "OPEN" or .state == "CLOSED") and (.title | type) == "string" and okrepo and labok;
+  and (.state == "OPEN" or .state == "CLOSED") and has("stateReason") and ((.stateReason | type) == "string" or .stateReason == null)
+  and (.title | type) == "string" and okrepo and labok;
 def cok: type == "object" and (.pageInfo.hasNextPage | type) == "boolean" and (.nodes | type) == "array"
   and all(.nodes[]; type == "object");
 def full: cok and .pageInfo.hasNextPage == false and all(.nodes[]; eok);
 def more: cok and .pageInfo.hasNextPage == true and all(.nodes[]; eok);
 def nrm: .repository.nameWithOwner as $x
   | (.repository.url | capture("^https?://(?<h>[^/]+)").h) as $h
-  | {number, state: (.state | lc), title, labels: [.labels.nodes[] | {name}],
+  | {number, state: (.state | lc), state_reason: (if .stateReason == null then null else (.stateReason | lc) end), title, labels: [.labels.nodes[] | {name}],
       repository_url: (if $h == "github.com" then "https://api.github.com/repos/" + $x else "https://" + $h + "/api/v3/repos/" + $x end),
       id: .databaseId};
 if has("errors") then error("errors") else . end

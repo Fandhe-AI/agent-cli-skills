@@ -313,6 +313,12 @@ function assertReadOnly(ctx) {
   assert.ok(calls.length > 0, '偽 gh が呼ばれていない')
   for (const a of calls) {
     assert.equal(a[0], 'api', `api 以外を呼んだ: ${a.join(' ')}`)
+    if (a.includes('graphql')) {
+      // GraphQL は読み取りの query だけ（先読みと本文のバッチ。変数は -f・-F で渡す）。mutation・--method・--input は書き込みの形
+      const q = a.find((x) => String(x).startsWith('query=')) ?? ''
+      assert.ok(q.startsWith('query=query(') && !/mutation/.test(q) && !a.includes('--method') && !a.includes('--input') && !a.includes('-X'), `GraphQL が読み取りの query でない: ${a.join(' ')}`)
+      continue
+    }
     assert.ok(!a.includes('--method') && !a.includes('-X') && !a.includes('-F') && !a.includes('-f'), `書き込みの形: ${a.join(' ')}`)
   }
 }
