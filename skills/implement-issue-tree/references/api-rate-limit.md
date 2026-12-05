@@ -99,6 +99,36 @@ CI 完了待ちは 1 起動で最大 4 観測・最大 30 起動なので、1 PR
 
 GraphQL の `errors`・`pullRequest` の欠落・最新コミットの oid が `headRefOid` と一致しない応答・ページをまたいだ head の変化・要求した接続の欠落・未知の node 型・ページ数の超過は、すべて取得失敗（`err: 1`）で、「0 件」「未完了 0」「レビュー 0」へ畳まない。`statusCheckRollup` が null で oid が一致する場合だけチェック 0 件として扱う。
 
+## merge-gate の読み取りと rules/branches のキャッシュ（Issue #1084）
+
+### merge-gate の check-runs・statuses・reviews を GraphQL に寄せる
+
+`merge-gate.sh` は、`commits/<HEAD>/check-runs`・`commits/<HEAD>/statuses`・`pulls/<n>/reviews` の REST を、observe-pr.sh と同じ `PrObserveSnapshot`（`lib/observe-snapshot-lib.sh`）に置き換えた。ruleset（`rules/branches`・`rulesets/<id>`）・`apps/<slug>`・`actions/workflows`・`actions/runs`・`git/trees` は REST のまま。`gh pr view`・`gh pr checks`・スレッドの GraphQL は元から GraphQL なので触らない（`gh pr checks` は件数 `checks` の源）。判定語・段階・payload のキーは変えない。
+
+- g0 の client-only の位置で 1 回（`withChecks`）。external の段階に入るところで、外部 App が 1 件以上あるときだけ 1 回（`withReviews`。cursor 以外の App があれば `withChecks` も）取り、App ごとのループで使い回す。100 件を超える接続だけ追いページ（上限 50 ページ）。
+- スナップショットの `head` が view の HEAD と違えば `head-moved`（g0 は `g0/head-changed`、external は `external/head-changed`）で止める。REST は `commits/<HEAD>` で HEAD に固定していたので、その固定を保つための検査。
+- 既知の差: `checkSuite.app` が null の check-run は発行元を確認できず、`unissued`（`checks-not-green`）か external の not-green / missing に倒れる（合格には倒れない）。実行の途中で head が動いたとき、旧経路は古い HEAD のデータで先へ進み後段の `--match-head-commit` で落ちたが、新経路はゲートの中で止まる（どちらも辞退。早く止まるだけ）。
+
+| 1 回のゲート（k = 適用 ruleset 数・n = 宣言した外部 App 数・m = そのうち cursor 以外） | 変更前 | 変更後 |
+|--------------|--------|--------|
+| REST | rules 1 + rulesets k + apps n + check-runs 1 + statuses 1 + reviews n + check-runs m | rules 1 + rulesets k + apps n |
+| GraphQL | gh pr view 1 + gh pr checks 1 + スレッド 1 | 上 + スナップショット 1（g0）+ 1（n >= 1 のとき） |
+
+例: cursor だけを宣言（k = 1・n = 1・m = 0）なら REST は 6 回から 3 回、GraphQL は 3 回から 5 回（別の枠）。
+
+実測（2026-12-06・`Fandhe-AI/agent-cli-skills#1106`・gh のシムで数えた回数。ゲートは checks 段階で止まったので external は未到達）: `--external` が cursor のみの構成で REST 5 → 3、GraphQL 2 → 3。payload（`inputSha256` を除く）は新旧で一致した。external の段階まで進む場合は、REST の reviews 1 回（cursor 以外の App があればさらに check-runs 1 回）が App 数分だけ減り、GraphQL は 1 回増える。GraphQL は別の枠（5,000 points/時。1 回 1 point）で、core 枠の REST を減らすのが目的。
+
+### rules/branches のキャッシュ
+
+- **observe-pr.sh `--mode required` だけがキャッシュする**（助言的な観測。出力はマージ可否に使わない）。(a) 1 起動の中では、最初に取得・解析に成功した required context の集合をプロセス内に覚え、`--wait` の 2 回目以降の観測で取り直さない。(b) 起動をまたぐ分は `gh api --cache <秒>s` のディスクキャッシュ（`OBSERVE_PR_RULES_CACHE_SEC`。既定 600・最大 3600・0 で付けない。範囲外・数字以外は既定へ戻す）。monitor の 3g は 1 起動で最大 6 観測、それを attempt の回数だけ繰り返すので、REST は 1 観測 1 回から 1 起動 1 回（TTL 内の再起動では 0 回）になる。
+- **merge-gate.sh は使わない**。G0 は `rules/branches` の中身が判定の根拠で、ruleset の変更を安く確実に検知する手段が無い（`rulesets` の `updated_at` を読むにも REST が 1 回要り、ETag の条件付きリクエストは `--paginate` と組み合わせにくい）。gh のキャッシュは同じユーザーなら誰でも書き換えられるので、ゲートの根拠にしない（静的テストで `--cache` を禁じる）。
+- **無効化の条件**: TTL の経過、プロセスの終了（(a)）。取得・解析に失敗したら覚えず、gh のキャッシュ経由の取得が失敗したときはキャッシュなしで 1 回取り直す（下の実測のとおり gh は 404 も TTL の間返すため）。古いキャッシュで起こりうるのは、monitor の 3g が不足 0 を早めに出す、または外れた context を待ち続けて exhausted になる、の 2 つだけ。どちらも merge-gate が毎回 `rules/branches` を取り直して判定するので、G0 と unissued の判定は常に最新の ruleset に基づく。
+- 実測（gh 2.106.0・2026-12-06・キャッシュ先を一時ディレクトリにして読み取りだけ）: `--cache 60s --paginate` の 2 回目はネットワークに出ない（所要 0.8 ms。1 回目は 300 ms）。404 の応答もキャッシュされ 2 回目は即座に返る（計画時の想定と違った。上のキャッシュなし再取得で吸収）。存在しないブランチの `rules/branches` は 200 の空配列で、これもキャッシュされる（従来と同じ「required 0 件」）。キャッシュ先に書き込めなくても終了コードは 0。
+
+### 複数 PR のエイリアス一括化は採らない
+
+観測とゲートは PR ごとに別の monitor / merge-exec エージェントが別のプロセスで起動し、封筒の nonce と `inputSha256` も PR ごとに束縛される。複数 PR を 1 回の問い合わせにまとめるには、ホスト側でまとめて観測する担い手と PR ごとの封筒への分配、プロンプトと照合、生成物の予算をまとめて作り直す必要がある。#1083 の「統合モードは見送り」と同じ判断で、REST の削減は上の変更で十分と見て採らない。
+
 ## 制約と非目標
 
 - 待ちの再評価は実行中ノードの完了ごと・全体が止まった後にしか行わない（長い monitor の最中は再評価が遅れる）。タイマーによる定期再評価は今回の範囲外。

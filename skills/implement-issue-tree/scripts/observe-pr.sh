@@ -28,7 +28,7 @@
 #   optin-record  マージ前の opt-in テスト記録ゲートの観測。PR 本文の記録節のマーカー行 `<!-- optin-test-record: <sha> <pass|fail|not-run> <コマンド> -->` を、PR の現在の HEAD sha に対して、--optin-cmd の宣言コマンドごとに数える（pass の件数と fail + not-run の件数）。--optin-cmd は繰り返し指定（1〜10 個・重複不可・先頭が英数字で [A-Za-z0-9 _./:=@+,-] だけ・200 文字以内。順序が payload の配列の添字）。
 #               gh pr view 1 回で body と headRefOid を取り、本文を lib/optin-record-lib.sh で正規化して固定文字列で数える（pass は行全体の一致、fail と not-run は行内の部分一致 = LC_ALL=C が削らない Unicode の空白が付いた行も数える）。payload は headSha と pass / nonPass（コマンドごとの整数の配列）だけ。取得失敗・headRefOid の形式不正・本文が文字列でも null でもない・grep の異常終了は err:1（0 件へ畳まない）。判定はホストの classifyOptinRecordGate。--wait は取らない
 # 取得元: checks・required・reviews・threads・push は、PR の状態・HEAD・mergeable・最新コミットの statusCheckRollup（check-run と commit status）・レビュー・スレッドを
-#   GraphQL の 1 問い合わせ（PrObserveSnapshot。lib/observe-snapshot-lib.sh）で取る（観測 1 回あたり REST は 0 回。100 件を超える接続だけ after カーソルで追いページ）。required の rules/branches だけは REST。応答の検証と REST 形への写像は lib が持ち、分類は lib/observe-checks-lib.sh のまま
+#   GraphQL の 1 問い合わせ（PrObserveSnapshot。lib/observe-snapshot-lib.sh）で取る（観測 1 回あたり REST は 0 回。100 件を超える接続だけ after カーソルで追いページ）。required の rules/branches だけは REST（起動内で 1 回だけ取り、gh --cache で OBSERVE_PR_RULES_CACHE_SEC 秒〔既定 600・最大 3600・0 で無効〕再利用する。キャッシュ経由が失敗したらキャッシュなしで 1 回取り直す。助言的な観測のみ。merge-gate.sh は毎回取り直す。references/api-rate-limit.md）。応答の検証と REST 形への写像は lib が持ち、分類は lib/observe-checks-lib.sh のまま
 # 出力: 標準出力に 1 行の封筒 {nonce, payload, sha256}（lib/signed-output.sh）。payload は整数・ASCII の固定語彙・40 桁 16 進だけで、外部由来の文字列（コメント本文・チェック名・context 名）は含めない。共通キー:
 #   mode / inputSha256（mode・pr・repo・base・branch・issue・slug・until を改行で連ねたものの SHA-256。ホストが同じ値を再計算して照合する）/ err（取得失敗 = 1。「0 件」「不足 0」へ畳まない。件数は 0 を入れるので err を先に見る。gh の制限超過・非 0 終了・HTTP エラー・出力サイズ超過が取得失敗。pr の bound は取得失敗のとき -1 で、想定外の PR（0）と区別できる）/
 #   outcome（observed = 待機なしで取得 / met / pending = 条件未成立または壁時計でこの起動では結論が出なかった（--attempt を持つモードは --attempt を 1 増やして同じコマンドを再実行。pr の --wait は --attempt を持たず pending は mergeable が UNKNOWN のまま）/ exhausted = --attempt が上限でも未成立 / error。pending・exhausted の件数は結論ではない。壁時計で打ち切った封筒は headSha が空）/ attempt・maxAttempts（--wait の何回目か・上限。待機なしは 0）
@@ -287,6 +287,8 @@ if [ "${mode}" = checks ] && [ "${until_cond}" = settled ]; then
 fi
 wall=$(env_int "${OBSERVE_PR_WALL_SEC:-}" 90 100 1)
 gh_timeout=$(env_int "${OBSERVE_PR_GH_TIMEOUT_SEC:-}" 25 60 1)
+# required の rules/branches を gh のディスクキャッシュに置く秒数（0 で使わない）。助言的な観測だけが使い、merge-gate.sh は使わない
+rules_cache_sec=$(env_int "${OBSERVE_PR_RULES_CACHE_SEC:-}" 600 3600 0)
 # gh 1 回の出力サイズの上限（バイト）。超えたら取得失敗。出力し続ける gh が一時ファイルを際限なく育てるのを防ぐ
 max_out=16777216
 case "${OBSERVE_PR_MAX_OUT_BYTES:-}" in
@@ -585,13 +587,27 @@ met_push() {
 }
 
 O_MISSING=0; O_REQTOTAL=0
+# required context の集合（JSON 配列）。この起動の中で最初に取得・解析に成功した値だけを覚える（--wait の 2 回目以降は rules/branches を取り直さない）。失敗は覚えない
+REQ_MEMO=""
+REQ_JQ='[.[][] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] | unique'
 observe_required() {
   O_MISSING=0; O_REQTOTAL=0
   fetch_snapshot 1 0 0 || return 1
   local enc req have
-  enc=$(jq -rn --arg b "${base}" '$b | @uri') || { fail "ブランチ名のエンコード"; return 1; }
-  gh_api --paginate "${repo_path}/rules/branches/${enc}" || { fail "rules/branches"; return 1; }
-  req=$(printf '%s' "${OUT}" | jq -sec '[.[][] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] | unique' 2>/dev/null) || { fail "required context の形式"; return 1; }
+  if [ -z "${REQ_MEMO}" ]; then
+    enc=$(jq -rn --arg b "${base}" '$b | @uri') || { fail "ブランチ名のエンコード"; return 1; }
+    # gh のキャッシュは 404 などの失敗応答も TTL の間返すので、キャッシュ経由の取得か解析が失敗したら、キャッシュなしで 1 回だけ取り直す
+    req=""
+    if [ "${rules_cache_sec}" -gt 0 ] && gh_api --cache "${rules_cache_sec}s" --paginate "${repo_path}/rules/branches/${enc}" \
+      && req=$(printf '%s' "${OUT}" | jq -sec "${REQ_JQ}" 2>/dev/null); then
+      :
+    else
+      gh_api --paginate "${repo_path}/rules/branches/${enc}" || { fail "rules/branches"; return 1; }
+      req=$(printf '%s' "${OUT}" | jq -sec "${REQ_JQ}" 2>/dev/null) || { fail "required context の形式"; return 1; }
+    fi
+    REQ_MEMO=${req}
+  fi
+  req=${REQ_MEMO}
   have=$(printf '{"runs":%s,"sts":%s}' "${SNAP_RUNS}" "${SNAP_STS}" | snapshot_context_names) || { fail "context の名前"; return 1; }
   O_MISSING=$(jq -n --argjson r "${req}" --argjson h "${have}" '[$r[] | select(. as $c | ($h | index($c)) | not)] | length') || { fail "不足件数の算出"; return 1; }
   O_REQTOTAL=$(printf '%s' "${req}" | jq 'length') || { fail "required 件数"; return 1; }

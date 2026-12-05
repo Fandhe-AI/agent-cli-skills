@@ -14,7 +14,7 @@ def author($l): if ($l | type) == "string" and ($l | endswith("[bot]")) then {__
     headRefName: ($p.headRefName // null), baseRefName: ($p.baseRefName // null), isCrossRepository: ($p.isCrossRepository // false),
     commits: {nodes: [{commit: {oid: $p.headRefOid, statusCheckRollup: (if $wc == 1 then {contexts: {pageInfo: {hasNextPage: false, endCursor: null}, nodes:
         ([$runs[] | {__typename: "CheckRun", databaseId: .id, name: .name, status: (.status | up), conclusion: (.conclusion | up),
-                      checkSuite: {app: (if .app == null then null else {databaseId: .app.id, slug: .app.slug} end)}}]
+                      checkSuite: {databaseId: (.check_suite.id // null), app: (if .app == null then null else {databaseId: .app.id, slug: .app.slug} end)}}]
           + [$sts[] | {__typename: "StatusContext", context: .context, state: (.state | up), createdAt: (.created_at // ((.id // 0) | tostring | ("0000000000000000" + .) | .[-16:]))}])}} else null end)}}]},
     reviews: {pageInfo: {hasNextPage: false, endCursor: null},
               nodes: [$revs[] | {author: author(.user.login), state: .state, commit: {oid: .commit_id}}]},

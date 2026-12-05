@@ -8,12 +8,13 @@
 # - 最新コミットの oid が headRefOid と一致しない応答は取得失敗（古い head のチェックを今の head のものとして数えない）。statusCheckRollup が null で oid が一致する場合だけチェック 0 件
 # - StatusContext の EXPECTED（未報告の必須 context）は REST の status / statuses に現れないので、写像から外す（REST と同じ件数・判定にそろえる）
 # - レビューの作者は GraphQL では Bot の login が `cursor` のように [bot] なしで返る。__typename が Bot で login が slug か slug[bot] のものだけを App の作者とみなす
+# merge-gate.sh も同じ問い合わせで check-runs・statuses・reviews を取る（check_suite.id は --org-workflows の照合用）。
 # 単体実行しない。run-verified.sh のハッシュ照合は scripts/lib/*.sh も対象。読み込み済み変数でのガードは置かない（環境から継承した変数で偽の関数が使われるのを防ぐ）。
 
 # 値はすべて gh api graphql の -F / -f 変数で渡し、クエリへ埋め込まない。読み取りの query だけ。
 # withChecks / withReviews / withThreads で要る接続だけを取り、cc / rc / tc は 2 ページ目以降の after カーソル。
 # shellcheck disable=SC2016  # GraphQL の $変数は gh に渡す文字列であり、シェルで展開しない
-SNAPSHOT_QUERY='query PrObserveSnapshot($owner:String!,$name:String!,$number:Int!,$withChecks:Boolean!,$withReviews:Boolean!,$withThreads:Boolean!,$cc:String,$rc:String,$tc:String){repository(owner:$owner,name:$name){pullRequest(number:$number){state headRefOid mergeable headRefName baseRefName isCrossRepository commits(last:1){nodes{commit{oid statusCheckRollup@include(if:$withChecks){contexts(first:100,after:$cc){pageInfo{hasNextPage endCursor}nodes{__typename ... on CheckRun{databaseId name status conclusion checkSuite{app{databaseId slug}}} ... on StatusContext{context state createdAt}}}}}}} reviews(first:100,after:$rc)@include(if:$withReviews){pageInfo{hasNextPage endCursor}nodes{author{__typename login}state commit{oid}}} reviewThreads(first:100,after:$tc)@include(if:$withThreads){pageInfo{hasNextPage endCursor}nodes{isResolved}}}}}'
+SNAPSHOT_QUERY='query PrObserveSnapshot($owner:String!,$name:String!,$number:Int!,$withChecks:Boolean!,$withReviews:Boolean!,$withThreads:Boolean!,$cc:String,$rc:String,$tc:String){repository(owner:$owner,name:$name){pullRequest(number:$number){state headRefOid mergeable headRefName baseRefName isCrossRepository commits(last:1){nodes{commit{oid statusCheckRollup@include(if:$withChecks){contexts(first:100,after:$cc){pageInfo{hasNextPage endCursor}nodes{__typename ... on CheckRun{databaseId name status conclusion checkSuite{databaseId app{databaseId slug}}} ... on StatusContext{context state createdAt}}}}}}} reviews(first:100,after:$rc)@include(if:$withReviews){pageInfo{hasNextPage endCursor}nodes{author{__typename login}state commit{oid}}} reviewThreads(first:100,after:$tc)@include(if:$withThreads){pageInfo{hasNextPage endCursor}nodes{isResolved}}}}}'
 
 # snapshot_page BRANCH BASE WITH_CHECKS WITH_REVIEWS WITH_THREADS
 #   標準入力: gh api graphql の応答 1 ページ。BRANCH / BASE は bound（想定した PR か）の照合用。WITH_* は 0 か 1。
@@ -36,7 +37,8 @@ snapshot_page() {
       bound: (if ($p.headRefName == $br and $p.baseRefName == $bs and $p.isCrossRepository == false) then 1 else 0 end),
       runs: (if $ctx == null then [] else [$ctx.nodes[] | select(.__typename == "CheckRun")
               | {id: .databaseId, name: .name, status: (.status | low), conclusion: (.conclusion | low),
-                app: {id: (.checkSuite.app.databaseId? // null), slug: (.checkSuite.app.slug? // null)}}] end),
+                app: {id: (.checkSuite.app.databaseId? // null), slug: (.checkSuite.app.slug? // null)},
+                check_suite: {id: (.checkSuite.databaseId? // null)}}] end),
       sts: (if $ctx == null then [] else [$ctx.nodes[] | select(.__typename == "StatusContext") | {id: null, context: .context, state: (.state | low), createdAt: (.createdAt // "")} | select(.state != "expected")] end),
       reviews: (if $rev == null then [] else [$rev.nodes[] | {bot: (.author.__typename == "Bot"), login: (.author.login // ""), state: .state, oid: (.commit.oid // "")}] end),
       threads: (if $thr == null then [] else [$thr.nodes[] | if (.isResolved | type) == "boolean" then {resolved: .isResolved} else error("shape") end] end),
@@ -66,6 +68,14 @@ snapshot_reviews_counts() {
           ($s | map(select(. == "COMMENTED")) | length),
           ($s | map(select(. == "PENDING")) | length),
           ($s | map(select(. == "DISMISSED")) | length) ] | join(" ")
+    else error("shape") end' 2>/dev/null || return 1
+}
+
+# snapshot_review_states SLUG HEAD
+#   標準入力: snapshot_page の reviews（行の配列）。SLUG の App（Bot で login が SLUG か SLUG[bot]）が HEAD に付けたレビューの state を生のまま（DISMISSED も含めて）JSON 配列で 1 行出す（merge-gate の REST の reviews と同じ集合）。配列でなければ return 1。
+snapshot_review_states() {
+  jq -ce --arg l "${1:-}" --arg h "${2:-}" '
+    if type == "array" then [.[] | select(.oid == $h and .bot == true and (.login | IN($l, $l + "[bot]"))) | .state]
     else error("shape") end' 2>/dev/null || return 1
 }
 
