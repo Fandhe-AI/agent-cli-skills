@@ -660,7 +660,7 @@ test('runImplement: unverifiedPr の照合が不一致・取得失敗なら新�
 })
 
 test('駆動部: 再開時の状態同期と pr-create 後の monitoring 遷移は unverifiedPr を消す', () => {
-  assert.match(driverPart, /updateState\(item\.number, \{ status: 'monitoring', pr: impl\.prNumber, unverifiedPr: 0 \}\)/)
+  assert.match(driverPart, /updateState\(item\.number, \{ status: 'monitoring', pr: impl\.prNumber, unverifiedPr: 0, strandedKind: '' \}\)/)
   assert.match(driverPart, /const monitoringPatch = \{ status: 'monitoring', pr: impl\.prNumber, unverifiedPr: 0,/)
 })
 

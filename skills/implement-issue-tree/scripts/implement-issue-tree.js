@@ -2519,18 +2519,21 @@ k++
 return{byIndex:e,absent:f,pending:g,rate:g.length>0?h:null}
 }
 
-function Sj(a,w){
+
+function Sj(a,w,b=[]){
 Ix(a,'notifyBlockedPrompt root')
-const b=[['ツリー外の前提で待機中',w.outOfTree],['対象外ラベルで待機中',w.skippedLabel],['人の作業の結果待ち',w.humanResult??[]],['待たれている前提',w.waitingOn]]
+const c=[['ツリー外の前提で待機中',w.outOfTree],['対象外ラベルで待機中',w.skippedLabel],['人の作業の結果待ち',w.humanResult??[]],['待たれている前提',w.waitingOn]]
 .filter(([,a])=>a.length>0)
 .map(([t,a])=>`- ${t}: ${Os(a.map((n) => Ix(n, 'notify number')), 30)}`)
+const d=Pv(b).slice(0,30).map((e)=>`  - #${Ix(e.issue, 'notify number')} → PR #${Ix(e.pr, 'notify number')}: ${hO[e.kind] ?? hO.other}`)
+if(d.length>0)c.push(`- open のまま残った PR（${Pv(b).length} 件${Pv(b).length > 30 ? '・先頭 30 件' : ''}）:`, ...d)
 return[
 `ルート issue #${a} へ待機中の issue の一覧をコメントするエージェント。コードの変更・コミット・push は行わない。`,
 FB,
 '次のコマンドを 1 回だけそのまま実行する（本文はヒアドキュメント）。',
 `gh issue comment ${a}${$X ? ` -R ${$X}` : ''} --body "$(cat <<'NBEOF'`,
 '## implement-issue-tree: 待機中の issue',
-...b,
+...c,
 '前提の close か対象外ラベルの除去の後に再実行すると着手する。人の作業の結果待ちは、担当者が新しい「結果: 成功」コメントを付けた後に再実行すると着手する（人の作業の issue は閉じたままでよい）。',
 'NBEOF',
 ')"',
@@ -3622,6 +3625,32 @@ highWaterVersion:k?d.highWaterVersion:0,
 
 
 
+const zO=['base-red','out-of-scope-threads','fix-budget-exhausted','observe-failed']
+const hO={'base-red':'base 側の失敗','out-of-scope-threads':'対象外と記録したスレッドだけが未解決','fix-budget-exhausted':'fix の回数の上限','observe-failed':'観測の失敗',other:'その他'}
+
+const az=new Map()
+function Hr(n,a){
+const b=Object.fromEntries(['status','pr','strandedKind'].filter((k)=>Zp(a??{},k)).map((k)=>[k,a[k]]))
+if(Object.keys(b).length>0)az.set(n,{ ...(az.get(n)??{}), ...b})
+}
+
+function Ox(a,b,c,d,e,f=new Map()){
+const g=[]
+for(const n of a){
+if(d.has(n))continue
+const r={ ...(b?.[String(n)]??{}), ...(c.get(n)??{})}
+if(r.status==='merged'||r.status==='closed')continue
+const a=M1(r.pr)&&r.pr>0?r.pr:M1(e.get(n)?.pr)&&e.get(n).pr>0?e.get(n).pr:0
+if(a===0)continue
+const h=f.get(n)??{}
+const i=zO.includes(h.kind)?h.kind:zO.includes(r.strandedKind)?r.strandedKind:'other'
+g.push({issue:n,pr:a,status:we(r.status)?r.status:'',kind:i, ...(Pv(h.checks).length>0?{checks:h.checks}:{}), ...(Pv(h.threads).length>0?{threads:h.threads}:{})})
+}
+return g.sort((a,b)=>a.issue -b.issue)
+}
+
+
+
 
 async function hc(a,b,c={}){
 Ix(a,'updateState issueNumber')
@@ -3754,6 +3783,7 @@ log(`⚠️ #${a}: 状態ファイル更新キュー内で想定外の例外が�
 return{mergeOk:false,cleanupOk:false,cleanupRetained:true,branchSha:'',outputMissing:true}
 }
 })
+if(t?.mergeOk===true)Hr(a,b)
 
 const u=t?.cleanupOk===true&&t?.cleanupRetained===false
 if(f&&u)hD.add(f)
@@ -5268,8 +5298,10 @@ c=await GP(()=>NG(b,`state:update-batch:${a + 1}`))
 }catch(e){
 log(`⚠️ state:update-batch:${a + 1}: 想定外の例外（${As(e)}）`)
 }
-if(c)h+=b.length
-else{
+if(c){
+h+=b.length
+for(const c of b)Hr(c.number,c.patch)
+}else{
 i++
 j.push(...b.map((c)=>c.number))
 }
@@ -7396,6 +7428,8 @@ const kR=new Map()
 
 const Gy=new Map()
 
+const E1=new Map()
+
 const x7=(n,a,b,c)=>{
 const e=Gy.get(n)
 if(e&&e.pr===a&&(b==='monitoring'||b==='blocked')&&M1(a)&&a>0&&F_(c)&&Nk(c,n))e.resumable=true
@@ -7514,6 +7548,8 @@ b.outOfScope=a.outOfScope
 if(Array.isArray(a.outOfTreeDeps)&&a.outOfTreeDeps.length>0){
 b.outOfTreeDeps=a.outOfTreeDeps
 }
+
+if(typeof a.strandedKind==='string'&&a.strandedKind)b.strandedKind=a.strandedKind
 if(Array.isArray(a.rejectedPrereqs)&&a.rejectedPrereqs.length>0){
 b.rejectedPrereqs=a.rejectedPrereqs
 }
@@ -7692,7 +7728,7 @@ BV(a,`状態ファイルから monitoring 再開（PR #${h.prNumber}、fixCount:
 
 if(b.status!=='monitoring'){
 
-const b=await eS(a.number,{status:'monitoring',pr:h.prNumber,unverifiedPr:0})
+const b=await eS(a.number,{status:'monitoring',pr:h.prNumber,unverifiedPr:0,strandedKind:''})
 if(!b){
 zB(a,`monitoring 再開時の status 同期書き込みに失敗（再開情報は保持済みのため監視は継続する）`)
 }
@@ -8366,11 +8402,11 @@ BV(a,`最終 Review の Low 指摘を PR #${h.prNumber} にコメント追加し
 Cn(a,`最終 Review の Low 指摘コメント投稿に失敗した（非致命）: ${c0(e?.message ?? String(e))}`)
 }
 }
-return await hO(a,h,g,i,[],'',[],[],0,s)
+return await hQ(a,h,g,i,[],'',[],[],0,s)
 }
 
 
-return await hO(
+return await hQ(
 a,
 h,
 f,
@@ -8390,7 +8426,7 @@ sP(b),
 
 
 
-async function hO(a,b,c,d,e=[],f='',g=[],h=[],i=0,j='',k=null,l=[]){
+async function hQ(a,b,c,d,e=[],f='',g=[],h=[],i=0,j='',k=null,l=[]){
 
 if(M1(b.prNumber)&&b.prNumber>0&& !Gy.has(a.number))Gy.set(a.number,{pr:b.prNumber,resumable:true})
 let m=false
@@ -8463,29 +8499,32 @@ let S=0
 
 let T=''
 
-async function U(c,d='failed'){
 
-const e=E?`。最終観測時点の未解決コメント: ${E}`:''
-const f=
+async function U(c,d='failed',e='',f={}){
+
+const g=E?`。最終観測時点の未解決コメント: ${E}`:''
+const h=
 G.length>0
 ?`。対象外と判断されたコメント: ${O2(G.join(' / '), 500)}`
 :''
-const g=`${c}${e}${f}`
+const i=`${c}${g}${h}`
 
 
-const h=await eS(a.number,{status:d,pr:b.prNumber,fixCount:o,baseMergeCount:p,note:g,outOfScopeLog:G,outOfScopeSeen:[...H].slice(0,fY),lastUnresolvedInfo:E,lastUnresolvedComments:F,pathRounds:{pr:b.prNumber,entries:v},optinFixState:L?{attempted:true,runs:L.runs,headSha:L.headSha,unbound:L.unbound===true}:undefined})
+if(e)E1.set(a.number,{kind:e, ...f})
+const j=await eS(a.number,{status:d,pr:b.prNumber,fixCount:o,baseMergeCount:p,note:i,strandedKind:e,outOfScopeLog:G,outOfScopeSeen:[...H].slice(0,fY),lastUnresolvedInfo:E,lastUnresolvedComments:F,pathRounds:{pr:b.prNumber,entries:v},optinFixState:L?{attempted:true,runs:L.runs,headSha:L.headSha,unbound:L.unbound===true}:undefined})
 
-if(!h){
+if(!j){
 Cn(a,`終端状態（${d}）の状態ファイル永続化に失敗した（次回は古い状態から再開し得る）`)
 }
 
 v_({
 issue:a.number,
 pr:b.prNumber,
-reason:g,
+reason:i,
 status:d,
 unresolvedComments:F,
 outOfScope:G,
+strandedKind:e,
 })
 return false
 }
@@ -10489,6 +10528,10 @@ log(`⚠️ blocked の状態ファイル記録: ${Du.unwritten} 件を書けな
 }
 
 
+const nD=Ox(u3.filter((q)=>q.kind==='implement').map((q)=>q.number),or,az,j_,Gy,E1)
+if(nD.length>0)log(`⚠️ open のまま残った PR: ${nD.map((e) => `#${e.issue}→PR #${e.pr}（${hO[e.kind]}）`).join(', ')}`)
+
+
 const rF=(a,b)=>a-b
 const hr=cp.filter((f)=>f.status==='blocked'&&f.outOfTreeDeps?.length>0)
 const AC={
@@ -10497,9 +10540,9 @@ skippedLabel:[...y4.keys()].filter((n)=> !j_.has(n)).sort(rF),
 humanResult:cp.filter((f)=>f.status==='blocked'&&f.humanWait?.length>0).map((f)=>f.issue).sort(rF),
 waitingOn:[...new Set([...hr.flatMap((f)=>f.outOfTreeDeps), ...cp.flatMap((f)=>f.humanWait??[])])].sort(rF),
 }
-if(Ka&&(AC.outOfTree.length>0||AC.skippedLabel.length>0||AC.humanResult.length>0)){
+if(Ka&&(AC.outOfTree.length>0||AC.skippedLabel.length>0||AC.humanResult.length>0||nD.length>0)){
 try{
-await agent(Sj(_0,AC),{label:'notify-blocked',phase:'State',model:'haiku',effort:'low',schema:cC})
+await agent(Sj(_0,AC,nD),{label:'notify-blocked',phase:'State',model:'haiku',effort:'low',schema:cC})
 }catch(e){
 log(`⚠️ 待機中の issue のコメントに失敗した（非致命）: ${As(e)}`)
 }
@@ -10670,4 +10713,4 @@ if(a)log(a)
 
 
 
-return{parent:_0,baseBranch:I$,parallel:hg,phaseGate:xU,phaseOrder:UO,models:iO,securityReview:{enabled:wH,model:Vh},autoMerge:Gx&&Tm&&mu,autoMergeRequested:Gx,externalChecks:hP,externalCheckContexts:Vq.map((e)=>({app:e.app,contexts:e.contexts})),externalChecksConfirmed:Tm,externalChecksContextsConfirmed:mu,externalChecksObserved:xK,mergeGuard:{hookDenyOnly:true},residualWorktrees:{observed:Wa,observedAtStart:DR,addedThisRun:qk,limit:pM,overLimit:nw,suppressed:Cz!==null,paths:oI,bytesObserved:I9,bytesAtStart:cP,bytesLastMeasured:aX,bytesAtEnd:cc,bytesEndObserved:S9,bytesLimit:Co,perWorktreeByteReserve:Xy},treeFetch:{attempts:vT.attempts,pages:vT.pages,foldedDuplicates:vT.folded,titleMismatch:vT.titleMismatch},total:om.length,done:w1,closedCleanup:CK,failures:cp,outOfTreeDeps:H3,notStarted:Fl,interrupted:Iu,halted:_$,blockedStateWrite:Du,agentBudget:{ ...Gw,reached:Gw.used>=Gw.limit},apiRate:Fv(),unmonitoredPrs:YO,sweptWorktrees:Cj,ephemeralWorktrees:ak,retainedWorktrees:_s,prereqTransitions:eo,mainWorktreeUntracked:{observed:Yw.observed,baselineCount:Yw.baselineCount,added:Yw.added.slice(0,50).map((p)=>c0(p))},mainWorktreeHead:{observed:k2.observed,changed:k2.changed,shaChanged:k2.shaChanged,baselineRef:c0(k2.baselineRef??''),endRef:c0(k2.endRef??'')}, ...(RL?{skippedLabels:Ud}:{}), ...(Ka?{blockedWaiting:AC}:{})}
+return{parent:_0,baseBranch:I$,parallel:hg,phaseGate:xU,phaseOrder:UO,models:iO,securityReview:{enabled:wH,model:Vh},autoMerge:Gx&&Tm&&mu,autoMergeRequested:Gx,externalChecks:hP,externalCheckContexts:Vq.map((e)=>({app:e.app,contexts:e.contexts})),externalChecksConfirmed:Tm,externalChecksContextsConfirmed:mu,externalChecksObserved:xK,mergeGuard:{hookDenyOnly:true},residualWorktrees:{observed:Wa,observedAtStart:DR,addedThisRun:qk,limit:pM,overLimit:nw,suppressed:Cz!==null,paths:oI,bytesObserved:I9,bytesAtStart:cP,bytesLastMeasured:aX,bytesAtEnd:cc,bytesEndObserved:S9,bytesLimit:Co,perWorktreeByteReserve:Xy},treeFetch:{attempts:vT.attempts,pages:vT.pages,foldedDuplicates:vT.folded,titleMismatch:vT.titleMismatch},total:om.length,done:w1,closedCleanup:CK,failures:cp,outOfTreeDeps:H3,notStarted:Fl,interrupted:Iu,halted:_$,blockedStateWrite:Du,agentBudget:{ ...Gw,reached:Gw.used>=Gw.limit},apiRate:Fv(),unmonitoredPrs:YO,strandedPrs:nD,sweptWorktrees:Cj,ephemeralWorktrees:ak,retainedWorktrees:_s,prereqTransitions:eo,mainWorktreeUntracked:{observed:Yw.observed,baselineCount:Yw.baselineCount,added:Yw.added.slice(0,50).map((p)=>c0(p))},mainWorktreeHead:{observed:k2.observed,changed:k2.changed,shaChanged:k2.shaChanged,baselineRef:c0(k2.baselineRef??''),endRef:c0(k2.endRef??'')}, ...(RL?{skippedLabels:Ud}:{}), ...(Ka?{blockedWaiting:AC}:{})}

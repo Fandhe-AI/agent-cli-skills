@@ -480,10 +480,21 @@ test('notifyBlocked: ツリー外の前提 #99 を宣言した 2 が対象外ラ
   assert.deepEqual(result.blockedWaiting, { outOfTree: [], skippedLabel: [2], humanResult: [], waitingOn: [] })
 })
 
-test('notifyBlocked: 待ちが無ければコメントしないが、blockedWaiting は空で返る', async () => {
+test('notifyBlocked: 待ちが無ければ待機の行は書かず、blockedWaiting は空で返る（open のまま残った PR だけを通知する）', async () => {
+  // 既定の stub は monitor が blocked で止まるため、葉 2 の PR が open のまま残る（strandedPrs）
   const { result, calls } = await runScript({ args: ARGS({ notifyBlocked: true }), leaves: [2] })
-  assert.ok(!labelsOf(calls).includes('notify-blocked'))
+  const notify = calls.filter((c) => c.opts.label === 'notify-blocked')
+  assert.equal(notify.length, 1)
+  assert.doesNotMatch(notify[0].prompt, /待機中: |結果待ち: |待たれている前提: /)
+  assert.ok(notify[0].prompt.includes('- open のまま残った PR（1 件）:\n  - #2 → PR #1002: その他'))
   assert.deepEqual(result.blockedWaiting, { outOfTree: [], skippedLabel: [], humanResult: [], waitingOn: [] })
+  assert.deepEqual(result.strandedPrs, [{ issue: 2, pr: 1002, status: 'blocked', kind: 'other' }])
+})
+
+test('notifyBlocked: 待ちも open のまま残った PR も無ければコメントしない', async () => {
+  const { result, calls } = await runScript({ args: ARGS({ notifyBlocked: true }), leaves: [2], override: (label) => (label.startsWith('pr-create:#') ? { prNumber: 0, summary: '作れなかった', worktreePath: '/repo/wt/p2' } : undefined) })
+  assert.deepEqual(result.strandedPrs, [])
+  assert.ok(!labelsOf(calls).includes('notify-blocked'))
 })
 
 test('notifyBlocked: false（既定）では待ちがあってもコメントせず、blockedWaiting も返さない', async () => {
@@ -540,7 +551,8 @@ test('notifyBlocked: ラン中に close された対象外ノードは待機中�
   })
   assert.ok(labelsOf(calls).includes('prereq:probe'), '前提完了プローブが走っていない')
   assert.deepEqual(result.blockedWaiting.skippedLabel, [])
-  assert.ok(!labelsOf(calls).includes('notify-blocked'), '待ちが無いのに通知した')
+  // 通知は open のまま残った PR だけ（待機の行は書かない）
+  for (const c of calls.filter((x) => x.opts.label === 'notify-blocked')) assert.doesNotMatch(c.prompt, /待機中: /, '待ちが無いのに待機として通知した')
 })
 
 // --- 保存状態を壊さない（merged / closed は書かず、pr / branch は消さない） ---

@@ -2519,11 +2519,14 @@ async function fetchSkipLabelSets(labels, repo, nums, sleep = typeof setTimeout 
   return { byIndex, absent, pending, rate: pending.length > 0 ? rate : null }
 }
 // 待機中の issue をルート issue へ知らせるコメントのプロンプト（opt-in。lowFindingsCommentPrompt と同じ型）。本文は整数と固定の文言だけで組み、外部由来の文字列（issue 本文・タイトル・ラベル名）は入れない。
-function notifyBlockedPrompt(root, w) {
+// stranded（strandedPrs）は番号と固定語彙の分類だけを載せる（チェック名・URL・理由は載せない）
+function notifyBlockedPrompt(root, w, stranded = []) {
   assertInt(root, 'notifyBlockedPrompt root')
   const rows = [['ツリー外の前提で待機中', w.outOfTree], ['対象外ラベルで待機中', w.skippedLabel], ['人の作業の結果待ち', w.humanResult ?? []], ['待たれている前提', w.waitingOn]]
     .filter(([, a]) => a.length > 0)
     .map(([t, a]) => `- ${t}: ${formatIssueList(a.map((n) => assertInt(n, 'notify number')), 30)}`)
+  const strandedRows = arr(stranded).slice(0, 30).map((e) => `  - #${assertInt(e.issue, 'notify number')} → PR #${assertInt(e.pr, 'notify number')}: ${STRANDED_KIND_TEXT[e.kind] ?? STRANDED_KIND_TEXT.other}`)
+  if (strandedRows.length > 0) rows.push(`- open のまま残った PR（${arr(stranded).length} 件${arr(stranded).length > 30 ? '・先頭 30 件' : ''}）:`, ...strandedRows)
   return [
     `ルート issue #${root} へ待機中の issue の一覧をコメントするエージェント。コードの変更・コミット・push は行わない。`,
     COMMON,
@@ -3620,6 +3623,32 @@ async function loadState() {
   }
 }
 
+// --- 残った open の PR（strandedPrs）--- ラン終了時に、PR を持ったまま merged / closed にならなかった issue を、止まった理由の分類つきで返す。分類は終端で状態ファイルの項目に固定語彙の 1 欄（strandedKind）として書き、次のランからも読める。自由文（チェック名・URL・理由）は欄にせず note と返却値だけに載せる（読込の照合を壊さない）。
+// base-red = base 側の失敗とみたチェックで止めた / out-of-scope-threads = 未解決が fix の対象外の記録だけ / fix-budget-exhausted = fix の回数の上限 / observe-failed = 観測の失敗が続いた。それ以外は other。
+const STRANDED_KINDS = ['base-red', 'out-of-scope-threads', 'fix-budget-exhausted', 'observe-failed']
+const STRANDED_KIND_TEXT = { 'base-red': 'base 側の失敗', 'out-of-scope-threads': '対象外と記録したスレッドだけが未解決', 'fix-budget-exhausted': 'fix の回数の上限', 'observe-failed': '観測の失敗', other: 'その他' }
+// このランで状態ファイルへ書けた patch の status / pr / strandedKind の写し（issue → 値）。終了時の strandedPrs を、開始時の savedItems にこの写しを重ねて組む。書き込みに失敗した patch は載せない（状態ファイルの記録と揃える）
+const stateMirror = new Map()
+function mirrorStatePatch(n, patch) {
+  const picked = Object.fromEntries(['status', 'pr', 'strandedKind'].filter((k) => hasOwn(patch ?? {}, k)).map((k) => [k, patch[k]]))
+  if (Object.keys(picked).length > 0) stateMirror.set(n, { ...(stateMirror.get(n) ?? {}), ...picked })
+}
+// 純関数（strandedPrs の組み立て）。issues の順に、done（merged / closed）でなく、記録の pr（無ければ未監視の PR）が正のものを入れる。kind は strandedKind が固定語彙なら採り、無ければ other。detail（このランで止めた分の補足: checks・threads）は issue ごとに足す
+function buildStrandedPrs(issues, saved, mirror, done, unmonitored, detail = new Map()) {
+  const out = []
+  for (const n of issues) {
+    if (done.has(n)) continue
+    const r = { ...(saved?.[String(n)] ?? {}), ...(mirror.get(n) ?? {}) }
+    if (r.status === 'merged' || r.status === 'closed') continue
+    const pr = isInt(r.pr) && r.pr > 0 ? r.pr : isInt(unmonitored.get(n)?.pr) && unmonitored.get(n).pr > 0 ? unmonitored.get(n).pr : 0
+    if (pr === 0) continue
+    const d = detail.get(n) ?? {}
+    const kind = STRANDED_KINDS.includes(d.kind) ? d.kind : STRANDED_KINDS.includes(r.strandedKind) ? r.strandedKind : 'other'
+    out.push({ issue: n, pr, status: isStr(r.status) ? r.status : '', kind, ...(arr(d.checks).length > 0 ? { checks: d.checks } : {}), ...(arr(d.threads).length > 0 ? { threads: d.threads } : {}) })
+  }
+  return out.sort((a, b) => a.issue - b.issue)
+}
+
 // イシュー状態を patch でマージ更新（jq。patch 値は JSON.stringify でインジェクション対策）。 JSON マージと worktree/branch 削除はコンテキスト分離（Issue #144）。options.cleanupWorktree: string → そのパス / true → patch.worktree / falsy → なし。options.deleteBranch: true で
 // 削除後に git branch -D -- <branch>（Recover discard 限定）。options.replacementWorktree: string は「cleanupWorktree を新しい worktree へ置き換える」呼び出し（fix）で新パスを渡す（空文字 = 不明）。旧が保持されたとき新も台帳へ載せる。 updateState の詳細版（Issue #493）。呼び出し側が「state 書込みエージェント自身の StructuredOutput 未返却」（outputMissing）を検知して halt 非カウントの 'blocked' へ倒せる
 // よう、単純な boolean だけでなく mergeOk / cleanupOk / outputMissing を個別に返す。既存呼び出し元（約 60 箇所）は下の updateState（boolean ラッパー）を使い続けられる。
@@ -3754,6 +3783,7 @@ async function updateStateDetailed(issueNumber, patch, options = {}) {
       return { mergeOk: false, cleanupOk: false, cleanupRetained: true, branchSha: '', outputMissing: true }
     }
   })
+  if (result?.mergeOk === true) mirrorStatePatch(issueNumber, patch)
   // 削除成功が確認できたパスのみ confirmedRemovedPaths へ登録する（バイト軸実測し直しの du フィルタ専用。sweepEligiblePaths は流用しない）。空文字（削除対象なし）は登録不要。保持した worktree（retained）は実体が残っているので数えない。
   const cleanupConfirmedRemoved = result?.cleanupOk === true && result?.cleanupRetained === false
   if (cleanupWorktreePath && cleanupConfirmedRemoved) confirmedRemovedPaths.add(cleanupWorktreePath)
@@ -5268,8 +5298,10 @@ async function writeBlockedStateBatch(entries, savedItems, noteHashes) {
     } catch (e) {
       log(`⚠️ state:update-batch:${i + 1}: 想定外の例外（${errText(e)}）`)
     }
-    if (ok) written += chunk.length
-    else {
+    if (ok) {
+      written += chunk.length
+      for (const c of chunk) mirrorStatePatch(c.number, c.patch)
+    } else {
       failedChunks++
       unwrittenIssues.push(...chunk.map((c) => c.number))
     }
@@ -7395,6 +7427,8 @@ const knownPrByIssue = new Map()
 const knownBranchByIssue = new Map()
 // PR を作成済み（または monitoring 再開）で、まだ一度も monitor の結果を得ていない issue→PR 番号（Issue #592）。エージェント数の上限で監視に進めなかった PR を、打ち切り後に返却値とログへ出すための記録。PR 番号を得た時点（runImplement）と runMergeLoop の入口（monitoring 再開）で set し、実 monitor が結果を返したら delete する。
 const unmonitoredPrs = new Map()
+// このランの Merge ループが分類つきで止めた PR の補足（issue → { kind, checks?, threads? }）。strandedPrs の組み立て専用（状態ファイルへの書き込みの成否に依らず、このランの判断を返す）
+const strandedDetail = new Map()
 // 未監視の PR を「次回ランが monitoring 再開できる」(resumable: true) へ上げる。根拠は事実であって到達点ではない: 状態ファイルへ pr を含む patch を書けたときだけ呼ぶ。判定は isActiveMonitoring（次回ランの再開条件）と同一: status が monitoring / blocked、pr が正の整数、branch が妥当かつその issue の命名。 blockedReason 等の追加条件は isActiveMonitoring に無いので課さない。呼び出し側は書き込み成功後に限る。
 const markPrResumable = (n, pr, status, branch) => {
   const e = unmonitoredPrs.get(n)
@@ -7514,6 +7548,8 @@ function recordFailure(failure) {
   if (Array.isArray(failure.outOfTreeDeps) && failure.outOfTreeDeps.length > 0) {
     resultEntry.outOfTreeDeps = failure.outOfTreeDeps
   }
+  // 分類（STRANDED_KINDS の 1 語。呼び出し元は failMergeTerminal だけ）
+  if (typeof failure.strandedKind === 'string' && failure.strandedKind) resultEntry.strandedKind = failure.strandedKind
   if (Array.isArray(failure.rejectedPrereqs) && failure.rejectedPrereqs.length > 0) {
     resultEntry.rejectedPrereqs = failure.rejectedPrereqs
   }
@@ -7692,7 +7728,7 @@ async function runImplement(item) {
     // monitor ループ突入前に status を monitoring へ更新（blocked のまま残るとレポート・ halt ガード・次回再開判定が実態と食い違う）。
     if (saved.status !== 'monitoring') {
       // ここは表示同期で再開情報は永続化済み。書き込み失敗でも再開対象であり続け重複 PR 作成には倒れないため、警告ログに留めて監視を継続する。
-      const resumeOk = await updateState(item.number, { status: 'monitoring', pr: impl.prNumber, unverifiedPr: 0 })
+      const resumeOk = await updateState(item.number, { status: 'monitoring', pr: impl.prNumber, unverifiedPr: 0, strandedKind: '' })
       if (!resumeOk) {
         warnIssue(item, `monitoring 再開時の status 同期書き込みに失敗（再開情報は保持済みのため監視は継続する）`)
       }
@@ -8463,7 +8499,8 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
   // 今ラウンドの timeout が monitor 由来か merge-exec 由来かを choke point へ運ぶ受け皿（#365）。毎ラウンド先頭で '' へリセットする（跨ぐと前ラウンドの reason が漏れて blocked が静かに failed へ化ける）。lastExecDeferralNote とは逆にラウンド内限定の一過性フラグ。
   let roundTimeoutExecReason = ''
   // 【choke point】failMergeTerminal 経由でのみ失敗終端する。収集済み追跡情報を note・ recordFailure.reason へ合成し（Issue #81）状態ファイルへ保存する（次回実行時に復元可能）。新しい exit 経路も本関数へ合流させ早期 return による追跡情報破棄を防ぐ。terminalStatus: 品質起因は 'blocked'（halt 非カウント）、systemic な失敗は既定の 'failed'。
-  async function failMergeTerminal(baseReason, terminalStatus = 'failed') {
+  // strandedKind は STRANDED_KINDS の 1 語か ''（どれでもない終端。前回の分類を消す）。detail は返却値の strandedPrs に足す補足（checks・threads。表示専用）
+  async function failMergeTerminal(baseReason, terminalStatus = 'failed', strandedKind = '', detail = {}) {
     // lastUnresolvedInfo は merged 時以外クリアされない「最終観測時点」の情報のため文言で明示する。
     const unresolvedNote = lastUnresolvedInfo ? `。最終観測時点の未解決コメント: ${lastUnresolvedInfo}` : ''
     const outOfScopeNote =
@@ -8473,7 +8510,8 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
     const reason = `${baseReason}${unresolvedNote}${outOfScopeNote}`
     // cleanupWorktree は指定しない（デバッグ・手動再開用に残す）。lastUnresolvedComments / outOfScopeSeen も永続化し、再開時の復元・重複加算防止に使う（Issue #82 / #141）。 optinFixState も含める（PR #503 3 巡目 Bugbot Medium: 従来この終端 updateState は fixCount/baseMergeCount のみを永続化しており、fix 実行後だが monitor 起動前に別経路で
     // 終端したラウンドの optinFixState が失われ得た）。lastFixOptin が null（宣言なし・fix 未実施）のときは undefined を渡し、既存の optinFixState をそのまま保持する（省略キーは updateState のオブジェクトマージで上書きされない）。unbound も引き継ぎ、fail-closed の強制不合格状態が終端経路でも失われないようにする（combineOptinRecordGate 参照）。
-    const terminalWriteOk = await updateState(item.number, { status: terminalStatus, pr: impl.prNumber, fixCount, baseMergeCount, note: reason, outOfScopeLog, outOfScopeSeen: [...seenOutOfScopeThreadIds].slice(0, OUT_OF_SCOPE_SEEN_MAX), lastUnresolvedInfo, lastUnresolvedComments, pathRounds: { pr: impl.prNumber, entries: pathRounds }, optinFixState: lastFixOptin ? { attempted: true, runs: lastFixOptin.runs, headSha: lastFixOptin.headSha, unbound: lastFixOptin.unbound === true } : undefined })
+    if (strandedKind) strandedDetail.set(item.number, { kind: strandedKind, ...detail })
+    const terminalWriteOk = await updateState(item.number, { status: terminalStatus, pr: impl.prNumber, fixCount, baseMergeCount, note: reason, strandedKind, outOfScopeLog, outOfScopeSeen: [...seenOutOfScopeThreadIds].slice(0, OUT_OF_SCOPE_SEEN_MAX), lastUnresolvedInfo, lastUnresolvedComments, pathRounds: { pr: impl.prNumber, entries: pathRounds }, optinFixState: lastFixOptin ? { attempted: true, runs: lastFixOptin.runs, headSha: lastFixOptin.headSha, unbound: lastFixOptin.unbound === true } : undefined })
     // この choke point は元々戻り値を確認していなかった（挙動は変えない: リトライや追加の fail-closed 分岐は入れない）。書込み失敗自体は稀だが、気づかず放置されると次回実行が古い状態から再開して混乱を招くため、少なくともログで可視化する（PR #503 3 巡目後のセキュリティ監査 Low 指摘）。
     if (!terminalWriteOk) {
       warnItem(item, `終端状態（${terminalStatus}）の状態ファイル永続化に失敗した（次回は古い状態から再開し得る）`)
@@ -8486,6 +8524,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
       status: terminalStatus,
       unresolvedComments: lastUnresolvedComments,
       outOfScope: outOfScopeLog,
+      strandedKind,
     })
     return false
   }
@@ -10488,6 +10527,10 @@ if (blockedStateWrite.unwritten > 0) {
   log(`⚠️ blocked の状態ファイル記録: ${blockedStateWrite.unwritten} 件を書けなかった（失敗チャンク ${blockedStateWrite.failedChunks} 回。先頭: ${formatIssueList(blockedStateWrite.unwrittenIssues)}）。返却値の done と状態ファイルの件数がずれる。エージェント数の上限（1 ラン 1,000）でも起きる。同じ引数で再実行すると書き直される`)
 }
 
+// 残った open の PR（strandedPrs）。開始時の状態ファイルの記録に、このランで書けた分の写しを重ね、merged / closed でない PR を分類つきで返す（人が見落とさないため）。状態ファイルに pr が無い未監視の PR（unmonitoredPrs）も含める
+const strandedPrs = buildStrandedPrs(work.filter((q) => q.kind === 'implement').map((q) => q.number), savedItems, stateMirror, done, unmonitoredPrs, strandedDetail)
+if (strandedPrs.length > 0) log(`⚠️ open のまま残った PR: ${strandedPrs.map((e) => `#${e.issue}→PR #${e.pr}（${STRANDED_KIND_TEXT[e.kind]}）`).join(', ')}`)
+
 // 待機中の issue の通知（args.notifyBlocked。Issue #720）。待ちがあるときだけルート issue へ 1 回コメントする（dryRun は上で返却済みのため投稿しない）。コメントは非致命。メインセッションの通知は返却値の blockedWaiting を SKILL.md Step 8 が読んで行う（Workflow からは通知できない）。再実行のたびにコメントは増える（opt-in のため許容）。
 const ascending = (a, b) => a - b
 const waitBlocked = failures.filter((f) => f.status === 'blocked' && f.outOfTreeDeps?.length > 0)
@@ -10497,9 +10540,9 @@ const blockedWaiting = {
   humanResult: failures.filter((f) => f.status === 'blocked' && f.humanWait?.length > 0).map((f) => f.issue).sort(ascending),
   waitingOn: [...new Set([...waitBlocked.flatMap((f) => f.outOfTreeDeps), ...failures.flatMap((f) => f.humanWait ?? [])])].sort(ascending),
 }
-if (notifyBlockedEnabled && (blockedWaiting.outOfTree.length > 0 || blockedWaiting.skippedLabel.length > 0 || blockedWaiting.humanResult.length > 0)) {
+if (notifyBlockedEnabled && (blockedWaiting.outOfTree.length > 0 || blockedWaiting.skippedLabel.length > 0 || blockedWaiting.humanResult.length > 0 || strandedPrs.length > 0)) {
   try {
-    await agent(notifyBlockedPrompt(parent, blockedWaiting), { label: 'notify-blocked', phase: 'State', model: 'haiku', effort: 'low', schema: STATE_WRITE_SCHEMA })
+    await agent(notifyBlockedPrompt(parent, blockedWaiting, strandedPrs), { label: 'notify-blocked', phase: 'State', model: 'haiku', effort: 'low', schema: STATE_WRITE_SCHEMA })
   } catch (e) {
     log(`⚠️ 待機中の issue のコメントに失敗した（非致命）: ${errText(e)}`)
   }
@@ -10670,4 +10713,4 @@ if (!mainHeadDiff.observed) {
 // residualWorktrees: 残置上限ゲート観測。prereqTransitions: 前提の外部完了遷移（Issue #442）。
 // mainWorktreeUntracked: メイン worktree への一時ファイル残置検出（Issue #497 AC2。削除はしない）。
 // mainWorktreeHead: メイン worktree の HEAD 変化検出（Issue #591。警告のみで戻さない）。
-return { parent, baseBranch, parallel: concurrency, phaseGate: phaseGateEnabled, phaseOrder, models: agentModels, securityReview: { enabled: securityReviewEnabled, model: securityReviewModel }, autoMerge: autoMergeEnabled && externalChecksConfirmed && externalChecksContextsConfirmed, autoMergeRequested: autoMergeEnabled, externalChecks: externalCheckApps, externalCheckContexts: externalCheckEntries.map((e) => ({ app: e.app, contexts: e.contexts })), externalChecksConfirmed, externalChecksContextsConfirmed, externalChecksObserved: observedCheckApps, mergeGuard: { hookDenyOnly: true }, residualWorktrees: { observed: residualObserved, observedAtStart: residualObservedAtStart, addedThisRun: residualAddedThisRun, limit: maxResidualWorktrees, overLimit: residualOverLimit, suppressed: newStartSuppressed !== null, paths: residualPathsAtStart, bytesObserved: residualBytesObserved, bytesAtStart: residualBytesAtRunStart, bytesLastMeasured: residualBytesAtStart, bytesAtEnd: residualBytesAtEnd, bytesEndObserved: residualBytesEndObserved, bytesLimit: maxResidualWorktreeBytes, perWorktreeByteReserve }, treeFetch: { attempts: treeFetch.attempts, pages: treeFetch.pages, foldedDuplicates: treeFetch.folded, titleMismatch: treeFetch.titleMismatch }, total: queue.length, done: results, closedCleanup: closedCleanupRun, failures, outOfTreeDeps, notStarted, interrupted, halted, blockedStateWrite, agentBudget: { ...agentBudget, reached: agentBudget.used >= agentBudget.limit }, apiRate: rateSummary(), unmonitoredPrs: unmonitoredPrList, sweptWorktrees, ephemeralWorktrees: disposableWorktrees, retainedWorktrees: retainedLedger, prereqTransitions, mainWorktreeUntracked: { observed: mainUntrackedDiff.observed, baselineCount: mainUntrackedDiff.baselineCount, added: mainUntrackedDiff.added.slice(0, 50).map((p) => sanitize(p)) }, mainWorktreeHead: { observed: mainHeadDiff.observed, changed: mainHeadDiff.changed, shaChanged: mainHeadDiff.shaChanged, baselineRef: sanitize(mainHeadDiff.baselineRef ?? ''), endRef: sanitize(mainHeadDiff.endRef ?? '') }, ...(skipLabelsInput ? { skippedLabels } : {}), ...(notifyBlockedEnabled ? { blockedWaiting } : {}) }
+return { parent, baseBranch, parallel: concurrency, phaseGate: phaseGateEnabled, phaseOrder, models: agentModels, securityReview: { enabled: securityReviewEnabled, model: securityReviewModel }, autoMerge: autoMergeEnabled && externalChecksConfirmed && externalChecksContextsConfirmed, autoMergeRequested: autoMergeEnabled, externalChecks: externalCheckApps, externalCheckContexts: externalCheckEntries.map((e) => ({ app: e.app, contexts: e.contexts })), externalChecksConfirmed, externalChecksContextsConfirmed, externalChecksObserved: observedCheckApps, mergeGuard: { hookDenyOnly: true }, residualWorktrees: { observed: residualObserved, observedAtStart: residualObservedAtStart, addedThisRun: residualAddedThisRun, limit: maxResidualWorktrees, overLimit: residualOverLimit, suppressed: newStartSuppressed !== null, paths: residualPathsAtStart, bytesObserved: residualBytesObserved, bytesAtStart: residualBytesAtRunStart, bytesLastMeasured: residualBytesAtStart, bytesAtEnd: residualBytesAtEnd, bytesEndObserved: residualBytesEndObserved, bytesLimit: maxResidualWorktreeBytes, perWorktreeByteReserve }, treeFetch: { attempts: treeFetch.attempts, pages: treeFetch.pages, foldedDuplicates: treeFetch.folded, titleMismatch: treeFetch.titleMismatch }, total: queue.length, done: results, closedCleanup: closedCleanupRun, failures, outOfTreeDeps, notStarted, interrupted, halted, blockedStateWrite, agentBudget: { ...agentBudget, reached: agentBudget.used >= agentBudget.limit }, apiRate: rateSummary(), unmonitoredPrs: unmonitoredPrList, strandedPrs, sweptWorktrees, ephemeralWorktrees: disposableWorktrees, retainedWorktrees: retainedLedger, prereqTransitions, mainWorktreeUntracked: { observed: mainUntrackedDiff.observed, baselineCount: mainUntrackedDiff.baselineCount, added: mainUntrackedDiff.added.slice(0, 50).map((p) => sanitize(p)) }, mainWorktreeHead: { observed: mainHeadDiff.observed, changed: mainHeadDiff.changed, shaChanged: mainHeadDiff.shaChanged, baselineRef: sanitize(mainHeadDiff.baselineRef ?? ''), endRef: sanitize(mainHeadDiff.endRef ?? '') }, ...(skipLabelsInput ? { skippedLabels } : {}), ...(notifyBlockedEnabled ? { blockedWaiting } : {}) }
