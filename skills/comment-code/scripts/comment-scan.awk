@@ -166,7 +166,7 @@ function after(line) { return substr(line, index(line, "*/") + 2) }
 # sh の行から、ヒアドキュメントを始めない区間を除く。確定できない形は除かず、main と同じく行全体で照合させる。
 # - 行末コメント: 最上位（引用符・$( )・${ }・( )・[[ ]] の外）で、行頭かエスケープでない空白の後の # から
 # - 算術: arith() が確定した ((…)) と "…" の中の $((…)) を () に置き換える
-# - 追えない形（`・$'…'・${ } の入れ子・$( ) の中の #）と、空白なしの \ の次の行（cj。foo\ の次の #bar のように語が続く）は
+# - 追えない形（`・$'…'・${ } の入れ子・$( ) の中の #）と、語が続く行継続の次の行（cj。末尾の \ の前がエスケープでない空白でない。foo\ や foo\ \ の次の #bar）は
 #   行をそのまま返す。これらと、行末で文脈が閉じない行の後は、以降の行も除かない（shu）
 function shcode(line, cl,  i, j, n, c, k, o, st, dp, bk, e, ua) {
   if (shu) return line
@@ -219,7 +219,7 @@ function arith(line, i,  j, n, c, d) {
 function trk(line, cl,  w, nx, q, t, nh, h) {
   if (openq(line)) mq = 1
   if (sh) {
-    h = shcode(line, cl); cont = bsend(line); cj = cont && substr(line, length(line) - 1, 1) !~ /[[:space:]]/; t = h; gsub(/<<</, "", t); nh = cnt(t, "<<")
+    h = shcode(line, cl); cont = bsend(line); cj = cont && line !~ /(^|[^\\])[[:space:]]\\$/; t = h; gsub(/<<</, "", t); nh = cnt(t, "<<")
     if (nh >= 2) mq = 1
     if (nh >= 1 && match(h, /(^|[^<])<<-?[[:space:]]*["'\\]?[A-Za-z_][A-Za-z0-9_]*/)) {
       w = substr(h, RSTART, RLENGTH); nx = substr(h, RSTART + RLENGTH, 1); hdtab = (w ~ /<<-/)
