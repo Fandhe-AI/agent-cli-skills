@@ -145,6 +145,20 @@ for (const bash of BASHES) {
       assert.match(r.stdout, /NG: コード行に差分がある/)
     })
 
+    it('sh: 行末コメントの `1 << k` と算術 $((1 << VAR)) の後ろのコメントだけの変更は OK', () => {
+      const src = 'f() { # `1 << k` 形式も受理\n  echo $((1 << BASH_REMATCH[1]))\n}\n# old\nf\n'
+      const r = verify(bash, { 'src/a.sh': src }, (root) => write(root, 'src/a.sh', src.replace('# old\n', '# new\n')))
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      assert.match(r.stdout, /OK: src\/a\.sh/)
+    })
+
+    it('H3 の対照: 行末コメントに << があるヒアドキュメントの本文の変更は NG', () => {
+      const src = 'cat <<EOF # 1 << k\n# old\nEOF\n'
+      const r = verify(bash, { 'src/a.sh': src }, (root) => write(root, 'src/a.sh', src.replace('# old', '# new')))
+      assert.equal(r.status, 1, r.stdout)
+      assert.match(r.stdout, /NG: コード行に差分がある: src\/a\.sh/)
+    })
+
     it('H3: テンプレートリテラル本文の「コメント風の行」を消すと NG', () => {
       const r = verify(bash, { 'src/a.js': 'const t = `\n// 本文\nx\n`\n' }, (root) => write(root, 'src/a.js', 'const t = `\nx\n`\n'))
       assert.equal(r.status, 1, r.stdout)
