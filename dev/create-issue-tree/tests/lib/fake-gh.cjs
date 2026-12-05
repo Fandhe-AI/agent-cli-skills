@@ -32,6 +32,9 @@
 //   gh api --hostname <h> graphql --method POST --input <file>   （query が "mutation($l" で始まるもの）addSubIssue を alias（l<n>）で並べた
 //                                                      mutation。雛形と完全一致を要求し、alias を要求の順に 1 件ずつ処理する（失敗した
 //                                                      alias の後ろも続ける）。db.linkGql に送った組 [{parent, child}] をリクエストごとに記録する
+//   gh api --hostname <h> graphql -f query=<検証フェンスの query> -f login=… -f name=… -F root=… -F phase=…   ルートと Phase 親の subIssues の一括読み取り
+//                                                      （query は r:issue(number:$root) を含み、題名・本文を含まず二重引用符も無いこと）。subIssues は
+//                                                      先頭 100 件・labels は先頭 20 件で、超えれば hasNextPage: true。db.count.verifyGql に回数を数える
 //   gh issue edit <n> --milestone <m> --repo <r>
 //
 // 環境の記録: FAKE_ENV_LOG があれば、GH_FORCE_TTY・CLICOLOR_FORCE・GH_DEBUG・DEBUG・NO_COLOR の値を呼び出しごとに JSON Lines で
@@ -53,6 +56,7 @@
 //   linkAfterSave: [k]   k 件目の紐付けは紐付けたうえで errors にする（保存後に応答が途切れた場合）
 //   linkLost: [r]        r 回目の紐付けリクエストは全件を処理したうえで、何も出さずに exit 1（応答の喪失）
 //   lookupFail: true     node id・sub-issues の読み取りを失敗させる
+//   verifyQuery: 'exit' | 'errors' | 'shape'   検証フェンスの一括読み取りを、非ゼロ終了・errors つきの応答・形の崩れた応答（r が null）にする
 // db.lookupRaw = {"<n>": 値} は、番号 n の読み取りの応答の要素を値で置き換える（null・{number: 違う番号}・{repository: {nameWithOwner: 別}}・
 // {id: 形の崩れた文字列} 等。オブジェクトは通常の応答に上書きで足す）。
 //   labelCreate: [name]  そのラベルの作成を失敗させる（実在確認も 404 になる）
@@ -261,11 +265,50 @@ function scan(req) {
   process.exit(0)
 }
 
+// 検証フェンスの一括読み取り: ルート（r）と Phase 親（p）の subIssues。値は -f login・name と -F root・phase だけ
+function verifyRead(f) {
+  const q = f.query || ''
+  if (q.includes('"') || /title|body/.test(q)) fail(`検証の query に二重引用符・題名・本文がある: ${q}`)
+  if (!q.includes('r:issue(number:$root)') || !q.includes('p:issue(number:$phase)')) fail(`検証の query が r・p を読んでいない: ${q}`)
+  if (`${f.login}/${f.name}` !== repo.slug) fail(`検証の login/name が対象リポジトリと違う: ${f.login}/${f.name}`)
+  if (!/^[1-9][0-9]*$/.test(f.root || '') || !/^[1-9][0-9]*$/.test(f.phase || '')) fail(`検証の root・phase が整数でない: ${f.root} ${f.phase}`)
+  db.count.verifyGql = (db.count.verifyGql || 0) + 1
+  save()
+  if (db.fail.verifyQuery === 'exit') fail('HTTP 502: injected verify query failure')
+  const conn = (nodes, cap) => ({ pageInfo: { hasNextPage: nodes.length > cap }, nodes: nodes.slice(0, cap) })
+  const subsOf = (num, withSubs) => {
+    const foreign = (db.foreignSubs || {})[String(num)] || []
+    const items = [
+      ...foreign.filter((x) => !x.tail),
+      ...(db.links[String(num)] || []).map((c) => ({ number: c })),
+      ...foreign.filter((x) => x.tail),
+    ]
+    return conn(items.map((x) => {
+      const base = db.issues[String(x.number)]
+      const labels = x.labels || (base ? base.labels : [])
+      const n = { number: x.number, repository: { nameWithOwner: x.slug || repo.slug }, labels: conn(labels.map((name) => ({ name })), 20) }
+      if (withSubs) n.subIssues = subsOf(x.number, false)
+      return n
+    }), 100)
+  }
+  const issueOf = (num, withSubs) => (db.issues[String(num)] ? { subIssues: subsOf(num, withSubs) } : null)
+  const body = { data: { repository: { nameWithOwner: repo.slug, r: issueOf(f.root, false), p: issueOf(f.phase, true) } } }
+  if (db.fail.verifyQuery === 'shape') body.data.repository.r = null
+  if (db.fail.verifyQuery === 'errors') {
+    process.stdout.write(JSON.stringify({ ...body, errors: [{ message: 'injected verify errors' }] }))
+    process.stderr.write('gh: injected verify errors\n')
+    process.exit(1)
+  }
+  process.stdout.write(JSON.stringify(body))
+  process.exit(0)
+}
+
 // gh api graphql。ID の query（-f query=…）と、作成の mutation（--method POST --input <file>）だけを扱う
 function graphql(rest, method) {
   const input = opt(rest, '--input')
   if (input.length === 0) {
-    const f = Object.fromEntries(opt(rest, '-f').map((x) => [x.slice(0, x.indexOf('=')), x.slice(x.indexOf('=') + 1)]))
+    const f = Object.fromEntries([...opt(rest, '-f'), ...opt(rest, '-F')].map((x) => [x.slice(0, x.indexOf('=')), x.slice(x.indexOf('=') + 1)]))
+    if ((f.query || '').includes('r:issue(number:$root)')) return verifyRead(f)
     if (!/repository\(owner:\$login,name:\$name\)/.test(f.query || '')) fail(`unexpected graphql query: ${f.query}`)
     if (!(f.query || '').includes('latest:issues(first:1,states:[OPEN,CLOSED],')) fail(`latest の query が states に OPEN と CLOSED を含まない: ${f.query}`)
     if (db.fail.idQuery) fail('HTTP 502: injected id query failure')
