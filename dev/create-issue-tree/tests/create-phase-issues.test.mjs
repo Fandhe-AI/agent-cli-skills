@@ -1925,6 +1925,114 @@ test('(z) 検証のフェンスはルートの Phase 親と、Phase 親の子と
   } finally { cleanup(ctx2) }
 })
 
+// ---- 検証のフェンスの読み取り: GraphQL の一括読み取りが主経路、読めないときだけ REST の全ページ読みへ戻る ----
+
+const restSubsGets = (ctx) => ghCalls(ctx).filter((a) => a.some((x) => /\/sub_issues\?per_page=100&page=\d+$/.test(x)))
+const verifyGraphql = (ctx) => ghCalls(ctx).filter((a) => a.includes('graphql'))
+
+test('(z-gql) 検証のフェンスは通常のツリーを GraphQL の 1 回で読み、REST の sub_issues を呼ばない・題名と本文を問い合わせに含めない', () => {
+  const ctx = setup()
+  try {
+    assert.equal(run(ctx, { spec: SUBS_SPEC() }).status, 0)
+    const ok = runVerify(ctx, { SPEC_FILE: ctx.spec, STATE_FILE: ctx.state })
+    assert.equal(ok.status, 0, ok.stderr + ok.stdout)
+    assert.match(ok.stdout, /^一致: /m)
+    assert.doesNotMatch(ok.stderr, /REST/, '通常の経路で REST へ戻った')
+    assert.equal(verifyGraphql(ctx).length, 1, 'GraphQL の読み取りは 1 回')
+    assert.deepEqual(restSubsGets(ctx), [], 'REST の sub_issues を呼んだ')
+    const q = verifyGraphql(ctx)[0].find((x) => x.startsWith('query='))
+    assert.ok(q && !/title|body/.test(q) && !q.includes('"'), '問い合わせに題名・本文・二重引用符がある')
+    // 陰性は GraphQL の経路でも不一致として出る
+    patchDb(ctx, (d) => { byTitle(d, 'feat: B').labels = ['owner:human'] })
+    const ng = runVerify(ctx, { SPEC_FILE: ctx.spec, STATE_FILE: ctx.state })
+    assert.equal(ng.status, 1)
+    assert.match(ng.stdout, /^不一致: c1 /m)
+    assert.deepEqual(restSubsGets(ctx), [], '不一致の判定でも REST を呼んだ')
+  } finally { cleanup(ctx) }
+})
+
+test('(z-fallback) GraphQL の失敗・errors・形の崩れ・1 ページに収まらない場合は stderr に知らせて REST の全ページ読みに戻り、同じ判定を出す', () => {
+  for (const [name, change] of [
+    ['非ゼロ終了', (d) => { d.fail.verifyQuery = 'exit' }],
+    ['errors つきの応答', (d) => { d.fail.verifyQuery = 'errors' }],
+    ['形の崩れ（ルートが null）', (d) => { d.fail.verifyQuery = 'shape' }],
+    ['ラベルが 20 件を超える', (d) => { byTitle(d, 'feat: B').labels = ['phase:1', 'owner:human', ...Array.from({ length: 20 }, (_, i) => `x${i}`)] }],
+  ]) {
+    const ctx = setup()
+    try {
+      assert.equal(run(ctx, { spec: SUBS_SPEC() }).status, 0)
+      patchDb(ctx, change)
+      const ok = runVerify(ctx, { SPEC_FILE: ctx.spec, STATE_FILE: ctx.state })
+      assert.equal(ok.status, 0, `${name}: ${ok.stderr}${ok.stdout}`)
+      assert.match(ok.stderr, /REST で全ページ読む/, `${name}: 戻ったことを知らせていない`)
+      assert.ok(restSubsGets(ctx).length >= 3, `${name}: REST で読んでいない`)
+      // 戻った先でも不一致を見つける
+      patchDb(ctx, (d) => { const a = byTitle(d, 'feat: 親 A').number; d.links[a] = d.links[a].slice(0, 1) })
+      const ng = runVerify(ctx, { SPEC_FILE: ctx.spec, STATE_FILE: ctx.state })
+      assert.equal(ng.status, 1, `${name}: 不一致を通した`)
+      assert.match(ng.stdout, /^不一致: c0 /m, name)
+    } finally { cleanup(ctx) }
+  }
+})
+
+test('(z-gql-foreign) GraphQL の経路でも別リポジトリの同番号の要素は除き、状態ファイルの子が Phase 親に無いときは REST の経路と同じ不一致を出す', () => {
+  const ctx = setup()
+  try {
+    assert.equal(run(ctx, { spec: SUBS_SPEC() }).status, 0)
+    const a = byTitle(db(ctx), 'feat: 親 A').number
+    // 別リポジトリの要素（ツリーの子と同じ番号を使う）が混ざっても、対象リポジトリの要素だけを比べて一致のまま
+    patchDb(ctx, (d) => { d.foreignSubs = { [a]: [{ number: byTitle(d, 'feat: B').number, slug: 'other/repo', labels: [] }] } })
+    const ok = runVerify(ctx, { SPEC_FILE: ctx.spec, STATE_FILE: ctx.state })
+    assert.equal(ok.status, 0, ok.stderr + ok.stdout)
+    assert.deepEqual(restSubsGets(ctx), [])
+    // 状態ファイルの子が Phase 親の sub-issue に無い
+    const p = byTitle(db(ctx), PHASE.title).number
+    const b = byTitle(db(ctx), 'feat: B').number
+    patchDb(ctx, (d) => { d.links[p] = d.links[p].filter((n) => n !== b) })
+    const ng = runVerify(ctx, { SPEC_FILE: ctx.spec, STATE_FILE: ctx.state })
+    assert.equal(ng.status, 1, ng.stdout)
+    assert.match(ng.stdout, new RegExp(`^不一致: c1 #${b}: Phase 親 #${p} の sub-issue に無い`, 'm'))
+  } finally { cleanup(ctx) }
+})
+
+test('(z-e2e) SKILL.md の Step 5 の呼び出しフェンスで子 3 件・sub 2 件を起票し、検証のフェンスが「一致」を出す（偽 gh）', () => {
+  const ctx = setup()
+  try {
+    const spec = { phase: { ...PHASE }, children: [node('feat: 親 A', { owner: '', subs: [node('feat: a1'), node('feat: a2', { depends_on: ['c0.s0'] })] }), node('feat: B'), node('feat: C', { depends_on: ['c1'] })] }
+    writeFileSync(ctx.spec, JSON.stringify(spec))
+    const skillDir = dirname(SKILL_MD)
+    let src = fillSkillDir(invokeFence(), skillDir)
+    const values = { ROOT_NUMBER: String(ROOT), PHASE: '1', SPEC_FILE: ctx.spec, STATE_FILE: ctx.state, PHASE_NUMBER_ARG: '', REPO: 'github.com/o/r' }
+    for (const [name, v] of Object.entries(values)) src = src.replace(new RegExp(`^${name}='<[^'\n]*>'$`, 'm'), `${name}='${v}'`)
+    const r = spawnSync('bash', ['-c', src], { cwd: ctx.dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: baseEnv(ctx, `${ctx.bin}:${process.env.PATH}`) })
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stdout, /^result=created root=\d+ phase=1 phase_number=\d+ children=3$/m)
+    const v = runVerify(ctx, { SPEC_FILE: ctx.spec, STATE_FILE: ctx.state })
+    assert.equal(v.status, 0, v.stderr + v.stdout)
+    assert.match(v.stdout, /^一致: /m)
+  } finally { cleanup(ctx) }
+})
+
+test('(api-count)子 20 件・sub なしの起票と検証の gh 呼び出し回数（SKILL.md の目安と同じ数）', () => {
+  const ctx = setup()
+  try {
+    const spec = { phase: { ...PHASE }, children: Array.from({ length: 20 }, (_, i) => node(`feat: c${i}`)) }
+    assert.equal(run(ctx, { spec }).status, 0)
+    const calls = ghCalls(ctx)
+    const kind = (a) => (a.includes('graphql') ? 'graphql' : a[0] === 'api' && a.some((x) => /^repos\//.test(x)) ? 'rest' : 'other')
+    const n = { graphql: 0, rest: 0, other: 0 }
+    for (const a of calls) n[kind(a)]++
+    // 内訳: repo view 1・ルート 2（GET と sub_issues）・label create 1・ID の query 1・createIssue 3（21 件を 10 件ずつ）・
+    // node id の読み取り 1・addSubIssue 3（child → Phase 親 を 10 件ずつ 2、Phase 親 → ルート 1）
+    assert.deepEqual(n, { graphql: 8, rest: 2, other: 2 }, `起票の gh 呼び出しの内訳: ${JSON.stringify(n)}`)
+    assert.ok(calls.length <= 15, `起票の gh 呼び出しが多い: ${calls.length}`)
+    assert.equal(calls.filter((a) => a[0] === 'issue' && a[1] === 'create').length, 0)
+    const v = runVerify(ctx, { SPEC_FILE: ctx.spec, STATE_FILE: ctx.state })
+    assert.equal(v.status, 0, v.stderr + v.stdout)
+    assert.equal(ghCalls(ctx).length, 1, '検証の gh 呼び出しは 1 回')
+  } finally { cleanup(ctx) }
+})
+
 // ---- 状態ファイルの番号を信用しない: キーをまたぐ重複・ルートとの一致・実物の照合 ----
 
 // LEAF_SPEC を B（c1）の番号の抽出で止め（作成: 1 phase #500, 2 A #501, 3 B #502）、stderr の "number":0 の行を返す
