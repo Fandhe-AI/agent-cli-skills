@@ -82,7 +82,8 @@ function setup(db = newDb()) {
   for (const d of [bin, tmp, join(dir, 'home'), join(dir, 'ghconf')]) mkdirSync(d)
   writeFileSync(join(bin, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_GH}" "$@"\n`, { mode: 0o755 })
   // 実時間を待たない sleep。引数を <dir>/sleep.log へ 1 行ずつ追記して即終了する（<dir>/sleep.block があれば本物の sleep で長く待つ）
-  writeFileSync(join(bin, 'sleep'), `#!/bin/sh\necho "$1" >> "${dir}/sleep.log"\nif [ -e "${dir}/sleep.block" ]; then exec /bin/sleep 30; fi\nexit 0\n`, { mode: 0o755 })
+  // <dir>/sleep.hook があれば、待ちの最中に起きる実物の変化を再現するために /bin/sh で実行する
+  writeFileSync(join(bin, 'sleep'), `#!/bin/sh\necho "$1" >> "${dir}/sleep.log"\nif [ -e "${dir}/sleep.hook" ]; then /bin/sh "${dir}/sleep.hook"; fi\nif [ -e "${dir}/sleep.block" ]; then exec /bin/sleep 30; fi\nexit 0\n`, { mode: 0o755 })
   const ctx = { dir, bin, tmp, dbPath: join(dir, 'db.json'), logPath: join(dir, 'gh.log'), spec: join(dir, 'spec.json'), state: join(dir, 'state.jsonl') }
   writeFileSync(ctx.dbPath, JSON.stringify(db))
   writeFileSync(ctx.logPath, '')
@@ -3664,6 +3665,70 @@ for (const bash of BASHES) {
     } finally { cleanup(ctx) }
   })
 }
+
+test('(rc8) 送ってから再開の前に spec の要素（本文）を変えると、その要素は作成済みと記録せず、送らずに exit 3 で止まる', () => {
+  const ctx = setup(newDb({ fail: { graphqlLost: [1] } }))
+  try {
+    assert.equal(run(ctx, { spec: LEAF_SPEC() }).status, 3)
+    patchDb(ctx, (d) => { d.fail = {} })
+    const changed = LEAF_SPEC()
+    changed.children[0].body = '再開の前に書き換えた本文'
+    const again = run(ctx, { spec: changed })
+    assert.equal(again.status, 3, again.stderr)
+    assert.match(again.stderr, /送信時の c0 の要素/, '送信時の要素との違いを案内していない')
+    assert.ok(!stateKeys(ctx).includes('c0'), '変更後の spec で古い issue を作成済みと記録した')
+    assert.ok(existsSync(INFLIGHT_OF(ctx)), '送信中の記録は残す')
+    assert.equal(mutations(ctx).length, 1, '送らずに止まる')
+  } finally { cleanup(ctx) }
+})
+
+test('(rc9) 送信中の記録は、送った要素ごとの spec（elems）を持つ。無い・keys と食い違う記録は gh を呼ばずに exit 1', () => {
+  const ctx = setup(newDb({ fail: { graphqlLost: [1] } }))
+  try {
+    assert.equal(run(ctx, { spec: LEAF_SPEC() }).status, 3)
+    const f = JSON.parse(readFileSync(INFLIGHT_OF(ctx), 'utf8'))
+    assert.deepEqual(Object.keys(f.elems), ['phase', 'c0', 'c1'])
+    assert.equal(f.elems.c0.spec.title, 'feat: A')
+    for (const bad of [(o) => { delete o.elems }, (o) => { o.elems = {} }, (o) => { delete o.elems.c1 }]) {
+      const o = JSON.parse(JSON.stringify(f))
+      bad(o)
+      writeFileSync(INFLIGHT_OF(ctx), JSON.stringify(o))
+      const before = ghCalls(ctx).length
+      const r = run(ctx, {})
+      assert.equal(r.status, 1, r.stderr)
+      assert.equal(ghCalls(ctx).length, before, 'gh を呼んだ')
+    }
+  } finally { cleanup(ctx) }
+})
+
+// 待ちの最中に、前に作られた phase 親の実物を変える sleep.hook を置く（edit は db.json の issue i への JS の文）
+const hookPhaseIssue = (ctx, edit) => writeFileSync(join(ctx.dir, 'sleep.hook'),
+  `"${process.execPath}" -e 'const fs=require("fs");const p=process.argv[1];const d=JSON.parse(fs.readFileSync(p,"utf8"));for(const i of Object.values(d.issues)){if(i.title.startsWith("feat(phase-")){${edit}}}fs.writeFileSync(p,JSON.stringify(d))' "${ctx.dbPath}"\n`)
+
+test('(rl7) rate limit の待ちの最中に、前に作られた issue が閉じられたら、照合で採用せず記録もしないで exit 3 で止まる', () => {
+  const ctx = setup(newDb({ fail: { rateLimit: [{ r: 1, status: 403, retryAfter: 3, createFirst: 1 }] } }))
+  try {
+    hookPhaseIssue(ctx, 'i.state="closed"')
+    const r = run(ctx, { spec: LEAF_SPEC() })
+    assert.equal(r.status, 3, r.stderr)
+    assert.match(r.stderr, /作成済みと記録できません/)
+    assert.match(r.stderr, /open ではない（closed/)
+    assert.ok(!existsSync(ctx.state) || !stateKeys(ctx).includes('phase'), '閉じられた issue を記録した')
+    assert.equal(mutations(ctx).length, 1, '送り直していない')
+    assert.ok(existsSync(INFLIGHT_OF(ctx)), '送信中の記録は残す')
+  } finally { cleanup(ctx) }
+})
+
+test('(rl8) rate limit の待ちの最中に、前に作られた issue の phase ラベルが外されたら、採用せず exit 3 で止まる', () => {
+  const ctx = setup(newDb({ fail: { rateLimit: [{ r: 1, status: 403, retryAfter: 3, createFirst: 1 }] } }))
+  try {
+    hookPhaseIssue(ctx, 'i.labels=[]')
+    const r = run(ctx, { spec: LEAF_SPEC() })
+    assert.equal(r.status, 3, r.stderr)
+    assert.match(r.stderr, /ラベルが無い/)
+    assert.equal(mutations(ctx).length, 1, '送り直していない')
+  } finally { cleanup(ctx) }
+})
 
 test('(rl3) x-ratelimit-remaining: 0 と reset は reset までの秒数（最低 1）だけ待つ。不正な retry-after は sleep に渡らない', () => {
   let ctx = setup(newDb({ fail: { rateLimit: [{ r: 1, status: 403, remaining: 0, resetIn: 20 }] } }))

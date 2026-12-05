@@ -168,6 +168,8 @@
 #   issue:null は照合しない（再実行で作り直す。下の限界）。rate limit（429、403 の retry-after・x-ratelimit-remaining: 0・
 #   message、alias の type RATE_LIMITED）は retry-after → reset → 60 秒から倍々の秒数を、1 バッチ 5 回・合計 900 秒まで中断できる
 #   sleep で待ち、照合してから未作成の要素だけを送り直す。超えるなら待たずに exit 3。
+#   .inflight は送った要素ごとの spec（elems）も持つ。照合で 1 件だけ見つかった候補は、elems と今の spec が同じで、状態ファイルの
+#   照合と同じ実物の検証（open・題名・phase ラベル・owner ラベル・前提）に通るときだけ記録する。通らなければ記録も送信もせず exit 3。
 #   未検証（偽 gh でだけ確かめた）: gh api -i の出力の形・エラー時の終了コードと出力・RATE_LIMITED の errors の形・
 #   issues(orderBy: CREATED_AT) の作成直後の反映の遅れ。紐付け・node id の読み取りの rate limit は待たない
 #   （再実行が親の sub-issues を読み直すので二重にはならない）。
@@ -625,10 +627,11 @@ INFLIGHT_KEYS=''
 INFLIGHT_EXISTS=0
 IFS= read -r -d '' JQ_INFLIGHT <<'JQ' || true
 $sp[0] as $s
-| if type != "object" or (keys != ["floor", "keys", "phase", "repo", "root", "sent_at", "v"]) then ["形式が違う"]
+| if type != "object" or (keys != ["elems", "floor", "keys", "phase", "repo", "root", "sent_at", "v"]) then ["形式が違う"]
   else (if .v != 1 then ["v が 1 ではない"] else [] end)
     + (if .root != $root or .phase != $phase then ["root・phase が今回の --root \($root) / --phase \($phase) と一致しない（別のツリー・Phase のもの）"] else [] end)
     + (if (.repo | type) != "string" then ["repo が文字列でない"] else [] end)
+    + (if (.keys | type) == "array" and (.elems | type) == "object" and ((.elems | keys) == (.keys | sort)) then [] else ["elems が keys の要素ごとの送信時の spec でない"] end)
     + (if (.floor | type) != "number" or (.floor | tostring | test("^(0|[1-9][0-9]*)$") | not) then ["floor が 0 以上の整数でない"] else [] end)
     + (if (.sent_at | type) != "number" or (.sent_at | tostring | test("^[1-9][0-9]*$") | not) then ["sent_at が整数でない"] else [] end)
     + (if (.keys | type) != "array" or (.keys | length) == 0 or (.keys | length) > 100 or ((.keys | unique | length) != (.keys | length))
@@ -710,6 +713,11 @@ state_line() {
     "${SPEC_SNAP}"
 }
 
+# key の要素（状態ファイルの行の spec・subs）を今の spec から 1 行の JSON で出す。送信中の記録の elems と、再開時の照合で使う
+elem_snapshot() {
+  jq -c --arg k "$1" "${JQ_DEFS} {spec: elem(\$k)} + (if (\$k | test(\"^c[0-9]+\$\")) then {subs: nsubs(\$k)} else {} end)" "${SPEC_SNAP}"
+}
+
 # 既存の Phase 親の採用を状態ファイルへ 1 件追記する。行を先に組み立ててから書く（組み立ての失敗と書き込みの失敗を
 # 分ける）。既存の issue なので、書けなければ exit 3 で止め、直し方を stderr に出す（再実行で作り直されない）
 state_add() {
@@ -743,13 +751,20 @@ report_unknown_number() {
 # 送信中のバッチの記録（${INFLIGHT}）を引数のキーで書き直す（送る直前・応答の処理後）。一時ファイルへ書いて mv で置き換える。
 # floor は送る前に読んだ最新の issue 番号、sent_at は送った時刻。die は使わない（on_signal からも呼ぶ）。失敗は 1
 inflight_write() {
-  local keys_json tmp
+  local keys_json elems_json tmp k snap
   keys_json=$(printf '%s\n' "$@" | jq -R . | jq -sc .) || return 1
+  # 送った時点の要素（spec の本体と sub の件数）を保存する。再開時の照合が、今の spec ではなくこれと比べて、
+  # 再開前に spec を変えた場合に古い issue を新しい spec で作成済みと記録しない
+  elems_json='{}'
+  for k in "$@"; do
+    snap=$(elem_snapshot "${k}") || return 1
+    elems_json=$(jq -cn --argjson e "${elems_json}" --arg k "${k}" --argjson s "${snap}" '$e + {($k): $s}') || return 1
+  done
   tmp=$(mktemp "${INFLIGHT}.XXXXXX") || return 1
   INFLIGHT_TMP="${tmp}"
   if jq -cn --arg repo "${REPO}" --argjson root "${ROOT_NUMBER}" --arg phase "${PHASE}" --argjson floor "${INFLIGHT_FLOOR}" \
-    --argjson sent "${INFLIGHT_SENT}" --argjson keys "${keys_json}" \
-    '{v: 1, repo: $repo, root: $root, phase: $phase, floor: $floor, sent_at: $sent, keys: $keys}' >"${tmp}" && mv -f "${tmp}" "${INFLIGHT}"; then
+    --argjson sent "${INFLIGHT_SENT}" --argjson keys "${keys_json}" --argjson elems "${elems_json}" \
+    '{v: 1, repo: $repo, root: $root, phase: $phase, floor: $floor, sent_at: $sent, keys: $keys, elems: $elems}' >"${tmp}" && mv -f "${tmp}" "${INFLIGHT}"; then
     INFLIGHT_TMP=''
     return 0
   fi
@@ -768,8 +783,8 @@ def resp: . as $s
     else {head: "", body: $s} end) as $p
   | ($p.head | split("\n") | map(sub("\\r$"; ""))) as $ls
   | {st: ((($ls[0] // "") | capture("^HTTP/[0-9.]+ (?<c>[0-9]{3})")? | .c | tonumber) // null),
-     h: (reduce ($ls[1:][] | capture("^(?<k>[^:]+):[ \\t]*(?<v>.*)$")?) as $x ({}; .[($x.k | ascii_downcase)] = ($x.v | sub("[ \\t]+$"; "")))),
-     body: $p.body};
+      h: (reduce ($ls[1:][] | capture("^(?<k>[^:]+):[ \\t]*(?<v>.*)$")?) as $x ({}; .[($x.k | ascii_downcase)] = ($x.v | sub("[ \\t]+$"; "")))),
+      body: $p.body};
 def rlreq: (.body | fromjson? // null) as $b
   | (if ($b | type) == "object" and (($b.message | type) == "string") then $b.message else "" end) as $m
   | .st == 429 or (.st == 403 and (.h["retry-after"] != null or .h["x-ratelimit-remaining"] == "0" or ($m | test("rate limit"; "i"))));
@@ -807,8 +822,8 @@ rl_wait_seconds() {
   local attempt="$1" ra='' rem='' reset='' w now
   IFS='|' read -r ra rem reset < <(jq -Rrs "${RESP_JQ}"'resp | .h as $h
     | [($h["retry-after"] // "" | if test("^[0-9]{1,5}$") then . else "" end),
-       ($h["x-ratelimit-remaining"] // "" | if . == "0" then . else "" end),
-       ($h["x-ratelimit-reset"] // "" | if test("^[0-9]{1,12}$") then . else "" end)] | join("|")' "${OUT_FILE}" 2>/dev/null) || true
+        ($h["x-ratelimit-remaining"] // "" | if . == "0" then . else "" end),
+        ($h["x-ratelimit-reset"] // "" | if test("^[0-9]{1,12}$") then . else "" end)] | join("|")' "${OUT_FILE}" 2>/dev/null) || true
   if [[ -n "${ra}" ]]; then
     w=$((10#${ra}))
   elif [[ "${rem}" == 0 && -n "${reset}" ]]; then
@@ -917,6 +932,33 @@ settle_batch() {
   [[ "${bad}" == 0 && -z "${SETTLE_RL_KEYS}" ]]
 }
 
+# 記録（key → 番号 $2）の実物が spec と合うかを読んで理由を出す（合えば空）。$3 は {キー: 番号}（本文の前提の期待値用）。
+# 読めなければ 3、解析できなければ 4（理由は出さない）。状態ファイルの番号の照合と、照合で採用する候補の検証が同じ判定を使う
+record_why() {
+  local json
+  json=$(get_issue "$2" </dev/null) || return 3
+  printf '%s' "${json}" | jq -r --arg k "$1" --arg slug "${REPO_SLUG}" --arg phase "${PHASE}" --argjson m "$3" --slurpfile sp "${SPEC_SNAP}" "${JQ_DEFS}"'
+      def trim: sub("^[ \t\r\n]+"; "") | sub("[ \t\r\n]+$"; "");
+      ($sp[0] | elem($k).title) as $want
+      | ([.labels[]? | (.name // "") | ascii_downcase]) as $ls
+      | ($sp[0] | if $k == "phase" then [] else (elem($k).owner | if . == "" then [] else [ascii_downcase] end) end) as $wantowner
+      | ($sp[0] | try expdeps($k; $m) catch null) as $wantdeps
+      | if type != "object" then "issue として読めない"
+        elif has("pull_request") then "PR である"
+        elif ((.repository_url // "") | ascii_downcase | endswith("/repos/" + ($slug | ascii_downcase)) | not)
+        then "対象リポジトリの issue ではない（\(.repository_url // "repository_url が無い")）"
+        elif .state != "open" and ($k == "phase" or $wantowner != ["owner:human"] or .state != "closed")
+        then "open ではない（\(.state // "不明")。closed を許すのは owner:human の child・sub だけ。それ以外は開き直す）"
+        elif ((.title // "") | trim) != ($want | trim) then "題名が spec と違う（実物: \((.title // "") | tojson)・spec: \($want | tojson)）"
+        elif any($ls[]; . == "phase:" + $phase) | not then "phase:\($phase) ラベルが無い（実物のラベル: \($ls | tojson)）"
+        elif $k != "phase" and ([$ls[] | select(startswith("owner:"))] | sort) != $wantowner
+        then "owner ラベルが spec と違う（実物: \([$ls[] | select(startswith("owner:"))] | sort | tojson)・spec: \($wantowner | tojson)）"
+        elif $k != "phase" and $wantdeps == null then "本文の前提の期待値を作れない（depends_on の参照先が状態ファイルに記録されていない）"
+        elif $k != "phase" and (((.body // "") | scanbody | .deps) != ($wantdeps | sort))
+        then "本文の ## 前提 の依存が spec と違う（実物: \((.body // "") | scanbody | .deps | tojson)・期待: \($wantdeps | sort | tojson)）"
+        else "" end' 2>/dev/null || return 4
+}
+
 # 応答を得られなかった・rate limit を受けた要素（引数のキー）が作られているかを、floor（INFLIGHT_FLOOR）より新しい issue の走査で照合する。
 # 候補は本文 1 行目が起票マーカー（root・phase・key）と一致し、題名（前後の空白を除く）が spec と一致する issue。
 # 0 件は未作成（RECON_PENDING）、1 件（別のキーで記録済みでない）は状態ファイルへ記録、それ以外（複数・走査の上限・取得の失敗・応答の崩れ）は
@@ -926,7 +968,7 @@ SCAN_QUERY='query($login:String!,$name:String!,$after:String){repository(owner:$
 SCAN_PAGES_MAX=10
 RECON_PENDING=''
 reconcile_keys() {
-  local keys_json page=0 after='' out line a b cands='' why='' k nums n ck cn taken unknown=0 done_scan=0
+  local keys_json page=0 after='' out line a b cands='' why='' k nums n ck cn taken unknown=0 done_scan=0 cur saved adopt_why mnum
   RECON_PENDING=''
   keys_json=$(printf '%s\n' "$@" | jq -R . | jq -sc .) || { echo "照合する要素の一覧を組み立てられません。" >&2; return 1; }
   while [[ "${done_scan}" == 0 ]]; do
@@ -953,8 +995,8 @@ reconcile_keys() {
               | select($l == "<!-- create-issue-tree:node root=\($root) phase=\($phase) key=\($k) -->")
               | select(($i.title | trim) == ($sp[0] | elem($k).title | trim)) | "M \($k) \($i.number)"),
             (if ($n | any(.[]; .number <= $floor)) or ($r.issues.pageInfo.hasNextPage != true) then "END"
-             elif ($r.issues.pageInfo.endCursor | type) == "string" and ($r.issues.pageInfo.endCursor | test("^[A-Za-z0-9_=+/.:-]{1,200}$"))
-             then "NEXT \($r.issues.pageInfo.endCursor)" else error("cursor") end))
+              elif ($r.issues.pageInfo.endCursor | type) == "string" and ($r.issues.pageInfo.endCursor | test("^[A-Za-z0-9_=+/.:-]{1,200}$"))
+              then "NEXT \($r.issues.pageInfo.endCursor)" else error("cursor") end))
         end' "${SCAN_FILE}" 2>/dev/null) || { why='issue の一覧の応答の形が崩れている（対象リポジトリと違う・必須の欄が無い等）'; break; }
     while IFS=' ' read -r line a b; do
       case "${line}" in
@@ -984,9 +1026,27 @@ reconcile_keys() {
     if [[ "${n}" == 0 ]]; then
       RECON_PENDING="${RECON_PENDING} ${k}"
     elif [[ "${n}" == 1 ]]; then
+      # 送信時の要素と今の spec が同じで、採用する候補が実物の検証（状態・ラベル・依存。起動時の状態ファイルの照合と同じ判定）に
+      # 通るときだけ記録する。待っている間・再開の前に spec や実物が変わっていれば、古い issue を作成済みと記録しない
+      cur=$(elem_snapshot "${k}" 2>/dev/null) || cur=''
+      saved=$(jq -c --arg k "${k}" '.elems[$k] // empty' "${INFLIGHT}" 2>/dev/null) || saved=''
+      adopt_why=''
+      if [[ -z "${cur}" || -z "${saved}" || "${cur}" != "${saved}" ]]; then
+        adopt_why="送信時の ${k} の要素（題名・本文・sub の件数）が今の spec と違う（送ってから spec を変えた）。送った issue を今の spec で作成済みと記録できない"
+      else
+        mnum=$(jq -cs '[.[1:][] | {(.key): .number}] | add // {}' "${STATE}" 2>/dev/null) || mnum=''
+        if [[ -z "${mnum}" ]]; then
+          adopt_why='状態ファイルの記録を読めない'
+        else
+          adopt_why=$(record_why "${k}" "${a}" "${mnum}" </dev/null) || adopt_why="候補 #${a} を実物として読めない（取得・解析の失敗）"
+        fi
+      fi
       taken=$(jq -rs --argjson n "${a}" '[.[1:][] | select(.number == $n)] | length' "${STATE}" 2>/dev/null) || taken=1
       line=$(state_line "${k}" "${a}" true) || line=''
-      if [[ "${taken}" == 0 && -n "${line}" ]] && printf '%s\n' "${line}" >>"${STATE}"; then
+      if [[ -n "${adopt_why}" ]]; then
+        unknown=1
+        report_unknown_number "${k}" "照合: ${k} の候補 #${a} を作成済みと記録できません（${adopt_why}）。送らずに止めます。候補が実際に ${k} の issue なら、実物を spec に合わせる（開き直す・ラベル・前提を戻す）か spec を送信時のものに戻してから再実行する。"
+      elif [[ "${taken}" == 0 && -n "${line}" ]] && printf '%s\n' "${line}" >>"${STATE}"; then
         STATE_EXISTS=1
         echo "照合: ${k} → #${a}（応答を得られなかったバッチで作成済みと確認し、記録した）"
       else
@@ -1168,29 +1228,12 @@ if [[ "${STATE_EXISTS}" == 1 ]]; then
   R_DONE=0
   while read -r R_KEY R_NUM; do
     [[ -n "${R_KEY}" ]] || continue
-    R_JSON=$(get_issue "${R_NUM}" </dev/null) \
-      || die 3 "状態ファイルの ${R_KEY} → #${R_NUM} を読めません。書き込みは行っていません。"
-    R_WHY=$({ printf '%s' "${R_JSON}"; } | jq -r --arg k "${R_KEY}" --arg slug "${REPO_SLUG}" --arg phase "${PHASE}" --argjson m "${DONE_NUMS}" --slurpfile sp "${SPEC_SNAP}" "${JQ_DEFS}"'
-      def trim: sub("^[ \t\r\n]+"; "") | sub("[ \t\r\n]+$"; "");
-      ($sp[0] | elem($k).title) as $want
-      | ([.labels[]? | (.name // "") | ascii_downcase]) as $ls
-      | ($sp[0] | if $k == "phase" then [] else (elem($k).owner | if . == "" then [] else [ascii_downcase] end) end) as $wantowner
-      | ($sp[0] | try expdeps($k; $m) catch null) as $wantdeps
-      | if type != "object" then "issue として読めない"
-        elif has("pull_request") then "PR である"
-        elif ((.repository_url // "") | ascii_downcase | endswith("/repos/" + ($slug | ascii_downcase)) | not)
-        then "対象リポジトリの issue ではない（\(.repository_url // "repository_url が無い")）"
-        elif .state != "open" and ($k == "phase" or $wantowner != ["owner:human"] or .state != "closed")
-        then "open ではない（\(.state // "不明")。closed を許すのは owner:human の child・sub だけ。それ以外は開き直す）"
-        elif ((.title // "") | trim) != ($want | trim) then "題名が spec と違う（実物: \((.title // "") | tojson)・spec: \($want | tojson)）"
-        elif any($ls[]; . == "phase:" + $phase) | not then "phase:\($phase) ラベルが無い（実物のラベル: \($ls | tojson)）"
-        elif $k != "phase" and ([$ls[] | select(startswith("owner:"))] | sort) != $wantowner
-        then "owner ラベルが spec と違う（実物: \([$ls[] | select(startswith("owner:"))] | sort | tojson)・spec: \($wantowner | tojson)）"
-        elif $k != "phase" and $wantdeps == null then "本文の前提の期待値を作れない（depends_on の参照先が状態ファイルに記録されていない）"
-        elif $k != "phase" and (((.body // "") | scanbody | .deps) != ($wantdeps | sort))
-        then "本文の ## 前提 の依存が spec と違う（実物: \((.body // "") | scanbody | .deps | tojson)・期待: \($wantdeps | sort | tojson)）"
-        else "" end' 2>/dev/null) \
-      || die 3 "状態ファイルの ${R_KEY} → #${R_NUM} の内容を読めません。書き込みは行っていません。"
+    R_WHY=$(record_why "${R_KEY}" "${R_NUM}" "${DONE_NUMS}" </dev/null)
+    case $? in
+      0) ;;
+      3) die 3 "状態ファイルの ${R_KEY} → #${R_NUM} を読めません。書き込みは行っていません。" ;;
+      *) die 3 "状態ファイルの ${R_KEY} → #${R_NUM} の内容を読めません。書き込みは行っていません。" ;;
+    esac
     [[ -z "${R_WHY}" ]] \
       || die 1 "状態ファイルの ${R_KEY} → #${R_NUM} が実物と合いません: ${R_WHY}。書き込みは行っていません。番号の打ち間違いなら状態ファイルの行を正しい番号に直し、作られていなかったならその行を消して再実行する。人が付け替えたラベル・前提なら実物を spec に戻す。閉じてよいのは owner:human の child・sub だけで、それ以外は開き直す。"
     R_DONE=$((R_DONE + 1))
