@@ -98,16 +98,16 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
    done
    ```
    取得件数が limit に達したリポは「打ち切りの可能性あり」として報告に載せ、`--limit` を増やすか `--search "head:chore/skills-update-"` で絞って取り直す。補助として全体検索（`gh search prs --owner Fandhe-AI --state open --head chore/skills-update- --limit 1000`）を併用してもよいが、結果が 1000 件に達したら期間やリポで分割して取り直す。補助の結果だけで「0 件」と判定しない。
-3. 各リポの同期 workflow の最新 run。workflow 名はここで 1 か所だけ定義し、Step 7 と `references/triage.md` でも同じ定義を使う。ループの前に `rate_wait_secs core $((3 * リポ数 + 500))`（`references/api-budget.md` 6・10）を通し、`unknown` なら取得を始めない。取得が失敗したリポ（rate limit を含む）は判定不能として再試行リストへ入れる（同 10）。
+3. 各リポの同期 workflow の最新 run。workflow 名はここで 1 か所だけ定義し、Step 7 と `references/triage.md` でも同じ定義を使う。ループの前に `rate_wait_secs core $((3 * リポ数 + 500))`（`references/api-budget.md` 6・10）を通し、`unknown` なら取得を始めない。取得が失敗したリポ（rate limit を含む）は判定不能として再試行リストへ入れる（同 10）。`gh run list` は本文とヘッダーを返さないため、失敗の分岐では `gh api -i` の軽い取得（`per_page=1`）の応答を `rl_kind`（同 8。同じシェルに読み込む）へ渡し、429・`retry-after` の `limit <秒>` を待機時間として記録する（`rate_wait_secs` は primary の core 残量だけを見るため、secondary limit では 0 を返し得る）。
    `gh run list --workflow` は、workflow ファイルを削除したリポでも過去の run を返して終了コード 0 になる。run を見る前に、`$W` が既定ブランチに存在し有効かを workflow 一覧で確かめる。
    ```bash
    W=$([ "$r" = actions ] && echo update-external-self.yml || echo update-external.yml)
    st=$(gh api "repos/Fandhe-AI/$r/actions/workflows" --paginate \
      --jq ".workflows[] | select(.path==\".github/workflows/$W\") | .state") \
-     || { echo "判定不能: ${r}（workflow 一覧の取得失敗）"; continue; }
+     || { k=$(gh api -i "repos/Fandhe-AI/$r/actions/workflows?per_page=1" 2>/dev/null | rl_kind); echo "判定不能: ${r}（workflow 一覧の取得失敗。${k}）"; continue; }
    # st が空または deleted なら「workflow なし」、active 以外（disabled_*）なら「無効化」。active のときだけ run を見る
    runs=$(gh run list --workflow "$W" -R "Fandhe-AI/$r" -L 1 --json conclusion,status,createdAt) \
-     || { echo "判定不能: ${r}（run 一覧の取得失敗。run なしにしない）"; continue; }
+     || { k=$(gh api -i "repos/Fandhe-AI/$r/actions/workflows?per_page=1" 2>/dev/null | rl_kind); echo "判定不能: ${r}（run 一覧の取得失敗。run なしにしない。${k}）"; continue; }
    printf '%s\n' "$runs"
    ```
    結論を次に分類する。「run 0 件」（終了コード 0・出力が空）と「workflow なし」（一覧に `$W` が無い）は別の分類にする。
@@ -345,10 +345,10 @@ gh pr merge <n> -R "Fandhe-AI/$r" --squash --match-head-commit "${approved_sha}"
    W=$([ "$r" = actions ] && echo update-external-self.yml || echo update-external.yml)
    st=$(gh api "repos/Fandhe-AI/$r/actions/workflows" --paginate \
      --jq ".workflows[] | select(.path==\".github/workflows/$W\") | .state") \
-     || { echo "判定不能: ${r}（workflow 一覧の取得失敗）"; continue; }
+     || { k=$(gh api -i "repos/Fandhe-AI/$r/actions/workflows?per_page=1" 2>/dev/null | rl_kind); echo "判定不能: ${r}（workflow 一覧の取得失敗。${k}）"; continue; }
    # st が空または deleted なら「workflow なし」、active 以外（disabled_*）なら「無効化」。active のときだけ run を見る
    runs=$(gh run list --workflow "$W" -R "Fandhe-AI/$r" -L 1 --json conclusion,createdAt) \
-     || { echo "判定不能: ${r}（run 一覧の取得失敗。success にしない）"; continue; }
+     || { k=$(gh api -i "repos/Fandhe-AI/$r/actions/workflows?per_page=1" 2>/dev/null | rl_kind); echo "判定不能: ${r}（run 一覧の取得失敗。success にしない。${k}）"; continue; }
    printf '%s\n' "$runs"
    ```
 

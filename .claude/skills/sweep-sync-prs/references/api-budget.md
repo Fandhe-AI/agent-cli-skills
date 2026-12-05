@@ -138,7 +138,7 @@ rl_kind() {
 
 ## 9. 条件付きの取得（`cond_get`）
 
-待機ループで同じ資源を繰り返し見るときの 1 回分の取得。`gh pr view` や `gh run list` は `If-None-Match` を送れないため、周回には使わない。path は呼び出し側が検証済みの名前だけで `repos/Fandhe-AI/<name>/...` と組み立てる。
+待機ループで同じ資源を繰り返し見るときの 1 回分の取得。`gh pr view` や `gh run list` は `If-None-Match` を送れないため、周回には使わない。path は呼び出し側が検証済みの名前だけで `repos/Fandhe-AI/<name>/...` と組み立てる。`repos/` で始まらない path は `unknown path` になり gh を呼ばない。
 
 ```bash
 # cond_get <path> [etag]
@@ -186,6 +186,6 @@ cond_get() {
 再試行の手順:
 
 1. 取得が `limit` になった、または `gh` が非 0 で終わったリポを再試行リストに入れる。不通過・run なし・0 件には数えない。
-2. ループの後で、リスト内の最大の秒数と `rate_wait_secs core <見積り + 500>` の大きい方だけ待つ（Monitor かバックグラウンドの `until`。待たずに連打しない）。
+2. ループの後で、リスト内の最大の秒数（`rl_kind` の `limit <秒>`。secondary limit では `rate_wait_secs` が 0 を返し得るため、この秒数を必ず使う）と `rate_wait_secs core <見積り + 500>` の大きい方だけ待つ（Monitor かバックグラウンドの `until`。待たずに連打しない）。
 3. リストのリポだけをやり直す。再試行は最大 3 巡で、残ったものは「判定不能（rate limit）」として報告する。
 4. 失敗した dispatch は、再 dispatch の前に最初の試行（t0）以降の `workflow_dispatch` の run が無いことを確かめる。確かめられなければ dispatch しない（受理されていた場合の二重実行の防止）。

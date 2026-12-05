@@ -19,7 +19,7 @@ resolve・`--auto` の武装・手動マージは、いずれも `SKILL.md` Step
 ## 手動 run 待ち
 
 - 見分け方: オーナーの workflow_dispatch が in_progress、または直後に後続 PR ができた。
-- 対処: 待機する（周回は `api-budget.md` 9 の `cond_get` で `actions/workflows/$W/runs?per_page=1` を見る）。重ねて dispatch しない。手動 run が作った後続 PR も、マージまで見届ける。
+- 対処: 待機する（周回は `api-budget.md` 9 の `cond_get` で `repos/Fandhe-AI/$r/actions/workflows/$W/runs?per_page=1` を見る）。重ねて dispatch しない。手動 run が作った後続 PR も、マージまで見届ける。
 
 ## auto-merge 欠落
 
