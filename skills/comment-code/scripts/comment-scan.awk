@@ -163,14 +163,39 @@ function openq(line,  i, n, c, d, s, p) {
 }
 function bsend(line) { return match(line, /\\+$/) && RLENGTH % 2 == 1 }
 function after(line) { return substr(line, index(line, "*/") + 2) }
+# sh の行から、ヒアドキュメントを始めない区間を除く: 語頭の # からの行末コメントと、同じ行で閉じた算術 ((…))（() に置き換える）。
+# 引用符と ${…} の中は除かない（"$(cat <<EOF" を追うため）。閉じない引用符・((・${ は残す（迷えば残す）。
+function shcode(line,  i, j, n, c, s, d, o) {
+  n = length(line); s = ""; o = ""
+  for (i = 1; i <= n; i++) {
+    c = substr(line, i, 1)
+    if (s == "") {
+      if (c == "\\") { o = o substr(line, i, 2); i++; continue }
+      if (c == "#" && (i == 1 || substr(line, i - 1, 1) ~ /[[:space:];&|()]/)) return o
+      if (c == "(" && substr(line, i + 1, 1) == "(") {
+        d = 0
+        for (j = i; j <= n; j++) { c = substr(line, j, 1); if (c == "(") d++; else if (c == ")" && --d == 0) break }
+        if (j <= n && substr(line, j - 1, 1) == ")") { o = o "()"; i = j; continue }
+        c = "("
+      }
+      if (c == "\047") s = (substr(line, i - 1, 1) == "$") ? "\001" : c
+      else if (c == "\"") s = c
+      else if (c == "{" && substr(line, i - 1, 1) == "$") s = "}"
+    } else if (c == "\\" && s != "\047") { o = o substr(line, i, 2); i++; continue }
+    else if (s == "\001" ? c == "\047" : c == s) s = ""
+    o = o c
+  }
+  return o
+}
 # コード行の後続追跡（引用符・ヒアドキュメント・バッククォート）。継続行（V）にも同じ追跡を適用する。
-function trk(line,  w, nx, q, t, nh) {
+# sh のヒアドキュメントは shcode() で行末コメントと算術を除いた部分だけで探す。
+function trk(line,  w, nx, q, t, nh, h) {
   if (openq(line)) mq = 1
   if (sh) {
-    cont = bsend(line); t = line; gsub(/<<</, "", t); nh = cnt(t, "<<")
+    cont = bsend(line); h = shcode(line); t = h; gsub(/<<</, "", t); nh = cnt(t, "<<")
     if (nh >= 2) mq = 1
-    if (nh >= 1 && match(line, /(^|[^<])<<-?[[:space:]]*["'\\]?[A-Za-z_][A-Za-z0-9_]*/)) {
-      w = substr(line, RSTART, RLENGTH); nx = substr(line, RSTART + RLENGTH, 1); hdtab = (w ~ /<<-/)
+    if (nh >= 1 && match(h, /(^|[^<])<<-?[[:space:]]*["'\\]?[A-Za-z_][A-Za-z0-9_]*/)) {
+      w = substr(h, RSTART, RLENGTH); nx = substr(h, RSTART + RLENGTH, 1); hdtab = (w ~ /<<-/)
       q = (w ~ /<<-?[[:space:]]*'/) ? "'" : (w ~ /<<-?[[:space:]]*"/) ? "\"" : ""
       sub(/^[^<]?<<-?[[:space:]]*["'\\]?/, "", w); hd = w
       if (q != "") { if (nx != q) mq = 1 } else if (nx != "" && nx !~ /^[[:space:];|&<>)]$/) mq = 1
