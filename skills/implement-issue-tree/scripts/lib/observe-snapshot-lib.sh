@@ -32,15 +32,15 @@ snapshot_page() {
     | ($p.reviews | conn($wr == 1)) as $rev
     | ($p.reviewThreads | conn($wt == 1)) as $thr
     | {state: $p.state, head: $p.headRefOid,
-       mergeable: (($p.mergeable // "UNKNOWN") | if IN("MERGEABLE", "CONFLICTING", "UNKNOWN") then . else "UNKNOWN" end),
-       bound: (if ($p.headRefName == $br and $p.baseRefName == $bs and $p.isCrossRepository == false) then 1 else 0 end),
-       runs: (if $ctx == null then [] else [$ctx.nodes[] | select(.__typename == "CheckRun")
+      mergeable: (($p.mergeable // "UNKNOWN") | if IN("MERGEABLE", "CONFLICTING", "UNKNOWN") then . else "UNKNOWN" end),
+      bound: (if ($p.headRefName == $br and $p.baseRefName == $bs and $p.isCrossRepository == false) then 1 else 0 end),
+      runs: (if $ctx == null then [] else [$ctx.nodes[] | select(.__typename == "CheckRun")
               | {id: .databaseId, name: .name, status: (.status | low), conclusion: (.conclusion | low),
-                 app: {id: (.checkSuite.app.databaseId? // null), slug: (.checkSuite.app.slug? // null)}}] end),
-       sts: (if $ctx == null then [] else [$ctx.nodes[] | select(.__typename == "StatusContext") | {id: null, context: .context, state: (.state | low), createdAt: (.createdAt // "")} | select(.state != "expected")] end),
-       reviews: (if $rev == null then [] else [$rev.nodes[] | {bot: (.author.__typename == "Bot"), login: (.author.login // ""), state: .state, oid: (.commit.oid // "")}] end),
-       threads: (if $thr == null then [] else [$thr.nodes[] | if (.isResolved | type) == "boolean" then {resolved: .isResolved} else error("shape") end] end),
-       next: {c: nextc($ctx), r: nextc($rev), t: nextc($thr)}}
+                app: {id: (.checkSuite.app.databaseId? // null), slug: (.checkSuite.app.slug? // null)}}] end),
+      sts: (if $ctx == null then [] else [$ctx.nodes[] | select(.__typename == "StatusContext") | {id: null, context: .context, state: (.state | low), createdAt: (.createdAt // "")} | select(.state != "expected")] end),
+      reviews: (if $rev == null then [] else [$rev.nodes[] | {bot: (.author.__typename == "Bot"), login: (.author.login // ""), state: .state, oid: (.commit.oid // "")}] end),
+      threads: (if $thr == null then [] else [$thr.nodes[] | if (.isResolved | type) == "boolean" then {resolved: .isResolved} else error("shape") end] end),
+      next: {c: nextc($ctx), r: nextc($rev), t: nextc($thr)}}
     | if ($ctx != null and ([$ctx.nodes[] | select(.__typename != "CheckRun" and .__typename != "StatusContext")] | length) > 0) then error("typename") else . end' 2>/dev/null || return 1
 }
 

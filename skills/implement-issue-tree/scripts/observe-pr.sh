@@ -592,7 +592,7 @@ observe_required() {
   enc=$(jq -rn --arg b "${base}" '$b | @uri') || { fail "ブランチ名のエンコード"; return 1; }
   gh_api --paginate "${repo_path}/rules/branches/${enc}" || { fail "rules/branches"; return 1; }
   req=$(printf '%s' "${OUT}" | jq -sec '[.[][] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] | unique' 2>/dev/null) || { fail "required context の形式"; return 1; }
-  have=$(jq -cn --argjson r "${SNAP_RUNS}" --argjson s "${SNAP_STS}" '{runs: $r, sts: $s}' | snapshot_context_names) || { fail "context の名前"; return 1; }
+  have=$(printf '{"runs":%s,"sts":%s}' "${SNAP_RUNS}" "${SNAP_STS}" | snapshot_context_names) || { fail "context の名前"; return 1; }
   O_MISSING=$(jq -n --argjson r "${req}" --argjson h "${have}" '[$r[] | select(. as $c | ($h | index($c)) | not)] | length') || { fail "不足件数の算出"; return 1; }
   O_REQTOTAL=$(printf '%s' "${req}" | jq 'length') || { fail "required 件数"; return 1; }
   case "${O_MISSING}${O_REQTOTAL}" in *[!0-9]*) fail "件数の形式"; return 1 ;; esac
