@@ -327,8 +327,8 @@ echo "MILESTONE_COUNT=${MILESTONE_COUNT}"
 
 - どちらも未指定の場合、または `--root` 指定時に継承すべき milestone が空だった場合:
   milestone を割り当てるかユーザーに確認する（起動時の指示に milestone の指定または不要の明示があれば確認を省ける。無ければ対話なら聞き、非対話では書き込まずに報告して止める）。
-  割り当てる場合はオープン中の milestone 一覧を提示して選ばせるか、新規 milestone 名の
-  入力を受け付けて `MILESTONE_NUMBER` に設定する。割り当てないと回答されたら `MILESTONE_NUMBER` は
+  割り当てる場合はオープン中の milestone 一覧を提示して選ばせ、選ばれた番号を `MILESTONE_NUMBER` に設定する。
+  新規 milestone 名が入力されたときは名前を `MILESTONE_NUMBER` に入れず、下の作成フェンスで作成して返った番号を設定する。割り当てないと回答されたら `MILESTONE_NUMBER` は
   空のまま Step 3 以降へ進む（issue は milestone なしで作成される）。
 
   ```bash

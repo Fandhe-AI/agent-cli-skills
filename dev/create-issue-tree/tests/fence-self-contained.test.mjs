@@ -421,3 +421,8 @@ test('(d5) Step 1: 引数の検証は gh より前。ルートの粒度マーカ
     }
   })
 })
+
+test('(e) Step 2.5: 新規 milestone 名を MILESTONE_NUMBER に直接入れる記述がなく、作成フェンスの番号を使う', () => {
+  assert.doesNotMatch(MD, /新規 milestone 名の\s*入力を受け付けて `MILESTONE_NUMBER` に設定/)
+  assert.match(MD, /名前を `MILESTONE_NUMBER` に入れず、下の作成フェンスで作成して返った番号を設定する/)
+})
