@@ -382,7 +382,7 @@ Merge ループの fix（push する fix）は、指摘ごとに 3 つから対�
 | 入力の形 | 入力はちょうど 1 個の JSON 値（複数の値が続く入力は拒否。`jq -e` は最後の値しか見ないため）。`merge`: 番号は 1 以上の整数・patch はオブジェクト。`init`: type は `implement` / `verify-close`。形が違えば書かず `invalid-input` |
 | 壊れた状態ファイル | 書き換え前に `.items` がオブジェクトかを確かめ、違えば書かない（`rewrite-failed`）。出力も同じ検査を通ってから置換する |
 | 並行書き込み | スナップショットから計算し、置換の直前に元ファイルが変わっていないか確かめる。変わっていれば最初からやり直し、3 回続けば `changed-concurrently`（別ランの書き込みを失わない） |
-| 一時ファイル | 入力の一時ファイル・`st_rewrite` のスナップショット・出力用一時ファイルのパスを trap から見える変数（`pf` / `ST_SNAP` / `ST_TMP`）で持ち、正常終了・失敗経路・TERM / INT / HUP のいずれでも消す（テストが残存 0 と SIGTERM 中断を確かめる）。SIGKILL では残る |
+| 一時ファイル | 3 つとも状態ファイルと同じディレクトリに作る（`<file>.in.XXXXXX`・`<file>.snap.XXXXXX`・`<file>.XXXXXX`）。`TMPDIR` は使わない（tmpfs が埋まっても書き込みが止まらず、`mv` が同じファイルシステム内で原子的になる）。`merge` は一時ファイルを作る前に状態ファイルの有無を確かめ、無ければ `no-file`。パスは trap から見える変数（`pf` / `ST_SNAP` / `ST_TMP`）で持ち、正常終了・失敗経路・TERM / INT / HUP のいずれでも消す（テストが残存 0 と SIGTERM 中断を確かめる）。SIGKILL では残る |
 
 - **`state.sh` が持たないもの。** 状態の読み込み（`loadState` の `state:load`。`state:load-verify` のハッシュ取得だけは下の「`verify`」で `state.sh` に移した）と worktree / branch の削除（`state:cleanup`・最終スイープ。`--force` を使う別の安全判定を含み、第 7 弾で扱う）。掃除の手順 5（削除後の `.worktree` のクリア）だけは `state.sh merge` を呼ぶ。
 - **変更検知はアドバイザリで、排他ロックではない。** 検知から `mv` までの数ミリ秒の窓は残る。同一ランの書き込みはホストが直列化している（`enqueueStateWrite`）ので、検知が対象にするのは別ランが同じ状態ファイルを書いた場合である。

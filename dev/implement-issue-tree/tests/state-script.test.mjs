@@ -190,6 +190,31 @@ for (const bash of BASHES) {
     assert.deepEqual(set.items, items)
   })
 
+  test(`[${bash}] 一時ファイルは状態ファイルの隣に作り TMPDIR を使わない（TMPDIR が無い・書けなくても merge / init / hw-max が書ける。一時ファイルも残さない）`, { skip: !jq }, () => {
+    for (const tmp of ['no-such-dir', 'ro']) {
+      const sb = sandbox()
+      const env = { TMPDIR: join(sb.root, tmp) }
+      if (tmp === 'ro') { mkdirSync(env.TMPDIR); chmodSync(env.TMPDIR, 0o500) }
+      try {
+        assert.deepEqual(lastResult(sb.run(bash, ['merge'], G([{ numbers: [10], patch: { status: 'blocked' } }]), env)), { ok: true }, tmp)
+        assert.deepEqual(lastResult(sb.run(bash, ['init'], G([{ number: 30, type: 'implement' }]), env)), { ok: true }, tmp)
+        assert.deepEqual(lastResult(sb.run(bash, ['hw-max', '--bytes', '9', '--version', '2'], '', env)), { ok: true }, tmp)
+        const after = sb.read()
+        assert.equal(after.items['10'].status, 'blocked')
+        assert.equal(after.items['30'].status, 'pending')
+        assert.equal(after.perWorktreeByteReserveHighWater, 9)
+        assert.deepEqual(sb.leftovers(), [], tmp)
+        if (tmp === 'ro') assert.deepEqual(readdirSync(env.TMPDIR), [], 'TMPDIR に何も作らない')
+      } finally {
+        if (tmp === 'ro') chmodSync(env.TMPDIR, 0o700)
+      }
+    }
+    // ディレクトリごと無い merge は一時ファイルを作る前に no-file（no-temp に化けない）
+    const none = sandbox(null)
+    const r = spawnSync(bash, [SCRIPT, '--file', '_/issue-trees/2.json', 'merge'], { cwd: join(none.root, 'bin'), input: G([{ numbers: [1], patch: {} }]), encoding: 'utf8', env: { ...process.env, TMPDIR: none.root } })
+    assert.deepEqual(lastResult(r), { ok: false, reason: 'no-file' })
+  })
+
   test(`[${bash}] 使い方の誤り（不正な --file・未知の引数・モード無し・整数でない値）は exit 2 で結果の行を出さず、何も書かない`, { skip: !jq }, () => {
     const sb = sandbox()
     const raw = readFileSync(join(sb.root, sb.file), 'utf8')
