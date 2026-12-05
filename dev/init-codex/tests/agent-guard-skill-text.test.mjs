@@ -8,6 +8,9 @@
 //   - create-commit Step 2 (a) のブロックを SKILL.md から実物で取り出し、素のままと `bash <<'EOF'` で包んだ形
 //     （実際に止められた形）の両方が、subagent=true / null で allow になる
 //   - 同じブロックを一時 git リポジトリで 1 つのシェルとして実行し、自己テストが通って検査まで進む
+//   - 検査の出力は件数と「ファイル:行」だけで、秘密値は stdout にも stderr にも出ない。パスは git の引用表示ではなく
+//     生のパス（日本語・空白・引用符・*）で示し、リネーム前の認証情報ファイルも検出する。TAB・改行を含むパスと、
+//     検査中に壊れたパターン（grep の exit 2）は、検出なしと扱わず検査失敗で中止する
 //   - skills/ の Markdown のコードフェンスに `$'` が無い（ANSI-C 引用符 `$'\…'` は別の問題なので対象外）
 // 判定と実行は /bin/bash（3.2）と PATH の bash（5 系）の両方で行う。子プロセスは並列に流し、実時間の待機はしない。
 import { describe, it, after } from 'node:test'
@@ -15,7 +18,7 @@ import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { join, dirname, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -88,13 +91,19 @@ describe('create-commit Step 2 (a) のブロック', () => {
 
   const dirs = []
   after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }) })
+  // 秘密値はテスト内で組み立てる（このファイル自体が検査に引っかからないように）
+  const SECRET = 'AKIA' + 'ABCDEFGHIJKLMNOP'
+  function setup() {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-guard-skill-text-'))
+    dirs.push(dir)
+    const env = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', LC_ALL: 'C' }
+    const git = (...a) => execFileSync('git', a, { cwd: dir, env })
+    git('init', '-q')
+    return { dir, env, git }
+  }
   for (const bash of BASHES) {
     it(`1 つのシェルで実行すると自己テストが通り、検査まで進む（${bash}）`, async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'agent-guard-skill-text-'))
-      dirs.push(dir)
-      const env = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', LC_ALL: 'C' }
-      const git = (...a) => execFileSync('git', a, { cwd: dir, env })
-      git('init', '-q')
+      const { dir, env, git } = setup()
       // 認証情報ファイル（.env）は検出され、公開鍵（id_rsa.pub）は除外されることまで見る
       writeFileSync(join(dir, 'notes.md'), 'hello\n')
       writeFileSync(join(dir, '.env'), 'K=v\n')
@@ -104,9 +113,122 @@ describe('create-commit Step 2 (a) のブロック', () => {
       assert.equal(r.code, 0, `終了コードが 0 でない: ${r.err}`)
       assert.ok(!r.err.includes('機能していない'), `自己テストが失敗した: ${r.err}`)
       const lines = r.out.split('\n')
-      assert.ok(lines.includes('.env'), `.env が検出されない: ${r.out}`)
-      assert.ok(!lines.includes('id_rsa.pub'), `id_rsa.pub が除外されない: ${r.out}`)
+      assert.ok(lines.includes('認証情報ファイル: 1 件'), `認証情報ファイルの件数が出ない: ${r.out}`)
+      assert.ok(lines.includes('  .env'), `.env が検出されない: ${r.out}`)
+      assert.ok(!r.out.includes('id_rsa.pub'), `id_rsa.pub が除外されない: ${r.out}`)
       assert.ok(lines.includes('高信頼パターン: 検出なし'), `検査 2 まで進んでいない: ${r.out}`)
+    })
+
+    it(`追加行の秘密値は stdout にも stderr にも出ず、ファイル:行 の形で示す（${bash}）`, async () => {
+      const { dir, env, git } = setup()
+      // git が引用・エスケープして表示するパス（日本語・空白・引用符・*）でも、実在のパスと行番号を指す
+      const names = ['日本語.txt', 'with space.txt', 'q"uote.txt', '*star.txt', 'plain.txt']
+      for (const n of names) writeFileSync(join(dir, n), `l1\nl2\nkey=${SECRET}\n`)
+      git('add', '-A')
+      const r = await run(bash, ['-c', block], { cwd: dir, env })
+      assert.equal(r.code, 0, `終了コードが 0 でない: ${r.err}`)
+      assert.ok(!r.out.includes(SECRET) && !r.err.includes(SECRET), '秘密値が出力に出た')
+      const lines = r.out.split('\n')
+      assert.ok(lines.includes('高信頼パターン: 5 件'), `件数が出ない: ${r.out}`)
+      for (const n of names) assert.ok(lines.includes(`  ${n}:3`), `${n}:3 が出ない: ${r.out}`)
+    })
+
+    for (const inter of [null, '5']) {
+      it(`間に既存行を挟んだ 2 か所の追加でも実際の行番号を指す（${bash}・interHunkContext=${inter}）`, async () => {
+        const { dir, env, git } = setup()
+        writeFileSync(join(dir, 'a.txt'), 'l1\nl2\nl3\nl4\n')
+        git('add', '-A')
+        git('-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '-m', 'init')
+        if (inter) git('config', 'diff.interHunkContext', inter)
+        writeFileSync(join(dir, 'a.txt'), `l1\nk=${SECRET}\nl2\nk=${SECRET}\nl3\nl4\n`)
+        git('add', '-A')
+        const r = await run(bash, ['-c', block], { cwd: dir, env })
+        assert.equal(r.code, 0, `終了コードが 0 でない: ${r.err}`)
+        assert.ok(!r.out.includes(SECRET) && !r.err.includes(SECRET), '秘密値が出力に出た')
+        const lines = r.out.split('\n')
+        assert.ok(lines.includes('高信頼パターン: 2 件'), `件数が出ない: ${r.out}`)
+        assert.ok(lines.includes('  a.txt:2') && lines.includes('  a.txt:4'), `行番号がずれた: ${r.out}`)
+      })
+    }
+
+    it(`TAB を含むパスは検査失敗で中止する（${bash}）`, async () => {
+      const { dir, env, git } = setup()
+      writeFileSync(join(dir, 'a\tb.txt'), `key=${SECRET}\n`)
+      git('add', '-A')
+      const r = await run(bash, ['-c', block], { cwd: dir, env })
+      assert.equal(r.code, 1, `終了コードが 1 でない: ${r.out}`)
+      assert.ok(r.err.includes('検査失敗'), `検査失敗が出ない: ${r.err}`)
+      assert.ok(!r.out.includes(SECRET) && !r.err.includes(SECRET), '秘密値が出力に出た')
+    })
+
+    it(`パターンを壊すと検査失敗で中止する（${bash}）`, async () => {
+      const { dir, env, git } = setup()
+      writeFileSync(join(dir, 'notes.md'), 'hello\n')
+      git('add', '-A')
+      const broken = block.replace("RE_HIGH='sk-", "RE_HIGH='(sk-")
+      assert.notEqual(broken, block, 'RE_HIGH の書き換えが効いていない')
+      const r = await run(bash, ['-c', broken], { cwd: dir, env })
+      assert.equal(r.code, 1, `終了コードが 1 でない: ${r.out}`)
+      assert.ok(!r.out.includes('検出なし'), `検出なしと扱った: ${r.out}`)
+    })
+
+    it(`検査の途中でパターンが壊れると、検出なしにせず検査失敗で中止する（${bash}）`, async () => {
+      const { dir, env, git } = setup()
+      writeFileSync(join(dir, 'notes.md'), 'hello\n')
+      git('add', '-A')
+      // 自己テストを通ったあと、検査の直前で RE_HIGH を壊す（grep exit 2 の経路）
+      const broken = block.replace('# ---- 検査 ----\n', "# ---- 検査 ----\nRE_HIGH='('\n")
+      assert.notEqual(broken, block, '検査の見出しが見つからない')
+      const r = await run(bash, ['-c', broken], { cwd: dir, env })
+      assert.equal(r.code, 1, `終了コードが 1 でない: ${r.out}`)
+      assert.ok(r.err.includes('検査失敗: 追加行照合の grep が exit 2'), `検査失敗が出ない: ${r.err}`)
+      assert.ok(!r.out.includes('高信頼パターン: 検出なし'), `検出なしと扱った: ${r.out}`)
+    })
+
+    it(`サブディレクトリから実行しても、追加行の検出がルート相対のパスで出る（${bash}）`, async () => {
+      const { dir, env, git } = setup()
+      mkdirSync(join(dir, 'sub'))
+      writeFileSync(join(dir, 'sub', 'x.txt'), `l1\nkey=${SECRET}\n`)
+      git('add', '-A')
+      const r = await run(bash, ['-c', block], { cwd: join(dir, 'sub'), env })
+      assert.equal(r.code, 0, `終了コードが 0 でない: ${r.err}`)
+      assert.ok(!r.out.includes(SECRET) && !r.err.includes(SECRET), '秘密値が出力に出た')
+      const lines = r.out.split('\n')
+      assert.ok(lines.includes('高信頼パターン: 1 件'), `サブディレクトリで検出が漏れた: ${r.out}`)
+      assert.ok(lines.includes('  sub/x.txt:2'), `ルート相対の sub/x.txt:2 が出ない: ${r.out}`)
+    })
+
+    it(`diff.relative=true でもサブディレクトリの外の追加行をルート相対で検出する（${bash}）`, async () => {
+      const { dir, env, git } = setup()
+      git('config', 'diff.relative', 'true')
+      mkdirSync(join(dir, 'sub'))
+      writeFileSync(join(dir, 'sub', 'x.txt'), `l1\nkey=${SECRET}\n`)
+      writeFileSync(join(dir, 'y.txt'), `l1\nkey=${SECRET}\n`)
+      git('add', '-A')
+      const r = await run(bash, ['-c', block], { cwd: join(dir, 'sub'), env })
+      assert.equal(r.code, 0, `終了コードが 0 でない: ${r.err}`)
+      assert.ok(!r.out.includes(SECRET) && !r.err.includes(SECRET), '秘密値が出力に出た')
+      const lines = r.out.split('\n')
+      assert.ok(lines.includes('高信頼パターン: 2 件'), `diff.relative で検出が漏れた: ${r.out}`)
+      assert.ok(lines.includes('  sub/x.txt:2'), `ルート相対の sub/x.txt:2 が出ない: ${r.out}`)
+      assert.ok(lines.includes('  y.txt:2'), `サブディレクトリ外の y.txt:2 が出ない: ${r.out}`)
+    })
+
+    it(`引用形になるパスの認証情報ファイルと、リネーム前の認証情報ファイルを検出する（${bash}）`, async () => {
+      const { dir, env, git } = setup()
+      mkdirSync(join(dir, '日本語 dir'))
+      mkdirSync(join(dir, 'with space'))
+      writeFileSync(join(dir, '日本語 dir', '.env'), 'K=v\n')
+      git('add', '-A')
+      git('-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '-m', 'init')
+      git('mv', '日本語 dir/.env', 'config.txt')
+      writeFileSync(join(dir, 'with space', '.env.local'), 'K=v\n')
+      git('add', '-A')
+      const r = await run(bash, ['-c', block], { cwd: dir, env })
+      assert.equal(r.code, 0, `終了コードが 0 でない: ${r.err}`)
+      const lines = r.out.split('\n')
+      assert.ok(lines.includes('認証情報ファイル: 1 件') && lines.includes('  with space/.env.local'), `検出 1 が出ない: ${r.out}`)
+      assert.ok(lines.includes('認証情報ファイルのリネーム（旧パス）: 1 件') && lines.includes('  日本語 dir/.env'), `検出 4 が出ない: ${r.out}`)
     })
   }
 })
