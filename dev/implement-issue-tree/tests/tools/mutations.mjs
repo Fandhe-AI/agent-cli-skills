@@ -41,6 +41,8 @@ const FETCH_TREE_OVERSIZE = ['fetch-tree-oversize.test.mjs']
 const FETCH_TREE_RESUME = ['fetch-tree-resume-replay.test.mjs']
 const FETCH_TREE_PAGES = ['fetch-tree-pages-host.test.mjs']
 const FETCH_TREE_SCRIPT = ['fetch-tree.test.mjs', 'fetch-tree-alt-bash.test.mjs']
+const FETCH_TREE_GQL = ['fetch-tree-graphql.test.mjs', 'fetch-tree-graphql-alt-bash.test.mjs', 'fetch-tree-gql-unit.test.mjs']
+const DECLARED_DEPS_SCRIPT = ['declared-deps-script.test.mjs', 'declared-deps-alt-bash.test.mjs']
 const RS = 'scripts/repo-scan.sh'
 const RS_LIB = 'scripts/lib/repo-scan-lib.sh'
 const RS_SCRIPT = ['repo-scan.test.mjs']
@@ -463,6 +465,10 @@ export const MUTATIONS = [
   { id: 'FT19-optin-shape-unchecked', file: SRC, from: " || !Array.isArray(n.optinTests) || n.optinTests.some((v) => !isStr(v))", to: '', tests: [...FETCH_TREE_HOST, 'fetch-tree-optin.test.mjs'], note: "optinTests が文字列の配列かを検査しない" },
   { id: 'FT20-script-optin-newline-escape', file: 'scripts/lib/fetch-tree-lib.sh', from: '([^\\n]*?)-->")', to: '([^n]*?)-->")', tests: FETCH_TREE_SCRIPT, note: "抽出の正規表現の \\n が n に化ける（n を含む宣言が黙って消える fail-open）" },
   { id: 'FT21-script-optin-closed-included', file: 'scripts/lib/fetch-tree-lib.sh', from: 'def optin_list: if .state != "open" then [] elif', to: 'def optin_list: if false then [] elif', tests: FETCH_TREE_SCRIPT, note: "closed のノードの宣言も取り込む" },
+  { id: 'FG1-gql-state-lenient', file: 'scripts/lib/fetch-tree-lib.sh', from: 'elif . == "CLOSED" then "closed" else error("bad-state") end;', to: 'elif . == "CLOSED" then "closed" else . end;', tests: FETCH_TREE_GQL, note: "GraphQL の state が OPEN / CLOSED 以外（小文字を含む）でも通す（REST の予備へ倒れず別の語彙が混ざる）" },
+  { id: 'FG2-gql-errors-ignored', file: 'scripts/lib/fetch-tree-lib.sh', from: 'if (.errors // null) != null then error("errors") else . end\n| .data.repository as $r', to: '.\n| .data.repository as $r', tests: FETCH_TREE_GQL, note: "GraphQL の errors キーがあっても取得結果として通す（部分的な失敗が 0 件扱いになり得る）" },
+  { id: 'FG3-gql-failure-not-fallback', file: 'scripts/fetch-tree.sh', from: 'if ! ft_walk_gql; then', to: 'if ft_walk_gql; true; then', tests: FETCH_TREE_GQL, note: "主経路が失敗しても REST の予備へ倒れず、途中までの結果で続ける" },
+  { id: 'DD1-gql-number-unchecked', file: 'scripts/lib/declared-deps-lib.sh', from: ' and .number == $dd_n and ((.body', to: ' and ((.body', tests: DECLARED_DEPS_SCRIPT, note: "一括取得の応答のエイリアスと番号の一致を検査しない（別の issue の本文が混ざる）" },
   { id: 'FT22-script-optin-no-char-filter', file: 'scripts/lib/fetch-tree-lib.sh', from: 'else 63 end) | implode;', to: 'else . end) | implode;', tests: [...FETCH_TREE_SCRIPT, 'fetch-tree-optin.test.mjs'], note: "許可外の文字を ? にしない（NBSP・シェルのメタ文字が承認一覧の照合に届く）" },
   { id: 'FT23-script-optin-no-length-cap', file: 'scripts/lib/fetch-tree-lib.sh', from: '| optin_cap]', to: ']', tests: [...FETCH_TREE_SCRIPT, 'fetch-tree-optin.test.mjs'], note: "1 値 300 文字の上限で切らない（スキーマ超過で停止、または切り詰めが valid になる）" },
   { id: 'FT24-script-optin-no-count-cap', file: 'scripts/lib/fetch-tree-lib.sh', from: '| if length > 20 then .[:19] + ["?"] else . end | optin_total', to: '| optin_total', tests: [...FETCH_TREE_SCRIPT, 'fetch-tree-optin.test.mjs'], note: "20 件の上限を超える宣言をそのまま出す（スキーマ超過）" },
