@@ -52,8 +52,8 @@ setup-repo-guards の読み取り（実在確認・ruleset 一覧・マージ設
 | `bypassActors` が null（権限不足等） | `unknown`（REST の「欠落は 0 件」とは違い 0 に倒さない） |
 | `defaultBranchRef` が null | `unknown` |
 | `branchProtectionRule` が null かつ ADMIN | `classic: none`（REST の 404 に相当） |
-| `viewerPermission` が null（App トークン等） | `preflight.admin: null`・`classic: unknown`。`admin` は REST の `permissions.admin` で補い、確かめられなければ中止 |
-| `branchProtectionRule` が null かつ ADMIN でない | `classic: unknown`（REST の 403 と 404 の区別が消えるため） |
+| `viewerPermission` が null（App トークン等） | `preflight.admin: null`。`classic` は `branchProtectionRule` があれば `present`、無ければ `unknown`。`admin` は REST の `permissions.admin` で補い、確かめられなければ中止 |
+| `branchProtectionRule` が null かつ ADMIN でない | `classic: unknown`（未保護と不可視を区別できない。REST の 404 も「classic なし」とは断定せず判定不能。strict・unbound の検査を省略しない） |
 | `branchProtectionRule` あり | `classic: present`（REST の手順 B で詳細を読む） |
 | source が Organization | `sweep` に入れず `rest_fallback: {kind: "org-ruleset", id}` |
 | source が Repository・Organization 以外 | `rest_fallback: {kind: "unknown-source", id, source}`（手動確認） |
