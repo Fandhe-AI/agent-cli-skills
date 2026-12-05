@@ -182,12 +182,13 @@ function shcode(line,  i, j, n, c, s, o) {
   }
   return o
 }
-# i 文字目から始まる (( が同じ行の )) で閉じれば、その閉じの位置を返す。閉じなければ 0。
+# i 文字目からの (( が同じ行で算術として閉じれば、閉じの )) の 2 文字目の位置を返す。違えば 0。
+# bash と同じく、2 つ目の ( に対応する ) の直後が ) のときだけ算術とする（`((cat <<EOF); (cmd))` は二重サブシェル）。
 function arith(line, i,  j, n, c, d) {
   if (substr(line, i, 2) != "((") return 0
-  n = length(line); d = 0
-  for (j = i; j <= n; j++) { c = substr(line, j, 1); if (c == "(") d++; else if (c == ")" && --d == 0) break }
-  return (j <= n && substr(line, j - 1, 1) == ")") ? j : 0
+  n = length(line); d = 1
+  for (j = i + 2; j <= n; j++) { c = substr(line, j, 1); if (c == "(") d++; else if (c == ")" && --d == 0) break }
+  return (j < n && substr(line, j + 1, 1) == ")") ? j + 1 : 0
 }
 # コード行の後続追跡（引用符・ヒアドキュメント・バッククォート）。継続行（V）にも同じ追跡を適用する。
 # sh のヒアドキュメントは shcode() で行末コメントと算術を除いた部分だけで探す。
