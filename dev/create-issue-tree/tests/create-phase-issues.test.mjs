@@ -159,8 +159,8 @@ for (const bash of BASHES) {
       assert.equal(r.status, 0, r.stderr)
       const d = db(ctx)
       assert.deepEqual(ops(d), [
-        'create:feat(phase-1): Phase 1 基盤整備', 'create:feat: A', 'link:feat: A>feat(phase-1): Phase 1 基盤整備',
-        'create:feat: B', 'link:feat: B>feat(phase-1): Phase 1 基盤整備', 'link:feat(phase-1): Phase 1 基盤整備>chore: トラッキング',
+        'create:feat(phase-1): Phase 1 基盤整備', 'create:feat: A', 'create:feat: B',
+        'link:feat: A>feat(phase-1): Phase 1 基盤整備', 'link:feat: B>feat(phase-1): Phase 1 基盤整備', 'link:feat(phase-1): Phase 1 基盤整備>chore: トラッキング',
       ])
       const p = byTitle(d, PHASE.title)
       assert.equal(r.lastLine, `result=created root=${ROOT} phase=1 phase_number=${p.number} children=2`)
@@ -171,7 +171,10 @@ for (const bash of BASHES) {
       assert.deepEqual(d.links[p.number], [byTitle(d, 'feat: A').number, byTitle(d, 'feat: B').number], 'spec 順に並ぶ')
       // ラベルは最初の issue 作成より前に確保する
       const calls = ghCalls(ctx).map((a) => a.slice(0, 2).join(' '))
-      assert.ok(calls.indexOf('label create') < calls.indexOf('issue create'))
+      const firstMutation = ghCalls(ctx).findIndex((a) => a.includes('--input'))
+      assert.ok(calls.lastIndexOf('label create') < firstMutation, 'ラベルは最初の作成 mutation より前に確保する')
+      assert.ok(ghCalls(ctx).findIndex((a) => a.includes('graphql') && a.includes('-f')) < firstMutation, 'ID の query は最初の作成 mutation より前')
+      assert.ok(!calls.includes('issue create'), 'REST の gh issue create は使わない')
       assert.deepEqual(r.leftovers, [], '一時ファイルが残っていない')
       assert.ok(!existsSync(`${ctx.state}.lock`), 'ロックが残っている')
       assert.equal(JSON.parse(readFileSync(ctx.state, 'utf8').split('\n')[0]).repo, 'github.com/o/r', 'ヘッダに対象リポジトリが無い')
@@ -185,11 +188,10 @@ for (const bash of BASHES) {
       assert.equal(r.status, 0, r.stderr)
       const d = db(ctx)
       assert.deepEqual(ops(d), [
-        'create:feat(phase-1): Phase 1 基盤整備', 'create:feat: 親 A',
-        'create:chore: 人手 a1', 'link:chore: 人手 a1>feat: 親 A',
-        'create:feat: a2', 'link:feat: a2>feat: 親 A',
-        'link:feat: 親 A>feat(phase-1): Phase 1 基盤整備',
-        'create:feat: B', 'link:feat: B>feat(phase-1): Phase 1 基盤整備',
+        'create:feat(phase-1): Phase 1 基盤整備', 'create:feat: 親 A', 'create:chore: 人手 a1',
+        'create:feat: a2', 'create:feat: B',
+        'link:chore: 人手 a1>feat: 親 A', 'link:feat: a2>feat: 親 A',
+        'link:feat: 親 A>feat(phase-1): Phase 1 基盤整備', 'link:feat: B>feat(phase-1): Phase 1 基盤整備',
         'link:feat(phase-1): Phase 1 基盤整備>chore: トラッキング',
       ])
       assert.deepEqual(byTitle(d, 'feat: 親 A').labels, ['phase:1'], 'sub を持つ子に owner を付けない')
@@ -432,7 +434,7 @@ function assertStoppedUnreachable(ctx, r, { reusedPhase } = {}) {
 
 test('(f) sub の作成失敗・紐付け失敗・番号抽出失敗は exit 3 で止まり、新設 Phase 親はルートに紐付かない', () => {
   // 作成の通し番号: 1 phase, 2 親 A, 3 a1, 4 a2, 5 B / 紐付けの通し番号: 1 a1>A, 2 a2>A, 3 A>phase, 4 B>phase, 5 phase>root
-  for (const fail of [{ create: [4] }, { link: [2] }, { createNoUrl: [3] }, { link: [3] }]) {
+  for (const fail of [{ createFrom: 4 }, { link: [2] }, { createNoUrl: [3] }, { link: [3] }]) {
     const ctx = setup(newDb({ fail }))
     try {
       const r = run(ctx, { spec: SUBS_SPEC() })
@@ -442,18 +444,27 @@ test('(f) sub の作成失敗・紐付け失敗・番号抽出失敗は exit 3 �
     } finally { cleanup(ctx) }
   }
   // 既存の Phase 親（ルートから届く）を再利用し、親 A が揃って紐付いた後に止める。ループが親 A を実際に検査する
-  // 作成: 1 親 A, 2 a1, 3 a2, 4 B / 紐付け: 1 a1>A, 2 a2>A, 3 A>phase, 4 B>phase
-  for (const fail of [{ create: [4] }, { link: [4] }, { createNoUrl: [4] }]) {
-    const ctx = setup({ ...treeWithPhases(5, 2), fail })
+  // 作成（全件を先に作る）: 1 親 A, 2 a1, 3 a2, 4 B / 紐付け: 1 a1>A, 2 a2>A, 3 A>phase, 4 B>phase
+  {
+    const ctx = setup({ ...treeWithPhases(5, 2), fail: { link: [4] } })
     try {
       const r = run(ctx, { spec: SUBS_SPEC() })
       const seen = assertStoppedUnreachable(ctx, r, { reusedPhase: 1002 })
       // ルート直下の既存 5 件 + 親 A + a1 + a2（B はどこにも紐付いていない）
-      assert.deepEqual(seen, { visited: 8, checkedA: 1 }, JSON.stringify(fail))
+      assert.deepEqual(seen, { visited: 8, checkedA: 1 }, 'link:[4]')
+    } finally { cleanup(ctx) }
+  }
+  // 作成を全部終えてから紐付けるので、B の作成の失敗（記録されない）では紐付けが 1 件も行われない
+  for (const fail of [{ createFrom: 4 }, { createNoUrl: [4] }]) {
+    const ctx = setup({ ...treeWithPhases(5, 2), fail })
+    try {
+      const r = run(ctx, { spec: SUBS_SPEC() })
+      assert.deepEqual(assertStoppedUnreachable(ctx, r, { reusedPhase: 1002 }), { visited: 5, checkedA: 0 }, JSON.stringify(fail))
+      assert.equal(db(ctx).ops.filter((o) => o.op === 'link').length, 0, '作成が止まったら紐付けは 1 件も行わない')
     } finally { cleanup(ctx) }
   }
   // a2 の作成で止めると、親 A はまだ Phase 親に紐付いていない（届くのはルート直下の既存 5 件だけ）
-  const ctx = setup({ ...treeWithPhases(5, 2), fail: { create: [3] } })
+  const ctx = setup({ ...treeWithPhases(5, 2), fail: { createFrom: 3 } })
   try {
     const r = run(ctx, { spec: SUBS_SPEC() })
     assert.deepEqual(assertStoppedUnreachable(ctx, r, { reusedPhase: 1002 }), { visited: 5, checkedA: 0 })
@@ -462,7 +473,7 @@ test('(f) sub の作成失敗・紐付け失敗・番号抽出失敗は exit 3 �
 
 test('(f2) ルートに紐付いた既存の Phase 親を再利用するとき、sub が揃っていない子はルートから辿れない位置に留まる', () => {
   // Phase を作らずルートへの紐付けも無いので、通し番号は 作成: 1 親 A, 2 a1, 3 a2, 4 B / 紐付け: 1 a1>A, 2 a2>A, 3 A>phase, 4 B>phase
-  for (const fail of [{ create: [3] }, { link: [2] }, { createNoUrl: [2] }]) {
+  for (const fail of [{ createFrom: 3 }, { link: [2] }, { createNoUrl: [2] }]) {
     const ctx = setup({ ...treeWithPhases(5, 2), fail })
     try {
       const r = run(ctx, { spec: SUBS_SPEC() })
@@ -532,7 +543,7 @@ test('(mk2) 再利用した既存の Phase 親の本文は変えず、再実行�
 test('(g) 同じ spec と状態ファイルで再実行すると作成済みを再利用し、二重に作らず二重に紐付けない', () => {
   // 失敗の注入は PATH の bash で全種、/bin/bash（3.2）では状態ファイルの再利用と紐付けの読み直しを通る 1 種だけ回す（実行時間を抑える）
   for (const bash of BASHES) {
-    const fails = bash === BASH_IN_PATH ? [{ create: [4] }, { link: [2] }, { link: [5] }] : [{ link: [2] }]
+    const fails = bash === BASH_IN_PATH ? [{ createFrom: 4 }, { link: [2] }, { link: [5] }] : [{ link: [2] }]
     for (const fail of fails) {
       const ctx = setup(newDb({ fail }))
       try {
@@ -556,7 +567,7 @@ test('(g) 同じ spec と状態ファイルで再実行すると作成済みを�
         const third = run(ctx, { bash })
         assert.equal(third.status, 0, third.stderr)
         assert.equal(db(ctx).ops.length, n, '完了後の再実行で書き込んだ')
-        assert.equal(ghCalls(ctx).filter((a) => a[0] === 'api' && a.includes('POST')).length, 5 + (fail.link ? 1 : 0))
+        assert.equal(ghCalls(ctx).filter((a) => a[0] === 'api' && a.includes('POST') && !a.includes('graphql')).length, 5 + (fail.link ? 1 : 0))
         assert.equal(third.lastLine, second.lastLine)
       } finally { cleanup(ctx) }
     }
@@ -670,7 +681,7 @@ test('(j2) 作成済みの子の sub の有無・件数を変えた再実行は 
   } finally { cleanup(ctx) }
 
   // sub 2 件の子を作り、2 件目の sub の作成で止まった後に 3 件目を足す（作成の通し番号: 1 phase, 2 親 A, 3 a1, 4 a2）
-  const ctx2 = setup(newDb({ fail: { create: [4] } }))
+  const ctx2 = setup(newDb({ fail: { createFrom: 4 } }))
   try {
     assert.equal(run(ctx2, { spec: SUBS_SPEC() }).status, 3)
     patchDb(ctx2, (d) => { d.fail = {} })
@@ -693,7 +704,7 @@ test('(j3) 状態ファイルに記録した milestone と今回の milestone �
   const cases = [['v1', 'v2', undefined], [undefined, 'v1', undefined], ['v1', undefined, undefined], ['v1', 'v1', 'v1'], ['v1', undefined, 'v2']]
   for (const [first, second, arg] of cases) {
     const name = `${first ?? '(なし)'} → ${second ?? '(なし)'}${arg ? ` --milestone ${arg}` : ''}`
-    const ctx = setup(newDb({ fail: { create: [3] } }))
+    const ctx = setup(newDb({ fail: { createFrom: 3 } }))
     try {
       const s1 = LEAF_SPEC()
       if (first === undefined) delete s1.milestone; else s1.milestone = first
@@ -1293,7 +1304,7 @@ test('(s) 状態ファイルのロックが既にあれば gh を呼ばず状態
       assert.ok(!existsSync(ctx.state), '状態ファイルを作った')
       // ロックを消せば実行できる。失敗（exit 3）・食い違い（exit 1）でも自分のロックは消す
       rmSync(lock, { recursive: true })
-      patchDb(ctx, (d) => { d.fail = { create: [2] } })
+      patchDb(ctx, (d) => { d.fail = { createFrom: 2 } })
       assert.equal(run(ctx, { bash }).status, 3)
       assert.ok(!existsSync(lock), 'exit 3 でロックが残った')
       // 1 回目の作成（Phase 親）は済み、2 回目（c0）で失敗している。作成済みの Phase 親を書き換えて食い違わせる
@@ -1352,7 +1363,7 @@ test('(t) 対象リポジトリは開始時に 1 回だけ決め、全呼び出�
 })
 
 test('(t2) 状態ファイルのリポジトリと今回の対象が違えば書き込まずに exit 1。repo view の失敗・不正な応答は書き込まずに exit 3', () => {
-  const ctx = setup(newDb({ fail: { create: [3] } }))
+  const ctx = setup(newDb({ fail: { createFrom: 3 } }))
   try {
     assert.equal(run(ctx, { spec: LEAF_SPEC() }).status, 3)
     const before = readFileSync(ctx.state, 'utf8')
@@ -1399,7 +1410,7 @@ test('(u) 再開時、状態ファイルの Phase 親が閉じられた・ルー
   ]
   for (const [name, change] of reused) {
     for (const bash of BASHES) {
-      const ctx = setup({ ...treeWithPhases(5, 2), fail: { create: [2] } })
+      const ctx = setup({ ...treeWithPhases(5, 2), fail: { createFrom: 2 } })
       try {
         assert.equal(run(ctx, { spec: LEAF_SPEC(), bash }).status, 3)
         patchDb(ctx, (d) => { d.fail = {}; change(d) })
@@ -1412,7 +1423,7 @@ test('(u) 再開時、状態ファイルの Phase 親が閉じられた・ルー
     }
   }
   // 新設した Phase 親。ルートへ紐付く前（作成: 1 phase, 2 A, 3 B の 3 で止める）と、完了後に閉じられた場合
-  for (const [name, fail, code] of [['紐付け前', { create: [3] }, 3], ['完了後', {}, 0]]) {
+  for (const [name, fail, code] of [['紐付け前', { createFrom: 3 }, 3], ['完了後', {}, 0]]) {
     const ctx = setup(newDb({ fail }))
     try {
       const first = run(ctx, { spec: LEAF_SPEC() })
@@ -1521,7 +1532,8 @@ test('(v) 依存の表: 参照元（末端の child・sub を持つ child・sub�
   const firstSubRow = cells.find((c) => c.from.includes('.s')).from
   for (const stopAt of [cells[0].from, firstSubRow]) {
     const k = order.indexOf(stopAt) + 1
-    const ctx2 = setup(withIssues(newDb({ fail: { create: [k] } }), [42]))
+    // 同じバッチの後ろの alias は続けて作られるので、k 件目以降をすべて失敗させて「k 件目の手前までが記録された」状態を作る
+    const ctx2 = setup(withIssues(newDb({ fail: { createFrom: k } }), [42]))
     try {
       const first = run(ctx2, { spec })
       assert.equal(first.status, 3, `${stopAt}: ${first.stderr}`)
@@ -1634,7 +1646,7 @@ test('(w) ルートが closed・PR・読めないなら、書き込みを 1 回�
     }
   }
   // 再開時: 1 回目の途中でルートが閉じられたら、2 回目は書き込まない
-  const ctx = setup(newDb({ fail: { create: [2] } }))
+  const ctx = setup(newDb({ fail: { createFrom: 2 } }))
   try {
     assert.equal(run(ctx, { spec: LEAF_SPEC() }).status, 3)
     patchDb(ctx, (d) => { d.fail = {}; d.issues[ROOT].state = 'closed' })
@@ -1683,7 +1695,7 @@ test('(x) umask 022 の親から起動しても、ロック 0700・owner 0600・
 
 test('(x2) 既存の状態ファイルがグループ・他者に読めれば 0600 に揃えてから読む（空のファイルも）。symlink の状態ファイルは拒否する', () => {
   // 途中で止まった状態ファイルを 0644 にしてから再開する
-  const ctx = setup(newDb({ fail: { create: [2] } }))
+  const ctx = setup(newDb({ fail: { createFrom: 2 } }))
   try {
     assert.equal(run(ctx, { spec: LEAF_SPEC(), umask: '022' }).status, 3)
     chmodSync(ctx.state, 0o644)
@@ -1745,36 +1757,41 @@ function recordLine(stderr) {
   return JSON.parse(l[0])
 }
 
+// stderr に出た「状態ファイルへ記録する行」を全部（バッチは複数件出る）
+const recordLines = (stderr) => stderr.split('\n').filter((x) => x.startsWith('{"key":')).map((l) => JSON.parse(l))
+
 // root は 0400 のファイルにも書けるので、追記の失敗を再現できない
 const IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0
 
-test('(y) 番号が分かる追記の失敗: stderr の行を、書きかけの末尾を直した状態ファイルへ足して再開すると二重に作らない', { skip: IS_ROOT && 'root では読み取り専用のファイルにも書けるため再現できない' }, () => {
+test('(y) 番号が分かる追記の失敗: バッチの全件の行が stderr に出て、書きかけの末尾を直した状態ファイルへ足して再開すると二重に作らない', { skip: IS_ROOT && 'root では読み取り専用のファイルにも書けるため再現できない' }, () => {
   for (const bash of BASHES) {
     const ctx = setup()
     try {
-      // 作成の通し番号: 1 phase, 2 A。A を作った直後に状態ファイルを読み取り専用にする
-      patchDb(ctx, (d) => { d.fail = { readonlyAfterCreate: { k: 2, path: ctx.state } } })
+      // 作成の通し番号: 1 phase, 2 A, 3 B（1 つのバッチ）。作成の途中で状態ファイルを読み取り専用にするので、全件の追記が失敗する
+      patchDb(ctx, (d) => { d.fail = { readonlyAfterCreate: { k: 1, path: ctx.state } } })
       const first = run(ctx, { spec: LEAF_SPEC(), bash })
       assert.equal(first.status, 3, first.stderr)
-      const a = byTitle(db(ctx), 'feat: A').number
-      const line = recordLine(first.stderr)
-      assert.equal(line.key, 'c0')
-      assert.equal(line.number, a, '作成済みの番号が行に入っていない')
+      const d0 = db(ctx)
+      const a = byTitle(d0, 'feat: A').number
+      const lines = recordLines(first.stderr)
+      assert.deepEqual(lines.map((l) => l.key), ['phase', 'c0', 'c1'], '全件の行が出ていない')
+      assert.deepEqual(lines.map((l) => l.number), [byTitle(d0, PHASE.title).number, a, byTitle(d0, 'feat: B').number], '作成済みの番号が行に入っていない')
       assert.match(first.stderr, /末尾/, '書きかけの行の直し方が無い')
       // 原因（書き込めない）を直し、書きかけの行が残った状態を作ってから手順どおり直す
       chmodSync(ctx.state, 0o600)
-      appendFileSync(ctx.state, JSON.stringify(line).slice(0, 20))
+      appendFileSync(ctx.state, JSON.stringify(lines[0]).slice(0, 20))
       patchDb(ctx, (d) => { d.fail = {} })
       writeFileSync(ctx.logPath, '')
       const broken = run(ctx, { bash })
       assert.equal(broken.status, 1, '書きかけの行があるまま進んだ')
       assert.deepEqual(ghCalls(ctx), [])
       const text = readFileSync(ctx.state, 'utf8')
-      writeFileSync(ctx.state, `${text.slice(0, text.lastIndexOf('\n') + 1)}${JSON.stringify(line)}\n`)
+      writeFileSync(ctx.state, `${text.slice(0, text.lastIndexOf('\n') + 1)}${lines.map((l) => JSON.stringify(l)).join('\n')}\n`)
       const again = run(ctx, { bash })
       assert.equal(again.status, 0, again.stderr)
       const d = db(ctx)
       assert.equal(Object.values(d.issues).filter((i) => i.title === 'feat: A').length, 1, '二重に作った')
+      assert.equal(Object.keys(d.issues).length, 4, '二重に作った')
       assert.ok(reachable(d).has(a), '記録した A がツリーに紐付いていない')
     } finally { cleanup(ctx) }
   }
@@ -1961,7 +1978,7 @@ test('(ab) 再開時、状態ファイルの番号の issue が spec の題名�
     } finally { cleanup(ctx) }
   }
   // Phase 親の記録（新設）を無関係な番号に書き換えた場合も、子を紐付ける前に止める
-  const ctx = setup(newDb({ fail: { create: [3] } }))
+  const ctx = setup(newDb({ fail: { createFrom: 3 } }))
   try {
     assert.equal(run(ctx, { spec: LEAF_SPEC() }).status, 3)
     patchDb(ctx, (d) => { d.fail = {}; d.issues[42] = { number: 42, title: 'chore: 無関係', body: '', labels: [], milestone: null, state: 'open' } })
@@ -2000,8 +2017,9 @@ async function waitFor(f, what, ms = 10000) {
 }
 
 for (const bash of BASHES) {
-  test(`(ac) gh issue create の最中に TERM を受けると、作成済みで番号を受け取っていれば状態ファイルへ記録して exit 143 [${bash}]`, async () => {
-    // 作成の通し番号: 1 phase, 2 A。A を作って保存した後、URL を出す前に偽 gh を 300 ms 待たせ、その間に bash だけへ TERM を送る
+  test(`(ac) 作成の mutation の最中に TERM を受けると、応答の全件を状態ファイルへ記録して exit 143 [${bash}]`, async () => {
+    // 作成の通し番号: 1 phase, 2 A, 3 B（1 つのバッチ）。A を作って保存した後に偽 gh を 300 ms 待たせ、その間に bash だけへ TERM を送る。
+    // bash は gh の終了を待ってから trap を動かすので、応答が出た後に全件を記録できる
     const ctx = setup(newDb({ createDelay: { k: 2, ms: 300, when: 'after' } }))
     try {
       const { child, done } = spawnScript(ctx, { spec: LEAF_SPEC(), bash })
@@ -2009,10 +2027,12 @@ for (const bash of BASHES) {
       child.kill('SIGTERM')
       const r = await done
       assert.equal(r.status, 143, r.stderr)
-      const a = byTitle(db(ctx), 'feat: A').number
+      const d1 = db(ctx)
+      const a = byTitle(d1, 'feat: A').number
       const rec = readFileSync(ctx.state, 'utf8').split('\n').filter(Boolean).slice(1).map((l) => JSON.parse(l))
-      assert.deepEqual(rec.filter((x) => x.key === 'c0').map((x) => x.number), [a], `A が状態ファイルに記録されていない: ${r.stderr}`)
-      assert.match(r.stderr, new RegExp(`c0.*#${a}.*記録した`), '記録したことを stderr に書いていない')
+      assert.deepEqual(rec.map((x) => x.key), ['phase', 'c0', 'c1'], `バッチの全件が状態ファイルに記録されていない: ${r.stderr}`)
+      assert.deepEqual(rec.filter((x) => x.key === 'c0').map((x) => x.number), [a])
+      assert.match(r.stderr, /バッチ（phase c0 c1）は状態ファイルに記録済み/, '記録したことを stderr に書いていない')
       assert.ok(!existsSync(`${ctx.state}.lock`), 'ロックが残った')
       patchDb(ctx, (d) => { delete d.createDelay })
       const again = run(ctx, { bash })
@@ -2023,26 +2043,172 @@ for (const bash of BASHES) {
     } finally { cleanup(ctx) }
   })
 
-  test(`(ad) gh issue create の最中に TERM で gh ごと止まると、"number":0 の記録用の行を stderr に出して exit 143 [${bash}]`, async () => {
-    // A の作成前に偽 gh を待たせ、プロセスグループごと TERM を送る（gh は作らずに終わる）
+  test(`(ad) 作成の mutation の最中に TERM で gh ごと止まると、全キーの "number":0 の記録用の行を stderr に出して exit 143 [${bash}]`, async () => {
+    // A の作成前に偽 gh を待たせ（phase は作って保存済み）、プロセスグループごと TERM を送る（応答は出ない）
     const ctx = setup(newDb({ createDelay: { k: 2, ms: 5000, when: 'before' } }))
     try {
       const { child, done } = spawnScript(ctx, { spec: LEAF_SPEC(), bash, detached: true })
-      await waitFor(() => ghCalls(ctx).filter((a) => a[0] === 'issue' && a[1] === 'create').length === 2, 'A の作成の呼び出し')
+      await waitFor(() => ghCalls(ctx).some((a) => a.includes('--input')) && db(ctx).ops.filter((o) => o.op === 'create').length === 1, '作成の mutation の呼び出し')
       process.kill(-child.pid, 'SIGTERM')
       const r = await done
       assert.equal(r.status, 143, r.stderr)
-      const line = recordLine(r.stderr)
-      assert.deepEqual([line.key, line.number], ['c0', 0])
+      const lines = recordLines(r.stderr)
+      assert.deepEqual(lines.map((l) => [l.key, l.number]), [['phase', 0], ['c0', 0], ['c1', 0]])
       assert.match(r.stderr, /作られたかを確かめる/)
       assert.ok(!byTitle(db(ctx), 'feat: A'), '前提: A は作られていない')
+      // 手順どおり、作られていた phase だけを実物の番号で記録して再実行する
+      const phase = byTitle(db(ctx), PHASE.title)
+      assert.ok(phase, '前提: phase は作られている')
+      appendFileSync(ctx.state, `${JSON.stringify({ ...lines[0], number: phase.number })}\n`)
       patchDb(ctx, (d) => { delete d.createDelay })
       const again = run(ctx, { bash })
       assert.equal(again.status, 0, again.stderr)
-      assert.equal(Object.values(db(ctx).issues).filter((i) => i.title === 'feat: A').length, 1)
+      const d = db(ctx)
+      assert.equal(Object.values(d.issues).filter((i) => i.title === 'feat: A').length, 1)
+      assert.equal(Object.values(d.issues).filter((i) => i.title === PHASE.title).length, 1, 'phase を二重に作った')
     } finally { cleanup(ctx) }
   })
 }
+
+// ---- GraphQL のバッチ（Issue #1057） ----
+
+// 作成の mutation の呼び出し（--input を持つ gh api graphql）
+const mutations = (ctx) => ghCalls(ctx).filter((a) => a[0] === 'api' && a.includes('graphql') && a.includes('--input'))
+
+test('(gq1) 作成の HTTP リクエスト数は要素数より少なく、gh issue create は使わない', () => {
+  const many = { phase: { ...PHASE }, children: Array.from({ length: 12 }, (_, i) => node(`feat: 葉 ${i}`)) }
+  // [名前, spec, 要素数, 期待するバッチの件数]
+  for (const [name, spec, elements, sizes] of [['葉 2 件', LEAF_SPEC(), 3, [3]], ['sub を持つ子', SUBS_SPEC(), 5, [3, 2]], ['葉 12 件（上限 10）', many, 13, [10, 3]]]) {
+    const ctx = setup()
+    try {
+      const r = run(ctx, { spec })
+      assert.equal(r.status, 0, `${name}: ${r.stderr}`)
+      const d = db(ctx)
+      assert.equal(mutations(ctx).length, sizes.length, `${name}: 作成のリクエスト数`)
+      assert.ok(mutations(ctx).length < elements, `${name}: リクエスト数が要素数より少ない`)
+      assert.deepEqual(d.graphql.map((g) => g.count), sizes, `${name}: バッチの切れ目`)
+      assert.ok(!ghCalls(ctx).some((a) => a[0] === 'issue' && a[1] === 'create'), `${name}: gh issue create を呼んだ`)
+      assert.equal(d.ops.filter((o) => o.op === 'create').length, elements)
+      assert.equal(reachable(d).size, elements, `${name}: Phase 親の下に全要素が紐付いた`)
+    } finally { cleanup(ctx) }
+  }
+})
+
+test('(gq2) 応答の一部の alias が errors: 成功した要素だけを記録して exit 3、失敗した要素の行を出し、再実行はその要素だけを作る', () => {
+  for (const bash of BASHES) {
+    const ctx = setup(newDb({ fail: { create: [2] } }))
+    try {
+      const first = run(ctx, { spec: LEAF_SPEC(), bash })
+      assert.equal(first.status, 3, first.stderr)
+      const rec = readFileSync(ctx.state, 'utf8').split('\n').filter(Boolean).slice(1).map((l) => JSON.parse(l))
+      assert.deepEqual(rec.map((x) => x.key), ['phase', 'c1'], '成功した要素だけを記録する')
+      assert.match(first.stderr, /c0 の issue 作成が失敗しました/)
+      assert.deepEqual(recordLines(first.stderr).map((l) => [l.key, l.number]), [['c0', 0]])
+      assert.match(first.stderr, /injected create failure #2/, 'errors の文言を出す')
+      assert.equal(db(ctx).ops.filter((o) => o.op === 'link').length, 0, '紐付けは 1 件も行わない')
+      assert.deepEqual(first.leftovers, [], '一時ファイルが残っていない')
+      patchDb(ctx, (d) => { d.fail = {} })
+      const opsBefore = db(ctx).ops.length
+      const again = run(ctx, { bash })
+      assert.equal(again.status, 0, again.stderr)
+      const d = db(ctx)
+      assert.equal(d.ops.slice(opsBefore).filter((o) => o.op === 'create').length, 1, '失敗した要素だけを作る')
+      const titles = Object.values(d.issues).map((i) => i.title)
+      assert.equal(titles.length, new Set(titles).size, '二重に作った')
+      assert.equal(reachable(d).size, 3)
+    } finally { cleanup(ctx) }
+  }
+})
+
+test('(gq3) 応答の喪失: 何も記録せず全キーの "number":0 の行を出して exit 3。手順どおり番号を足せば二重に作らない', () => {
+  const ctx = setup(newDb({ fail: { graphqlLost: [1] } }))
+  try {
+    const first = run(ctx, { spec: LEAF_SPEC() })
+    assert.equal(first.status, 3, first.stderr)
+    assert.equal(readFileSync(ctx.state, 'utf8').split('\n').filter(Boolean).length, 1, 'ヘッダだけ')
+    const lines = recordLines(first.stderr)
+    assert.deepEqual(lines.map((l) => [l.key, l.number]), [['phase', 0], ['c0', 0], ['c1', 0]])
+    const d0 = db(ctx)
+    for (const l of lines) appendFileSync(ctx.state, `${JSON.stringify({ ...l, number: byTitle(d0, l.spec.title).number })}\n`)
+    patchDb(ctx, (d) => { d.fail = {} })
+    const again = run(ctx)
+    assert.equal(again.status, 0, again.stderr)
+    const d = db(ctx)
+    assert.equal(Object.keys(d.issues).length, 4, '二重に作った')
+    assert.equal(mutations(ctx).length, 1, '再実行は作成のリクエストを出さない')
+  } finally { cleanup(ctx) }
+})
+
+test('(gq4) 題名・本文は GraphQL の variables に逐語で入り、query・シェルを通らない（REST へも切り替えない）', () => {
+  const titles = ['feat: $(touch M1) `touch M2` "q" \\ ${HOME}', '@/etc/passwd', 'true', '123']
+  const body = '## 概要\n\n$(touch M3)\n`touch M4`\n"二重引用符" と \\n の文字列\n@file\n'
+  for (const bash of BASHES) {
+    const ctx = setup()
+    try {
+      const spec = { phase: { ...PHASE }, children: titles.map((t, i) => ({ title: t, body: `${body}行 ${i}\n` })) }
+      const r = run(ctx, { spec, bash })
+      assert.equal(r.status, 0, r.stderr)
+      const d = db(ctx)
+      for (const [i, t] of titles.entries()) {
+        const it = byTitle(d, t)
+        assert.ok(it, `題名が逐語で作られていない: ${t}`)
+        assert.equal(bodyOf(it), `${body}行 ${i}\n`, '本文が逐語でない')
+      }
+      for (const m of ['M1', 'M2', 'M3', 'M4']) assert.ok(!existsSync(join(ctx.dir, m)), `${m} が作られた（シェルが評価した）`)
+      for (const g of d.graphql) for (const x of [...titles, 'touch', '概要', '@file']) assert.ok(!g.query.includes(x), `query に spec の文字列が混ざった: ${x}`)
+      assert.ok(!ghCalls(ctx).some((a) => a[0] === 'issue' && a[1] === 'create'))
+    } finally { cleanup(ctx) }
+  }
+})
+
+test('(gq5) ID の取得の失敗・応答の食い違い・ラベルの null は issue を作らずに exit 3', () => {
+  const repo = (extra) => ({ data: { repository: { id: 'R_o_r', nameWithOwner: 'o/r', phase: { id: 'LA_0', name: 'phase:1' }, human: null, ...extra } } })
+  const cases = [
+    ['ID の query の失敗', (d) => { d.fail.idQuery = true }],
+    ['nameWithOwner の食い違い', (d) => { d.idRaw = repo({ nameWithOwner: 'o/other' }) }],
+    ['phase ラベルが null', (d) => { d.idRaw = repo({ phase: null }) }],
+    ['phase ラベルの名前が違う', (d) => { d.idRaw = repo({ phase: { id: 'LA_0', name: 'phase:2' } }) }],
+    ['リポジトリ id が空', (d) => { d.idRaw = repo({ id: '' }) }],
+    ['応答が JSON でない', (d) => { d.idRaw = 'not json' }],
+  ]
+  for (const [name, change] of cases) {
+    const ctx = setup()
+    try {
+      patchDb(ctx, change)
+      const r = run(ctx, { spec: LEAF_SPEC() })
+      assert.equal(r.status, 3, `${name}: ${r.stderr}`)
+      assert.equal(mutations(ctx).length, 0, `${name}: 作成のリクエストを出した`)
+      assert.equal(db(ctx).ops.filter((o) => o.op === 'create').length, 0, `${name}: issue を作った`)
+    } finally { cleanup(ctx) }
+  }
+  // owner:human を使う spec は human ラベルも照合する
+  const ctx = setup()
+  try {
+    patchDb(ctx, (d) => { d.idRaw = repo({}) })
+    const r = run(ctx, { spec: SUBS_SPEC() })
+    assert.equal(r.status, 3, r.stderr)
+    assert.equal(mutations(ctx).length, 0)
+  } finally { cleanup(ctx) }
+})
+
+test('(gq6) 全件が ok でも gh が非ゼロで終われば記録したうえで exit 3、再実行は記録済みとして進む', () => {
+  const ctx = setup()
+  try {
+    // 偽 gh の応答を壊さずに非ゼロにするため、gh ラッパーで作成の mutation だけ終了コードを 1 にする
+    const real = join(ctx.bin, 'gh')
+    const wrapper = join(ctx.bin, 'gh-real')
+    writeFileSync(wrapper, readFileSync(real), { mode: 0o755 })
+    writeFileSync(real, `#!/bin/sh\n"${wrapper}" "$@"\nrc=$?\ncase " $* " in *" --input "*) [ "$rc" = 0 ] && exit 1;; esac\nexit $rc\n`, { mode: 0o755 })
+    const first = run(ctx, { spec: LEAF_SPEC() })
+    assert.equal(first.status, 3, first.stderr)
+    const rec = readFileSync(ctx.state, 'utf8').split('\n').filter(Boolean).slice(1).map((l) => JSON.parse(l))
+    assert.deepEqual(rec.map((x) => x.key), ['phase', 'c0', 'c1'], '応答の全件を記録する')
+    writeFileSync(real, readFileSync(wrapper), { mode: 0o755 })
+    const again = run(ctx)
+    assert.equal(again.status, 0, again.stderr)
+    assert.equal(Object.keys(db(ctx).issues).length, 4, '二重に作った')
+  } finally { cleanup(ctx) }
+})
 
 // ---- GHES の host:port ----
 
@@ -2253,7 +2419,7 @@ test('(am4) 途中で止まって状態ファイルが残った後、spec を ow
     // 実物（spec の検証で止まる）と、spec の検証を外した変異（シェルの分岐で止まる）の両方で確かめる
     for (const [name, script] of [['実物', SCRIPT], ['spec の検証なし', mutant]]) {
       // 作成の通し番号: 1 phase, 2 A, 3 B。B の作成で止め、phase と A を状態ファイルに残す
-      const ctx = setup(newDb({ fail: { create: [3] } }))
+      const ctx = setup(newDb({ fail: { createFrom: 3 } }))
       try {
         const first = run(ctx, { spec: LEAF_SPEC() })
         assert.equal(first.status, 3, `${name}: ${first.stderr}`)
@@ -2450,7 +2616,7 @@ test('(dep5) 再開: 途中で止まった後に参照先が PR になってい�
   for (const bash of BASHES) {
     // 5 回目の作成（feat: b1）で止める（作成順は Phase 親 → A → 親 B → b0 → b1）。depends_on_issues を持つ A は作成済みで
     // 状態ファイルにあり、b1 は未作成。再開で確かめるのは b1 の分だけ
-    const ctx = setup(withIssues(newDb({ fail: { create: [5] } }), [EXT]))
+    const ctx = setup(withIssues(newDb({ fail: { createFrom: 5 } }), [EXT]))
     try {
       const first = run(ctx, { spec: DEP_SPEC(EXT), bash })
       assert.equal(first.status, 3, first.stderr)
@@ -2485,7 +2651,7 @@ test('(dep6) 再開: depends_on_issues を持つ要素がすべて作成済み�
     // 3 回目の作成（親 B）で止める。depends_on_issues を持つのは作成済みの A だけ
     const spec = DEP_SPEC(EXT)
     delete spec.children[1].subs[1].depends_on_issues
-    const ctx = setup(withIssues(newDb({ fail: { create: [3] } }), [EXT]))
+    const ctx = setup(withIssues(newDb({ fail: { createFrom: 3 } }), [EXT]))
     try {
       const first = run(ctx, { spec, bash })
       assert.equal(first.status, 3, first.stderr)
@@ -2529,7 +2695,7 @@ test('(dep7) 番号を 2 種類書くと 2 つとも確かめる: 正常な番�
 test('(dep7b) 再開時の状態ファイルの番号の照合も、stdin を読む gh で途中で抜けずに全件を照合して進む', () => {
   for (const bash of BASHES) {
     // 4 回目の作成（b0）で止める。状態ファイルには Phase 親・A・親 B の 3 件が記録される
-    const ctx = setup(withIssues(newDb({ fail: { create: [4] } }), [EXT]))
+    const ctx = setup(withIssues(newDb({ fail: { createFrom: 4 } }), [EXT]))
     try {
       const first = run(ctx, { spec: DEP_SPEC(EXT), bash })
       assert.equal(first.status, 3, first.stderr)
@@ -2624,7 +2790,7 @@ test('(dep10) depends_on_issues にルート・番号の決まっている Phase
     }
     // 状態ファイル: 新設した Phase 親の番号は初回には無いので比べず、再開ではこれから作る要素の分で止める
     {
-      const ctx = setup(newDb({ fail: { create: [2] } }))
+      const ctx = setup(newDb({ fail: { createFrom: 2 } }))
       try {
         const spec = { phase: { ...PHASE }, children: [node('feat: A'), node('feat: B')] }
         const first = run(ctx, { spec, bash })
@@ -2698,7 +2864,7 @@ test('(dep11) repository_url は GHES（/api/v3/repos/…）・大小の違い�
 test('(dep12) 再開: 未作成の sub の depends_on_issues に作成済みの親 child の番号を書くと、書き込み 0 件で exit 1 にし、その sub のパスだけを出す。ルート・Phase 親も再開で止まり、別の child の番号は通る', () => {
   for (const bash of BASHES) {
     // 作成順は Phase 親 → A → 親 B → b0 → b1 → C。4 回目（b0）で止め、Phase 親・A・親 B を作成済みにする
-    const ctx = setup(newDb({ fail: { create: [4] } }))
+    const ctx = setup(newDb({ fail: { createFrom: 4 } }))
     try {
       const base = () => ({ phase: { ...PHASE }, children: [node('feat: A'), node('feat: 親 B', { subs: [node('feat: b0'), node('feat: b1')] }), node('feat: C')] })
       const first = run(ctx, { spec: base(), bash })
@@ -2767,7 +2933,7 @@ test('(dep13) 再開: 作成済みの sub が親 child の番号を依存に持�
     writeFileSync(mutant, src.replace(FILTER, '| select(.value | (if has("depends_on_issues")'))
     for (const bash of BASHES) {
       // 作成順は Phase 親 → A → 親 B → b0 → b1 → C。5 回目（b1）で止め、b0 まで作成済みにする
-      const ctx = setup(newDb({ fail: { create: [5] } }))
+      const ctx = setup(newDb({ fail: { createFrom: 5 } }))
       try {
         const base = () => ({ phase: { ...PHASE }, children: [node('feat: A'), node('feat: 親 B', { subs: [node('feat: b0'), node('feat: b1')] }), node('feat: C')] })
         const first = run(ctx, { spec: base(), bash })
@@ -2805,7 +2971,7 @@ test('(dep13) 再開: 作成済みの sub が親 child の番号を依存に持�
 // 前提のコマンドは gh・jq だけなので、awk が無くても新規作成も再開も通る
 test('(awk1) awk の無い PATH でも、新規作成と、状態ファイルの照合・depends_on_issues の確認を通る再開が exit 0 で通る', () => {
   for (const bash of BASHES) {
-    const ctx = setup(withIssues(newDb({ fail: { create: [3] } }), [42]))
+    const ctx = setup(withIssues(newDb({ fail: { createFrom: 3 } }), [42]))
     try {
       const noawk = join(ctx.dir, 'noawk')
       mkdirSync(noawk)
@@ -2840,7 +3006,7 @@ test('(awk1) awk の無い PATH でも、新規作成と、状態ファイルの
 test('(hy1) --spec・--state がハイフンで始まる相対パスでも起票し、同じパスで再開でき、ロックを消し、権限を外す', () => {
   for (const bash of BASHES) {
     // 作成順は Phase 親 → A → B。3 回目（B）で止めて、同じハイフンのパスで再開する
-    const ctx = setup(newDb({ fail: { create: [3] } }))
+    const ctx = setup(newDb({ fail: { createFrom: 3 } }))
     try {
       const st = join(ctx.dir, '-state.jsonl')
       writeFileSync(join(ctx.dir, '-spec.json'), JSON.stringify(LEAF_SPEC()))
@@ -3025,7 +3191,7 @@ test('(t5) 紐付けの確認で読む親の sub_issues に repository_url の�
     try {
       const r = run(ctx, { spec: LEAF_SPEC(), bash })
       assert.equal(r.status, 3, r.stdout + r.stderr)
-      assert.equal(ghCalls(ctx).filter((a) => a[0] === 'api' && a.includes('POST')).length, 0, 'POST が出た')
+      assert.equal(ghCalls(ctx).filter((a) => a[0] === 'api' && a.includes('POST') && !a.includes('graphql')).length, 0, '紐付けの POST が出た')
     } finally { cleanup(ctx) }
   }
 })

@@ -17,15 +17,22 @@
 //   gh api … --jq <式>                                 応答を PATH の jq（-c -r）に通して出す。実物の gh は内蔵の gojq を使うので、
 //                                                      正規表現の方言の差までは再現しない（jq が失敗すれば gh と同じく非ゼロで終える）
 //   gh api --hostname <h> repos/<slug>/milestones?state=open&per_page=100&page=<p>   open な milestone（db.milestones）
-//   gh issue create --repo <r> --title <t> --body-file <f> [--label <l>]... [--milestone <m>]
+//   gh api --hostname <h> graphql -f query=<ID の query> -f login=… -f name=… -f phase=… -f human=…   リポジトリと 2 ラベルの node id
+//                                                      （db.idRaw があればその応答を返す）。ラベルは大小を区別せず引き、無ければ null
+//   gh api --hostname <h> graphql --method POST --input <file>   alias（i<n>）を並べた createIssue の mutation。query が雛形と
+//                                                      一致し二重引用符を含まないこと、repositoryId・labelIds・milestoneId の実在を検証する。
+//                                                      db.graphql に {query, count} を記録する。REST の gh issue create は使わせない（失敗する）
 //   gh issue edit <n> --milestone <m> --repo <r>
 //
 // 環境の記録: FAKE_ENV_LOG があれば、GH_FORCE_TTY・CLICOLOR_FORCE・GH_DEBUG・DEBUG・NO_COLOR の値を呼び出しごとに JSON Lines で
 // 書く（human-blockers.sh がこれらを gh へ渡さないことの確認用）。
 //
 // 失敗の注入（db.fail。数は呼び出しの通し番号で 1 始まり）:
-//   create: [k]          k 回目の issue create を作らずに失敗させる
-//   createNoUrl: [k]     k 回目の issue create は作るが URL を出さない
+//   create: [k]          k 件目の作成（通し番号。バッチの alias 単位）を作らずに errors にする。後ろの alias は続けて処理する
+//   createFrom: k        k 件目以降の作成をすべて errors にする（k 件目の手前までが記録された状態を作る。バッチをまたいでも効く）
+//   createNoUrl: [k]     k 件目の作成は作るが issue: null を返す
+//   graphqlLost: [r]     r 回目の作成リクエストは全件を作ったうえで、何も出さずに exit 1（応答の喪失）
+//   idQuery: true        ID の query を失敗させる
 //   link: [k]            k 回目の POST を紐付けずに失敗させる
 //   linkAfterSave: [k]   k 回目の POST は紐付けたうえで失敗を返す（保存後に応答が途切れた場合）
 //   labelCreate: [name]  そのラベルの作成を失敗させる（実在確認も 404 になる）
@@ -35,7 +42,7 @@
 //   subsGet: [n]         issues/<n>/sub_issues の GET を失敗させる
 // db.subsTrailing = {"<n>": 文字列} は、issues/<n>/sub_issues の応答の JSON 配列の後ろへその文字列を続ける（複数の JSON 値・壊れた JSON の再現用）。
 //   issueWrongNumber: [n]  issues/<n> の応答の number を 1 ずらす（応答と依頼の食い違いの再現）
-//   readonlyAfterCreate: {k, path}   k 回目の issue create の成功後に path（状態ファイル）を 0400 にする（追記の失敗の再現）
+//   readonlyAfterCreate: {k, path}   k 件目の作成の後に path（状態ファイル）を 0400 にする（追記の失敗の再現）
 // issue に pr: true があれば、issues/<n> の応答に pull_request を付ける（実物は PR も issues API で返す）。
 // issue の raw（{欄: 値}）は、issues/<n> と sub_issues の要素の応答でその欄を値のまま置き換え、rawOmit（[欄]）はその欄を
 // 応答から消す（labels の null・false・欠落、body の欠落のように、実物から外れた形の応答の再現用。labels の値は
@@ -45,7 +52,7 @@
 // issue の getRepeat（0 以上の整数）は、issues/<n> の GET の --jq の出力をその回数だけ繰り返す（0 なら空。応答が 1 件の
 // オブジェクトでない場合の再現用。--jq の前の応答を変えると --jq 自身が先に失敗し、その後段の照合まで届かないため）。
 // db.delayMs があれば gh repo view の応答前にその時間だけ待つ（並行実行のテスト用）。
-// db.createDelay = {k, ms, when: 'before' | 'after'} があれば、k 回目の issue create で、作る前（before）か、作って保存した
+// db.createDelay = {k, ms, when: 'before' | 'after'} があれば、k 件目の作成で、作る前（before）か、作って保存した
 // 後・URL を出す前（after）にその時間だけ待つ（作成の最中にシグナルを送るテスト用）。
 //
 // 実物に合わせる点:
@@ -107,6 +114,85 @@ function requireRepoFlag(args) {
   if (r.length !== 1 || r[0] !== `${repo.host}/${repo.slug}`) fail(`--repo ${repo.host}/${repo.slug} が無い・違う: ${JSON.stringify(r)}`)
 }
 
+const openMilestones = () => (db.milestones || []).filter((m) => m.state === 'open')
+const msId = (m) => `MI_${openMilestones().indexOf(m)}`
+const labelId = (i) => `LA_${i}`
+const repoId = () => `R_${repo.slug.replace(/[^A-Za-z0-9_]/g, '_')}`
+
+// gh api graphql。ID の query（-f query=…）と、作成の mutation（--method POST --input <file>）だけを扱う
+function graphql(rest, method) {
+  const input = opt(rest, '--input')
+  if (input.length === 0) {
+    const f = Object.fromEntries(opt(rest, '-f').map((x) => [x.slice(0, x.indexOf('=')), x.slice(x.indexOf('=') + 1)]))
+    if (!/repository\(owner:\$login,name:\$name\)/.test(f.query || '')) fail(`unexpected graphql query: ${f.query}`)
+    if (db.fail.idQuery) fail('HTTP 502: injected id query failure')
+    if (`${f.login}/${f.name}` !== repo.slug) fail(`graphql login/name が対象リポジトリと違う: ${f.login}/${f.name}`)
+    if (db.idRaw !== undefined) { process.stdout.write(typeof db.idRaw === 'string' ? db.idRaw : JSON.stringify(db.idRaw)); process.exit(0) }
+    const lab = (name) => {
+      const i = db.labels.findIndex((l) => l.toLowerCase() === String(name).toLowerCase())
+      return i < 0 ? null : { id: labelId(i), name: db.labels[i] }
+    }
+    process.stdout.write(JSON.stringify({ data: { repository: { id: repoId(), nameWithOwner: repo.slug, phase: lab(f.phase), human: lab(f.human) } } }))
+    process.exit(0)
+  }
+  if (method !== 'POST' || input.length !== 1) fail('graphql の作成は --method POST --input <file> が 1 つ必要')
+  const req = JSON.parse(fs.readFileSync(input[0], 'utf8'))
+  const vars = req.variables || {}
+  const n = Object.keys(vars).length
+  const idx = [...Array(n).keys()]
+  const expected = `mutation(${idx.map((i) => `$in${i}:CreateIssueInput!`).join(',')}){${idx.map((i) => `i${i}:createIssue(input:$in${i}){issue{number}}`).join(' ')}}`
+  if (n === 0 || req.query !== expected || req.query.includes('"')) fail(`mutation の query が雛形と違う: ${req.query}`)
+  if (Object.keys(req).sort().join() !== 'query,variables') fail('request のキーが query・variables 以外')
+  for (const i of idx) if (!(`in${i}` in vars)) fail(`variables に in${i} が無い`)
+  db.graphql = db.graphql || []
+  db.graphql.push({ query: req.query, count: n })
+  db.count.gql = (db.count.gql || 0) + 1
+  const data = {}
+  const errors = []
+  for (const i of idx) {
+    const v = vars[`in${i}`]
+    const alias = `i${i}`
+    db.count.create++
+    const k = db.count.create
+    if (has(db.fail.create, k) || (db.fail.createFrom !== undefined && k >= db.fail.createFrom)) { data[alias] = null; errors.push({ path: [alias], message: `injected create failure #${k}` }); continue }
+    if (v.repositoryId !== repoId()) fail(`repositoryId が違う: ${v.repositoryId}`)
+    if (typeof v.title !== 'string' || typeof v.body !== 'string') fail('title・body が文字列でない')
+    const allowed = ['repositoryId', 'title', 'body', 'labelIds', 'milestoneId']
+    if (Object.keys(v).some((x) => !allowed.includes(x)) || Object.keys(v).includes('parentIssueId')) fail(`createIssue の input に未知のキー: ${Object.keys(v)}`)
+    const labels = (v.labelIds || []).map((id) => {
+      const li = db.labels.findIndex((_, j) => labelId(j) === id)
+      if (li < 0) fail(`labelId が不明: ${id}`)
+      return db.labels[li]
+    })
+    let milestone = null
+    if (v.milestoneId !== undefined) {
+      const m = openMilestones().find((x) => msId(x) === v.milestoneId)
+      if (!m) fail(`milestoneId が open な milestone に無い: ${v.milestoneId}`)
+      milestone = m.title
+    }
+    const delay = db.createDelay && db.createDelay.k === k ? db.createDelay : null
+    if (delay && delay.when === 'before') sleep(delay.ms)
+    const number = db.next++
+    db.issues[String(number)] = { number, title: v.title, body: v.body, labels, milestone, state: 'open' }
+    db.ops.push({ op: 'create', number, title: v.title })
+    data[alias] = has(db.fail.createNoUrl, k) ? { issue: null } : { issue: { number } }
+    save()
+    if (delay && delay.when === 'after') sleep(delay.ms)
+    const ro = db.fail.readonlyAfterCreate
+    if (ro && ro.k === k) fs.chmodSync(ro.path, 0o400)
+  }
+  // 応答の喪失: 全件を作ったうえで、何も出さずに失敗する
+  if (has(db.fail.graphqlLost, db.count.gql)) fail('injected: response lost after creating', 1)
+  save()
+  if (errors.length > 0) {
+    process.stdout.write(JSON.stringify({ data, errors }))
+    process.stderr.write(`gh: ${errors.map((e) => e.message).join('; ')}\n`)
+    process.exit(1)
+  }
+  process.stdout.write(JSON.stringify({ data }))
+  process.exit(0)
+}
+
 if (argv[0] === 'repo' && argv[1] === 'view') {
   if (argv.includes('--repo') || argv.length !== 4 || argv[2] !== '--json' || argv[3] !== 'nameWithOwner,url') fail(`unexpected repo view: ${argv.join(' ')}`)
   if (db.delayMs) sleep(db.delayMs)
@@ -131,7 +217,7 @@ if (argv[0] === 'api') {
   const fields = opt(rest, '-F')
   const host = opt(rest, '--hostname')
   if (host.length !== 1 || host[0] !== repo.host) fail(`--hostname ${repo.host} が無い・違う: ${JSON.stringify(host)}`)
-  const path = rest.find((a, i) => !a.startsWith('-') && !['--method', '-F', '--hostname', '--jq'].includes(rest[i - 1]))
+  const path = rest.find((a, i) => !a.startsWith('-') && !['--method', '-F', '-f', '--input', '--hostname', '--jq'].includes(rest[i - 1]))
   const jqExpr = opt(rest, '--jq')
   // 応答を出す。--jq があれば PATH の jq に通す（jq の失敗は gh と同じく非ゼロ）
   const out = (text, repeat) => {
@@ -141,6 +227,7 @@ if (argv[0] === 'api') {
     process.stdout.write(repeat === undefined ? r.stdout : r.stdout.repeat(repeat))
     process.exit(0)
   }
+  if (path === 'graphql') graphql(rest, method)
   const prefix = `repos/${repo.slug}/`
   if (!path || !path.startsWith(prefix)) fail(`unexpected api path: ${path}`)
   const p = path.slice(prefix.length)
@@ -198,8 +285,8 @@ if (argv[0] === 'api') {
   if ((m = /^milestones\?state=open&per_page=100&page=(\d+)$/.exec(p)) && method === 'GET') {
     if (db.fail.milestones) fail('HTTP 502: injected milestones failure')
     const page = Number(m[1])
-    const list = (db.milestones || []).filter((x) => x.state === 'open').slice((page - 1) * 100, page * 100)
-    process.stdout.write(JSON.stringify(list.map((x, i) => ({ number: i + 1, title: x.title, state: x.state }))))
+    const list = openMilestones().slice((page - 1) * 100, page * 100)
+    process.stdout.write(JSON.stringify(list.map((x, i) => ({ number: (page - 1) * 100 + i + 1, node_id: msId(x), title: x.title, state: x.state }))))
     process.exit(0)
   }
   if ((m = /^issues\/(\d+)$/.exec(p)) && method === 'GET') {
@@ -215,37 +302,8 @@ if (argv[0] === 'api') {
   fail(`unexpected api call: ${method} ${p}`)
 }
 
-if (argv[0] === 'issue' && argv[1] === 'create') {
-  const rest = argv.slice(2)
-  requireRepoFlag(rest)
-  db.count.create++
-  const k = db.count.create
-  if (has(db.fail.create, k)) fail(`injected create failure #${k}`)
-  const title = opt(rest, '--title')
-  const bodyFile = opt(rest, '--body-file')
-  if (title.length !== 1 || bodyFile.length !== 1) fail('issue create needs exactly one --title and --body-file')
-  if (rest.includes('--body')) fail('issue create must not use --body')
-  const labels = opt(rest, '--label').map((l) => db.labels.find((x) => x.toLowerCase() === l.toLowerCase()) ?? fail(`could not add label: '${l}' not found`))
-  const milestone = opt(rest, '--milestone')
-  if (milestone.length > 0 && !openMilestone(milestone[0])) fail(`could not add to milestone '${milestone[0]}': not found`)
-  const delay = db.createDelay && db.createDelay.k === k ? db.createDelay : null
-  if (delay && delay.when === 'before') sleep(delay.ms)
-  const number = db.next++
-  db.issues[String(number)] = {
-    number, title: title[0], body: fs.readFileSync(bodyFile[0], 'utf8'), labels, milestone: milestone[0] ?? null, state: 'open',
-  }
-  db.ops.push({ op: 'create', number, title: title[0] })
-  save()
-  if (delay && delay.when === 'after') sleep(delay.ms)
-  const ro = db.fail.readonlyAfterCreate
-  if (ro && ro.k === k) fs.chmodSync(ro.path, 0o400)
-  if (has(db.fail.createNoUrl, k)) {
-    process.stdout.write('Creating issue in o/r\n\n')
-    process.exit(0)
-  }
-  process.stdout.write(`\nCreating issue in ${repo.slug}\n\nhttps://${repo.host}/${repo.slug}/issues/${number}\n`)
-  process.exit(0)
-}
+// issue の作成は GraphQL の createIssue だけ（REST の issue create へは切り替えない）
+if (argv[0] === 'issue' && argv[1] === 'create') fail('REST の issue create は使わない（GraphQL の createIssue を使う）')
 
 if (argv[0] === 'issue' && argv[1] === 'edit') {
   const n = argv[2]

@@ -139,7 +139,7 @@ function assertFakeGh(ctx) {
 
 // 3 件目の issue 作成で止め（phase #500・c0 #501 が作成済み）、再開できる状態にする
 function stopAfterFirst(ctx, spec, failAt = 3) {
-  patchDb(ctx, (d) => { d.fail = { create: [failAt] } })
+  patchDb(ctx, (d) => { d.fail = { createFrom: failAt } })
   const first = run(ctx, { spec })
   assert.equal(first.status, 3, first.stderr)
   patchDb(ctx, (d) => { d.fail = {} })
