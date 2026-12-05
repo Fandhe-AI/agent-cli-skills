@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { availableBashes, toolExists } from './lib/signed-output.mjs'
-import { createObserveStub } from './lib/gh-observe-stub.mjs'
+import { createObserveStub, snapshotResponse } from './lib/gh-observe-stub.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SCRIPT = join(HERE, '..', '..', '..', 'skills', 'implement-issue-tree', 'scripts', 'observe-pr.sh')
@@ -61,13 +61,13 @@ for (const bash of BASHES) {
   })
 
   t('壁時計 kill の pending 封筒は headSha が空で件数 0（直前の観測の headSha・件数を載せない）。stderr は「結論が出ていない」と言う', async () => {
-    // 1 回目の観測は成功（gh 3 回）。2 回目の観測は pr view に成功して HEAD を得たあと、check-runs の呼び出しが壁時計で kill される
+    // 1 回目の観測は成功（gh 1 回 = GraphQL）。2 回目の観測の GraphQL が壁時計で kill される
     const stub = unmetStub()
-    const r = await runA(bash, stub, ['--mode', 'checks', '--pr', '5', '--wait', '--attempt', '1'], { ...SCALED, GH_STUB_DELAYS: '0 0 0 0 60' })
+    const r = await runA(bash, stub, ['--mode', 'checks', '--pr', '5', '--wait', '--attempt', '1'], { ...SCALED, GH_STUB_DELAYS: '0 60' })
     const p = payloadOf(r)
-    // 前提の自己検証: 1 回目の観測が成功し（check-runs の件数取得まで届いた）、2 回目の pr view まで進んでいたこと。
+    // 前提の自己検証: 1 回目の観測が成功していたこと（kill された 2 回目は数えない）。
     // 極端な負荷で 1 回目の観測が壁時計に間に合わなかった場合、この検査が無いと『直前の件数を載せない』を見ないまま緑になる
-    assert.ok(stub.countOf('check-runs-total') >= 1 && stub.countOf('prview') >= 2, `前提が崩れた: 1 回目の観測が完了していない（prview=${stub.countOf('prview')} check-runs-total=${stub.countOf('check-runs-total')}）`)
+    assert.ok(stub.countOf('graphql-snapshot') >= 1, `前提が崩れた: 1 回目の観測が完了していない（graphql-snapshot=${stub.countOf('graphql-snapshot')}）`)
     assert.deepEqual({ o: p.outcome, e: p.err, h: p.headSha, t: p.total, r: p.checkRuns, s: p.statuses }, { o: 'pending', e: 0, h: '', t: 0, r: 0, s: 0 })
     assert.match(r.stderr, /この起動では結論が出ていない/)
     assert.ok(!/取得に失敗した（gh pr view/.test(r.stderr.split('\n').filter((l) => l.includes('結論が出ていない')).join('')), '結論が出ていない行は取得失敗と言わない')
@@ -96,8 +96,8 @@ for (const bash of BASHES) {
     }
     // 待機なしと待機つきは独立した 2 回の起動。待ちを重ねるため同時に走らせる
     const [noWait, waited] = await Promise.all([
-      runA(bash, createObserveStub(routes), ['--mode', 'required', '--base', 'main', '--pr', '5'], { ...SCALED, GH_STUB_DELAYS: '0 0 60' }),
-      runA(bash, createObserveStub(routes), ['--mode', 'required', '--base', 'main', '--pr', '5', '--wait', '--attempt', '1'], { ...SCALED, GH_STUB_DELAYS: '0 0 0 0 0 0 60' }),
+      runA(bash, createObserveStub(routes), ['--mode', 'required', '--base', 'main', '--pr', '5'], { ...SCALED, GH_STUB_DELAYS: '0 60' }),
+      runA(bash, createObserveStub(routes), ['--mode', 'required', '--base', 'main', '--pr', '5', '--wait', '--attempt', '1'], { ...SCALED, GH_STUB_DELAYS: '0 0 0 60' }),
     ])
     const pn = payloadOf(noWait)
     assert.deepEqual({ o: pn.outcome, e: pn.err }, { o: 'error', e: 1 }, '待機なしは壁時計で結論が出なければ取得失敗')
@@ -109,11 +109,11 @@ for (const bash of BASHES) {
   })
 
   t('対照: 取得に一度でも成功していれば、そのあと壁時計で kill されても pending（取得失敗が混じっていても）', async () => {
-    // 観測 1 の pr view は 502、観測 2 は成功（0 件）、観測 3 が壁時計 kill
+    // 観測 1 の GraphQL は 502（prview の失敗）、観測 2 は成功（0 件）、観測 3 が壁時計 kill
     const stub = createObserveStub({
       prview: [ERR_BODY, { out: prJson }], 'check-runs-total': { out: '{"total_count":0,"check_runs":[]}' }, status: { out: '{"statuses":[]}' },
     })
-    const p = payloadOf(await runA(bash, stub, ['--mode', 'checks', '--pr', '5', '--wait', '--attempt', '1'], { ...SCALED, GH_STUB_DELAYS: '0 0 0 0 60' }))
+    const p = payloadOf(await runA(bash, stub, ['--mode', 'checks', '--pr', '5', '--wait', '--attempt', '1'], { ...SCALED, GH_STUB_DELAYS: '0 0 60' }))
     assert.deepEqual({ o: p.outcome, e: p.err }, { o: 'pending', e: 0 })
   })
 
@@ -136,11 +136,13 @@ for (const bash of BASHES) {
   })
 
   t('gh の出力サイズの上限は境界を含めて検査する（上限ちょうどは採用、1 バイト超は取得失敗）', () => {
-    const body = (n) => `{"total_count":2,"pad":"${'x'.repeat(n - '{"total_count":2,"pad":""}'.length)}"}`
+    // 観測 1 回分の GraphQL 応答を、末尾の pad で指定のバイト数にそろえる
+    const base = snapshotResponse({ head: SHA, headRefName: 'fix/7-x' })
+    const body = (n) => `${base.slice(0, -1)},"pad":"${'x'.repeat(n - base.slice(0, -1).length - ',"pad":""}'.length)}"}`
     assert.equal(body(1000).length, 1000)
-    const ok = payloadOf(run(bash, unmetStub({ 'check-runs-total': { out: body(1000) } }), ['--mode', 'checks', '--pr', '5'], { OBSERVE_PR_MAX_OUT_BYTES: '1000' }))
-    assert.deepEqual({ e: ok.err, t: ok.total }, { e: 0, t: 2 })
-    const over = payloadOf(run(bash, unmetStub({ 'check-runs-total': { out: body(1001) } }), ['--mode', 'checks', '--pr', '5'], { OBSERVE_PR_MAX_OUT_BYTES: '1000' }))
+    const ok = payloadOf(run(bash, unmetStub({ 'graphql-snapshot': { out: body(1000) } }), ['--mode', 'checks', '--pr', '5'], { OBSERVE_PR_MAX_OUT_BYTES: '1000' }))
+    assert.deepEqual({ e: ok.err, t: ok.total }, { e: 0, t: 0 })
+    const over = payloadOf(run(bash, unmetStub({ 'graphql-snapshot': { out: body(1001) } }), ['--mode', 'checks', '--pr', '5'], { OBSERVE_PR_MAX_OUT_BYTES: '1000' }))
     assert.deepEqual({ e: over.err, o: over.outcome }, { e: 1, o: 'error' })
   })
 }
@@ -149,7 +151,7 @@ test('ホスト: 実際の壁時計 kill の封筒（スクリプトの出力）
   const bash = BASHES[0]
   const args = [SCRIPT, '--nonce', NONCE, '--mode', 'checks', '--pr', '5', '--wait', '--attempt', '7']
   const [rKilled, rReal] = await Promise.all([
-    spawnAsync(bash, args, { env: createObserveStub({ prview: { out: prJson }, 'check-runs-total': { out: '{"total_count":0}' }, status: { out: '{"statuses":[]}' } }).env({ ...SCALED, GH_STUB_DELAYS: '0 0 0 0 60' }) }),
+    spawnAsync(bash, args, { env: createObserveStub({ prview: { out: prJson }, 'check-runs-total': { out: '{"total_count":0}' }, status: { out: '{"statuses":[]}' } }).env({ ...SCALED, GH_STUB_DELAYS: '0 60' }) }),
     spawnAsync(bash, args, { env: unmetEnv() }),
   ])
   const killed = JSON.parse(rKilled.stdout)

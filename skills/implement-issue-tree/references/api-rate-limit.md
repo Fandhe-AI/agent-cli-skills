@@ -43,6 +43,46 @@
 3. 例: r = 1,200 回/時なら 5000 × 0.7 ÷ 1200 ≒ 2.9 なので 2 並行。
 4. `waits.count` や `stopped` が出たら見積りが楽観的だった目印で、N を下げる。`rateLimitCoreMin` は他のランが使い切る前に控えるための余白で、並行数が多いほど大きくする。
 
+## monitor の観測の GraphQL 化（Issue #1083）
+
+`observe-pr.sh` の checks・required・reviews・threads・push は、PR の状態・HEAD・mergeable・最新コミットのチェック（check-run と commit status）・レビュー・スレッドを GraphQL の 1 問い合わせ（`PrObserveSnapshot`。`scripts/lib/observe-snapshot-lib.sh`）で取る。判定は変えない。GraphQL の応答を REST の形（小文字の語彙）へ写し、分類と重複排除は従来どおり `lib/observe-checks-lib.sh` が行う。モード名・payload・`inputSha256`・終了コードは同じ。
+
+### 1 観測あたりの gh 呼び出し（実測。2026-12-06・`Fandhe-AI/agent-cli-skills#1088`・gh のシムで数えた回数）
+
+| モード | 変更前 | 変更後 |
+|--------|--------|--------|
+| `checks --until settled` | REST 2（check-runs・status）+ GraphQL 1（gh pr view） | REST 0 + GraphQL 1 |
+| `checks`（件数のみ）・`push` | REST 2 + GraphQL 1 | REST 0 + GraphQL 1 |
+| `reviews` | REST 2（pulls/reviews・check-runs）+ GraphQL 1 | REST 0 + GraphQL 1 |
+| `threads` | GraphQL 1 | GraphQL 1（同じ） |
+| `required` | REST 3（rules・check-runs・statuses）+ GraphQL 1 | REST 1（rules/branches だけ）+ GraphQL 1 |
+
+CI 完了待ちは 1 起動で最大 4 観測・最大 30 起動なので、1 PR あたり最大 120 観測のうち REST を 240 回減らす。GraphQL 1 回のコストは `rateLimit { cost }` で 1 point（check-run 15 件・レビュー 2 件・スレッド 4 件の PR で測定）。接続が 100 件を超えるときだけ追いページ（`after` カーソル。続きのある接続だけを取り直す）で、合計 50 回を超えたら取得失敗にする。
+
+### 新旧の比較（同じ実 PR に新旧のスクリプトを当てた payload）
+
+`checks --until settled`・`checks`・`reviews`（`cursor`・`github-actions`・`chatgpt-codex-connector`）・`threads`・`required` の 7 通りを、次の 6 PR で比べた。**全 42 組が payload（`inputSha256` を含む）まで一致**した（`push` はローカルの HEAD に依存するため対象外で、偽 gh の単体・結合テストで確かめた）。
+
+| PR | 特徴 |
+|----|------|
+| `agent-cli-skills#1088` | open・未解決スレッド 4・bot（cursor・github-actions）のレビュー・不合格 2 |
+| `agent-cli-skills#1099`・`#1102` | merged・チェック 15 件・スレッド解決済みと 0 件 |
+| `actions#340` | closed・check-run の再実行あり（REST で重複込み 8 件・一意 6 件） |
+| `actions#388` | 人（User）と bot のレビューが混在 |
+| `actions#384` | github-actions のレビューだけ |
+
+実測で確かめたこと（測定日 2026-12-06）:
+
+- **重複排除**: rollup の `contexts` は REST と同じく再実行の古い分も返す（`actions#340` は rollup 8 件で、REST の 8 件と id の集合が一致）。最新だけを返す機構ではないので、写像のあとに従来の規則（同じ `(app.id, name)` は id 最大の 1 件）で畳む。畳んだ結果は REST 経路と一致（settled の total 6・非 settled の total 8）。
+- **件数**: rollup の `totalCount` は REST の `total_count` + commit status の件数と同じ。non-settled の `total` は重複込みで REST と同じ数値になる。
+- **`checkSuite.app`**: GitHub Actions・Cursor Bugbot の check-run で null にならず、`databaseId`・`slug` が REST の `app.id`・`app.slug` と一致する。null の場合（外部の check-run など）は app 不明のキーとして畳まず数える。
+- **レビューの作者**: REST は `cursor[bot]`、GraphQL は `__typename: "Bot"` で login が `cursor`（`[bot]` なし）。`__typename` が `Bot` で login が slug か `slug[bot]` のものだけを App の作者とみなし、同名の User は数えない。
+- **StatusContext**: 測定した 4 リポジトリ（`agent-cli-skills`・`actions`・`fandhe-backend`・`fandhe-frontend`）の直近 PR に commit status を持つものが無く、**実データでは未測定**。次は設計上の扱いで、単体表（`observe-snapshot-unit.test.mjs`）で固定している。`state` は小文字化して REST と同じ語彙にする。`EXPECTED`（未報告の必須 context）は REST の `status`・`statuses` に現れないので外す。同じ context が複数あれば `createdAt` が最新の 1 件に畳む（rollup が最新だけを返す保証に頼らない）。
+
+### 失敗の扱い
+
+GraphQL の `errors`・`pullRequest` の欠落・最新コミットの oid が `headRefOid` と一致しない応答・ページをまたいだ head の変化・要求した接続の欠落・未知の node 型・ページ数の超過は、すべて取得失敗（`err: 1`）で、「0 件」「未完了 0」「レビュー 0」へ畳まない。`statusCheckRollup` が null で oid が一致する場合だけチェック 0 件として扱う。
+
 ## 制約と非目標
 
 - 待ちの再評価は実行中ノードの完了ごと・全体が止まった後にしか行わない（長い monitor の最中は再評価が遅れる）。タイマーによる定期再評価は今回の範囲外。

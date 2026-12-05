@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { availableBashes, expectedSha256, inputSha256, toolExists } from './lib/signed-output.mjs'
-import { createObserveStubPages as createObserveStub } from './lib/gh-observe-stub.mjs'
+import { createObserveStubPages as createObserveStub, ctxRun, snapshotResponse } from './lib/gh-observe-stub.mjs'
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'implement-issue-tree', 'scripts', 'observe-pr.sh')
 const NONCE = 'k3x9a0b1c2d4e5f6g7h8i9j0k1l2'
@@ -30,7 +30,7 @@ const prView = { out: JSON.stringify({ headRefOid: SHA }) }
 const run = (status, conclusion = null) => ({ name: 'x', status, conclusion, app: { slug: 'github-actions' } })
 // check-runs の応答は『ページの配列』の JSON で書く（偽 gh が 1 行 1 ページに直す）
 const runs = (...pages) => ({ out: JSON.stringify(pages.map((rs) => ({ total_count: rs.length, check_runs: rs }))) })
-const status = (...states) => ({ out: JSON.stringify({ state: 'pending', statuses: states.map((state) => ({ state, context: 'ci/x' })) }) })
+const status = (...states) => ({ out: JSON.stringify({ state: 'pending', statuses: states.map((state, i) => ({ state, context: `ci/${i}` })) }) })
 
 function exec(bash, stub, args, env = {}) {
   return spawnSync(bash, [SCRIPT, '--nonce', NONCE, ...args], { encoding: 'utf8', env: stub.env({ ...FAST, ...env }) })
@@ -58,8 +58,8 @@ for (const bash of availableBashes()) {
     const p = envelope(exec(bash, stub, WAIT(3)))
     assert.deepEqual({ o: p.outcome, e: p.err, a: p.attempt, m: p.maxAttempts, h: p.headSha, mode: p.mode }, { o: 'met', e: 0, a: 3, m: 30, h: SHA, mode: 'checks' })
     assert.deepEqual(counts(p), { passed: 3, pending: 0, failed: 0, total: 3 })
-    assert.equal(stub.countOf('check-runs'), 3, '3 回目の観測で結論が出る')
-    assert.equal(stub.countOf('status'), 3)
+    assert.equal(stub.countOf('graphql-snapshot'), 3, '3 回目の観測で結論が出る')
+    assert.equal(stub.countOf('check-runs') + stub.countOf('status'), 0, '観測 1 回は GraphQL 1 回だけ（REST を呼ばない）')
   })
 
   t('上限: 1 回の起動は OBSERVE_PR_POLLS 回で打ち切り pending（件数は未完了の実測）、--attempt が上限なら exhausted。どちらも headSha を持つ', () => {
@@ -67,7 +67,7 @@ for (const bash of availableBashes()) {
     const p = envelope(exec(bash, stub, WAIT(1)))
     assert.deepEqual({ o: p.outcome, h: p.headSha, a: p.attempt }, { o: 'pending', h: SHA, a: 1 })
     assert.deepEqual(counts(p), { passed: 1, pending: 1, failed: 0, total: 2 })
-    assert.equal(stub.countOf('check-runs'), 3, '観測は OBSERVE_PR_POLLS 回で止まる（有界）')
+    assert.equal(stub.countOf('graphql-snapshot'), 3, '観測は OBSERVE_PR_POLLS 回で止まる（有界）')
     const q = envelope(exec(bash, stub, WAIT(30)))
     assert.deepEqual({ o: q.outcome, h: q.headSha, a: q.attempt, m: q.maxAttempts, e: q.err }, { o: 'exhausted', h: SHA, a: 30, m: 30, e: 0 })
     assert.equal(q.pending, 1)
@@ -95,14 +95,16 @@ for (const bash of availableBashes()) {
     const scenarios = [
       { 'check-runs': ERR_BODY, status: status('success') },
       { 'check-runs': okRuns, status: ERR_BODY },
-      { 'check-runs': okRuns, status: { out: '{"message":"Bad credentials"}' } },
-      { 'check-runs': { out: '{"message":"Bad credentials"}' }, status: status() },
+      // GraphQL の応答の崩れ（errors・data が null・最新コミットが headRefOid と違う・rollup の型違い・未知の node 型）は取得失敗
+      { 'graphql-snapshot': { out: snapshotResponse({ head: SHA, errors: [{ message: 'boom' }] }) } },
+      { 'graphql-snapshot': { out: '{"data":{"repository":{"pullRequest":null}}}' } },
+      { 'graphql-snapshot': { out: snapshotResponse({ head: SHA, commitOid: 'b2'.repeat(20) }) } },
+      { 'graphql-snapshot': { out: snapshotResponse({ head: SHA, contexts: { nodes: [{ __typename: 'Mystery', name: 'x' }] } }) } },
+      { 'graphql-snapshot': { out: snapshotResponse({ head: SHA, contexts: { nodes: [ctxRun(1, 'x', 3)] } }) } },
+      { 'graphql-snapshot': { out: snapshotResponse({ head: 'short' }) } },
       { 'check-runs': { out: 'not json' }, status: status() },
-      { 'check-runs': { out: '' }, status: status() },
+      { 'graphql-snapshot': { out: '' } },
       { 'check-runs': okRuns, status: { out: 'not json' } },
-      // 型が違う（status が文字列でない・state が無い）
-      { 'check-runs': { out: JSON.stringify({ total_count: 1, check_runs: [{ status: 3 }] }) }, status: status() },
-      { 'check-runs': okRuns, status: { out: JSON.stringify({ statuses: [{ context: 'ci' }] }) } },
       { 'check-runs': okRuns, status: status('success'), prview: { out: '', exit: 1 } },
     ]
     for (const s of scenarios) {
@@ -158,7 +160,7 @@ for (const bash of availableBashes()) {
     const stub = createObserveStub({ prview: prView, 'check-runs': runs([]), status: { out: '{"state":"pending","statuses":[]}' } })
     const p = envelope(exec(bash, stub, WAIT(1)))
     assert.deepEqual({ o: p.outcome, e: p.err, c: counts(p), h: p.headSha }, { o: 'met', e: 0, c: { passed: 0, pending: 0, failed: 0, total: 0 }, h: SHA })
-    assert.equal(stub.countOf('check-runs'), 1, '1 回目で met になり、それ以上観測しない')
+    assert.equal(stub.countOf('graphql-snapshot'), 1, '1 回目で met になり、それ以上観測しない')
   })
 
   t('複数ページ: check-run をページ合算して分類する。--wait なしの単発観測は outcome observed', () => {
@@ -169,7 +171,7 @@ for (const bash of availableBashes()) {
     })
     const p = envelope(exec(bash, stub, ARGS))
     assert.deepEqual({ o: p.outcome, a: p.attempt, m: p.maxAttempts, c: counts(p), r: p.checkRuns, s: p.statuses }, { o: 'observed', a: 0, m: 0, c: { passed: 3, pending: 1, failed: 1, total: 5 }, r: 4, s: 1 })
-    assert.equal(stub.countOf('check-runs'), 1)
+    assert.equal(stub.countOf('graphql-snapshot'), 1)
   })
 
   t('commit status の複数ページ: --paginate で 2 ページ目も合算して分類する（1 ページで打ち切らない）', () => {
@@ -213,13 +215,13 @@ for (const bash of availableBashes()) {
   t('通常の checks（--until なし）の payload は変えない: passed / pending / failed を持たず、per_page=1 の総数で数える', () => {
     const stub = createObserveStub({
       prview: prView,
-      'check-runs-total': { out: JSON.stringify({ total_count: 2, check_runs: [] }) },
-      status: { out: JSON.stringify({ statuses: [{ state: 'success' }] }) },
+      'check-runs': runs([run('completed', 'success'), run('in_progress')]),
+      status: { out: JSON.stringify({ statuses: [{ context: 'ci/x', state: 'success' }] }) },
     })
     const p = envelope(exec(bash, stub, ['--mode', 'checks', '--pr', '12']))
     assert.deepEqual(Object.keys(p).sort(), ['attempt', 'checkRuns', 'err', 'headSha', 'inputSha256', 'maxAttempts', 'mode', 'outcome', 'statuses', 'total'])
     assert.equal(p.total, 3)
-    assert.equal(stub.countOf('check-runs'), 0)
+    assert.equal(stub.countOf('check-runs') + stub.countOf('status'), 0)
     // 通常の --wait の既定は従来どおり（7 回）
     const w = envelope(exec(bash, stub, ['--mode', 'checks', '--pr', '12', '--wait', '--attempt', '1']))
     assert.equal(w.maxAttempts, 7)
@@ -256,6 +258,6 @@ for (const bash of availableBashes()) {
     assert.equal(p.outcome, 'pending')
     assert.equal(p.maxAttempts, 30)
     // 既定の polls は 4（間隔を 0 にして縮めても観測回数は既定どおり）
-    assert.equal(stub.countOf('check-runs'), 4)
+    assert.equal(stub.countOf('graphql-snapshot'), 4)
   })
 }
