@@ -266,6 +266,18 @@ test('(T4b) 同じカーソルを繰り返す応答は無限に読まず REST �
   } finally { cleanup(ctx) }
 })
 
+test('(T4b2) hasNextPage=true で endCursor が null の応答は部分ページを確定せず REST へ戻る', () => {
+  const kids = Array.from({ length: 30 }, (_, i) => issue(1000 + i, `feat: ${i}`))
+  const ctx = setup({ 101: kids })
+  try {
+    const { r, out } = nums(ctx, `tree_prefetch 101; ${LIST}`, { env: { GQL_MODE: 'nullcursor' } })
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(JSON.parse(out).length, 30)
+    assert.ok(ctx.rest().length >= 1)
+    assert.match(r.stderr, /REST で読みます/)
+  } finally { cleanup(ctx) }
+})
+
 test('(T4c) GraphQL も REST も読めない起点は、先読みが止まらず、list_subs が非ゼロで失敗する', () => {
   const ctx = setup({})
   try {

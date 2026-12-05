@@ -7,7 +7,7 @@
 //
 // 環境変数:
 //   GQL_DEFAULT_REPO  repository_url の無い要素の所属（既定 o/r）
-//   GQL_MODE          失敗の注入。exit1 / errors / errors-with-data / nullissue / nullnodes / badjson / samecursor / labelsmore
+//   GQL_MODE          失敗の注入。exit1 / errors / errors-with-data / nullissue / nullnodes / badjson / samecursor / nullcursor / labelsmore
 //   GQL_MODE_N        GQL_MODE を効かせる起点の番号（省略時はすべての呼び出し）
 // 起点の fixture（sub_<n>_1.json）が無いときは NOT_FOUND 相当の errors で exit 1（REST 経路で元の失敗を再現させるため）。
 // 途中のノードの fixture が無いときは、そのノードの subIssues を null にする（読み切れないノードとして扱われる）。
@@ -58,6 +58,7 @@ function conn(num, size, depth, offset = 0) {
   const nodes = slice.map((e) => node(e, depth))
   const out = { pageInfo: { hasNextPage: hasNext, endCursor: hasNext ? `c${offset + size}` : null }, nodes }
   if (MODE === 'samecursor' && depth === 0) out.pageInfo = { hasNextPage: true, endCursor: 'cSAME' }
+  if (MODE === 'nullcursor' && depth === 0) out.pageInfo = { hasNextPage: true, endCursor: null }
   return out
 }
 function node(e, depth) {

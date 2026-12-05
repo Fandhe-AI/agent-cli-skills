@@ -119,8 +119,8 @@ def more: cok and .pageInfo.hasNextPage == true and all(.nodes[]; eok);
 def nrm: .repository.nameWithOwner as $x
   | (.repository.url | capture("^https?://(?<h>[^/]+)").h) as $h
   | {number, state: (.state | lc), title, labels: [.labels.nodes[] | {name}],
-     repository_url: (if $h == "github.com" then "https://api.github.com/repos/" + $x else "https://" + $h + "/api/v3/repos/" + $x end),
-     id: .databaseId};
+      repository_url: (if $h == "github.com" then "https://api.github.com/repos/" + $x else "https://" + $h + "/api/v3/repos/" + $x end),
+      id: .databaseId};
 if has("errors") then error("errors") else . end
 | .data.repository as $r
 | if ($r | type) != "object" or ($r.nameWithOwner | type) != "string" or ($r.issue | type) != "object" then error("shape") else . end
@@ -134,9 +134,9 @@ if has("errors") then error("errors") else . end
     ( $e1.subIssues as $c1 | select($c1 | full) | $c1.nodes[] | select(same) | . as $e2 | ($e2 | grp),
       ( $e2.subIssues as $c2 | select($c2 | full) | $c2.nodes[] | select(same) | {key: .number, leaf: .subIssuesSummary.total} ) ) ] as $gs
 | {top: {elems: [$g0.nodes[] | keep | nrm], hasNext: $g0.pageInfo.hasNextPage, cursor: $g0.pageInfo.endCursor},
-   entries: ([$gs[] | select(.conn | full) | {key: (.key | tostring), value: [.conn.nodes[] | keep | nrm]}]
-             + [$gs[] | select(.leaf == 0) | {key: (.key | tostring), value: []}] | from_entries),
-   todo: ([$gs[] | select(.conn | more) | .key] + [$gs[] | select((.leaf | type) == "number" and .leaf > 0) | .key] | unique)}'
+    entries: ([$gs[] | select(.conn | full) | {key: (.key | tostring), value: [.conn.nodes[] | keep | nrm]}]
+              + [$gs[] | select(.leaf == 0) | {key: (.key | tostring), value: []}] | from_entries),
+    todo: ([$gs[] | select(.conn | more) | .key] + [$gs[] | select((.leaf | type) == "number" and .leaf > 0) | .key] | unique)}'
 
 # 1 ページ分の GraphQL 呼び出し。使い方: _tree_gql_page <n> <host> <owner/repo> <after>。host が空なら gh の {owner}/{repo}
 _tree_gql_page() {
@@ -194,7 +194,7 @@ tree_prefetch() {
           cache=$({ printf '%s\n' "${cache}"; printf '%s' "${out}"; } | jq -sc '.[0] + .[1].entries') || ok=0
           elems=$({ printf '%s\n' "${elems}"; printf '%s' "${out}"; } | jq -sc '.[0] + .[1].top.elems') || ok=0
           nq=$(printf '%s' "${out}" | jq -r '.todo | map(tostring) | join(" ")') || ok=0
-          cursor=$(printf '%s' "${out}" | jq -r 'if .top.hasNext then (.top.cursor // "") else "" end') || ok=0
+          cursor=$(printf '%s' "${out}" | jq -r 'if .top.hasNext then (.top.cursor | if type == "string" and length > 0 then . else "!" end) else "" end') || ok=0
         fi
         if [[ "${ok}" -eq 1 ]]; then
           if [[ -n "${nq}" ]]; then queue="${queue:+${queue} }${nq}"; fi
