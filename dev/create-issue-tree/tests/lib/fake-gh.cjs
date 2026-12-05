@@ -12,7 +12,7 @@
 //   gh label create <name> --color <c> --repo <r>      既存なら "already exists" で exit 1（実物と同じ）
 //   gh api --hostname <h> repos/<slug>/labels/<enc>    ラベルの実在確認
 //   gh api --hostname <h> repos/<slug>/issues/<n>/sub_issues?per_page=100&page=<p>   GET（100 件ずつ）
-//   gh api --hostname <h> --method POST repos/<slug>/issues/<n>/sub_issues -F sub_issue_id=<id>
+//   （REST の POST repos/<slug>/issues/<n>/sub_issues は使わせない。紐付けは GraphQL の addSubIssue）
 //   gh api --hostname <h> repos/<slug>/issues/<n>      issue（id = 番号 + 1000000）
 //   gh api … --jq <式>                                 応答を PATH の jq（-c -r）に通して出す。実物の gh は内蔵の gojq を使うので、
 //                                                      正規表現の方言の差までは再現しない（jq が失敗すれば gh と同じく非ゼロで終える）
@@ -22,6 +22,12 @@
 //   gh api --hostname <h> graphql --method POST --input <file>   alias（i<n>）を並べた createIssue の mutation。query が雛形と
 //                                                      一致し二重引用符を含まないこと、repositoryId・labelIds・milestoneId の実在を検証する。
 //                                                      db.graphql に {query, count} を記録する。REST の gh issue create は使わせない（失敗する）
+//   gh api --hostname <h> graphql --method POST --input <file>   （query が "query(" で始まるもの）番号 → node id（I_<番号>）と
+//                                                      親の sub-issues の読み取り。kN:issue(number:$nN) を並べた固定の雛形と完全一致し、
+//                                                      二重引用符を含まないこと。subIssues は先頭 100 件（超えれば hasNextPage: true）
+//   gh api --hostname <h> graphql --method POST --input <file>   （query が "mutation($l" で始まるもの）addSubIssue を alias（l<n>）で並べた
+//                                                      mutation。雛形と完全一致を要求し、alias を要求の順に 1 件ずつ処理する（失敗した
+//                                                      alias の後ろも続ける）。db.linkGql に送った組 [{parent, child}] をリクエストごとに記録する
 //   gh issue edit <n> --milestone <m> --repo <r>
 //
 // 環境の記録: FAKE_ENV_LOG があれば、GH_FORCE_TTY・CLICOLOR_FORCE・GH_DEBUG・DEBUG・NO_COLOR の値を呼び出しごとに JSON Lines で
@@ -33,8 +39,12 @@
 //   createNoUrl: [k]     k 件目の作成は作るが issue: null を返す
 //   graphqlLost: [r]     r 回目の作成リクエストは全件を作ったうえで、何も出さずに exit 1（応答の喪失）
 //   idQuery: true        ID の query を失敗させる
-//   link: [k]            k 回目の POST を紐付けずに失敗させる
-//   linkAfterSave: [k]   k 回目の POST は紐付けたうえで失敗を返す（保存後に応答が途切れた場合）
+//   link: [k]            k 件目の紐付け（通し番号。alias 単位）を紐付けずに errors にする。後ろの alias は続けて処理する
+//   linkAfterSave: [k]   k 件目の紐付けは紐付けたうえで errors にする（保存後に応答が途切れた場合）
+//   linkLost: [r]        r 回目の紐付けリクエストは全件を処理したうえで、何も出さずに exit 1（応答の喪失）
+//   lookupFail: true     node id・sub-issues の読み取りを失敗させる
+// db.lookupRaw = {"<n>": 値} は、番号 n の読み取りの応答の要素を値で置き換える（null・{number: 違う番号}・{repository: {nameWithOwner: 別}}・
+// {id: 形の崩れた文字列} 等。オブジェクトは通常の応答に上書きで足す）。
 //   labelCreate: [name]  そのラベルの作成を失敗させる（実在確認も 404 になる）
 //   repoView: true       gh repo view を失敗させる
 //   milestones: true     milestone の一覧の取得を失敗させる
@@ -81,6 +91,7 @@ if (process.env.FAKE_ENV_LOG) {
 const db = JSON.parse(fs.readFileSync(dbPath, 'utf8'))
 db.fail = db.fail || {}
 db.count = db.count || { create: 0, link: 0 }
+db.linkGql = db.linkGql || []
 const repo = db.repo || { host: 'github.com', slug: 'o/r' }
 const save = () => fs.writeFileSync(dbPath, JSON.stringify(db))
 const apiBase = repo.host === 'github.com' ? 'https://api.github.com' : `https://${repo.host}/api/v3`
@@ -119,6 +130,102 @@ const msId = (m) => `MI_${openMilestones().indexOf(m)}`
 const labelId = (i) => `LA_${i}`
 const repoId = () => `R_${repo.slug.replace(/[^A-Za-z0-9_]/g, '_')}`
 
+
+const nodeId = (n) => `I_${n}`
+const issueView = (n) => {
+  const i = db.issues[String(n)]
+  return i && !i.pr ? i : null
+}
+
+// 番号 → node id と親の sub-issues の読み取り。query は kN ごとの subIssues の有無だけが違う固定の雛形
+function lookup(req) {
+  if (req.query.includes('"')) fail('query に二重引用符を含む')
+  if (Object.keys(req).sort().join() !== 'query,variables') fail('request のキーが query・variables 以外')
+  if (db.fail.lookupFail) fail('HTTP 502: injected lookup failure')
+  const vars = req.variables || {}
+  if (`${vars.login}/${vars.name}` !== repo.slug) fail(`lookup の login/name が対象リポジトリと違う: ${vars.login}/${vars.name}`)
+  const n = Object.keys(vars).filter((k) => /^n\d+$/.test(k)).length
+  if (Object.keys(vars).length !== n + 2) fail('lookup の variables に余分なキー')
+  const subsFlags = [...req.query.matchAll(/k(\d+):issue\(number:\$n\d+\)\{id number repository\{nameWithOwner\}( subIssues\(first:100\)\{pageInfo\{hasNextPage\} nodes\{number repository\{nameWithOwner\}\}\})?\}/g)].map((m) => !!m[2])
+  const expected = `query($login:String!,$name:String!${[...Array(n).keys()].map((i) => `,$n${i}:Int!`).join('')}){repository(owner:$login,name:$name){nameWithOwner ${subsFlags.map((f, i) => `k${i}:issue(number:$n${i}){id number repository{nameWithOwner}${f ? ' subIssues(first:100){pageInfo{hasNextPage} nodes{number repository{nameWithOwner}}}' : ''}}`).join(' ')}}}`
+  if (n === 0 || subsFlags.length !== n || req.query !== expected) fail(`lookup の query が雛形と違う: ${req.query}`)
+  db.count.lookup = (db.count.lookup || 0) + 1
+  db.lookups = db.lookups || []
+  const repoObj = { nameWithOwner: repo.slug }
+  const data = { nameWithOwner: repo.slug }
+  const errors = []
+  for (let i = 0; i < n; i++) {
+    const num = vars[`n${i}`]
+    const raw = (db.lookupRaw || {})[String(num)]
+    const iss = issueView(num)
+    if (raw === null || (!iss && raw === undefined)) { data[`k${i}`] = null; errors.push({ path: ['repository', `k${i}`], message: `Could not resolve to an Issue with the number of ${num}.` }); continue }
+    const node = { id: nodeId(num), number: num, repository: repoObj }
+    if (subsFlags[i]) {
+      const foreign = (db.foreignSubs || {})[String(num)] || []
+      const nodes = [
+        ...foreign.filter((f) => !f.tail),
+        ...(db.links[String(num)] || []).map((c) => ({ number: c, slug: repo.slug })),
+        ...foreign.filter((f) => f.tail),
+      ].map((x) => ({ number: x.number, repository: x.noRepositoryUrl ? null : { nameWithOwner: x.slug || repo.slug } }))
+      node.subIssues = { pageInfo: { hasNextPage: nodes.length > 100 }, nodes: nodes.slice(0, 100) }
+    }
+    data[`k${i}`] = raw ? { ...node, ...raw } : node
+    db.lookups.push(num)
+  }
+  save()
+  if (errors.length > 0) {
+    process.stdout.write(JSON.stringify({ data: { repository: data }, errors }))
+    process.stderr.write(`gh: ${errors.map((e) => e.message).join('; ')}\n`)
+    process.exit(1)
+  }
+  process.stdout.write(JSON.stringify({ data: { repository: data } }))
+  process.exit(0)
+}
+
+// addSubIssue の mutation。alias を要求の順に 1 件ずつ処理し、失敗した alias の後ろも続ける
+function addSubIssues(req) {
+  if (req.query.includes('"')) fail('query に二重引用符を含む')
+  if (Object.keys(req).sort().join() !== 'query,variables') fail('request のキーが query・variables 以外')
+  const vars = req.variables || {}
+  const n = Object.keys(vars).length
+  const idx = [...Array(n).keys()]
+  const expected = `mutation(${idx.map((i) => `$l${i}:AddSubIssueInput!`).join(',')}){${idx.map((i) => `l${i}:addSubIssue(input:$l${i}){issue{number} subIssue{number}}`).join(' ')}}`
+  if (n === 0 || req.query !== expected) fail(`addSubIssue の query が雛形と違う: ${req.query}`)
+  db.count.linkReq = (db.count.linkReq || 0) + 1
+  const sent = []
+  db.linkGql.push(sent)
+  const data = {}
+  const errors = []
+  const num = (id) => { const m = /^I_(\d+)$/.exec(String(id)); return m ? Number(m[1]) : NaN }
+  for (const i of idx) {
+    const v = vars[`l${i}`]
+    const alias = `l${i}`
+    if (!v || Object.keys(v).sort().join() !== 'issueId,subIssueId') fail(`addSubIssue の input のキーが issueId・subIssueId 以外: ${JSON.stringify(v)}`)
+    const parent = num(v.issueId)
+    const child = num(v.subIssueId)
+    if (!db.issues[String(parent)] || !db.issues[String(child)]) fail(`addSubIssue の node id が不明: ${v.issueId} ${v.subIssueId}`)
+    sent.push({ parent, child })
+    db.count.link++
+    const k = db.count.link
+    if (has(db.fail.link, k)) { data[alias] = null; errors.push({ path: [alias], message: `injected link failure #${k}` }); continue }
+    const taken = Object.entries(db.links).find(([, kids]) => kids.includes(child))
+    if (taken) { data[alias] = null; errors.push({ path: [alias], message: `issue #${child} already has a parent #${taken[0]}` }); continue }
+    db.links[String(parent)] = [...(db.links[String(parent)] || []), child]
+    db.ops.push({ op: 'link', parent, child })
+    if (has(db.fail.linkAfterSave, k)) { data[alias] = null; errors.push({ path: [alias], message: `injected failure after save #${k}` }); continue }
+    data[alias] = { issue: { number: parent }, subIssue: { number: child } }
+  }
+  if (has(db.fail.linkLost, db.count.linkReq)) fail('injected: response lost after linking', 1)
+  save()
+  if (errors.length > 0) {
+    process.stdout.write(JSON.stringify({ data, errors }))
+    process.stderr.write(`gh: ${errors.map((e) => e.message).join('; ')}\n`)
+    process.exit(1)
+  }
+  process.stdout.write(JSON.stringify({ data }))
+  process.exit(0)
+}
+
 // gh api graphql。ID の query（-f query=…）と、作成の mutation（--method POST --input <file>）だけを扱う
 function graphql(rest, method) {
   const input = opt(rest, '--input')
@@ -137,6 +244,8 @@ function graphql(rest, method) {
   }
   if (method !== 'POST' || input.length !== 1) fail('graphql の作成は --method POST --input <file> が 1 つ必要')
   const req = JSON.parse(fs.readFileSync(input[0], 'utf8'))
+  if (typeof req.query === 'string' && req.query.startsWith('query(')) return lookup(req)
+  if (typeof req.query === 'string' && req.query.startsWith('mutation($l')) return addSubIssues(req)
   const vars = req.variables || {}
   const n = Object.keys(vars).length
   const idx = [...Array(n).keys()]
@@ -214,7 +323,6 @@ if (argv[0] === 'label' && argv[1] === 'create') {
 if (argv[0] === 'api') {
   const rest = argv.slice(1)
   const method = (opt(rest, '--method')[0] || 'GET').toUpperCase()
-  const fields = opt(rest, '-F')
   const host = opt(rest, '--hostname')
   if (host.length !== 1 || host[0] !== repo.host) fail(`--hostname ${repo.host} が無い・違う: ${JSON.stringify(host)}`)
   const path = rest.find((a, i) => !a.startsWith('-') && !['--method', '-F', '-f', '--input', '--hostname', '--jq'].includes(rest[i - 1]))
@@ -264,24 +372,7 @@ if (argv[0] === 'api') {
     }
     out(JSON.stringify(list))
   }
-  if ((m = /^issues\/(\d+)\/sub_issues$/.exec(p)) && method === 'POST') {
-    db.count.link++
-    const k = db.count.link
-    const parent = m[1]
-    const f = fields.find((x) => x.startsWith('sub_issue_id='))
-    const id = f ? Number(f.slice('sub_issue_id='.length)) : NaN
-    const child = id - 1000000
-    if (!db.issues[parent] || !db.issues[String(child)]) fail('HTTP 404: Not Found')
-    if (has(db.fail.link, k)) fail(`HTTP 502: injected link failure #${k}`)
-    const taken = Object.entries(db.links).find(([, kids]) => kids.includes(child))
-    if (taken) fail(`HTTP 422: issue #${child} already has a parent #${taken[0]}`)
-    db.links[parent] = [...(db.links[parent] || []), child]
-    db.ops.push({ op: 'link', parent: Number(parent), child })
-    if (has(db.fail.linkAfterSave, k)) fail(`HTTP 502: injected failure after save #${k}`)
-    save()
-    process.stdout.write(JSON.stringify(view(parent)))
-    process.exit(0)
-  }
+  if (/^issues\/\d+\/sub_issues$/.test(p) && method === 'POST') fail('REST の sub_issues POST は使わない（GraphQL の addSubIssue を使う）')
   if ((m = /^milestones\?state=open&per_page=100&page=(\d+)$/.exec(p)) && method === 'GET') {
     if (db.fail.milestones) fail('HTTP 502: injected milestones failure')
     const page = Number(m[1])

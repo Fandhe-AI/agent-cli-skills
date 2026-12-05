@@ -18,7 +18,7 @@ skills/                               -- スキル本体（各ディレクトリ
   create-commit/
   create-issue/
   create-issue-tree/
-    scripts/                          -- create-phase-issues.sh（Step 5 の起票・紐付け。spec JSON を全件検証してから依存の順を保って GraphQL の createIssue を最大 10 件ずつまとめて作成し、全件作ってから下から紐付ける。状態ファイルで再実行時に再利用する）、create-root-body.sh（Step 6 新規作成経路のルート本文生成・実ツリーから表を作りプレースホルダー残りで中止）、merge-root-body.sh（Step 6 --root 経路・既存ルート本文へ今回の Phase 行・セクションをマージ）、human-blockers.sh（Step 7 の人の作業の表の数え上げ・ページ分割して出力・`--rejected` で却下・取りやめで閉じた前提の棚卸し・読み取り専用）、declared-deps-filter.jq（依存の抽出フィルタの同梱写し）、tree-lib.sh（list_subs・count_open_desc・CELL・プレースホルダー正規表現の共通ヘルパー。tree_prefetch が GraphQL の入れ子 subIssues でツリーを先読みし、失敗時は REST・source 専用）、list-decision-issues.sh（Step 1 の範囲外 Phase の既存の決定 issue を Phase 親の子孫から探す・読み取り専用）
+    scripts/                          -- create-phase-issues.sh（Step 5 の起票・紐付け。spec JSON を全件検証してから依存の順を保って GraphQL の createIssue を最大 10 件ずつまとめて作成し、全件作ってから下から GraphQL の addSubIssue を段ごとにまとめて紐付ける。状態ファイルで再実行時に再利用する）、create-root-body.sh（Step 6 新規作成経路のルート本文生成・実ツリーから表を作りプレースホルダー残りで中止）、merge-root-body.sh（Step 6 --root 経路・既存ルート本文へ今回の Phase 行・セクションをマージ）、human-blockers.sh（Step 7 の人の作業の表の数え上げ・ページ分割して出力・`--rejected` で却下・取りやめで閉じた前提の棚卸し・読み取り専用）、declared-deps-filter.jq（依存の抽出フィルタの同梱写し）、tree-lib.sh（list_subs・count_open_desc・CELL・プレースホルダー正規表現の共通ヘルパー。tree_prefetch が GraphQL の入れ子 subIssues でツリーを先読みし、失敗時は REST・source 専用）、list-decision-issues.sh（Step 1 の範囲外 Phase の既存の決定 issue を Phase 親の子孫から探す・読み取り専用）
   create-plan/
   create-pr/
   implement-issue/
