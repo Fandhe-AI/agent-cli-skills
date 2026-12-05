@@ -86,6 +86,12 @@ RE_ASSIGN_OK='\$\{|\$\(|%[A-Za-z_]+%|process\.env|os\.environ|ENV\[|getenv|<[A-Z
 
 stop() { echo "検査失敗: ${1}。検出なしと扱わず原因を調査する。コミットを中止する" >&2; exit 1; }
 
+# パスの基準をリポジトリのトップに固定する。サブディレクトリで実行され diff.relative=true が
+# 設定されていると、git diff は cwd 相対のパスだけを返し外側のファイルを出さず、:(top) 指定と
+# 食い違って「検出なし」になる（fail-open）。移動したうえで全 diff に --no-relative を付ける
+TOP=$(git rev-parse --show-toplevel) || stop "リポジトリのトップを取れない"
+cd "${TOP}" || stop "リポジトリのトップへ移動できない"
+
 # パスは git の表示（引用・エスケープ）を読まず、-z の生のパスで扱う。TAB・改行を含むパスは
 # 記録の区切りを壊すため、黙って進めず検査失敗にする
 TAB=$(printf '\t')
@@ -112,18 +118,18 @@ AWK_ADDED='
   || stop "文脈行を挟んだ行番号の抽出が機能していない"
 
 NAMES=""; ADDED=""
-git diff --staged --name-only -z --diff-filter=ACMR > "${LIST}" || stop "git diff が異常終了"
+git diff --staged --no-relative --name-only -z --diff-filter=ACMR > "${LIST}" || stop "git diff が異常終了"
 while IFS= read -r -d '' f; do
   check_path "${f}"
   NAMES="${NAMES}${f}${NL}"
-  d=$(git diff --staged -U0 --inter-hunk-context=0 --no-color --no-ext-diff --diff-filter=ACMR -- ":(top,literal)${f}") \
+  d=$(git diff --staged --no-relative -U0 --inter-hunk-context=0 --no-color --no-ext-diff --diff-filter=ACMR -- ":(top,literal)${f}") \
     || stop "git diff が異常終了"
   r=$(printf '%s\n' "${d}" | F="${f}" awk -v T="${TAB}" "${AWK_ADDED}") || stop "追加行の抽出が異常終了"
   [ -z "${r}" ] || ADDED="${ADDED}${r}${NL}"
 done < "${LIST}"
 
 OLDNAMES=""
-git diff --staged --name-status -z --diff-filter=R > "${LIST}" || stop "git diff が異常終了"
+git diff --staged --no-relative --name-status -z --diff-filter=R > "${LIST}" || stop "git diff が異常終了"
 while IFS= read -r -d '' st && IFS= read -r -d '' old && IFS= read -r -d '' new; do
   check_path "${old}"
   OLDNAMES="${OLDNAMES}${old}${NL}"
@@ -208,7 +214,7 @@ unstage・該当行の除去を案内する（示すのはファイル名と「�
 
 ```bash
 # 追加行のみを対象に、秘密情報の観点で staged 差分を読む
-git diff --staged --diff-filter=ACMR | grep -E '^\+' | grep -vE '^\+\+\+'
+git diff --staged --no-relative --diff-filter=ACMR | grep -E '^\+' | grep -vE '^\+\+\+'
 ```
 
 追加行を読み、次の観点で秘密情報が含まれていないかを判断する。

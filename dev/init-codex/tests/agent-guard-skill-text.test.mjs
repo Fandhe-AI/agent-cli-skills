@@ -198,6 +198,22 @@ describe('create-commit Step 2 (a) のブロック', () => {
       assert.ok(lines.includes('  sub/x.txt:2'), `ルート相対の sub/x.txt:2 が出ない: ${r.out}`)
     })
 
+    it(`diff.relative=true でもサブディレクトリの外の追加行をルート相対で検出する（${bash}）`, async () => {
+      const { dir, env, git } = setup()
+      git('config', 'diff.relative', 'true')
+      mkdirSync(join(dir, 'sub'))
+      writeFileSync(join(dir, 'sub', 'x.txt'), `l1\nkey=${SECRET}\n`)
+      writeFileSync(join(dir, 'y.txt'), `l1\nkey=${SECRET}\n`)
+      git('add', '-A')
+      const r = await run(bash, ['-c', block], { cwd: join(dir, 'sub'), env })
+      assert.equal(r.code, 0, `終了コードが 0 でない: ${r.err}`)
+      assert.ok(!r.out.includes(SECRET) && !r.err.includes(SECRET), '秘密値が出力に出た')
+      const lines = r.out.split('\n')
+      assert.ok(lines.includes('高信頼パターン: 2 件'), `diff.relative で検出が漏れた: ${r.out}`)
+      assert.ok(lines.includes('  sub/x.txt:2'), `ルート相対の sub/x.txt:2 が出ない: ${r.out}`)
+      assert.ok(lines.includes('  y.txt:2'), `サブディレクトリ外の y.txt:2 が出ない: ${r.out}`)
+    })
+
     it(`引用形になるパスの認証情報ファイルと、リネーム前の認証情報ファイルを検出する（${bash}）`, async () => {
       const { dir, env, git } = setup()
       mkdirSync(join(dir, '日本語 dir'))
