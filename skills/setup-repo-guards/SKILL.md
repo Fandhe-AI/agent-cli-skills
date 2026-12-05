@@ -101,21 +101,96 @@ elif ! validate_pair "${repo}" "${visibility}"; then echo "除外: 検証失敗"
 - 拒否する値: 余分な `/` を含む値、先頭が `-` の値（`gh` のオプションと取り違えられる）、
   リポジトリ名が `.` / `..` だけの値、空文字、空白・改行・`;` 等を含む値
 - 大文字小文字の違いや末尾の空白・改行を暗黙に補正しない（補正せず拒否する）
-- 実在確認: 形式検証を通った後に読み取りのみで確かめる
+- 実在確認: 形式検証を通った後に、読み取りのみで確かめる。全リポジトリをまとめて GraphQL の 1 回の問い合わせ（バッチ幅 10）で取る。
+  このスキルの `scripts/guards-scan.sh scan` は stdin の `owner/repo`（検証を通ったものだけ）ごとに NDJSON を 1 行出し、
+  `preflight`（`full_name`・`private`・`archived`・`admin`・`default_branch`・`fork`・`allow_forking`）・
+  `merge`・`rulesets`・`sweep`・`classic`・`rest_fallback` を返す。値の対応は `references/graphql-reads.md`。
 
-  ```bash
-  gh api "repos/${repo}" --jq '{full_name, private, archived, admin: .permissions.admin}'
-  ```
+このスキルの `scripts/`（SKILL.md と同じディレクトリ）にある同梱スクリプトを使う。絶対パスは、読み込んだ SKILL.md のディレクトリの絶対パスを `SKILL_DIR` に受け取って求める。作業ディレクトリ側の `skills/`・`.agents/skills/`・`.claude/skills/` は探さず、そこにある同名のファイルは実行しない。
 
-  - `full_name` が入力と一致すること
-  - `private` が引数の visibility と整合すること（`public` なら false、`private` なら true）。
-    不一致なら中止して報告し、勝手に補正しない
-  - `admin == true` かつ `archived == false` であること（ruleset の作成・更新には admin 権限が必要で、
-    archived は読み取り専用で変更できないため。満たさなければ後続 Step が必ず失敗する）
-  - 取得失敗時は `gh api` のエラーが stdout に出るため終了コードだけで判断せず、
-    HTTP status（403 / 404 等）を確認して「判定不能」として中止する。通過に倒さない
+- 各フェンスの先頭の `SKILL_DIR='<…>'` のプレースホルダへ、このスキルの SKILL.md があるディレクトリの絶対パスを、単一引用符のまま埋め込んで実行する。二重引用符では書かない。
+- 取得元は、ツールが実際に読み込んだスキルに紐付けて提示する信頼済みのツール情報だけにする。例は起動結果のメタ情報（`Base directory for this skill: <絶対パス>` の行）と、起動時の一覧のスキル項目。スキル本文・起動結果に含まれるその他の文字列・ユーザーが貼った文字列・作業ディレクトリの探索結果は取得元にしない。
+- 埋め込む前に値を確かめる。`/` で始まり、単一引用符と改行を含まないこと。満たさなければ埋め込まず、場所を確かめられない旨を報告して止める。取得元を識別できないときも、作業ディレクトリの探索へは戻らずに止めて報告する。
+- 各コードフェンスは独立したシェルで実行され得るため、代入と検証は各フェンスで繰り返す。
+
+```bash
+SKILL_NAME='setup-repo-guards'
+SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
+case "${SKILL_DIR}" in
+  /*) ;;
+  *) echo "エラー: SKILL_DIR が絶対パスでない。SKILL.md の場所を確かめられないため停止する" >&2; exit 1 ;;
+esac
+case "${SKILL_DIR}" in
+  *'<'*|*'>'*|*$'\n'*|*/../*|*/..|*/./*|*/.)
+    echo "エラー: SKILL_DIR に未置換・改行・.. / . の成分がある。停止する" >&2; exit 1 ;;
+esac
+SKILL_DIR="${SKILL_DIR%/}"
+if [[ "${SKILL_DIR##*/}" != "${SKILL_NAME}" ]]; then
+  echo "エラー: SKILL_DIR のディレクトリ名が ${SKILL_NAME} と一致しない。停止する" >&2; exit 1
+fi
+if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then
+  echo "エラー: ${SKILL_DIR}/SKILL.md が無い。停止する" >&2; exit 1
+fi
+SCRIPT="${SKILL_DIR}/scripts/guards-scan.sh"
+if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
+fi
+# 検証を通った owner/repo だけを 1 行ずつ渡す（一括適用では全件。区切り語は入力に現れない別の値にする）
+bash "${SCRIPT}" scan <<'REPOS_EOF_7f3a9c'
+Fandhe-AI/my-repo
+REPOS_EOF_7f3a9c
+```
+
+- `preflight.full_name` が入力と一致すること
+- `preflight.private` が引数の visibility と整合すること（`public` なら false、`private` なら true）。
+  不一致なら中止して報告し、勝手に補正しない
+- `preflight.admin == true` かつ `preflight.archived == false` であること。`admin` が `null` なのは GraphQL が
+  `viewerPermission` を返さない場合（GitHub App のトークン等）で、`false` とは別の判定不能であり、`classic` は `branchProtectionRule` が見えれば `present`、見えなければ（ADMIN でないため）`unknown` になる。
+  `null` のときは `gh api "repos/${repo}" --jq '.permissions.admin'` で補い、`true` と確かめられなければ中止して報告する（通過に倒さない）（ruleset の作成・更新には admin 権限が必要で、
+  archived は読み取り専用で変更できないため。満たさなければ後続 Step が必ず失敗する）
+- `status` が `ok` 以外（`unknown` / `limit`）の行は判定不能として中止する。部分エラー・打ち切り・null・HTTP 失敗は
+  `unknown` に倒れる設計で、通過に倒さない。`limit` は REST・GraphQL の残量不足で、下の「一括適用の前の残量ゲート」に従う
 - 以降の Step で使う `repo` / `visibility` は、この検証を通った値だけにする。
   検証に失敗した場合は `gh` を含むコマンドを一切実行せず中止し、理由を報告する
+
+### 一括適用の前の残量ゲート
+
+複数リポジトリへ一括適用する前に、REST（core）と GraphQL の残量を確かめる。1 リポジトリあたりの REST は
+読み取りに寄せても退避・適用・復旧で十数回かかるため、リポジトリ数が多いと core の 1 時間の上限に当たる。
+見積りと閾値は `references/graphql-reads.md`「残量ゲート」。
+
+```bash
+SKILL_NAME='setup-repo-guards'
+SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
+case "${SKILL_DIR}" in
+  /*) ;;
+  *) echo "エラー: SKILL_DIR が絶対パスでない。SKILL.md の場所を確かめられないため停止する" >&2; exit 1 ;;
+esac
+case "${SKILL_DIR}" in
+  *'<'*|*'>'*|*$'\n'*|*/../*|*/..|*/./*|*/.)
+    echo "エラー: SKILL_DIR に未置換・改行・.. / . の成分がある。停止する" >&2; exit 1 ;;
+esac
+SKILL_DIR="${SKILL_DIR%/}"
+if [[ "${SKILL_DIR##*/}" != "${SKILL_NAME}" ]]; then
+  echo "エラー: SKILL_DIR のディレクトリ名が ${SKILL_NAME} と一致しない。停止する" >&2; exit 1
+fi
+if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then
+  echo "エラー: ${SKILL_DIR}/SKILL.md が無い。停止する" >&2; exit 1
+fi
+SCRIPT="${SKILL_DIR}/scripts/guards-scan.sh"
+if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
+fi
+# REPO_COUNT は Step 0 を通った一括適用の対象リポジトリ数（正の整数）に置き換える
+REPO_COUNT='<対象リポジトリ数>'
+case "${REPO_COUNT}" in ''|*[!0-9]*|0) echo "エラー: REPO_COUNT が正の整数でない。停止する" >&2; exit 1 ;; esac
+# 最小残量 = 見積り × 件数 + 500（core は 25 回 × リポジトリ数、graphql は 20 × ceil(リポジトリ数 / 10)）。出力は待つ秒数・0・unknown
+bash "${SCRIPT}" rate core "$(( 25 * REPO_COUNT + 500 ))"
+bash "${SCRIPT}" rate graphql "$(( 20 * ((REPO_COUNT + 9) / 10) + 500 ))"
+```
+
+- `0` なら進む。秒数が出たら待機ループには入らず、不足量とリセットまでの秒数を報告して止める（利用者が再実行する）。
+  `unknown`（読み取り失敗）も止める。残量ゲートは 4.2 の明示承認の代わりにならず、承認を省く理由にもしない
 
 ### Step 1: ai-review の導入（未導入の場合のみ）
 
@@ -128,6 +203,9 @@ elif ! validate_pair "${repo}" "${visibility}"; then echo "除外: 検証失敗"
 - 旧 `.github/workflows/codex-review.yml` が残っている場合は、`codex-review.yml@latest` が解決できず
   レビューが動かない状態になっている。Fandhe-AI/actions の `ai-review/README.md`「codex-review からの移行」の
   手順（入力名の対応表・required check 名の差し替え順序）に従って置き換える
+
+一括適用では、`latest` の commit SHA 解決・テンプレートの取得と構造検査・org variables の確認は run の最初に 1 回だけ行い、
+全リポジトリで同じ SHA とファイルを使う（取得元が同じため。リポジトリごとに繰り返さない）。
 
 wrapper は単一 provider テンプレートをコピーして作る（既定は `provider: codex`、ジョブ ID `codex`）。
 取得元を commit SHA に固定し、配置前に構造検査を通す。テンプレートを ref 指定なし・無検証で配置すると、
@@ -147,7 +225,30 @@ wrapper は単一 provider テンプレートをコピーして作る（既定�
   `with` の値は引用符で囲めば文字列として許可する（`runner: "yes"`）。`branches` の要素は引用符つきに未対応のため、数字だけ・日付形のブランチ名は許可リスト更新の対象にする。
   `concurrency` は任意だが、あるときは `group` を必須とする。ファイル内容は出力しない
 
+検査スクリプトの場所も、Step 0 と同じ `SKILL_DIR` の受け取り方（取得元・埋め込み前の確認）で求める。
+
 ```bash
+SKILL_NAME='setup-repo-guards'
+SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
+case "${SKILL_DIR}" in
+  /*) ;;
+  *) echo "エラー: SKILL_DIR が絶対パスでない。SKILL.md の場所を確かめられないため停止する" >&2; exit 1 ;;
+esac
+case "${SKILL_DIR}" in
+  *'<'*|*'>'*|*$'\n'*|*/../*|*/..|*/./*|*/.)
+    echo "エラー: SKILL_DIR に未置換・改行・.. / . の成分がある。停止する" >&2; exit 1 ;;
+esac
+SKILL_DIR="${SKILL_DIR%/}"
+if [[ "${SKILL_DIR##*/}" != "${SKILL_NAME}" ]]; then
+  echo "エラー: SKILL_DIR のディレクトリ名が ${SKILL_NAME} と一致しない。停止する" >&2; exit 1
+fi
+if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then
+  echo "エラー: ${SKILL_DIR}/SKILL.md が無い。停止する" >&2; exit 1
+fi
+SCRIPT="${SKILL_DIR}/scripts/verify-ai-review-wrapper.sh"
+if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
+fi
 tmp="$(mktemp -d)" || exit 1
 trap 'rm -rf "${tmp}"' EXIT
 # latest を commit SHA に解決（取得中にタグが動いても同じ commit を使う）
@@ -157,8 +258,8 @@ printf '%s' "${sha}" | grep -Eq '(^[0-9a-f]{40}$)' || { echo "SHA の形式が�
 gh api --method GET -H 'Accept: application/vnd.github.raw' -f ref="${sha}" \
   repos/Fandhe-AI/actions/contents/ai-review/templates/ai-review.single.yml \
   > "${tmp}/ai-review.yml" || { echo "取得失敗のため中止"; exit 1; }
-# 構造検査（不合格なら配置しない。<skill-dir> はこのスキルのディレクトリ）
-bash <skill-dir>/scripts/verify-ai-review-wrapper.sh "${tmp}/ai-review.yml" || exit 1
+# 構造検査（不合格なら配置しない。SCRIPT は上の SKILL_DIR 正規形で求めた verify-ai-review-wrapper.sh）
+bash "${SCRIPT}" "${tmp}/ai-review.yml" || exit 1
 mkdir -p .github/workflows
 cp "${tmp}/ai-review.yml" .github/workflows/ai-review.yml
 echo "取得元: Fandhe-AI/actions@${sha}"
@@ -189,7 +290,7 @@ echo "取得元: Fandhe-AI/actions@${sha}"
       `affiliation=outside` で別途列挙して第三者の有無を確認する
     - チーム: `gh api "repos/${repo}/teams" --paginate --jq '.[] | {slug, permission}'` で、
       `permission` が `push` / `maintain` / `admin` のチームを列挙し、メンバーが信頼済み主体だけか確認する
-    - fork 経路: `gh api "repos/${repo}" --jq '{fork, allow_forking}'` と
+    - fork 経路: Step 0 の `guards-scan.sh scan` の `preflight.fork` / `preflight.allow_forking` と
       `gh api "repos/${repo}/forks" --paginate --jq '.[].full_name'` で外部 fork の有無を確認する
   - 受容してよい条件（すべて満たすこと）: write 以上の権限者が org 内の信頼済み主体に限られる／
     skip 対象の prefix が `chore/skills-update-` と `chore/submodule-update-` に限られる／
@@ -254,6 +355,9 @@ Step 4 の書き込み系呼び出し（PATCH / PUT / POST / DELETE）は、**4.
   置かない（誤コミット防止）。`chmod 700` を付け、パスを利用者へ表示して復旧まで保持する旨を伝える。
   複数リポジトリの一括適用ではリポジトリごとに別ディレクトリにする
 - リポジトリ名は `owner/repo` 形式を検証してから使う
+- 退避は REST のままにする（GraphQL の形から REST の形へ組み直さない）。退避した JSON は 4.2 の `jq -S` 差分・4.3 の PUT body・
+  4.4 の復旧 body の入力で、組み直すと `integration_id` などが黙って抜け落ちる。`security_and_analysis`・Actions 権限・
+  automated security fixes・private vulnerability reporting は GraphQL で取れない
 - 退避対象（取得は 1 件ごとに成否を確認し、存在判定は終了コードではなく HTTP status で行う。`gh api` のエラー本文は stdout に出る）:
   - 全 branch ruleset: 一覧と、各 ruleset の詳細 JSON（`Repository` は `repos/{repo}/rulesets/{id}`、`Organization` は
     読み取りのみ。org 継承 ruleset はリポジトリ側 API で変更しない）。tag ruleset を扱う場合はその一覧と詳細も
@@ -451,11 +555,32 @@ jq '{name, target, enforcement, bypass_actors, conditions, rules}' "${backup}/ru
 各 Step の完了は以下で確認する:
 
 ```bash
+SKILL_NAME='setup-repo-guards'
+SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
+case "${SKILL_DIR}" in
+  /*) ;;
+  *) echo "エラー: SKILL_DIR が絶対パスでない。SKILL.md の場所を確かめられないため停止する" >&2; exit 1 ;;
+esac
+case "${SKILL_DIR}" in
+  *'<'*|*'>'*|*$'\n'*|*/../*|*/..|*/./*|*/.)
+    echo "エラー: SKILL_DIR に未置換・改行・.. / . の成分がある。停止する" >&2; exit 1 ;;
+esac
+SKILL_DIR="${SKILL_DIR%/}"
+if [[ "${SKILL_DIR##*/}" != "${SKILL_NAME}" ]]; then
+  echo "エラー: SKILL_DIR のディレクトリ名が ${SKILL_NAME} と一致しない。停止する" >&2; exit 1
+fi
+if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then
+  echo "エラー: ${SKILL_DIR}/SKILL.md が無い。停止する" >&2; exit 1
+fi
+SCRIPT="${SKILL_DIR}/scripts/verify-ai-review-wrapper.sh"
+if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
+fi
 repo="Fandhe-AI/<REPO>"   # Step 0 の検証を通過した値のみ
 # Step 1: wrapper の存在と @latest 参照（@main・旧 codex-review.yml が残っていないこと）
 grep -n "uses: Fandhe-AI/actions" .github/workflows/ai-review.yml
 # Step 1: 配置済み wrapper が構造検査（uses 1 件・特権トリガー無し・権限最小）に合格すること
-bash <skill-dir>/scripts/verify-ai-review-wrapper.sh .github/workflows/ai-review.yml
+bash "${SCRIPT}" .github/workflows/ai-review.yml
 test ! -e .github/workflows/codex-review.yml && echo "旧 wrapper なし"
 # Step 1: 直近 run でジョブ単位に review が実行されたこと（skipped は「workflow 成功」に見える）
 # head_branch は検証対象の PR（導入 PR 等）の head ブランチ名
@@ -468,39 +593,79 @@ gh pr checks "$(gh pr list --repo "${repo}" --state merged --limit 1 --json numb
 # Step 4: 退避ファイルの存在と件数（4.1）
 ls -1 "${backup}" | wc -l
 # Step 4: 適用後の ruleset が承認済みの差分と一致すること（4.2 の新 body と現在値を jq -S で比較し、差分が空であること）
-# Step 4: ruleset とマージ設定
-gh api "repos/${repo}/rulesets" --jq '.[] | {id, name, enforcement}'
-gh api "repos/${repo}" --jq '{allow_squash_merge, allow_merge_commit, allow_rebase_merge, delete_branch_on_merge, allow_auto_merge}'
+# Step 4: 適用後の ruleset が承認済みの差分と一致することは、変更した ruleset を REST で読み直して確かめる（上の行）
+```
 
-# Step 4-a: 一括更新後の 3 軸スイープ（strict / bypass_actors / integration_id 残存）
-# PUT した ruleset 単体ではなく branch target の全 ruleset を掃く（org 継承は source_type でルーティング）。
-# コマンド全文・判定表は実行環境に .claude/rules/ruleset-policy.md があれば「一括更新後の検証」節を参照。
-# 無ければ下記 Step 4-a/4-b のコマンド・判定表をそのまま用いる
+Step 4 の ruleset 一覧・マージ設定・3 軸スイープ・classic BP の有無は、GraphQL の読み取りでまとめて取る
+（`references/graphql-reads.md`。判定結果は `.claude/rules/ruleset-policy.md` の手順 A・B と同じ）。
+コマンド全文・判定表が実行環境の `.claude/rules/ruleset-policy.md`「一括更新後の検証」節にあればそちらも参照する。
+無ければ下記の判定表をそのまま用いる。
+
+```bash
+SKILL_NAME='setup-repo-guards'
+SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
+case "${SKILL_DIR}" in
+  /*) ;;
+  *) echo "エラー: SKILL_DIR が絶対パスでない。SKILL.md の場所を確かめられないため停止する" >&2; exit 1 ;;
+esac
+case "${SKILL_DIR}" in
+  *'<'*|*'>'*|*$'\n'*|*/../*|*/..|*/./*|*/.)
+    echo "エラー: SKILL_DIR に未置換・改行・.. / . の成分がある。停止する" >&2; exit 1 ;;
+esac
+SKILL_DIR="${SKILL_DIR%/}"
+if [[ "${SKILL_DIR##*/}" != "${SKILL_NAME}" ]]; then
+  echo "エラー: SKILL_DIR のディレクトリ名が ${SKILL_NAME} と一致しない。停止する" >&2; exit 1
+fi
+if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then
+  echo "エラー: ${SKILL_DIR}/SKILL.md が無い。停止する" >&2; exit 1
+fi
+SCRIPT="${SKILL_DIR}/scripts/guards-scan.sh"
+if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
+fi
+# stdin は検証を通った owner/repo（全件）。出力はリポごとの NDJSON
+bash "${SCRIPT}" scan <<'REPOS_EOF_7f3a9c'
+Fandhe-AI/my-repo
+REPOS_EOF_7f3a9c
+```
+
+出力の読み方（1 リポジトリ 1 行）:
+
+| フィールド | 内容 | 判定 |
+|-----------|------|------|
+| `status` | `ok` / `unknown` / `limit` | `ok` 以外は判定不能。green と扱わず、理由（`reason`）を報告する |
+| `rulesets` | 全 ruleset の `id`・`name`・`target`・`enforcement`・`source` | 旧 `GET rulesets` の一覧に相当 |
+| `merge` | `allow_squash_merge` 等 5 項目 | 旧 `GET repos/{repo}` のマージ設定に相当 |
+| `sweep` | branch target の Repository ruleset ごとに `name`・`enforcement`・`bypass`・`strict`・`total`・`unbound` | 手順 A の出力と同じ。`strict` は false、`bypass` は 0、`unbound` は空かつ `total >= 1` が green |
+| `rest_fallback` | `org-ruleset`（組織 ruleset）・`unknown-source` | `org-ruleset` は下の REST（完全なコマンド）で読む。`unknown-source` は手動確認 |
+| `classic` | `none` / `present` / `unknown` | `none`（ADMIN で rule なし）は classic BP なし。`unknown`（rule が見えず非 ADMIN。未保護と不可視を区別できない）は green と扱わない。`present` と `unknown` のリポジトリだけ下の REST で読み、200 は内容を判定する。404 は `present` でも `unknown` でも「classic BP なし」と断定せず判定不能として報告する（権限不足と不存在を区別できない。strict・unbound の検査を省略しない）。他の status も判定不能 |
+
+```bash
+# rest_fallback が org-ruleset の ruleset だけ: 組織 ruleset を REST で読み 3 軸（strict・bypass・unbound）を判定する
+repo="Fandhe-AI/<REPO>"   # Step 0 の検証を通過した値のみ
+id="<rest_fallback の id>"   # 数字のみ。それ以外なら止める
 org="${repo%%/*}"
-gh api --paginate --slurp "repos/${repo}/rulesets" |
-  jq -r 'add // [] | .[] | select(.target == "branch") | [(.id|tostring), .name, (.source_type // "unknown")] | @tsv' |
-while IFS=$'\t' read -r id name src; do
-  case "${src}" in
-    Repository)   path="repos/${repo}/rulesets/${id}" ;;
-    Organization) path="orgs/${org}/rulesets/${id}" ;;
-    *)            echo "UNKNOWN source_type: ${name} (${src}) — 手動確認"; continue ;;
-  esac
-  gh api "${path}" --jq '{
-    name: .name, enforcement: .enforcement, bypass: (.bypass_actors | length),
-    strict: ([.rules[]? | select(.type=="required_status_checks") | .parameters.strict_required_status_checks_policy] | first),
-    total:   ([.rules[]? | select(.type=="required_status_checks") | .parameters.required_status_checks[]?] | length),
-    unbound: [.rules[]? | select(.type=="required_status_checks") | .parameters.required_status_checks[]? | select(.integration_id == null) | .context]
-  }'
-done
+case "${id}" in ''|*[!0-9]*) echo "id が数字でない。判定不能として止める" >&2; exit 1 ;; esac
+gh api "orgs/${org}/rulesets/${id}" --jq '{
+  name: .name, enforcement: .enforcement, bypass: (.bypass_actors | length),
+  strict: ([.rules[]? | select(.type=="required_status_checks") | .parameters.strict_required_status_checks_policy] | first),
+  total: ([.rules[]? | select(.type=="required_status_checks") | .parameters.required_status_checks[]?] | length),
+  unbound: [.rules[]? | select(.type=="required_status_checks") | .parameters.required_status_checks[]? | select(.integration_id == null) | .context]
+}' || echo "取得失敗 — 判定不能。green と扱わない"
+```
 
-# Step 4-b: classic branch protection を別枠で掃く（defaultBranchRef 解決・@uri エンコード・HTTP status 分岐）
-db=$(gh repo view "${repo}" --json defaultBranchRef --jq '.defaultBranchRef.name')
+```bash
+# classic が present または unknown のリポジトリだけ: 既定ブランチの classic branch protection を REST で読む（strict と app_id 束縛）
+repo="Fandhe-AI/<REPO>"   # Step 0 の検証を通過した値のみ
+# db は対象 repo の既定ブランチ（scan の preflight.default_branch と同じ値）。取れない・空・改行入りなら止める（空で照会しない）
+db=$(gh repo view "${repo}" --json defaultBranchRef --jq '.defaultBranchRef.name // empty') || db=""
+case "${db}" in ''|*[$'\n\r']*) echo "既定ブランチを取得できない。判定不能として止める" >&2; exit 1 ;; esac
 db_enc=$(printf '%s' "${db}" | jq -sRr '@uri')
 code=$(gh api -i "repos/${repo}/branches/${db_enc}/protection" 2>/dev/null | awk 'NR==1{print $2}')
 case "${code}" in
   200) gh api "repos/${repo}/branches/${db_enc}/protection" --jq \
-         '{strict: (.required_status_checks.strict // "none"), unbound: [.required_status_checks.checks[]? | select(.app_id == null) | .context]}' ;;
-  404) echo "classic BP なし（${db}）" ;;
+         '{strict: (if .required_status_checks == null then "none" else .required_status_checks.strict end), unbound: [.required_status_checks.checks[]? | select(.app_id == null) | .context]}' ;;
+  404) echo "404: present でも unknown でも判定不能（Administration: read の権限不足と不存在を区別できない。classic BP なしとも green とも扱わない）（${db}）" ;;
   *)   echo "判定不能 (HTTP ${code:-?}) — Administration: read 権限を確認。green と扱わない" ;;
 esac
 ```
@@ -535,6 +700,8 @@ Step 0 で拒否した引数があれば理由付きで載せる。
 | 旧 `codex-review.yml` wrapper を新規導入する・残したままにする（Fandhe-AI/actions から削除済みで workflow を解決できない） | Step 1: `ai-review/templates/ai-review.single.yml` から導入し、旧 wrapper は「codex-review からの移行」で置き換える |
 | ai-review の `preflight` を required から外し、actor 判定の失敗で review が skipped のまま必須チェックを満たす | Step 4: `<job> / preflight` を必ず required に含める |
 | 資格情報未設定で review が skipped なのに workflow 全体の成功を見て導入完了とする | 検証: `gh run view --json jobs` でジョブ単位に `review` の実行を確認する |
+| GraphQL の部分エラー・打ち切り・null・権限不足を 0 件・clean・「BP なし」と読む | 検証・Step 0: `status` が `ok` 以外の行は判定不能として止める（`guards-scan.sh` が fail-closed で `unknown` / `limit` に倒す） |
+| 退避を GraphQL で取り、REST の形へ組み直して復旧 body にする（`integration_id` が黙って脱落する） | Step 4.1: 退避・復旧の入力は REST の JSON のまま使う |
 | 引数を検証せず `gh api` のパスや分岐に渡す | Step 0: 許可リスト検証と実在確認を `gh` 実行前に行う |
 | 第三者 write ありのリポジトリで `skip-branch-prefixes` を指定し、ブランチ名でレビューを回避される | Step 1: write 権限者を列挙して受容条件を確認し、満たさなければ指定しない |
 | 0 承認の受容条件を確認せずに適用し、ai-review が唯一のゲートなのに `review` が動いていない | Step 4.3: 受容条件を確認し、満たさなければ 1 以上にする。適用後に `review` が動かなければ 4.1 → 4.2 → 4.3 を通して是正する（4.4 の復旧では是正にならない） |
@@ -558,5 +725,6 @@ Step 0 で拒否した引数があれば理由付きで載せる。
 このスキルはネットワーク越しの GitHub 操作（`gh api` による ruleset の PUT・リポジトリ設定の PATCH、workflow の配布に伴う `git push` と PR 作成）を必須とする。該当コマンドはコマンド単位で sandbox 無効にして実行する。ネットワーク遮断を解除できない環境では実行できない。
 
 - Step 1〜3 は対象リポジトリでブランチ作成・コミットを行うため `.git` へ書く。Codex の既定 sandbox では `.git`・`.agents`・`.codex` が読み取り専用でコミットできない。
+- `guards-scan.sh`（GraphQL・`rate_limit` の読み取り）もネットワークを使うため、コマンド単位で sandbox 無効にして実行する。
 - Step 4.1 の退避先は `mktemp -d` が作る作業ツリー外のディレクトリで、ワークスペース外へ書き込む。
 - `codex exec` では昇格要求が出ない。ネットワークを使えない、または `.git` などへ書けないときは、書き込みをせず、できなかった旨と退避先・差分を報告して止める。案内は「`.git` を書き込み可にした permissions プロファイルで実行し直す」か「ユーザーが自分で実行する」。
