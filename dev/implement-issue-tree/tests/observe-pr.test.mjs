@@ -264,6 +264,59 @@ for (const bash of BASHES) {
     assert.deepEqual({ o: q.outcome, m: q.missing }, { o: 'pending', m: 2 })
   })
 
+  // required の rules/branches は 1 回の起動で 1 回だけ取り（--wait の再観測で取り直さない）、gh の --cache を付ける（Issue #1084）
+  const rulesAB = { out: JSON.stringify([[{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'a' }, { context: 'b' }] } }]]) }
+  const reqArgs = ['--mode', 'required', '--pr', '12', '--base', 'main', '--wait', '--attempt', '1']
+  const rulesCalls = (stub) => stub.calls().filter((c) => c.includes('rules/branches'))
+
+  t('required --wait: rules/branches は 1 起動で 1 回だけ取り、--cache 600s を付ける（観測は 3 回でも REST は 1 回）', () => {
+    const never = createObserveStub({ prview: { out: prJson() }, rules: rulesAB, 'check-runs': { out: JSON.stringify([{ check_runs: [] }]) }, statuses: { out: '[[]]' } })
+    const q = envelope(run(bash, never, reqArgs))
+    assert.deepEqual({ o: q.outcome, m: q.missing }, { o: 'pending', m: 2 })
+    assert.ok(never.countOf('graphql-snapshot') >= 3, '待機中に複数回観測する')
+    assert.equal(never.countOf('rules'), 1)
+    assert.match(rulesCalls(never)[0], /--cache 600s /)
+  })
+
+  t('required: OBSERVE_PR_RULES_CACHE_SEC で TTL を変え、0 なら --cache を付けず、範囲外・数字以外は既定の 600 へ戻す', () => {
+    const calls = (v) => {
+      const stub = createObserveStub({ prview: { out: prJson() }, rules: rulesAB, 'check-runs': { out: JSON.stringify([{ check_runs: [] }]) }, statuses: { out: '[[]]' } })
+      envelope(run(bash, stub, ['--mode', 'required', '--pr', '12', '--base', 'main'], v === undefined ? {} : { OBSERVE_PR_RULES_CACHE_SEC: v }))
+      return rulesCalls(stub)
+    }
+    assert.match(calls('30')[0], /--cache 30s /)
+    assert.match(calls('3600')[0], /--cache 3600s /)
+    assert.ok(!calls('0')[0].includes('--cache'))
+    for (const bad of ['3601', 'x', '-1', '']) assert.match(calls(bad)[0], /--cache 600s /, bad)
+  })
+
+  const checksAB = { out: JSON.stringify([{ check_runs: [{ name: 'a' }, { name: 'b' }] }]) }
+
+  t('required: gh のキャッシュ経由の取得が失敗（404 の応答も TTL の間キャッシュされる）したら、キャッシュなしで取り直す', () => {
+    const stub = createObserveStub({ prview: { out: prJson() }, rules: [ERR_BODY, rulesAB], 'check-runs': checksAB, statuses: { out: '[[]]' } })
+    const p = envelope(run(bash, stub, ['--mode', 'required', '--pr', '12', '--base', 'main']))
+    assert.deepEqual({ m: p.missing, t: p.requiredTotal, e: p.err }, { m: 0, t: 2, e: 0 })
+    const c = rulesCalls(stub)
+    assert.equal(c.length, 2)
+    assert.ok(c[0].includes('--cache 600s') && !c[1].includes('--cache'), c.join('\n'))
+  })
+
+  t('required --wait: 取得失敗（キャッシュあり・なしとも）はメモしない。次の観測で取り直し、成功すれば以降は取り直さない', () => {
+    const stub = createObserveStub({
+      prview: { out: prJson() }, rules: [ERR_BODY, ERR_BODY, rulesAB], 'check-runs': checksAB, statuses: { out: '[[]]' },
+    })
+    const p = envelope(run(bash, stub, reqArgs))
+    assert.deepEqual({ o: p.outcome, m: p.missing, e: p.err }, { o: 'met', m: 0, e: 0 })
+    assert.equal(stub.countOf('rules'), 3, '1 回目はキャッシュ経由・なしの 2 回とも失敗して覚えず、2 回目の観測で成功したら終わり')
+  })
+
+  t('required: キャッシュなし（OBSERVE_PR_RULES_CACHE_SEC=0）で取得に失敗すれば取り直さず err=1', () => {
+    const stub = createObserveStub({ prview: { out: prJson() }, rules: ERR_BODY, 'check-runs': checksAB, statuses: { out: '[[]]' } })
+    const p = envelope(run(bash, stub, ['--mode', 'required', '--pr', '12', '--base', 'main'], { OBSERVE_PR_RULES_CACHE_SEC: '0' }))
+    assert.equal(p.err, 1)
+    assert.equal(stub.countOf('rules'), 1)
+  })
+
   const review = (login, commit, state) => ({ user: { login }, commit_id: commit, state })
   const runs = (list) => JSON.stringify([{ check_runs: list.map(([slug, v]) => ({ app: { slug }, ...(['queued', 'in_progress'].includes(v) ? { status: v, conclusion: null } : { status: 'completed', conclusion: v }) })) }])
 

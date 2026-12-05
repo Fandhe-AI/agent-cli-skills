@@ -121,7 +121,7 @@ if [ "$key" = graphql-snapshot ] && [ -z "$outf" ]; then
     fi
   done
   f_pv=$(pickfor prview out); f_cr=$(pickfor check-runs out); f_crt=$(pickfor check-runs-total out); f_st=$(pickfor status out); [ -n "$f_st" ] || f_st=$(pickfor statuses out)
-  f_rv=$(pickfor reviews out); f_th=$(pickfor graphql out)
+  f_rv=$(pickfor reviews out); f_th=""; case "$*" in *withThreads=true*) f_th=$(pickfor graphql out) ;; esac
   wc=0; case "$*" in *withChecks=true*) wc=1 ;; esac
   # check-runs / reviews / statuses のページは 1 行 1 ページの JSON。--slurpfile が複数の値を配列にまとめる
   jq -n -c --argjson wc "$wc" --slurpfile pv "\${f_pv:-/dev/null}" --slurpfile cr "\${f_cr:-/dev/null}" --slurpfile crt "\${f_crt:-/dev/null}" --slurpfile st "\${f_st:-/dev/null}" \

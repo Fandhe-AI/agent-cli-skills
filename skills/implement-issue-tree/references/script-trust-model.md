@@ -457,6 +457,12 @@ payload に入れるのは整数・固定語彙（verdict / stage / detail）・
 
 G0 は適用 ruleset の `bypass_actors` を読むため `gh_api "${repo_path}/rulesets/${id}" || …` の 1 行が `/rulesets` を含む。`script-static-guard` の「ruleset / リポジトリ設定」パターンは `/rulesets` を設定変更の経路として拒否するので、**この 1 行の形（`/${id}" ||` が続く GET）だけを許す**。許す行が `merge-gate.sh` 以外に無く形が 1 つであること、`gh_api()` ラッパーの本体が `run_timed "${gh_timeout}" gh api "$@"` の 1 形（メソッド指定を含まない。変数でメソッドを切り替えると `/rulesets/${id}` が DELETE になり得るため）であることは専用テストが固定する。書き込み（`-X`・`--method`・`-f` による暗黙 POST）は別のパターンが拒否する。`EXCLUDED`（除外リスト）と `merge-guard-hook.sh` は変更していない。
 
+### check-runs・statuses・reviews の取得元とキャッシュ（Issue #1084）
+
+check-runs・commit statuses・reviews は、observe-pr.sh と同じ読み取り専用の GraphQL スナップショットから取る（REST の削減。詳細は `api-rate-limit.md`）。信頼の前提は変えない: (a) スナップショットの `head` を view の HEAD に固定し、違えば `head-moved` で辞退する（REST の `commits/<HEAD>` と同じ固定）。(b) errors・形の崩れ・最新コミットの oid の不一致・ページ間の head の変化・ページ数の超過は取得失敗（`err 1`）で、合格に倒さない。(c) `checkSuite.app` が null の check-run は発行元を確認できないので `unissued` などへ倒れる。(d) external のレビューは `__typename` が Bot で login が slug か `slug[bot]`、かつ HEAD の commit に付いたものだけを数える（同名の User は数えない）。
+
+**merge-gate.sh は gh のディスクキャッシュ（`--cache`）を使わない。** gh のキャッシュは同じユーザーなら誰でも書き換えられるファイルなので、G0 の根拠にしない（`merge-gate.test.mjs` が呼び出しの引数とスクリプトのコードに `--cache` が無いことを固定する）。`rules/branches` のキャッシュは助言的な観測（`observe-pr.sh --mode required`。第 2 弾）に限り、取得失敗はメモせず、キャッシュ経由が失敗したらキャッシュなしで取り直す。ruleset が変わっても、ゲートは毎回取り直した `rules/branches` で判定する。
+
 ### この弾の検証範囲
 
 テストが固定している事実: 判定の表・偽 `gh` を差し替えたスクリプト全体・ホストの封筒照合・プロンプトの配線、変異（危険側 38 件）。**`autoMerge: true` の実ランでは未検証**: 実 GitHub の ruleset / App に対する G0 の通過、`gh pr checks --json state --jq` の実出力と終了コード（pending で 8 を返すかは未確認。8 は一過性の `checks-not-green`、それ以外の非 0 終了は取得失敗で、どちらも合格に倒さない。exit 0 で PENDING が混じっても `checks-not-green`）、隔離 worktree からの `run-verified.sh` 経由の起動。`apps/<slug>`（外部チェック App の ID 取得）は GitHub 側がリポジトリに束縛できないグローバルな endpoint で、他の `gh` 呼び出しがすべて対象リポジトリを明示するのに対する唯一の例外である。
