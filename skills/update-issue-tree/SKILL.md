@@ -1325,4 +1325,4 @@ gh api "repos/{owner}/{repo}/issues/${PHASE_NUMBER}/sub_issues" \
 
 ## sandbox 環境での実行
 
-このスキルはネットワーク越しの GitHub 操作（`gh issue create` / `gh issue edit` / `gh api .../sub_issues` / `gh api "repos/{owner}/{repo}"`。`scripts/reassign-sub-issue.sh`・`scripts/apply-owner-relabel.sh`・`scripts/update-root-body.sh`・`scripts/human-blockers.sh` 経由を含む）を必須とする。該当コマンドはコマンド単位で sandbox 無効にして実行する。ネットワーク遮断を解除できない環境では実行できない。`.git`・`.agents`・`.codex` へ書く手順は無い。スクリプトは一時ファイル・一時ディレクトリを `mktemp` で作る（OS の一時ディレクトリ＝ワークスペース外への書き込み）。`codex exec` では昇格要求が出ないため、ネットワークを使えずコマンドを実行できなかったときは、書き込みをせず、できなかった旨を報告して止める。
+このスキルはネットワーク越しの GitHub 操作（`gh issue create` / `gh issue edit` / `gh api .../sub_issues` / `gh api "repos/{owner}/{repo}"` / `scripts/human-blockers.sh` が読む `gh api graphql`（query のみ）。`scripts/reassign-sub-issue.sh`・`scripts/apply-owner-relabel.sh`・`scripts/update-root-body.sh`・`scripts/human-blockers.sh` 経由を含む）を必須とする。該当コマンドはコマンド単位で sandbox 無効にして実行する。ネットワーク遮断を解除できない環境では実行できない。`.git`・`.agents`・`.codex` へ書く手順は無い。スクリプトは一時ファイル・一時ディレクトリを `mktemp` で作る（OS の一時ディレクトリ＝ワークスペース外への書き込み）。`codex exec` では昇格要求が出ないため、ネットワークを使えずコマンドを実行できなかったときは、書き込みをせず、できなかった旨を報告して止める。

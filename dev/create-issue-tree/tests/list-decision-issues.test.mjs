@@ -242,3 +242,43 @@ test('契約: スクリプトのヘッダと SKILL.md の終了コードの内�
   assert.ok(head.includes('ルートが PR か別リポジトリの issue'))
   assert.ok(head.includes('repository_url の欠落') && head.includes('番号の食い違い'))
 })
+
+// ---- GraphQL の先読み（Issue #1079） ----
+const isGqlCall = (c) => c[0] === 'api' && c.includes('graphql')
+const isSubsCall = (c) => c.some((x) => /\/sub_issues\?/.test(String(x)))
+
+test('先読み: ツリーの走査に REST の sub_issues を使わず（GraphQL 1 回）、REST の経路と同じ出力になる', () => {
+  const mk = (fail) => db({ extra: { 162: decision(162), 163: decision(163, { state: 'closed' }) }, links: { 161: [162, 163] }, fail })
+  const viaGql = run(mk())
+  const viaRest = run(mk({ prefetch: 'exit' }))
+  assert.equal(viaGql.status, 0, viaGql.stderr)
+  assert.equal(viaRest.status, 0, viaRest.stderr)
+  assert.equal(viaGql.stdout, viaRest.stdout)
+  assert.equal(viaGql.stderr, '')
+  assert.equal(viaGql.calls.filter(isSubsCall).length, 0)
+  assert.equal(viaGql.calls.filter(isGqlCall).length, 1)
+  assert.ok(viaRest.calls.filter(isSubsCall).length > 0)
+  assert.match(viaRest.stderr, /tree_prefetch: GraphQL での先読みに失敗したため REST で読みます/)
+  assert.deepEqual(writes(viaGql.calls), [])
+})
+
+for (const mode of ['exit', 'errors', 'shape']) {
+  test(`先読みの失敗（${mode}）は REST へ戻り、同じ結果になる`, () => {
+    const r = run(db({ extra: { 170: decision(170) }, links: { 160: [161, 170] }, fail: { prefetch: mode } }))
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.rows, [{ number: 170, state: 'open', phase_parent: 160, title: DEC }])
+    assert.equal(r.last, 'result=ok decisions=1')
+  })
+}
+
+test('先読み: 別リポジトリの sub-issue は決定 issue にせず、その子も辿らない（GraphQL の経路）', () => {
+  const r = run(db({
+    extra: { 170: decision(170), 171: decision(171) },
+    links: { 160: [161], 170: [171] },
+    foreignSubs: { 160: [{ number: 170, title: DEC, state: 'open', labels: ['owner:human'], slug: 'x/y' }] },
+  }))
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(r.rows, [])
+  assert.equal(r.calls.filter(isSubsCall).length, 0, 'GraphQL を使っていない')
+  assert.ok(!r.calls.some((c) => c.some((x) => /issues\/(170|171)/.test(String(x)))))
+})

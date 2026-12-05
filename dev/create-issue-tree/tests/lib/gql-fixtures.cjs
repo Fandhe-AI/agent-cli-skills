@@ -7,7 +7,7 @@
 //
 // 環境変数:
 //   GQL_DEFAULT_REPO  repository_url の無い要素の所属（既定 o/r）
-//   GQL_MODE          失敗の注入。exit1 / errors / errors-with-data / nullissue / nullnodes / badjson / samecursor / nullcursor / labelsmore
+//   GQL_MODE          失敗の注入。exit1 / errors / errors-with-data / nullissue / nullnodes / badjson / samecursor / nullcursor / labelsmore / nostatereason / badstatereason
 //   GQL_MODE_N        GQL_MODE を効かせる起点の番号（省略時はすべての呼び出し）
 // 起点の fixture（sub_<n>_1.json）が無いときは NOT_FOUND 相当の errors で exit 1（REST 経路で元の失敗を再現させるため）。
 // 途中のノードの fixture が無いときは、そのノードの subIssues を null にする（読み切れないノードとして扱われる）。
@@ -66,11 +66,14 @@ function node(e, depth) {
   const o = {
     number: e.number,
     state: String(e.state).toUpperCase(),
+    stateReason: e.state_reason ? String(e.state_reason).toUpperCase() : null,
     title: e.title,
     databaseId: e.number + 1000000,
     repository: { nameWithOwner: repo, url: `https://${host || 'github.com'}/${repo}` },
     labels: { pageInfo: { hasNextPage: MODE === 'labelsmore' && depth === 0 }, nodes: (e.labels || []).map((l) => ({ name: l.name })) },
   }
+  if (MODE === 'nostatereason') delete o.stateReason
+  if (MODE === 'badstatereason') o.stateReason = 7
   if (depth < 2) o.subIssues = conn(e.number, f[depth + 1], depth + 1)
   else {
     const c = children(e.number)
