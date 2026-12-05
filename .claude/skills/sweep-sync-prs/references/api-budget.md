@@ -1,0 +1,110 @@
+# GitHub API の使い分けと残量ゲート
+
+REST と GraphQL の使い分け、残量の読み方、閾値、リセットまでの待ち方。2026-12-05 の再配布の確認で REST の 1 時間の上限を使い切り、確認の一部が 403 で止まったことが背景（#1068）。順序規則と停止ルールの正典は `../SKILL.md`。ここは方針と手順だけを書き、各 Step のコマンドの置き換えは #1070（GraphQL の一括取得）と #1071（REST の残量ゲートと条件付きリクエスト）で行う。
+
+出典は `.agents/skills/github-docs/references/` 配下の写し（以下 `github-docs`）。出典の無い項目は「実測」「`gh api --help`」「本スキルの設定値」のどれかを明記する。
+
+## 1. REST と GraphQL の特徴
+
+| 項目 | REST | GraphQL | 出典 |
+| --- | --- | --- | --- |
+| 1 時間の上限 | 5,000 リクエスト/時（認証済み） | 5,000 ポイント/時（ユーザー）。REST とは別枠 | `github-docs` の `rest-api/overview/rate-limits.md`、`graphql/rate-limits.md` |
+| 消費の数え方 | 1 リクエスト = 1 | Connection の要求数の合計を 100 で割る（最小 1）。1 問い合わせのノード上限は 500,000、`first`/`last` は 1〜100 | `graphql/rate-limits.md` |
+| 短時間の上限 | 同時 100、900 ポイント/分、コンテンツ生成 80 リクエスト/分 | 同時 100、2,000 ポイント/分、コンテンツ作成 80/分・500/時（mutation を含む問い合わせは 5 ポイント） | 同上 |
+| まとめて取れるか | リソースごとに 1 リクエスト | エイリアスで複数リポジトリを 1 回で取れる | `graphql/rate-limits.md` |
+| 節約の手段 | 条件付きリクエスト（`ETag` / `If-None-Match`）。304 は数えない | `first` を小さくする。問い合わせごとの `rateLimit { cost }` で確かめる | `rest-api/overview/best-practices.md`、`graphql/rate-limits.md` |
+| `gh api` のキャッシュ | `gh api --cache <期間>` で同じ GET の再送を避ける | 本スキルでは使わない | `gh api --help` |
+| 本スキルが REST で扱うもの | workflow run の一覧と結論、dispatch、`rules/branches`、ジョブのログ、マージなどの書き込み | 本スキルでは扱わない（扱えないと断定はしない） | 本スキルの方針 |
+
+- `gh api rate_limit` の読み取りは core の残量を減らさない（実測・2026-12-05・gh 2.106.0）。
+- 検索の枠は別（`.resources.search`）。上限は `gh api rate_limit` の `.resources.search.limit` で実測値を見る。`github-docs` の検索の上限の数値は誤りがあり #1087 で修正予定のため、数値を引かない。
+
+## 2. gh コマンドと API の対応（実測）
+
+`GH_DEBUG=api` を付けると、どの API を呼ぶか確かめられる（2026-12-05・gh 2.106.0）。
+
+| コマンド | 使う API |
+| --- | --- |
+| `gh pr list`・`gh pr view`・`gh pr checks`・`gh repo list` | GraphQL |
+| `gh run list` | REST。1 回で `actions/workflows` と `actions/runs` の 2 回を呼ぶ |
+| `gh workflow list`・`gh api repos/...` | REST |
+| `gh search prs` | REST の search 枠と GraphQL の両方 |
+
+`gh pr` 系はすでに GraphQL である。REST を主に減らす対象は `gh api` と `gh run list`。
+
+## 3. 使い分けの方針
+
+- GraphQL に寄せる読み取り: open PR の一覧、PR の状態・`statusCheckRollup`・`reviewThreads`、下流のスキルのツリーの sha と lock の中身。エイリアスで 10〜20 リポジトリずつまとめ、コストは `rateLimit { cost }` で確かめる。
+- REST に残す操作: workflow run の結論、dispatch、保護ゲート（`rules/branches`）、ログの取得、書き込み。
+- 共通: ループの前に残量ゲート（4・5）を通す。待機ループで同じ資源を繰り返し見るときは条件付きリクエスト（7）にする。
+- 残量ゲートは保護ゲート（`SKILL.md` Step 3）の代わりにならず、迂回の経路にもしない。
+
+## 4. 残量の読み方
+
+読み取りの GET と query だけを使う。いずれも出力は「残量 リセット時刻」の 1 行。
+
+```bash
+# REST（core）。reset は epoch 秒
+gh api rate_limit --jq '.resources.core | "\(.remaining) \(.reset)"'
+
+# GraphQL。resetAt は ISO 8601
+gh api graphql -f query='query{rateLimit{remaining resetAt}}' \
+  --jq '.data.rateLimit | "\(.remaining) \(.resetAt)"'
+```
+
+- GraphQL は `rate_limit` の `.resources.graphql` と `rateLimit` の問い合わせで値が食い違うことがある（実測・2026-12-05: 前者 remaining 4952、後者 4773。リセット時刻も数十秒ずれた）。GraphQL のゲートは `rateLimit` の問い合わせで読む。両方読めるときは小さい方の remaining を使う（安全側）。
+- 読み取り自体が失敗したら「判定不能」とし、「残量は十分」とは扱わない。続く取得で 403 や 429 が出たら、その行も判定不能として再試行の対象にする。
+
+## 5. 閾値とゲート
+
+- 閾値は core も GraphQL も 500（本スキルの設定値）。`skills/implement-issue-tree/references/api-rate-limit.md` の既定値に揃えている。公式の数値ではない。
+- ループの前に、残量が「見積りの消費 + 500」を下回らないかを見る。見積りは 2 の表から数える（例: `gh run list` 1 回 = REST 2 回、`gh api -i` で ETag を取ってから本取得するなら 1 件 = REST 2 回）。
+- 下回れば 6 の手順で待つ。並行するランや人手の操作も同じ枠を使うため、見積りに余裕を持たせる。
+
+## 6. リセット時刻まで待つ手順
+
+bash で実行する。zsh の `[ \> ]` の罠を避けるため、比較は整数の `-lt` だけを使う。数字でない値は判定不能にする。
+
+```bash
+# rate_wait_secs <core|graphql> <min>
+# stdout は 1 行: 待つ秒数 / 0（待たない）/ unknown（判定不能）
+rate_wait_secs() {
+  local kind="$1" min="$2" out rem secs
+  case "${min}" in ''|*[!0-9]*) echo unknown; return ;; esac
+  case "${kind}" in
+    core)
+      out="$(gh api rate_limit --jq '.resources.core | "\(.remaining) \((.reset - now) | floor)"' 2>/dev/null)" || { echo unknown; return; } ;;
+    graphql)
+      out="$(gh api graphql -f query='query{rateLimit{remaining resetAt}}' \
+        --jq '.data.rateLimit | "\(.remaining) \((.resetAt | fromdateiso8601) - now | floor)"' 2>/dev/null)" || { echo unknown; return; } ;;
+    *) echo unknown; return ;;
+  esac
+  read -r rem secs <<<"${out}"
+  case "${rem}" in ''|*[!0-9]*) echo unknown; return ;; esac
+  case "${secs}" in ''|-*|*[!0-9]*) secs=0 ;; esac
+  if [ "${rem}" -lt "${min}" ]; then
+    secs=$((secs + 5))
+    [ "${secs}" -lt 30 ] && secs=30
+    echo "${secs}"
+  else
+    echo 0
+  fi
+}
+```
+
+- 戻り値が秒数のときは、「進め方の原則」に従い Monitor かバックグラウンドの `until` ループで待ち、残量を読み直す。フォアグラウンドで sleep しない。`rate_limit` の読み直しは core を消費しない（実測）。
+- `unknown` は判定不能として扱い、取得を続けない。リセット時刻が過去（負）のときは、5 秒足して下限 30 秒で読み直す。
+
+## 7. エラーの見分けと扱い
+
+- 403 と `x-ratelimit-remaining: 0` はプライマリの超過。429、または `retry-after` がある応答はセカンダリの超過（`rest-api/overview/rate-limits.md`）。
+- どちらも「判定不能」として再試行の対象にする。「未導入」「workflow なし」「保護ゲートを通らない」と数えない。
+- セカンダリは `retry-after` の秒数だけ待つ。超過を繰り返すとアクセスを止められ得る（同上）。
+- 条件付きリクエストは `-i` の HTTP status で判定する。`gh api` は 304 のとき終了コード 1 を返す（実測）が、304 は「変化なし」であり取得失敗ではない。ETag は `-i` のヘッダーから取り出し、`-H` で渡す。出力は必要なヘッダーだけを取り出す。
+
+  ```bash
+  etag="$(gh api -i "repos/Fandhe-AI/${r}" 2>/dev/null | awk 'tolower($1)=="etag:"{print $2}' | tr -d '\r')"
+  gh api -i -H "If-None-Match: ${etag}" "repos/Fandhe-AI/${r}" 2>/dev/null | awk 'NR==1{print $2}'   # 304 なら変化なし
+  ```
+
+- 304 は数えない（出典: `rest-api/overview/best-practices.md`）。実測（2026-12-05）では 304 を 2 回返した後に残量が 1 減った例があり、反映の遅れがあり得る。消費の見積りには 304 を 0 として使わず、ゲートの余裕で吸収する。

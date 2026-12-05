@@ -124,7 +124,7 @@ dev/                                  -- 開発専用（配布物 skills/ の外
   skills/                             -- skills/ へのシンボリックリンク（一部実ディレクトリ）
     create-skill/                     -- リポジトリ管理スキル（実ディレクトリ、sample/ に SKILL 雛形）
     create-agent/                     -- リポジトリ管理スキル（実ディレクトリ、sample/ に Agent 雛形）
-    sweep-sync-prs/                   -- リポジトリ管理スキル（実ディレクトリ、references/ に詰まり類型の判定表）
+    sweep-sync-prs/                   -- リポジトリ管理スキル（実ディレクトリ、references/ に詰まり類型の判定表・API の使い分けと残量ゲート）
     github-docs                       -- 参照スキル（symlink）
     anthropic-claude-code             -- 参照スキル（symlink）
     anthropic-claude-code-extend      -- 参照スキル（symlink）

@@ -56,6 +56,7 @@ gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案
 - 待機には Monitor かバックグラウンドの `until` ループを使い、フォアグラウンドで sleep しない。
 - zsh では未クォートの展開が単語分割されない。ループで複数の値を渡すときは `set -- $x` ではなく `read -r a b` で分割する。
 - `gh api` のエラーは stdout に出る。存在の判定は終了コードか HTTP status で行う。
+- GitHub API は REST と GraphQL で枠が別。読み取りは GraphQL に寄せ、REST のループの前は残量ゲート（閾値 500）を通す。rate limit の 403・429 は判定不能に倒す。詳細は `references/api-budget.md`。
 - サブエージェントの「PR を作った」報告は捏造があり得る。`gh pr view` で実在を確かめる。
 - 外部 API を叩くサブエージェントへの指示、秘密情報・メールアドレスの扱いは「注意事項」に従う。
 
