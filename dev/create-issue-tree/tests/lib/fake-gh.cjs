@@ -35,6 +35,11 @@
 //   gh api --hostname <h> graphql -f query=<検証フェンスの query> -f login=… -f name=… -F root=… -F phase=…   ルートと Phase 親の subIssues の一括読み取り
 //                                                      （query は r:issue(number:$root) を含み、題名・本文を含まず二重引用符も無いこと）。subIssues は
 //                                                      先頭 100 件・labels は先頭 20 件で、超えれば hasNextPage: true。db.count.verifyGql に回数を数える
+//   gh api --hostname <h> graphql -f query=<tree_prefetch の query（subIssues(first:$f1 を含む）> -f owner=… -f name=… -F n=… -F f1〜f3=… [-f after=c<k>]
+//                                                      起点 n の下を 3 段の入れ子の subIssues（state は大文字・stateReason・repository・labels・最下段は subIssuesSummary）で返す。
+//                                                      db.count.prefetchGql に回数を数える。REST の注入が範囲内に効くときは errors つきで exit 1（REST へ戻らせる）
+//   gh api --hostname <h> graphql -f query=<issueOrPullRequest の alias を並べた雛形> -f owner=… -f name=… -F n<k>=… --jq <式>
+//                                                      human-blockers.sh の本文のバッチ。雛形と完全一致を要求し、--jq は PATH の jq で評価する。db.count.bodyGql・db.bodyBatches に記録する
 //   gh issue edit <n> --milestone <m> --repo <r>
 //
 // 環境の記録: FAKE_ENV_LOG があれば、GH_FORCE_TTY・CLICOLOR_FORCE・GH_DEBUG・DEBUG・NO_COLOR の値を呼び出しごとに JSON Lines で
@@ -56,6 +61,8 @@
 //   linkAfterSave: [k]   k 件目の紐付けは紐付けたうえで errors にする（保存後に応答が途切れた場合）
 //   linkLost: [r]        r 回目の紐付けリクエストは全件を処理したうえで、何も出さずに exit 1（応答の喪失）
 //   lookupFail: true     node id・sub-issues の読み取りを失敗させる
+//   prefetch: 'exit' | 'errors' | 'shape'   先読みの query を、非ゼロ終了・errors つきの応答・形の崩れた応答（repository が null）にする
+//   bodyBatch: 'exit' | 'errors' | 'shape' | 'missingAlias' | 'extraAlias' | 'wrongNumber' | 'foreign'   本文のバッチの失敗の注入
 //   verifyQuery: 'exit' | 'errors' | 'shape'   検証フェンスの一括読み取りを、非ゼロ終了・errors つきの応答・形の崩れた応答（r が null）にする
 // db.lookupRaw = {"<n>": 値} は、番号 n の読み取りの応答の要素を値で置き換える（null・{number: 違う番号}・{repository: {nameWithOwner: 別}}・
 // {id: 形の崩れた文字列} 等。オブジェクトは通常の応答に上書きで足す）。
@@ -303,11 +310,118 @@ function verifyRead(f) {
   process.exit(0)
 }
 
+// tree_prefetch の先読み: 起点 n の下を f1・f2・f3 の件数で 3 段の入れ子の subIssues に組み立てる（カーソルは c<開始位置>）。
+// REST の注入（subsGet・subsTrailing・raw 系・別リポジトリの要素の repository_url の異常）が範囲内のノードに効くときは errors つきで
+// exit 1 にして、呼び出し側を REST へ戻す（REST が同じ注入で同じ失敗を再現する）。db.fail.prefetch: 'exit' | 'errors' | 'shape'
+function prefetchRead(f) {
+  const q = f.query
+  if (q.includes('"') || /body/.test(q)) fail(`先読みの query に二重引用符・本文がある: ${q}`)
+  if (`${f.owner}/${f.name}` !== repo.slug) fail(`先読みの owner/name が対象リポジトリと違う: ${f.owner}/${f.name}`)
+  for (const k of ['n', 'f1', 'f2', 'f3']) if (!/^[1-9][0-9]*$/.test(f[k] || '')) fail(`先読みの ${k} が正整数でない: ${f[k]}`)
+  if (f.after !== undefined && !/^c[0-9]+$/.test(f.after)) fail(`先読みの after が不正: ${f.after}`)
+  db.count.prefetchGql = (db.count.prefetchGql || 0) + 1
+  save()
+  const bad = (msg) => {
+    process.stdout.write(JSON.stringify({ errors: [{ message: msg }] }))
+    process.stderr.write(`gh: ${msg}\n`)
+    process.exit(1)
+  }
+  if (db.fail.prefetch === 'exit') fail('HTTP 502: injected prefetch failure')
+  if (db.fail.prefetch === 'errors') bad('injected prefetch errors')
+  if (db.fail.prefetch === 'shape') { process.stdout.write(JSON.stringify({ data: { repository: null } })); process.exit(0) }
+  const size = [Number(f.f1), Number(f.f2), Number(f.f3)]
+  const kids = (num) => {
+    const foreign = (db.foreignSubs || {})[String(num)] || []
+    return [
+      ...foreign.filter((x) => !x.tail).map((x) => ({ foreign: x })),
+      ...(db.links[String(num)] || []).map((c) => ({ number: c })),
+      ...foreign.filter((x) => x.tail).map((x) => ({ foreign: x })),
+    ]
+  }
+  const elem = (x) => {
+    if (x.foreign) {
+      const fo = x.foreign
+      if (fo.noRepositoryUrl || 'repository_url' in fo) bad('injected foreign repository_url anomaly')
+      return { number: fo.number, state: String(fo.state).toUpperCase(), stateReason: fo.state_reason ? String(fo.state_reason).toUpperCase() : null, title: fo.title, databaseId: 9000000 + fo.number, repository: { nameWithOwner: fo.slug, url: `https://${repo.host}/${fo.slug}` }, labels: { pageInfo: { hasNextPage: false }, nodes: (fo.labels || []).map((name) => ({ name })) }, subIssues: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } }
+    }
+    const i = db.issues[String(x.number)]
+    if (!i) bad(`#${x.number} not found`)
+    if ((i.raw && Object.keys(i.raw).length > 0) || (i.rawOmit && i.rawOmit.length > 0)) bad('injected raw anomaly')
+    const v = view(x.number)
+    return { number: v.number, state: String(v.state).toUpperCase(), stateReason: v.state_reason ? String(v.state_reason).toUpperCase() : null, title: v.title, databaseId: v.id, repository: { nameWithOwner: repo.slug, url: `https://${repo.host}/${repo.slug}` }, labels: { pageInfo: { hasNextPage: v.labels.length > 20 }, nodes: v.labels.slice(0, 20) } }
+  }
+  const conn = (num, depth, offset) => {
+    if (has(db.fail.subsGet, num) || (db.subsTrailing || {})[String(num)] !== undefined) bad(`injected sub_issues failure #${num}`)
+    const all = kids(num)
+    const hasNext = offset + size[depth] < all.length
+    const nodes = all.slice(offset, offset + size[depth]).map((x) => {
+      const e = elem(x)
+      if (x.foreign) return e
+      if (depth < 2) e.subIssues = conn(x.number, depth + 1, 0)
+      else e.subIssuesSummary = { total: kids(x.number).length }
+      return e
+    })
+    return { pageInfo: { hasNextPage: hasNext, endCursor: hasNext ? `c${offset + size[depth]}` : null }, nodes }
+  }
+  const n = Number(f.n)
+  if (!db.issues[String(n)]) bad('issue not found')
+  const top = conn(n, 0, f.after === undefined ? 0 : Number(f.after.slice(1)))
+  process.stdout.write(JSON.stringify({ data: { repository: { nameWithOwner: repo.slug, url: `https://${repo.host}/${repo.slug}`, issue: { subIssues: top } } } }))
+  process.exit(0)
+}
+
+// human-blockers.sh の本文の一括取得: issueOrPullRequest の alias を並べた固定の雛形と完全一致を要求する。--jq は PATH の jq で評価する。
+// REST の個別の注入（issueGet・getRaw・getOmit・getRepeat・issueWrongNumber・raw・rawOmit）が掛かった番号は alias を null にして
+// errors つきで exit 1 にし、REST へ戻させる。db.fail.bodyBatch: 'exit' | 'errors' | 'shape' | 'missingAlias' | 'extraAlias' | 'wrongNumber' | 'foreign'
+function bodyBatch(f, jqExpr) {
+  const q = f.query
+  if (q.includes('"')) fail(`本文のバッチの query に二重引用符がある: ${q}`)
+  if (`${f.owner}/${f.name}` !== repo.slug) fail(`本文のバッチの owner/name が対象リポジトリと違う: ${f.owner}/${f.name}`)
+  const ks = Object.keys(f).filter((k) => /^n\d+$/.test(k))
+  const idx = [...Array(ks.length).keys()]
+  if (ks.length === 0 || ks.length > 50 || Object.keys(f).length !== ks.length + 3) fail(`本文のバッチの変数が想定外: ${Object.keys(f)}`)
+  for (const i of idx) if (!/^[1-9][0-9]*$/.test(f[`n${i}`] || '')) fail(`本文のバッチの n${i} が正整数でない: ${f[`n${i}`]}`)
+  const expected = `query($owner:String!,$name:String!${idx.map((i) => `,$n${i}:Int!`).join('')}){repository(owner:$owner,name:$name){${idx.map((i) => ` i${i}:issueOrPullRequest(number:$n${i}){__typename ... on Issue{number body repository{nameWithOwner url}} ... on PullRequest{number body repository{nameWithOwner url}}}`).join('')}}}`
+  if (q !== expected) fail(`本文のバッチの query が雛形と違う: ${q}`)
+  if (jqExpr.length !== 1) fail('本文のバッチは --jq が 1 つ必要')
+  db.count.bodyGql = (db.count.bodyGql || 0) + 1
+  db.bodyBatches = db.bodyBatches || []
+  db.bodyBatches.push(idx.map((i) => Number(f[`n${i}`])))
+  save()
+  if (db.fail.bodyBatch === 'exit') fail('HTTP 502: injected body batch failure')
+  const data = {}
+  const errors = []
+  for (const i of idx) {
+    const num = Number(f[`n${i}`])
+    const iss = db.issues[String(num)]
+    const injected = iss && (has(db.fail.issueGet, num) || has(db.fail.issueWrongNumber, num) || iss.getRaw || iss.getOmit || iss.getRepeat !== undefined || iss.raw || iss.rawOmit)
+    if (!iss || injected) { data[`i${i}`] = null; errors.push({ path: ['repository', `i${i}`], message: `Could not resolve #${num}` }); continue }
+    data[`i${i}`] = { __typename: iss.pr ? 'PullRequest' : 'Issue', number: num, body: iss.body ?? '', repository: { nameWithOwner: repo.slug, url: `https://${repo.host}/${repo.slug}` } }
+  }
+  if (db.fail.bodyBatch === 'wrongNumber') data.i0.number += 1
+  if (db.fail.bodyBatch === 'foreign') data.i0.repository.nameWithOwner = 'other/elsewhere'
+  if (db.fail.bodyBatch === 'missingAlias') delete data[`i${idx.length - 1}`]
+  if (db.fail.bodyBatch === 'extraAlias') data.i99 = data.i0
+  let body = { data: { repository: data } }
+  if (db.fail.bodyBatch === 'shape') body = { data: { repository: null } }
+  if (db.fail.bodyBatch === 'errors' || errors.length > 0) {
+    process.stdout.write(JSON.stringify({ ...body, errors: errors.length > 0 ? errors : [{ message: 'injected body batch errors' }] }))
+    process.stderr.write('gh: body batch errors\n')
+    process.exit(1)
+  }
+  const r = spawnSync('jq', ['-c', '-r', jqExpr[0]], { input: JSON.stringify(body), encoding: 'utf8' })
+  if (r.status !== 0) fail(`jq: ${r.stderr}`)
+  process.stdout.write(r.stdout)
+  process.exit(0)
+}
+
 // gh api graphql。ID の query（-f query=…）と、作成の mutation（--method POST --input <file>）だけを扱う
 function graphql(rest, method) {
   const input = opt(rest, '--input')
   if (input.length === 0) {
     const f = Object.fromEntries([...opt(rest, '-f'), ...opt(rest, '-F')].map((x) => [x.slice(0, x.indexOf('=')), x.slice(x.indexOf('=') + 1)]))
+    if ((f.query || '').includes('subIssues(first:$f1')) return prefetchRead(f)
+    if ((f.query || '').includes('issueOrPullRequest(number:')) return bodyBatch(f, opt(rest, '--jq'))
     if ((f.query || '').includes('r:issue(number:$root)')) return verifyRead(f)
     if (!/repository\(owner:\$login,name:\$name\)/.test(f.query || '')) fail(`unexpected graphql query: ${f.query}`)
     if (!(f.query || '').includes('latest:issues(first:1,states:[OPEN,CLOSED],')) fail(`latest の query が states に OPEN と CLOSED を含まない: ${f.query}`)

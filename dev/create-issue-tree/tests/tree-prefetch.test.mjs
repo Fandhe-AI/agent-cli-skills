@@ -238,7 +238,7 @@ test('(T3c) 先読みしたスコープと違う呼び方の list_subs はキャ
   } finally { cleanup(ctx) }
 })
 
-const FAIL_MODES = ['exit1', 'errors', 'errors-with-data', 'nullissue-ok', 'nullnodes', 'badjson', 'labelsmore']
+const FAIL_MODES = ['exit1', 'errors', 'errors-with-data', 'nullissue-ok', 'nullnodes', 'badjson', 'labelsmore', 'nostatereason', 'badstatereason']
 
 for (const mode of FAIL_MODES) {
   test(`(T4) GraphQL が ${mode} なら警告を出して REST で読み、結果は同じ`, () => {
@@ -341,7 +341,7 @@ test('(T7) 非信頼の題名は GraphQL 経路でも REST 経路と同じ文字
   } finally { cleanup(a); cleanup(b) }
 })
 
-test('(T8) source しただけでは gh を呼ばずキャッシュは空。書き込み経路・人手の待ち行列のスクリプトは先読みしない', () => {
+test('(T8) source しただけでは gh を呼ばずキャッシュは空。書き込み経路（create-phase-issues.sh）は先読みしない', () => {
   const ctx = setup(TREE4())
   try {
     const { r, out } = nums(ctx, `printf '%s|%s' "$TREE_LIB_CACHE" "$TREE_LIB_CACHE_SCOPE"`)
@@ -349,7 +349,21 @@ test('(T8) source しただけでは gh を呼ばずキャッシュは空。書�
     assert.equal(out, '{}|')
     assert.equal(ctx.gql().length + ctx.rest().length, 0)
   } finally { cleanup(ctx) }
-  for (const f of ['create-phase-issues.sh', 'human-blockers.sh', 'list-decision-issues.sh']) {
-    assert.ok(!readFileSync(join(SCRIPTS, f), 'utf8').includes('tree_prefetch'), `${f} は tree_prefetch を呼ばない`)
+  assert.ok(!readFileSync(join(SCRIPTS, 'create-phase-issues.sh'), 'utf8').includes('tree_prefetch'), 'create-phase-issues.sh は tree_prefetch を呼ばない')
+  // 読み取り専用の human-blockers.sh・list-decision-issues.sh は、list_subs の前に親シェルで 1 回だけ先読みする
+  for (const f of ['human-blockers.sh', 'list-decision-issues.sh']) {
+    const calls = readFileSync(join(SCRIPTS, f), 'utf8').split('\n').filter((l) => /^tree_prefetch /.test(l))
+    assert.deepEqual(calls, ['tree_prefetch "${ROOT_NUMBER}" "${HOST}" "${SLUG}"'], `${f} の tree_prefetch の呼び出し`)
   }
+})
+
+test('(T9) stateReason は小文字の state_reason として list_subs の要素に入る（--rejected の入力）。欄が無い・型が違う応答は REST へ戻る', () => {
+  const tree = { 101: [{ ...issue(111, 'feat: a', 'closed'), state_reason: 'not_planned' }, { ...issue(112, 'feat: b', 'closed'), state_reason: 'duplicate' }, issue(113, 'feat: c')], 111: [], 112: [], 113: [] }
+  const ctx = setup(tree)
+  try {
+    const { r, out } = nums(ctx, `tree_prefetch 101; out=$(list_subs 101) || exit 7; printf '%s' "$out" | jq -c '[.[] | .state_reason]'`)
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(out, '["not_planned","duplicate",null]')
+    assert.equal(ctx.rest().length, 0)
+  } finally { cleanup(ctx) }
 })

@@ -77,7 +77,11 @@ function treeDb(children, { extra = [], links = {}, repo, foreignSubs } = {}) {
   }
 }
 
+// 既定では GraphQL の先読みと本文のバッチを失敗させ、REST（正本）の経路を検査する（既存の検査の多くは REST の呼び出しの形を見る）。
+// GraphQL の経路は db.gql = true の検査（下の「GraphQL の経路」）で、同じ出力になることを確かめる
 function setup(db) {
+  db.fail = db.fail || {}
+  if (!db.gql) { db.fail.prefetch = db.fail.prefetch ?? 'exit'; db.fail.bodyBatch = db.fail.bodyBatch ?? 'exit' }
   const dir = mkdtempSync(join(tmpdir(), 'hb-'))
   const bin = join(dir, 'bin')
   for (const d of [bin, join(dir, 'home'), join(dir, 'ghconf'), join(dir, 'tmp')]) mkdirSync(d)
@@ -88,7 +92,11 @@ function setup(db) {
   return ctx
 }
 const cleanup = (ctx) => rmSync(ctx.dir, { recursive: true, force: true })
-const ghCalls = (ctx) => readFileSync(ctx.logPath, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+const allCalls = (ctx) => readFileSync(ctx.logPath, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+const isGql = (a) => a[0] === 'api' && a.includes('graphql')
+// REST の呼び出しだけ（GraphQL の先読み・本文のバッチは gqlCalls）
+const ghCalls = (ctx) => allCalls(ctx).filter((a) => !isGql(a))
+const gqlCalls = (ctx) => allCalls(ctx).filter(isGql)
 
 function env(ctx) {
   const e = {}
@@ -670,7 +678,7 @@ test('(x) human-blockers.sh は件数で伸びるデータをコマンドライ�
   const sh = readFileSync(SCRIPT, 'utf8')
   const uses = [...sh.matchAll(/--argjson\s+(\S+)\s+(\S+)/g)].map((m) => [m[1], m[2]])
   assert.ok(uses.length > 0)
-  for (const [name, value] of uses) assert.deepEqual([name, value], ['n', '"${N}"'], `件数で伸び得る値を --argjson に載せている: ${name} ${value}`)
+  for (const [name, value] of uses) assert.ok(name === 'n' && ['"${N}"', '"${n}"'].includes(value), `件数で伸び得る値を --argjson に載せている: ${name} ${value}`)
   assert.doesNotMatch(sh, /--(arg|slurpfile|rawfile|jsonargs|args)\s+outs\b/)
 })
 
@@ -1391,7 +1399,7 @@ for (const bash of BASHES) {
       assert.deepEqual(brief(r.rows), THREE_BRIEF)
       assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
       const seen = readFileSync(envLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
-      assert.ok(seen.length > 0 && seen.length === ghCalls(ctx).length, '偽 gh の呼び出しごとに環境が記録されていない')
+      assert.ok(seen.length > 0 && seen.length === allCalls(ctx).length, '偽 gh の呼び出しごとに環境が記録されていない')
       const want = Object.fromEntries(GH_ENV_KEYS.map((k) => [k, k === 'NO_COLOR' ? '1' : null]))
       for (const s of seen) assert.deepEqual(s, want)
       assert.doesNotMatch(r.stderr, /本文。|Depends on/, 'xtrace で本文を stderr へ出した')
@@ -2107,4 +2115,201 @@ test('(r5) --rejected --max-bytes はページ分割し（offset・shown・next�
   } finally {
     cleanup(ctx)
   }
+})
+
+// ---- GraphQL の経路（Issue #1079: 走査は tree_prefetch、本文は issueOrPullRequest の alias のバッチ） ----
+// 上の検査は REST の経路（setup が GraphQL を失敗させる）。ここでは db.gql = true で GraphQL を使わせ、REST と同じ出力になること・
+// REST の呼び出しが無いこと・失敗は REST へ戻って同じ結果になることを確かめる
+
+const gql = (db) => ({ ...db, gql: true })
+const dbOf = (ctx) => JSON.parse(readFileSync(ctx.dbPath, 'utf8'))
+// 同じ db で GraphQL の経路と REST の経路を 1 回ずつ流し、stdout がバイト単位で一致することを確かめる。GraphQL 側の ctx と結果を返す
+function sameOutput(mkDb, opts = {}) {
+  const a = setup(gql(mkDb()))
+  const b = setup(mkDb())
+  try {
+    const ra = run(a, opts)
+    const rb = run(b, opts)
+    assert.equal(rb.status, 0, rb.stderr)
+    assert.equal(ra.status, 0, ra.stderr)
+    assert.equal(ra.stdout, rb.stdout, 'GraphQL と REST で stdout が違う')
+    assert.ok(ra.stdout.length > 0)
+    return { ctx: a, r: ra }
+  } catch (e) {
+    cleanup(a)
+    throw e
+  } finally { cleanup(b) }
+}
+
+test('(G1) GraphQL の経路: ツリーと依存の読み取りに REST の sub_issues・issues/<n> を使わず、出力は REST と同じ', () => {
+  const { ctx, r } = sameOutput(THREE_STAGE)
+  try {
+    assert.equal(r.stderr, '')
+    assert.deepEqual(brief(r.rows), THREE_BRIEF)
+    assert.equal(r.last, `result=ok root=${ROOT} open=7 humans=2 ${LAST_REPO}`)
+    const rest = ghCalls(ctx)
+    assert.equal(rest.filter(isSubsRead).length, 0, 'REST の sub_issues を読んだ')
+    // REST はルートの照合の 1 回だけ（ツリー内の issue の本文は GraphQL のバッチで読む）
+    assert.deepEqual(rest.map((a) => a.find((x) => /^repos\//.test(x))), [`repos/o/r/issues/${ROOT}`])
+    const db = dbOf(ctx)
+    assert.equal(db.count.prefetchGql, 1)
+    assert.equal(db.count.bodyGql, 1)
+    assert.deepEqual(db.bodyBatches, [[PHASE, 201, 202, 203, 204, 205, 206]])
+    // 本文は stdout・stderr に出ない
+    assert.doesNotMatch(r.stdout + r.stderr, /本文。|Depends on/)
+  } finally { cleanup(ctx) }
+})
+
+test('(G2) GraphQL の経路: ページ分割（--max-bytes。sig を含む全ページ）が REST と同じ', () => {
+  const mk = () => treeDb([
+    ...Array.from({ length: 6 }, (_, i) => issue(220 + i, { title: `chore: 人の作業 ${i}`, labels: ['owner:human'], body: i % 2 ? needs(201) : '' })),
+    issue(201, { title: 'chore: 準備' }),
+  ])
+  for (const offset of [0, 2, 4]) {
+    const { ctx } = sameOutput(mk, { args: ['--root', String(ROOT), '--repo', 'github.com/o/r', '--max-bytes', '1024', '--offset', String(offset)] })
+    cleanup(ctx)
+  }
+})
+
+test('(G3) GraphQL の経路: --rejected（not planned・duplicate・completed・ツリー外の前提）が REST と同じ', () => {
+  const { ctx, r } = sameOutput(rejectedDb, { args: REJECTED_ARGS })
+  try {
+    assert.deepEqual(r.rows.map((x) => [x.prereq, x.reason]), [[201, 'not_planned'], [207, 'duplicate'], [900, 'duplicate']])
+    assert.equal(r.stderr, '')
+    assert.equal(ghCalls(ctx).filter(isSubsRead).length, 0)
+  } finally { cleanup(ctx) }
+})
+
+test('(G4) GraphQL の経路: open が 51 件以上なら本文のバッチは 50 件ずつに分かれ、結果は変わらない', () => {
+  const mk = () => treeDb([
+    issue(201, { title: 'chore: 人', labels: ['owner:human'] }),
+    ...Array.from({ length: 120 }, (_, i) => issue(300 + i, { body: i === 0 ? needs(201) : '' })),
+  ])
+  const { ctx, r } = sameOutput(mk)
+  try {
+    assert.equal(r.rows[0].advances, 1)
+    const db = dbOf(ctx)
+    assert.deepEqual(db.bodyBatches.map((b) => b.length), [50, 50, 22])
+    assert.equal(db.bodyBatches.flat().length, 122)
+  } finally { cleanup(ctx) }
+})
+
+test('(G5) GraphQL の経路: 別リポジトリの sub-issue は数えず、その子も辿らない', () => {
+  const mk = () => treeDb([
+    issue(801, { title: 'chore: 人', labels: ['owner:human'] }),
+    issue(802, { body: needs(801) }),
+  ], {
+    foreignSubs: { [PHASE]: [{ number: 810, title: 'chore: 他リポの人手', state: 'open', labels: ['owner:human'], slug: 'x/y', body: needs(801) }] },
+    extra: [issue(810), issue(811, { title: 'chore: ツリー外の人手', labels: ['owner:human'], body: needs(801) })],
+    links: { 810: [811] },
+  })
+  const { ctx, r } = sameOutput(mk)
+  try {
+    assert.deepEqual(r.rows, [{ number: 801, title: 'chore: 人', advances: 1, waiting_on: [], waiting_outside: [] }])
+    assert.equal(dbOf(ctx).count.prefetchGql, 1, 'GraphQL を使っていない')
+    assert.ok(!allCalls(ctx).some((a) => a.some((x) => /issues\/(810|811)(\/|$)/.test(x))), '別リポジトリの番号で対象リポジトリを読んだ')
+    assert.ok(!dbOf(ctx).bodyBatches.flat().some((n) => n === 810 || n === 811))
+  } finally { cleanup(ctx) }
+})
+
+for (const mode of ['exit', 'errors', 'shape', 'missingAlias', 'extraAlias', 'wrongNumber', 'foreign']) {
+  test(`(G6) 本文のバッチの失敗（${mode}）は警告を 1 行出して REST へ戻り、出力は変わらない`, () => {
+    const a = setup(gql({ ...THREE_STAGE(), fail: { bodyBatch: mode } }))
+    const b = setup(THREE_STAGE())
+    try {
+      const ra = run(a)
+      const rb = run(b)
+      assert.equal(ra.status, 0, ra.stderr)
+      assert.equal(ra.stdout, rb.stdout)
+      assert.match(ra.stderr, /human-blockers: GraphQL での本文の一括取得に失敗したため REST で読みます（7 件）/)
+      assert.equal(ra.stderr.trim().split('\n').length, 1)
+      assert.equal(ghCalls(a).filter((c) => /issues\/(150|20[1-6])$/.test(c.find((x) => /^repos\//.test(x)) || '')).length, 7)
+      assert.doesNotMatch(ra.stderr, /本文。|Depends on/)
+    } finally { cleanup(a); cleanup(b) }
+  })
+}
+
+for (const mode of ['exit', 'errors', 'shape']) {
+  test(`(G7) 先読みの失敗（${mode}）は REST へ戻り、出力は変わらない。本文のバッチは使われる`, () => {
+    const a = setup(gql({ ...THREE_STAGE(), fail: { prefetch: mode } }))
+    const b = setup(THREE_STAGE())
+    try {
+      const ra = run(a)
+      const rb = run(b)
+      assert.equal(ra.status, 0, ra.stderr)
+      assert.equal(ra.stdout, rb.stdout)
+      assert.match(ra.stderr, /tree_prefetch: GraphQL での先読みに失敗したため REST で読みます/)
+      assert.equal(dbOf(a).count.bodyGql, 1)
+      assert.ok(ghCalls(a).filter(isSubsRead).length > 0)
+    } finally { cleanup(a); cleanup(b) }
+  })
+}
+
+test('(G8) 本文のバッチは、REST の個別の注入（issues/<n> の取得失敗）が掛かった番号を REST へ戻し、REST と同じく exit 3 で止まる', () => {
+  const ctx = setup(gql({ ...THREE_STAGE(), fail: { issueGet: [203] } }))
+  try {
+    const r = run(ctx)
+    assert.equal(r.status, 3)
+    assert.equal(r.stdout, '')
+    assert.match(r.stderr, /#203 の依存を取り出せません/)
+  } finally { cleanup(ctx) }
+})
+
+test('(G9) GraphQL の経路でも、依存を読む issue が PR なら REST と同じ理由で exit 3 で止まる', () => {
+  const mkPr = () => { const d = THREE_STAGE(); d.issues['203'].pr = true; return d }
+  const a = setup(gql(mkPr()))
+  const b = setup(mkPr())
+  try {
+    const ra = run(a)
+    const rb = run(b)
+    assert.equal(rb.status, 3)
+    assert.equal(ra.status, 3)
+    assert.equal(ra.stdout, '')
+    const reason = (s) => s.split('\n').filter((l) => l.startsWith('エラー:'))
+    assert.deepEqual(reason(ra.stderr), reason(rb.stderr))
+  } finally { cleanup(a); cleanup(b) }
+})
+
+test('(G10) 本文のバッチの GraphQL → repository_url の変換は tree-lib.sh の nrm と同じ規則（github.com と GHES の host:port）', () => {
+  const hb = readFileSync(SCRIPT, 'utf8')
+  const lib = readFileSync(join(SCRIPTS, 'tree-lib.sh'), 'utf8')
+  const nodeJq = hb.match(/GQL_NODE_JQ='([^']+)'/)[1]
+  const nrmUrl = lib.match(/repository_url: \((if \$h == "github\.com" then .+ end)\),/)[1]
+  for (const host of ['github.com', 'ghe.example.com:8443']) {
+    const repository = { nameWithOwner: 'o/r', url: `https://${host}/o/r` }
+    const fromNode = JSON.parse(spawnSync('jq', ['-c', `${nodeJq} | .repository_url`], { input: JSON.stringify({ number: 7, body: 'x', __typename: 'Issue', repository }), encoding: 'utf8' }).stdout)
+    const fromNrm = JSON.parse(spawnSync('jq', ['-c', `.repository.nameWithOwner as $x | (.repository.url | capture("^https?://(?<h>[^/]+)").h) as $h | ${nrmUrl}`], { input: JSON.stringify({ repository }), encoding: 'utf8' }).stdout)
+    assert.equal(fromNode, fromNrm)
+    assert.equal(fromNode, host === 'github.com' ? 'https://api.github.com/repos/o/r' : `https://${host}/api/v3/repos/o/r`)
+  }
+})
+
+test('(G11) GraphQL の経路でも GH_FORCE_TTY 等を gh へ渡さず、SHELLOPTS=xtrace でも本文を出さない', () => {
+  const ctx = setup(gql(THREE_STAGE()))
+  try {
+    const envLog = join(ctx.dir, 'gh-env.log')
+    const r = run(ctx, { extraEnv: { GH_FORCE_TTY: '1', CLICOLOR_FORCE: '1', GH_DEBUG: 'api', DEBUG: '1', NO_COLOR: '', SHELLOPTS: 'xtrace', FAKE_ENV_LOG: envLog } })
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(brief(r.rows), THREE_BRIEF)
+    const seen = readFileSync(envLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+    assert.equal(seen.length, allCalls(ctx).length)
+    const want = Object.fromEntries(GH_ENV_KEYS.map((k) => [k, k === 'NO_COLOR' ? '1' : null]))
+    for (const s of seen) assert.deepEqual(s, want)
+    assert.ok(gqlCalls(ctx).length >= 2)
+    assert.doesNotMatch(r.stderr, /本文。|Depends on/)
+  } finally { cleanup(ctx) }
+})
+
+test('(G12) GraphQL の呼び出しは読み取りだけ（query のみ・問い合わせに題名・本文・二重引用符が無い）', () => {
+  const ctx = setup(gql(THREE_STAGE()))
+  try {
+    const r = run(ctx)
+    assert.equal(r.status, 0, r.stderr)
+    for (const a of gqlCalls(ctx)) {
+      const q = a[a.indexOf('-f') + 1].replace(/^query=/, '')
+      assert.match(q, /^query\(/)
+      assert.doesNotMatch(q, /mutation|"|chore:|feat:|本文/)
+      assert.ok(!a.includes('--method') && !a.includes('--input'))
+    }
+  } finally { cleanup(ctx) }
 })
