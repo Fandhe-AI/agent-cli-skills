@@ -33,6 +33,16 @@ describe('guards-classify.jq', () => {
     assert.equal(classify(a).status, 'unknown')
     assert.equal(classify(withRuleset({ rules: { pageInfo: { hasNextPage: true }, nodes: [] } })).status, 'unknown')
   })
+  it('rulesets.nodes・pageInfo・要素・rules.nodes の欠落や null は unknown', () => {
+    const a = repoData(); a.rulesets.nodes = null
+    assert.equal(classify(a).status, 'unknown')
+    const b = repoData(); delete b.rulesets.pageInfo
+    assert.equal(classify(b).status, 'unknown')
+    const c = repoData(); c.rulesets.nodes = [null]
+    assert.equal(classify(c).status, 'unknown')
+    assert.equal(classify(withRuleset({ rules: { pageInfo: { hasNextPage: false }, nodes: null } })).status, 'unknown')
+    assert.equal(classify(withRuleset({ rules: { nodes: [] } })).status, 'unknown')
+  })
   it('bypassActors が null は 0 に倒さず unknown', () => {
     assert.equal(classify(withRuleset({ bypassActors: null })).status, 'unknown')
   })

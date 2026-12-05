@@ -141,13 +141,13 @@ Fandhe-AI/my-repo
 REPOS_EOF_7f3a9c
 ```
 
-  - `preflight.full_name` が入力と一致すること
-  - `preflight.private` が引数の visibility と整合すること（`public` なら false、`private` なら true）。
-    不一致なら中止して報告し、勝手に補正しない
-  - `preflight.admin == true` かつ `preflight.archived == false` であること（ruleset の作成・更新には admin 権限が必要で、
-    archived は読み取り専用で変更できないため。満たさなければ後続 Step が必ず失敗する）
-  - `status` が `ok` 以外（`unknown` / `limit`）の行は判定不能として中止する。部分エラー・打ち切り・null・HTTP 失敗は
-    `unknown` に倒れる設計で、通過に倒さない。`limit` は REST・GraphQL の残量不足で、下の「一括適用の前の残量ゲート」に従う
+- `preflight.full_name` が入力と一致すること
+- `preflight.private` が引数の visibility と整合すること（`public` なら false、`private` なら true）。
+  不一致なら中止して報告し、勝手に補正しない
+- `preflight.admin == true` かつ `preflight.archived == false` であること（ruleset の作成・更新には admin 権限が必要で、
+  archived は読み取り専用で変更できないため。満たさなければ後続 Step が必ず失敗する）
+- `status` が `ok` 以外（`unknown` / `limit`）の行は判定不能として中止する。部分エラー・打ち切り・null・HTTP 失敗は
+  `unknown` に倒れる設計で、通過に倒さない。`limit` は REST・GraphQL の残量不足で、下の「一括適用の前の残量ゲート」に従う
 - 以降の Step で使う `repo` / `visibility` は、この検証を通った値だけにする。
   検証に失敗した場合は `gh` を含むコマンドを一切実行せず中止し、理由を報告する
 
@@ -550,11 +550,32 @@ jq '{name, target, enforcement, bypass_actors, conditions, rules}' "${backup}/ru
 各 Step の完了は以下で確認する:
 
 ```bash
+SKILL_NAME='setup-repo-guards'
+SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
+case "${SKILL_DIR}" in
+  /*) ;;
+  *) echo "エラー: SKILL_DIR が絶対パスでない。SKILL.md の場所を確かめられないため停止する" >&2; exit 1 ;;
+esac
+case "${SKILL_DIR}" in
+  *'<'*|*'>'*|*$'\n'*|*/../*|*/..|*/./*|*/.)
+    echo "エラー: SKILL_DIR に未置換・改行・.. / . の成分がある。停止する" >&2; exit 1 ;;
+esac
+SKILL_DIR="${SKILL_DIR%/}"
+if [[ "${SKILL_DIR##*/}" != "${SKILL_NAME}" ]]; then
+  echo "エラー: SKILL_DIR のディレクトリ名が ${SKILL_NAME} と一致しない。停止する" >&2; exit 1
+fi
+if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then
+  echo "エラー: ${SKILL_DIR}/SKILL.md が無い。停止する" >&2; exit 1
+fi
+SCRIPT="${SKILL_DIR}/scripts/verify-ai-review-wrapper.sh"
+if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
+fi
 repo="Fandhe-AI/<REPO>"   # Step 0 の検証を通過した値のみ
 # Step 1: wrapper の存在と @latest 参照（@main・旧 codex-review.yml が残っていないこと）
 grep -n "uses: Fandhe-AI/actions" .github/workflows/ai-review.yml
 # Step 1: 配置済み wrapper が構造検査（uses 1 件・特権トリガー無し・権限最小）に合格すること
-bash "${SCRIPT}" .github/workflows/ai-review.yml   # SCRIPT は Step 1 と同じ SKILL_DIR 正規形で求めた verify-ai-review-wrapper.sh
+bash "${SCRIPT}" .github/workflows/ai-review.yml
 test ! -e .github/workflows/codex-review.yml && echo "旧 wrapper なし"
 # Step 1: 直近 run でジョブ単位に review が実行されたこと（skipped は「workflow 成功」に見える）
 # head_branch は検証対象の PR（導入 PR 等）の head ブランチ名
@@ -616,7 +637,11 @@ REPOS_EOF_7f3a9c
 
 ```bash
 # classic が present のリポジトリだけ: 既定ブランチの classic branch protection を REST で読む（strict と app_id 束縛）
-db_enc=$(printf '%s' "${db}" | jq -sRr '@uri')   # db は scan の preflight.default_branch
+repo="Fandhe-AI/<REPO>"   # Step 0 の検証を通過した値のみ
+# db は対象 repo の既定ブランチ（scan の preflight.default_branch と同じ値）。取れない・空・改行入りなら止める（空で照会しない）
+db=$(gh repo view "${repo}" --json defaultBranchRef --jq '.defaultBranchRef.name // empty') || db=""
+case "${db}" in ''|*[$'\n\r']*) echo "既定ブランチを取得できない。判定不能として止める" >&2; exit 1 ;; esac
+db_enc=$(printf '%s' "${db}" | jq -sRr '@uri')
 code=$(gh api -i "repos/${repo}/branches/${db_enc}/protection" 2>/dev/null | awk 'NR==1{print $2}')
 case "${code}" in
   200) gh api "repos/${repo}/branches/${db_enc}/protection" --jq \

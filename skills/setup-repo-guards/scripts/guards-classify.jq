@@ -32,16 +32,26 @@ def sweep_row:
     };
 
 # 入力は 1 リポジトリの data。unknown の理由（無ければ null）。
+# 配列・pageInfo の欠落や null は 0 件と読まず unknown にする。
+def branch_repo_rulesets:
+  [.rulesets.nodes[] | select(type == "object" and .target == "BRANCH" and .source.__typename == "Repository")];
+
 def repo_problem:
   if type != "object" then "取得エラー"
   elif (.nameWithOwner | type) != "string" then "リポジトリを取得できない"
   elif (.rulesets | type) != "object" then "rulesets を取得できない"
+  elif (.rulesets.nodes | type) != "array" then "rulesets.nodes を取得できない"
+  elif ([.rulesets.nodes[] | select(type != "object")] | length) > 0 then "rulesets の要素が不正"
+  elif (.rulesets.pageInfo.hasNextPage | type) != "boolean" then "rulesets の pageInfo を取得できない"
   elif .rulesets.pageInfo.hasNextPage == true then "rulesets が打ち切られた"
   elif (.defaultBranchRef | type) != "object" then "既定ブランチを取得できない"
-  elif ([.rulesets.nodes[]? | select(.target == "BRANCH" and .source.__typename == "Repository")
-         | select((.rules | type) != "object" or .rules.pageInfo.hasNextPage == true)] | length) > 0 then "rules が取得できないか打ち切られた"
-  elif ([.rulesets.nodes[]? | select(.target == "BRANCH" and .source.__typename == "Repository")
-         | select((.bypassActors.totalCount | type) != "number")] | length) > 0 then "bypassActors を取得できない（権限不足の可能性）"
+  elif ([branch_repo_rulesets[]
+    | select((.rules | type) != "object"
+      or (.rules.nodes | type) != "array"
+      or (.rules.pageInfo.hasNextPage | type) != "boolean"
+      or .rules.pageInfo.hasNextPage == true)] | length) > 0 then "rules が取得できないか打ち切られた"
+  elif ([branch_repo_rulesets[]
+    | select((.bypassActors.totalCount | type) != "number")] | length) > 0 then "bypassActors を取得できない（権限不足の可能性）"
   else null end;
 
 # 入力は 1 リポジトリの data（repo_problem が null のもの）。
