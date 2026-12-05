@@ -44,7 +44,8 @@ skills/                               -- スキル本体（各ディレクトリ
   update-opencode/
     assets/                           -- init-opencode と同じ資産（opencode・hooks・scripts/agents-md-block.sh）・scripts/opencode-config-merge.mjs（opencode.jsonc のマージ）
   setup-repo-guards/
-    scripts/                          -- verify-ai-review-wrapper.sh（Step 1 で commit SHA 固定取得した ai-review wrapper の配置前検査。allow-list 方式〔with の値はキーごとの 1 行 plain scalar・types / branches は要素ごとの完全一致・文字列の位置〔name・ジョブ ID・group・with の文字列キー・branches の要素〕では引用符なしで null・真偽値・数値・日付に解決される値を拒否〔YAML 1.1 と 1.2 の和集合・引用符で囲めば許可〕・concurrency は任意だがあれば group 必須〕・ジョブ構造は状態機械で追い uses・権限・provider を現在のジョブへ束縛・uses 完全一致 1 件・特権トリガー／run／secrets: inherit／過剰権限を拒否・ファイル内容は出力しない・exit 0 合格 / 1 不合格 / 2 使い方の誤り）
+    scripts/                          -- verify-ai-review-wrapper.sh（Step 1 で commit SHA 固定取得した ai-review wrapper の配置前検査。allow-list 方式〔with の値はキーごとの 1 行 plain scalar・types / branches は要素ごとの完全一致・文字列の位置〔name・ジョブ ID・group・with の文字列キー・branches の要素〕では引用符なしで null・真偽値・数値・日付に解決される値を拒否〔YAML 1.1 と 1.2 の和集合・引用符で囲めば許可〕・concurrency は任意だがあれば group 必須〕・ジョブ構造は状態機械で追い uses・権限・provider を現在のジョブへ束縛・uses 完全一致 1 件・特権トリガー／run／secrets: inherit／過剰権限を拒否・ファイル内容は出力しない・exit 0 合格 / 1 不合格 / 2 使い方の誤り）。guards-scan.sh・guards-classify.jq（一括適用の読み取りを GraphQL のエイリアスで束ねる読み取り専用スクリプトと分類フィルタ。判定不能は unknown / limit に倒し、rate で残量ゲート）
+    references/                       -- graphql-reads.md（GraphQL に寄せる読み取りと REST に残すものの境界・フィールド対応・fail-closed の写像・残量ゲート・新旧の突き合わせ）
   project-init/
   project-add-items/
   project-create-issues/
@@ -76,7 +77,7 @@ dev/                                  -- 開発専用（配布物 skills/ の外
   init-opencode/
     tests/                            -- node:test 回帰テスト（opencode-plugin・opencode-config・asset-sync・version-pin）
   setup-repo-guards/
-    tests/                            -- node:test 回帰テスト（合格形・1 項目ずつの変異で不合格・型付き scalar × 文字列の位置の直積と引用符つきの対照・concurrency の group 必須・実行できる全 bash〔/bin/bash 3.2 と PATH の bash 5〕で結果が一致すること・上流テンプレートの実物 fixture〔fixtures/〕・PyYAML による oracle〔値の型まで str を要求〕・空ファイルとエラー JSON・使い方の誤り・出力に内容を含めないこと）
+    tests/                            -- node:test 回帰テスト（合格形・1 項目ずつの変異で不合格・型付き scalar × 文字列の位置の直積と引用符つきの対照・concurrency の group 必須・実行できる全 bash〔/bin/bash 3.2 と PATH の bash 5〕で結果が一致すること・上流テンプレートの実物 fixture〔fixtures/〕・PyYAML による oracle〔値の型まで str を要求〕・空ファイルとエラー JSON・使い方の誤り・出力に内容を含めないこと）。guards-scan・guards-classify を偽 gh で実行〔fail-closed・バッチ幅・rate〕、SKILL.md の SKILL_DIR フェンス、tools/compare-rest-graphql.sh は REST との新旧突き合わせ・読み取り専用
   sweep-sync-prs/
     tests/                            -- node:test 回帰テスト（gql-classify.jq の null・エラー分類表、gql-scan.sh を偽 gh で実行〔値は変数渡し・不正名は gh 0 回・失敗は判定不能・/bin/bash 3.2〕）
   sync-skills-lock/
