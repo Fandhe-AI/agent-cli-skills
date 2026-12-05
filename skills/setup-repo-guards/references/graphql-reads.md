@@ -27,7 +27,7 @@ setup-repo-guards の読み取り（実在確認・ruleset 一覧・マージ設
 | 出力 | REST | GraphQL |
 |------|------|---------|
 | `preflight.full_name` / `private` / `archived` | `full_name` / `private` / `archived` | `nameWithOwner` / `isPrivate` / `isArchived` |
-| `preflight.admin` | `permissions.admin` | `viewerPermission == "ADMIN"`（完全一致） |
+| `preflight.admin` | `permissions.admin` | `viewerPermission == "ADMIN"`（完全一致。`viewerPermission` が null なら `null`＝判定不能） |
 | `preflight.default_branch` | `gh repo view` の `defaultBranchRef.name` | `defaultBranchRef.name` |
 | `preflight.fork` / `allow_forking` | `fork` / `allow_forking` | `isFork` / `forkingAllowed` |
 | `merge.*` | `allow_squash_merge` 等 5 項目 | `squashMergeAllowed`・`mergeCommitAllowed`・`rebaseMergeAllowed`・`deleteBranchOnMerge`・`autoMergeAllowed` |
@@ -52,6 +52,7 @@ setup-repo-guards の読み取り（実在確認・ruleset 一覧・マージ設
 | `bypassActors` が null（権限不足等） | `unknown`（REST の「欠落は 0 件」とは違い 0 に倒さない） |
 | `defaultBranchRef` が null | `unknown` |
 | `branchProtectionRule` が null かつ ADMIN | `classic: none`（REST の 404 に相当） |
+| `viewerPermission` が null（App トークン等） | `preflight.admin: null`・`classic: unknown`。`admin` は REST の `permissions.admin` で補い、確かめられなければ中止 |
 | `branchProtectionRule` が null かつ ADMIN でない | `classic: unknown`（REST の 403 と 404 の区別が消えるため） |
 | `branchProtectionRule` あり | `classic: present`（REST の手順 B で詳細を読む） |
 | source が Organization | `sweep` に入れず `rest_fallback: {kind: "org-ruleset", id}` |
@@ -65,7 +66,9 @@ core は `gh api rate_limit`（core を消費しない）、graphql は `query{r
 | 資源 | 最小残量 |
 |------|----------|
 | core | 1 リポジトリあたり 25 回 × リポジトリ数 + 500（退避 7 + ruleset 数、Step 1 の権限確認、適用・差分確認の書き込み・読み直し、検証、復旧の余裕を含む見積り） |
-| graphql | バッチ数 × 20 + 500 |
+| graphql | バッチ数（= ceil(リポジトリ数 / 10)）× 20 + 500 |
+
+SKILL.md の一括適用フェンスは、この式にリポジトリ数 `REPO_COUNT` を代入した値を `rate` に渡す（固定の下限にしない）。
 
 秒数や `unknown` が出たら待機ループには入らず、リセット時刻と不足量を報告して止める。残量ゲートは 4.2 の明示承認の代わりにならない。
 

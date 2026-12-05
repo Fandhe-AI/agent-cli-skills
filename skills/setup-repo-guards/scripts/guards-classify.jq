@@ -61,7 +61,7 @@ def ok_row($r):
       repo: $r, status: "ok",
       preflight: {
         full_name: $x.nameWithOwner, private: $x.isPrivate, archived: $x.isArchived,
-        admin: ($x.viewerPermission == "ADMIN"), default_branch: $x.defaultBranchRef.name,
+        admin: (if $x.viewerPermission == null then null else $x.viewerPermission == "ADMIN" end), default_branch: $x.defaultBranchRef.name,
         fork: $x.isFork, allow_forking: $x.forkingAllowed
       },
       merge: {

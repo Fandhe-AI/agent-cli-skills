@@ -67,6 +67,12 @@ describe('guards-classify.jq', () => {
   it('admin は viewerPermission の ADMIN 完全一致', () => {
     assert.equal(classify(repoData({ viewerPermission: 'MAINTAIN' })).preflight.admin, false)
   })
+  it('viewerPermission が null（App トークン）なら admin は null・classic は unknown', () => {
+    const r = classify(repoData({ viewerPermission: null }))
+    assert.equal(r.status, 'ok')
+    assert.equal(r.preflight.admin, null)
+    assert.equal(r.classic, 'unknown')
+  })
   it('HTTP 200 以外・RATE_LIMITED・path なしエラーはバッチ全体の失敗', () => {
     assert.equal(classify(repoData(), { code: '500' }).status, 'unknown')
     assert.equal(classify(repoData(), { errors: [{ type: 'RATE_LIMITED' }] }).status, 'limit')

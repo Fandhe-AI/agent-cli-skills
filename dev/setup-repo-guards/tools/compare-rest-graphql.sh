@@ -28,7 +28,7 @@ rest_one() {
   gh api --paginate --slurp "repos/${repo}/rulesets" >"$TMP/list.json" || return 1
   jq -c 'add // [] | [.[] | {id, name, target, enforcement, source: .source_type}] | sort_by(.id)' "$TMP/list.json" >"$TMP/rulesets.json"
   : >"$TMP/sweep.ndjson"
-  jq -r 'add // [] | .[] | select(.target == "branch") | [(.id|tostring), .name, (.source_type // "unknown")] | @tsv' "$TMP/list.json" |
+  jq -r 'add // [] | .[] | select(.target == "branch") | [(.id|tostring), .name, (.source_type // "unknown")] | @tsv' "$TMP/list.json" >"$TMP/branch-rulesets.tsv" || return 1
   while IFS=$'\t' read -r id _name src; do
     case "$src" in
       Repository) path="repos/${repo}/rulesets/${id}" ;;
@@ -41,7 +41,7 @@ rest_one() {
       total: ([.rules[]? | select(.type=="required_status_checks") | .parameters.required_status_checks[]?] | length),
       unbound: [.rules[]? | select(.type=="required_status_checks") | .parameters.required_status_checks[]? | select(.integration_id == null) | .context]
     }' >>"$TMP/sweep.ndjson" || return 1
-  done
+  done <"$TMP/branch-rulesets.tsv"
   db="$(jq -r '.preflight.default_branch' "$TMP/base.json")"
   db_enc="$(printf '%s' "$db" | jq -sRr '@uri')"
   code="$(gh api -i "repos/${repo}/branches/${db_enc}/protection" 2>/dev/null | awk 'NR==1{print $2}')"

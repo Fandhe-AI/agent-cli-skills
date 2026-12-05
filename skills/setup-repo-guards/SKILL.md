@@ -144,7 +144,9 @@ REPOS_EOF_7f3a9c
 - `preflight.full_name` が入力と一致すること
 - `preflight.private` が引数の visibility と整合すること（`public` なら false、`private` なら true）。
   不一致なら中止して報告し、勝手に補正しない
-- `preflight.admin == true` かつ `preflight.archived == false` であること（ruleset の作成・更新には admin 権限が必要で、
+- `preflight.admin == true` かつ `preflight.archived == false` であること。`admin` が `null` なのは GraphQL が
+  `viewerPermission` を返さない場合（GitHub App のトークン等）で、`false` とは別の判定不能であり、`classic` も `unknown` になる。
+  `null` のときは `gh api "repos/${repo}" --jq '.permissions.admin'` で補い、`true` と確かめられなければ中止して報告する（通過に倒さない）（ruleset の作成・更新には admin 権限が必要で、
   archived は読み取り専用で変更できないため。満たさなければ後続 Step が必ず失敗する）
 - `status` が `ok` 以外（`unknown` / `limit`）の行は判定不能として中止する。部分エラー・打ち切り・null・HTTP 失敗は
   `unknown` に倒れる設計で、通過に倒さない。`limit` は REST・GraphQL の残量不足で、下の「一括適用の前の残量ゲート」に従う
@@ -179,9 +181,12 @@ SCRIPT="${SKILL_DIR}/scripts/guards-scan.sh"
 if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
   echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
 fi
-# 最小残量 = 1 リポジトリあたりの見積り × リポジトリ数 + 500。出力は待つ秒数・0・unknown
-bash "${SCRIPT}" rate core 1000
-bash "${SCRIPT}" rate graphql 500
+# REPO_COUNT は Step 0 を通った一括適用の対象リポジトリ数（正の整数）に置き換える
+REPO_COUNT='<対象リポジトリ数>'
+case "${REPO_COUNT}" in ''|*[!0-9]*|0) echo "エラー: REPO_COUNT が正の整数でない。停止する" >&2; exit 1 ;; esac
+# 最小残量 = 見積り × 件数 + 500（core は 25 回 × リポジトリ数、graphql は 20 × ceil(リポジトリ数 / 10)）。出力は待つ秒数・0・unknown
+bash "${SCRIPT}" rate core "$(( 25 * REPO_COUNT + 500 ))"
+bash "${SCRIPT}" rate graphql "$(( 20 * ((REPO_COUNT + 9) / 10) + 500 ))"
 ```
 
 - `0` なら進む。秒数が出たら待機ループには入らず、不足量とリセットまでの秒数を報告して止める（利用者が再実行する）。

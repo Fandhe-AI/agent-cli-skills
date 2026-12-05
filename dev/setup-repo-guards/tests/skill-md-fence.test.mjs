@@ -33,7 +33,7 @@ function setup() {
 }
 
 function runFence(bash, fence, skillDir, { work, bin, parent }) {
-  const body = fence.replace(PLACEHOLDER, `SKILL_DIR='${skillDir}'`)
+  const body = fence.replace(PLACEHOLDER, `SKILL_DIR='${skillDir}'`).replace("REPO_COUNT='<対象リポジトリ数>'", "REPO_COUNT='3'")
   const env = { PATH: `${bin}:${process.env.PATH}`, HOME: parent, GH_TOKEN: '', GITHUB_TOKEN: '', GH_CONFIG_DIR: parent }
   const r = spawnSync(bash, ['-c', body], { cwd: work, env, encoding: 'utf8' })
   const ran = (n) => existsSync(join(parent, n))
