@@ -95,7 +95,7 @@ cov_gate_suites() {
 
 # cov_drop RSC RUNS GATES
 #   GATES は cov_gate_suites の結果。RSC が null なら required の名前による除外の制限をしない（助言的な観測）
-#   標準出力: {runs: 除いた残りの check-run, dropped: 除いた名前（重複なし・昇順）}。
+#   標準出力: {runs: 除いた残りの check-run, dropped: 除いた名前（重複なし・昇順）, ids: 除いた check-run の id（数値。重複なし・昇順）}。
 #   除くのは、name が成立した gate の covers に一致し、App が gate と同じ（id があれば app.id、無ければ slug）、check_suite.id が成立した suite にあり、
 #   required の context に無い check-run だけ。commit status は入力に来ないので除かない。形の崩れは非ゼロ
 cov_drop() {
@@ -114,7 +114,8 @@ cov_drop() {
               | (if ($gt.id | type) == "number" then $r.app.id == $gt.id else $r.app.slug == $gt.app end)
               and any($gt.suites[]; . == $r.check_suite.id)
               and any($gt.covers[]; . as $c | $r.name | cov_match($c))))} ] as $m
-    | {runs: [$m[] | select(.d | not) | .r], dropped: ([$m[] | select(.d) | .r.name] | unique)}' 2>/dev/null || return 1
+    | {runs: [$m[] | select(.d | not) | .r], dropped: ([$m[] | select(.d) | .r.name] | unique),
+       ids: ([$m[] | select(.d) | .r.id | if type == "number" then floor else error("id") end] | unique)}' 2>/dev/null || return 1
 }
 
 # cov_checks_names DROPPED KEPT_ALL STATUSES
@@ -134,9 +135,30 @@ cov_checks_names() {
     | [.dropped[] | select(. as $n | any($left[]; . == $n) | not)]' 2>/dev/null || return 1
 }
 
+# cov_checks_confirm NAMES IDS RUNS STATUSES
+#   NAMES     cov_checks_names で絞った名前
+#   IDS       G0 で除いた check-run の id（cov_drop の ids）
+#   RUNS / STATUSES  checks 段の gh pr checks の後に取り直した check-run と commit status（REST 形）
+#   標準出力: NAMES のうち、RUNS にその名前の check-run が 1 つ以上あって全部 IDS にあり、STATUSES に同じ context が無い名前（checks 段で外してよい名前）。形の崩れは非ゼロ
+cov_checks_confirm() {
+  local n i u s
+  n=$(cov_json1 "$1" array) || return 1
+  i=$(cov_json1 "$2" array) || return 1
+  u=$(cov_json1 "$3" array) || return 1
+  s=$(cov_json1 "$4" array) || return 1
+  printf '{"names":%s,"ids":%s,"runs":%s,"sts":%s}' "${n}" "${i}" "${u}" "${s}" | jq -c '
+    if (all(.names[]; type == "string") and all(.ids[]; type == "number") and all(.runs[]; type == "object") and all(.sts[]; type == "object")) then . else error("shape") end
+    | .ids as $ids | .runs as $runs | ([.sts[].context]) as $sc
+    | [.names[] | . as $n
+        | [$runs[] | select(.name == $n)] as $same
+        | select(($same | length) >= 1
+            and all($same[]; (.id | type) == "number" and ((.id | floor) as $i | any($ids[]; . == $i))))
+        | select(any($sc[]; . == $n) | not)]' 2>/dev/null || return 1
+}
+
 # cov_checks_filter ROWS DROPPED
 #   ROWS     gh pr checks --json name,state の [{name, state}]
-#   DROPPED  cov_checks_names で絞った名前（G0 で実際に除いた名前のうち、同名が残らないもの。covers のパターンを当て直さない = required の context は残る）
+#   DROPPED  cov_checks_confirm で確かめた名前（G0 で除いた check-run とだけ対応する名前。covers のパターンを当て直さない = required の context は残る）
 #   標準出力: DROPPED に無い行の state の配列（mg_checks_counts の入力）。形の崩れは非ゼロ
 cov_checks_filter() {
   local w d

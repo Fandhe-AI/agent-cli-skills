@@ -19,9 +19,9 @@ export LC_ALL
 . "$1" || exit 9
 US=$(printf '\\037')
 i=0
-while IFS="$US" read -r fn a b c; do
+while IFS="$US" read -r fn a b c d; do
   rc=0
-  out=$("$fn" "$a" "$b" "$c" 2>/dev/null) || rc=$?
+  out=$("$fn" "$a" "$b" "$c" "$d" 2>/dev/null) || rc=$?
   printf '%s %s [%s]\\n' "$i" "$rc" "$out"
   i=$((i + 1))
 done
@@ -110,6 +110,8 @@ for (const bash of availableBashes()) {
       const o = JSON.parse(got[i].out)
       assert.deepEqual(o.runs.map((r) => r.id), keptIds, name)
       assert.deepEqual(o.dropped, dropped, name)
+      const allIds = runs => runs.map((r) => r.id)
+      assert.deepEqual(o.ids, allIds(cases[i][2]).filter((x) => !keptIds.includes(x)).sort((a, b) => a - b), `${name}（除いた id）`)
     })
     const bad = table(bash, [['cov_drop', J(RSC), '"x"', J(gates())], ['cov_drop', J(RSC), J([]), '{}']])
     for (const b of bad) assert.deepEqual(b, { rc: 1, out: '' })
@@ -156,11 +158,12 @@ for (const bash of availableBashes()) {
       ['cov_drop', 'null', `${J(gateRuns())},"gates":${J(gates())}`, '[]'],
       ['cov_checks_filter', J([{ name: 'ci', state: 'FAILURE' }]), '[],"rows":[]'],
       ['cov_checks_names', '[],"kept":[]', '[]', '[]'],
+      ['cov_checks_confirm', '[],"ids":[]', '[]', '[]', '[]'],
       // 正しい形の対照
       ['cov_gate_suites', 'null', J(gateRuns()), J(DECL)],
     ])
-    assert.deepEqual(got.map((g) => g.rc), [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0])
-    assert.deepEqual(got.slice(0, -1).map((g) => g.out), Array(10).fill(''))
+    assert.deepEqual(got.map((g) => g.rc), [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0])
+    assert.deepEqual(got.slice(0, -1).map((g) => g.out), Array(11).fill(''))
   })
 
   test(`${tag} cov_checks_names: 除外前の全 check-run と status に除いていない同名が残る名前は外さない（checks 段で判定させる）`, () => {
@@ -176,5 +179,34 @@ for (const bash of availableBashes()) {
     ])
     assert.deepEqual(got.map((g) => g.rc), [0, 0, 0, 0, 1, 1])
     assert.deepEqual(got.slice(0, 4).map((g) => JSON.parse(g.out)), [[codex, llm], [llm], [codex], []])
+  })
+
+  test(`${tag} cov_drop: 除いた check-run の id が数値でなければ判定不能`, () => {
+    const got = table(bash, [['cov_drop', J(RSC), J([run(20, GATE), run('x', 'ai-review / codex / review')]), J(gates())]])
+    assert.deepEqual(got[0], { rc: 1, out: '' })
+  })
+
+  test(`${tag} cov_checks_confirm: 取り直した check-run が 1 件以上あって全部 G0 で除いた id で、同名の status も無い名前だけを返す（P0-2）`, () => {
+    const codex = 'ai-review / codex / review'
+    const llm = 'ai-review / local-llm / review'
+    const names = J([codex, llm])
+    const ids = J([21, 22])
+    const g0 = [run(1, 'ci', 50), run(20, GATE), run(21, codex), run(22, llm, SUITE, { conclusion: 'failure' })]
+    const got = table(bash, [
+      ['cov_checks_confirm', names, ids, J(g0), '[]'],
+      ['cov_checks_confirm', names, ids, J([...g0, run(30, llm, 99, { conclusion: 'failure' })]), '[]'],
+      ['cov_checks_confirm', names, ids, J([...g0, run(30, codex, SUITE, { app: { id: 9, slug: 'evil' } })]), '[]'],
+      ['cov_checks_confirm', names, ids, J(g0.map((r) => (r.name === codex ? { ...r, id: 31 } : r))), '[]'],
+      ['cov_checks_confirm', names, ids, J(g0), J([{ context: llm, state: 'success' }])],
+      ['cov_checks_confirm', names, ids, J(g0.filter((r) => r.name !== llm)), '[]'],
+      ['cov_checks_confirm', names, ids, J(g0.map((r) => (r.name === codex ? { ...r, id: null } : r))), '[]'],
+      ['cov_checks_confirm', names, '[]', J(g0), '[]'],
+      ['cov_checks_confirm', J([1]), ids, J(g0), '[]'],
+      ['cov_checks_confirm', names, J(['21']), J(g0), '[]'],
+      ['cov_checks_confirm', names, ids, '{}', '[]'],
+      ['cov_checks_confirm', names, ids, J(g0), 'null'],
+    ])
+    assert.deepEqual(got.map((g) => g.rc), [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1])
+    assert.deepEqual(got.slice(0, 8).map((g) => JSON.parse(g.out)), [[codex, llm], [codex], [llm], [llm], [codex], [codex], [llm], []])
   })
 }

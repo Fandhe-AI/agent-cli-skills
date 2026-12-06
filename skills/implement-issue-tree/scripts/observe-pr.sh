@@ -549,12 +549,13 @@ observe_pr() {
 }
 met_pr() { [ "${O_MERGEABLE}" != UNKNOWN ] || [ "${O_STATE}" != OPEN ]; }
 
-# --covered: 宣言した gate の最新が全件 success（App は slug で照合）のときだけ、covers に一致する同じ App・同じ suite の check-run を $1 から除いた配列を出す。
-# gate の成立は重複排除前のスナップショット全件（SNAP_RUNS）で見る（古い suite の残存も数える）。形の崩れは return 1
+# --covered: 宣言した gate の最新が全件 success（App は slug で照合）のときだけ、covers に一致する同じ App・同じ suite の check-run を
+# スナップショット全件（SNAP_RUNS。重複排除の前）から除いた配列を出す。重複排除（checks_latest は App と名前で suite をまたいで畳む）は
+# この後に行う（先に畳むと、除く run が同名の別 suite の古い失敗を隠したまま除かれる）。gate の成立も SNAP_RUNS 全件で見る。形の崩れは return 1
 cov_exclude() {
   local gates res
   gates=$(cov_gate_suites null "${SNAP_RUNS}" "${covered}") || return 1
-  res=$(cov_drop null "$1" "${gates}") || return 1
+  res=$(cov_drop null "${SNAP_RUNS}" "${gates}") || return 1
   printf '%s' "${res}" | jq -c '.runs'
 }
 
@@ -570,8 +571,9 @@ observe_checks() {
 count_settled() {
   local runs sts cls nr ns
   # 同じ check-run・同じ context の重複は最新の 1 件だけにする（件数・総数もこの数）
-  runs=$(checks_latest runs "${SNAP_RUNS}") || { fail "check-runs の重複排除"; return 1; }
-  [ -z "${covered}" ] || runs=$(cov_exclude "${runs}") || { fail "gate が代表する check-run の除外"; return 1; }
+  runs=${SNAP_RUNS}
+  [ -z "${covered}" ] || runs=$(cov_exclude) || { fail "gate が代表する check-run の除外"; return 1; }
+  runs=$(checks_latest runs "${runs}") || { fail "check-runs の重複排除"; return 1; }
   sts=$(checks_latest statuses "${SNAP_STS}") || { fail "combined status の重複排除"; return 1; }
   cls=$(checks_classify "${runs}" "${sts}") || { fail "チェックの分類"; return 1; }
   nr=$(printf '%s' "${runs}" | jq 'length') || { fail "check-run 件数"; return 1; }
@@ -626,8 +628,9 @@ observe_failed_checks() {
   O_FC_BASEERR=0; O_FC_BASESHA=''; O_FC_BASEVERDICT='[]'
   local res row runs sts n verdict
   fetch_snapshot 1 0 0 || return 1
-  runs=$(checks_latest runs "${SNAP_RUNS}") || { fail "check-runs の重複排除"; return 1; }
-  [ -z "${covered}" ] || runs=$(cov_exclude "${runs}") || { fail "gate が代表する check-run の除外"; return 1; }
+  runs=${SNAP_RUNS}
+  [ -z "${covered}" ] || runs=$(cov_exclude) || { fail "gate が代表する check-run の除外"; return 1; }
+  runs=$(checks_latest runs "${runs}") || { fail "check-runs の重複排除"; return 1; }
   sts=$(checks_latest statuses "${SNAP_STS}") || { fail "combined status の重複排除"; return 1; }
   res=$(checks_failed_names "${runs}" "${sts}") || { fail "不合格の名前の分類"; return 1; }
   row=$(printf '%s' "${res}" | jq -r '"\(.failed) \(.unsafe)"') || { fail "分類結果の形式"; return 1; }

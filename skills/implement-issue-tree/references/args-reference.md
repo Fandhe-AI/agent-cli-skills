@@ -115,7 +115,7 @@ API 残量ゲート（Issue #1022）。REST の core と GraphQL の残量を、
 
 ## `coveredChecks`
 
-required の集約 gate（例: `ai-review / ai-review-gate`）だけを必須チェックにし、gate の `needs` に入るジョブ（codex・antigravity）と gate の外のジョブ（local LLM のレビューなど、赤もありうる）を同じ reusable workflow の呼び出しで並べる構成で、`autoMerge: true` の G0 (f)（client-only の不在）と checks 段を通すための宣言（Issue #1126）。宣言なしでは、required に載らない兄弟の check-run が client-only として `server-enforcement-missing`（detail `client-only`）で止まり、gate の外のジョブの失敗・pending は checks 段で止まる。`aggregateChecks` と違い workflow の版（blob sha）を固定しないので、gate がどのジョブを代表するかは人の判断だけが根拠になる。
+required の集約 gate（例: `ai-review / ai-review-gate`）だけを必須チェックにし、gate の `needs` に入るジョブ（codex・antigravity）と gate の外のジョブ（local LLM のレビューなど、赤もありうる）を同じ reusable workflow の呼び出しで並べる構成で、`autoMerge: true` の G0 (f)（client-only の不在）と checks 段を通すための宣言（Issue #1126）。宣言なしでは、required に載らない兄弟の check-run が client-only として `server-enforcement-missing`（detail `client-only`）で止まり、gate の外のジョブの失敗・pending は checks 段で止まる。`aggregateChecks` と違い宣言した版（blob sha）を固定しないので、gate がどのジョブを代表するかは人の判断だけが根拠になる。ただし PR が `.github/workflows` 配下を変えていない（HEAD と base の tree oid が一致する）ときだけ除く。
 
 - 形式: `[{"gate": {"app": "<App slug>", "context": "<gate の required context>"}, "covers": ["<context>", "<名前空間> / <名前> / *"]}]`。最大 5 件・キーは `gate`・`covers` と `gate` の `app`・`context` だけ。
   - `gate.app` は GitHub App の slug（英小文字・数字・`-`、39 文字以内）。`gate.context` は required context と同じ受理条件（1〜255 文字・制御文字と前後空白は不可）で、` / ` を含む。最後の ` / ` より前を名前空間 N とする（`ai-review / ai-review-gate` なら `ai-review`）。
@@ -127,17 +127,21 @@ required の集約 gate（例: `ai-review / ai-review-gate`）だけを必須チ
   - required status checks に `{context: gate.context, integration_id: G}` がある（未束縛・別 App の登録では成立しない）。
   - HEAD に gate と同名の check-run があり、(check_suite.id, app.id) ごとに id 最大の 1 件（最新 attempt）に畳んだ全件が App G 発行の completed / success（別 App の同名・別 suite の cancelled の残存・skipped・neutral は成立させない）。
   - 成立した suite が 1〜10 件。check-run の id・suite id が数値でなければ `client-only-fetch`（err 1）。
+  - HEAD と base 先端の `.github/workflows` ディレクトリの tree oid が一致する（PR が gate の `needs`・判定・covers のジョブを含む workflow を 1 つも変えていない）。`aggregateChecks` と同じ GraphQL（`AggWorkflowTrees`）で取り、両方の宣言があれば 1 回だけ呼ぶ。上の条件で gate が 1 件以上成立したときだけ照会する。取れない・一致しない（`.github/workflows` が無い場合を含む）なら gate を 1 件も成立させず、何も除かない（client-only として止まる）。応答の errors・形の崩れは `client-only-fetch`（err 1）。
 - 除かれる範囲: name が covers に一致し、App G 発行で、gate が成立した suite に属し、required の context でない check-run。status・conclusion は問わない。別の名前空間・covers に無い名前・別 suite・別 App の check-run と commit status は除かず client-only に数える。required の context は covers に一致しても除かない（checks 段がそのまま判定する）。
-- checks 段: 除いた名前があるときだけ `gh pr checks` を `--json name,state` で取り、G0 で実際に除いた名前の行を判定から外す（covers を当て直さない）。行は名前でしか区別できないので、除外前の全 check-run（集約・組織の宣言で除く前）と commit status に、除いていない同名が残る名前は外さず判定させる（集約の suite の同名の失敗を隠さない）。終了コード 8（pending あり）は、残りが全件合格のときだけ通す。除いた名前が無ければ従来の取得（`--json state`）と同じ。
-- monitor（助言的）: 宣言があるとき、手順 3 の CI 完了待ち（`observe-pr.sh --mode checks --until settled`）と base 側の失敗のゲート（`--mode failed-checks`）に `--covered` で同じ宣言を渡す。gate の同名の最新 attempt が全件 gate.app の slug の App の success のときだけ、covers に一致する同じ App・同じ suite の check-run を数えない（required の照合と App ID の照会はしない = REST の呼び出しは増えない）。gate が未完了・失敗なら除かず数える。マージ可否は G0 と checks 段が決める。
-- API 呼び出し: G0 で slug ごとに `apps/<slug>` を 1 回（gate 1 件なら 1 回）。宣言なしの経路は従来と同じで追加の呼び出しは無い。
+- checks 段: 除いた名前があるときだけ `gh pr checks` を `--json name,state` で取り、G0 で実際に除いた名前の行を判定から外す（covers を当て直さない）。行は名前でしか区別できないので、次の両方を満たす名前に限る。
+  - G0 の時点: 除外前の全 check-run（集約・組織の宣言で除く前）と commit status に、除いていない同名が残らない（集約の suite の同名の失敗を隠さない）。
+  - `gh pr checks` の後: check-run と commit status をスナップショット（`PrObserveSnapshot`）で取り直し、その名前の check-run が 1 件以上あって全部 G0 で除いた check-run（id で照合）で、同名の commit status も無い。check-run と commit status は消えないので、後から取った集合は `gh pr checks` が見た行を含む。G0 の後に別 suite・別 App・再実行で増えた同名の行は外さず判定させる。取り直しの失敗は `checks-fetch`（err 1）、head が変わっていれば `head-moved`（detail `head-changed`）。
+  - 終了コード 8（pending あり）は、残りが全件合格のときだけ通す。除いた名前が無ければ従来の取得（`--json state`）と同じ。
+- monitor（助言的）: 宣言があるとき、手順 3 の CI 完了待ち（`observe-pr.sh --mode checks --until settled`）と base 側の失敗のゲート（`--mode failed-checks`）に `--covered` で同じ宣言を渡す。gate の同名の最新 attempt が全件 gate.app の slug の App の success のときだけ、covers に一致する同じ App・同じ suite の check-run を数えない（required の照合と App ID の照会はしない = REST の呼び出しは増えない）。gate が未完了・失敗なら除かず数える。除外はスナップショット全件に当ててから同名の重複を畳む（先に畳むと、除く run が同名の別 suite の古い失敗を隠す）。workflow の tree oid は照合しない（照会を増やさない）。PR が workflow を変えた場合も monitor は除くが、マージ可否は G0（tree oid の照合を含む）と checks 段が自分で取り直して決め、monitor の結果をマージ経路の入力に使わない。
+- API 呼び出し: G0 で slug ごとに `apps/<slug>` を 1 回（gate 1 件なら 1 回）と、gate が成立したときに `AggWorkflowTrees` を 1 回（`aggregateChecks` で呼んだ後なら 0 回）。checks 段で外す名前があるときに `PrObserveSnapshot`（check-run のみ）をページ数分。宣言なしの経路は従来と同じで追加の呼び出しは無い。
 - 宣言は merge-gate の封筒の入力に束縛される（`--org-workflows`・`--aggregate-checks` の欄の次の固定の位置。前の欄は空でも置く）。observe-pr の封筒も、宣言を渡したときだけ入力の最後の行に足す。別の宣言で検証した封筒は受理しない。
 - 残るリスク（G0 が検出できないもの）:
   - R1: gate が covers の一部しか `needs` に持たない・`if: always()` で失敗を失敗にしていなくても検出できない。根拠は「gate が covers を代表する」という人の判断だけ。
-  - R2: PR が workflow を書き換え、gate を常に success にしても検出できない（`aggregateChecks` と違い tree oid・blob sha を見ない）。workflow の変更は人のレビューと ai-review で扱う。
-  - R3: PR が covers に一致する名前のジョブを同じ workflow（同じ App・同じ suite）に足すと、その失敗はマージ条件にならない。
+  - R2: PR が `.github/workflows` 配下を書き換える経路は、tree oid が base と合わなくなるため除外が効かない（client-only として止まる）。固定するのは `.github/workflows` だけで、`.github/actions` などのローカルの composite action・別リポジトリの reusable workflow（R6）は固定しない。PR がこれらを変えて gate を常に success にしても検出できない。これらの変更は人のレビューと ai-review で扱う。
+  - R3: covers に一致する名前のジョブを同じ workflow（同じ App・同じ suite）に足す変更は、PR の中では R2 の tree oid の照合で除外が効かない。base に入った後は宣言の対象になり、その失敗はマージ条件にならない（base の workflow の変更は人のレビューで扱う）。
   - R4（運用）: suite をまたぐ gate の残存（concurrency で cancel された古い run の gate）があると gate は不成立になり、兄弟は client-only に数える。復旧は [residual-check.md](./residual-check.md) の手順に従う。
-  - R5（時点の限界）: checks 段が外す名前の集合は G0 の時点のもの。G0 と checks 段の取得の間に、除いた名前と同名の check-run が別 suite・別 App で増えても、checks 段は G0 の時点の名前の集合で外す（G0 を再実行すれば client-only として止まる）。
+  - R5（時点の限界）: tree oid は G0 の時点の HEAD と base の値で、run が実行された時点の workflow の版ではない。checks 段で外す行は、`gh pr checks` の後に取り直した check-run の id で G0 の除外と対応づける。
   - R6: gate が別リポジトリの reusable workflow（`@latest` などの動く参照）の中にある場合、gate がどのジョブを `needs` に持つかは呼び出し先の版で変わり、宣言はその版を固定しない。呼び出し先の変更は呼び出し先のリポジトリのレビューで扱う。
   - R7（運用）: covers に一致する名前のジョブを別の workflow ファイル（別 suite）で出すと除けず、client-only として止まる（安全側）。gate と同じ呼び出しの中に置く。
   - gate の外のジョブの失敗はサーバー側のマージ条件にならず、クライアント側でも止めない（この宣言の目的）。

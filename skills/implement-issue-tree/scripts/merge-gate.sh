@@ -425,15 +425,23 @@ if [ "${ow_eff}" != '[]' ] || [ "${ag_json}" != '[]' ] || [ "${cov_json}" != '[]
   runs_flat=$(printf '%s' "${SNAP_RUNS}" | jq -c '[.[] | {id, name, status, conclusion, app: {id: .app.id, slug: .app.slug}, check_suite: {id: .check_suite.id}}]' 2>/dev/null) || stop server-enforcement-missing g0 client-only-fetch 1
   runs_all=${runs_flat}
 fi
+# HEAD と base の .github/workflows の tree oid と直下の blob を読む GraphQL（集約と gate の宣言で共有し、1 回だけ呼ぶ）
+# shellcheck disable=SC2016  # GraphQL の $変数は gh に渡す文字列であり、シェルで展開しない
+AGG_TREES_QUERY='query AggWorkflowTrees($owner:String!,$name:String!,$head:String!,$base:String!){repository(owner:$owner,name:$name){head:object(expression:$head){oid ... on Tree{entries{name type oid}}} base:object(expression:$base){oid ... on Tree{entries{name type oid}}}}}'
+wf_trees=""
+# AggWorkflowTrees を 1 回だけ取って wf_trees に置く（2 回目以降は取らない）。取得失敗は return 1
+fetch_wf_trees() {
+  [ -z "${wf_trees}" ] || return 0
+  gh_api graphql -f query="${AGG_TREES_QUERY}" -F owner="${gql_owner}" -F name="${gql_name}" -f head="${HEAD}:.github/workflows" -f base="refs/heads/${base}:.github/workflows" || return 1
+  wf_trees=${OUT}
+}
 # 集約チェック: 宣言と実測が一致した集約と同じ check_suite の Actions の check-run を除く（宣言なしなら何もしない）。確かめられないものは除かず、client-only として止まる。
 # 実測: (1) check-run の条件（集約が Actions の success で required に束縛）、(2) HEAD と base の .github/workflows の tree oid が一致し、宣言した path の blob sha が宣言の sha と一致、(3) その suite の workflow run の path・event・head_sha
 if [ "${ag_json}" != '[]' ]; then
   ag_cands=$(mg_agg_cands "${rsc}" "${runs_flat}" "${ag_json}") || stop server-enforcement-missing g0 client-only-fetch 1
   if [ "$(printf '%s' "${ag_cands}" | jq 'length')" -ge 1 ]; then
-    # shellcheck disable=SC2016  # GraphQL の $変数は gh に渡す文字列であり、シェルで展開しない
-    AGG_TREES_QUERY='query AggWorkflowTrees($owner:String!,$name:String!,$head:String!,$base:String!){repository(owner:$owner,name:$name){head:object(expression:$head){oid ... on Tree{entries{name type oid}}} base:object(expression:$base){oid ... on Tree{entries{name type oid}}}}}'
-    gh_api graphql -f query="${AGG_TREES_QUERY}" -F owner="${gql_owner}" -F name="${gql_name}" -f head="${HEAD}:.github/workflows" -f base="refs/heads/${base}:.github/workflows" || stop server-enforcement-missing g0 client-only-fetch 1
-    ag_cands=$(mg_agg_pinned "${ag_cands}" "${OUT}") || stop server-enforcement-missing g0 client-only-fetch 1
+    fetch_wf_trees || stop server-enforcement-missing g0 client-only-fetch 1
+    ag_cands=$(mg_agg_pinned "${ag_cands}" "${wf_trees}") || stop server-enforcement-missing g0 client-only-fetch 1
     ag_sids=$(printf '%s' "${ag_cands}" | jq -c '[.[].suites[]] | unique') || stop server-enforcement-missing g0 client-only-fetch 1
     n_ag=$(printf '%s' "${ag_sids}" | jq 'length') || stop server-enforcement-missing g0 client-only-fetch 1
     # 候補が多いときは照会しない（壁時計の上限を守る）。除かないので client-only として止まる
@@ -454,6 +462,7 @@ fi
 # 集約 gate が代表する context: 宣言した gate が成立したら、covers に一致する同じ App・同じ suite・required に無い check-run を除く（宣言なしなら何も照会しない）。
 # gate の成立は除外前の全 check-run で見る。App ID は slug ごとに 1 回だけ引く。確かめられない gate は成立させず、除かないので client-only として止まる
 cov_dropped='[]'
+cov_ids='[]'
 if [ "${cov_json}" != '[]' ]; then
   cov_decl='[]'
   for slug in $(printf '%s' "${cov_json}" | jq -r '[.[].gate.app] | unique | .[]'); do
@@ -464,12 +473,19 @@ if [ "${cov_json}" != '[]' ]; then
       '$d + [$c[] | select(.gate.app == $s) | {gate: {app: .gate.app, context: .gate.context, id: $id}, covers}]') || stop server-enforcement-missing g0 client-only-fetch 1
   done
   cov_gates=$(cov_gate_suites "${rsc}" "${runs_all}" "${cov_decl}") || stop server-enforcement-missing g0 client-only-fetch 1
+  # gate の定義（needs・判定）は workflow にあるので、PR が .github/workflows を 1 つでも変えていたら（tree oid が base と違う・取れない）除外を一切しない
+  if [ "$(printf '%s' "${cov_gates}" | jq 'length')" -ge 1 ]; then
+    fetch_wf_trees || stop server-enforcement-missing g0 client-only-fetch 1
+    wf_same=$(mg_wf_tree_same "${wf_trees}") || stop server-enforcement-missing g0 client-only-fetch 1
+    [ "${wf_same}" = 1 ] || cov_gates='[]'
+  fi
   cov_res=$(cov_drop "${rsc}" "${runs_flat}" "${cov_gates}") || stop server-enforcement-missing g0 client-only-fetch 1
   runs_flat=$(printf '%s' "${cov_res}" | jq -c '.runs') || stop server-enforcement-missing g0 client-only-fetch 1
   cov_dropped=$(printf '%s' "${cov_res}" | jq -c '.dropped') || stop server-enforcement-missing g0 client-only-fetch 1
   # checks 段で外す名前は、除外前の全 check-run と status に除いていない同名が残らないものだけ（集約で除いた失敗の同名を隠さない）
   cov_all=$(cov_drop "${rsc}" "${runs_all}" "${cov_gates}") || stop server-enforcement-missing g0 client-only-fetch 1
   cov_kept_all=$(printf '%s' "${cov_all}" | jq -c '.runs') || stop server-enforcement-missing g0 client-only-fetch 1
+  cov_ids=$(printf '%s' "${cov_all}" | jq -c '.ids') || stop server-enforcement-missing g0 client-only-fetch 1
   cov_dropped=$(cov_checks_names "${cov_dropped}" "${cov_kept_all}" "${SNAP_STS}") || stop server-enforcement-missing g0 client-only-fetch 1
   cr_names=$(printf '%s' "${runs_flat}" | jq -c '[.[].name]' 2>/dev/null) || stop server-enforcement-missing g0 client-only-fetch 1
 fi
@@ -534,8 +550,16 @@ fi
 accept_rc=255
 if [ "${ck_ok}" = 0 ] && [ "${RC}" -ne 8 ]; then stop checks-not-green checks checks-fetch 1; fi
 ck_states=${OUT}
-# G0 で実際に除いた名前の行だけを外す（covers を当て直さない。required の context は G0 が除いていないので残る）
-[ "${ck_cov}" = 0 ] || ck_states=$(cov_checks_filter "${OUT}" "${cov_dropped}") || stop checks-not-green checks checks-fetch 1
+# G0 で除いた名前の行だけを外す（covers を当て直さない。required の context は G0 が除いていないので残る）。行は名前しか持たないので、
+# gh pr checks の後に check-run と status を取り直し、その名前の check-run が全部 G0 で除いたもの（id で照合）で、同名の status も無い名前に限る。
+# check-run と status は消えないので、後から取った集合は gh pr checks が見た行を含む（G0 の後に別 suite・別 App で増えた同名の行は外さない）
+if [ "${ck_cov}" = 1 ]; then
+  ck_rows=${OUT}
+  gate_snapshot 1 0 || stop checks-not-green checks checks-fetch 1
+  [ "${SNAP_HEAD}" = "${HEAD}" ] || stop head-moved checks head-changed
+  ck_names=$(cov_checks_confirm "${cov_dropped}" "${cov_ids}" "${SNAP_RUNS}" "${SNAP_STS}") || stop checks-not-green checks checks-fetch 1
+  ck_states=$(cov_checks_filter "${ck_rows}" "${ck_names}") || stop checks-not-green checks checks-fetch 1
+fi
 counts=$(mg_checks_counts "${ck_states}") || stop checks-not-green checks checks-fetch 1
 # shellcheck disable=SC2086
 set -- ${counts}

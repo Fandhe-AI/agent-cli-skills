@@ -142,16 +142,10 @@ mg_agg_cands() {
     | unique'
 }
 
-# $1 = mg_agg_cands の結果、$2 = GraphQL（AggWorkflowTrees）の応答。次の全部を満たす組だけの配列。
-#   (d) HEAD と base 先端の .github/workflows ディレクトリの tree oid が 40 桁 16 進で一致する（PR が .github/workflows 配下を 1 つも変えていない。reusable workflow の呼び出し先も含めて固定する）。取れない・一致しないなら全組を落とす
-#   (b)(c) HEAD と base の直下の宣言 path のファイルが blob で、blob sha が宣言の sha と一致する（(d) が成り立てば (b) と (c) は同値だが、述語ごとに検査できるよう残す）
-# 直下のファイル（サブディレクトリの下は Actions が読まない）で type が blob のものだけを見る。ディレクトリ・ファイルが無い（null）、blob でない、oid が無い（null）ものは一致しない（空として扱う）。
-# errors・応答の形の崩れ・想定外の型（entries が配列でない・oid が文字列でない等）は非ゼロ（判定不能）
-mg_agg_pinned() {
-  printf '%s' "$2" | jq -ce --argjson c "$1" '
-    def oids($t; $n):
-      if $t == null then []
-      else [($t.entries // [])[] | select(type == "object" and .type == "blob" and .name == $n) | .oid] end;
+# AggWorkflowTrees の応答の共通定義（mg_agg_pinned と mg_wf_tree_same が共有する）。wf_repo は errors・形の崩れを error にして .data.repository を返し、
+# wf_same($r) は HEAD と base の .github/workflows の tree oid が 40 桁 16 進で一致するか（取れない null は不一致）
+# shellcheck disable=SC2016  # jq の変数（$t・$r 等）はシェルで展開しない
+MG_WF_TREE_DEFS='
     def treeoid($t):
       if $t == null then null
       elif ($t | type) != "object" then error("shape")
@@ -159,15 +153,37 @@ mg_agg_pinned() {
       elif ($t.oid // null) == null then null
       elif ($t.oid | type) != "string" then error("shape")
       else $t.oid end;
-    if ((.errors // null) != null or (.data.repository | type) != "object" or (.data.repository | has("head") and has("base") | not) or ($c | type) != "array") then error("shape") else . end
-    | .data.repository as $r
-    | treeoid($r.head) as $ho | treeoid($r.base) as $bo
-    | if ($ho != null and $ho == $bo and ($ho | test("\\A[0-9a-f]{40}\\z"))) then
+    def wf_repo:
+      if ((.errors // null) != null or (.data.repository | type) != "object" or (.data.repository | has("head") and has("base") | not)) then error("shape") else .data.repository end;
+    def wf_same($r):
+      treeoid($r.head) as $ho | treeoid($r.base) as $bo
+      | if ($ho != null and $ho == $bo and ($ho | test("\\A[0-9a-f]{40}\\z"))) then true else false end;
+'
+
+# $1 = mg_agg_cands の結果、$2 = GraphQL（AggWorkflowTrees）の応答。次の全部を満たす組だけの配列。
+#   (d) HEAD と base 先端の .github/workflows ディレクトリの tree oid が 40 桁 16 進で一致する（PR が .github/workflows 配下を 1 つも変えていない。reusable workflow の呼び出し先も含めて固定する）。取れない・一致しないなら全組を落とす
+#   (b)(c) HEAD と base の直下の宣言 path のファイルが blob で、blob sha が宣言の sha と一致する（(d) が成り立てば (b) と (c) は同値だが、述語ごとに検査できるよう残す）
+# 直下のファイル（サブディレクトリの下は Actions が読まない）で type が blob のものだけを見る。ディレクトリ・ファイルが無い（null）、blob でない、oid が無い（null）ものは一致しない（空として扱う）。
+# errors・応答の形の崩れ・想定外の型（entries が配列でない・oid が文字列でない等）は非ゼロ（判定不能）
+mg_agg_pinned() {
+  printf '%s' "$2" | jq -ce --argjson c "$1" "${MG_WF_TREE_DEFS}"'
+    def oids($t; $n):
+      if $t == null then []
+      else [($t.entries // [])[] | select(type == "object" and .type == "blob" and .name == $n) | .oid] end;
+    if ($c | type) != "array" then error("shape") else . end
+    | wf_repo as $r
+    | if wf_same($r) then
         [ $c[] | . as $e | ($e.path | ltrimstr(".github/workflows/")) as $n
           | select(($n | contains("/") | not)
               and (oids($r.head; $n) | index($e.sha) != null)
               and (oids($r.base; $n) | index($e.sha) != null)) ]
       else [] end'
+}
+
+# $1 = GraphQL（AggWorkflowTrees）の応答。mg_agg_pinned の (d) と同じ判定で、HEAD と base 先端の .github/workflows の tree oid が 40 桁 16 進で一致すれば 1、
+# 取れない（null）・一致しないなら 0 を出す（--covered-checks の除外の前提 = PR が .github/workflows 配下を 1 つも変えていない）。errors・形の崩れは非ゼロ（判定不能）
+mg_wf_tree_same() {
+  printf '%s' "$1" | jq -er "${MG_WF_TREE_DEFS}"'wf_repo as $r | if wf_same($r) then "1" else "0" end' 2>/dev/null
 }
 
 # $1 = actions/runs?check_suite_id= の応答。判定に要る項目だけの行 {n: total_count, r: [{p: path, e: event, h: head_sha}]} へ畳む。形の崩れは非ゼロ（判定不能）
