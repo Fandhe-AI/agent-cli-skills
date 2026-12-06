@@ -4214,3 +4214,96 @@ test('(bb3) latest の nodes に null（削除・アクセス不可の issue）�
     } finally { cleanup(ctx) }
   }
 })
+
+// ---- Cursor Bugbot の指摘（照合・紐付けの再読込）----
+
+test('(bb4) spec が送信時と違うと止める案内は、再実行が照合・再送する前提の文面（lost の案内）を出さない', () => {
+  const ctx = setup(newDb({ fail: { graphqlLost: [1] } }))
+  try {
+    assert.equal(run(ctx, { spec: LEAF_SPEC() }).status, 3)
+    patchDb(ctx, (d) => { d.fail = {} })
+    const changed = LEAF_SPEC()
+    changed.children[0].title = 'feat: A 改'
+    const r = run(ctx, { spec: changed })
+    assert.equal(r.status, 3, r.stderr)
+    assert.match(r.stderr, /送信時の c0 の要素/)
+    assert.match(r.stderr, /spec を送信時のものに戻してから再実行/)
+    // この経路は走査も再送もしない。何も足さずに再実行しても同じ失敗になり、送信中の記録を消せば二重に作る
+    assert.ok(!/何も足さずに同じ spec と状態ファイルで再実行すると/.test(r.stderr), `照合・再送を約束する案内が出た: ${r.stderr}`)
+    assert.ok(!/何も足さずに再実行する/.test(r.stderr), `何も足さずの再実行を勧める案内が出た: ${r.stderr}`)
+    assert.equal(mutations(ctx).length, 1, '再送した')
+    assert.ok(existsSync(INFLIGHT_OF(ctx)), '送信中の記録は残す')
+  } finally { cleanup(ctx) }
+})
+
+test('(bb5) 走査の上限（ページ数）を超える件数の作成の途中で応答を失っても、再実行の照合は直前までに記録した番号を floor にして先頭のページで見つけ、二重に作らない', () => {
+  // 走査の上限は 10 ページ（500 件）。520 件の作成は時間がかかるので、上限を 1 ページ（50 件）にした複製で、60 件の作成の 6 回目の応答を失う
+  const spec = { phase: { ...PHASE }, children: Array.from({ length: 60 }, (_, i) => node(`feat: 葉 ${i}`)) }
+  const ctx = setup(newDb({ fail: { graphqlLost: [6] } }))
+  try {
+    const mdir = join(ctx.dir, 'mut')
+    mkdirSync(mdir)
+    const src = readFileSync(SCRIPT, 'utf8')
+    assert.ok(/^SCAN_PAGES_MAX=10$/m.test(src), '前提: 走査の上限の定義が見つからない')
+    const script = withLib(mdir)
+    writeFileSync(script, src.replace(/^SCAN_PAGES_MAX=10$/m, 'SCAN_PAGES_MAX=1'), { mode: 0o755 })
+    const first = run(ctx, { spec, script })
+    assert.equal(first.status, 3, first.stderr)
+    const inflight = JSON.parse(readFileSync(INFLIGHT_OF(ctx), 'utf8'))
+    assert.equal(inflight.keys.length, 10)
+    assert.ok(inflight.floor >= 540, `floor が起動時の最新の番号のまま（走査が今回作った全件に及ぶ）: ${inflight.floor}`)
+    // 再実行は照合と残りの作成までを見る。紐付けの時間を省くため、node id の読み取りの失敗で止める
+    patchDb(ctx, (d) => { d.fail = { lookupFail: true } })
+    const again = run(ctx, { script })
+    assert.equal(again.status, 3, again.stderr)
+    assert.ok(!/走査が上限|判断できません/.test(again.stderr), `照合が走査の上限で止まった: ${again.stderr}`)
+    assert.match(again.stderr, /node id・sub-issues を取得できません/, '作成まで進んでいない')
+    assert.equal(db(ctx).count.scan, 1, '照合の走査は 1 ページ')
+    noDuplicates(db(ctx))
+    assert.equal(Object.keys(db(ctx).issues).length, 62)
+  } finally { cleanup(ctx) }
+})
+
+test('(bb6) 紐付けの再読込が REST で親を読み直す gh（stdin を読む）でも、後続のバッチを飛ばさず全件を紐付ける', () => {
+  for (const bash of BASHES) {
+    // 再利用する Phase 親（#1002）に既存の子が 101 件あり、sub-issues は先頭 100 件に収まらず REST の全ページ読みになる
+    const base = treeWithPhases(5, 2)
+    base.links[1002] = []
+    for (let j = 0; j < 101; j++) {
+      base.issues[1100 + j] = { number: 1100 + j, title: `feat: 既存の子 ${j}`, body: '', labels: ['phase:1'], milestone: null, state: 'open' }
+      base.links[1002].push(1100 + j)
+    }
+    base.fail = { linkLost: [1] }
+    const ctx = setup(base)
+    try {
+      drainStdinGh(ctx)
+      const many = { phase: { ...PHASE }, children: Array.from({ length: 12 }, (_, i) => node(`feat: 葉 ${i}`)) }
+      const r = run(ctx, { spec: many, bash })
+      assert.equal(r.status, 0, `[${bash}] ${r.stderr}`)
+      assert.ok(restSubsGets(ctx).length > 0, '前提: 再読込が REST を呼んでいない')
+      const d = db(ctx)
+      assert.deepEqual(d.links[1002].slice(101), many.children.map((c) => num(d, c.title)), `[${bash}] 後続のバッチが紐付いていない`)
+    } finally { cleanup(ctx) }
+  }
+})
+
+test('(bb7) 紐付け対象の sub-issues に null のノード（削除・アクセス不能な issue）があっても、飛ばして紐付ける。null 以外の不正は従来どおり exit 3', () => {
+  const repoObj = { nameWithOwner: 'o/r' }
+  const ctx = setup(treeWithPhases(5, 2))
+  try {
+    patchDb(ctx, (d) => { d.links[1002] = [1003]; d.lookupRaw = { 1002: { subIssues: { pageInfo: { hasNextPage: false }, nodes: [null, { number: 1003, repository: repoObj }] } } } })
+    const r = run(ctx, { spec: LEAF_SPEC() })
+    assert.equal(r.status, 0, r.stderr)
+    const d = db(ctx)
+    assert.deepEqual(d.links[1002], [1003, num(d, 'feat: A'), num(d, 'feat: B')])
+  } finally { cleanup(ctx) }
+  for (const [name, bad] of [['要素が文字列', 'x'], ['番号が無い', { repository: repoObj }], ['repository が無い', { number: 1003 }]]) {
+    const ctx2 = setup(treeWithPhases(5, 2))
+    try {
+      patchDb(ctx2, (d) => { d.lookupRaw = { 1002: { subIssues: { pageInfo: { hasNextPage: false }, nodes: [null, bad] } } } })
+      const r = run(ctx2, { spec: LEAF_SPEC() })
+      assert.equal(r.status, 3, `${name}: ${r.stderr}`)
+      assert.equal(linkedPairs(db(ctx2)), 0, `${name}: 紐付けを送った`)
+    } finally { cleanup(ctx2) }
+  }
+})
