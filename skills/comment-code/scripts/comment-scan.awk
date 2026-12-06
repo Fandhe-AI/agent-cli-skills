@@ -94,7 +94,7 @@ function cnt(str, d,  t) { t = str; return gsub(d, "", t) }
 # バッククォートの数。js 系は \` をエスケープとして除き、正規表現リテラルの中も数えない（Go の raw string にエスケープは無い）。
 function ticks(line,  t) { t = (ext == "go") ? line : norx(line); if (ext != "go") gsub(/\\./, "", t); return cnt(t, "`") }
 # js 系の行から正規表現リテラルを除く。`/` の直前（空白を除く）が同じ行の ( , = : [ & | ? { ; のときだけ正規表現とみなし（行頭は前の行の式の続きかもしれないので除かない）、
-# 正規表現と決められない / か同じ行で閉じない / があれば、そこから行末までは除かない。文字列とテンプレート（bt なら行頭はテンプレートの中）は読み飛ばし、// 以降はそのまま残す。
+# 正規表現と決められない / か同じ行で閉じない / か閉じない引用符があれば、その行は何も除かない。文字列とテンプレート（bt なら行頭はテンプレートの中）は読み飛ばし、// 以降はそのまま残す。
 function norx(line,  n, i, j, c, s, k, pv, out, st) {
   n = length(line); s = bt ? "`" : ""; pv = ""; out = ""; st = 1
   for (i = 1; i <= n; i++) {
@@ -107,7 +107,7 @@ function norx(line,  n, i, j, c, s, k, pv, out, st) {
     c = substr(line, i + 1, 1)
     if (c == "/") break
     if (c == "*") { j = index(substr(line, i + 2), "*/"); if (!j) break; i += j + 2; continue }
-    if (pv == "" || !index("(,=:[&|?{;", pv)) break
+    if (pv == "" || !index("(,=:[&|?{;", pv)) return line
     for (j = i + 1; j <= n; j++) {
       c = substr(line, j, 1)
       if (c == "\\") j++
@@ -116,11 +116,11 @@ function norx(line,  n, i, j, c, s, k, pv, out, st) {
       else if (c == "/") break
     }
     k = 0
-    if (j > n) break
+    if (j > n) return line
     while (j < n && substr(line, j + 1, 1) ~ /[a-z]/) j++
     out = out substr(line, st, i - st); st = j + 1; i = j; pv = "x"
   }
-  return out substr(line, st)
+  return (s == "\"" || s == "\047") ? line : out substr(line, st)
 }
 function add(c, line) { N++; txt[N] = line; cls[N] = c; brk[N] = 0 }
 function body(s) { sub(/^[[:space:]]*(\/\/[\/!]?|\/\*[*!]?|\*|#|"""|''')[[:space:]]?/, "", s); return s }
