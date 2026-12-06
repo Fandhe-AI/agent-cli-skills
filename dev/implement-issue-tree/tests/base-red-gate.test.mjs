@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { availableBashes, expectedSha256, inputSha256, makeEnvelope, nonceOf, toolExists } from './lib/signed-output.mjs'
 import { createObserveStubPages as createObserveStub } from './lib/gh-observe-stub.mjs'
 import { BASE_ARGS, driverPart, importDefinitions, runScript } from './lib/stub-run.mjs'
+import { savedStateOverride } from './lib/saved-state.mjs'
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'implement-issue-tree', 'scripts')
 const SCRIPT = join(SCRIPTS, 'observe-pr.sh')
@@ -24,7 +25,7 @@ const LIB = join(SCRIPTS, 'lib', 'observe-checks-lib.sh')
 const jq = toolExists('jq')
 const HEAD = 'a1'.repeat(20)
 
-const m = await importDefinitions(['classifyFailedChecks', 'noteFailedChecks', 'forgetFailedChecks', 'baseRedBlockedReason', 'BASE_RED_MIN_PRS', 'observeInputText', 'observeCommand', 'stopNote'], 'base-red-gate')
+const m = await importDefinitions(['classifyFailedChecks', 'noteFailedChecks', 'forgetFailedChecks', 'seedFailedChecks', 'baseRedBlockedReason', 'BASE_RED_MIN_PRS', 'observeInputText', 'observeCommand', 'stopNote'], 'base-red-gate')
 
 const cr = (id, name, status, conclusion = null, app = 1) => ({ id, name, status, conclusion, app: { id: app } })
 const st = (id, context, state) => ({ id, context, state })
@@ -106,7 +107,7 @@ test('noteFailedChecks: 同じ名前が 2 件以上の PR で落ちたら返す�
   m.forgetFailedChecks(map, 1001)
   assert.deepEqual(m.noteFailedChecks(map, 1003, ['audit deps']), ['audit deps'], '1002 と 1003')
   assert.deepEqual(m.noteFailedChecks(map, 1004, ['lint']), ['lint'], '1002 と 1004')
-  assert.match(m.baseRedBlockedReason(1002, { checks: ['audit deps'], prs: [1001, 1002] }), /PR #1002 で失敗したチェック（audit deps）は、同じランの 2 件の PR（#1001, #1002）で落ちている。base 側の失敗とみて、fix を起動せず停止した/)
+  assert.match(m.baseRedBlockedReason(1002, { checks: ['audit deps'], prs: [1001, 1002] }), /PR #1002 で失敗したチェック（audit deps）は、このランと前のランで合わせて 2 件の PR（#1001, #1002）で落ちている。base 側の失敗とみて、fix を起動せず停止した/)
 })
 
 test('observeInputText / observeCommand: failed-checks は追加の行を持たない', () => {
@@ -220,4 +221,92 @@ test('結合: 先に落ちた PR が直った（ready）後に、別の PR が�
   assert.equal(fixes[3], 1, '#3 は fix へ進む')
   assert.equal(result.baseRed, null)
   assert.notEqual(entry(result, 3).strandedKind, 'base-red')
+})
+
+test('結合: CI が通ったうえで未解決スレッドだけが残る PR（unresolved-comments）も集計から外す。後の PR の自前の失敗を base 側の失敗とみない', async () => {
+  // 直列: #2 が落ちる → fix → CI が通ったがスレッドが未解決（unresolved-comments）→ fix → 打ち切り。続いて #3 が同じ名前で落ちる → fix が呼ばれる
+  const thread = { threadId: 'T1', text: '指摘', url: 'https://github.com/o/r/pull/1002#discussion_r1' }
+  const { result, fixes } = await runTree({
+    parallel: 1,
+    leaves: [2, 3],
+    monitor: (n, k) => (n === 2 ? (k === 1 ? failingMonitor() : k === 2 ? { state: 'unresolved-comments', summary: '未解決', unresolvedComments: [thread] } : { state: 'blocked', blockedReason: 'quality', summary: '打ち切り' })
+      : k === 1 ? failingMonitor() : { state: 'blocked', blockedReason: 'quality', summary: '打ち切り' }),
+  })
+  assert.equal(fixes[2], 2, '#2 は失敗の fix とスレッドの fix')
+  assert.equal(fixes[3], 1, '#3 は fix へ進む（#2 の古い失敗を数えない）')
+  assert.equal(result.baseRed, null)
+  assert.notEqual(entry(result, 3).strandedKind, 'base-red')
+})
+
+test('seedFailedChecks: 開いている issue の blocked・base-red の記録だけを読み戻す。安全でない名前・型の崩れ・他の分類は読まない', () => {
+  const saved = {
+    2: { status: 'blocked', strandedKind: 'base-red', pr: 1002, baseRedChecks: ['audit deps', 'bad;name', 5, 'lint'] },
+    3: { status: 'blocked', strandedKind: 'fix-budget-exhausted', pr: 1003, baseRedChecks: ['audit deps'] },
+    4: { status: 'monitoring', strandedKind: 'base-red', pr: 1004, baseRedChecks: ['audit deps'] },
+    5: { status: 'blocked', strandedKind: 'base-red', pr: 0, baseRedChecks: ['audit deps'] },
+    6: { status: 'blocked', strandedKind: 'base-red', pr: 1006, baseRedChecks: 'audit deps' },
+    7: { status: 'blocked', strandedKind: 'base-red', pr: 1007, baseRedChecks: ['audit deps'] },
+    8: { status: 'blocked', strandedKind: 'base-red', pr: 1008 },
+  }
+  const map = new Map()
+  m.seedFailedChecks(map, saved, [2, 3, 4, 5, 6, 8, 9])
+  assert.deepEqual([...map].map(([k, v]) => [k, [...v]]).sort(), [['audit deps', [1002]], ['lint', [1002]]], '7 は閉じた issue（openIssues に無い）')
+  assert.deepEqual(m.noteFailedChecks(map, 1003, ['audit deps']), ['audit deps'], '読み戻した 1002 と合わせて 2 件')
+  m.seedFailedChecks(map, undefined, [2])
+})
+
+// 保存済みの base-red の PR（前のランで止めた分）を引き継ぐ。blocked は次のランで monitoring から再開し、fixCount は残る
+const redSaved = (extra = {}) => ({ type: 'implement', status: 'blocked', pr: 0, branch: 'feat/0-x', fixCount: 0, strandedKind: 'base-red', baseRedChecks: ['audit deps'], ...extra })
+const savedRed = (issues) => Object.fromEntries(issues.map((n) => [n, redSaved({ pr: 1000 + n, branch: `feat/${n}-x` })]))
+async function runResume({ saved, leaves, monitor }) {
+  const observed = []
+  const fixes = {}
+  const monitorCalls = {}
+  const override = savedStateOverride(saved)
+  const out = await runScript({
+    args: { ...BASE_ARGS, parallel: 1 },
+    leaves,
+    override: (label, opts, prompt) => {
+      const s = override(label, prompt)
+      if (s !== undefined) return s
+      const n = Number(/#(\d+)/.exec(label)?.[1])
+      if (label.startsWith('merge:failed-checks:#')) {
+        observed.push(n)
+        return failedChecksReply(prompt, ['audit deps'])
+      }
+      if (label.startsWith('merge:#')) {
+        monitorCalls[n] = (monitorCalls[n] ?? 0) + 1
+        return failingMonitor()
+      }
+      if (label.startsWith('fix:#')) {
+        fixes[n] = (fixes[n] ?? 0) + 1
+        return { pushed: true, summary: 'fix', worktreePath: `/repo/wt/f${n}-${fixes[n]}` }
+      }
+      return undefined
+    },
+  })
+  return { ...out, observed, fixes }
+}
+
+test('結合: 前のランで base-red として止めた PR が別にあれば、再開した PR は 1 件目の観測でも fix を呼ばずに blocked（base-red）のまま止まる', async () => {
+  const { result, fixes, observed, calls } = await runResume({ saved: savedRed([2, 3]), leaves: [2, 3] })
+  assert.deepEqual(fixes, {}, 'fix を 1 回も呼ばない（fixCount を使わず failed にならない）')
+  assert.deepEqual(observed, [2, 3])
+  for (const n of [2, 3]) {
+    const e = entry(result, n)
+    assert.equal(e.status, 'blocked', JSON.stringify(e))
+    assert.equal(e.strandedKind, 'base-red')
+  }
+  assert.ok(calls.some((c) => c.opts.label === 'state:update:#2' && c.prompt.includes('"strandedKind":"base-red"') && c.prompt.includes('"baseRedChecks":["audit deps"]')), '止めた PR のチェック名を状態ファイルへ書く')
+})
+
+test('結合: 前のランで止めた PR が 1 件だけなら、再開した PR は単独とみなして従来どおり fix へ進む（止める向きにだけ働く）', async () => {
+  const { fixes } = await runResume({ saved: savedRed([2]), leaves: [2] })
+  assert.ok(fixes[2] >= 1)
+})
+
+test('結合: 保存済みの分類が base-red でない PR は引き継がない', async () => {
+  const saved = { ...savedRed([2]), 3: redSaved({ pr: 1003, branch: 'feat/3-x', strandedKind: 'fix-budget-exhausted' }) }
+  const { fixes } = await runResume({ saved, leaves: [2, 3] })
+  assert.ok(fixes[2] >= 1, '#3 は base-red として数えない')
 })

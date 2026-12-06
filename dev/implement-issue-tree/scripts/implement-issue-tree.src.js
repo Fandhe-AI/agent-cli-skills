@@ -3675,7 +3675,7 @@ async function loadState() {
   }
 }
 
-// --- 残った open の PR（strandedPrs）--- ラン終了時に、PR を持ったまま merged / closed にならなかった issue を、止まった理由の分類つきで返す。分類は終端で状態ファイルの項目に固定語彙の 1 欄（strandedKind）として書き、次のランからも読める。自由文（チェック名・URL・理由）は欄にせず note と返却値だけに載せる（読込の照合を壊さない）。
+// --- 残った open の PR（strandedPrs）--- ラン終了時に、PR を持ったまま merged / closed にならなかった issue を、止まった理由の分類つきで返す。分類は終端で状態ファイルの項目に固定語彙の 1 欄（strandedKind）として書き、次のランからも読める。自由文（URL・理由。チェック名も base-red の終端が書く baseRedChecks〔安全な形の名前 5 件まで〕を除く）は欄にせず note と返却値だけに載せる（読込の照合を壊さない）。
 // base-red = base 側の失敗とみたチェックで止めた / out-of-scope-threads = 未解決が fix の対象外の記録だけ / fix-budget-exhausted = fix の回数の上限 / observe-failed = 観測の失敗が続いた。それ以外は other。
 const STRANDED_KINDS = ['base-red', 'out-of-scope-threads', 'fix-budget-exhausted', 'observe-failed']
 const STRANDED_KIND_TEXT = { 'base-red': 'base 側の失敗', 'out-of-scope-threads': '対象外と記録したスレッドだけが未解決', 'fix-budget-exhausted': 'fix の回数の上限', 'observe-failed': '観測の失敗', other: 'その他' }
@@ -5993,8 +5993,8 @@ const observeFixOverlap = (item, prNumber, from) =>
   observeGate(item, { mode: 'fix-overlap', pr: prNumber, from }, 'fix-overlap', '同じ行への指摘', FIX_OVERLAP_PAYLOAD_SCHEMA, (raw, n, sha) => classifyFixOverlap(raw, n, sha))
 
 // --- base 側の失敗のゲート --- base（依存の advisory・base の CI 設定等）で落ちるチェックは PR の fix では直せず、fix が回数の上限まで空回りして全 PR が止まる。monitor が needs-fix で失敗したチェックを申告した（または base 側の失敗を疑った）ときだけ、fix の前に observe-pr.sh --mode failed-checks の署名済み封筒で不合格の名前を取り、
-// 同じランで同じ名前のチェックが BASE_RED_MIN_PRS 件以上の PR で落ちたら base 側の失敗とみて、fix を起動せず blocked（分類 base-red。fixCount を使わない）で止め、ランの新規着手を控える（baseRedHold。halt とは別で、同じランで monitor が ready を観測したら解除する）。
-// 名前は封筒の値だけを数える（monitor の申告は起動の合図だけ）。無関係な 2 PR が同じ名前のチェック（lint・test 等）をそれぞれの変更で落とした場合も一致する（誤検知）。止める向きにしか働かず、blocked は次のランで monitoring から再開する。誤検知が続くなら args.baseRedGate: false で無効にする。観測できなければゲートを飛ばして従来どおり fix へ進む。
+// 同じランで同じ名前のチェックが BASE_RED_MIN_PRS 件以上の PR で落ちたら base 側の失敗とみて、fix を起動せず blocked（分類 base-red。fixCount を使わない）で止め、ランの新規着手を控える（baseRedHold。halt とは別で、同じランで monitor が CI の通過〔ready・unresolved-comments〕を観測したら解除する）。
+// 名前は封筒の値だけを数える（monitor の申告は起動の合図だけ）。無関係な 2 PR が同じ名前のチェック（lint・test 等）をそれぞれの変更で落とした場合も一致する（誤検知）。止める向きにしか働かず、blocked は次のランで monitoring から再開する（止めた PR のチェック名は状態ファイルの baseRedChecks に残し、次のランの最初の PR も単独とみなさず fix を呼ばない）。誤検知が続くなら args.baseRedGate: false で無効にする。観測できなければゲートを飛ばして従来どおり fix へ進む。
 const BASE_RED_MIN_PRS = 2
 const FAILED_CHECKS_PAYLOAD_SCHEMA = {
   type: 'object',
@@ -6029,8 +6029,21 @@ function noteFailedChecks(map, pr, names) {
 function forgetFailedChecks(map, pr) {
   for (const set of map.values()) set.delete(pr)
 }
+// 前のランで base 側の失敗とみて止めた PR（blocked・分類 base-red・保存済みの baseRedChecks）を、名前ごとの PR 集合へ読み戻す。次のランの最初の PR が単独の観測で 1 件に数えられて fix を呼ばないための引き継ぎで、止める向きにしか働かない（名前は安全な形のものだけ。open の issue の記録だけを読む）。
+// 再開した PR の分は noteFailedChecks の観測で置き換わり、CI が通った PR は forgetFailedChecks で外れる
+function seedFailedChecks(map, saved, openIssues) {
+  for (const n of openIssues) {
+    const r = saved?.[String(n)]
+    if (!r || r.status !== 'blocked' || r.strandedKind !== 'base-red' || !isInt(r.pr) || r.pr <= 0 || !Array.isArray(r.baseRedChecks)) continue
+    for (const nm of r.baseRedChecks.slice(0, 5)) {
+      if (!isStr(nm) || !FAILED_CHECK_NAME_RE.test(nm)) continue
+      if (!map.has(nm)) map.set(nm, new Set())
+      map.get(nm).add(r.pr)
+    }
+  }
+}
 function baseRedBlockedReason(prNumber, red) {
-  return `PR #${prNumber} で失敗したチェック（${red.checks.join(', ')}）は、同じランの ${red.prs.length} 件の PR（${prRefs(red.prs)}）で落ちている。base 側の失敗とみて、fix を起動せず停止した（fix の回数は使わない。このランの新規着手も控える）。`
+  return `PR #${prNumber} で失敗したチェック（${red.checks.join(', ')}）は、このランと前のランで合わせて ${red.prs.length} 件の PR（${prRefs(red.prs)}）で落ちている。base 側の失敗とみて、fix を起動せず停止した（fix の回数は使わない。このランの新規着手も控える）。`
     + `base（${baseBranch}）の CI を直してから同じ args で再実行する。PR ごとの変更による失敗なら args.baseRedGate: false で再実行する`
 }
 const observeFailedChecks = (item, prNumber) =>
@@ -7619,8 +7632,9 @@ let consecutiveFailures = 0
 // consecutiveFailures が最後に 0 へリセットされた「世代」。外部完了回復時の failure 減算は同一世代のみに限る（Issue #442 codex/Bugbot: 世代を見ない一律デクリメントは別世代の failure で現行カウントまで削り halt 検知が弱まる）。
 let failureEpoch = 0
 let halted = null
-// base 側の失敗のゲート（根拠は BASE_RED_MIN_PRS 付近のコメント）。failedCheckPrs = 名前 → 落ちた PR の集合（このランの封筒の値だけ）。baseRedHold = 新規着手を控えている間の { checks, prs }（null なら控えない）。baseRedReport = 最後に検出した { checks, prs }（返却値用。解除後も残す）
+// base 側の失敗のゲート（根拠は BASE_RED_MIN_PRS 付近のコメント）。failedCheckPrs = 名前 → 落ちた PR の集合（このランの封筒の値と、前のランで base-red として止めた PR の保存値〔seedFailedChecks〕だけ）。baseRedHold = 新規着手を控えている間の { checks, prs }（null なら控えない）。baseRedReport = 最後に検出した { checks, prs }（返却値用。解除後も残す）
 const failedCheckPrs = new Map()
+seedFailedChecks(failedCheckPrs, savedItems, tree.nodes.filter((x) => x.state === 'open').map((x) => x.number))
 let baseRedHold = null
 let baseRedReport = null
 
@@ -7796,9 +7810,10 @@ async function runImplement(item) {
     logItem(item, `状態ファイルの branch が不正または空のため monitoring 再開せず impl から実行する`)
   }
   // 保存済み fixCount は monitor ループからの正常再開時のみ引き継ぐ。impl からやり直す場合は新 PR のため 0 にリセット（旧 fixCount を引き継ぐと fix が走る前に上限到達しうる）。
+  // 上限（maxFixes）では切り詰めない: 消費済みの回数は保持し、追加の fix の可否は fixCount >= maxFixes の比較だけで決める（上限を下げて再開してから戻しても、消費済みの回数は戻らない）。
   const savedFixCount =
     isResumeFromMonitoring && isInt(saved.fixCount)
-      ? Math.min(Math.max(saved.fixCount, 0), maxFixes)
+      ? Math.max(saved.fixCount, 0)
       : 0
   // fixCount と同じ理由で base 取り込み回数（baseMergeCount）も正常再開時のみ引き継ぐ（Issue #441。独立予算のため fixCount とは別に永続化・クランプする）。
   const savedBaseMergeCount =
@@ -8622,7 +8637,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
     // cleanupWorktree は指定しない（デバッグ・手動再開用に残す）。lastUnresolvedComments / outOfScopeSeen も永続化し、再開時の復元・重複加算防止に使う（Issue #82 / #141）。 optinFixState も含める（PR #503 3 巡目 Bugbot Medium: 従来この終端 updateState は fixCount/baseMergeCount のみを永続化しており、fix 実行後だが monitor 起動前に別経路で
     // 終端したラウンドの optinFixState が失われ得た）。lastFixOptin が null（宣言なし・fix 未実施）のときは undefined を渡し、既存の optinFixState をそのまま保持する（省略キーは updateState のオブジェクトマージで上書きされない）。unbound も引き継ぎ、fail-closed の強制不合格状態が終端経路でも失われないようにする（combineOptinRecordGate 参照）。
     if (strandedKind) strandedDetail.set(item.number, { kind: strandedKind, ...detail })
-    const terminalWriteOk = await updateState(item.number, { status: terminalStatus, pr: impl.prNumber, fixCount, baseMergeCount, note: reason, strandedKind, outOfScopeLog, outOfScopeSeen: [...seenOutOfScopeThreadIds].slice(0, OUT_OF_SCOPE_SEEN_MAX), lastUnresolvedInfo, lastUnresolvedComments, pathRounds: { pr: impl.prNumber, entries: pathRounds }, optinFixState: lastFixOptin ? { attempted: true, runs: lastFixOptin.runs, headSha: lastFixOptin.headSha, unbound: lastFixOptin.unbound === true } : undefined })
+    const terminalWriteOk = await updateState(item.number, { status: terminalStatus, pr: impl.prNumber, fixCount, baseMergeCount, note: reason, strandedKind, ...(strandedKind === 'base-red' ? { baseRedChecks: arr(detail.checks).slice(0, 5) } : {}), outOfScopeLog, outOfScopeSeen: [...seenOutOfScopeThreadIds].slice(0, OUT_OF_SCOPE_SEEN_MAX), lastUnresolvedInfo, lastUnresolvedComments, pathRounds: { pr: impl.prNumber, entries: pathRounds }, optinFixState: lastFixOptin ? { attempted: true, runs: lastFixOptin.runs, headSha: lastFixOptin.headSha, unbound: lastFixOptin.unbound === true } : undefined })
     // この choke point は元々戻り値を確認していなかった（挙動は変えない: リトライや追加の fail-closed 分岐は入れない）。書込み失敗自体は稀だが、気づかず放置されると次回実行が古い状態から再開して混乱を招くため、少なくともログで可視化する（PR #503 3 巡目後のセキュリティ監査 Low 指摘）。
     if (!terminalWriteOk) {
       warnItem(item, `終端状態（${terminalStatus}）の状態ファイル永続化に失敗した（次回は古い状態から再開し得る）`)
@@ -8772,9 +8787,10 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
         lastUnresolvedComments = normalizeUnresolvedComments(m.unresolvedComments)
       }
     }
-    // monitor が ready（CI 全 green）を観測したら、その PR を名前の集計から外す（直った PR を数え続けない）。控えが立っていれば解除し、集計を数え直す
-    if (lastState === 'ready' && !seededConflictRound) forgetFailedChecks(failedCheckPrs, impl.prNumber)
-    if (lastState === 'ready' && !seededConflictRound && baseRedHold) {
+    // monitor が CI 全 green を観測したら（ready と、CI が通ったうえで未解決スレッドだけが残る unresolved-comments）、その PR を名前の集計から外す（直った PR を数え続けない）。控えが立っていれば解除し、集計を数え直す
+    const ciPassedNow = (lastState === 'ready' || lastState === 'unresolved-comments') && !seededConflictRound
+    if (ciPassedNow) forgetFailedChecks(failedCheckPrs, impl.prNumber)
+    if (ciPassedNow && baseRedHold) {
       log(`base 側の失敗とみたチェック（${baseRedHold.checks.join(', ')}）の控えを解除する（PR #${impl.prNumber} の CI が通った）`)
       baseRedHold = null
       failedCheckPrs.clear()

@@ -30,7 +30,7 @@ SKILL.md「引数」表のうち説明が長い行の全文を置く。表には
 - 必須: 任意
 - 既定: `6`
 
-Review と Merge の fix の合計回数（`fixCount`）の上限（1〜20 の整数。範囲外・整数以外は起動時にエラーで停止）。監視の回数の上限は `max(7, maxFixes + 1)`。上限に届いた PR は分類 `fix-budget-exhausted` で状態ファイルの `strandedKind` と返却値 `strandedPrs` に載る。monitoring 再開時は保存済みの `fixCount` を引き継ぐので、上限に届いて止まった PR を続けるには値を上げて再実行する。
+Review と Merge の fix の合計回数（`fixCount`）の上限（1〜20 の整数。範囲外・整数以外は起動時にエラーで停止）。監視の回数の上限は `max(7, maxFixes + 1)`。上限に届いた PR は分類 `fix-budget-exhausted` で状態ファイルの `strandedKind` と返却値 `strandedPrs` に載る。monitoring 再開時は保存済みの `fixCount` を（上限で切り詰めずに）引き継ぐので、上限に届いて止まった PR を続けるには値を上げて再実行する（上限を下げて再開してから戻しても、消費済みの回数は戻らない）。
 
 ## `baseRedGate`
 

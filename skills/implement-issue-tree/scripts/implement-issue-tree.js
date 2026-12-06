@@ -4197,21 +4197,21 @@ return''
 
 
 const aG={
-'measure-residual-bytes.sh':'e584574b3f4214e8a790357851f11f768ee1c01fe8605bf32050e16a73582440',
-'measure-free-disk.sh':'fad3e8e2a19e9055dd4928720b2314325a97a592a3b788eab4070888aeff21f3',
-'measure-rate-limit.sh':'bdef2189a46787156326311b4e19d1f4b11c43bedf0dbdbff30ce723a986f48f',
-'observe-pr.sh':'e566aab6dbdd64c28c9970d3bb91bbe5f1571a18f98313f6cccd38961b5e5313',
-'base-merge.sh':'958bae9ba8806cfd9633e94bf1d43fd6d42b4f6d0d75a399c9db22d6a9dc32a2',
-'pr-push.sh':'da856d77e46e1ce18ed8918e3d3c6f1d8bfe00059b1f7dcfb458c49757f8e207',
-'reply-resolve.sh':'2e9aa0df34a3aa784324835f1602e0065ffcb9212a315f7df165e41c6d0ab169',
-'state.sh':'7f7ed8f1ba0e62efee526d20c6b4261fc2e6c96277caa7475bf0705054432b41',
-'merge-gate.sh':'c92a7302258615e086d274c14c365f5ae5f49d08fa6e35f35eea962ebb44e2c5',
-'worktree-remove.sh':'ef659859c9291ccdace936b02062bd66ebf7db9498ce64d3dee6d43f03da133c',
-'recover-prep.sh':'31d1b2b15a793f0e05507300b471beb0b257ebfb2c38e0bfd6a84a7106d81b46',
-'fetch-tree.sh':'fc01b80d8752c024b16dfc6f1b94e68f58676af50b73b4828e8ccd70197d9099',
-'declared-deps.sh':'f1c9d10514956bfbc6080a447460a72271379bd77a457db7d98b1d1d2e71a637',
-'repo-scan.sh':'d941aeac4b17df4e43c12a11f06734da5fa983843cd131df2bbdea57f3dfb54b',
-'human-result.sh':'72874d87b56810d435e57863174a7e11b3bfb0ae00d7432fa2e2c5484ce7d202',
+'measure-residual-bytes.sh':'4ceefd764e1088251f8356e3f278657ed9b346e8b380bb99f4fa861ce3c67c53',
+'measure-free-disk.sh':'dd12c6959be33ccc9c6cc2a30b566bc117a2630d7899e47feba4845e77044609',
+'measure-rate-limit.sh':'4866d012a6627aecf2e27260ab25fed56a9182601556a20a1466e0cf067fbf19',
+'observe-pr.sh':'81ee188a261db9a9ef9886782963ebbebff812018a6a81de366293b1839f24aa',
+'base-merge.sh':'fcb97aad93b6c5e596edc5725f2b3699e4298bdecda353c0d96344dea8e8ac78',
+'pr-push.sh':'f696398e9f6f393d0ef692690a94420b5e15f67738eebcb7d1476f1d088b4e91',
+'reply-resolve.sh':'1b2989388285ef71579a999fb08745cf53ec8251779f0a7f07e3f15f41dff8c4',
+'state.sh':'2a8d6ac1554d7443ec96060379790c304cd8254219579486981456b69a12fd30',
+'merge-gate.sh':'f8221a50cd3df80399a843e68deb20f6240eface8e7f652bf11bdef5c142185b',
+'worktree-remove.sh':'4df81b00bb94953ea19204594c696bfcb66397298cdde5ad99a09a89a4bd78a4',
+'recover-prep.sh':'4df727c2649841500d2f1de7f3a55ad0041eb69805be94d552eee8c7af7a7aa6',
+'fetch-tree.sh':'3715698a6dcb197200bdd0cd0aa7a36bed2ee73897cdf0dd78e2cd7bac3a9cac',
+'declared-deps.sh':'c1d43ceb6e4c89d46d69af276a580661aba78b193d85495a0d13cc29abafd47d',
+'repo-scan.sh':'ce14fe1867870c45379f5b15bdb54c252b183d45323649203c176800f435d52d',
+'human-result.sh':'f8e163da60e632aa406038d4348f88031ce6887f7f8305fce1e37f40f1bc2498',
 }
 
 
@@ -6029,8 +6029,21 @@ return c.filter((b)=>a.get(b).size>=Wy).sort()
 function xv(a,b){
 for(const c of a.values())c.delete(b)
 }
+
+
+function Lw(a,b,c){
+for(const n of c){
+const r=b?.[String(n)]
+if(!r||r.status!=='blocked'||r.strandedKind!=='base-red'|| !M1(r.pr)||r.pr<=0|| !Array.isArray(r.baseRedChecks))continue
+for(const b of r.baseRedChecks.slice(0,5)){
+if(!we(b)|| !Oe.test(b))continue
+if(!a.has(b))a.set(b,new Set())
+a.get(b).add(r.pr)
+}
+}
+}
 function ZW(a,b){
-return`PR #${a} で失敗したチェック（${b.checks.join(', ')}）は、同じランの ${b.prs.length} 件の PR（${aJ(b.prs)}）で落ちている。base 側の失敗とみて、fix を起動せず停止した（fix の回数は使わない。このランの新規着手も控える）。`
+return`PR #${a} で失敗したチェック（${b.checks.join(', ')}）は、このランと前のランで合わせて ${b.prs.length} 件の PR（${aJ(b.prs)}）で落ちている。base 側の失敗とみて、fix を起動せず停止した（fix の回数は使わない。このランの新規着手も控える）。`
 +`base（${I$}）の CI を直してから同じ args で再実行する。PR ごとの変更による失敗なら args.baseRedGate: false で再実行する`
 }
 const Rc=(a,b)=>
@@ -7621,6 +7634,7 @@ let dI=0
 let _$=null
 
 const Hd=new Map()
+Lw(Hd,or,Pc.nodes.filter((x)=>x.state==='open').map((x)=>x.number))
 let l2=null
 let My=null
 
@@ -7796,9 +7810,10 @@ if(b.status==='monitoring'&& !e){
 BV(a,`状態ファイルの branch が不正または空のため monitoring 再開せず impl から実行する`)
 }
 
+
 const f=
 e&&M1(b.fixCount)
-?Math.min(Math.max(b.fixCount,0),_I)
+?Math.max(b.fixCount,0)
 :0
 
 const g=
@@ -8622,7 +8637,7 @@ const i=`${c}${g}${h}`
 
 
 if(e)E1.set(a.number,{kind:e, ...f})
-const j=await eS(a.number,{status:d,pr:b.prNumber,fixCount:o,baseMergeCount:p,note:i,strandedKind:e,outOfScopeLog:I,outOfScopeSeen:[...J].slice(0,fY),lastUnresolvedInfo:G,lastUnresolvedComments:H,pathRounds:{pr:b.prNumber,entries:v},optinFixState:N?{attempted:true,runs:N.runs,headSha:N.headSha,unbound:N.unbound===true}:undefined})
+const j=await eS(a.number,{status:d,pr:b.prNumber,fixCount:o,baseMergeCount:p,note:i,strandedKind:e, ...(e==='base-red'?{baseRedChecks:Pv(f.checks).slice(0,5)}:{}),outOfScopeLog:I,outOfScopeSeen:[...J].slice(0,fY),lastUnresolvedInfo:G,lastUnresolvedComments:H,pathRounds:{pr:b.prNumber,entries:v},optinFixState:N?{attempted:true,runs:N.runs,headSha:N.headSha,unbound:N.unbound===true}:undefined})
 
 if(!j){
 Cn(a,`終端状態（${d}）の状態ファイル永続化に失敗した（次回は古い状態から再開し得る）`)
@@ -8773,8 +8788,9 @@ H=UT(f.unresolvedComments)
 }
 }
 
-if(n==='ready'&& !c)xv(Hd,b.prNumber)
-if(n==='ready'&& !c&&l2){
+const i=(n==='ready'||n==='unresolved-comments')&& !c
+if(i)xv(Hd,b.prNumber)
+if(i&&l2){
 log(`base 側の失敗とみたチェック（${l2.checks.join(', ')}）の控えを解除する（PR #${b.prNumber} の CI が通った）`)
 l2=null
 Hd.clear()
@@ -8817,8 +8833,8 @@ if(L<1)L=1
 }
 }
 
-const i=n==='ready'&& !(Gx&&Tm&&mu)
-if(i){
+const j=n==='ready'&& !(Gx&&Tm&&mu)
+if(j){
 const b=[
 ...(!Tm?['外部チェック構成が未確定']:[]),
 ...(Tm&& !mu?['外部チェック App の信頼済み check context が未宣言（slug のみの旧形式）']:[]),
@@ -8835,7 +8851,7 @@ if(n==='ready'){
 
 
 let c=false
-if(!i&&Array.isArray(a.optinTests)&&a.optinTests.length>0){
+if(!j&&Array.isArray(a.optinTests)&&a.optinTests.length>0){
 let d=null
 try{
 d=await agent(hB(a,b),{
@@ -8860,7 +8876,7 @@ BV(a,`新規マージ経路だが PR が既に MERGED（手動マージ等）。
 }
 }
 
-const d= !i&& !c
+const d= !j&& !c
 
 let e=''
 
@@ -8908,9 +8924,9 @@ Cn(a,`新規マージは行わずマージ済み確認のみ実行する（${c ?
 
 let x=null
 
-const j=bL(`merge-gate:${a.number}:${b.prNumber}:${aW += 1}:${e}`)
+const i=bL(`merge-gate:${a.number}:${b.prNumber}:${aW += 1}:${e}`)
 try{
-x=await agent(hN(a,b,d,Vq,e,j),{
+x=await agent(hN(a,b,d,Vq,e,i),{
 label:`merge-exec:#${a.number}`,
 phase:'Merge',
 model:'sonnet',
@@ -8948,17 +8964,17 @@ k==='merged'?Boolean(m)&&d===m:true
 
 const g=yz(a.number,b.branch,v)
 
-const i=k==='merged'
-?I5(x.gate,j,b.prNumber,e,GC(Vq),m)
+const j=k==='merged'
+?I5(x.gate,i,b.prNumber,e,GC(Vq),m)
 :{ok:true,reason:''}
-if(!(c&&f&& !g&&i.ok)){
+if(!(c&&f&& !g&&j.ok)){
 
 const b=['MERGED','OPEN','CLOSED','UNKNOWN'].includes(v?.state)?v.state:'無効応答'
 const c=d||'取得不能'
 n='blocked'
 E='quality'
 B=O2(
-`merge-exec の merged 自己申告（reason: ${k}）を独立確認で裏付けられなかったためマージを確定しなかった（独立確認の観測 state: ${b} / headRefOid: ${c}${m ? ` / merge-exec 申告 HEAD: ${m}` : ' / merge-exec の headSha 申告なし'}${g ? ` / PR 照合: ${c0(g)}` : ''}${i.ok ? '' : ` / 検証スクリプトの封筒: ${i.reason}`}）。次回ランの monitoring 再開（blocked + pr は再開対象）で、実際にマージ済みなら already-merged 経路で回復する`,
+`merge-exec の merged 自己申告（reason: ${k}）を独立確認で裏付けられなかったためマージを確定しなかった（独立確認の観測 state: ${b} / headRefOid: ${c}${m ? ` / merge-exec 申告 HEAD: ${m}` : ' / merge-exec の headSha 申告なし'}${g ? ` / PR 照合: ${c0(g)}` : ''}${j.ok ? '' : ` / 検証スクリプトの封筒: ${j.reason}`}）。次回ランの monitoring 再開（blocked + pr は再開対象）で、実際にマージ済みなら already-merged 経路で回復する`,
 )
 
 if(!Tm){
@@ -8990,7 +9006,7 @@ H=[]
 
 Cn(a,`マージ実行エージェントが merged: true と不整合な reason（${c0(String(x?.reason ?? ''))}）を返した。無効な結果として扱う`)
 n='invalid-monitor-result'
-}else if((i||c)&&k&&k!=='pr-closed'){
+}else if((j||c)&&k&&k!=='pr-closed'){
 
 
 const b=[
@@ -9002,7 +9018,7 @@ const b=[
 ?[`本イシューは opt-in テスト（${a.optinTests.join(' / ')}）を宣言している。${q2}`]
 :[]),
 
-...(c&& !i
+...(c&& !j
 ?['直前の独立確認では PR が MERGED と判定されたが、マージ実行エージェントの再取得ではマージ済みと確認できなかった。判定のずれの可能性があるため次回実行で再確認する']
 :[]),
 ].join('。')||'回復専用経路で停止した'

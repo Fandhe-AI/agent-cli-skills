@@ -9,7 +9,8 @@
 //   - 終端の状態ファイルの patch に strandedKind が入り、再開時の同期で空にする
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { driverPart, importDefinitions } from './lib/stub-run.mjs'
+import { BASE_ARGS, driverPart, importDefinitions, runScript } from './lib/stub-run.mjs'
+import { savedStateOverride } from './lib/saved-state.mjs'
 
 const m = await importDefinitions(['buildStrandedPrs', 'mirrorStatePatch', 'stateMirror', 'STRANDED_KINDS', 'STRANDED_KIND_TEXT', 'notifyBlockedPrompt'], 'stranded-prs')
 
@@ -68,9 +69,15 @@ test('notifyBlockedPrompt: 残った PR は番号と固定語彙だけ。多数�
   assert.throws(() => m.notifyBlockedPrompt(7, w, [{ issue: '2; x', pr: 1, kind: 'other' }]))
 })
 
+test('結合: 状態ファイルに残った strandedKind は次のランの読込（照合・採用）を通り、このランで触れない PR の分類として返る', async () => {
+  const saved = savedStateOverride({ 2: { type: 'implement', status: 'blocked', pr: 1002, branch: 'feat/9-x', fixCount: 1, strandedKind: 'base-red', baseRedChecks: ['audit deps'] } })
+  const { result } = await runScript({ args: { ...BASE_ARGS }, leaves: [2], override: (label, opts, prompt) => saved(label, prompt) })
+  assert.deepEqual(result.strandedPrs, [{ issue: 2, pr: 1002, status: 'blocked', kind: 'base-red' }])
+})
+
 test('駆動部: 終端の patch に strandedKind を書き、再開時の同期で空にする。返却値に strandedPrs を載せる', () => {
   assert.match(driverPart, /async function failMergeTerminal\(baseReason, terminalStatus = 'failed', strandedKind = '', detail = \{\}\)/)
-  assert.match(driverPart, /note: reason, strandedKind, outOfScopeLog/)
+  assert.match(driverPart, /note: reason, strandedKind, \.\.\.\(strandedKind === 'base-red' \? \{ baseRedChecks: arr\(detail\.checks\)\.slice\(0, 5\) \} : \{\}\), outOfScopeLog/)
   assert.match(driverPart, /\{ status: 'monitoring', pr: impl\.prNumber, unverifiedPr: 0, strandedKind: '' \}/)
   assert.match(driverPart, /const monitoringPatch = \{ status: 'monitoring', pr: impl\.prNumber, unverifiedPr: 0, strandedKind: '',/)
   assert.match(driverPart, /unmonitoredPrs: unmonitoredPrList, strandedPrs, /)

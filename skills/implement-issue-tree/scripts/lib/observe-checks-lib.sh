@@ -55,7 +55,7 @@ CHECKS_CLASSIFY_DEFS='
           and ($runs | all(type == "object" and (.status | type) == "string" and ((.conclusion | type) == "null" or (.conclusion | type) == "string")))
           and ($sts | all(type == "object" and (.state | type) == "string"))) then
         {b: ([($runs | dedup(rkey))[] | run_bucket] + [($sts | dedup(skey))[] | st_bucket]),
-         n: ([($runs | dedup(rkey))[] | .name] + [($sts | dedup(skey))[] | .context])}
+        n: ([($runs | dedup(rkey))[] | .name] + [($sts | dedup(skey))[] | .context])}
       else error("shape") end;
 '
 
