@@ -17,7 +17,8 @@ import assert from 'node:assert/strict'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { availableBashes, expectedSha256, inputSha256, toolExists } from './lib/signed-output.mjs'
-import { createObserveStubPages as createObserveStub } from './lib/gh-observe-stub.mjs'
+import { createObserveStubPages as createObserveStub, ctxRun, ctxStatus, snapshotResponse } from './lib/gh-observe-stub.mjs'
+import { readFileSync } from 'node:fs'
 import { hangSeconds, spawnAsync } from './lib/run-async.mjs'
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'implement-issue-tree', 'scripts', 'merge-gate.sh')
@@ -94,13 +95,71 @@ for (const bash of availableBashes()) {
     assert.equal(p.inputSha256, inputSha256(inputOf({})))
     assert.equal(stub.countOf('apps-cursor'), 0)
     assert.equal(stub.countOf('reviews'), 0)
+    assert.equal(stub.countOf('graphql-snapshot'), 1, '外部チェックなしなら、スナップショットは g0 の 1 回だけ')
+  })
+
+  // ---- check-runs・statuses・reviews は GraphQL のスナップショットから取る（Issue #1084）----
+  const snap = ({ head = HEAD, runs = [], sts = [], next, reviews, commitOid, errors } = {}) => snapshotResponse({
+    head, commitOid, errors, contexts: { nodes: [...runs, ...sts], next }, ...(reviews ? { reviews: { nodes: reviews } } : {}),
+  })
+  const bot = (login, state = 'COMMENTED', oid = HEAD, type = 'Bot') => ({ author: { __typename: type, login }, state, commit: { oid } })
+  const gRuns = [ctxRun(1, 'ci', 'COMPLETED', 'SUCCESS', { databaseId: CI_APP, slug: 'github-actions' }), ctxRun(2, 'Cursor Bugbot', 'COMPLETED', 'SUCCESS', { databaseId: CURSOR_APP, slug: 'cursor' })]
+  const withSnap = (...pages) => {
+    const r = happy()
+    r['graphql-snapshot'] = pages.map((x) => ok(x))
+    return r
+  }
+
+  t('REST の check-runs・statuses・reviews は呼ばない。スナップショットは g0 と external の 2 回で、--cache を使わない', async () => {
+    const { r, stub } = await execute(bash, happy())
+    assert.equal(verdictOf(payloadOf(r)), 'ok/done/ok/0')
+    for (const k of ['check-runs', 'statuses', 'reviews']) assert.equal(stub.countOf(k), 0, `${k} は REST で呼ばない`)
+    assert.equal(stub.countOf('graphql-snapshot'), 2)
+    assert.ok(stub.calls().every((c) => !c.includes('--cache')), 'ゲートは gh のディスクキャッシュを使わない')
+    const src = readFileSync(SCRIPT, 'utf8')
+    assert.ok(!/--cache/.test(src.replace(/^\s*#.*$/gm, '')), 'merge-gate.sh のコードに --cache を書かない')
+    const n = stub.calls().filter((c) => c.includes('PrObserveSnapshot'))
+    assert.ok(n[0].includes('withChecks=true') && n[0].includes('withReviews=false'), n[0])
+    assert.ok(n[1].includes('withChecks=false') && n[1].includes('withReviews=true'), 'cursor だけなら external は reviews だけ取る')
+  })
+
+  const cursorReview = [bot('cursor')]
+  const snapCases = [
+    ['g0: スナップショットの head が view の HEAD と違えば head-moved（g0・head-changed）', () => withSnap(snap({ head: 'b'.repeat(40), runs: gRuns })), 'head-moved/g0/head-changed/0', ['prchecks']],
+    ['external: スナップショットの head が view の HEAD と違えば head-moved（external・head-changed）', () => withSnap(snap({ runs: gRuns }), snap({ head: 'b'.repeat(40), reviews: cursorReview })), 'head-moved/external/head-changed/0'],
+    ['g0: errors を含む応答は取得失敗（client-only-fetch・err=1）', () => withSnap(snap({ runs: gRuns, errors: [{ message: 'x' }] })), 'server-enforcement-missing/g0/client-only-fetch/1'],
+    ['g0: 最新コミットの oid が headRefOid と違う応答は取得失敗', () => withSnap(snap({ runs: gRuns, commitOid: 'c'.repeat(40) })), 'server-enforcement-missing/g0/client-only-fetch/1'],
+    ['g0: 2 ページ目の取得失敗は合格にしない', () => { const r = withSnap(snap({ runs: gRuns, next: 'c1' })); r['graphql-snapshot'] = [ok(snap({ runs: gRuns, next: 'c1' })), { out: '', exit: 1 }]; return r }, 'server-enforcement-missing/g0/client-only-fetch/1'],
+    ['g0: ページ間で head が変わったら取得失敗', () => withSnap(snap({ runs: gRuns, next: 'c1' }), snap({ head: 'b'.repeat(40), runs: [] })), 'server-enforcement-missing/g0/client-only-fetch/1'],
+    ['g0: hasNextPage が true なのに endCursor が無ければ打ち切らず取得失敗', () => withSnap(snapshotResponse({ head: HEAD, contexts: { nodes: gRuns }, rollup: undefined }).replace('"hasNextPage":false,"endCursor":null', '"hasNextPage":true,"endCursor":null')), 'server-enforcement-missing/g0/client-only-fetch/1'],
+    ['g0: 100 件を超える contexts の 2 ページ目にある required に無い check-run も client-only として数える', () => withSnap(snap({ runs: gRuns, next: 'c1' }), snap({ runs: [ctxRun(3, 'extra', 'COMPLETED', 'SUCCESS', { databaseId: 7, slug: 'x' })] })), 'server-enforcement-missing/g0/client-only/0', ['prchecks']],
+    ['g0: 2 ページ目の StatusContext（required に無い）も client-only として数える', () => withSnap(snap({ runs: gRuns, next: 'c1' }), snap({ sts: [ctxStatus('legacy-ci', 'SUCCESS')] })), 'server-enforcement-missing/g0/client-only/0'],
+    ['g0: checkSuite.app が null の check-run は発行元を確認できず unissued（fail-closed。合格に倒さない）', () => withSnap(snap({ runs: [ctxRun(1, 'ci', 'COMPLETED', 'SUCCESS', null), gRuns[1]] })), 'checks-not-green/g0/unissued/0', ['prchecks']],
+    ['external: 作者が User の同名（login が cursor）のレビューは数えない', () => withSnap(snap({ runs: gRuns }), snap({ reviews: [bot('cursor', 'COMMENTED', HEAD, 'User')] })), 'external-review-missing/external/external-review/0'],
+    ['external: 別 HEAD へのレビューは数えない', () => withSnap(snap({ runs: gRuns }), snap({ reviews: [bot('cursor', 'COMMENTED', 'b'.repeat(40))] })), 'external-review-missing/external/external-review/0'],
+    ['external: DISMISSED のレビューは生の state のまま渡す（cursor は CHANGES_REQUESTED だけでなく他 state との併存も判定する）', () => withSnap(snap({ runs: gRuns }), snap({ reviews: [bot('cursor'), bot('cursor', 'CHANGES_REQUESTED')] })), 'external-review-missing/external/external-review/0'],
+    ['external: スナップショットの取得失敗は external-review-missing（err=1）', () => { const r = happy(); r['graphql-snapshot'] = [ok(snap({ runs: gRuns })), { out: '', exit: 1 }]; return r }, 'external-review-missing/external/external-fetch/1'],
+    ['external: errors を含む応答は取得失敗', () => withSnap(snap({ runs: gRuns }), snap({ reviews: cursorReview, errors: [{ message: 'x' }] })), 'external-review-missing/external/external-fetch/1'],
+  ]
+  for (const [name, build, expected, notCalled = []] of snapCases) {
+    t(name, async () => {
+      const { r, stub } = await execute(bash, build())
+      const p = payloadOf(r)
+      assert.equal(verdictOf(p), expected)
+      for (const k of notCalled) assert.equal(stub.countOf(k), 0, `${k} は呼ばれないはず`)
+    })
+  }
+
+  t('スナップショット経由でも合格できる: 2 ページ目にも required の check-run があり、Bot のレビューが HEAD にある', async () => {
+    const { r } = await execute(bash, withSnap(snap({ runs: [gRuns[0]], next: 'c1' }), snap({ runs: [gRuns[1]] }), snap({ reviews: cursorReview })))
+    assert.equal(verdictOf(payloadOf(r)), 'ok/done/ok/0')
   })
 
   t('gh の呼び出しはすべて対象リポジトリを明示し（-R / repos/<o>/<r>/…）、書き込み・マージ系を含まない。--repo なしは {owner}/{repo} を使う', async () => {
     const { r, stub } = await execute(bash, happy())
     payloadOf(r)
     const calls = stub.calls()
-    assert.ok(calls.length >= 9, calls.join('\n'))
+    assert.ok(calls.length >= 8, calls.join('\n'))
     for (const c of calls) {
       assert.ok(/ -R o\/r |repos\/o\/r\/|^api apps\/cursor $|-F owner=o -F name=r /.test(`${c} `), `リポジトリを明示していない gh 呼び出し: ${c}`)
       assert.ok(!/(^| )(-X|--method|--input|merge|close|approve|--field|--raw-field)( |$)/.test(c), `書き込み・マージ系の呼び出し: ${c}`)

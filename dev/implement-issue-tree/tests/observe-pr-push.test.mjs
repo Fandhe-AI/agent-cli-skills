@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { availableBashes, expectedSha256, inputSha256, toolExists } from './lib/signed-output.mjs'
-import { createObserveStubPages as createObserveStub } from './lib/gh-observe-stub.mjs'
+import { createObserveStubPages as createObserveStub, snapshotResponse } from './lib/gh-observe-stub.mjs'
 import { REAL_GIT, git } from './lib/git-sandbox.mjs'
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'implement-issue-tree', 'scripts', 'observe-pr.sh')
@@ -42,9 +42,10 @@ function makeRepo() {
 }
 const prJson = (head, over = {}) =>
   JSON.stringify({ state: 'OPEN', headRefOid: head, mergeable: 'MERGEABLE', headRefName: BRANCH, baseRefName: 'main', isCrossRepository: false, ...over })
+// 観測 1 回の GraphQL 応答は、これらの REST 形のフィクスチャから偽 gh が合成する（件数は check-run + commit status）
 const checks = (runs, statuses = 0) => ({
-  'check-runs-total': { out: JSON.stringify({ total_count: runs, check_runs: [] }) },
-  status: { out: JSON.stringify({ statuses: Array.from({ length: statuses }, (_, i) => ({ context: `s${i}` })) }) },
+  'check-runs': { out: JSON.stringify({ total_count: runs, check_runs: Array.from({ length: runs }, (_, i) => ({ id: i + 1, name: `r${i}`, status: 'completed', conclusion: 'success', app: { id: 1, slug: 'a' } })) }) },
+  status: { out: JSON.stringify({ statuses: Array.from({ length: statuses }, (_, i) => ({ context: `s${i}`, state: 'success' })) }) },
 })
 
 function run(bash, stub, repo, args, env = {}) {
@@ -81,7 +82,8 @@ for (const bash of BASHES) {
     const stub = createObserveStub({ prview: { out: prJson(OLD) }, ...checks(5) })
     const p = payloadOf(run(bash, stub, repo, [...ARGS, ...WAIT(1)]))
     assert.deepEqual(pick(p), { o: 'pending', e: 0, c: 0, m: 'UNKNOWN', t: 0 })
-    assert.equal(stub.countOf('check-runs-total'), 0, '一致するまでチェックの件数を取りに行かない')
+    assert.equal(stub.countOf('graphql-snapshot'), 3, '観測 1 回は GraphQL 1 回（POLLS=3 回分）。head が違えば件数は読まない')
+    assert.equal(stub.countOf('check-runs') + stub.countOf('status'), 0)
     assert.equal(p.headSha, OLD)
   })
 
@@ -92,7 +94,8 @@ for (const bash of BASHES) {
     })
     const p = payloadOf(run(bash, stub, repo, [...ARGS, ...WAIT(1)]))
     assert.deepEqual(pick(p), { o: 'met', e: 0, c: 1, m: 'MERGEABLE', t: 1 })
-    assert.equal(stub.countOf('prview'), 2)
+    assert.equal(stub.countOf('graphql-snapshot'), 2)
+    assert.equal(stub.countOf('prview'), 0, 'gh pr view は呼ばない')
   })
 
   t('mergeable が CONFLICTING に確定したら待たずに met。チェックは 0 件のままなので件数を取りに行かず checksStarted は 0', () => {
@@ -100,8 +103,7 @@ for (const bash of BASHES) {
     const stub = createObserveStub({ prview: { out: prJson(repo.head, { mergeable: 'CONFLICTING' }) }, ...checks(0) })
     const p = payloadOf(run(bash, stub, repo, [...ARGS, ...WAIT(1)]))
     assert.deepEqual(pick(p), { o: 'met', e: 0, c: 0, m: 'CONFLICTING', t: 0 })
-    assert.equal(stub.countOf('prview'), 1, '1 回の観測で返る')
-    assert.equal(stub.countOf('check-runs-total'), 0)
+    assert.equal(stub.countOf('graphql-snapshot'), 1, '1 回の観測で返る')
   })
 
   t('mergeable が UNKNOWN のままなら met にしない。最後の attempt では exhausted で、件数があれば checksStarted は 1・mergeable は UNKNOWN', () => {
@@ -124,7 +126,7 @@ for (const bash of BASHES) {
       const stub = createObserveStub({ prview: { out: prJson(repo.head, over) }, ...checks(3) })
       const p = payloadOf(run(bash, stub, repo, [...ARGS, ...WAIT(1)]))
       assert.deepEqual(pick(p), { o: 'met', e: 0, c: 0, m: 'UNKNOWN', t: 0 }, JSON.stringify(over))
-      assert.equal(stub.countOf('check-runs-total'), 0, JSON.stringify(over))
+      assert.equal(stub.countOf('graphql-snapshot'), 1, JSON.stringify(over))
     }
   })
 
@@ -133,8 +135,10 @@ for (const bash of BASHES) {
     const cases = {
       'pr view 失敗': () => ({ prview: body, ...checks(1) }),
       'pr view 壊れた JSON': () => ({ prview: { out: '{"x":1}' }, ...checks(1) }),
-      'check-runs 失敗': (head) => ({ prview: { out: prJson(head) }, 'check-runs-total': body, status: { out: '{"statuses":[]}' } }),
-      'status 失敗': (head) => ({ prview: { out: prJson(head) }, 'check-runs-total': { out: '{"total_count":2}' }, status: body }),
+      'check-runs 失敗': (head) => ({ prview: { out: prJson(head) }, 'check-runs': body, status: { out: '{"statuses":[]}' } }),
+      'status 失敗': (head) => ({ prview: { out: prJson(head) }, 'check-runs': { out: '{"total_count":2,"check_runs":[]}' }, status: body }),
+      'GraphQL の errors': (head) => ({ 'graphql-snapshot': { out: snapshotResponse({ head, errors: [{ message: 'x' }] }) } }),
+      '最新コミットが headRefOid と違う': (head) => ({ 'graphql-snapshot': { out: snapshotResponse({ head, headRefName: BRANCH, commitOid: OLD }) } }),
       'state の語彙が不正': (head) => ({ prview: { out: prJson(head, { state: 'WEIRD' }) }, ...checks(1) }),
     }
     for (const [name, make] of Object.entries(cases)) {
@@ -150,7 +154,7 @@ for (const bash of BASHES) {
     const notRepo = { dir: realpathSync(trackTmp(mkdtempSync(join(tmpdir(), 'iit-push-norepo-')))) }
     const r = run(bash, stub, notRepo, [...ARGS, ...WAIT(1)], { GIT_CEILING_DIRECTORIES: dirname(notRepo.dir) })
     assert.deepEqual(pick(payloadOf(r)), { o: 'error', e: 1, c: 0, m: 'UNKNOWN', t: 0 })
-    assert.equal(stub.countOf('prview'), 0, 'HEAD を読めないなら PR も取りに行かない')
+    assert.equal(stub.countOf('graphql-snapshot'), 0, 'HEAD を読めないなら PR も取りに行かない')
   })
 
   t('待機なしの単発観測でも使える（outcome は observed）。mergeable を欠く応答は UNKNOWN に正規化する', () => {
@@ -178,7 +182,7 @@ for (const bash of BASHES) {
     }
     assert.equal(run(bash, stub, repo, [...ARGS, ...WAIT(4)]).status, 0)
     assert.equal(run(bash, stub, repo, [...ARGS, ...WAIT(5)], { OBSERVE_PR_MAX_ATTEMPTS: '6' }).status, 0, '環境変数で上限を変えられる')
-    assert.equal(stub.countOf('check-runs-total'), 2)
+    assert.equal(stub.countOf('graphql-snapshot'), 2)
   })
 }
 

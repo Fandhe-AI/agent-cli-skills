@@ -96,7 +96,7 @@ function baseEnv(ctx, path) {
     if (/^(GH_|GITHUB_)/.test(k) || /TOKEN/.test(k) || ['BASH_ENV', 'ENV', 'ZDOTDIR', 'CDPATH'].includes(k)) continue
     env[k] = v
   }
-  return { ...env, PATH: path, HOME: join(ctx.dir, 'home'), GH_CONFIG_DIR: join(ctx.dir, 'ghconf'), TMPDIR: ctx.tmp, FAKE_DB: ctx.dbPath, FAKE_LOG: ctx.logPath }
+  return { ...env, PATH: path, HOME: join(ctx.dir, 'home'), GH_CONFIG_DIR: join(ctx.dir, 'ghconf'), TMPDIR: ctx.tmp, FAKE_DB: ctx.dbPath, FAKE_LOG: ctx.logPath, WRITE_INTERVAL_SEC: '0' }
 }
 
 // umask を渡すと、その umask の親シェルからスクリプトを起動する（継承した値に頼らず明示する）
@@ -139,7 +139,7 @@ function assertFakeGh(ctx) {
 
 // 3 件目の issue 作成で止め（phase #500・c0 #501 が作成済み）、再開できる状態にする
 function stopAfterFirst(ctx, spec, failAt = 3) {
-  patchDb(ctx, (d) => { d.fail = { create: [failAt] } })
+  patchDb(ctx, (d) => { d.fail = { createFrom: failAt } })
   const first = run(ctx, { spec })
   assert.equal(first.status, 3, first.stderr)
   patchDb(ctx, (d) => { d.fail = {} })
@@ -445,8 +445,8 @@ for (const bash of BASHES) {
       const ctx = setup()
       try {
         if (linkFail) {
-          // c0 → s0 の紐付け（1 件目の POST）で止める
-          patchDb(ctx, (d) => { d.fail = { link: [1] } })
+          // c0 の sub の紐付け（s0・s1 の 2 件。どちらも紐付かない）で止める
+          patchDb(ctx, (d) => { d.fail = { link: [1, 2] } })
           const first = run(ctx, { spec: SUBS_SPEC(), bash })
           assert.equal(first.status, 3, first.stderr)
           patchDb(ctx, (d) => { d.fail = {} })

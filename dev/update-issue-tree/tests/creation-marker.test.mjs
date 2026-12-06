@@ -34,7 +34,7 @@ function isolatedEnv(binDir, extra = {}) {
     if (/^(GH_|GITHUB_)/.test(k) || /TOKEN/.test(k) || ['BASH_ENV', 'ENV', 'ZDOTDIR', 'CDPATH'].includes(k)) continue
     env[k] = v
   }
-  return { ...env, PATH: `${binDir}:${process.env.PATH}`, HOME: home, GH_CONFIG_DIR: join(home, 'ghconf'), TMPDIR: home, RECOVERY_RECHECK_DELAY_SEC: '0', ...extra }
+  return { ...env, PATH: `${binDir}:${process.env.PATH}`, HOME: home, GH_CONFIG_DIR: join(home, 'ghconf'), TMPDIR: home, RECOVERY_RECHECK_DELAY_SEC: '0', WRITE_INTERVAL_SEC: '0', ...extra }
 }
 
 function reassign(args, fixture) {

@@ -39,6 +39,7 @@ const STUB_SH = `#!/bin/sh
 dir=\${GH_STUB_DIR:?}
 printf "%s\\n" "$*" >> "$dir/calls.log"
 [ "$1" = "api" ] || { echo "gh stub: 未定義の呼び出し: $*" >&2; exit 99; }
+if [ "$2" = "graphql" ]; then exec "$GH_STUB_NODE" "$dir/gql.mjs" "$@"; fi
 path=$2
 shift 2
 filter=""
@@ -57,19 +58,57 @@ esac
 jq -c "$filter" < "$f"
 `
 
+// 偽 gh の GraphQL 応答の合成（node）。issue-<n>.json の {number, body} を、実 API と同じ形（エイリアス i<N>・本文なしは空文字）で返す。
+// issue-<n>.json が無い・issue-<n>.fail がある番号は null + errors（実 gh と同じく生の JSON を標準出力へ出して exit 1）。--jq は jq -c で適用する。
+// gql.off があれば常に失敗、gql.patch（関数本体の JS。引数 res）があれば合成した応答を書き換える。
+const GQL_MJS = `import { existsSync, readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+const dir = process.env.GH_STUB_DIR
+const args = process.argv.slice(3)
+const vars = {}
+let jq = ''
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '-f' || args[i] === '-F') { const kv = args[++i]; const k = kv.indexOf('='); vars[kv.slice(0, k)] = kv.slice(k + 1) }
+  else if (args[i] === '--jq') jq = args[++i]
+}
+const fail = (res) => { process.stdout.write(JSON.stringify(res)); process.exit(1) }
+if (existsSync(dir + '/gql.off')) fail({ errors: [{ message: 'stub: graphql off' }] })
+const repository = {}
+const errors = []
+for (const m of vars.query.matchAll(/i(\\d+):issue\\(number:(\\d+)\\)/g)) {
+  const n = m[2]
+  const f = dir + '/issue-' + n + '.json'
+  if (!existsSync(f) || existsSync(dir + '/issue-' + n + '.fail')) { repository['i' + n] = null; errors.push({ message: 'not found ' + n }); continue }
+  const j = JSON.parse(readFileSync(f, 'utf8'))
+  repository['i' + n] = { number: j.number, body: j.body ?? '' }
+}
+const res = { data: { repository } }
+if (errors.length) { res.errors = errors; fail(res) }
+if (existsSync(dir + '/gql.patch')) new Function('res', readFileSync(dir + '/gql.patch', 'utf8'))(res)
+const r = spawnSync('jq', ['-c', jq], { input: JSON.stringify(res), encoding: 'utf8' })
+process.stdout.write(r.stdout)
+process.stderr.write(r.stderr)
+process.exit(r.status ?? 1)
+`
+
 function makeStub() {
   const dir = trackTmp(mkdtempSync(join(tmpdir(), 'iit-dd-stub-')))
   const bin = join(dir, 'bin')
   mkdirSync(bin)
   writeFileSync(join(bin, 'gh'), STUB_SH)
   chmodSync(join(bin, 'gh'), 0o755)
+  writeFileSync(join(dir, 'gql.mjs'), GQL_MJS)
   return {
     dir,
     bin,
-    env: () => ({ PATH: `${bin}:${process.env.PATH}`, GH_STUB_DIR: dir, HOME: dir }),
+    env: () => ({ PATH: `${bin}:${process.env.PATH}`, GH_STUB_DIR: dir, GH_STUB_NODE: process.execPath, HOME: dir }),
+    gqlOff() { writeFileSync(join(dir, 'gql.off'), '') },
+    gqlPatch(js) { writeFileSync(join(dir, 'gql.patch'), js) },
     issue(n, body) { writeFileSync(join(dir, `issue-${n}.json`), JSON.stringify({ number: n, body })) },
     fail(n, msg) { writeFileSync(join(dir, `issue-${n}.fail`), msg) },
     rate(obj) { writeFileSync(join(dir, 'rate_limit.json'), JSON.stringify(obj)) },
+    gqlCalls: () => (existsSync(join(dir, 'calls.log')) ? readFileSync(join(dir, 'calls.log'), 'utf8').split('\n').filter((l) => l.startsWith('api graphql')) : []),
+    restCalls: () => (existsSync(join(dir, 'calls.log')) ? readFileSync(join(dir, 'calls.log'), 'utf8').split('\n').filter((l) => l !== '' && !l.startsWith('api graphql')) : []),
     calls: () => (existsSync(join(dir, 'calls.log')) ? readFileSync(join(dir, 'calls.log'), 'utf8').split('\n').filter((l) => l !== '') : []),
   }
 }
@@ -210,7 +249,7 @@ export function registerDeclaredDepsTests(bash) {
   })
 
   // ---- 3) 実行 ----
-  test(label('正常系: 番号の順に 1 行ずつ {number, deps, sig} を出し、gh は番号ごとに REST を 1 回'), () => {
+  test(label('正常系: 番号の順に 1 行ずつ {number, deps, sig} を出し、gh は GraphQL を 1 回（REST は 0 回）'), () => {
     const stub = makeStub()
     stub.issue(11, '## 依存\n- #5\n')
     stub.issue(12, '本文のみ\n')
@@ -223,18 +262,20 @@ export function registerDeclaredDepsTests(bash) {
       { number: 13, deps: [11, 12], sig: sigOf(13, [11, 12]) },
     ])
     assert.equal(r.stderr, '')
-    const calls = stub.calls()
-    assert.equal(calls.length, 3, 'ページングはしない（番号ごとに 1 回）')
-    calls.forEach((c, i) => assert.ok(c.startsWith(`api repos/{owner}/{repo}/issues/${11 + i} --jq `), c))
+    assert.equal(stub.calls().length, 1, '全番号を 1 回の GraphQL で読む')
+    assert.equal(stub.restCalls().length, 0)
+    const c = stub.calls()[0]
+    assert.ok(c.startsWith('api graphql -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){i11:issue(number:11){number body} i12:issue(number:12){number body} i13:issue(number:13){number body} }} -F owner={owner} -F name={repo} --jq '), c)
   })
 
-  test(label('--repo を渡すとその owner/repo の REST パスを呼ぶ'), () => {
+  test(label('--repo を渡すとその owner と name を GraphQL 変数で渡す'), () => {
     const stub = makeStub()
     stub.issue(5, 'Depends on #4\n')
     const r = run(bash, stub, ['--numbers', '5', '--repo', 'Fandhe-AI/agent-cli-skills'])
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(lines(r.stdout), [{ number: 5, deps: [4], sig: sigOf(5, [4]) }])
-    assert.ok(stub.calls()[0].startsWith('api repos/Fandhe-AI/agent-cli-skills/issues/5 --jq '))
+    assert.equal(stub.calls().length, 1)
+    assert.ok(stub.calls()[0].includes(' -f owner=Fandhe-AI -f name=agent-cli-skills --jq '), stub.calls()[0])
   })
 
   test(label('--table: 兄弟のタスク ID を番号へ解決し、sig はホストと同じ式'), () => {
@@ -283,7 +324,7 @@ export function registerDeclaredDepsTests(bash) {
     const r = run(bash, stub, [...bindingArgs(), '--input-sha256', goodHash], { raw: true })
     assert.equal(r.status, 0, r.stderr)
     assert.deepEqual(lines(r.stdout).map((o) => o.number), [105, 106, 201])
-    assert.equal(stub.calls().length, 3)
+    assert.equal(stub.calls().length, 1)
     // 順序を入れ替えても、同じ引数の値なら通る（束縛は値の組であって並びではない）
     const stub2 = makeStub()
     seedBinding(stub2)
@@ -338,7 +379,7 @@ export function registerDeclaredDepsTests(bash) {
 
   test(label('入力の束縛: --rate-limit と --print-filter は束縛の対象外（ハッシュなしで動く）'), () => {
     const stub = makeStub()
-    stub.rate({ resources: { core: { limit: 5000, remaining: 1, reset: 4102444800 } } })
+    stub.rate({ resources: { core: { limit: 5000, remaining: 1, reset: 4102444800 }, graphql: { limit: 5000, remaining: 9, reset: 4102444800 } } })
     assert.equal(run(bash, stub, ['--rate-limit'], { raw: true }).status, 0)
     assert.equal(run(bash, stub, ['--print-filter'], { raw: true }).status, 0)
   })
@@ -387,7 +428,9 @@ export function registerDeclaredDepsTests(bash) {
     assert.match(r.stderr, /API rate limit exceeded/)
     assert.ok(r.stderr.split('\n').includes('FAILED #2'))
     assert.ok(r.stderr.split('\n').includes('FAILED #4'), '存在しないイシュー（404）も FAILED')
-    assert.equal(stub.calls().length, 5)
+    // 一括取得は 1 件の欠落で失敗する（errors）。1 件ずつの REST へ倒れ、失敗した番号だけが FAILED になる
+    assert.equal(stub.gqlCalls().length, 1)
+    assert.equal(stub.restCalls().length, 5)
   })
 
   test(label('jq が失敗する本文（JSON でない応答）でも行を出さず FAILED'), () => {
@@ -399,17 +442,18 @@ export function registerDeclaredDepsTests(bash) {
     assert.ok(r.stderr.split('\n').includes('FAILED #7'))
   })
 
-  test(label('1 回の上限（100 個）まで受け、順に 1 回ずつ呼ぶ'), () => {
+  test(label('1 回の上限（100 個）まで受け、GraphQL 1 回で読む'), () => {
     const stub = makeStub()
     const nums = Array.from({ length: 100 }, (_, i) => i + 1)
     for (const n of nums) stub.issue(n, n % 2 === 0 ? `Depends on #${n - 1}\n` : '本文\n')
     const r = run(bash, stub, ['--numbers', nums.join(',')])
     assert.equal(r.status, 0, r.stderr)
     assert.equal(lines(r.stdout).length, 100)
-    assert.equal(stub.calls().length, 100)
+    assert.equal(stub.calls().length, 1)
+    assert.equal((stub.calls()[0].match(/issue\(number:/g) ?? []).length, 100)
   })
 
-  test(label('--rate-limit: core 枠の remaining・resetAt・waitSeconds を 1 行で出す'), () => {
+  test(label('--rate-limit: core と graphql の 2 軸を見て remaining・resetAt・waitSeconds を 1 行で出す'), () => {
     const stub = makeStub()
     stub.rate({ resources: { core: { limit: 5000, remaining: 0, reset: 4102444800 }, graphql: { remaining: 9 } } })
     const r = run(bash, stub, ['--rate-limit'])
@@ -420,7 +464,84 @@ export function registerDeclaredDepsTests(bash) {
     assert.equal(o.resetAt, '2100-01-01T00:00:00Z')
     assert.ok(Number.isInteger(o.waitSeconds) && o.waitSeconds > 0)
     assert.equal(stub.calls().length, 1)
-    assert.ok(stub.calls()[0].startsWith('api rate_limit --jq .resources.core | {remaining, resetAt: (.reset | todate), waitSeconds: ([.reset - now, 0] | max | ceil)}'))
+    assert.ok(stub.calls()[0].startsWith('api rate_limit --jq .resources | [.core, .graphql] as $a | '), stub.calls()[0])
+  })
+
+  // 2 軸の選び方: どちらかが 0 なら 0 の軸のうち復帰が最も遅いもの、そうでなければ remaining が最小（同数なら復帰が早い方）
+  const T1 = 4102444800
+  for (const [name, core, graphql, remaining, reset] of [
+    ['core だけ 0', { remaining: 0, reset: T1 }, { remaining: 4000, reset: T1 + 5 }, 0, T1],
+    ['graphql だけ 0', { remaining: 4000, reset: T1 }, { remaining: 0, reset: T1 + 5 }, 0, T1 + 5],
+    ['両方 0 は復帰が遅い方を待つ', { remaining: 0, reset: T1 + 9 }, { remaining: 0, reset: T1 + 5 }, 0, T1 + 9],
+    ['両方正は remaining が小さい方（graphql）', { remaining: 4000, reset: T1 }, { remaining: 700, reset: T1 + 5 }, 700, T1 + 5],
+    ['両方正は remaining が小さい方（core）', { remaining: 300, reset: T1 + 7 }, { remaining: 700, reset: T1 }, 300, T1 + 7],
+    ['同数は復帰の早い方', { remaining: 500, reset: T1 + 7 }, { remaining: 500, reset: T1 + 2 }, 500, T1 + 2],
+  ]) {
+    test(label(`--rate-limit の 2 軸: ${name}`), () => {
+      const stub = makeStub()
+      stub.rate({ resources: { core: { limit: 5000, ...core }, graphql: { limit: 5000, ...graphql } } })
+      const r = run(bash, stub, ['--rate-limit'])
+      assert.equal(r.status, 0, r.stderr)
+      const o = JSON.parse(r.stdout)
+      assert.equal(o.remaining, remaining)
+      assert.equal(o.resetAt, new Date(reset * 1000).toISOString().replace('.000Z', 'Z'))
+    })
+  }
+
+  // ---- GraphQL 一括取得と 1 件ずつの REST の予備経路 ----
+  test(label('主経路が失敗（GraphQL を無効化）しても 1 件ずつの REST で同じ行になる'), () => {
+    const mk = () => {
+      const stub = makeStub()
+      stub.issue(11, '## 依存\n- #5\n')
+      stub.issue(12, '本文のみ\n')
+      stub.issue(13, 'Depends on #11, #12\n')
+      return stub
+    }
+    const a = mk()
+    const b = mk()
+    b.gqlOff()
+    const ra = run(bash, a, ['--numbers', '11,12,13'])
+    const rb = run(bash, b, ['--numbers', '11,12,13'])
+    assert.equal(ra.stdout, rb.stdout)
+    assert.equal(ra.stderr, '')
+    assert.equal(a.restCalls().length, 0)
+    assert.equal(rb.status, 0)
+    assert.equal(b.restCalls().length, 3)
+    assert.match(rb.stderr, /GraphQL で取得できなかったため/)
+    assert.ok(!/rate limit|FAILED/i.test(rb.stderr), '予備へ倒れる通知はレート制限・失敗の語を含まない')
+  })
+
+  test(label('包みの検査: 番号の不一致・body の型の崩れ・null は出力を混ぜず、1 件ずつの REST へ倒れる'), () => {
+    for (const patch of [
+      'res.data.repository.i11.number = 99',
+      'res.data.repository.i12.body = 5',
+      'res.data.repository.i12 = null',
+      'delete res.data.repository.i12.body',
+      'res.errors = [{ message: "x" }]',
+      'res.data = null',
+    ]) {
+      const stub = makeStub()
+      stub.issue(11, 'Depends on #5\n')
+      stub.issue(12, 'Depends on #6\n')
+      stub.gqlPatch(patch)
+      const r = run(bash, stub, ['--numbers', '11,12'])
+      assert.equal(r.status, 0, patch)
+      assert.deepEqual(lines(r.stdout), [
+        { number: 11, deps: [5], sig: sigOf(11, [5]) },
+        { number: 12, deps: [6], sig: sigOf(12, [6]) },
+      ], patch)
+      assert.equal(stub.restCalls().length, 2, patch)
+    }
+  })
+
+  test(label('失敗時に gh が標準出力へ出す生の JSON（本文を含む）はどこにも出ない'), () => {
+    const stub = makeStub()
+    stub.issue(11, 'SECRET-BODY-TEXT #5\n')
+    stub.fail(12, 'gh: boom\n')
+    stub.issue(12, 'x\n')
+    const r = run(bash, stub, ['--numbers', '11,12'])
+    assert.ok(!r.stdout.includes('SECRET-BODY-TEXT') && !r.stderr.includes('SECRET-BODY-TEXT'), r.stdout + r.stderr)
+    assert.ok(r.stderr.split('\n').includes('FAILED #12'))
   })
 
   test(label('--rate-limit: gh の失敗はそのまま非 0 で返す'), () => {

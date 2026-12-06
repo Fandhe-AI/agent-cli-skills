@@ -2084,7 +2084,7 @@ $4(a,b),
 '標準エラーに FAILED と出たイシューは entries に含めない（ホストが欠落を検出して再試行する）。'+e$+'（entries を空で返し、gh / jq で代替して抽出しない）。declared-deps.sh の exit 2（標準エラーは INPUT_MISMATCH または使い方）は起動行の転記ミス（entries を空で返す。ホストが欠落として再試行する）。',
 
 
-`標準エラーのメッセージに rate limit・secondary rate limit・RATE_LIMITED がある、または HTTP 403・429 で ${qG(' --rate-limit')} を一字一句そのまま実行した出力の remaining が 0 のときだけ rateLimited を true にする。権限・SSO など他の 403 は rateLimited にしない（通常の失敗として扱う）。core の枯渇なら resetAt と waitSeconds を出力どおりに返し、secondary rate limit なら resetAt は省略して waitSeconds に retry-after の秒数を入れる（無ければ省略）。待機はホストが行う。sleep しない。`,
+`標準エラーのメッセージに rate limit・secondary rate limit・RATE_LIMITED がある、または HTTP 403・429 で ${qG(' --rate-limit')} を一字一句そのまま実行した出力の remaining が 0 のときだけ rateLimited を true にする。権限・SSO など他の 403 は rateLimited にしない（通常の失敗として扱う）。残量の枯渇（remaining が 0）なら resetAt と waitSeconds を出力どおりに返し、secondary rate limit なら resetAt は省略して waitSeconds に retry-after の秒数を入れる（無ければ省略）。待機はホストが行う。sleep しない。`,
 ].join('\n')
 }
 
@@ -4197,21 +4197,21 @@ return''
 
 
 const aG={
-'measure-residual-bytes.sh':'d03f6f31d7364c63cbbcab0b2d9b5588feb9e50dbd13765f956d3f88b1e194a6',
-'measure-free-disk.sh':'d8b00fad3e3860cff0ca2220dceeadbbaaf0177c666b26bc123ae75d14bfe9b8',
-'measure-rate-limit.sh':'4727e8e4347be9f93599281afa10e5bc51e686bc2c2b3a0abcf80fc162ad279e',
-'observe-pr.sh':'b18622d391f08aa0cc3ad4920c406991af9d5fb576a719e1c04aadb6bc1a2018',
-'base-merge.sh':'366c5a0a02df311eea974d897b61763e01fec45fefdf2373f1b48fefd217bb24',
-'pr-push.sh':'00d7cabbcdd2b226b9ef5d23d2d0628f0c81e3393a88b3603e7cb2b4f56db822',
-'reply-resolve.sh':'de9e284241edef2fa01318fe3ddc72f2851739f868f14a717414a7598587c4a4',
-'state.sh':'df252c4fef28bbbc24ee3d36254ad2e8cde345ce06c8c68d067a67de07726ba0',
-'merge-gate.sh':'e7aa344bcb15af23069b3ce09bee03dd29574a4b54ef3b161ad845f9e2ee3393',
-'worktree-remove.sh':'19b47e4ead04ba99b0eb7edbdf22a359039b828e2949699a9da3b46f516f7771',
-'recover-prep.sh':'97bbe699395ff5e431c134250752cbfabec91b2c7da050c0fb04d7bcfd9420f8',
-'fetch-tree.sh':'3c4f905916dd59a35514261df008561ca45164138d9fb1f7c5aa615bdcb3f596',
-'declared-deps.sh':'3b1b896ad281248db5c2ce6f61cf5008acefca035b3e0a22e90d19505b41c1d4',
-'repo-scan.sh':'5b6d49215ac24595853dcfaa8c040e4188f56c3bd5dc893210eb125830a123b5',
-'human-result.sh':'98ef10bfbec15047dd236c699cb3c8adf407c073daa45e177757a7cbc8b9ad98',
+'measure-residual-bytes.sh':'e584574b3f4214e8a790357851f11f768ee1c01fe8605bf32050e16a73582440',
+'measure-free-disk.sh':'fad3e8e2a19e9055dd4928720b2314325a97a592a3b788eab4070888aeff21f3',
+'measure-rate-limit.sh':'bdef2189a46787156326311b4e19d1f4b11c43bedf0dbdbff30ce723a986f48f',
+'observe-pr.sh':'e566aab6dbdd64c28c9970d3bb91bbe5f1571a18f98313f6cccd38961b5e5313',
+'base-merge.sh':'958bae9ba8806cfd9633e94bf1d43fd6d42b4f6d0d75a399c9db22d6a9dc32a2',
+'pr-push.sh':'da856d77e46e1ce18ed8918e3d3c6f1d8bfe00059b1f7dcfb458c49757f8e207',
+'reply-resolve.sh':'2e9aa0df34a3aa784324835f1602e0065ffcb9212a315f7df165e41c6d0ab169',
+'state.sh':'7f7ed8f1ba0e62efee526d20c6b4261fc2e6c96277caa7475bf0705054432b41',
+'merge-gate.sh':'c92a7302258615e086d274c14c365f5ae5f49d08fa6e35f35eea962ebb44e2c5',
+'worktree-remove.sh':'ef659859c9291ccdace936b02062bd66ebf7db9498ce64d3dee6d43f03da133c',
+'recover-prep.sh':'31d1b2b15a793f0e05507300b471beb0b257ebfb2c38e0bfd6a84a7106d81b46',
+'fetch-tree.sh':'fc01b80d8752c024b16dfc6f1b94e68f58676af50b73b4828e8ccd70197d9099',
+'declared-deps.sh':'f1c9d10514956bfbc6080a447460a72271379bd77a457db7d98b1d1d2e71a637',
+'repo-scan.sh':'d941aeac4b17df4e43c12a11f06734da5fa983843cd131df2bbdea57f3dfb54b',
+'human-result.sh':'72874d87b56810d435e57863174a7e11b3bfb0ae00d7432fa2e2c5484ce7d202',
 }
 
 
