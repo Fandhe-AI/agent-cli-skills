@@ -60,6 +60,12 @@ describe('trim-mode.md のフェンスの形', () => {
   it('SKILL.md と trim-mode.md は作業ディレクトリ相対の同梱スクリプトパスを書かない', () => {
     for (const t of [TRIM, SKILL_MD]) assert.doesNotMatch(t, /(^|[^A-Za-z0-9_./~$}-])(\.\/)?(\.agents\/|\.claude\/)?skills\/[^/\s]+\/scripts\//m)
   })
+  it('Step 4: 区分の表より前に、対象リポジトリの規約で日付の扱いを確かめる段がある', () => {
+    const step4 = TRIM.split('## 整理 Step 4:')[1].split('\n## ')[0]
+    const rule = step4.indexOf('対象リポジトリの規約')
+    assert.ok(rule >= 0 && rule < step4.indexOf('| 区分 |'))
+    assert.match(step4.slice(rule, step4.indexOf('| 区分 |')), /日付の扱い/)
+  })
   it('SKILL.md: name がディレクトリ名と一致し、description が 1,024 文字以内', () => {
     assert.match(SKILL_MD, /^name: comment-code$/m)
     const d = SKILL_MD.match(/^description: >\n([\s\S]*?)\nmodel:/m)[1]
