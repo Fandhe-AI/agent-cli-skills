@@ -146,6 +146,8 @@ GQL="${SKILL_DIR}/scripts/gql-scan.sh"
 
 PR ごとに下表の入口で類型を決め、対処の詳細は `references/triage.md` に従う。
 
+**submodule 更新 PR（`subPrs`）は、症状にかかわらず表より先に「submodule 更新 PR」類型の事前確認（gitlink の比較）を通す。** 下表の他の類型（発火漏れ・CI 失敗・auto-merge 欠落・古い base など）の手順は gitlink を比べずにマージ・更新へ進むため、事前確認で「PR が新しい」と判定されたものだけが、表の類型へ進める。重複・後退・判定不能のものは、表の類型の手順に進めない。
+
 | 症状 | 類型 |
 | --- | --- |
 | required の `Cursor Bugbot` がチェック一覧に無く Expected のまま | Bugbot 未起動 |

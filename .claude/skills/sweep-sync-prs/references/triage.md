@@ -4,6 +4,8 @@
 
 resolve・`--auto` の武装・手動マージ・`gh pr close` は、いずれも `SKILL.md` Step 4 の承認一覧に載せ、オーナーの承認を得てから実行する。以下の各類型で「承認一覧に載せる」とあるのはこの意味である。
 
+**submodule 更新 PR（`subPrs`）は、どの類型の症状でも先に「submodule 更新 PR」節の事前確認を通す。** 他の類型の手順（武装・`gh pr update-branch`・手動マージ・bypass でのマージなど）は gitlink を比べないため、「PR が新しい」と判定されたものだけが進める。重複・後退・判定不能のものは進めない。
+
 ## Bugbot 未起動
 
 - 見分け方: required の `Cursor Bugbot` がチェック一覧に無く Expected のまま。
@@ -23,6 +25,7 @@ resolve・`--auto` の武装・手動マージ・`gh pr close` は、いずれ�
 
 ## auto-merge 欠落
 
+- submodule 更新 PR は、先に「submodule 更新 PR」節の事前確認で「PR が新しい」と判定されたものだけが対象。
 - 見分け方: PR はあるが autoMergeRequest が null。
 - 対処: 次の順に進める。
   1. 失敗ログで原因を確かめる。複数リポのログ（`gh run view --log-failed`）を続けて取る前に、`api-budget.md` 10 の残量ゲートを通す。取得の失敗は判定不能とし、原因の断定に使わない。
@@ -68,6 +71,7 @@ resolve・`--auto` の武装・手動マージ・`gh pr close` は、いずれ�
 
 ## CI 失敗
 
+- submodule 更新 PR は、先に「submodule 更新 PR」節の事前確認で「PR が新しい」と判定されたものだけが対象。
 - まず main の CI(schedule / push)も同じ理由で落ちているかを確かめる。落ちているなら修正先は main。
   - 複数リポのログ取得は上の auto-merge 欠落と同じく、先に残量ゲートを通し、取得の失敗を原因の断定に使わない。
   - 例: RUSTSEC の新しい advisory は、依存の更新か、根拠付きの ignore(`deny.toml` と `.cargo/audit.toml` の両方)。
@@ -90,6 +94,7 @@ resolve・`--auto` の武装・手動マージ・`gh pr close` は、いずれ�
 
 ## 古い base・required check の固着
 
+- submodule 更新 PR は、先に「submodule 更新 PR」節の事前確認で「PR が新しい」と判定されたものだけが対象。
 - `gh pr update-branch` を試す。
 - それでも解消しないときは、オーナーの承認を得て、同じ tree の空コミットで head を動かす。force push ではなく、`git/commits` で親を現在の HEAD・tree を同じにしたコミットを作り、`PATCH git/refs` を `force=false` で行う(早送りのみ許可される)。force push は承認があっても行わない(`SKILL.md` 注意事項)。
   ```bash
@@ -114,10 +119,13 @@ resolve・`--auto` の武装・手動マージ・`gh pr close` は、いずれ�
 
 ## Bugbot 対象外(TOO_LARGE_TO_REVIEW)
 
+- submodule 更新 PR は、先に「submodule 更新 PR」節の事前確認で「PR が新しい」と判定されたものだけが対象。
 - 差分 4 万行超。`@cursor review` でも変わらない。
 - オーナーの明示承認を得て bypass を一時的に付与し、マージ後すぐ戻す(`SKILL.md` 注意事項)。マージ自体も Step 4 の承認一覧に載せる。
 
 ## 発火漏れ(resolve 後に auto-merge が動かない)
+
+submodule 更新 PR は、先に「submodule 更新 PR」節の事前確認で「PR が新しい」と判定されたものだけが対象。重複・後退のものを手動マージしない。
 
 マージ判定(`SKILL.md` Step 5)の 4 条件を確かめ、Step 4 の前提を満たしたうえで、手動マージを承認一覧に載せる。承認を得たものだけ実行する。
 
