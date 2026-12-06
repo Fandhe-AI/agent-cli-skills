@@ -86,7 +86,7 @@ test('結合: 状態ファイルに残った strandedKind は次のランの読�
 
 test('駆動部: 終端の patch に strandedKind を書き、再開時の同期で空にする。返却値に strandedPrs を載せる', () => {
   assert.match(driverPart, /async function failMergeTerminal\(baseReason, terminalStatus = 'failed', strandedKind = '', detail = \{\}\)/)
-  assert.match(driverPart, /note: reason, strandedKind, \.\.\.\(strandedKind === 'base-red' \? \{ baseRedChecks: arr\(detail\.checks\)\.slice\(0, 5\) \} : \{\}\), outOfScopeLog/)
+  assert.match(driverPart, /note: reason, strandedKind, \.\.\.\(strandedKind === 'base-red' \? \{ baseRedChecks: arr\(detail\.checks\)\.slice\(0, 5\) \} : baseRedGateEnabled \? \{ baseRedChecks: \[\] \} : \{\}\), outOfScopeLog/)
   assert.match(driverPart, /\{ status: 'monitoring', pr: impl\.prNumber, unverifiedPr: 0, strandedKind: '' \}/)
   assert.match(driverPart, /const monitoringPatch = \{ status: 'monitoring', pr: impl\.prNumber, unverifiedPr: 0, strandedKind: '',/)
   assert.match(driverPart, /unmonitoredPrs: unmonitoredPrList, strandedPrs, /)
