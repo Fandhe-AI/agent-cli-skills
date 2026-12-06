@@ -119,6 +119,12 @@ for (const bash of availableBashes()) {
       [[r(1, 'build', 'cancelled'), { id: 2, name: 'build', app: { id: 1 }, status: 'in_progress', conclusion: null }], [], '0 1 0'],
       // app.id が違えば別の check
       [[r(1, 'build', 'cancelled', 1), r(2, 'build', 'success', 2)], [], '1 0 1'],
+      // app.id が null・欠落（外部の check-run など）の同名は発行元を確かめられないので畳まず数える（新しい success が古い failure を消さない）
+      [[{ id: 1, name: 'build', app: { id: null }, status: 'completed', conclusion: 'failure' }, { id: 2, name: 'build', app: { id: null }, status: 'completed', conclusion: 'success' }], [], '1 0 1'],
+      [[{ id: 1, name: 'build', app: null, status: 'completed', conclusion: 'failure' }, { id: 2, name: 'build', app: null, status: 'completed', conclusion: 'success' }], [], '1 0 1'],
+      [[{ id: 1, name: 'build', status: 'completed', conclusion: 'failure' }, { id: 2, name: 'build', status: 'completed', conclusion: 'success' }], [], '1 0 1'],
+      // app 不明と app あるものも同じ check とみなさない
+      [[{ id: 1, name: 'build', app: { id: null }, status: 'completed', conclusion: 'failure' }, r(2, 'build', 'success')], [], '1 0 1'],
       // 名前が違えば別の check
       [[r(1, 'a', 'cancelled'), r(2, 'b', 'success')], [], '1 0 1'],
       // id か名前が無い要素は畳まない
