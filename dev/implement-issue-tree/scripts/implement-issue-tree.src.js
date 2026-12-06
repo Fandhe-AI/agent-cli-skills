@@ -6044,10 +6044,12 @@ const observeFixOverlap = (item, prNumber, from) =>
 // PR の HEAD の不合格の名前と、その名前の base の最新コミットでの結論（baseVerdict。3 不合格 / 2 未完了 / 1 合格 / 0 無し）を取る。止める条件は「PR の HEAD で不合格」かつ「base の最新コミットでも不合格（3）」で、名前の一致だけでは止めない。止めたら fix を起動せず blocked（分類 base-red。fixCount を使わない）で終端し、
 // ランの新規着手を控える（baseRedHold。halt とは別）。控えはチェック名ごとに持ち（baseRedHeld: 名前 → 止めた PR の集合。別のチェックの停止は足し、置き換えない）、解く根拠は base の最新コミットでそのチェックの成功（1）を観測したことだけ（PR の CI の通過では解かない）。
 // 控えている名前は、PR で落ちたとき base の結論が 1 でない限り（無い・未完了・取得失敗でも）止め続ける。観測できないときに新しく止めることはしない。止める向きにしか働かず、マージ判定（merge-exec の自己取得）には何も渡さない。
-// 解除の再観測（observe-pr.sh --mode base-checks）はマージ成功・PR の CI の通過・実行中が 0 になる直前の合図だけで、ランを延ばして待たない。ラン間は状態ファイルの baseRedChecks を読み戻し、ラン開始時に base で不合格のものだけ控えに入れる。
+// 解除の再観測（observe-pr.sh --mode base-checks）はマージ成功・PR の CI の通過・実行中が 0 になる直前の合図だけで、ランを延ばして待たない。1 回の再観測は控えている名前を昇順で BASE_RED_RECHECK_NAMES_MAX 件まで、BASE_RED_NAMES_MAX 件ずつ問い合わせる（超えた名前は問い合わせず控えたまま）。ラン間は状態ファイルの baseRedChecks を読み戻し、ラン開始時に base で不合格のものだけ控えに入れる。
 // 限界: push で CI が起動しないリポジトリでは base の最新コミットにチェックが無く（0）、証拠が得られないので止めない。集約チェック（args.aggregateChecks の name）は中のどれかのジョブの失敗で落ちて名前が一致し得るので、証拠にも控えにも使わない。既定は無効（args.baseRedGate: true の opt-in）。観測できなければゲートを飛ばして従来どおり fix へ進む。
 const BASE_RED_RECHECK_MAX = 6
 const BASE_RED_NAMES_MAX = 20
+// 1 回の再観測で問い合わせる名前の上限（20 件ずつ 2 回）。呼び出し数を有界にするため。控えには上限を置かず、超えた名前はその再観測では問い合わせず控えたまま（fail-closed。理由をログに出す）
+const BASE_RED_RECHECK_NAMES_MAX = 40
 const BASE_SHA_RE = /^[0-9a-f]{40}$/
 const FAILED_CHECKS_PAYLOAD_SCHEMA = {
   type: 'object',
@@ -6144,6 +6146,14 @@ function adoptBaseRedSeeds(held, seeds, names, verdict, aggregate) {
   }
   return adopted
 }
+// 再観測の分け方（純粋関数）。名前を昇順にし、先頭 BASE_RED_RECHECK_NAMES_MAX 件を BASE_RED_NAMES_MAX 件ずつの chunks に分ける。over = 問い合わせない残り（昇順）
+function baseRedRecheckChunks(names) {
+  const all = [...arr(names)].sort()
+  const asked = all.slice(0, BASE_RED_RECHECK_NAMES_MAX)
+  const chunks = []
+  for (let i = 0; i < asked.length; i += BASE_RED_NAMES_MAX) chunks.push(asked.slice(i, i + BASE_RED_NAMES_MAX))
+  return { chunks, over: all.slice(BASE_RED_RECHECK_NAMES_MAX) }
+}
 // 解除の再観測を始めてよいか（純粋関数）。source: 'signal'（マージ成功・CI の通過の合図）は used（ラン開始時の観測を含む）が上限 BASE_RED_RECHECK_MAX 未満のとき、'drain'（実行中が 0 になる直前）は上限と別枠で 1 回だけ
 const baseRedRecheckAllowed = (source, used, drainDone) => (source === 'drain' ? !drainDone : used < BASE_RED_RECHECK_MAX)
 // 解除のログ。base の sha と名前だけを書き、PR 番号は書かない（解除の根拠は PR の通過ではなく base の成功）
@@ -6159,7 +6169,7 @@ function baseRedBlockedReason(prNumber, d, baseSha) {
 }
 const observeFailedChecks = (item, prNumber) =>
   observeGate(item, { mode: 'failed-checks', pr: prNumber, base: baseBranch }, 'failed-checks', 'CI の不合格のチェック', FAILED_CHECKS_PAYLOAD_SCHEMA, (raw, n, sha) => classifyFailedChecks(raw, n, sha))
-// 控えの解除の再観測とラン開始時の確認。pr は入力の束縛にだけ使い（PR は読まない）、issue は label と nonce の素材。names は 1〜20 件
+// 控えの解除の再観測とラン開始時の確認。pr は入力の束縛にだけ使い（PR は読まない）、issue は label と nonce の素材。names は 1〜20 件（再観測は baseRedRecheckChunks の 1 チャンク）
 const observeBaseChecks = (issue, prNumber, names) =>
   observeGate({ number: issue }, { mode: 'base-checks', pr: prNumber, base: baseBranch, checks: names }, 'base-checks', 'base の最新コミットのチェックの結論', BASE_CHECKS_PAYLOAD_SCHEMA, (raw, n, sha) => classifyBaseChecks(raw, n, sha, names), { label: `base-red:recheck:#${issue}` })
 
@@ -7763,6 +7773,8 @@ let baseRedBaseSha = ''
 let baseRedRecheckUsed = 0
 let baseRedDrainDone = false
 let baseRedRecheckPromise = null
+// 最後の再観測で上限を超えて問い合わせなかった名前の件数（終了時の案内用）
+let baseRedUnasked = 0
 function refreshBaseRedHold() {
   baseRedHold = holdView(baseRedHeld)
   if (baseRedHold) {
@@ -7771,35 +7783,43 @@ function refreshBaseRedHold() {
   }
 }
 // 控えの解除の再観測（observe-pr.sh --mode base-checks）。合図は、マージ成功と PR の CI の通過（'signal'。base の最新コミットが変わった・fix の PR が base を直した可能性）と、実行中が 0 になる直前（'drain'。上限と別枠で 1 回）。
-// 観測中の Promise は 1 つだけ持ち、並行する合図はそれを共有する。base の結論が 1（合格）の名前だけを解く（取得失敗・無い・未完了・不合格は何も変えない）。解除できたら true。失敗は例外にしない
+// 観測中の Promise は 1 つだけ持ち、並行する合図はそれを共有する。控えている名前を baseRedRecheckChunks で分け、チャンクごとに観測して解く（1 つのチャンクの失敗は残りを止めない）。
+// base の結論が 1（合格）の名前だけを解く（取得失敗・無い・未完了・不合格は何も変えない）。上限を超えた名前は問い合わせず控えたまま。どれか解除できたら true。失敗は例外にしない
 function recheckBaseRed(source, issue, pr) {
   if (!baseRedGateEnabled || dryRunEnabled || baseRedHeld.size === 0) return Promise.resolve(false)
   if (baseRedRecheckPromise) return baseRedRecheckPromise
   if (!baseRedRecheckAllowed(source, baseRedRecheckUsed, baseRedDrainDone)) return Promise.resolve(false)
   if (source === 'drain') baseRedDrainDone = true
   else baseRedRecheckUsed += 1
-  const names = [...baseRedHeld.keys()].sort().slice(0, BASE_RED_NAMES_MAX)
+  const { chunks, over } = baseRedRecheckChunks([...baseRedHeld.keys()])
   // 合図の PR がなければ（drain）、控えている PR のうち最小の番号とその issue
   const anchorPr = pr ?? Math.min(...baseRedHold.prs)
   const anchorIssue = issue ?? baseRedIssueOfPr.get(anchorPr)
   if (!isInt(anchorPr) || !isInt(anchorIssue)) return Promise.resolve(false)
+  baseRedUnasked = over.length
+  if (over.length > 0) log(`控えているチェックが ${baseRedHeld.size} 件で、1 回の再観測で問い合わせる上限（${BASE_RED_RECHECK_NAMES_MAX} 件）を超えた ${over.length} 件は問い合わせず、控えたままにする`)
   baseRedRecheckPromise = (async () => {
+    let any = false
     try {
-      const r = await observeBaseChecks(anchorIssue, anchorPr, names)
-      if (r.kind !== 'ok') {
-        log(`base 側の失敗の控えの再観測を飛ばした（${r.reason}）。控えは変えない`)
-        return false
+      for (const names of chunks) {
+        try {
+          const r = await observeBaseChecks(anchorIssue, anchorPr, names)
+          if (r.kind !== 'ok') {
+            log(`base 側の失敗の控えの再観測を飛ばした（${r.reason}）。控えは変えない`)
+            continue
+          }
+          baseRedBaseSha = r.baseSha
+          const released = releaseBaseRed(baseRedHeld, names, r.verdict)
+          if (released.length === 0) continue
+          any = true
+          for (const nm of released) baseRedReleased.add(nm)
+          refreshBaseRedHold()
+          log(baseRedReleaseLog(r.baseSha, released))
+        } catch (e) {
+          log(`base 側の失敗の控えの再観測に失敗した（${errText(e).slice(0, 120)}）。控えは変えない`)
+        }
       }
-      baseRedBaseSha = r.baseSha
-      const released = releaseBaseRed(baseRedHeld, names, r.verdict)
-      if (released.length === 0) return false
-      for (const nm of released) baseRedReleased.add(nm)
-      refreshBaseRedHold()
-      log(baseRedReleaseLog(r.baseSha, released))
-      return true
-    } catch (e) {
-      log(`base 側の失敗の控えの再観測に失敗した（${errText(e).slice(0, 120)}）。控えは変えない`)
-      return false
+      return any
     } finally {
       baseRedRecheckPromise = null
     }
@@ -10944,7 +10964,7 @@ if (unmonitoredFmt(false)) log(`⚠️ PR 作成済みで未監視（状態フ�
 log(`エージェント呼び出し数: ${agentBudget.used}/${agentBudget.limit}（新規着手停止時点 ${agentBudget.stoppedDispatchAt ?? 'なし'}）`)
 if (agentBudget.starved) log(`⚠️ 予算不足で 1 件も着手していない。${budgetHeldText(neededRow, agentBudget.limit, agentBudget.starts)}`)
 
-if (baseRedHold) log(`⚠️ base 側の失敗とみたチェック（${baseRedHold.checks.join(', ')}。PR ${prRefs(baseRedHold.prs)}）のため新規着手を控えたまま終了した${baseRedBaseSha ? `（base の最新コミット ${baseRedBaseSha.slice(0, 7)} で成功を観測できず解除できなかった）` : ''}。base の CI を直してから再実行する`)
+if (baseRedHold) log(`⚠️ base 側の失敗とみたチェック（${baseRedHold.checks.join(', ')}。PR ${prRefs(baseRedHold.prs)}）のため新規着手を控えたまま終了した${baseRedBaseSha ? `（base の最新コミット ${baseRedBaseSha.slice(0, 7)} で成功を観測できず解除できなかった）` : ''}${baseRedUnasked > 0 ? `。控えた名前が 1 回の再観測の上限（${BASE_RED_RECHECK_NAMES_MAX} 件）を超え、超えた ${baseRedUnasked} 件は問い合わせていない` : ''}。base の CI を直してから再実行する`)
 if (halted) log(`中断: ${halted.reason}（直近の停滞イシュー: ${halted.issues.map((n) => `#${n}`).join(', ')}）`)
 
 // --- ラン終了時: 孤立 worktree の検出とスイープへの合流 --- 削除候補は「ブランチ名から issue を特定でき」「その issue が merged/closed」かつ「状態ファイル記録パスと一致」する場合のみ。命名規約一致だけでは削除しない（誤破壊防止）。

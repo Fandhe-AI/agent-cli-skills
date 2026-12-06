@@ -27,8 +27,10 @@ const BASE_SHA = 'c3'.repeat(20)
 const BASE_SHA2 = 'e5'.repeat(20)
 
 const m = await importDefinitions(['classifyFailedChecks', 'classifyBaseChecks', 'baseRedDecision', 'holdView', 'releaseBaseRed', 'baseRedSeeds', 'adoptBaseRedSeeds', 'baseRedRecheckAllowed', 'baseRedReleaseLog',
-  'baseRedBlockedReason', 'BASE_RED_RECHECK_MAX', 'MERGE_SCHEMA', 'observeInputText', 'observeCommand', 'observeArgs', 'stopNote'], 'base-red-gate')
+  'baseRedBlockedReason', 'BASE_RED_RECHECK_MAX', 'BASE_RED_RECHECK_NAMES_MAX', 'baseRedRecheckChunks', 'MERGE_SCHEMA', 'observeInputText', 'observeCommand', 'observeArgs', 'stopNote'], 'base-red-gate')
 
+// ホストの FAILED_CHECK_NAME_RE が拒む名前（observe-pr.sh の --check の負例と同じ。シェルで意味を持つ文字・制御文字）
+const UNSAFE_NAMES = ['a`b', 'a\\b', 'a\rb', 'a\tb', 'a!b', 'a"b']
 const cr = (id, name, status, conclusion = null, app = 1) => ({ id, name, status, conclusion, app: { id: app } })
 const st = (id, context, state) => ({ id, context, state })
 
@@ -83,7 +85,7 @@ test('classifyFailedChecks: 照合を通った封筒だけを ok にする（bas
   assert.equal(classify(payloadOf(), 'other').kind, 'skip')
   assert.equal(classify(payloadOf({ err: 1, outcome: 'error' })).reason, 'fetch-error')
   for (const over of [{ names: ['bad;name'] }, { names: ['a', 'a'], failed: 2 }, { failed: 1 }, { unsafe: -1 }, { headSha: '' }, { headSha: 'x'.repeat(40) }, { names: 'lint' },
-    { names: Array.from({ length: 21 }, (_, i) => `c${i}`), failed: 30 }]) {
+    { names: Array.from({ length: 21 }, (_, i) => `c${i}`), failed: 30 }, ...UNSAFE_NAMES.map((nm) => ({ names: [nm], baseVerdict: [3] }))]) {
     assert.equal(classify(payloadOf(over)).kind, 'skip', JSON.stringify(over))
   }
 })
@@ -191,6 +193,19 @@ test('baseRedRecheckAllowed: signal は開始時の観測を含む上限 6 回�
   assert.equal(m.baseRedRecheckAllowed('drain', 0, true), false, 'drain は 1 回だけ')
 })
 
+test('baseRedRecheckChunks: 昇順で先頭 40 件を 20 件ずつに分け、超えた名前は over に残す（1 回の再観測の呼び出しは 2 回まで）', () => {
+  assert.equal(m.BASE_RED_RECHECK_NAMES_MAX, 40)
+  const nm = (k) => Array.from({ length: k }, (_, i) => `c${String(i).padStart(2, '0')}`)
+  assert.deepEqual(m.baseRedRecheckChunks([]), { chunks: [], over: [] })
+  assert.deepEqual(m.baseRedRecheckChunks(['b', 'a']), { chunks: [['a', 'b']], over: [] })
+  assert.deepEqual(m.baseRedRecheckChunks(nm(20)), { chunks: [nm(20)], over: [] })
+  assert.deepEqual(m.baseRedRecheckChunks([...nm(21)].reverse()), { chunks: [nm(20), ['c20']], over: [] })
+  assert.deepEqual(m.baseRedRecheckChunks(nm(40)), { chunks: [nm(20), nm(40).slice(20)], over: [] })
+  const r = m.baseRedRecheckChunks(nm(45))
+  assert.deepEqual(r.chunks.map((c) => c.length), [20, 20])
+  assert.deepEqual(r.over, nm(45).slice(40))
+})
+
 test('baseRedReleaseLog / baseRedBlockedReason: 解除のログは base の sha と名前だけで PR 番号を書かない。停止の文面は証拠と控えの維持を分ける', () => {
   const log = m.baseRedReleaseLog(BASE_SHA, ['audit deps', 'lint'])
   assert.match(log, /base（main）の最新コミット c3c3c3c で audit deps, lint の成功を観測したため、base 側の失敗の控えを解除する/)
@@ -218,7 +233,7 @@ test('observeInputText / observeCommand: failed-checks と base-checks は base 
   assert.equal(m.observeInputText({ mode: 'base-checks', pr: 7, base: 'main', checks }), baseInput(7, checks))
   assert.match(m.observeCommand('k1', { mode: 'base-checks', pr: 7, base: 'main', checks }),
     /observe-pr\.sh --nonce k1 --mode base-checks --pr 7 --base main --check 'Rust CI \/ clippy \(ubuntu\) \[x\]' --check 'build #2, a=b@c\+d'$/)
-  for (const bad of [undefined, [], ['a', 'a'], ['bad;name'], ["it's"], ['a\nb'], ['-x'], Array.from({ length: 21 }, (_, i) => `c${i}`), 'lint']) {
+  for (const bad of [undefined, [], ['a', 'a'], ['bad;name'], ["it's"], ['a\nb'], ['-x'], ...UNSAFE_NAMES.map((nm) => [nm]), Array.from({ length: 21 }, (_, i) => `c${i}`), 'lint']) {
     assert.throws(() => m.observeCommand('k1', { mode: 'base-checks', pr: 7, base: 'main', checks: bad }), /base-checks には checks が必要|checks の形式が不正/, JSON.stringify(bad))
   }
   assert.throws(() => m.observeCommand('k1', { mode: 'failed-checks', pr: 7, base: 'main', checks: ['a'] }), /checks の形式が不正/, 'checks は base-checks だけ')
@@ -599,4 +614,54 @@ test('結合: 先に落ちた PR が直った後で、別の PR が同じ名前�
   })
   assert.equal(fixes[3], 1, '#3 は fix へ進む')
   assert.equal(result.baseRed, null)
+})
+
+// 21 件以上の控え（Bugbot の指摘: 先頭 20 件しか問い合わせず、残りが base で直っても解けなかった）。1 PR の封筒は 20 件までなので、互いに素な名前を複数の PR に返させる
+const cname = (i) => `c${String(i).padStart(2, '0')}`
+const range = (from, to) => Array.from({ length: to - from }, (_, i) => cname(from + i))
+const manyNames = (perPr) => (n) => range((n - 2) * perPr, (n - 1) * perPr)
+
+test('結合 C1: 2 PR で 30 件の名前を控え、base で全部が合格なら drain の再観測を 20 件ずつ 2 回に分けて全部問い合わせ、控えを解いて待っていた実装を着手する', async () => {
+  const base = newBase(Object.fromEntries(range(0, 30).map((nm) => [nm, 3])))
+  const { result, rechecks, logs } = await runTree({
+    parallel: 2, leaves: [2, 3, 4], base, names: manyNames(15),
+    monitor: (n, k) => (n <= 3 && k === 1 ? failingMonitor({ failedChecks: manyNames(15)(n) }) : quit),
+    recheck: () => { for (const nm of range(0, 30)) base.verdicts[nm] = 1 },
+  })
+  assert.deepEqual(result.baseRed.checks, range(0, 30), '2 PR の和集合で 21 件以上を控えた')
+  assert.deepEqual(rechecks.map((r) => r.names.length), [20, 10], '1 回の問い合わせは 20 件まで')
+  assert.deepEqual(rechecks.flatMap((r) => r.names), range(0, 30), '控えている名前を全部問い合わせる')
+  assert.deepEqual(result.baseRed.released, range(0, 30))
+  assert.equal(result.baseRed.active, false)
+  assert.notEqual(entry(result, 4).status, 'not-started', '同じランで #4 を着手した')
+  assert.ok(!logs.some((l) => /問い合わせず/.test(l)))
+})
+
+test('結合 C2: 昇順で 21 件目以降の名前だけが base で合格なら、その名前も問い合わせて解く（先頭 20 件だけを問い合わせない）', async () => {
+  const base = newBase(Object.fromEntries(range(0, 30).map((nm) => [nm, 3])))
+  const { result, rechecks } = await runTree({
+    parallel: 2, leaves: [2, 3, 4], base, names: manyNames(15),
+    monitor: (n, k) => (n <= 3 && k === 1 ? failingMonitor({ failedChecks: manyNames(15)(n) }) : quit),
+    recheck: () => { for (const nm of range(20, 30)) base.verdicts[nm] = 1 },
+  })
+  assert.equal(rechecks.length, 2)
+  assert.deepEqual(result.baseRed.released, range(20, 30))
+  assert.equal(result.baseRed.active, true, 'c00〜c19 は base で不合格のまま')
+  assert.equal(entry(result, 4).status, 'not-started')
+})
+
+test('結合 C3: 控えが 1 回の再観測の上限（40 件）を超えたら、超えた名前は問い合わせず控えたまま（fail-closed）。理由をログと終了時の案内に残す', async () => {
+  const base = newBase(Object.fromEntries(range(0, 60).map((nm) => [nm, 3])))
+  const { result, rechecks, logs } = await runTree({
+    parallel: 3, leaves: [2, 3, 4, 5], base, names: manyNames(20),
+    monitor: (n, k) => (n <= 4 && k === 1 ? failingMonitor({ failedChecks: manyNames(20)(n) }) : quit),
+    recheck: () => { for (const nm of range(0, 60)) base.verdicts[nm] = 1 },
+  })
+  assert.deepEqual(result.baseRed.checks, range(0, 60))
+  assert.deepEqual(rechecks.map((r) => r.names.length), [20, 20], '問い合わせは 2 回・40 件まで')
+  assert.deepEqual(result.baseRed.released, range(0, 40))
+  assert.equal(result.baseRed.active, true, '問い合わせなかった 20 件は控えたまま')
+  assert.equal(entry(result, 5).status, 'not-started')
+  assert.ok(logs.some((l) => /控えているチェックが 60 件で、1 回の再観測で問い合わせる上限（40 件）を超えた 20 件は問い合わせず、控えたままにする/.test(l)), JSON.stringify(logs.filter((l) => /上限/.test(l))))
+  assert.ok(logs.some((l) => /新規着手を控えたまま終了した/.test(l) && /超えた 20 件は問い合わせていない/.test(l)))
 })

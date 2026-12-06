@@ -186,6 +186,12 @@ for (const bash of availableBashes()) {
       { name: '末尾の改行', argv: ['--pr', '7', '--base', 'main', '--check', 'a\n'] },
       { name: '先頭の改行', argv: ['--pr', '7', '--base', 'main', '--check', '\na'] },
       { name: '日本語', argv: ['--pr', '7', '--base', 'main', '--check', '日本語'] },
+      { name: 'バッククォート', argv: ['--pr', '7', '--base', 'main', '--check', 'a`b'] },
+      { name: 'バックスラッシュ', argv: ['--pr', '7', '--base', 'main', '--check', 'a\\b'] },
+      { name: 'CR', argv: ['--pr', '7', '--base', 'main', '--check', 'a\rb'] },
+      { name: 'TAB', argv: ['--pr', '7', '--base', 'main', '--check', 'a\tb'] },
+      { name: '感嘆符', argv: ['--pr', '7', '--base', 'main', '--check', 'a!b'] },
+      { name: '二重引用符', argv: ['--pr', '7', '--base', 'main', '--check', 'a"b'] },
       { name: '--base なし', argv: ['--pr', '7', '--check', 'a'] },
       { name: '--wait', argv: ['--pr', '7', '--base', 'main', '--check', 'a', '--wait', '--attempt', '1'] },
     ]

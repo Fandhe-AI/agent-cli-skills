@@ -3518,7 +3518,7 @@ const Zp=(o,k)=>Object.prototype.hasOwnProperty.call(o,k)
 const qv=(x)=>M1(x)&&x>=0
 
 
-const xC=(v)=>{
+const xD=(v)=>{
 if(v===null||typeof v!=='object'||Array.isArray(v))return v
 const{note:a, ...b}=v
 return b
@@ -3532,7 +3532,7 @@ const f=[]
 const g=a&&typeof a==='object'&& !Array.isArray(a)?a:{}
 for(const[k,a]of Object.entries(g)){
 const h=c&&Zp(c,k)?c[k]:''
-const g=xC(a)
+const g=xD(a)
 if(/^[1-9]\d*$/.test(k) && /^[0-9a-f]{64}$/.test(h) && UF(gx(g)) === h) {
 d[k]=g
 
@@ -6048,6 +6048,8 @@ z6(a,{mode:'fix-overlap',pr:b,from:c},'fix-overlap','同じ行への指摘',Wf,(
 
 const By=6
 const ko=20
+
+const FC=40
 const jS= /^[0-9a-f]{40}$/
 const lc={
 type:'object',
@@ -6143,6 +6145,14 @@ if(!a.has(c))a.set(c,new Set())
 for(const x of b)if(x.check===c)a.get(c).add(x.pr)
 }
 return g
+}
+
+function LT(a){
+const b=[...Pv(a)].sort()
+const c=b.slice(0,FC)
+const d=[]
+for(let i=0;i<c.length;i+=ko)d.push(c.slice(i,i+ko))
+return{chunks:d,over:b.slice(FC)}
 }
 
 const u8=(a,b,c)=>(a==='drain'? !c:b<By)
@@ -7296,9 +7306,9 @@ if(a.length>0)log(`ツリー外の前提イシュー: open ${H3.open.length} 件
 const y4=new Map()
 const Ud={labels:RL??[],matched:[],unknown:[],absent:[]}
 
-const xD=Pc.nodes.filter((n)=>n.state==='open').map((n)=>n.number).sort((a,b)=>a-b).join(',')
-if(RL&&xD){
-const f=await vo(RL,Km,xD)
+const xE=Pc.nodes.filter((n)=>n.state==='open').map((n)=>n.number).sort((a,b)=>a-b).join(',')
+if(RL&&xE){
+const f=await vo(RL,Km,xE)
 if(f.pending.length>0){
 
 const a=f.pending.map((i)=>c0(RL[i- 1]))
@@ -7763,6 +7773,8 @@ let PZ=''
 let $U=0
 let r6=false
 let iU=null
+
+let xC=0
 function YC(){
 l2=j$(HA)
 if(l2){
@@ -7772,34 +7784,42 @@ for(const a of l2.prs)b0.prs.add(a)
 }
 
 
+
 function cW(a,b,c){
 if(!j5||ML||HA.size===0)return Promise.resolve(false)
 if(iU)return iU
 if(!u8(a,$U,r6))return Promise.resolve(false)
 if(a==='drain')r6=true
 else $U+=1
-const d=[...HA.keys()].sort().slice(0,ko)
+const{chunks:d,over:e}=LT([...HA.keys()])
 
-const e=c??Math.min(...l2.prs)
-const f=b??nX.get(e)
-if(!M1(e)|| !M1(f))return Promise.resolve(false)
+const f=c??Math.min(...l2.prs)
+const g=b??nX.get(f)
+if(!M1(f)|| !M1(g))return Promise.resolve(false)
+xC=e.length
+if(e.length>0)log(`控えているチェックが ${HA.size} 件で、1 回の再観測で問い合わせる上限（${FC} 件）を超えた ${e.length} 件は問い合わせず、控えたままにする`)
 iU=(async()=>{
+let a=false
 try{
-const r=await Pm(f,e,d)
+for(const b of d){
+try{
+const r=await Pm(g,f,b)
 if(r.kind!=='ok'){
 log(`base 側の失敗の控えの再観測を飛ばした（${r.reason}）。控えは変えない`)
-return false
+continue
 }
 PZ=r.baseSha
-const a=Zk(HA,d,r.verdict)
-if(a.length===0)return false
-for(const b of a)OG.add(b)
+const c=Zk(HA,b,r.verdict)
+if(c.length===0)continue
+a=true
+for(const a of c)OG.add(a)
 YC()
-log(or(r.baseSha,a))
-return true
+log(or(r.baseSha,c))
 }catch(e){
 log(`base 側の失敗の控えの再観測に失敗した（${As(e).slice(0, 120)}）。控えは変えない`)
-return false
+}
+}
+return a
 }finally{
 iU=null
 }
@@ -10944,7 +10964,7 @@ if(c3(false))log(`⚠️ PR 作成済みで未監視（状態ファイルに pr 
 log(`エージェント呼び出し数: ${Gw.used}/${Gw.limit}（新規着手停止時点 ${Gw.stoppedDispatchAt ?? 'なし'}）`)
 if(Gw.starved)log(`⚠️ 予算不足で 1 件も着手していない。${vv(SH, Gw.limit, Gw.starts)}`)
 
-if(l2)log(`⚠️ base 側の失敗とみたチェック（${l2.checks.join(', ')}。PR ${aJ(l2.prs)}）のため新規着手を控えたまま終了した${PZ ? `（base の最新コミット ${PZ.slice(0, 7)} で成功を観測できず解除できなかった）` : ''}。base の CI を直してから再実行する`)
+if(l2)log(`⚠️ base 側の失敗とみたチェック（${l2.checks.join(', ')}。PR ${aJ(l2.prs)}）のため新規着手を控えたまま終了した${PZ ? `（base の最新コミット ${PZ.slice(0, 7)} で成功を観測できず解除できなかった）` : ''}${xC > 0 ? `。控えた名前が 1 回の再観測の上限（${FC} 件）を超え、超えた ${xC} 件は問い合わせていない` : ''}。base の CI を直してから再実行する`)
 if(_$)log(`中断: ${_$.reason}（直近の停滞イシュー: ${_$.issues.map((n) => `#${n}`).join(', ')}）`)
 
 

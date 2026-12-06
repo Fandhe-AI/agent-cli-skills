@@ -135,8 +135,8 @@ GraphQL の `errors`・`pullRequest` の欠落・最新コミットの oid が `
 
 `args.baseRedGate: true` のときだけ、`observe-pr.sh` の `failed-checks`（`names` が空でないとき）と `base-checks` が、base ブランチの最新コミットのチェックを GraphQL の 1 クエリ（`BaseChecks`。`ref.target.statusCheckRollup.contexts` を 100 件ずつ。読み取りだけ）で読む。1 ページに収まれば 1 リクエストで、100 件を超えるときだけ追いページ（50 ページが上限で、超えると取得失敗）。
 
-- **回数**: 止める判定の観測は fix 前の `failed-checks` の 1 回に便乗する（追加のリクエストはその 1 クエリだけ）。再観測は、控えている間のマージ成功・CI の通過の合図で最大 6 回（ラン開始時の観測を含む）と、実行中が 0 になる直前の 1 回で、ラン全体で最大 7 回。並行する合図は 1 回に共有する。`baseRedGate` が false なら 0 回。
-- **コストは未測定**: GraphQL の `rateLimit { cost }` は実 API で測っていない（偽 gh だけで検証した）。見積りは接続 1 問い合わせ = コスト 1 前後だが、実測値ではない。クエリそのものも実 API では未検証で、運用で有効にする前に 1 回実測して本節を更新する。
+- **回数**: 止める判定の観測は fix 前の `failed-checks` の 1 回に便乗する（追加のリクエストはその 1 クエリだけ）。再観測は、控えている間のマージ成功・CI の通過の合図で最大 6 回（ラン開始時の観測を含む）と、実行中が 0 になる直前の 1 回で、ラン全体で最大 7 回。並行する合図は 1 回に共有する。1 回の再観測は控えている名前を最大 40 件まで 20 件ずつ問い合わせる（1 チャンクの問い合わせが 1 クエリ。追いページは別）ので、問い合わせはラン開始時の 1 回を含めて 1 + 5 × 2 + 2 = 最大 13 回（取り直しを足すと最大 26 回）。41 件目以降の名前はその再観測では問い合わせず控えたまま。`baseRedGate` が false なら 0 回。
+- **実測（2026-12-07・`refs/heads/main`）**: `BASE_CHECKS_QUERY` は実 API でそのまま通った（target は `Commit`・contexts は 10 件・`pageInfo` あり・CheckRun の `checkSuite.databaseId` と `app.slug` も取れた）。末尾に `rateLimit { cost }` を足した実測で cost は 1。測ったのは contexts が 1 ページに収まる場合だけで、追いページのコストは測っていない。
 - **失敗の扱い**: GraphQL の `errors`・`ref` の欠落・Commit でない target・oid の形の崩れ・ページをまたいだ oid の変化・未知の node 型・カーソルの形の崩れは取得失敗で、「チェック 0 件」に畳まない（`statusCheckRollup` が null で oid が取れた場合だけ 0 件）。取得失敗はゲートを新しく止めない向きに倒し、控えも変えない。
 
 
