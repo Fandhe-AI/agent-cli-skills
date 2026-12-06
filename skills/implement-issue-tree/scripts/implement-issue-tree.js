@@ -3518,7 +3518,7 @@ const Zp=(o,k)=>Object.prototype.hasOwnProperty.call(o,k)
 const qv=(x)=>M1(x)&&x>=0
 
 
-const xD=(v)=>{
+const xC=(v)=>{
 if(v===null||typeof v!=='object'||Array.isArray(v))return v
 const{note:a, ...b}=v
 return b
@@ -3532,7 +3532,7 @@ const f=[]
 const g=a&&typeof a==='object'&& !Array.isArray(a)?a:{}
 for(const[k,a]of Object.entries(g)){
 const h=c&&Zp(c,k)?c[k]:''
-const g=xD(a)
+const g=xC(a)
 if(/^[1-9]\d*$/.test(k) && /^[0-9a-f]{64}$/.test(h) && UF(gx(g)) === h) {
 d[k]=g
 
@@ -4237,21 +4237,21 @@ return''
 
 
 const aG={
-'measure-residual-bytes.sh':'c7116235e54c490835e150f38c37a9d1bab0f29ca76f010fa68589bd6cb558a4',
-'measure-free-disk.sh':'3f5cd1086b0d079619352d383e3cfd8db3e430f4f7457d46898cb5b8d22f0e78',
-'measure-rate-limit.sh':'127bedc931666272786df59508cc549e9c14599ba93e4a0ddd6c1235abfdace6',
-'observe-pr.sh':'4e13252d177a33ee20f859bfe8967803b8667e67dc293dfd8ba9fc2f8864a425',
-'base-merge.sh':'84235cdd165124b7d0339630740aa098355a009b7c6eaa673d3767873408f6a9',
-'pr-push.sh':'a2486ab1a8c5fd7cdc1551ce0e33f498a0586c0f61b1dbee6540a1a832462425',
-'reply-resolve.sh':'9c08bc0f524bc31b8b0cd7755aac8a3a065f1345c49211528b36d13a28cd40da',
-'state.sh':'79a95df2b7a8779add720353683191bbb36ac3b604a7dca34894ab4b88d038a4',
-'merge-gate.sh':'9acbbcbd4a015e43617859ebf1b3c1dfceb5ae95704edf547ab34d8dd167d636',
-'worktree-remove.sh':'534d22b6c5480d67d136f06e9d698ea848c166e48c418fb481050f601a924b9b',
-'recover-prep.sh':'07b9802d7673f8b7df5ee1feb58adc3d3579de35fe87fb3c2291c25aea5a1c6c',
-'fetch-tree.sh':'d2528ffaeb86f6aac7713b4a86b3ef2c6a93fe6a8bc1e4ae36e8ac8f709a4779',
-'declared-deps.sh':'9af224413e3f0169dc0212e861c1dbb36e5e844aeaf394ac0e04e10d9d5a20d8',
-'repo-scan.sh':'f997bdb2bebb1fa3de610c2666620049d3cd8c47f798b4c9a75d5eabe2afdebf',
-'human-result.sh':'e5f737a42d986ddf2cf1f476c3201a07d7709c38cbcf4cc45b5587b6cdf2fed4',
+'measure-residual-bytes.sh':'d8b09648bd1c4d77a2927506b46a73bd45bdd865a2e8320fe0a602076a44f096',
+'measure-free-disk.sh':'57dfee056b453db3ab2ab6402c89f1cd77da3f2705438c6bb76ecb8dfbcd102f',
+'measure-rate-limit.sh':'7ac87cc6ed0b09288fce5c168761f342dde60f51c65cd0ead824a2902046106c',
+'observe-pr.sh':'a3b31e9460d7c732e2c568c30ca47ef9f73cd29e728124bbe201ed63286ff5c7',
+'base-merge.sh':'53f9d10b5f4b9e65d43784f30a5bbd6d990da1621b76927a7f6708e7fa4df5cc',
+'pr-push.sh':'c3a16107972f77aae5e7a8c6aad52ccbc4fbdb7bfe9636fde09963bafd42835c',
+'reply-resolve.sh':'506d85d81be25ea72f5820f2b306234a427648b86e80d3d0d69becbda284ceee',
+'state.sh':'14250ee548a4106fe8c5835a48b4bcd777576c8e65593bbb4b3be60cfd9ee7c8',
+'merge-gate.sh':'b5a339fd7c486f7cd4ba2f669f9e8ccc3c42b0c7f36b9c9cf90cd88421e02f02',
+'worktree-remove.sh':'d9fedf748b521278b541d37ab8f5095c5b3f0b2521592c992b22a46c3dcb431d',
+'recover-prep.sh':'3fdfa69be490472d55d1ad79562c203da759a2bfbfb20c3db1edaf2a89ad5f82',
+'fetch-tree.sh':'109976eafacbbe136ecb0fd80e1b285b339bb3f75e9f42e7dd28659d25f17116',
+'declared-deps.sh':'f8472c16903fae190c50a42ea5573f6bf30a975fb580712b464038e4848c7914',
+'repo-scan.sh':'dd5ef92e0a8895e5ed8b1591160fd9d413f6113a9c75c1624d1cdafe18644ab5',
+'human-result.sh':'bfad41a30dea119777e9ed3300535a0eaf36e049caa4b8a4435db46011e9d3a4',
 }
 
 
@@ -5308,7 +5308,7 @@ function WG(f){
 const r=[]
 if(f.halted)r.push('halt')
 if(f.rate)r.push('rate')
-if(!f.resume&&dN(f.latch,f.kind))r.push('latch')
+if(!f.resume&&dO(f.latch,f.kind))r.push('latch')
 if(!f.resume&&f.baseRed&&f.kind==='implement')r.push('baseRed')
 if(f.waiting?.length||f.failedDeps?.length)r.push('dep')
 if(f.gate)r.push('gate')
@@ -5727,7 +5727,7 @@ if(f.mode==='added-files')a.push((f.peers??[]).join(','))
 if(f.mode==='policy-paths')a.push((f.allow??[]).join(','))
 if(f.mode==='fix-overlap')a.push(f.from)
 if(f.mode==='optin-record')a.push(String(f.optinCommands.length), ...f.optinCommands)
-if(f.mode==='base-checks')a.push(String(f.checks.length), ...f.checks)
+if(f.mode==='base-checks')a.push('all-names')
 return a.join('\n')
 }
 
@@ -5751,10 +5751,7 @@ throw new Error('observeCommand: optinCommands の形式が不正')
 }
 
 if((f.mode==='failed-checks'||f.mode==='base-checks')&&f.base===undefined)throw new Error(`observeCommand: ${f.mode} には base が必要`)
-if(f.checks!==undefined&&(f.mode!=='base-checks'|| !Array.isArray(f.checks)||f.checks.length<1||f.checks.length>ko||new Set(f.checks).size!==f.checks.length|| !f.checks.every((c)=>we(c)&&Oe.test(c)))){
-throw new Error('observeCommand: checks の形式が不正')
-}
-if(f.mode==='base-checks'&&f.checks===undefined)throw new Error('observeCommand: base-checks には checks が必要')
+if((f.mode==='base-checks')!==(f.allNames===true)||(f.allNames!==undefined&&f.allNames!==true))throw new Error('observeCommand: allNames は base-checks だけが true で取る')
 
 const c=f.repo!==undefined?f.repo:$X
 if(c!==''&& !gk(c))throw new Error('observeCommand: repo の形式が不正')
@@ -5770,7 +5767,7 @@ f.peers!==undefined&&f.peers.length>0?` --peers ${f.peers.join(',')}`:'',
 f.allow!==undefined&&f.allow.length>0?` --allow ${f.allow.join(',')}`:'',
 f.from!==undefined?` --from ${f.from}`:'',
 f.optinCommands!==undefined?f.optinCommands.map((c)=>` --optin-cmd ${e_(c)}`).join(''):'',
-f.checks!==undefined?f.checks.map((c)=>` --check ${e_(c)}`).join(''):'',
+f.allNames===true?' --all-names':'',
 b>0?(f.mode==='pr'?' --wait':` --wait --attempt ${b}`):'',
 ].join('')
 
@@ -6049,7 +6046,7 @@ z6(a,{mode:'fix-overlap',pr:b,from:c},'fix-overlap','同じ行への指摘',Wf,(
 const By=6
 const ko=20
 
-const FC=40
+const xd=1000
 const jS= /^[0-9a-f]{40}$/
 const lc={
 type:'object',
@@ -6059,8 +6056,8 @@ description:'標準出力 JSON の payload をそのまま転記する',
 }
 const sJ={
 type:'object',
-required:['mode','inputSha256','outcome','err','baseSha','verdict'],
-properties:{mode:dv,inputSha256:dv,outcome:dv,err:f7,baseSha:dv,verdict:{type:'array',items:f7}},
+required:['mode','inputSha256','outcome','err','baseSha','names','verdict','unsafe'],
+properties:{mode:dv,inputSha256:dv,outcome:dv,err:f7,baseSha:dv,names:{type:'array',items:dv},verdict:{type:'array',items:f7},unsafe:f7},
 description:'標準出力 JSON の payload をそのまま転記する',
 }
 
@@ -6083,13 +6080,20 @@ if(!(p.baseErr===0||p.baseErr===1)|| !i$(p.baseVerdict,n)|| !e)return{kind:'skip
 return{kind:'ok',names:p.names,failed:p.failed,headSha:p.headSha,baseErr:p.baseErr,baseSha:p.baseSha,baseVerdict:p.baseVerdict,reason:''}
 }
 
-function XZ(a,b,c,d){
+
+function XZ(a,b,c){
 const o=x_(a,b,c,'base-checks')
 if(o.kind)return o
 const p=o.p
-if(!we(p.baseSha)|| !jS.test(p.baseSha)|| !i$(p.verdict,Pv(d).length))return{kind:'skip',reason:'payload'}
-return{kind:'ok',baseSha:p.baseSha,verdict:p.verdict,reason:''}
+const d=p.names
+if(!we(p.baseSha)|| !jS.test(p.baseSha)|| !Array.isArray(d)||d.length>xd||new Set(d).size!==d.length
+|| !d.every((a)=>we(a)&&Oe.test(a))|| !i$(p.verdict,d.length)||p.verdict.includes(0)|| !M1(p.unsafe)||p.unsafe<0){
+return{kind:'skip',reason:'payload'}
 }
+return{kind:'ok',baseSha:p.baseSha,verdictOf:new Map(d.map((a,i)=>[a,p.verdict[i]])),reason:''}
+}
+
+const hn=(r,a)=>Pv(a).map((a)=>r.verdictOf.get(a)??0)
 
 
 function FX({names:a,verdict:b,held:c,aggregate:d}){
@@ -6147,14 +6151,6 @@ for(const x of b)if(x.check===c)a.get(c).add(x.pr)
 return g
 }
 
-function LT(a){
-const b=[...Pv(a)].sort()
-const c=b.slice(0,FC)
-const d=[]
-for(let i=0;i<c.length;i+=ko)d.push(c.slice(i,i+ko))
-return{chunks:d,over:b.slice(FC)}
-}
-
 const u8=(a,b,c)=>(a==='drain'? !c:b<By)
 
 const or=(a,b)=>`base（${I$}）の最新コミット ${we(a) && a ? a.slice(0, 7) : '?'} で ${b.join(', ')} の成功を観測したため、base 側の失敗の控えを解除する`
@@ -6170,8 +6166,8 @@ return`${e.join('。また、')}。base 側の失敗とみて、fix を起動せ
 const Rc=(a,b)=>
 z6(a,{mode:'failed-checks',pr:b,base:I$},'failed-checks','CI の不合格のチェック',lc,(a,n,b)=>q0(a,n,b))
 
-const Pm=(a,b,c)=>
-z6({number:a},{mode:'base-checks',pr:b,base:I$,checks:c},'base-checks','base の最新コミットのチェックの結論',sJ,(a,n,b)=>XZ(a,n,b,c),{label:`base-red:recheck:#${a}`})
+const Pm=(a,b)=>
+z6({number:a},{mode:'base-checks',pr:b,base:I$,allNames:true},'base-checks','base の最新コミットのチェックの結論',sJ,(a,n,b)=>XZ(a,n,b),{label:`base-red:recheck:#${a}`})
 
 
 
@@ -6999,7 +6995,7 @@ return{latch:a,changed:false,escalated:false}
 }
 
 
-function dN(a,b){
+function dO(a,b){
 if(!a)return false
 if(a.implementOnly)return b==='implement'
 return true
@@ -7306,9 +7302,9 @@ if(a.length>0)log(`ツリー外の前提イシュー: open ${H3.open.length} 件
 const y4=new Map()
 const Ud={labels:RL??[],matched:[],unknown:[],absent:[]}
 
-const xE=Pc.nodes.filter((n)=>n.state==='open').map((n)=>n.number).sort((a,b)=>a-b).join(',')
-if(RL&&xE){
-const f=await vo(RL,Km,xE)
+const xD=Pc.nodes.filter((n)=>n.state==='open').map((n)=>n.number).sort((a,b)=>a-b).join(',')
+if(RL&&xD){
+const f=await vo(RL,Km,xD)
 if(f.pending.length>0){
 
 const a=f.pending.map((i)=>c0(RL[i- 1]))
@@ -7774,7 +7770,7 @@ let $U=0
 let r6=false
 let iU=null
 
-let xC=0
+let dN=''
 function YC(){
 l2=j$(HA)
 if(l2){
@@ -7791,35 +7787,31 @@ if(iU)return iU
 if(!u8(a,$U,r6))return Promise.resolve(false)
 if(a==='drain')r6=true
 else $U+=1
-const{chunks:d,over:e}=LT([...HA.keys()])
+const d=[...HA.keys()].sort()
 
-const f=c??Math.min(...l2.prs)
-const g=b??nX.get(f)
-if(!M1(f)|| !M1(g))return Promise.resolve(false)
-xC=e.length
-if(e.length>0)log(`控えているチェックが ${HA.size} 件で、1 回の再観測で問い合わせる上限（${FC} 件）を超えた ${e.length} 件は問い合わせず、控えたままにする`)
+const e=c??Math.min(...l2.prs)
+const f=b??nX.get(e)
+if(!M1(e)|| !M1(f))return Promise.resolve(false)
 iU=(async()=>{
-let a=false
 try{
-for(const b of d){
-try{
-const r=await Pm(g,f,b)
+const r=await Pm(f,e)
 if(r.kind!=='ok'){
+dN=r.reason
 log(`base 側の失敗の控えの再観測を飛ばした（${r.reason}）。控えは変えない`)
-continue
+return false
 }
+dN=''
 PZ=r.baseSha
-const c=Zk(HA,b,r.verdict)
-if(c.length===0)continue
-a=true
-for(const a of c)OG.add(a)
+const a=Zk(HA,d,hn(r,d))
+if(a.length===0)return false
+for(const b of a)OG.add(b)
 YC()
-log(or(r.baseSha,c))
+log(or(r.baseSha,a))
+return true
 }catch(e){
-log(`base 側の失敗の控えの再観測に失敗した（${As(e).slice(0, 120)}）。控えは変えない`)
-}
-}
-return a
+dN=As(e).slice(0,120)
+log(`base 側の失敗の控えの再観測に失敗した（${dN}）。控えは変えない`)
+return false
 }finally{
 iU=null
 }
@@ -7833,10 +7825,10 @@ if(a.length>0){
 const b=[...new Set(a.map((x)=>x.check))].sort()
 const c=a.reduce((a,c)=>(c.pr<a.pr?c:a))
 $U=1
-const r=await Pm(c.issue,c.pr,b)
+const r=await Pm(c.issue,c.pr)
 if(r.kind==='ok'){
 PZ=r.baseSha
-const c=lG(HA,a,b,r.verdict,Bg)
+const c=lG(HA,a,b,hn(r,b),Bg)
 for(const x of a)if(c.includes(x.check))nX.set(x.pr,x.issue)
 YC()
 if(c.length>0)log(`前のランで base 側の失敗とみたチェック（${c.join(', ')}）は base（${I$}）の最新コミット ${r.baseSha.slice(0, 7)} でも不合格のため、控えを引き継ぐ`)
@@ -10648,7 +10640,7 @@ xA.set(n,aL(b))
 continue
 }
 
-if(dN(Cz,b.kind))continue
+if(dO(Cz,b.kind))continue
 
 if(l2&&b.kind==='implement')continue
 
@@ -10964,7 +10956,7 @@ if(c3(false))log(`⚠️ PR 作成済みで未監視（状態ファイルに pr 
 log(`エージェント呼び出し数: ${Gw.used}/${Gw.limit}（新規着手停止時点 ${Gw.stoppedDispatchAt ?? 'なし'}）`)
 if(Gw.starved)log(`⚠️ 予算不足で 1 件も着手していない。${vv(SH, Gw.limit, Gw.starts)}`)
 
-if(l2)log(`⚠️ base 側の失敗とみたチェック（${l2.checks.join(', ')}。PR ${aJ(l2.prs)}）のため新規着手を控えたまま終了した${PZ ? `（base の最新コミット ${PZ.slice(0, 7)} で成功を観測できず解除できなかった）` : ''}${xC > 0 ? `。控えた名前が 1 回の再観測の上限（${FC} 件）を超え、超えた ${xC} 件は問い合わせていない` : ''}。base の CI を直してから再実行する`)
+if(l2)log(`⚠️ base 側の失敗とみたチェック（${l2.checks.join(', ')}。PR ${aJ(l2.prs)}）のため新規着手を控えたまま終了した${dN ? `（最後の再観測は base の結論を得られず〔${dN}〕解除できなかった）` : PZ ? `（base の最新コミット ${PZ.slice(0, 7)} で成功を観測できず解除できなかった）` : ''}。base の CI を直してから再実行する`)
 if(_$)log(`中断: ${_$.reason}（直近の停滞イシュー: ${_$.issues.map((n) => `#${n}`).join(', ')}）`)
 
 

@@ -200,10 +200,10 @@ const stages = [
     prompt: async () => m.observeGatePrompt({ mode: 'failed-checks', pr: 7, base: 'main' }, 'CI の不合格のチェック', 'n0nce9'),
   },
   {
-    name: 'base-red:recheck（observe-pr.sh --mode base-checks・引用符つきの --check）',
+    name: 'base-red:recheck（observe-pr.sh --mode base-checks --all-names・名前は渡さない）',
     label: 'base-red:recheck:#2',
     script: 'observe-pr.sh', ret: 'envelope', stdin: false,
-    prompt: async () => m.observeGatePrompt({ mode: 'base-checks', pr: 7, base: 'main', checks: ['Rust CI / clippy (ubuntu) [x]', 'audit deps'] }, 'base の最新コミットのチェックの結論', 'n0nce5'),
+    prompt: async () => m.observeGatePrompt({ mode: 'base-checks', pr: 7, base: 'main', allNames: true }, 'base の最新コミットのチェックの結論', 'n0nce5'),
   },
   {
     name: 'merge:optin-record（observe-pr.sh --mode optin-record・引用符つきの引数）',
