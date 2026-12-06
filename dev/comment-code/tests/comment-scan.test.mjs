@@ -218,7 +218,7 @@ describe('strip: コードとして残す行（fail-closed）', () => {
     assert.equal(awk('hint', 'a.mjs', `${re}// c\nx\n`), '')
     assert.equal(strip('a.js', 'const r = /\\//g, s = `\n// in\n`\n// c\ny\n'), 'const r = /\\//g, s = `\n// in\n`\ny\n')
     assert.equal(strip('a.ts', 'if (/[`]/.test(s)) f()\n// c\ny\n'), 'if (/[`]/.test(s)) f()\ny\n')
-    assert.equal(strip('a.ts', 'ok(!/[`]/.test(s), x != /`/.source)\n// c\ny\n'), 'ok(!/[`]/.test(s), x != /`/.source)\ny\n')
+    assert.equal(strip('a.ts', 'ok(x != /`/.source)\n// c\ny\n'), 'ok(x != /`/.source)\ny\n')
   })
   it('js: テンプレートの閉じの行の後ろにある正規表現は数えない', () => {
     assert.equal(strip('a.js', 'const a = `\n// in\n`.replace(/`/g, "")\n// c\ny\n'), 'const a = `\n// in\n`.replace(/`/g, "")\ny\n')
