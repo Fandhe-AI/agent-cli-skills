@@ -146,7 +146,7 @@ GQL="${SKILL_DIR}/scripts/gql-scan.sh"
 
 PR ごとに下表の入口で類型を決め、対処の詳細は `references/triage.md` に従う。
 
-**submodule 更新 PR（`subPrs`）は、症状にかかわらず表より先に「submodule 更新 PR」類型の事前確認（gitlink の比較）を通す。** 下表の他の類型（発火漏れ・CI 失敗・auto-merge 欠落・古い base など）の手順は gitlink を比べずにマージ・更新へ進むため、事前確認で「PR が新しい」と判定されたものだけが、表の類型へ進める。重複・後退・判定不能のものは、表の類型の手順に進めない。
+**submodule 更新 PR（`subPrs`）は、症状にかかわらず表より先に「submodule 更新 PR」類型の事前確認（PR の変更が既存 submodule の gitlink の更新だけであることの確認と、gitlink の比較）を通す。** 下表の他の類型（発火漏れ・CI 失敗・auto-merge 欠落・古い base など）の手順は gitlink を比べずにマージ・更新へ進むため、事前確認で「PR が新しい」と判定されたものだけが、表の類型へ進める。重複・後退・判定不能のものは、表の類型の手順に進めない。
 
 | 症状 | 類型 |
 | --- | --- |
@@ -248,7 +248,7 @@ protect_gate() {
 - issue の起票(3 巡ルールで止めた指摘の上流 issue 化など。`gh issue create`)
 - `gh pr merge --auto`(auto-merge の武装)
 - `gh pr merge --squash`(手動マージ)
-- `gh pr close`(重複・後退した submodule 更新 PR を閉じる。根拠は `references/triage.md`「submodule 更新 PR」の sha 比較と compare の結果)
+- `gh pr close`(重複・後退した submodule 更新 PR を閉じる。変更が gitlink の更新だけの PR に限る。根拠は `references/triage.md`「submodule 更新 PR」の変更ファイルの確認・sha 比較・compare の結果)
 
 承認が得られない、または得られなかった項目は実行せず、報告に「オーナー判断待ち」として載せる。
 
