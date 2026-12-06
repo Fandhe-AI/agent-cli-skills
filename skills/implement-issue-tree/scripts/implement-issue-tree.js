@@ -647,8 +647,8 @@ const RL=T5(SV('skipLabels'))
 const Ka=SV('notifyBlocked')??false
 if(typeof Ka!=='boolean')throw new Error('args.notifyBlocked は boolean で指定すること（未指定は通知なし）')
 
-const j5=SV('baseRedGate')??true
-if(typeof j5!=='boolean')throw new Error('args.baseRedGate は boolean で指定すること（未指定は true。false で base 側の失敗のゲートを無効にする）')
+const j5=SV('baseRedGate')??false
+if(typeof j5!=='boolean')throw new Error('args.baseRedGate は boolean で指定すること（未指定は false。true で base 側の失敗のゲートを有効にする）')
 
 
 const zX=['plan','implement','review','securityReview','fix','prCreate','baseMerge']
@@ -6068,10 +6068,10 @@ return Pv(c).filter((a)=>d.has(a)).sort()
 function ZW(a,b){
 if(b.prs.length<Wy){
 return`PR #${a} で失敗したチェック（${b.checks.join(', ')}）は、前のランで base 側の失敗とみて止めたチェックで、今回も落ちている。base 側の失敗が続いているとみて、fix を起動せず停止した（fix の回数は使わない。このランの新規着手も控える）。`
-+`base（${I$}）の CI を直し、この PR の CI をやり直してから同じ args で再実行する。PR ごとの変更による失敗なら args.baseRedGate: false で再実行する`
++`base（${I$}）の CI を直し、この PR の CI をやり直してから同じ args で再実行する。PR ごとの変更による失敗なら args.baseRedGate を false にして（指定しなくてもよい）再実行する`
 }
 return`PR #${a} で失敗したチェック（${b.checks.join(', ')}）は、このランと前のランで合わせて ${b.prs.length} 件の PR（${aJ(b.prs)}）で落ちている。base 側の失敗とみて、fix を起動せず停止した（fix の回数は使わない。このランの新規着手も控える）。`
-+`base（${I$}）の CI を直してから同じ args で再実行する。PR ごとの変更による失敗なら args.baseRedGate: false で再実行する`
++`base（${I$}）の CI を直してから同じ args で再実行する。PR ごとの変更による失敗なら args.baseRedGate を false にして（指定しなくてもよい）再実行する`
 }
 const Rc=(a,b)=>
 z6(a,{mode:'failed-checks',pr:b},'failed-checks','CI の不合格のチェック',lc,(a,n,b)=>q0(a,n,b))
@@ -7661,7 +7661,8 @@ let dI=0
 let _$=null
 
 const Hd=new Map()
-Lw(Hd,or,Pc.nodes.filter((x)=>x.state==='open').map((x)=>x.number))
+
+if(j5)Lw(Hd,or,Pc.nodes.filter((x)=>x.state==='open').map((x)=>x.number))
 let l2=null
 let My=null
 

@@ -8,7 +8,7 @@
 //   - classifyFailedChecks: 照合を通った封筒だけを ok にする。形の違う名前・件数の矛盾は skip
 //   - noteFailedChecks: 同じ名前が BASE_RED_MIN_PRS 件以上の PR で落ちたら返す
 //   - 結合: 2 件目の PR で同じチェックが落ちたら fix を起動せず blocked（base-red。fixCount を使わない）。新規着手を控え、未着手の note に理由が出る。
-//     monitor の申告が無ければ観測しない。baseRedGate: false なら観測しない。無関係な PR の通過では他の PR の記録も控えも消さず、
+//     monitor の申告が無ければ観測しない。baseRedGate は既定 false の opt-in で、未指定・false なら観測も集計も新規着手の控えも保存済みの読み戻しもしない。無関係な PR の通過では他の PR の記録も控えも消さず、
 //     控えの対象のチェックで落ちていた PR が通ったときだけ控えを解く。前のランで止めた同じ PR が同じチェックで落ち続けていれば 1 件でも停止を維持する。
 //     monitor の failedChecks は件数・長さの上限で schema を落とさない
 import { test } from 'node:test'
@@ -178,12 +178,18 @@ const failedChecksReply = (prompt, names) => {
   const pr = /--pr (\d+)/.exec(prompt)[1]
   return makeEnvelope(nonceOf(prompt), { mode: 'failed-checks', inputSha256: inputSha256(['observe-pr', 'failed-checks', pr, '', '', '', '', '', ''].join('\n')), outcome: 'observed', err: 0, headSha: HEAD, failed: names.length, unsafe: 0, names })
 }
-async function runTree({ args = {}, leaves = [2, 3, 4], parallel = 2, monitor, names = () => ['audit deps'] }) {
+// ゲートは既定 false の opt-in なので、ゲートを前提にするテストは baseRedGate: true を明示する。omitGate: true は引数の未指定（既定）を試す
+const gateArgs = (args, omitGate) => {
+  const a = { ...BASE_ARGS, baseRedGate: true, ...args }
+  if (omitGate) delete a.baseRedGate
+  return a
+}
+async function runTree({ args = {}, leaves = [2, 3, 4], parallel = 2, monitor, names = () => ['audit deps'], omitGate = false }) {
   const observed = []
   const fixes = {}
   const monitorCalls = {}
   const out = await runScript({
-    args: { ...BASE_ARGS, parallel, ...args },
+    args: { ...gateArgs(args, omitGate), parallel },
     leaves,
     override: (label, opts, prompt) => {
       const n = Number(/#(\d+)/.exec(label)?.[1])
@@ -238,6 +244,34 @@ test('結合: baseRedGate: false なら観測せず従来どおり fix へ進む
   assert.ok(fixes[2] >= 1 && fixes[3] >= 1)
   assert.equal(result.baseRed, null)
   await assert.rejects(runScript({ args: { ...BASE_ARGS, baseRedGate: 'yes' } }), /args\.baseRedGate は boolean/)
+})
+
+test('結合: baseRedGate を指定しない（既定 false）なら、同名のチェックが 2 件の PR で落ちても観測せず fix を起動し、新規着手も控えない', async () => {
+  const { observed, fixes, result } = await runTree({ omitGate: true, parallel: 2, monitor: (n, k) => (k <= 3 ? failingMonitor() : { state: 'blocked', blockedReason: 'quality', summary: '打ち切り' }) })
+  assert.deepEqual(observed, [], 'failed-checks の観測を起動しない')
+  assert.ok(fixes[2] >= 1 && fixes[3] >= 1, `fix を従来どおり起動する（${JSON.stringify(fixes)}）`)
+  assert.equal(result.baseRed, null)
+  assert.ok(result.done.every((e) => e.strandedKind !== 'base-red'), JSON.stringify(result.done))
+  const four = entry(result, 4)
+  assert.doesNotMatch(four.note ?? '', /base 側の失敗/, '新規着手を控えない（未着手でも理由は base 側の失敗ではない）')
+  assert.notEqual(four.status, 'not-started', JSON.stringify(four))
+})
+
+test('結合: 既定 false では、前のランの base-red の保存値を読み戻さず、控えも引き継ぎもかからない。ゲートを明示した対照は止まる', async () => {
+  const off = await runResume({ omitGate: true, saved: savedRed([2, 3]), leaves: [2, 3] })
+  assert.deepEqual(off.observed, [], '観測しない')
+  assert.ok(off.fixes[2] >= 1 && off.fixes[3] >= 1, `読み戻しがなければ fix へ進む（${JSON.stringify(off.fixes)}）`)
+  assert.equal(off.result.baseRed, null)
+  const single = await runResume({ omitGate: true, saved: savedRed([2]), leaves: [2] })
+  assert.deepEqual(single.observed, [])
+  assert.ok(single.fixes[2] >= 1, '同じ PR が同じチェックで落ち続けていても、ゲートが無効なら維持しない')
+  const on = await runResume({ saved: savedRed([2, 3]), leaves: [2, 3] })
+  assert.deepEqual(on.fixes, {}, '対照: baseRedGate: true なら fix を呼ばずに止まる')
+})
+
+test('駆動部: ゲートの本体・保存値の読み戻しは baseRedGateEnabled の下にあり、既定は false', () => {
+  assert.match(driverPart, /if \(baseRedGateEnabled\) seedFailedChecks\(/)
+  assert.match(driverPart, /if \(baseRedGateEnabled && lastState === 'needs-fix' && finding === m/)
 })
 
 // 同じ名前のチェックが落ちた 2 件目の PR の観測まで、前の PR の分の処理を先に流し切る（agent の応答は微小タスクだけなので setImmediate で流れ切る）
@@ -344,13 +378,13 @@ test('seedFailedChecks: 開いている issue の blocked・base-red の記録�
 // 保存済みの base-red の PR（前のランで止めた分）を引き継ぐ。blocked は次のランで monitoring から再開し、fixCount は残る
 const redSaved = (extra = {}) => ({ type: 'implement', status: 'blocked', pr: 0, branch: 'feat/0-x', fixCount: 0, strandedKind: 'base-red', baseRedChecks: ['audit deps'], ...extra })
 const savedRed = (issues) => Object.fromEntries(issues.map((n) => [n, redSaved({ pr: 1000 + n, branch: `feat/${n}-x` })]))
-async function runResume({ saved, leaves, observedNames = ['audit deps'] }) {
+async function runResume({ saved, leaves, observedNames = ['audit deps'], omitGate = false }) {
   const observed = []
   const fixes = {}
   const monitorCalls = {}
   const override = savedStateOverride(saved)
   const out = await runScript({
-    args: { ...BASE_ARGS, parallel: 1 },
+    args: { ...gateArgs({}, omitGate), parallel: 1 },
     leaves,
     override: (label, opts, prompt) => {
       const s = override(label, prompt)

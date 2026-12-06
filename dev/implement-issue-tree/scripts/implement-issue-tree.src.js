@@ -646,9 +646,9 @@ const skipLabelsInput = parseSkipLabels(argOf('skipLabels'))
 // 待機中の issue をルート issue へコメントする opt-in（Issue #720）。誤記を黙って読み替えず boolean だけ受理する。
 const notifyBlockedEnabled = argOf('notifyBlocked') ?? false
 if (typeof notifyBlockedEnabled !== 'boolean') throw new Error('args.notifyBlocked は boolean で指定すること（未指定は通知なし）')
-// base 側の失敗のゲート（既定 true。false で無効）。誤記を黙って読み替えず boolean だけ受理する。根拠は BASE_RED_MIN_PRS 付近のコメント
-const baseRedGateEnabled = argOf('baseRedGate') ?? true
-if (typeof baseRedGateEnabled !== 'boolean') throw new Error('args.baseRedGate は boolean で指定すること（未指定は true。false で base 側の失敗のゲートを無効にする）')
+// base 側の失敗のゲート（既定 false の opt-in。true で有効）。誤記を黙って読み替えず boolean だけ受理する。根拠と限界は BASE_RED_MIN_PRS 付近のコメント
+const baseRedGateEnabled = argOf('baseRedGate') ?? false
+if (typeof baseRedGateEnabled !== 'boolean') throw new Error('args.baseRedGate は boolean で指定すること（未指定は false。true で base 側の失敗のゲートを有効にする）')
 // 判断を伴う agent のモデルを段階ごとに上書きする任意引数 args.models。対象は計画・実装・レビュー・修正・PR 作成・base 取り込みに限る。状態ファイル・worktree 走査・ツリー取得・monitor・merge-exec・ merge-verify・pr-bind などの機械的な agent は対象外にする（呼び出し回数が多く固定費が増えるうえ、マージの安全側の判定に関わる agent のモデルを呼び出し側が変えられる経路を作らないため）。未指定の段階は既定（plan はモデルを渡さずセッションのモデルを継ぐ・それ以外は sonnet）のまま。
 // 値は agent() の model に渡すエイリアスだけを受理し、未知のキー・値・オブジェクト以外は誤記を黙って既定へ読み替えず起動時に throw する（他の引数と同じ fail-closed）。
 const AGENT_MODEL_STAGES = ['plan', 'implement', 'review', 'securityReview', 'fix', 'prCreate', 'baseMerge']
@@ -5997,7 +5997,7 @@ const observeFixOverlap = (item, prNumber, from) =>
 
 // --- base 側の失敗のゲート --- base（依存の advisory・base の CI 設定等）で落ちるチェックは PR の fix では直せず、fix が回数の上限まで空回りして全 PR が止まる。monitor が needs-fix で失敗したチェックを申告した（または base 側の失敗を疑った）ときだけ、fix の前に observe-pr.sh --mode failed-checks の署名済み封筒で不合格の名前を取り、
 // 同じランで同じ名前のチェックが BASE_RED_MIN_PRS 件以上の PR で落ちたら base 側の失敗とみて、fix を起動せず blocked（分類 base-red。fixCount を使わない）で止め、ランの新規着手を控える（baseRedHold。halt とは別で、控えの対象のチェックで落ちていた PR が同じランで CI の通過〔ready・unresolved-comments〕を観測され、そのチェックで落ちている PR が BASE_RED_MIN_PRS 件未満になったときだけ解除する。無関係な PR の通過では解除しない）。
-// 名前は封筒の値だけを数える（monitor の申告は起動の合図だけ）。無関係な 2 PR が同じ名前のチェック（lint・test 等）をそれぞれの変更で落とした場合も一致する（誤検知）。止める向きにしか働かず、blocked は次のランで monitoring から再開する（止めた PR のチェック名は状態ファイルの baseRedChecks に残し、次のランでは、読み戻した他の PR と合わせて数えるほか、再開したその PR が同じチェックで落ち続けていれば 1 件でも停止を維持して fix を呼ばない）。誤検知が続くなら args.baseRedGate: false で無効にする。観測できなければゲートを飛ばして従来どおり fix へ進む。
+// 名前は封筒の値だけを数える（monitor の申告は起動の合図だけ）。無関係な 2 PR が同じ名前のチェック（lint・test 等）をそれぞれの変更で落とした場合も一致する（誤検知）。止める向きにしか働かず、blocked は次のランで monitoring から再開する（止めた PR のチェック名は状態ファイルの baseRedChecks に残し、次のランでは、読み戻した他の PR と合わせて数えるほか、再開したその PR が同じチェックで落ち続けていれば 1 件でも停止を維持して fix を呼ばない）。名前の一致だけで判定する限界があり、既定は無効（args.baseRedGate: true の opt-in）。観測できなければゲートを飛ばして従来どおり fix へ進む。
 const BASE_RED_MIN_PRS = 2
 const FAILED_CHECKS_PAYLOAD_SCHEMA = {
   type: 'object',
@@ -6068,10 +6068,10 @@ function carriedBaseRedChecks(saved, pr, names) {
 function baseRedBlockedReason(prNumber, red) {
   if (red.prs.length < BASE_RED_MIN_PRS) {
     return `PR #${prNumber} で失敗したチェック（${red.checks.join(', ')}）は、前のランで base 側の失敗とみて止めたチェックで、今回も落ちている。base 側の失敗が続いているとみて、fix を起動せず停止した（fix の回数は使わない。このランの新規着手も控える）。`
-      + `base（${baseBranch}）の CI を直し、この PR の CI をやり直してから同じ args で再実行する。PR ごとの変更による失敗なら args.baseRedGate: false で再実行する`
+      + `base（${baseBranch}）の CI を直し、この PR の CI をやり直してから同じ args で再実行する。PR ごとの変更による失敗なら args.baseRedGate を false にして（指定しなくてもよい）再実行する`
   }
   return `PR #${prNumber} で失敗したチェック（${red.checks.join(', ')}）は、このランと前のランで合わせて ${red.prs.length} 件の PR（${prRefs(red.prs)}）で落ちている。base 側の失敗とみて、fix を起動せず停止した（fix の回数は使わない。このランの新規着手も控える）。`
-    + `base（${baseBranch}）の CI を直してから同じ args で再実行する。PR ごとの変更による失敗なら args.baseRedGate: false で再実行する`
+    + `base（${baseBranch}）の CI を直してから同じ args で再実行する。PR ごとの変更による失敗なら args.baseRedGate を false にして（指定しなくてもよい）再実行する`
 }
 const observeFailedChecks = (item, prNumber) =>
   observeGate(item, { mode: 'failed-checks', pr: prNumber }, 'failed-checks', 'CI の不合格のチェック', FAILED_CHECKS_PAYLOAD_SCHEMA, (raw, n, sha) => classifyFailedChecks(raw, n, sha))
@@ -7661,7 +7661,8 @@ let failureEpoch = 0
 let halted = null
 // base 側の失敗のゲート（根拠は BASE_RED_MIN_PRS 付近のコメント）。failedCheckPrs = 名前 → 落ちた PR の集合（このランの封筒の値と、前のランで base-red として止めた PR の保存値〔seedFailedChecks〕だけ）。baseRedHold = 新規着手を控えている間の { checks, prs }（null なら控えない）。baseRedReport = 最後に検出した { checks, prs }（返却値用。解除後も残す）
 const failedCheckPrs = new Map()
-seedFailedChecks(failedCheckPrs, savedItems, tree.nodes.filter((x) => x.state === 'open').map((x) => x.number))
+// 読み戻しもゲートが有効なときだけ行う（無効なら集計・控えは一切働かない）
+if (baseRedGateEnabled) seedFailedChecks(failedCheckPrs, savedItems, tree.nodes.filter((x) => x.state === 'open').map((x) => x.number))
 let baseRedHold = null
 let baseRedReport = null
 

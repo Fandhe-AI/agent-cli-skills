@@ -30,14 +30,14 @@ SKILL.md「引数」表のうち説明が長い行の全文を置く。表には
 - 必須: 任意
 - 既定: `6`
 
-Review と Merge の fix の合計回数（`fixCount`）の上限（1〜20 の整数。範囲外・整数以外は起動時にエラーで停止）。監視の回数の上限は `max(7, maxFixes + 1)`。上限に届いた PR は分類 `fix-budget-exhausted` で状態ファイルの `strandedKind` と返却値 `strandedPrs` に載る。monitoring 再開時は保存済みの `fixCount` を（上限で切り詰めずに）引き継ぐので、上限に届いて止まった PR を続けるには値を上げて再実行する（上限を下げて再開してから戻しても、消費済みの回数は戻らない）。
+Review と Merge の fix の合計回数（`fixCount`）の上限（1〜20 の整数。範囲外・整数以外は起動時にエラーで停止）。監視の回数の上限は `max(7, maxFixes + 1)`。上限に届いた PR は分類 `fix-budget-exhausted` で状態ファイルの `strandedKind` と返却値 `strandedPrs` に載る。monitoring 再開時は保存済みの `fixCount` を（上限で切り詰めずに）引き継ぐので、上限に届いて `blocked`（未解決スレッドが残っていた `unresolved-comments` 起点）で止まった PR を続けるには値を上げて再実行する（上限を下げて再開してから戻しても、消費済みの回数は戻らない）。`needs-fix`（CI の失敗）で上限に届いた PR は `failed` で終端し、`isActiveMonitoring` の対象（`monitoring` / `blocked`）外のため、値を上げても監視は再開しない。再実行は Recover から始まり、既存の open PR を再利用して `fixCount` は 0 から数え直す（先に人が PR を直すのが基本。`recovery.md` の `fix-budget-exhausted` の行）。
 
 ## `baseRedGate`
 
 - 必須: 任意
-- 既定: `true`
+- 既定: `false`（opt-in）
 
-base 側の失敗のゲート。monitor が needs-fix で失敗したチェックを申告したとき、fix の前に `observe-pr.sh --mode failed-checks` の署名済み封筒で不合格のチェック名を取り直し、同じランで同じ名前が 2 件以上の PR で落ちていたら fix を起動せず `blocked`（分類 `base-red`）で止め、実装の新規着手を控える。PR の CI が通った（monitor の `ready`）時点で、その PR だけを集計から外す（控えは、控えの対象のチェックで落ちていた PR が通ったときだけ解く）。無関係な PR が同じ名前のチェックをそれぞれの変更で同時に落とした場合も一致するので、誤検知が続くなら `false` で無効にする。boolean 以外はエラーで停止。設計は `automerge-design.md` の「base 側の失敗のゲート」。
+base 側の失敗のゲート。名前の一致だけで判定する限界があり、#1113 で base 上の失敗の証拠による判定へ設計し直す予定のため、既定は無効。`true` のときだけ働き、未指定・`false` では観測・集計・新規着手の控え・状態ファイルの読み戻しを行わない。monitor が needs-fix で失敗したチェックを申告したとき、fix の前に `observe-pr.sh --mode failed-checks` の署名済み封筒で不合格のチェック名を取り直し、同じランで同じ名前が 2 件以上の PR で落ちていたら fix を起動せず `blocked`（分類 `base-red`）で止め、実装の新規着手を控える。PR の CI が通った（monitor の `ready`）時点で、その PR だけを集計から外す（控えは、控えの対象のチェックで落ちていた PR が通ったときだけ解く）。無関係な PR が同じ名前のチェックをそれぞれの変更で同時に落とした場合も一致するので、誤検知が続くなら `false`（または未指定）に戻す。boolean 以外はエラーで停止。設計は `automerge-design.md` の「base 側の失敗のゲート」。
 
 ## `observeRetryWaitSeconds`
 
