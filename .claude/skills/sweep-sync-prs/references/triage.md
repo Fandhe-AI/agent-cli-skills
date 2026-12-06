@@ -148,7 +148,7 @@ gh pr merge <n> -R "Fandhe-AI/$r" --squash --match-head-commit "${approved_sha}"
   2. PR の変更が、既存 submodule の gitlink の更新だけであることを確かめる。これを通ったものだけが 3 以降の sha の比較へ進む。PR の変更ファイル一覧（`pulls/<n>/files`。ページングし、3000 件で打ち切られるので 3000 件以上は判定不能）の全ファイルが、次をすべて満たす。
      - `filename` が、両方の `.gitmodules` にある submodule の `path` に一致する。
      - `status` が `modified`。
-     - `patch` が、`@@` 行を除いて `-Subproject commit <40 桁 sha>` と `+Subproject commit <40 桁 sha>` の 2 行だけ。
+     - `patch` が、末尾の改行 1 つを除いたうえで、`@@` 行を除いて `-Subproject commit <40 桁 sha>` と `+Subproject commit <40 桁 sha>` の 2 行だけ。
      1 つでも満たさない・取得に失敗した・0 件のときは、gitlink 以外の変更を含む PR として判定不能にし、マージも close もせず報告する。`.gitmodules` 自体の変更もここで判定不能になる。
      ```bash
      # gitlink_only <repo> <pr> <paths>   paths は両方の .gitmodules に共通する path の JSON 配列。出力 1 行: ok / unknown <理由>
@@ -158,7 +158,7 @@ gh pr merge <n> -R "Fandhe-AI/$r" --squash --match-head-commit "${approved_sha}"
        printf '%s\n' "$files" | jq -s -r --argjson paths "$paths" '
        if length == 0 or length >= 3000 then "unknown count"
        elif all(.[]; . as $f | ($paths | index($f.filename)) != null and $f.status == "modified"
-           and (($f.patch // "") | split("\n") | map(select(startswith("@@") | not))
+           and (($f.patch // "") | (if endswith("\n") then .[:-1] else . end) | split("\n") | map(select(startswith("@@") | not))
              | length == 2 and (.[0] | test("^-Subproject commit [0-9a-f]{40}$")) and (.[1] | test("^\\+Subproject commit [0-9a-f]{40}$")))) then "ok"
        else "unknown content" end' || echo "unknown parse"
      }

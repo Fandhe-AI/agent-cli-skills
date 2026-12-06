@@ -68,11 +68,16 @@ test("triage の gitlink_only: gitlink の更新だけが ok、それ以外は�
         encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, FAKE_FILES: f, ...env },
       }).stdout.trim();
     };
+    const ideas889 = "@@ -1 +1 @@\n-Subproject commit bc86e4e1d0c3c7f1a2b3d4e5f60718293a4b5c6d\n+Subproject commit 297d1f0a2b3c4d5e6f708192a3b4c5d6e7f80912";
+    assert.equal(run([gl({ patch: ideas889 })]), "ok");
     assert.equal(run([gl()]), "ok");
     assert.equal(run([gl(), { filename: "README.md", status: "modified", patch: "@@ -1 +1 @@\n-x\n+y" }]), "unknown content");
     assert.equal(run([gl({ filename: ".gitmodules", patch: "@@ -1 +1 @@\n-x\n+y" })]), "unknown content");
     assert.equal(run([gl({ status: "added" })]), "unknown content");
     assert.equal(run([gl({ patch: `${gl().patch}\n+extra` })]), "unknown content");
+    assert.equal(run([gl({ patch: `${gl().patch}\n` })]), "ok");
+    assert.equal(run([gl({ patch: `${gl().patch}\n\n` })]), "unknown content");
+    assert.equal(run([gl({ patch: `@@ -1 +1 @@\n-Subproject commit ${A}\n\n+Subproject commit ${B}` })]), "unknown content");
     assert.equal(run([gl({ patch: undefined })]), "unknown content");
     assert.equal(run([]), "unknown count");
     assert.equal(run([gl()], { FAKE_FAIL: "1" }), "unknown api");
