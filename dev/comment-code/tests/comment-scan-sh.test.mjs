@@ -94,6 +94,26 @@ const REAL = [
   'case $v in a) cat <<EOF\n# in\nEOF\n;; esac\n',
 ]
 
+// 空白の後の行継続（引数の途中）。次の行頭の語はコマンドの位置ではないので、case・[[ 等も引数で、<<EOF は本物の開始。本文は残り、hint は空。
+// bash では `echo foo \<改行>case <<EOF` は `echo foo case <<EOF` と同じ（#1118・Bugbot）。
+const CONT = [
+  ['空白の後の継続 + case', 'echo foo \\\ncase <<EOF\n# in\nEOF\n'],
+  ['TAB の後の継続 + case', 'echo foo\t\\\ncase <<EOF\n# in\nEOF\n'],
+  ['次の行が字下げされた case', 'echo foo \\\n  case <<EOF\n# in\nEOF\n'],
+  ['複数行の継続 + case', 'echo a \\\n  b \\\n  case <<EOF\n# in\nEOF\n'],
+  ['空白だけの継続行をはさむ + case', 'echo a \\\n\\\ncase <<EOF\n# in\nEOF\n'],
+  ['$( ) の中の継続 + case', 'x=$(echo foo \\\ncase <<EOF\n# in\nEOF\n)\n'],
+  ...['[[', 'for', 'select', 'if', 'while', 'until', '{', '!', 'then', 'time'].map((k) => [`空白の後の継続 + ${k}`, `echo foo \\\n${k} <<EOF\n# in\nEOF\n`]),
+  ['空白なしの継続 + case（語の続き）', 'echo foo\\\ncase <<EOF\n# in\nEOF\n'],
+  ['継続の次がコメント行で、その次の行は新しいコマンド', 'echo foo \\\n# c\ncat <<EOF\n# in\nEOF\n'],
+]
+// 継続の前がコマンドの位置なら、次の行頭もコマンドの位置のまま（持ち越しの対照。本物の case）。
+const CONT_CP = [
+  ['&& の後の継続 + case', 'true && \\\ncase $v in a) cat <<EOF\n# in\nEOF\n;; esac\n'],
+  ['if の後の継続 + case', 'if \\\ncase $v in a) cat <<EOF\n# in\nEOF\n;; esac\nthen :; fi\n'],
+  ['; の後の継続 + case', 'true; \\\ncase $v in a) cat <<EOF\n# in\nEOF\n;; esac\n'],
+]
+
 describe('sh の文脈追跡（comment-scan.awk）', () => {
   const outputs = new Map()
   for (const impl of IMPLS) {
@@ -111,6 +131,24 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
           it(name, () => {
             assert.equal(strip(input), expStrip)
             assert.equal(hint(input), expHint)
+          })
+        }
+      })
+
+      describe('空白の後の行継続は、次の行頭をコマンドの位置にしない（#1118・Bugbot）', () => {
+        for (const [name, input] of CONT) {
+          it(name, () => {
+            assert.match(strip(`${input}# c\ny\n`), /\n# in\nEOF\n/)
+            assert.equal(hint(input), '')
+          })
+        }
+        it('継続の前に # が付く行（コメントの中の \\ は継続ではない）は、次の行をコマンドの位置のまま読む', () => {
+          assert.match(strip('echo foo # c \\\ncase $v in a) cat <<EOF\n# in\nEOF\n;; esac\n# c\ny\n'), /\n# in\nEOF\n/)
+        })
+        for (const [name, input] of CONT_CP) {
+          it(`持ち越し: ${name}`, () => {
+            assert.match(strip(`${input}# c\ny\n`), /\n# in\nEOF\n/)
+            assert.equal(hint(input), '')
           })
         }
       })
@@ -227,7 +265,7 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
   }
 
   it('再現・固定の入力は、どの bash でも構文として正しい（関数に包んで bash -n）', () => {
-    for (const [name, input] of [...REPRO, ...PINNED]) {
+    for (const [name, input] of [...REPRO, ...PINNED, ...CONT, ...CONT_CP]) {
       for (const bash of BASHES) {
         const r = spawnSync(bash, ['-O', 'extglob', '-n', '-c', `f() {\n${input}}\n`], { encoding: 'utf8', env: baseEnv() })
         assert.equal(r.status, 0, `${bash}: ${name}: ${r.stderr}`)
@@ -238,7 +276,7 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
   it('実装間で出力が一致する（再現・固定の入力の strip・hint）', () => {
     const impls = IMPLS.filter((i) => i.bin)
     if (impls.length < 2) return
-    const inputs = [...REPRO, ...PINNED].map((c) => c[1]).concat(REAL)
+    const inputs = [...REPRO, ...PINNED, ...CONT, ...CONT_CP].map((c) => c[1]).concat(REAL)
     const [base, ...rest] = impls.map((i) => awkOf(i.bin))
     for (const input of inputs) {
       const want = JSON.stringify([base('strip', SH, input), base('hint', SH, input)])

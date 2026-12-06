@@ -43,7 +43,7 @@ END {
 
 function init(  k, part) {
   N = 0; mq = 0; dblk = 0; blk = ""; sd = ""; hd = ""; bt = 0; fence = 0; dt = 0; seen = 0; lastcode = ""
-  split("", cg); docok = 0; docdone = 0; pend = 0; depth = 0; cont = 0; jw = 0; pc = 0; bs = 0; prev = ""
+  split("", cg); docok = 0; docdone = 0; pend = 0; depth = 0; cont = 0; jw = 0; jcp = 0; pc = 0; bs = 0; prev = ""
   split("", SK); split("", SP); split("", SW); split("", SC); SN = 0; SK[0] = "T"; SP[0] = 0; SW[0] = ""; SC[0] = 0
   fn = (name != "") ? name : FILENAME
   sub(/^\.\//, "", fn)
@@ -196,12 +196,14 @@ function shdollar(line, i, t,  d, r) {
   return 0
 }
 # 1 行を走査して照合用の行を返す。行末コメントを切り、ヒアドキュメントを始めない区間の < を . にする。
-# cont・jw（行継続）と mq（判定不能・開いたままの extglob と (( ）を更新する。判定不能の行は zlu が立つ。
-function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc) {
+# cont・jw・jcp（行継続）と mq（判定不能・開いたままの extglob と (( ）を更新する。判定不能の行は zlu が立つ。
+# jw は継続の種別（1 語の途中・2 $ の直後・3 空白の後）。3 のときだけ jcp（行末のコマンドの位置）を次の行頭へ持ち越す。
+function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp) {
   n = length(line); zo = ""; zlu = 0; znc = 0; zpd = 0; zlw = ""
-  pj = cont ? jw : 0; cont = 0; jw = 0
+  pj = cont ? jw : 0; pcp = jcp; cont = 0; jw = 0; jcp = 0
   t = SK[SN]; zws = 1; zbw = 1; zcp = 0
-  if (pj) { zws = 0; zbw = 0; znc = 1; if (pj == 2) zpd = 1 }
+  if (pj == 3) zcp = pcp
+  else if (pj) { zws = 0; zbw = 0; znc = 1; if (pj == 2) zpd = 1 }
   else if (t == "T" || t == "C" || t == "G" || (t == "W" && SW[SN] == "c")) zcp = 1
   for (i = 1; i <= n; i++) {
     c = substr(line, i, 1); t = SK[SN]; pd = zpd; zpd = 0
@@ -279,7 +281,7 @@ function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc) {
     if (t == "W" && SW[SN] == "s" && c != " " && c != "\t" && c != "(" && c != "#" && !(c == "e" && wordat(line, i) == "esac")) SW[SN] = "p"
     if (c == "\\") {
       nx = substr(line, i + 1, 1); zo = zo c nx
-      if (i == n) { cont = 1; jw = pd ? 2 : (zws ? 0 : 1) }
+      if (i == n) { cont = 1; jw = pd ? 2 : (zws ? 3 : 1); jcp = zcp }
       i++; zws = 0; zbw = 0; zcp = 0; zlw = ""; continue
     }
     if (c == " " || c == "\t") { zo = zo c; zws = 1; zbw = 1; continue }
