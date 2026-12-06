@@ -2,8 +2,16 @@
 # verify-ai-review-wrapper.sh
 #
 # 役割: setup-repo-guards の Step 1 が Fandhe-AI/actions から取得した ai-review wrapper
-#       （ai-review.single.yml）を、対象リポジトリの .github/workflows/ へ配置する前に検査する。
+#       （ai-review/templates/ai-review.multi.yml。ai-review-multi.yml を 1 つ呼ぶ複数モデル形式）を、
+#       対象リポジトリの .github/workflows/ へ配置する前に検査する。
 #       取得元の改ざん・誤更新が、そのまま対象リポジトリの workflow になるのを防ぐ関門。
+# 正とする形: ジョブ ID `ai-review` のジョブ 1 件が `ai-review-multi.yml@latest` を呼ぶ。with に provider・
+#       runner は書かない（呼ぶ provider とその review ジョブの runner は ai-review-multi.yml が持つ）。
+#       with のキーは ai-review-multi.yml の workflow_call.inputs のうち、従来から許可していたものだけに限る。
+#       ai-review-multi.yml は secret を受け取らないため、secrets も書かない。
+#       単一 provider 形式（ai-review.yml@latest + with.provider）は不合格にする: SKILL.md の配置手順が
+#       multi テンプレートだけを取得するため、単一形式が届くのは取得元の誤り・取り違えであり、また必須チェック
+#       `ai-review / ai-review-gate` を出さない（ruleset の必須チェックが永久に Expected のまま止まる）。
 # 呼び出し元: skills/setup-repo-guards/SKILL.md Step 1（配置前に必ず実行。不合格なら配置しない）。
 # 方式: allow-list（fail-closed）。コメント行と空行を除いた有効行を 1 行ずつ許可パターンと
 #       突き合わせ、未知のキー・想定外の値は不合格にする。YAML パーサは使わない
@@ -20,9 +28,10 @@
 #       concurrency は任意だが、あるときは group が必須（group の無い concurrency は GitHub Actions が
 #       workflow を無効にする）。
 #       構造は位置に依存しない状態機械で追う: インデント 0 の行ごとにセクションを切り替え、
-#       jobs の内側ではジョブ ID の行の後ろ（現在のジョブ）でだけ設定を受理し、uses・permissions・
-#       with.provider は現在のジョブに帰属させて、ジョブを終える時点（次のジョブ ID・jobs を抜ける
-#       トップレベルキー・ファイル末尾）に揃っていることを確かめる。
+#       jobs の内側ではジョブ ID の行の後ろ（現在のジョブ）でだけ設定を受理し、uses・permissions は
+#       現在のジョブに帰属させて、ジョブを終える時点（次のジョブ ID・jobs を抜けるトップレベルキー・
+#       ファイル末尾）に揃っていることを確かめる。ジョブ ID は ai-review に完全一致させる（必須チェック名
+#       `ai-review / ai-review-gate` の先頭になるため）。with は任意だが、書くなら子キーを 1 件以上持つこと。
 # 出力: 結果行（OK / NG と違反項目名・行番号）のみ。ファイル内容は出力しない
 #       （検出器が内容の漏洩経路にならないようにする）。
 # 終了コード: 0 = 合格 / 1 = 検査不合格 / 2 = 使い方の誤り・検査自体の失敗。
@@ -30,7 +39,11 @@ set -u
 # 文字クラス・範囲の解釈をロケールに依存させない
 export LC_ALL=C
 
-EXPECTED_USES='Fandhe-AI/actions/.github/workflows/ai-review.yml@latest'
+EXPECTED_USES='Fandhe-AI/actions/.github/workflows/ai-review-multi.yml@latest'
+# 単一 provider 形式の呼び出し先。不合格の理由を分かりやすくするためだけに使う（合格にはしない）
+SINGLE_USES='Fandhe-AI/actions/.github/workflows/ai-review.yml@latest'
+# ジョブ ID。必須チェック名 `ai-review / ai-review-gate` の先頭になるため固定する
+EXPECTED_JOB_ID='ai-review'
 
 if [ "$#" -ne 1 ]; then
   echo "使い方: verify-ai-review-wrapper.sh <検査対象の workflow ファイル>" >&2
@@ -53,8 +66,8 @@ top_perm_ok=0   # トップレベル permissions に contents: read があった
 job_uses=0      # 現在のジョブに期待値と一致する uses があった
 job_contents=0  # 現在のジョブの permissions に contents: read があった
 job_prw=0       # 現在のジョブの permissions に pull-requests: write があった
-job_provider=0  # 現在のジョブの with に provider があった
-job_sub=""      # jobs 配下のインデント 4 の直近キー（with / secrets / permissions / その他）
+job_with=0      # 現在のジョブの with の行の位置（0 = with なし・子キーあり確認済み / 行番号 = 子キー待ち）
+job_sub=""      # jobs 配下のインデント 4 の直近キー（with / permissions / その他）
 on_seen=0       # トップレベル on があった
 conc_seen=0     # トップレベル concurrency があった
 group_seen=0    # concurrency 直下に group の行があった（値の良否は別途検査する）
@@ -66,21 +79,28 @@ job_count=0      # jobs 直下のジョブ数（uses と権限を同じジョブ
 list_els=" "     # parse_list が集めた要素（空白区切り。重複と必須要素の判定に使う）
 n=0
 
-# 現在のジョブを終える。必須の uses・権限・provider が、そのジョブ自身に揃っていなければ不合格にする。
+# with: の直後に子キーが 1 件も無い（YAML で with が null になる）なら不合格にする。
+# 呼び出し: with の子でない行が来たとき・ジョブを終えるとき
+close_with() {
+  if [ "${job_with}" -ne 0 ]; then
+    echo "NG: with に子キーが無い（with を使わないなら行ごと削除する） (行 ${job_with})"
+    violations=$((violations + 1))
+    job_with=0
+  fi
+}
+
+# 現在のジョブを終える。必須の uses・権限が、そのジョブ自身に揃っていなければ不合格にする。
 # 呼び出し: 次のジョブ ID の行・jobs を抜けるトップレベルキー・ファイル末尾。
 # 終えたら cur_job を空にし、以後の字下げ付き行がこのジョブへ誤って帰属しないようにする
 finish_job() {
   [ -n "${cur_job}" ] || return 0
+  close_with
   if [ "${job_uses}" -ne 1 ]; then
     echo "NG: ジョブ ${cur_job} に期待値と一致する uses がない"
     violations=$((violations + 1))
   fi
   if [ "${job_contents}" -ne 1 ] || [ "${job_prw}" -ne 1 ]; then
     echo "NG: ジョブ ${cur_job} の permissions に contents: read と pull-requests: write が必要"
-    violations=$((violations + 1))
-  fi
-  if [ "${job_provider}" -ne 1 ]; then
-    echo "NG: ジョブ ${cur_job} の with に provider が必要"
     violations=$((violations + 1))
   fi
   cur_job=""
@@ -104,8 +124,6 @@ ng() {
 # 値の文法。いずれも bash 3.2 で動く（連想配列・mapfile・${x,,} は使わない）。
 RE_TOKEN='^[A-Za-z0-9_.][A-Za-z0-9_./-]*$'            # 空白・コロン・記号を含まない 1 語
 RE_WORDS='^[A-Za-z0-9_.-]+( [A-Za-z0-9_.-]+)*$'       # 空白 1 個区切りの語
-RE_EXPR_VARS='^\$\{\{ vars\.[A-Za-z0-9_]+ \}\}$'      # 組織・リポジトリ変数の参照だけを式として許可
-RE_URL='^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9_./-]*)?$'
 RE_BOT='^[A-Za-z0-9_-]+(\[bot\])?$'
 RE_EVENT='^(opened|synchronize|reopened|ready_for_review)$'
 RE_BRANCH='^[A-Za-z0-9_.][A-Za-z0-9_./*-]*$'
@@ -234,19 +252,16 @@ check_with_value() {
   unquote "${val}" || return 1
   wunq="${unq}"
   # 文字列でなければならないキーは、引用符なしで文字列以外に解決される値を拒否する（return 3）。
-  # max-diff-bytes（数値）・collaborators-only（真偽値）は意図した型なので対象外。provider は固定語
+  # collaborators-only（真偽値）は意図した型なので対象外
   case "${key}" in
-    runner|model|api-base-url|reasoning-effort|post-feedback-runner|reviewer-id|reviewer-name|prompt-path|skip-branch-prefixes|allowed-bot-actors|block-priorities)
+    post-feedback-runner|prompt-path|skip-branch-prefixes|allowed-bot-actors|block-priorities)
       if [ "${unq_quoted}" -eq 0 ] && is_typed_plain_scalar "${unq}"; then return 3; fi ;;
   esac
+  # 許可するキーは ai-review-multi.yml の workflow_call.inputs のうち、単一形式で許可していたものだけ
+  # （multi に無い入力は GitHub が workflow を無効にする。schema-path・diff-context-lines・timeout-minutes は
+  # テンプレートが使わないため、必要になったら許可リスト更新の PR で足す）
   case "${key}" in
-    provider)             [[ "${unq}" =~ ^(codex|claude|gemini|grok|openai-compatible)$ ]] ;;
-    runner|model)         [[ "${unq}" =~ $RE_TOKEN ]] || [[ "${unq}" =~ $RE_EXPR_VARS ]] ;;
-    api-base-url)         [[ "${unq}" =~ $RE_URL ]] || [[ "${unq}" =~ $RE_EXPR_VARS ]] ;;
-    reasoning-effort|post-feedback-runner|reviewer-id)
-                          [[ "${unq}" =~ $RE_TOKEN ]] ;;
-    reviewer-name)        [[ "${unq}" =~ $RE_WORDS ]] ;;
-    max-diff-bytes)       [[ "${unq}" =~ ^[0-9]+$ ]] ;;
+    post-feedback-runner) [[ "${unq}" =~ $RE_TOKEN ]] ;;
     prompt-path)          [[ "${unq}" =~ $RE_TOKEN ]] && [[ "${unq}" != *..* ]] ;;
     collaborators-only)   [ "${unq}" = "true" ] ;;
     skip-branch-prefixes) unquoted_list_ok "${val}" && parse_list "${unq}" "${RE_PREFIX}" ;;
@@ -412,8 +427,14 @@ while IFS= read -r line || [ -n "${line}" ]; do
   if [ "${indent}" -ne 2 ] && [ -z "${cur_job}" ]; then
     ng "ジョブ ID より前、またはジョブの外にある設定行"; continue
   fi
+  # with: の直後の行が with の子（インデント 6）でなければ、with は空（null）。子の行の良否は下で検査する
+  if [ "${indent}" -eq 6 ] && [ "${job_sub}" = "with" ]; then
+    job_with=0
+  else
+    close_with
+  fi
 
-  # jobs 配下: インデント 2 = ジョブ ID、4 = ジョブのキー、6 = with / secrets の子
+  # jobs 配下: インデント 2 = ジョブ ID、4 = ジョブのキー、6 = with の子
   if [ "${indent}" -eq 2 ]; then
     job_sub=""
     finish_job
@@ -423,7 +444,11 @@ while IFS= read -r line || [ -n "${line}" ]; do
         ng "ジョブ ID が YAML で文字列以外に解決される（null・真偽値）"; continue
       fi
       cur_job="${body%%:*}"
-      job_uses=0; job_contents=0; job_prw=0; job_provider=0
+      job_uses=0; job_contents=0; job_prw=0; job_with=0
+      if [ "${cur_job}" != "${EXPECTED_JOB_ID}" ]; then
+        # 後続の行はこのジョブへ帰属させたまま検査を続ける（不合格の理由を 1 つに絞らない）
+        ng "ジョブ ID が ai-review でない（必須チェック名 ai-review / ai-review-gate の先頭になる）"
+      fi
       once "jobs/${cur_job}" || true
       job_count=$((job_count + 1))
       continue
@@ -434,7 +459,9 @@ while IFS= read -r line || [ -n "${line}" ]; do
     job_sub="other"
     once "job:${cur_job}/${body%%:*}" || continue
     if [[ "${body}" =~ ^uses: ]]; then
-      if [ "${body}" != "uses: ${EXPECTED_USES}" ]; then
+      if [ "${body}" = "uses: ${SINGLE_USES}" ]; then
+        ng "uses が期待値と一致しない（単一 provider 形式の ai-review.yml。ai-review-multi.yml を呼ぶ形にする）"
+      elif [ "${body}" != "uses: ${EXPECTED_USES}" ]; then
         ng "uses が期待値と一致しない"
       else
         job_uses=1
@@ -451,7 +478,10 @@ while IFS= read -r line || [ -n "${line}" ]; do
       fi
       ng "ジョブの name の値が許可する文法に一致しない"; continue
     fi
-    if [[ "${body}" =~ ^(with|secrets):[[:space:]]*$ ]]; then job_sub="${body%%:*}"; continue; fi
+    if [[ "${body}" =~ ^with:[[:space:]]*$ ]]; then job_sub="with"; job_with="${n}"; continue; fi
+    if [[ "${body}" =~ ^secrets: ]]; then
+      ng "secrets は不要（ai-review-multi.yml は secret を受け取らない）"; continue
+    fi
     ng "ジョブ直下の許可リストにないキー（uses は直下に必要）"; continue
   fi
   if [ "${indent}" -eq 6 ]; then
@@ -459,6 +489,11 @@ while IFS= read -r line || [ -n "${line}" ]; do
       wkey="${BASH_REMATCH[1]}"
       wraw="${BASH_REMATCH[2]}"
       once "job:${cur_job}/with/${wkey}" || continue
+      # 単一 provider 形式の名残。provider と review ジョブの runner は ai-review-multi.yml が持つ
+      case "${wkey}" in
+        provider) ng "with に provider は書かない（呼ぶ provider は ai-review-multi.yml が持つ）"; continue ;;
+        runner)   ng "with に runner は書かない（review ジョブの runner は ai-review-multi.yml が provider ごとに持つ）"; continue ;;
+      esac
       # 値はキーごとの文法へ完全一致させる。許可外のキーもここで不合格にする
       wrc=0
       check_with_value "${wkey}" "${wraw}" || wrc=$?
@@ -473,7 +508,6 @@ while IFS= read -r line || [ -n "${line}" ]; do
         continue
       fi
       case "${wkey}" in
-        provider) job_provider=1 ;;
         block-priorities)
           # 外側の引用符と各要素の前後の空白だけを正規化し、要素ごとに P0〜P3 へ完全一致させる。
           # 内部の空白・引用符・空要素・重複（'P0,P 1' 等）は配置後のファイルに残り P1 の指定にならないため拒否する
@@ -487,13 +521,12 @@ while IFS= read -r line || [ -n "${line}" ]; do
       esac
       continue
     fi
-    if [ "${job_sub}" = "secrets" ] && once "job:${cur_job}/secrets/API_KEY" && [[ "${body}" =~ ^API_KEY:[[:space:]]+\$\{\{[[:space:]]*secrets\.[A-Za-z0-9_]+[[:space:]]*\}\}[[:space:]]*$ ]]; then continue; fi
   fi
 
   ng "許可リストにない行"
 done < "${target}"
 
-# 最後のジョブを終える（ファイル末尾）。各ジョブの uses・権限・provider は finish_job が確認する
+# 最後のジョブを終える（ファイル末尾）。各ジョブの uses・権限・空の with は finish_job が確認する
 finish_job
 
 if [ "${jobs_seen}" -ne 1 ] || [ "${job_count}" -ne 1 ]; then
