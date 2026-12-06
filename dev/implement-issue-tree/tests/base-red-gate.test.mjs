@@ -39,6 +39,13 @@ for (const bash of availableBashes()) {
     return r.status === 0 ? JSON.parse(r.stdout) : { rc: r.status }
   }
 
+  t('checks_failed_names: app.id が null の同名の check-run は畳まず、新しい success が古い failure を消さない', () => {
+    const nul = (id, name, conclusion) => ({ id, name, app: { id: null }, status: 'completed', conclusion })
+    assert.deepEqual(names([nul(1, 'build', 'failure'), nul(2, 'build', 'success')], []), { failed: 1, names: ['build'], unsafe: 0 })
+    // app.id が数値なら従来どおり id 最大の 1 件に畳む
+    assert.deepEqual(names([cr(1, 'build', 'completed', 'failure'), cr(2, 'build', 'completed', 'success')], []), { failed: 0, names: [], unsafe: 0 })
+  })
+
   t('checks_failed_names: 不合格だけを集め、重複は最新の 1 件で数える。安全でない名前は unsafe に数える', () => {
     assert.deepEqual(names([
       cr(1, 'audit deps', 'completed', 'failure'),

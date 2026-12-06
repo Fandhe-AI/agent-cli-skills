@@ -6,7 +6,7 @@
 # - check-run: (.conclusion // .status) が success / neutral / skipped なら合格、queued / in_progress / waiting / pending / requested なら未完了、
 #   それ以外（failure / cancelled / timed_out / action_required / stale / startup_failure・未知の語彙）は不合格。未知を合格にも未完了にも倒さない（merge-gate.sh と同じ側）
 # - 重複: 同じ (app.id, name) の check-run は id が最大の 1 件だけを数える（REST は古い check suite の cancelled を新しい success と並べて返し、
-#   gh pr checks と merge-gate.sh は最新だけを見るため）。commit status は同じ context の id 最大の 1 件。id か名前を持たない要素は畳まずそのまま数える
+#   gh pr checks と merge-gate.sh は最新だけを見るため）。commit status は同じ context の id 最大の 1 件。id か名前を持たない要素、app.id が数値でない（null・欠落）check-run は発行元を確かめられないので畳まずそのまま数える（新しい success が古い failure を消さない）
 # - 進行中: status が未完了の語彙の check-run は conclusion を持っていても未完了
 # - 入力の形: GraphQL の rollup の応答は lib/observe-snapshot-lib.sh が REST 形（小文字の語彙）へ写してから渡す。重複の畳み込みはこの規則のまま
 # - commit status: state が success なら合格、pending なら未完了、それ以外は不合格。combined status の最上位の state は使わない（status が 0 件でも pending を返す）
@@ -18,7 +18,7 @@
 
 # jq の共通定義（重複排除）。引数ではなく標準入力で JSON を渡す（Linux は 1 引数 128 KiB が上限で、大きな配列を --argjson で渡すと E2BIG になる）
 CHECKS_JQ_DEFS='
-  def rkey: if (.name | type) == "string" then [(.app.id? // null), .name] else null end;
+  def rkey: if (.name | type) == "string" and ((.app.id? // null) | type) == "number" then [.app.id, .name] else null end;
   def skey: if (.context | type) == "string" then .context else null end;
   def dedup(kf):
     ([.[] | select((.id | type) == "number" and (kf != null))] | group_by(kf) | map(max_by(.id)))
