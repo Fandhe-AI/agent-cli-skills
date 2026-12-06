@@ -582,7 +582,7 @@ function parseOrgWorkflows(raw) {
 const orgWorkflowsInput = parseOrgWorkflows(argOf('orgWorkflows'))
 // merge-gate.sh へ渡す文字列（宣言なしは空 = 引数も入力の束縛も足さず、従来とバイト一致）
 const orgWorkflowsArg = orgWorkflowsInput.length ? JSON.stringify(orgWorkflowsInput) : ''
-// 集約チェックの宣言 args.aggregateChecks。全 PR で起動する workflow の集約ジョブ（例: ci-complete）を {name, path, sha} で宣言する。sha はその workflow ファイルの git blob sha で、人が読んで「集約が needs に全ジョブを列挙し if: always() で needs.*.result を判定する」と確かめた版。G0 は、集約の成立・HEAD と base の path の blob sha が sha と一致・suite の workflow run の path が一致を実測したときに限り、同じ check_suite の Actions の check-run を client-only から除く。人間の宣言であり、観測や agent の申告で埋めない。契約: undefined/null/[] → []（宣言なし）、{name, path, sha} の配列 → 完全に同じ要素は畳み順を保つ、形式不正（配列でない・11 件以上・キー違い・name が required context の形でない・path / sha が orgWorkflows と同じ形でない・同じ name に別の path・sha）→ throw。scripts/merge-gate.sh の --aggregate-checks と同じ受理条件（merge-gate-aggregate-parity.test.mjs が固定する）。
+// 集約チェックの宣言 args.aggregateChecks。全 PR で起動する workflow の集約ジョブ（例: ci-complete）を {name, path, sha} で宣言する。sha はその workflow ファイルの git blob sha で、人が読んで「集約が needs に全ジョブを列挙し if: always() で needs.*.result を判定する」と確かめた版。G0 は、集約の成立・HEAD と base の .github/workflows の tree oid が一致（PR が workflow を 1 つも変えていない）・その path の blob sha が sha と一致・suite の workflow run の path が一致を実測したときに限り、同じ check_suite の Actions の check-run を client-only から除く。人間の宣言であり、観測や agent の申告で埋めない。契約: undefined/null/[] → []（宣言なし）、{name, path, sha} の配列 → 完全に同じ要素は畳み順を保つ、形式不正（配列でない・11 件以上・キー違い・name が required context の形でない・path / sha が orgWorkflows と同じ形でない・同じ name に別の path・sha）→ throw。scripts/merge-gate.sh の --aggregate-checks と同じ受理条件（merge-gate-aggregate-parity.test.mjs が固定する）。
 function parseAggregateChecks(raw) {
   if (raw == null) return []
   if (!Array.isArray(raw)) {

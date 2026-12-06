@@ -392,10 +392,15 @@ for (const bash of availableBashes()) {
     cases.forEach(([, runs, , rc, out], i) => assert.deepEqual(res[i], { rc, out }, J(runs)))
   })
 
-  test(`${tag} mg_agg_pinned: HEAD と base の双方で、宣言の path の直下の blob の sha が宣言と一致する組だけが残る。形の崩れ・errors は判定不能`, () => {
+  test(`${tag} mg_agg_pinned: HEAD と base の .github/workflows の tree oid が一致し、双方で宣言の path の直下の blob の sha が宣言と一致する組だけが残る。形の崩れ・errors は判定不能`, () => {
     const ent = (name, oid, type = 'blob') => ({ name, type, oid })
     const resp = (head, base) => ({ data: { repository: { head, base } } })
-    const tree = (...e) => ({ entries: e })
+    // tree oid（ディレクトリの oid）。述語ごとに検査するため、blob の差だけを見る場合は同じ oid を使う（実物の git では entries が違えば oid も違う）
+    const T1 = '11'.repeat(20)
+    const T2 = '22'.repeat(20)
+    const tree = (...e) => ({ oid: T1, entries: e })
+    const withOid = (t, oid) => ({ ...t, oid })
+    const noOid = (t) => { const { oid, ...rest } = t; return rest }
     const good = tree(ent('ci.yml', AGSHA), ent('other.yml', AGSHA2))
     const c1 = [{ path: CI_PATH, sha: AGSHA, suites: [5] }]
     const c2 = [...c1, { path: '.github/workflows/g.yml', sha: AGSHA2, suites: [6] }]
@@ -405,6 +410,22 @@ for (const bash of availableBashes()) {
       [c2, resp(good, good), 0, J(c1)], // g.yml が無い
       [c1, resp(tree(ent('ci.yml', AGSHA2)), good), 0, '[]'], // HEAD の sha が違う（PR が書き換えた）
       [c1, resp(good, tree(ent('ci.yml', AGSHA2))), 0, '[]'], // base の sha が違う
+      // (d) tree oid: PR が .github/workflows 配下のどれかを変えていれば（呼び出し先の reusable workflow だけでも）oid が変わり、除外しない
+      [c1, resp(withOid(good, T2), good), 0, '[]'], // 宣言した blob は同じで、別のファイルだけ変わった（HEAD 側）
+      [c1, resp(good, withOid(good, T2)), 0, '[]'], // base 側が違う
+      [c1, resp(withOid(tree(ent('ci.yml', AGSHA), ent('other.yml', AGSHA2), ent('new.yml', AGSHA2)), T2), good), 0, '[]'], // PR が workflow を足した
+      [c1, resp(noOid(good), good), 0, '[]'], // oid が無い
+      [c1, resp(good, noOid(good)), 0, '[]'],
+      [c1, resp(noOid(good), noOid(good)), 0, '[]'], // 双方に無い（null 同士は一致と扱わない）
+      [c1, resp(withOid(good, null), withOid(good, null)), 0, '[]'],
+      [c1, resp(withOid(good, ''), withOid(good, '')), 0, '[]'],
+      [c1, resp(withOid(good, 'x'), withOid(good, 'x')), 0, '[]'], // 40 桁 16 進でない
+      [c1, resp(withOid(good, 'AB'.repeat(20)), withOid(good, 'AB'.repeat(20))), 0, '[]'], // 大文字
+      [c1, resp(withOid(good, 'ab'.repeat(21)), withOid(good, 'ab'.repeat(21))), 0, '[]'], // 42 桁
+      [c1, resp(withOid(good, 5), withOid(good, 5)), 1, ''], // 型違いは判定不能
+      [c1, resp(withOid(good, ['a']), good), 1, ''],
+      [c1, resp(good, withOid(good, { a: 1 })), 1, ''],
+      [c1, resp(withOid(good, T2), withOid(good, T2)), 0, J(c1)], // 値そのものは問わず、双方が同じ 40 桁 16 進なら一致
       [c1, resp(null, good), 0, '[]'], // HEAD に .github/workflows が無い
       [c1, resp(good, null), 0, '[]'],
       [c1, resp({}, good), 0, '[]'], // tree でない（blob など）

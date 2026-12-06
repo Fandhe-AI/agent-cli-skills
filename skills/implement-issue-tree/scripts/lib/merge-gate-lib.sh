@@ -142,23 +142,32 @@ mg_agg_cands() {
     | unique'
 }
 
-# $1 = mg_agg_cands の結果、$2 = GraphQL（AggWorkflowTrees）の応答。HEAD と base の .github/workflows 直下で、宣言の path のファイルの blob sha が宣言の sha と一致する組だけの配列。
-# 直下のファイル（サブディレクトリの下は Actions が読まない）で type が blob のものだけを見る。ディレクトリ・ファイルが無い（null）、または blob でないものは一致しない（空として扱う）。
-# errors・応答の形の崩れ・想定外の型は非ゼロ（判定不能）
+# $1 = mg_agg_cands の結果、$2 = GraphQL（AggWorkflowTrees）の応答。次の全部を満たす組だけの配列。
+#   (d) HEAD と base 先端の .github/workflows ディレクトリの tree oid が 40 桁 16 進で一致する（PR が .github/workflows 配下を 1 つも変えていない。reusable workflow の呼び出し先も含めて固定する）。取れない・一致しないなら全組を落とす
+#   (b)(c) HEAD と base の直下の宣言 path のファイルが blob で、blob sha が宣言の sha と一致する（(d) が成り立てば (b) と (c) は同値だが、述語ごとに検査できるよう残す）
+# 直下のファイル（サブディレクトリの下は Actions が読まない）で type が blob のものだけを見る。ディレクトリ・ファイルが無い（null）、blob でない、oid が無い（null）ものは一致しない（空として扱う）。
+# errors・応答の形の崩れ・想定外の型（entries が配列でない・oid が文字列でない等）は非ゼロ（判定不能）
 mg_agg_pinned() {
   printf '%s' "$2" | jq -ce --argjson c "$1" '
     def oids($t; $n):
       if $t == null then []
+      else [($t.entries // [])[] | select(type == "object" and .type == "blob" and .name == $n) | .oid] end;
+    def treeoid($t):
+      if $t == null then null
       elif ($t | type) != "object" then error("shape")
-      elif ($t | has("entries") | not) then []
-      elif ($t.entries | type) != "array" then error("shape")
-      else [$t.entries[] | select(type == "object" and .type == "blob" and .name == $n) | .oid] end;
+      elif ($t | has("entries")) and ($t.entries | type) != "array" then error("shape")
+      elif ($t.oid // null) == null then null
+      elif ($t.oid | type) != "string" then error("shape")
+      else $t.oid end;
     if ((.errors // null) != null or (.data.repository | type) != "object" or (.data.repository | has("head") and has("base") | not) or ($c | type) != "array") then error("shape") else . end
     | .data.repository as $r
-    | [ $c[] | . as $e | ($e.path | ltrimstr(".github/workflows/")) as $n
-        | select(($n | contains("/") | not)
-            and (oids($r.head; $n) | index($e.sha) != null)
-            and (oids($r.base; $n) | index($e.sha) != null)) ]'
+    | treeoid($r.head) as $ho | treeoid($r.base) as $bo
+    | if ($ho != null and $ho == $bo and ($ho | test("\\A[0-9a-f]{40}\\z"))) then
+        [ $c[] | . as $e | ($e.path | ltrimstr(".github/workflows/")) as $n
+          | select(($n | contains("/") | not)
+              and (oids($r.head; $n) | index($e.sha) != null)
+              and (oids($r.base; $n) | index($e.sha) != null)) ]
+      else [] end'
 }
 
 # $1 = actions/runs?check_suite_id= の応答。判定に要る項目だけの行 {n: total_count, r: [{p: path, e: event, h: head_sha}]} へ畳む。形の崩れは非ゼロ（判定不能）

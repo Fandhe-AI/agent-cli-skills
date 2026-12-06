@@ -575,7 +575,11 @@ for (const bash of availableBashes()) {
   ]
   const aggRules = (...e) => ok([[rsc(...(e.length ? e : [{ context: 'ci-complete', integration_id: CI_APP }, { context: 'ai-review / ai-review-gate', integration_id: CI_APP }, { context: 'Cursor Bugbot', integration_id: CURSOR_APP }])), prRule(true)]])
   const wfEntry = (name, oid, type = 'blob') => ({ name, type, oid })
-  const wfTree = (over = {}) => ({ entries: [wfEntry('ci.yml', CI_BLOB), wfEntry('ai-review.yml', AI_BLOB), wfEntry('other.yml', 'e3'.repeat(20))], ...over })
+  // oid は .github/workflows ディレクトリの tree oid。blob の差だけを見る行は同じ oid のまま entries だけを変える（述語ごとの検査。実物の git では entries が違えば oid も違う）
+  const TREE_OID = 'c1'.repeat(20)
+  const TREE_OID2 = 'c2'.repeat(20)
+  const wfTree = (over = {}) => ({ oid: TREE_OID, entries: [wfEntry('ci.yml', CI_BLOB), wfEntry('ai-review.yml', AI_BLOB), wfEntry('other.yml', 'e3'.repeat(20))], ...over })
+  const noOid = (t) => { const { oid, ...rest } = t; return rest }
   const treesResp = (head = wfTree(), base = wfTree(), extra = {}) => ok({ ...extra, data: { repository: { head, base } } })
   const runResp = (path, over = {}) => ok({ total_count: 1, workflow_runs: [{ path, event: 'pull_request', head_sha: HEAD, status: 'completed', conclusion: 'success', ...over }] })
   function aggHappy(runs = aggRuns()) {
@@ -605,6 +609,8 @@ for (const bash of availableBashes()) {
     assert.ok(!stub.calls().some((c) => /local-workflows|git\/trees|actions\/workflows/.test(c)), 'orgWorkflows の取得経路は使わない')
     const tc = stub.calls().find((c) => c.includes('AggWorkflowTrees'))
     assert.ok(tc.includes(`head=${HEAD}:.github/workflows`) && tc.includes('base=refs/heads/main:.github/workflows'), tc)
+    // tree oid は別の問い合わせにせず、同じ GraphQL の 1 回で読む（API 呼び出しを増やさない）
+    assert.ok(tc.includes('head:object(expression:$head){oid ') && tc.includes('base:object(expression:$base){oid '), tc)
     for (const c of stub.calls()) {
       assert.ok(/ -R o\/r |repos\/o\/r\/|^api apps\/cursor $|-F owner=o -F name=r /.test(`${c} `), c)
       assert.ok(!/(^| )(-X|--method|--input|merge|close|approve|--field|--raw-field)( |$)/.test(c), c)
@@ -711,6 +717,15 @@ for (const bash of availableBashes()) {
     // (b) HEAD / (c) base のツリー
     ['HEAD の blob sha が宣言と違う（PR が workflow を書き換えた）', (r) => { r['graphql-agg-trees'] = treesResp(wfTree({ entries: [wfEntry('ci.yml', 'f0'.repeat(20)), wfEntry('ai-review.yml', AI_BLOB)] })) }, CLIENT_ONLY, { trees: 1, runs: 1 }],
     ['base の blob sha が宣言と違う', (r) => { r['graphql-agg-trees'] = treesResp(wfTree(), wfTree({ entries: [wfEntry('ci.yml', 'f0'.repeat(20)), wfEntry('ai-review.yml', AI_BLOB)] })) }, CLIENT_ONLY, { trees: 1, runs: 1 }],
+    // (d) tree oid: PR が .github/workflows 配下のどれかを変えていれば除外しない（宣言した blob が同じでも）。呼び出し先の reusable workflow だけを変える PR もここで止まる
+    ['PR が宣言していない workflow（reusable workflow の呼び出し先を想定）だけを変えた（宣言した blob は同じ・tree oid が違う）', (r) => { r['graphql-agg-trees'] = treesResp(wfTree({ oid: TREE_OID2, entries: [wfEntry('ci.yml', CI_BLOB), wfEntry('ai-review.yml', AI_BLOB), wfEntry('other.yml', 'f1'.repeat(20))] })) }, CLIENT_ONLY, { trees: 1, runs: 0 }],
+    ['PR が workflow を足した', (r) => { r['graphql-agg-trees'] = treesResp(wfTree({ oid: TREE_OID2, entries: [wfEntry('ci.yml', CI_BLOB), wfEntry('ai-review.yml', AI_BLOB), wfEntry('other.yml', 'e3'.repeat(20)), wfEntry('new.yml', 'f2'.repeat(20))] })) }, CLIENT_ONLY, { trees: 1, runs: 0 }],
+    ['base 先端だけが workflow を変えている（HEAD が古い。tree oid が違う）', (r) => { r['graphql-agg-trees'] = treesResp(wfTree(), wfTree({ oid: TREE_OID2, entries: [wfEntry('ci.yml', CI_BLOB), wfEntry('ai-review.yml', AI_BLOB), wfEntry('other.yml', 'f1'.repeat(20))] })) }, CLIENT_ONLY, { trees: 1, runs: 0 }],
+    ['HEAD の tree oid が無い', (r) => { r['graphql-agg-trees'] = treesResp(noOid(wfTree())) }, CLIENT_ONLY, { trees: 1, runs: 0 }],
+    ['base の tree oid が無い', (r) => { r['graphql-agg-trees'] = treesResp(wfTree(), noOid(wfTree())) }, CLIENT_ONLY, { trees: 1, runs: 0 }],
+    ['双方の tree oid が無い（null 同士を一致と扱わない）', (r) => { r['graphql-agg-trees'] = treesResp(noOid(wfTree()), noOid(wfTree())) }, CLIENT_ONLY, { trees: 1, runs: 0 }],
+    ['tree oid が 40 桁 16 進でない', (r) => { r['graphql-agg-trees'] = treesResp(wfTree({ oid: 'zz' }), wfTree({ oid: 'zz' })) }, CLIENT_ONLY, { trees: 1, runs: 0 }],
+    ['tree oid が文字列でない（型違い）', (r) => { r['graphql-agg-trees'] = treesResp(wfTree({ oid: 5 }), wfTree({ oid: 5 })) }, FETCH, { trees: 1, runs: 0 }],
     ['HEAD に .github/workflows が無い（null）', (r) => { r['graphql-agg-trees'] = treesResp(null) }, CLIENT_ONLY, { trees: 1, runs: 0 }],
     ['base に .github/workflows が無い（null）', (r) => { r['graphql-agg-trees'] = treesResp(wfTree(), null) }, CLIENT_ONLY, { trees: 1, runs: 0 }],
     ['HEAD に宣言した path のファイルが無い', (r) => { r['graphql-agg-trees'] = treesResp(wfTree({ entries: [wfEntry('ai-review.yml', AI_BLOB)] })) }, CLIENT_ONLY, { trees: 1, runs: 1 }],

@@ -13,7 +13,7 @@
 #   external --external の App ごと。cursor はレビュー 0 件か CHANGES_REQUESTED → external-review-missing。その他は check-run 全件合格（でなければ checks-not-green）、0 件なら APPROVED 1 件以上かつ他の state 0 件（でなければ external-review-missing）。取得失敗は external-review-missing
 # --org-workflows [{path, sha}]: 宣言があるときだけ、規則が workflows だけで全 workflow が宣言と完全一致・詳細が Organization・active・bypass_actors 空の Organization ruleset を許し、宣言した workflow が HEAD で発行した成功の check-run を client-only から除く（sha の固定は ruleset の強制だけが根拠）。
 #   strict_required_status_checks_policy は読まない（意図的な非要件。ruleset-policy.md）
-# --aggregate-checks [{name, path, sha}, …]: 宣言した集約チェックが HEAD で成立（Actions 発行・最新 attempt が success・同名は全件 success・required に integration_id 15368 で登録）し、HEAD と base の path の blob sha が sha と一致し、suite の workflow run の path・event・head_sha が合うとき、同じ check_suite の Actions の check-run を client-only から除く。確かめられなければ除かない（references/args-reference.md）
+# --aggregate-checks [{name, path, sha}, …]: 宣言した集約チェックが HEAD で成立（Actions 発行・最新 attempt が success・同名は全件 success・required に integration_id 15368 で登録）し、HEAD と base の .github/workflows の tree oid が一致（PR が workflow を変えていない）して path の blob sha が sha と一致し、suite の workflow run の path・event・head_sha が合うとき、同じ check_suite の Actions の check-run を client-only から除く。確かめられなければ除かない（references/args-reference.md）
 # 出力: 1 行の封筒 {nonce, payload, sha256}（lib/signed-output.sh）。payload は整数・ASCII の固定語彙・40 桁 16 進だけ（ruleset 名・context 名・App 名・PR の題名や本文のような外部由来の文字列を含めない）。キー: mode(=merge-gate) / inputSha256 / err(取得失敗 = 1) / verdict / stage / detail / headSha /
 #   checks・notGreen・unresolved・requiredTotal・clientOnly・unbound・unissued（件数。段階に達しなければ 0）。ホストは封筒を再計算して照合し、merged: true の受理に verdict == ok と headSha の一致を要求する。inputSha256 は merge-gate・pr・repo・base・expect-sha・external（引数の文字列そのまま）を改行で連ね、--org-workflows か --aggregate-checks が空でないときだけ改行と --org-workflows の文字列（空もあり）を足し、--aggregate-checks が空でないときだけさらに改行とその文字列を足したものの SHA-256
 # 終了コード: 0 封筒を出力した（判定は payload.verdict。取得失敗は payload.err = 1）/ 2 使い方の誤り（封筒なし）/ 3 封筒を作れなかった（jq・sha256sum / shasum が無い等）
@@ -406,12 +406,12 @@ if [ "${ow_eff}" != '[]' ] || [ "${ag_json}" != '[]' ]; then
   runs_flat=$(printf '%s' "${SNAP_RUNS}" | jq -c '[.[] | {id, name, status, conclusion, app: {id: .app.id, slug: .app.slug}, check_suite: {id: .check_suite.id}}]' 2>/dev/null) || stop server-enforcement-missing g0 client-only-fetch 1
 fi
 # 集約チェック: 宣言と実測が一致した集約と同じ check_suite の Actions の check-run を除く（宣言なしなら何もしない）。確かめられないものは除かず、client-only として止まる。
-# 実測: (1) check-run の条件（集約が Actions の success で required に束縛）、(2) HEAD と base の宣言した path の blob sha が宣言の sha と一致、(3) その suite の workflow run の path・event・head_sha
+# 実測: (1) check-run の条件（集約が Actions の success で required に束縛）、(2) HEAD と base の .github/workflows の tree oid が一致し、宣言した path の blob sha が宣言の sha と一致、(3) その suite の workflow run の path・event・head_sha
 if [ "${ag_json}" != '[]' ]; then
   ag_cands=$(mg_agg_cands "${rsc}" "${runs_flat}" "${ag_json}") || stop server-enforcement-missing g0 client-only-fetch 1
   if [ "$(printf '%s' "${ag_cands}" | jq 'length')" -ge 1 ]; then
     # shellcheck disable=SC2016  # GraphQL の $変数は gh に渡す文字列であり、シェルで展開しない
-    AGG_TREES_QUERY='query AggWorkflowTrees($owner:String!,$name:String!,$head:String!,$base:String!){repository(owner:$owner,name:$name){head:object(expression:$head){... on Tree{entries{name type oid}}} base:object(expression:$base){... on Tree{entries{name type oid}}}}}'
+    AGG_TREES_QUERY='query AggWorkflowTrees($owner:String!,$name:String!,$head:String!,$base:String!){repository(owner:$owner,name:$name){head:object(expression:$head){oid ... on Tree{entries{name type oid}}} base:object(expression:$base){oid ... on Tree{entries{name type oid}}}}}'
     gh_api graphql -f query="${AGG_TREES_QUERY}" -F owner="${gql_owner}" -F name="${gql_name}" -f head="${HEAD}:.github/workflows" -f base="refs/heads/${base}:.github/workflows" || stop server-enforcement-missing g0 client-only-fetch 1
     ag_cands=$(mg_agg_pinned "${ag_cands}" "${OUT}") || stop server-enforcement-missing g0 client-only-fetch 1
     ag_sids=$(printf '%s' "${ag_cands}" | jq -c '[.[].suites[]] | unique') || stop server-enforcement-missing g0 client-only-fetch 1
