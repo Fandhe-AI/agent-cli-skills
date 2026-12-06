@@ -69,7 +69,7 @@ globalThis.agent = async (prompt, opts) => {
 const m = await importDefinitions(
   ['ensureBoundaryNonceSeed', 'releaseTreeDir', 'freeHeldBranch', 'confirmWorktreeAbsent', 'sweepClosedWorktrees', 'cleanupClosedMergedWorktree',
     'updateStateDetailed', 'persistPerWorktreeByteReserveHighWater', 'setPerWorktreeByteReserveHighWater',
-    'observeAddedFileCollisions', 'observePolicyPaths', 'observeFixOverlap', 'observeFailedChecks', 'observeOptinRecord'],
+    'observeAddedFileCollisions', 'observePolicyPaths', 'observeFixOverlap', 'observeFailedChecks', 'observeBaseChecks', 'observeOptinRecord'],
   'runner-exec-rules',
 )
 const { outOfTreeStateChecksum } = await importDefinitions(['outOfTreeStateChecksum'], 'runner-exec-rules-oot')
@@ -99,6 +99,7 @@ const SRC_STAGES = [
   ['merge:policy-paths', () => m.observePolicyPaths({ number: 2 }, 7)],
   ['merge:fix-overlap', () => m.observeFixOverlap({ number: 2 }, 7, 'b'.repeat(40))],
   ['merge:failed-checks', () => m.observeFailedChecks({ number: 2 }, 7)],
+  ['base-red:recheck', () => m.observeBaseChecks(2, 7)],
   ['optin-record-verify / reverify', async () => {
     // 1 回目（verify）が合格のときだけ 2 回目（reverify）が走る。封筒の照合はここでは通らないため、
     // reverify の label は 1 回目を合格にした呼び出しで別に作る（下の test で確かめる）
@@ -136,12 +137,21 @@ test('層 2: 流れで届かない段を src の関数で作り、仕様行が�
   assert.ok(verify, 'optin-record-verify の仕様が無い')
   srcSpecs.push({ ...verify, source: 'src:optin-record-reverify', label: verify.label.replace('verify', 'reverify') })
   // 件数の固定（失敗応答による再試行・モデル切り替えの label を含む。src の関数が変わったら数え直す）
-  assert.equal(srcSpecs.length, 24)
+  assert.equal(srcSpecs.length, 26)
 
   const bad = srcSpecs.filter((s) => s.parsed.kind === 'bad').map((s) => `${s.source} ${s.label}: ${s.parsed.reason}`)
   assert.deepEqual(bad, [], '壊れた仕様行')
   const refused = srcSpecs.map((s) => ({ s, r: checkExecRule(s.label, s.parsed.spec) })).filter((x) => !x.r.ok).map((x) => `${x.s.source} ${x.s.label}: ${x.r.reason}`)
   assert.deepEqual(refused, [], '許可表に合わない仕様')
+})
+
+test('base-red:recheck の仕様は --mode base-checks --all-names で、名前（--check）を argv に含めない', () => {
+  const specs = srcSpecs.filter((s) => /^base-red:recheck:#\d+/.test(s.label))
+  assert.ok(specs.length >= 1, '層 2 が先に走っていない')
+  for (const s of specs) {
+    assert.ok(s.parsed.spec.argv.includes('--all-names'), s.label)
+    assert.ok(!s.parsed.spec.argv.includes('--check'), s.label)
+  }
 })
 
 test('許可表の全行が、層 1 か層 2 のどちらかで 1 回以上当たる（生成物が出さない仕様を許していない）', (t) => {
