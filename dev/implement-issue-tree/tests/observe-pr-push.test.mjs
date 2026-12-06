@@ -94,7 +94,7 @@ for (const bash of BASHES) {
     })
     const p = payloadOf(run(bash, stub, repo, [...ARGS, ...WAIT(1)]))
     assert.deepEqual(pick(p), { o: 'met', e: 0, c: 1, m: 'MERGEABLE', t: 1 })
-    assert.equal(stub.countOf('graphql-snapshot'), 2)
+    assert.equal(stub.countOf('graphql-snapshot'), 3, '1 回目は head 未更新（チェックなし 1 回）、2 回目は head 一致（チェックなし 1 回 + チェックあり 1 回）')
     assert.equal(stub.countOf('prview'), 0, 'gh pr view は呼ばない')
   })
 
@@ -128,6 +128,28 @@ for (const bash of BASHES) {
       assert.deepEqual(pick(p), { o: 'met', e: 0, c: 0, m: 'UNKNOWN', t: 0 }, JSON.stringify(over))
       assert.equal(stub.countOf('graphql-snapshot'), 1, JSON.stringify(over))
     }
+  })
+
+  // チェックの接続は『head が一致し、コンフリクトでもない』と確かめてからだけ読む。先に読むと、読まない値の形の崩れで head 未更新を返せず err になる
+  t('チェックを読む前に bound・state・head・CONFLICTING を確かめる: 読まない値（未知のチェック種別）の崩れで err にしない', () => {
+    const odd = { nodes: [{ __typename: 'Mystery', name: 'x' }] }
+    const snap = (head, over = {}) => ({ 'graphql-snapshot': { out: snapshotResponse({ head, headRefName: BRANCH, contexts: odd, ...over }) } })
+    for (const [name, mk, want, calls] of [
+      ['head がまだ違う', () => snap(OLD), { o: 'pending', e: 0, c: 0, m: 'UNKNOWN', t: 0 }, 3],
+      ['想定外の PR', (h) => snap(h, { headRefName: 'fix/other' }), { o: 'met', e: 0, c: 0, m: 'UNKNOWN', t: 0 }, 1],
+      ['OPEN でない', (h) => snap(h, { state: 'MERGED' }), { o: 'met', e: 0, c: 0, m: 'UNKNOWN', t: 0 }, 1],
+      ['CONFLICTING', (h) => snap(h, { mergeable: 'CONFLICTING' }), { o: 'met', e: 0, c: 0, m: 'CONFLICTING', t: 0 }, 1],
+    ]) {
+      const repo = makeRepo()
+      const stub = createObserveStub(mk(repo.head))
+      const p = payloadOf(run(bash, stub, repo, [...ARGS, ...WAIT(1)]))
+      assert.deepEqual(pick(p), want, name)
+      assert.equal(stub.countOf('graphql-snapshot'), calls, `${name}: チェックを読まない GraphQL ${calls} 回（pending は POLLS=3 回分・met は初回で返る）`)
+    }
+    // head が一致し、コンフリクトでもなければチェックを読む。そこでの形の崩れは取得失敗のまま（0 件に畳み込まない）
+    const repo = makeRepo()
+    const p = payloadOf(run(bash, createObserveStub(snap(repo.head)), repo, [...ARGS, ...WAIT(1)]))
+    assert.deepEqual(pick(p), { o: 'error', e: 1, c: 0, m: 'UNKNOWN', t: 0 })
   })
 
   t('取得失敗（gh pr view・check-runs・status の失敗、壊れた JSON）は err=1 / error。0 件・CONFLICTING に畳み込まない', () => {
@@ -182,7 +204,7 @@ for (const bash of BASHES) {
     }
     assert.equal(run(bash, stub, repo, [...ARGS, ...WAIT(4)]).status, 0)
     assert.equal(run(bash, stub, repo, [...ARGS, ...WAIT(5)], { OBSERVE_PR_MAX_ATTEMPTS: '6' }).status, 0, '環境変数で上限を変えられる')
-    assert.equal(stub.countOf('graphql-snapshot'), 2)
+    assert.equal(stub.countOf('graphql-snapshot'), 4, '2 回の観測はどちらも head が一致するので、チェックなし + チェックありの 2 回ずつ')
   })
 }
 

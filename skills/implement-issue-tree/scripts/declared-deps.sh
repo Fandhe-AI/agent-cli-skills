@@ -133,7 +133,8 @@ if [ "${have_repo}" -eq 1 ]; then
 else
   gql_out=$(gh api graphql -f query="${gq}" -F owner='{owner}' -F name='{repo}' --jq "${gjq}" 2>/dev/null </dev/null) && gql_rc=0 || gql_rc=1
 fi
-if [ "${gql_rc}" -eq 0 ] && [ "$(printf '%s\n' "${gql_out}" | grep -c '')" -eq "${expected_lines}" ]; then
+# 行数は空でない行だけを数える（空の出力は printf で 1 行になり、番号が 1 件のとき expected_lines と一致して空行を出して終わってしまう）。1 件ごとの行は JSON なので空行にならない
+if [ "${gql_rc}" -eq 0 ] && [ "$(printf '%s\n' "${gql_out}" | grep -c '.')" -eq "${expected_lines}" ]; then
   printf '%s\n' "${gql_out}"
   exit 0
 fi

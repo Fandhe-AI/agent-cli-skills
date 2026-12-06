@@ -2050,9 +2050,9 @@ sig:{type:'number',description:'コマンド出力の sig をそのまま転記�
 }),
 description:'コマンド出力の各行（{"number": N, "deps": [...], "sig": S}）をそのまま転記した配列',
 },
-rateLimited:Ec('レート制限と確認できたときだけ true（メッセージに rate limit / secondary rate limit / RATE_LIMITED がある、または core の remaining が 0）。権限・SSO などの 403 は false'),
-resetAt:SL('core の枯渇のとき gh api rate_limit が返した resetAt をそのまま写す（secondary は省略）'),
-waitSeconds:{type:'number',description:'core の枯渇なら gh api rate_limit の waitSeconds、secondary rate limit なら retry-after の秒数。どちらも無ければ省略（ホストが固定の短い待機にする）'},
+rateLimited:Ec('レート制限と確認できたときだけ true（メッセージに rate limit / secondary rate limit / RATE_LIMITED がある、または declared-deps.sh --rate-limit の出力の remaining が 0〔core と graphql の少ない方〕）。権限・SSO などの 403 は false'),
+resetAt:SL('core または graphql の枯渇のとき declared-deps.sh --rate-limit が返した resetAt をそのまま写す（secondary は省略）'),
+waitSeconds:{type:'number',description:'core または graphql の枯渇なら declared-deps.sh --rate-limit の waitSeconds、secondary rate limit なら retry-after の秒数。どちらも無ければ省略（ホストが固定の短い待機にする）'},
 })
 
 
@@ -4204,7 +4204,7 @@ const aG={
 'measure-residual-bytes.sh':'4ceefd764e1088251f8356e3f278657ed9b346e8b380bb99f4fa861ce3c67c53',
 'measure-free-disk.sh':'dd12c6959be33ccc9c6cc2a30b566bc117a2630d7899e47feba4845e77044609',
 'measure-rate-limit.sh':'4866d012a6627aecf2e27260ab25fed56a9182601556a20a1466e0cf067fbf19',
-'observe-pr.sh':'81ee188a261db9a9ef9886782963ebbebff812018a6a81de366293b1839f24aa',
+'observe-pr.sh':'c07a14ba46160fdbff98c06750e46d4ca543ee513213570a78db8e04e7b8d840',
 'base-merge.sh':'fcb97aad93b6c5e596edc5725f2b3699e4298bdecda353c0d96344dea8e8ac78',
 'pr-push.sh':'f696398e9f6f393d0ef692690a94420b5e15f67738eebcb7d1476f1d088b4e91',
 'reply-resolve.sh':'1b2989388285ef71579a999fb08745cf53ec8251779f0a7f07e3f15f41dff8c4',
@@ -4213,7 +4213,7 @@ const aG={
 'worktree-remove.sh':'4df81b00bb94953ea19204594c696bfcb66397298cdde5ad99a09a89a4bd78a4',
 'recover-prep.sh':'4df727c2649841500d2f1de7f3a55ad0041eb69805be94d552eee8c7af7a7aa6',
 'fetch-tree.sh':'3715698a6dcb197200bdd0cd0aa7a36bed2ee73897cdf0dd78e2cd7bac3a9cac',
-'declared-deps.sh':'c1d43ceb6e4c89d46d69af276a580661aba78b193d85495a0d13cc29abafd47d',
+'declared-deps.sh':'821322fd5c5ff2c63c036bdc7cb1019a0240c7f706c427eeb05fafb489527c92',
 'repo-scan.sh':'ce14fe1867870c45379f5b15bdb54c252b183d45323649203c176800f435d52d',
 'human-result.sh':'f8e163da60e632aa406038d4348f88031ce6887f7f8305fce1e37f40f1bc2498',
 }

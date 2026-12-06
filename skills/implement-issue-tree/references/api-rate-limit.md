@@ -73,6 +73,8 @@
 | `threads` | GraphQL 1 | GraphQL 1（同じ） |
 | `required` | REST 3（rules・check-runs・statuses）+ GraphQL 1 | REST 1（rules/branches だけ）+ GraphQL 1 |
 
+`push` は上の測定の後で、チェックの接続を読む前に状態・head・mergeable だけの問い合わせを 1 回挟むようにした（head 未更新・想定外の PR・コンフリクトのときはチェックの形の崩れで取得失敗にしないため。この 3 つは GraphQL 1 回で返る）。head が一致して件数まで読む観測は GraphQL 2 回になる。
+
 CI 完了待ちは 1 起動で最大 4 観測・最大 30 起動なので、1 PR あたり最大 120 観測のうち REST を 240 回減らす。GraphQL 1 回のコストは `rateLimit { cost }` で 1 point（check-run 15 件・レビュー 2 件・スレッド 4 件の PR で測定）。接続が 100 件を超えるときだけ追いページ（`after` カーソル。続きのある接続だけを取り直す）で、合計 50 回を超えたら取得失敗にする。
 
 ### 新旧の比較（同じ実 PR に新旧のスクリプトを当てた payload）

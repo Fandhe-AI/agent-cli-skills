@@ -2050,9 +2050,9 @@ const DECLARED_DEPS_SCHEMA = obj(['entries'], {
         }),
       description: 'コマンド出力の各行（{"number": N, "deps": [...], "sig": S}）をそのまま転記した配列',
     },
-    rateLimited: boolD('レート制限と確認できたときだけ true（メッセージに rate limit / secondary rate limit / RATE_LIMITED がある、または core の remaining が 0）。権限・SSO などの 403 は false'),
-    resetAt: strD('core の枯渇のとき gh api rate_limit が返した resetAt をそのまま写す（secondary は省略）'),
-    waitSeconds: { type: 'number', description: 'core の枯渇なら gh api rate_limit の waitSeconds、secondary rate limit なら retry-after の秒数。どちらも無ければ省略（ホストが固定の短い待機にする）' },
+    rateLimited: boolD('レート制限と確認できたときだけ true（メッセージに rate limit / secondary rate limit / RATE_LIMITED がある、または declared-deps.sh --rate-limit の出力の remaining が 0〔core と graphql の少ない方〕）。権限・SSO などの 403 は false'),
+    resetAt: strD('core または graphql の枯渇のとき declared-deps.sh --rate-limit が返した resetAt をそのまま写す（secondary は省略）'),
+    waitSeconds: { type: 'number', description: 'core または graphql の枯渇なら declared-deps.sh --rate-limit の waitSeconds、secondary rate limit なら retry-after の秒数。どちらも無ければ省略（ホストが固定の短い待機にする）' },
   })
 
 // 機械抽出エージェント向けの担当範囲の明記（Issue #558）。Workflow ハーネスはラン起動ターンのユーザー発言を全サブエージェントへ中継し、発言に複数のイシュー番号があると抽出エージェントが他ランの番号まで返す。ハーネスの優先規則とは矛盾させず「役割分担」として書く（ユーザー発言の無視を求めない）。効果は best-effort であり、信頼境界は collectDeclaredDeps / collectOutOfTreeStates の依頼外エントリ無視。
