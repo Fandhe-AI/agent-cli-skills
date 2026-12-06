@@ -65,6 +65,12 @@ const TABLE = [
   ['ゼロ幅スペース（空白類ではない）は両端でも可', '​a​', true],
   ['U+180E（現行の空白類ではない）は末尾でも可', 'a᠎', true],
   ['内部の NBSP は可', 'a b', true],
+  // jq の文字クラスの中の \\v を文字 v と読む実装（Oniguruma）への回帰。先頭・末尾の v・t・f と、実際の垂直タブ
+  ['先頭が v', 'vercel', true],
+  ['末尾が v', 'ci / dev', true],
+  ['先頭が t・末尾が f', 'test / pdf', true],
+  ['末尾の垂直タブ（U+000B）', 'a\u000b', false],
+  ['先頭のフォームフィード（U+000C）', '\u000ca', false],
 ]
 
 const hostAccepts = (c) => {

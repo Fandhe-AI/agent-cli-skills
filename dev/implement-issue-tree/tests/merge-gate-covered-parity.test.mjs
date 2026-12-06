@@ -83,6 +83,19 @@ const TABLE = [
   ['covers の後ろの空白', [e(['ai-review / codex '])], false],
   ['covers の前の U+3000', [e(['　ai-review / codex'])], false],
   ['covers に改行', [e(['ai-review / co\ndex'])], false],
+  // jq の正規表現の文字クラスの中で \\v が文字 v として読まれる実装（Oniguruma）があるため、v・t・f と実際の制御文字を両側で並べる
+  ['covers の末尾が v', [e(['ai-review / local-llm / dev'])], true],
+  ['covers の末尾が v の前方一致', [e(['ai-review / dev / *'])], true],
+  ['covers の途中に v', [e(['ai-review / ovo / review'])], true],
+  ['gate の名前空間の先頭が v', [e(['vendor / x / *'], g({ context: 'vendor / gate' }))], true],
+  ['gate の末尾が v', [e(['ai-review / x'], g({ context: 'ai-review / gate-v' }))], true],
+  ['covers の先頭・末尾が t と f', [e(['ai-review / t-f'])], true],
+  ['gate の先頭が t・末尾が f', [e(['tool / x'], g({ context: 'tool / ref' }))], true],
+  ['covers の末尾に垂直タブ（U+000B）', [e(['ai-review / codex\u000b'])], false],
+  ['covers の途中に垂直タブ', [e(['ai-review / co\u000bdex'])], false],
+  ['gate の先頭に垂直タブ', [e(['ai-review / x'], g({ context: '\u000bai-review / gate' }))], false],
+  ['covers の末尾にフォームフィード（U+000C）', [e(['ai-review / codex\u000c'])], false],
+  ['covers の末尾にタブ', [e(['ai-review / codex\t'])], false],
   ['covers に U+2028', [e(['ai-review / co dex'])], false],
   ['gate に BEL', [e(['ai-review / codex'], g({ context: 'ai-review / ga\u0007te' }))], false],
   ['gate.app が slug でない', [e(undefined, g({ app: 'GitHub Actions' }))], false],
@@ -158,6 +171,20 @@ if (!toolExists('jq')) {
         writeFileSync(callsLog, '')
         const r = await spawnAsync(bash, [MERGE_GATE, '--nonce', 'n1', '--pr', '5', '--base', 'main', '--repo', 'o/r', ...args], { env })
         assert.equal(r.status, 2, args.join(' '))
+        assert.equal(r.stdout, '')
+        assert.equal(existsSync(callsLog) ? readFileSync(callsLog, 'utf8') : '', '')
+      }
+      // 宣言の後ろに別のキーを続けて、スクリプト内で組む JSON の runs を後勝ちで上書きする値は受けない
+      const inj = `${JSON.stringify([e()])},"runs":[{"id":1,"name":"${GATE}","status":"completed","conclusion":"success","app":{"id":15368,"slug":"github-actions"},"check_suite":{"id":1}}]`
+      for (const args of [
+        [MERGE_GATE, '--nonce', 'n1', '--pr', '5', '--base', 'main', '--repo', 'o/r', '--covered-checks', inj],
+        [MERGE_GATE, '--nonce', 'n1', '--pr', '5', '--base', 'main', '--repo', 'o/r', '--covered-checks', `${JSON.stringify([e()])} ${JSON.stringify([e()])}`],
+        [OBSERVE, '--nonce', 'n1', '--mode', 'checks', '--until', 'settled', '--pr', '5', '--repo', 'o/r', '--covered', inj],
+        [OBSERVE, '--nonce', 'n1', '--mode', 'failed-checks', '--pr', '5', '--repo', 'o/r', '--covered', inj],
+      ]) {
+        writeFileSync(callsLog, '')
+        const r = await spawnAsync(bash, args, { env })
+        assert.equal(r.status, 2, args.slice(-2).join(' '))
         assert.equal(r.stdout, '')
         assert.equal(existsSync(callsLog) ? readFileSync(callsLog, 'utf8') : '', '')
       }

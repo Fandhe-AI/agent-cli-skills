@@ -37,7 +37,7 @@ script_dir=$(cd "$(dirname "$0")" && pwd -P) || exit 2
 . "${script_dir}/lib/base-merge-lib.sh" || exit 3
 # shellcheck source=lib/merge-gate-lib.sh
 . "${script_dir}/lib/merge-gate-lib.sh" || exit 3
-# cov_valid・cov_gate_suites・cov_drop・cov_checks_filter（--covered-checks の受理条件と除外。observe-pr.sh と共有する）
+# cov_valid・cov_gate_suites・cov_drop・cov_checks_names・cov_checks_filter（--covered-checks の受理条件と除外。observe-pr.sh と共有する）
 # shellcheck source=lib/covered-checks-lib.sh
 . "${script_dir}/lib/covered-checks-lib.sh" || exit 3
 # SNAPSHOT_QUERY・snapshot_page・snapshot_review_states（check-runs・statuses・reviews を GraphQL 1 回で取る。observe-pr.sh と共有する）
@@ -121,7 +121,7 @@ if [ -n "${external}" ]; then
       and (.contexts | type) == "array" and (.contexts | length) >= 1
       and all(.contexts[]; type == "string" and length >= 1 and length <= 255
         and (test("[\\p{Cc}\u2028\u2029]") | not)
-        and (test("^[\\t\\v\\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]|[\\t\\v\\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]\\z") | not)))' >/dev/null 2>&1 || usage "--external の形式が不正"
+        and (test("^[\\t\u000b\\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]|[\\t\u000b\\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]\\z") | not)))' >/dev/null 2>&1 || usage "--external の形式が不正"
   ext_json=${external}
 fi
 
@@ -151,7 +151,7 @@ if [ -n "${aggregate_checks}" ]; then
       type == "object" and (keys | sort) == ["name", "path", "sha"]
       and (.name | type) == "string" and (.name | length) >= 1 and (.name | length) <= 255
       and (.name | test("[\\p{Cc}\u2028\u2029]") | not)
-      and (.name | test("^[\\t\\v\\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]|[\\t\\v\\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]\\z") | not)
+      and (.name | test("^[\\t\u000b\\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]|[\\t\u000b\\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]\\z") | not)
       and (.path | type) == "string" and (.path | length) <= 200
       and (.path | test("\\A\\.github/workflows/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*\\.ya?ml\\z"))
       and (.path | test("(\\A|/)\\.{1,2}(/|\\z)") | not)
@@ -467,6 +467,10 @@ if [ "${cov_json}" != '[]' ]; then
   cov_res=$(cov_drop "${rsc}" "${runs_flat}" "${cov_gates}") || stop server-enforcement-missing g0 client-only-fetch 1
   runs_flat=$(printf '%s' "${cov_res}" | jq -c '.runs') || stop server-enforcement-missing g0 client-only-fetch 1
   cov_dropped=$(printf '%s' "${cov_res}" | jq -c '.dropped') || stop server-enforcement-missing g0 client-only-fetch 1
+  # checks 段で外す名前は、除外前の全 check-run と status に除いていない同名が残らないものだけ（集約で除いた失敗の同名を隠さない）
+  cov_all=$(cov_drop "${rsc}" "${runs_all}" "${cov_gates}") || stop server-enforcement-missing g0 client-only-fetch 1
+  cov_kept_all=$(printf '%s' "${cov_all}" | jq -c '.runs') || stop server-enforcement-missing g0 client-only-fetch 1
+  cov_dropped=$(cov_checks_names "${cov_dropped}" "${cov_kept_all}" "${SNAP_STS}") || stop server-enforcement-missing g0 client-only-fetch 1
   cr_names=$(printf '%s' "${runs_flat}" | jq -c '[.[].name]' 2>/dev/null) || stop server-enforcement-missing g0 client-only-fetch 1
 fi
 # 宣言した組織の workflow が発行した成功 check-run を同様に除く（宣言なしなら何も照会しない）。候補 suite は集約・gate で除いた後の check-run から数える

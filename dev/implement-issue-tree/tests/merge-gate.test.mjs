@@ -923,6 +923,24 @@ for (const bash of availableBashes()) {
     assert.equal(p.inputSha256, inputSha256(`${inputOf({ external: externalArg })}\n\n${ONE}\n${covArg}`))
   })
 
+  // checks 段は行を名前でしか区別できない。集約側の suite に同名の失敗が残る名前・同名の commit status がある名前は外さず判定させる
+  t('cov: 集約の suite に covers と同名の失敗の check-run があれば、その名前は checks 段で外さず checks-not-green', async () => {
+    const sib = COV_SIBLINGS[1]
+    const routes = covHappy([...covRuns(), aRun(10, 'ci-complete', A_SUITE), aRun(11, sib, A_SUITE, { conclusion: 'failure' })], covReq({ context: 'ci-complete', integration_id: CI_APP }))
+    routes['graphql-agg-trees'] = treesResp()
+    routes[`suite-runs-${A_SUITE}`] = runResp(CI_PATH)
+    routes.prchecks = { out: J([...covChecks(), { name: 'ci-complete', state: 'SUCCESS' }, { name: sib, state: 'FAILURE' }]), exit: 8 }
+    const { r } = await execute(bash, routes, { args: covArgs(covArg, ONE) })
+    assert.equal(verdictOf(payloadOf(r)), 'checks-not-green/checks/checks-not-green/0')
+    // 対照: 集約の suite の同名が success なら、その名前を外さなくても残りは全件合格で ok
+    const okRoutes = covHappy([...covRuns(), aRun(10, 'ci-complete', A_SUITE), aRun(11, sib, A_SUITE)], covReq({ context: 'ci-complete', integration_id: CI_APP }))
+    okRoutes['graphql-agg-trees'] = treesResp()
+    okRoutes[`suite-runs-${A_SUITE}`] = runResp(CI_PATH)
+    okRoutes.prchecks = { out: J([...covChecks(), { name: 'ci-complete', state: 'SUCCESS' }, { name: sib, state: 'SUCCESS' }]), exit: 8 }
+    const ok2 = await execute(bash, okRoutes, { args: covArgs(covArg, ONE) })
+    assert.equal(verdictOf(payloadOf(ok2.r)), 'ok/done/ok/0')
+  })
+
   // gate が成立しない（AC2・AC3）: 除外しないので covers の兄弟が client-only に残る。件数まで固定する（gate 自身が client-only に数えられる場合も区別する）
   const N_SIB = COV_SIBLINGS.length
   const covGateCases = [

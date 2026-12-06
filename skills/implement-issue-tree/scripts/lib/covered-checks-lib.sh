@@ -16,7 +16,7 @@
 #   cov_match    入力の名前が covers 1 件に一致するか（前方一致は「接頭辞 + " / "」で始まる名前）
 # shellcheck disable=SC2016  # jq の変数（$n・$pat 等）はシェルで展開しない
 COV_JQ_DEFS='
-  def cov_ws: "[\\t\\v\\f    -     　﻿]";
+  def cov_ws: "[\\t\u000b\\f    -     　﻿]";
   def cov_ctx_ok: type == "string" and length >= 1 and length <= 255
     and (test("[\\p{Cc}  ]") | not)
     and (test("\\A" + cov_ws + "|" + cov_ws + "\\z") | not);
@@ -30,12 +30,23 @@ COV_JQ_DEFS='
     if ($pat | test(" / \\*\\z")) then startswith(($pat | cov_prefix) + " / ") else . == $pat end;
 '
 
+# cov_json1 VALUE TYPES
+#   VALUE がちょうど 1 個の JSON 値で、型が TYPES（空白区切り。例 "array null"）のどれかなら jq -c で出し直す。それ以外は何も出さず非ゼロ。
+#   各関数は引数をこれで正規化してから printf で 1 つの JSON に組む（'[…],"runs":[…]' のような値で別のキーを後勝ちで上書きさせない）
+cov_json1() {
+  printf '%s' "${1:-null}" | jq -cs --arg t "$2" '($t | split(" ")) as $ts
+    | if length == 1 and ((.[0] | type) as $x | any($ts[]; . == $x)) then .[0] else error("shape") end' 2>/dev/null
+}
+
 # cov_valid DECL AGG_JSON
 #   DECL      宣言 [{gate: {app, context}, covers: [...]}, …] の JSON 文字列
 #   AGG_JSON  --aggregate-checks の宣言（[{name, path, sha}]。無ければ []）。gate がその name と同じなら受理しない
 #   成立 = 0、不成立・JSON でない = 非ゼロ。何も出力しない
 cov_valid() {
-  printf '{"decl":%s,"agg":%s}' "${1:-null}" "${2:-[]}" | jq -e "${COV_JQ_DEFS}"'
+  local d a
+  d=$(cov_json1 "$1" array) || return 1
+  a=$(cov_json1 "${2:-[]}" array) || return 1
+  printf '{"decl":%s,"agg":%s}' "${d}" "${a}" | jq -e "${COV_JQ_DEFS}"'
     .agg as $agg | .decl
     | type == "array" and length <= 5
       and all(.[];
@@ -59,7 +70,11 @@ cov_valid() {
 #   1 件以上で全件がその App の completed / success、RSC が配列なら required に {context, integration_id: id} がある、成立した suite が 1〜10 件。
 #   同名の check-run の id が数値でない・成立した suite の id が数値でない・形の崩れは非ゼロ（判定不能）
 cov_gate_suites() {
-  printf '{"rsc":%s,"runs":%s,"decl":%s}' "${1:-null}" "${2:-null}" "${3:-null}" | jq -c "${COV_JQ_DEFS}"'
+  local r u d
+  r=$(cov_json1 "$1" 'array null') || return 1
+  u=$(cov_json1 "$2" array) || return 1
+  d=$(cov_json1 "$3" array) || return 1
+  printf '{"rsc":%s,"runs":%s,"decl":%s}' "${r}" "${u}" "${d}" | jq -c "${COV_JQ_DEFS}"'
     if ((.rsc == null or (.rsc | type) == "array") and (.runs | type) == "array" and all(.runs[]; type == "object")
         and (.decl | type) == "array" and all(.decl[]; type == "object" and (.gate | type) == "object" and (.gate.context | type) == "string"
           and (.gate.app | type) == "string" and (.covers | type) == "array")) then . else error("shape") end
@@ -84,7 +99,11 @@ cov_gate_suites() {
 #   除くのは、name が成立した gate の covers に一致し、App が gate と同じ（id があれば app.id、無ければ slug）、check_suite.id が成立した suite にあり、
 #   required の context に無い check-run だけ。commit status は入力に来ないので除かない。形の崩れは非ゼロ
 cov_drop() {
-  printf '{"rsc":%s,"runs":%s,"gates":%s}' "${1:-null}" "${2:-null}" "${3:-null}" | jq -c "${COV_JQ_DEFS}"'
+  local r u g
+  r=$(cov_json1 "$1" 'array null') || return 1
+  u=$(cov_json1 "$2" array) || return 1
+  g=$(cov_json1 "$3" array) || return 1
+  printf '{"rsc":%s,"runs":%s,"gates":%s}' "${r}" "${u}" "${g}" | jq -c "${COV_JQ_DEFS}"'
     if ((.rsc == null or (.rsc | type) == "array") and (.runs | type) == "array" and all(.runs[]; type == "object")
         and (.gates | type) == "array") then . else error("shape") end
     | ([(.rsc // [])[] | .context]) as $req | .gates as $gates
@@ -98,12 +117,32 @@ cov_drop() {
     | {runs: [$m[] | select(.d | not) | .r], dropped: ([$m[] | select(.d) | .r.name] | unique)}' 2>/dev/null || return 1
 }
 
+# cov_checks_names DROPPED KEPT_ALL STATUSES
+#   DROPPED   cov_drop の dropped（G0 で除いた名前）
+#   KEPT_ALL  除外前の全 check-run（集約・組織の除外の前）に cov_drop を当てた残りの runs
+#   STATUSES  commit status の配列（{context, …}）
+#   標準出力: DROPPED のうち、KEPT_ALL にも STATUSES にも同じ名前が無いもの。checks 段は行を名前でしか区別できないので、
+#   除いていない同名の check-run・status がある名前は外さず、従来どおり判定させる（fail-closed）。形の崩れは非ゼロ
+cov_checks_names() {
+  local d k s
+  d=$(cov_json1 "$1" array) || return 1
+  k=$(cov_json1 "$2" array) || return 1
+  s=$(cov_json1 "$3" array) || return 1
+  printf '{"dropped":%s,"kept":%s,"sts":%s}' "${d}" "${k}" "${s}" | jq -c '
+    if (all(.dropped[]; type == "string") and all(.kept[]; type == "object") and all(.sts[]; type == "object")) then . else error("shape") end
+    | ([.kept[].name] + [.sts[].context]) as $left
+    | [.dropped[] | select(. as $n | any($left[]; . == $n) | not)]' 2>/dev/null || return 1
+}
+
 # cov_checks_filter ROWS DROPPED
 #   ROWS     gh pr checks --json name,state の [{name, state}]
-#   DROPPED  cov_drop の dropped（G0 で実際に除いた名前。covers のパターンを当て直さない = required の context は残る）
+#   DROPPED  cov_checks_names で絞った名前（G0 で実際に除いた名前のうち、同名が残らないもの。covers のパターンを当て直さない = required の context は残る）
 #   標準出力: DROPPED に無い行の state の配列（mg_checks_counts の入力）。形の崩れは非ゼロ
 cov_checks_filter() {
-  printf '{"rows":%s,"dropped":%s}' "${1:-null}" "${2:-null}" | jq -c '
+  local w d
+  w=$(cov_json1 "$1" array) || return 1
+  d=$(cov_json1 "$2" array) || return 1
+  printf '{"rows":%s,"dropped":%s}' "${w}" "${d}" | jq -c '
     if ((.rows | type) == "array" and all(.rows[]; type == "object" and (.name | type) == "string" and (.state | type) == "string")
         and (.dropped | type) == "array") then . else error("shape") end
     | .dropped as $d | [.rows[] | select(.name as $n | any($d[]; . == $n) | not) | .state]' 2>/dev/null || return 1

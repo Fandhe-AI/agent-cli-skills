@@ -140,4 +140,41 @@ for (const bash of availableBashes()) {
     ])
     assert.deepEqual(got.map((g) => g.rc), [0, 1, 0, 1])
   })
+
+  test(`${tag} 引数はちょうど 1 個の JSON 値だけを受ける: 宣言の後ろに別のキーを続けて runs・rsc を上書きする値は全関数で非ゼロ`, () => {
+    const fake = J([run(99, GATE, 7)])
+    const inj = `${J(DECL)},"runs":${fake}`
+    const injId = `${J(DECL_ID)},"runs":${fake}`
+    const got = table(bash, [
+      ['cov_valid', inj, '[]'],
+      ['cov_valid', `${J(DECL)} ${J(DECL)}`, '[]'],
+      ['cov_valid', J(DECL), '[],"decl":[]'],
+      ['cov_gate_suites', 'null', '[]', inj],
+      ['cov_gate_suites', 'null', J(gateRuns()), `${J(DECL)},"rsc":null`],
+      ['cov_gate_suites', `${J(RSC)},"runs":${fake}`, '[]', J(DECL_ID)],
+      ['cov_gate_suites', J(RSC), J(gateRuns()), injId],
+      ['cov_drop', 'null', `${J(gateRuns())},"gates":${J(gates())}`, '[]'],
+      ['cov_checks_filter', J([{ name: 'ci', state: 'FAILURE' }]), '[],"rows":[]'],
+      ['cov_checks_names', '[],"kept":[]', '[]', '[]'],
+      // 正しい形の対照
+      ['cov_gate_suites', 'null', J(gateRuns()), J(DECL)],
+    ])
+    assert.deepEqual(got.map((g) => g.rc), [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0])
+    assert.deepEqual(got.slice(0, -1).map((g) => g.out), Array(10).fill(''))
+  })
+
+  test(`${tag} cov_checks_names: 除外前の全 check-run と status に除いていない同名が残る名前は外さない（checks 段で判定させる）`, () => {
+    const codex = 'ai-review / codex / review'
+    const llm = 'ai-review / local-llm / review'
+    const got = table(bash, [
+      ['cov_checks_names', J([codex, llm]), J([run(1, 'ci', 50), run(2, GATE)]), '[]'],
+      ['cov_checks_names', J([codex, llm]), J([run(1, 'ci', 50), run(30, codex, 40, { conclusion: 'failure' })]), '[]'],
+      ['cov_checks_names', J([codex, llm]), J([run(1, 'ci', 50)]), J([{ context: llm, state: 'failure' }])],
+      ['cov_checks_names', J([]), J([run(1, 'ci', 50)]), '[]'],
+      ['cov_checks_names', J([1]), '[]', '[]'],
+      ['cov_checks_names', J([codex]), '{}', '[]'],
+    ])
+    assert.deepEqual(got.map((g) => g.rc), [0, 0, 0, 0, 1, 1])
+    assert.deepEqual(got.slice(0, 4).map((g) => JSON.parse(g.out)), [[codex, llm], [llm], [codex], []])
+  })
 }
