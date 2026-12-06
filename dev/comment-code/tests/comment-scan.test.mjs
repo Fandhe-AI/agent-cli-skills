@@ -163,6 +163,8 @@ describe('strip: コードとして残す行（fail-closed）', () => {
       'x="$(case $v in a) echo "b" <<EOF "c"\n# in\nEOF\n;; esac)"\n',
       'echo @(a|\nb #c) <<EOF\n# in\nEOF\n',
       'x="cat <<EOF\n# in\nEOF\n"\n',
+      'x="$(case $v in a) echo "1\nmore" <<EOF "y"\n# in\nEOF\n;; esac)"\n',
+      'x="$(case $v in a) echo "1\nmore # x" <<EOF\n# in\nEOF\n;; esac)"\n',
     ]
     for (const input of cases) assert.match(strip('a.sh', `${input}# c\ny\n`), /\n# in\nEOF\n/, input)
   })

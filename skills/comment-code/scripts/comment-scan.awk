@@ -165,7 +165,7 @@ function bsend(line) { return match(line, /\\+$/) && RLENGTH % 2 == 1 }
 function after(line) { return substr(line, index(line, "*/") + 2) }
 # sh の行から、ヒアドキュメントを始めない区間を除く。確定できない形は除かず、main と同じく行全体で照合させる。
 # - 除く: 最上位（引用符・$( )・${ }・( )・[[ ]] の外）の行頭かエスケープでない空白の後の # から行末、arith() が確定した算術、同じ行で閉じる字句だけの '…'・"…"・${…} の中の <
-# - 字句だけの区間は $( ) を閉じた後（pp）は見ない。case の a) で閉じを取り違えると、引用符の内外が逆になるため
+# - 字句だけの区間は $( ) を閉じた後（pp）は見ない。case のある行で $( ) が閉じたら行をそのまま返す（a) を閉じと取り違えると、引用符の内外が逆になるため）
 # - 追えない形（`・$'…'・${ } の入れ子・$( ) の中の #）と、語が続く行継続の次の行（cj。末尾の \ の前がエスケープでない空白でない。foo\ や foo\ \ の次の #bar）は行をそのまま返す
 # - これらと行末で文脈が閉じない行の後は、以降の行も除かない（shu）。(( と extglob（@( 等）が開いたまま終わる行は、次の行の # がコメントとは限らないので要目視（mq）にもする
 function shcode(line, cl,  i, j, n, c, k, o, st, dp, bk, e, ua, pp) {
@@ -203,7 +203,10 @@ function shcode(line, cl,  i, j, n, c, k, o, st, dp, bk, e, ua, pp) {
       st[++k] = "q"
     }
     else if (c == "(") { dp[k]++; if (substr(line, i + 1, 1) == "(" || substr(line, i - 1, 1) ~ /[?*+@!]/) ua = 1 }
-    else if (c == ")") { if (k > 1 && dp[k] == 0) { k--; pp = 1 } else dp[k]-- }
+    else if (c == ")") {
+      if (k > 1 && dp[k] == 0) { if (line ~ /(^|[^[:alnum:]_])case([^[:alnum:]_]|$)/) { shu = 1; return line } k--; pp = 1 }
+      else dp[k]--
+    }
     else if (k == 1 && substr(line, i, 2) == "[[") bk++
     else if (k == 1 && substr(line, i, 2) == "]]") bk--
     o = o c
