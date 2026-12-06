@@ -128,6 +128,19 @@ describe('strip: コードとして残す行（fail-closed）', () => {
       assert.equal(strip('a.sh', `${l}\n# c\ny\n`), `${l}\ny\n`, l)
     }
   })
+  it('同じ行で閉じる引用符・${}（字句だけの区間）と for ((…;…;…)) の中の << は開始にしない', () => {
+    const cases = [
+      'for ((i = 0; i < 1 << n; i++)); do :; done',
+      'x=1; for ((i=0;i<1<<n;i++)); do :; done',
+      'echo ${a[1<<n]}',
+      'echo "${a[1<<n]}"',
+      'let "x=1<<n"',
+      "let 'x=1<<n'",
+      'x="$(sed \'s/<</x/\')"',
+      "echo 'a << b' \"c<<d\"",
+    ]
+    for (const l of cases) assert.equal(strip('a.sh', `${l}\n# c\ny\n`), `${l}\ny\n`, l)
+  })
   it('main が追うヒアドキュメントは、追い切れない文脈（"$(…)" の中の引用符・` ・${} の入れ子・エスケープした空白・前の行から続く文字列）でも見落とさない', () => {
     const cases = [
       'x="$(echo " # "; cat <<EOF\n# in\nEOF\n)"\n',
@@ -143,6 +156,19 @@ describe('strip: コードとして残す行（fail-closed）', () => {
       'echo a \\\n"abc\nd # x" <<EOF\n# in\nEOF\n',
       'echo a \\\n${x:-"abc\nd # x"} <<EOF\n# in\nEOF\n',
       "echo $\\\n'a\\' # b' <<EOF\n# in\nEOF\n",
+      'echo "$(cat <<EOF)" \'x\'\n# in\nEOF\n',
+      'echo ${x:-<(cat <<EOF)}\n# in\nEOF\n',
+      'echo "${x:-<(cat <<EOF)}"\n# in\nEOF\n',
+      'x="$(case $v in a) echo "it\'s" <<EOF; echo \'x\'\n# in\nEOF\n;; esac)"\n',
+      'x="$(case $v in a) echo "b" <<EOF "c"\n# in\nEOF\n;; esac)"\n',
+      'echo @(a|\nb #c) <<EOF\n# in\nEOF\n',
+      'x="cat <<EOF\n# in\nEOF\n"\n',
+      'x="$(case $v in a) echo "1\nmore" <<EOF "y"\n# in\nEOF\n;; esac)"\n',
+      'x="$(case $v in a) echo "1\nmore # x" <<EOF\n# in\nEOF\n;; esac)"\n',
+      'case $v in a) echo @( #b) <<EOF\n# in\nEOF\n;; esac\n',
+      '(\necho a) && echo @( #b) <<EOF\n# in\nEOF\n',
+      '(\necho a\n) && echo @( #b) <<EOF\n# in\nEOF\n',
+      'echo @(a| #b) <<EOF\n# in\nEOF\n',
     ]
     for (const input of cases) assert.match(strip('a.sh', `${input}# c\ny\n`), /\n# in\nEOF\n/, input)
   })
@@ -170,6 +196,12 @@ describe('strip: コードとして残す行（fail-closed）', () => {
       ['[[ $x == @(#|a) ]] && cat <<EOF\n# in\nEOF\n# c\ny\n', '[[ $x == @(#|a) ]] && cat <<EOF\n# in\nEOF\ny\n'],
       ['cat << "EOF"\n# in\nEOF\n# c\ny\n', 'cat << "EOF"\n# in\nEOF\ny\n'],
       ['cat <<-EOF\n\t# in\n\tEOF\n# c\ny\n', 'cat <<-EOF\n\t# in\n\tEOF\ny\n'],
+      ['x=$(echo b); case $v in (a) cat <<EOF;; esac # 1 << A\n# in\nEOF\n# c\ny\n', 'x=$(echo b); case $v in (a) cat <<EOF;; esac # 1 << A\n# in\nEOF\ny\n'],
+      ["echo 'a'<<EOF \"b\"\n# in\nEOF\n# c\ny\n", "echo 'a'<<EOF \"b\"\n# in\nEOF\ny\n"],
+      ['echo "a"<<EOF\n# in\nEOF\n# c\ny\n', 'echo "a"<<EOF\n# in\nEOF\ny\n'],
+      ['echo ${a}<<EOF\n# in\nEOF\n# c\ny\n', 'echo ${a}<<EOF\n# in\nEOF\ny\n'],
+      ['for ((i=0;i<1<<n;i++)); do cat <<EOF\n# in\nEOF\ndone\n# c\ny\n', 'for ((i=0;i<1<<n;i++)); do cat <<EOF\n# in\nEOF\ndone\ny\n'],
+      ['echo "$(sed \'s/<</x/\')" <<EOF\n# in\nEOF\n# c\ny\n', 'echo "$(sed \'s/<</x/\')" <<EOF\n# in\nEOF\ny\n'],
     ]
     for (const [input, expected] of cases) assert.equal(strip('a.sh', input), expected, input)
   })
@@ -249,8 +281,17 @@ describe('hint: 複数行の引用符・追えないヒアドキュメント', (
   it('sh の対照: 通常のヒアドキュメント・<<<・算術シフトは出さない', () => {
     for (const l of ["cat <<EOF\nit's\nEOF\n", "cat <<-'E'\n\tx\n\tE\n", 'x <<< y\n', 'n=$((1 << 2))\n', 'cat <<EOF >out\nEOF\n']) assert.equal(awk('hint', 'a.sh', l), '', l)
   })
-  it('sh の対照: 行末コメントの中の << と閉じた算術の中の << は出さない', () => {
-    for (const l of ['x=1 # 1<<18\n', 'x=1 # 1 << k\n', 'echo $((1 << BASH_REMATCH[1]))\n', '(( x = 1 << n ))\n', 'x="$((1 << n))"\n']) assert.equal(awk('hint', 'a.sh', l), '', l)
+  it('sh の対照: 行末コメント・閉じた算術・同じ行で閉じる引用符と ${}・for ((;;)) の中の << は出さない', () => {
+    for (const l of ['x=1 # 1<<18\n', 'x=1 # 1 << k\n', 'echo $((1 << BASH_REMATCH[1]))\n', '(( x = 1 << n ))\n', 'x="$((1 << n))"\n', 'let "x=1<<n"\n', "echo 'a << b'\n", 'echo ${a[1<<n]}\n', 'for ((i = 0; i < 1 << n; i++)); do :; done\n']) assert.equal(awk('hint', 'a.sh', l), '', l)
+  })
+  it('sh: extglob（@( 等）や (( が開いたまま終わる行は 1（次の行の # がコメントとは限らない）', () => {
+    for (const l of ['echo @(a|\n#c) <<EOF\n# in\nEOF\n', 'echo !(a|\nb)\n', '((\nx = 1 << n\n))\n']) assert.equal(awk('hint', 'a.sh', l), '1\n', l)
+    assert.equal(awk('hint', 'a.sh', '(\n  echo a # c\n)\nx=(\n  a # c\n)\n'), '')
+  })
+  it('sh: 中に case のある $( ) が閉じる行は 1（a) を閉じと取り違えると引用符の内外が逆になる）。case が $( ) の外なら出さない', () => {
+    assert.equal(awk('hint', 'a.sh', 'x="$(case $v in a) echo "1\nmore" <<EOF "y"\n# in\nEOF\n;; esac)"\n'), '1\n')
+    assert.equal(awk('hint', 'a.sh', 'x=$(case $v in (a) echo;; esac)\n'), '1\n')
+    assert.equal(awk('hint', 'a.sh', 'x=$(echo b); case $v in (a) :;; esac # 1 << A\n'), '')
   })
   it('対照: 閉じた引用符・コメント内の引用符・${#x}・エスケープは出さない', () => {
     assert.equal(hint('echo "it\'s" # don\'t\nn=${#x}\n# a\'b\necho it\\\'s\ncat <<\'EOF\'\nit\'s\nEOF\n'), '')
