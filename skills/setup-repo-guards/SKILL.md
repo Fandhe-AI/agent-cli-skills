@@ -192,7 +192,7 @@ bash "${SCRIPT}" rate graphql "$(( 20 * ((REPO_COUNT + 9) / 10) + 500 ))"
 - `0` なら進む。秒数が出たら待機ループには入らず、不足量とリセットまでの秒数を報告して止める（利用者が再実行する）。
   `unknown`（読み取り失敗）も止める。残量ゲートは 4.2 の明示承認の代わりにならず、承認を省く理由にもしない
 
-### Step 1: ai-review の導入（未導入の場合のみ）
+### Step 1: ai-review の導入（multi 形式が未導入の場合のみ）
 
 `.github/workflows/ai-review.yml` を wrapper として追加し、Fandhe-AI/actions の reusable workflow
 `ai-review-multi.yml` を **可変タグ `@latest`** で参照する（Fandhe-AI/actions の利用側規約。`latest` は main へ
@@ -201,12 +201,13 @@ bash "${SCRIPT}" rate graphql "$(( 20 * ((REPO_COUNT + 9) / 10) + 500 ))"
 集約ジョブ `ai-review-gate` にまとめる。呼ぶ provider は Fandhe-AI/actions 側が持つため、wrapper に `provider` は書かない。
 旧 `codex-review.yml` は Fandhe-AI/actions から削除済みのため、新規導入では使わない。
 
-- 既に `.github/workflows/ai-review.yml` がある場合はこの Step をスキップする
+- 既に multi 形式の `.github/workflows/ai-review.yml`（`ai-review-multi.yml@latest` を呼ぶ形）がある場合だけ、
+  この Step をスキップする。単一 provider 形式の場合はスキップせず、下記の置き換えへ進む
 - 旧 `.github/workflows/codex-review.yml` が残っている場合は、`codex-review.yml@latest` が解決できず
   レビューが動かない状態になっている。Fandhe-AI/actions の `ai-review/README.md`「codex-review からの移行」の
   手順（入力名の対応表・required check 名の差し替え順序）に従って置き換える
 - 既存の `ai-review.yml` が単一 provider 形式（`ai-review.yml@latest` を呼び `with:` に `provider` を書く形）の場合は、
-  下記「検証」の構造検査に合格しない。Fandhe-AI/actions の `ai-review/README.md`「複数モデルでの同時レビュー」に従って
+  そのままでは `ai-review / ai-review-gate` が報告されず、下記「検証」の構造検査にも合格しない。Fandhe-AI/actions の `ai-review/README.md`「複数モデルでの同時レビュー」に従って
   multi 形式へ置き換え、必須チェックを `ai-review / ai-review-gate` へ差し替える（チェック名が変わるため、
   Step 4「チェック名が変わる PR をマージするとき」の順序に従う）
 
