@@ -8,7 +8,7 @@
 # 方針: 迷う行はコードとして残す（strip に残れば、変更が照合で見つかる）。
 # 残す行: ディレクティブ・doc 内のコードフェンスと doctest・ライセンス／生成物の表記がある塊・ヒアドキュメントとテンプレートの本文・`/* x */ foo();` のような閉じの後にコードがある行・
 # Go の `// +build` と `//go:build` の直後の空行・`import "C"` の直前のコメント（cgo preamble。CGO）。
-# 追わないもの: Ruby・PHP のヒアドキュメント、Java・Kotlin 等の複数行文字列、言語の全文字列形式（trim-verify.sh が要目視にする）。
+# 追わないもの: Ruby・PHP のヒアドキュメント、Java・Kotlin 等の複数行文字列、言語の全文字列形式（trim-verify.sh が要目視にする）。sh・bash の文脈追跡の規則は references/sh-scan.md。
 # パターンは ERE で、小文字化した行に当てる（小文字で書く）。ここが保護語の唯一の定義。rustfmt と coding は指示の形（rustfmt::・rustfmt-・rustfmt_skip・`#` コメントの PEP 263 宣言）だけ。
 # 照合は isprot() が行う。doc コメント（///・//!・/** */ とその * 継続行・docstring。`////`・`/***`・`/**/` は doc ではない）の行だけは、バッククォートで囲んだ言及（`// nolint` 等）を外して判定する。
 # 普通の行コメントとブロックコメントの非 doc 行は、バッククォート入りでも元の行で判定する（`# `coding: latin-1`` は有効な宣言）。
@@ -42,8 +42,9 @@ END {
 }
 
 function init(  k, part) {
-  N = 0; mq = 0; shu = 0; cj = 0; dblk = 0; blk = ""; sd = ""; hd = ""; bt = 0; fence = 0; dt = 0; seen = 0; lastcode = ""
-  split("", cg); docok = 0; docdone = 0; pend = 0; depth = 0; cont = 0; pc = 0; bs = 0; prev = ""
+  N = 0; mq = 0; dblk = 0; blk = ""; sd = ""; hd = ""; bt = 0; fence = 0; dt = 0; seen = 0; lastcode = ""
+  split("", cg); docok = 0; docdone = 0; pend = 0; depth = 0; cont = 0; jw = 0; pc = 0; bs = 0; prev = ""
+  split("", SK); split("", SP); split("", SW); split("", SC); SN = 0; SK[0] = "T"; SP[0] = 0; SW[0] = ""; SC[0] = 0
   fn = (name != "") ? name : FILENAME
   sub(/^\.\//, "", fn)
   k = split(fn, part, "."); ext = tolower(part[k])
@@ -161,93 +162,219 @@ function openq(line,  i, n, c, d, s, p) {
   }
   return s != "" && s != "`"
 }
-function bsend(line) { return match(line, /\\+$/) && RLENGTH % 2 == 1 }
 function after(line) { return substr(line, index(line, "*/") + 2) }
-# sh の行から、ヒアドキュメントを始めない区間を除く。確定できない形は除かず、main と同じく行全体で照合させる。
-# - 除く: 最上位（引用符・$( )・${ }・( )・[[ ]] の外。対応の無い ) の後は extglob の中かもしれないので除外しない〔ng〕）の行頭かエスケープでない空白の後の # から行末、arith() が確定した算術、同じ行で閉じる字句だけの '…'・"…"・${…} の中の <
-# - 字句だけの区間は $( ) を閉じた後（pp）は見ない。中に case のある $( ) が閉じたら、行をそのまま返して要目視にする（a) を閉じと取り違えると、引用符の内外が逆になるため）
-# - 追えない形（`・$'…'・${ } の入れ子・$( ) の中の #）と、語が続く行継続の次の行（cj。末尾の \ の前がエスケープでない空白でない。foo\ や foo\ \ の次の #bar）は行をそのまま返す
-# - これらと行末で文脈が閉じない行の後は、以降の行も除かない（shu）。(( と extglob（@( 等）が開いたまま終わる行は、次の行の # がコメントとは限らないので要目視（mq）にもする
-function shcode(line, cl,  i, j, n, c, k, o, st, dp, bk, e, ua, pp, ps, ng) {
-  if (shu) return line
-  if (cl && cj) { shu = 1; return line }
-  n = length(line); o = ""; k = 1; st[1] = "c"; dp[1] = 0; bk = 0; e = 0; ua = 0
-  for (i = 1; i <= n; i++) {
-    c = substr(line, i, 1)
-    if (c == "`" && st[k] != "s") { shu = 1; return line }
-    if (st[k] == "s") { if (c == "\047") k--; o = o c; continue }
-    if (st[k] == "b") {
-      if (index("${\"\\\047", c)) { shu = 1; return line }
-      if (c == "}") k--
-      o = o c; continue
-    }
-    if (c == "\\") { o = o substr(line, i, 2); i++; e = i; continue }
-    if (c == "(" && (st[k] == "c" || substr(line, i - 1, 1) == "$") && (j = arith(line, i))) { o = o "()"; i = j; continue }
-    if (c == "$" && substr(line, i + 1, 1) == "(" && !arith(line, i + 1)) { o = o "$("; i++; st[++k] = "c"; dp[k] = 0; ps[k] = i; continue }
-    if (c == "$" && substr(line, i + 1, 1) == "{") {
-      if (!pp && (j = lit(line, i + 2, "}", "${(\"\\\047`"))) { o = o "${" nolt(substr(line, i + 2, j - i - 1)); i = j; continue }
-      o = o "${"; i++; st[++k] = "b"; continue
-    }
-    if (st[k] == "q") { if (c == "\"") k--; o = o c; continue }
-    if (c == "#" && (i == 1 || (i - 1 != e && substr(line, i - 1, 1) ~ /[[:space:]]/))) {
-      if (k == 1 && dp[1] == 0 && bk == 0 && !ng) return o
-      shu = 1; return line
-    }
-    if (c == "\047") {
-      if (substr(line, i - 1, 1) == "$") { shu = 1; return line }
-      if (!pp && (j = lit(line, i + 1, "\047", ""))) { o = o nolt(substr(line, i, j - i + 1)); i = j; continue }
-      st[++k] = "s"
-    }
-    else if (c == "\"") {
-      if (!pp && (j = lit(line, i + 1, "\"", "$\\`"))) { o = o nolt(substr(line, i, j - i + 1)); i = j; continue }
-      st[++k] = "q"
-    }
-    else if (c == "(") { dp[k]++; if (substr(line, i + 1, 1) == "(" || substr(line, i - 1, 1) ~ /[?*+@!]/) ua = 1 }
-    else if (c == ")") {
-      if (k > 1 && dp[k] == 0) { if (substr(line, ps[k], i - ps[k]) ~ /(^|[^[:alnum:]_])case([^[:alnum:]_]|$)/) { shu = 1; mq = 1; return line } k--; pp = 1 }
-      else if (--dp[k] < 0) ng = 1
-    }
-    else if (k == 1 && substr(line, i, 2) == "[[") bk++
-    else if (k == 1 && substr(line, i, 2) == "]]") bk--
-    o = o c
-  }
-  if (ua && dp[1] > 0) mq = 1
-  if (k != 1 || bk != 0 || (ua && dp[1] > 0)) shu = 1
-  return o
+# sh・bash の文脈追跡。枠（引用符・$( )・${ }・( )・case・[[ ]]・extglob 等）のスタックを行をまたいで持つ。規則は references/sh-scan.md。
+function shpush(k, w) { SN++; SK[SN] = k; SP[SN] = 0; SW[SN] = w; SC[SN] = 0 }
+# case を含む $( ) を閉じたら要目視にする（case のパターンの ) と $( ) の閉じを取り違え得るため）。
+function shpop(  j) {
+  if (SK[SN] == "W") { for (j = SN - 1; j >= 1; j--) if (SK[j] == "C") { SC[j] = 1; break } }
+  else if (SK[SN] == "C" && SC[SN]) mq = 1
+  SN--
 }
-# i 文字目からの (( が算術と確定すれば、閉じの )) の 2 文字目の位置を返す。違えば 0。
+# 行頭の # をコメントにせず、文字列などの中身（V）として残す文脈か。
+function shv(  t) { t = SK[SN]; return SP[SN] > 0 || (t != "T" && t != "C" && t != "G" && t != "W" && t != "K") }
+function nl(c) { return (c == "<") ? "." : c }
+# i 文字目から区切り文字（空白・; & | ( ) < > 引用符・$・バッククォート・\）までの語。
+function wordat(line, i,  j, n) {
+  n = length(line)
+  for (j = i; j <= n; j++) if (index(" \t;&|()<>\"'`$\\", substr(line, j, 1))) break
+  return substr(line, i, j - i)
+}
+# i 文字目の $ が展開の開始なら、枠を積んで消費した最後の位置を返す。違えば 0。
+function shdollar(line, i, t,  d, r) {
+  d = substr(line, i + 1, 1)
+  if (d == "(") {
+    if (substr(line, i + 1, 2) == "((") {
+      r = arith(line, i + 1, 0)
+      if (r > 0) { zo = zo "$()"; zws = 0; zbw = 0; zcp = 0; zlw = ""; return r }
+      if (r < 0) { shpush("X", ""); zo = zo "$(("; zlu = 1; zws = 0; zbw = 0; zcp = 0; zlw = ""; return i + 2 }
+    }
+    shpush("C", ""); zo = zo "$("; zws = 0; zbw = 1; zcp = 1; zlw = ""; return i + 1
+  }
+  if (d == "{") { shpush("P", ""); zo = zo "${"; zws = 0; zbw = 0; zcp = 0; zlw = ""; return i + 1 }
+  if (d == "'" && t != "Q") { shpush("D", ""); zo = zo "$'"; znc = 1; zws = 0; zbw = 0; zcp = 0; zlw = ""; return i + 1 }
+  return 0
+}
+# 1 行を走査して照合用の行を返す。行末コメントを切り、ヒアドキュメントを始めない区間の < を . にする。
+# cont・jw（行継続）と mq（判定不能・開いたままの extglob と (( ）を更新する。判定不能の行は zlu が立つ。
+function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc) {
+  n = length(line); zo = ""; zlu = 0; znc = 0; zpd = 0; zlw = ""
+  pj = cont ? jw : 0; cont = 0; jw = 0
+  t = SK[SN]; zws = 1; zbw = 1; zcp = 0
+  if (pj) { zws = 0; zbw = 0; znc = 1; if (pj == 2) zpd = 1 }
+  else if (t == "T" || t == "C" || t == "G" || (t == "W" && SW[SN] == "c")) zcp = 1
+  for (i = 1; i <= n; i++) {
+    c = substr(line, i, 1); t = SK[SN]; pd = zpd; zpd = 0
+    if (t == "S") {
+      zo = zo nl(c)
+      if (c == "'") { SN--; zws = 0; zbw = 0; zcp = 0; zlw = "" }
+      continue
+    }
+    if (t == "D") {
+      if (c == "\\") { zo = zo c nl(substr(line, i + 1, 1)); i++; continue }
+      zo = zo nl(c)
+      if (c == "'") { SN--; zws = 0; zbw = 0; zcp = 0; zlw = "" }
+      continue
+    }
+    if (t == "Q") {
+      if (c == "\\") { zo = zo c nl(substr(line, i + 1, 1)); i++; continue }
+      if (c == "\"") { SN--; zo = zo c; zws = 0; zbw = 0; zcp = 0; zlw = ""; continue }
+      if (c == "$" && (j = shdollar(line, i, t))) { i = j; continue }
+      if (c == "`") shpush("B", "")
+      zo = zo nl(c); continue
+    }
+    if (t == "B") {
+      if (c == "`") { SN--; zo = zo c; zws = 0; zbw = 0; zcp = 0; zlw = ""; continue }
+      if (c == "\\") {
+        nx = substr(line, i + 1, 1); zo = zo c nx; i++
+        if (nx == "`") { zlu = 1; znc = 1 }
+        continue
+      }
+      if (c == "<" && substr(line, i, 2) == "<<") { zlu = 1; znc = 1 }
+      zo = zo c; continue
+    }
+    if (t == "P") {
+      if (c == "}") { SN--; zo = zo c; zws = 0; zbw = 0; zcp = 0; zlw = ""; continue }
+      if (c == "\\") { zo = zo c nl(substr(line, i + 1, 1)); i++; continue }
+      if (c == "$" && (j = shdollar(line, i, t))) { i = j; continue }
+      if (c == "\"") { shpush("Q", ""); zo = zo c; continue }
+      if (c == "'") {
+        if (SK[SN - 1] == "Q") zlu = 1
+        else shpush("S", "")
+        zo = zo c; continue
+      }
+      if (c == "`") { shpush("B", ""); zo = zo c; continue }
+      if ((c == "<" || c == ">") && substr(line, i + 1, 1) == "(") { shpush("G", ""); zo = zo c "("; i++; zws = 0; zbw = 1; zcp = 1; zlw = ""; continue }
+      zo = zo nl(c); continue
+    }
+    if (t == "X") {
+      if (c == "\\") { zo = zo c substr(line, i + 1, 1); i++; continue }
+      if (c == "(") SP[SN]++
+      else if (c == ")") {
+        if (SP[SN] > 0) SP[SN]--
+        else {
+          SN--; zws = 0; zbw = 0; zcp = 0; zlw = ""
+          if (substr(line, i + 1, 1) == ")") { zo = zo c; i++ } else zlu = 1
+        }
+      }
+      zo = zo c; continue
+    }
+    if (t == "E") {
+      if (c == "\\") { zo = zo c nl(substr(line, i + 1, 1)); i++; continue }
+      if (c == "(") { SP[SN]++; zo = zo c; continue }
+      if (c == ")") {
+        zo = zo c
+        if (SP[SN] > 0) SP[SN]--
+        else { SN--; zws = 0; zbw = 0; zcp = 0; zlw = "" }
+        continue
+      }
+      if (c == "$" && (j = shdollar(line, i, t))) { i = j; continue }
+      if (c == "\"") shpush("Q", "")
+      else if (c == "'") shpush("S", "")
+      else if (c == "`") shpush("B", "")
+      zo = zo nl(c); continue
+    }
+    # 以降は T・C・G・W・K（コマンドを書ける枠）
+    ip = (t == "W" && SW[SN] != "c")
+    if (t == "W" && SW[SN] == "s" && c != " " && c != "\t" && c != "(" && c != "#" && !(c == "e" && wordat(line, i) == "esac")) SW[SN] = "p"
+    if (c == "\\") {
+      nx = substr(line, i + 1, 1); zo = zo c nx
+      if (i == n) { cont = 1; jw = pd ? 2 : (zws ? 0 : 1) }
+      i++; zws = 0; zbw = 0; zcp = 0; zlw = ""; continue
+    }
+    if (c == " " || c == "\t") { zo = zo c; zws = 1; zbw = 1; continue }
+    if (c == "#" && zws && !znc) {
+      if (SP[SN] == 0) break
+      zlu = 1; znc = 1
+    }
+    if (c == "$") {
+      if ((j = shdollar(line, i, t))) { i = j; continue }
+      zo = zo c; zws = 0; zbw = 0; zcp = 0; zlw = ""; zpd = 1; continue
+    }
+    if (c == "\"" || c == "`" || c == "'") {
+      shpush(c == "\"" ? "Q" : c == "`" ? "B" : (pd ? "D" : "S"), "")
+      if (pd) znc = 1
+      zo = zo c; zws = 0; zbw = 0; zcp = 0; zlw = ""; continue
+    }
+    if (c == "(") {
+      if (substr(line, i, 2) == "((") {
+        r = arith(line, i, zlw == "for")
+        if (r > 0) { zo = zo "()"; i = r; zws = 0; zbw = 0; zcp = 0; zlw = ""; continue }
+        if (r < 0) { shpush("X", ""); zo = zo "(("; i++; zlu = 1; zws = 0; zbw = 0; zcp = 0; zlw = ""; continue }
+      }
+      pv = (i > 1) ? substr(line, i - 1, 1) : ""
+      zo = zo c; zws = 0; zbw = 1; zlw = ""
+      if (t == "W" && SW[SN] == "s") { SW[SN] = "p"; continue }
+      if (pv != "" && index("?*+@!", pv)) { shpush("E", ""); zbw = 0; zcp = 0; continue }
+      if (pv == "=" || pv == "<" || pv == ">" || zcp) { shpush("G", ""); zcp = 1; continue }
+      SP[SN]++; zcp = 0; continue
+    }
+    if (c == ")") {
+      zo = zo c; zws = 0; zlw = ""
+      if (SP[SN] > 0) { SP[SN]--; zbw = 1; zcp = (SP[SN] == 0 && !ip && t != "K") ? 1 : 0; continue }
+      if (ip) { SW[SN] = "c"; zbw = 1; zcp = 1; continue }
+      zbw = 0; zcp = 0
+      if (t == "C" || t == "G") { shpop(); continue }
+      zlu = 1; znc = 1; continue
+    }
+    if (c == ";" && t == "W" && SW[SN] == "c" && (substr(line, i + 1, 1) == ";" || substr(line, i + 1, 1) == "&")) {
+      j = (substr(line, i, 3) == ";;&") ? 2 : 1
+      zo = zo substr(line, i, j + 1); i += j; SW[SN] = "s"; zws = 0; zbw = 1; zcp = 0; zlw = ""; continue
+    }
+    if (c == ";" || c == "&" || c == "|") { zo = zo c; zws = 0; zbw = 1; zlw = ""; if (!ip && t != "K") zcp = 1; continue }
+    if (c == "<" || c == ">") { zo = zo (ip ? nl(c) : c); zws = 0; zbw = 1; continue }
+    if (!zbw) { zo = zo c; zws = 0; zcp = 0; continue }
+    w = wordat(line, i); nx = substr(line, i + length(w), 1)
+    kw = (nx == "" || index(" \t;&|)<>", nx) > 0)
+    zo = zo w; i += length(w) - 1; zws = 0; zbw = 0
+    nc = 0
+    if (kw) {
+      if (zcp && w == "[[") shpush("K", "")
+      else if (zcp && w == "case") shpush("W", "i")
+      else if (t == "W" && SW[SN] == "i" && w == "in") SW[SN] = "s"
+      else if (t == "W" && w == "esac" && (SW[SN] == "s" || (SW[SN] == "c" && zcp))) shpop()
+      else if (t == "K" && SP[SN] == 0 && w == "]]") shpop()
+      else if (zcp && index(" if then do else elif while until ! { time ", " " w " ")) nc = 1
+    }
+    zcp = nc; zlw = w
+  }
+  for (j = 1; j <= SN; j++) if (SK[j] == "E" || SK[j] == "X") { mq = 1; break }
+  if (zlu) mq = 1
+  return zo
+}
+# i 文字目からの (( が算術と確定すれば、閉じの )) の 2 文字目の位置を返す。違えば 0。許す文字だけで行末に達したら -1（行をまたぐ算術の疑い）。
 # bash と同じく、2 つ目の ( に対応する ) の直後が ) のときだけ算術とする（`((cat <<EOF); (cmd))` は二重サブシェル）。
-# 中身は英数字・空白・算術の演算子だけを許す（引用符・$( 等があれば確定しない）。; は行頭か ;・&・|・( の後の for の直後の (( でだけ許す。
-function arith(line, i,  j, n, c, d, f) {
+# 中身は英数字・空白・算術の演算子だけを許す（引用符・$( 等があれば確定しない）。; は f（for の直後）のときだけ許す。
+function arith(line, i, f,  j, n, c, d) {
   if (substr(line, i, 2) != "((") return 0
-  n = length(line); d = 1; f = substr(line, 1, i - 1) ~ /(^|[^\\][;&|(])[[:space:]]*for[[:space:]]*$/
+  n = length(line); d = 1
   for (j = i + 2; j <= n; j++) {
     c = substr(line, j, 1)
     if (!(c ~ /[[:alnum:]]/ || index(" \t_+*/%<>=!&|^~?:,.#@[]{}()$-", c) || (f && c == ";")) || substr(line, j, 2) == "$(") return 0
     if (c == "(") d++; else if (c == ")" && --d == 0) break
   }
+  if (j > n) return -1
   return (j < n && substr(line, j + 1, 1) == ")") ? j + 1 : 0
 }
-# p 文字目以降で最初の d の位置。それより前に bad の文字があるか、d が無ければ 0（字句だけで閉じる区間の判定）。
-function lit(line, p, d, bad,  j, c) {
-  for (j = p; j <= length(line); j++) { c = substr(line, j, 1); if (c == d) return j; if (bad != "" && index(bad, c)) return 0 }
+# ヒアドキュメントの開始を h から探す。見つかれば終端語を hd に入れて 1 を返す。追えない形は要目視（mq）にする。
+function hdscan(h,  w, nx, q, t, nh) {
+  t = h; gsub(/<<</, "", t); nh = cnt(t, "<<")
+  if (nh >= 2) mq = 1
+  if (nh >= 1 && match(h, /(^|[^<])<<-?[[:space:]]*["'\\]?[A-Za-z_][A-Za-z0-9_]*/)) {
+    w = substr(h, RSTART, RLENGTH); nx = substr(h, RSTART + RLENGTH, 1); hdtab = (w ~ /<<-/)
+    q = (w ~ /<<-?[[:space:]]*'/) ? "'" : (w ~ /<<-?[[:space:]]*"/) ? "\"" : ""
+    sub(/^[^<]?<<-?[[:space:]]*["'\\]?/, "", w); hd = w
+    if (q != "") { if (nx != q) mq = 1 } else if (nx != "" && nx !~ /^[[:space:];|&<>)]$/) mq = 1
+    return 1
+  }
+  if (nh >= 1 && t !~ /\(\(/) mq = 1
   return 0
 }
-function nolt(s) { gsub(/</, ".", s); return s }
 # コード行の後続追跡（引用符・ヒアドキュメント・バッククォート）。継続行（V）にも同じ追跡を適用する。
-# sh のヒアドキュメントは shcode() で行末コメントと算術を除いた部分だけで探す。行継続（cont・cj）も同じ部分で判定する（確定した行末コメントの中の末尾 \ は継続ではない。確定できない行は行全体のまま）。
-function trk(line, cl,  w, nx, q, t, nh, h) {
+# sh は shscan() の照合用の行で探す。判定不能の行は、見つからなければ生の行でも探す（見落とすより偽の開始を許す）。
+function trk(line,  h) {
   if (openq(line)) mq = 1
-  if (sh) {
-    h = shcode(line, cl); cont = bsend(h); cj = cont && h !~ /(^|[^\\])[[:space:]]\\$/; t = h; gsub(/<<</, "", t); nh = cnt(t, "<<")
-    if (nh >= 2) mq = 1
-    if (nh >= 1 && match(h, /(^|[^<])<<-?[[:space:]]*["'\\]?[A-Za-z_][A-Za-z0-9_]*/)) {
-      w = substr(h, RSTART, RLENGTH); nx = substr(h, RSTART + RLENGTH, 1); hdtab = (w ~ /<<-/)
-      q = (w ~ /<<-?[[:space:]]*'/) ? "'" : (w ~ /<<-?[[:space:]]*"/) ? "\"" : ""
-      sub(/^[^<]?<<-?[[:space:]]*["'\\]?/, "", w); hd = w
-      if (q != "") { if (nx != q) mq = 1 } else if (nx != "" && nx !~ /^[[:space:];|&<>)]$/) mq = 1
-    } else if (nh >= 1 && t !~ /\(\(/) mq = 1
-  }
+  if (sh) { h = shscan(line); if (!hdscan(h) && zlu) hdscan(line) }
   if (tick && ticks(line) % 2 == 1) bt = 1
 }
 # Ruby の % リテラル（%q{ %Q( %w[ %( 等）が、同じ行で閉じないものを疑う。
@@ -272,7 +399,8 @@ function classify(line,  w, m, lead, t, nh, nx, q) {
     if (w == hd) hd = ""
     return
   }
-  if (cont) { add("V", line); cont = bsend(line); trk(line, 1); return }
+  if (cont) { add("V", line); trk(line); return }
+  if (sh && shv()) { add("V", line); trk(line); return }
   if (bt) { add("V", line); if (ticks(line) % 2 == 1) bt = 0; return }
   if (blk == "c") {
     if (!index(line, "*/")) { addc(line, dblk); return }
@@ -312,6 +440,7 @@ function classify(line,  w, m, lead, t, nh, nx, q) {
 function iscomment(c) { return c == "M" || c == "P" }
 # 1 ファイル分を出力する。コメントの塊（M と P の連続）ごとに、保護するかを決める。
 function fin(  i, j, k, first, hp, gen, rp, cp, prot, n, lim, kind, ids, hc, t) {
+  if (sh && SN > 0) mq = 1
   if (mode == "hint") { if (mq) print "1"; if (pc) print "pct"; if (bs) print "bs"; return }
   first = N + 1
   for (i = 1; i <= N; i++) {
