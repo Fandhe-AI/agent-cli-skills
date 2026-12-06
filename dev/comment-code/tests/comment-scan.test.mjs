@@ -224,7 +224,7 @@ describe('strip: コードとして残す行（fail-closed）', () => {
     assert.equal(strip('a.js', 'const a = `\n// in\n`.replace(/`/g, "")\n// c\ny\n'), 'const a = `\n// in\n`.replace(/`/g, "")\ny\n')
   })
   it('対照: 除算・文字列・閉じない / の後のバッククォートは従来どおりテンプレートの開始と数える', () => {
-    for (const head of ['const q = n / 2; const s = `a/b', "const s = '/' + `start/", 'const u = "http://x"; const s = `', 'const r = /`', 'return /re/.source + `', 'const q = 10\n  / `a/b', 'const q = n! / `a/b', 'const q = f()! / `a/b']) {
+    for (const head of ['const q = n / 2; const s = `a/b', "const s = '/' + `start/", 'const u = "http://x"; const s = `', 'const r = /`', 'return /re/.source + `', 'const q = 10\n  / `a/b', 'const q = n! / `a/b', 'const q = f()! / `a/b', 'function f() { return /a?/; } const s = `a/b', 'x = a / (b) / `c']) {
       assert.equal(strip('a.js', `${head}\n// in\n\`\n// c\ny\n`), `${head}\n// in\n\`\ny\n`, head)
     }
   })
