@@ -167,12 +167,13 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
         const corpus = existsSync(CORPUS) ? JSON.parse(readFileSync(CORPUS, 'utf8')) : null
         it('コーパスがある', () => assert.ok(corpus && corpus.entries.length > 0))
         const entries = corpus ? corpus.entries : []
-        const real = entries.filter((e) => e.ctx === 'heredoc')
+        // 生成器（heredoc-fuzz.mjs）の failOpen と同じ契約: heredoc・string のどちらも本文（`# in`）を保護する。code だけがコメントとして落ちてよい。
+        const real = entries.filter((e) => e.ctx !== 'code')
         const failOpen = (e) => {
           const input = `${e.src}# c\ny\n`
           return !strip(input).includes('# in\n') && hint(input) === ''
         }
-        it('本物のヒアドキュメントの本文を strip で落とし、かつ hint も空にする形は、main で既知のもの以外に無い（I1）', () => {
+        it('本物のヒアドキュメント・文字列の本文を strip で落とし、かつ hint も空にする形は、main で既知のもの以外に無い（I1）', () => {
           const bad = real.filter((e) => !e.mainFailOpen && failOpen(e)).map((e) => e.id)
           assert.deepEqual(bad, [])
         })

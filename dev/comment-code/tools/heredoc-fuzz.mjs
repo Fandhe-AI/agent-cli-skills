@@ -12,10 +12,10 @@
 //   regress   --base の awk が本文を残し、--script の awk が落とす（hint の有無は failOpen で別に見る）
 // 使い方: node heredoc-fuzz.mjs [--seeds 21,22,23] [--count 15000] [--awk awk,gawk,mawk] [--script <awk>] [--base <awk>]
 //         [--show N] [--emit-corpus <json> --corpus-size N] [--jobs N]
-// 終了コード: 0 failOpen が 0 件 / 1 failOpen がある / 2 使い方の誤り・実行の失敗
+// 終了コード: 0 failOpen が 0 件 / 1 failOpen がある / 2 使い方の誤り・実行の失敗（awk の非 0 終了と signal 終了・起動失敗は集計せず stderr に診断を出して中止）
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, realpathSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cpus } from 'node:os'
 
@@ -117,11 +117,11 @@ function gen(r) {
 function exec(bin, args, input) {
   return new Promise((res) => {
     const p = spawn(bin, args, { env: { PATH: process.env.PATH, LC_ALL: 'C', HOME: process.env.HOME || '/', GH_TOKEN: '', GITHUB_TOKEN: '' }, stdio: ['pipe', 'pipe', 'pipe'] })
-    let out = ''
+    let out = '', err = ''
     p.stdout.on('data', (d) => { out += d })
-    p.stderr.on('data', () => {})
-    p.on('error', () => res({ status: -1, out: '' }))
-    p.on('close', (status) => res({ status, out }))
+    p.stderr.on('data', (d) => { if (err.length < 400) err += d })
+    p.on('error', (e) => res({ status: -1, signal: null, out: '', err: String(e.message || e) }))
+    p.on('close', (status, signal) => res({ status, signal, out, err }))
     p.stdin.on('error', () => {})
     p.stdin.end(input)
   })
@@ -180,7 +180,16 @@ async function main() {
   console.log(`bash: ${bashes.map((b) => `${b.bin} ${b.ver}`).join(' / ')}`)
   console.log(`script: ${o.script}${o.base ? `  base: ${o.base}` : ''}`)
 
-  const run = (awk, script, src) => Promise.all(['strip', 'hint'].map((mode) => exec(awk.bin, ['-v', `mode=${mode}`, '-v', 'name=a.sh', '-f', script], `${src}# c\ny\n`))).then(([s, h]) => ({ strip: s.out, hint: h.out }))
+  // awk の構文エラー・実行失敗・signal 終了は集計に混ぜず、モード・awk・スクリプト・終了状態だけを出して中止する（入力本文は出さない）。
+  const runMode = async (awk, script, src, mode) => {
+    const r = await exec(awk.bin, ['-v', `mode=${mode}`, '-v', 'name=a.sh', '-f', script], `${src}# c\ny\n`)
+    if (r.status !== 0) {
+      const how = r.signal ? `signal ${r.signal}` : `終了コード ${r.status}`
+      die(`awk の実行に失敗（mode=${mode}・awk=${awk.name} ${awk.bin}・script=${script}・${how}）${r.err ? `: ${r.err.trim().split('\n')[0].slice(0, 200)}` : ''}`)
+    }
+    return r.out
+  }
+  const run = (awk, script, src) => Promise.all(['strip', 'hint'].map((mode) => runMode(awk, script, src, mode))).then(([strip, hint]) => ({ strip, hint }))
   let failed = 0
   const corpusPool = new Map()
   for (const seed of o.seeds) {
