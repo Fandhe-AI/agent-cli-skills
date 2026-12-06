@@ -3855,7 +3855,7 @@ test('(rc11) 応答を失った後に spec の題名を変えて再実行する�
 })
 
 test('(rc12) 最新の issue 番号（floor）の query は closed も含める', () => {
-  assert.ok(readFileSync(SCRIPT, 'utf8').includes('latest:issues(first:1,states:[OPEN,CLOSED],'))
+  assert.ok(readFileSync(SCRIPT, 'utf8').includes('latest:issues(first:5,states:[OPEN,CLOSED],'))
 })
 
 test('(rc9) 送信中の記録は、送った要素ごとの spec（elems）を持つ。無い・keys と食い違う記録は gh を呼ばずに exit 1', () => {
@@ -4161,4 +4161,56 @@ test('(wi6) 全件を作成・紐付け済みの再実行では、ラベルの�
     assert.deepEqual(traceOf(ctx).filter((l) => l.startsWith('W ') && l !== 'W 1'), [], '作成・紐付けのバッチを送った')
     assert.ok(traceOf(ctx).filter((l) => l === 'S 1').length <= 2, `ラベル以外で待った: ${traceOf(ctx)}`)
   } finally { cleanup(ctx) }
+})
+
+// ---- Bugbot 指摘の回帰（応答が空の 1 件バッチ・latest の null ノード）----
+
+test('(bb2) 1 件だけのバッチで応答の本文が空でも、応答を得られなかった（lost）扱いで送信中の記録を残し、何も足さない再実行が照合する', () => {
+  for (const exitCode of [0, 1]) {
+    const ctx = setup(treeWithPhases(10, 7))
+    try {
+      // 作成の mutation（--input つき）だけ、何も作らず本文なしで終える偽 gh の被せ物
+      const real = join(ctx.bin, 'gh')
+      const wrapper = join(ctx.bin, 'gh-real')
+      writeFileSync(wrapper, readFileSync(real), { mode: 0o755 })
+      writeFileSync(real, `#!/bin/sh\ncase " $* " in *" --input "*) exit ${exitCode};; esac\nexec "${wrapper}" "$@"\n`, { mode: 0o755 })
+      const args = ['--root', String(ROOT), '--phase', '1', '--spec', ctx.spec, '--state', ctx.state, '--phase-number', '1005']
+      const spec = { phase: { ...PHASE }, children: [node('feat: A')] }
+      const first = run(ctx, { spec, args })
+      assert.equal(first.status, 3, `exit ${exitCode}: ${first.stderr}`)
+      assert.deepEqual(mutations(ctx), [], '前提: 偽 gh の被せ物が作成を受け付けていない')
+      assert.ok(existsSync(INFLIGHT_OF(ctx)), `exit ${exitCode}: 送信中の記録を消した（再実行が照合せず二重に作る）`)
+      assert.deepEqual(JSON.parse(readFileSync(INFLIGHT_OF(ctx), 'utf8')).keys, ['c0'])
+      // 被せ物を外して何も足さずに再実行すると、作成済みかを照合してから 1 件だけ作る
+      writeFileSync(real, readFileSync(wrapper), { mode: 0o755 })
+      const again = run(ctx, { args })
+      assert.equal(again.status, 0, again.stderr)
+      noDuplicates(db(ctx))
+      assert.ok(!existsSync(INFLIGHT_OF(ctx)))
+    } finally { cleanup(ctx) }
+  }
+})
+
+test('(bb3) latest の nodes に null（削除・アクセス不可の issue）が混ざっても止まらず、null を飛ばして最新の実在の番号を floor にする', () => {
+  const repo = (nodes) => ({ data: { repository: { id: 'R_o_r', nameWithOwner: 'o/r', phase: { id: 'LA_0', name: 'phase:1' }, human: null, latest: { nodes } } } })
+  for (const [name, nodes] of [['先頭が null', [null, { number: 7 }]], ['null だけ', [null]], ['null が途中', [{ number: 7 }, null]]]) {
+    const ctx = setup()
+    try {
+      patchDb(ctx, (d) => { d.idRaw = repo(nodes) })
+      const r = run(ctx, { spec: LEAF_SPEC() })
+      assert.equal(r.status, 0, `${name}: ${r.stderr}`)
+      assert.equal(db(ctx).ops.filter((o) => o.op === 'create').length, 3, `${name}: 作成していない`)
+    } finally { cleanup(ctx) }
+  }
+  // null 以外の不正（番号が文字列・オブジェクトでない・件数の超過）は従来どおり exit 3 で、issue を作らない
+  const bad = [['番号が文字列', [{ number: '7' }]], ['数値でもオブジェクトでもない', [7]], ['件数の超過', Array.from({ length: 6 }, (_, i) => ({ number: 10 - i }))]]
+  for (const [name, nodes] of bad) {
+    const ctx = setup()
+    try {
+      patchDb(ctx, (d) => { d.idRaw = repo(nodes) })
+      const r = run(ctx, { spec: LEAF_SPEC() })
+      assert.equal(r.status, 3, `${name}: ${r.stderr}`)
+      assert.equal(db(ctx).ops.filter((o) => o.op === 'create').length, 0, `${name}: issue を作った`)
+    } finally { cleanup(ctx) }
+  }
 })

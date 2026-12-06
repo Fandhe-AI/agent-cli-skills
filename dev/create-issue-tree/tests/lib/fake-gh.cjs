@@ -424,7 +424,7 @@ function graphql(rest, method) {
     if ((f.query || '').includes('issueOrPullRequest(number:')) return bodyBatch(f, opt(rest, '--jq'))
     if ((f.query || '').includes('r:issue(number:$root)')) return verifyRead(f)
     if (!/repository\(owner:\$login,name:\$name\)/.test(f.query || '')) fail(`unexpected graphql query: ${f.query}`)
-    if (!(f.query || '').includes('latest:issues(first:1,states:[OPEN,CLOSED],')) fail(`latest の query が states に OPEN と CLOSED を含まない: ${f.query}`)
+    if (!(f.query || '').includes('latest:issues(first:5,states:[OPEN,CLOSED],')) fail(`latest の query が states に OPEN と CLOSED を含まない: ${f.query}`)
     if (db.fail.idQuery) fail('HTTP 502: injected id query failure')
     if (`${f.login}/${f.name}` !== repo.slug) fail(`graphql login/name が対象リポジトリと違う: ${f.login}/${f.name}`)
     if (db.idRaw !== undefined) { process.stdout.write(typeof db.idRaw === 'string' ? db.idRaw : JSON.stringify(db.idRaw)); process.exit(0) }
