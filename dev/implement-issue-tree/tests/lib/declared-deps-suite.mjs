@@ -73,6 +73,7 @@ for (let i = 0; i < args.length; i++) {
 }
 const fail = (res) => { process.stdout.write(JSON.stringify(res)); process.exit(1) }
 if (existsSync(dir + '/gql.off')) fail({ errors: [{ message: 'stub: graphql off' }] })
+if (existsSync(dir + '/gql.empty')) process.exit(0)
 const repository = {}
 const errors = []
 for (const m of vars.query.matchAll(/i(\\d+):issue\\(number:(\\d+)\\)/g)) {
@@ -103,6 +104,7 @@ function makeStub() {
     bin,
     env: () => ({ PATH: `${bin}:${process.env.PATH}`, GH_STUB_DIR: dir, GH_STUB_NODE: process.execPath, HOME: dir }),
     gqlOff() { writeFileSync(join(dir, 'gql.off'), '') },
+    gqlEmpty() { writeFileSync(join(dir, 'gql.empty'), '') },
     gqlPatch(js) { writeFileSync(join(dir, 'gql.patch'), js) },
     issue(n, body) { writeFileSync(join(dir, `issue-${n}.json`), JSON.stringify({ number: n, body })) },
     fail(n, msg) { writeFileSync(join(dir, `issue-${n}.fail`), msg) },
@@ -531,6 +533,22 @@ export function registerDeclaredDepsTests(bash) {
         { number: 12, deps: [6], sig: sigOf(12, [6]) },
       ], patch)
       assert.equal(stub.restCalls().length, 2, patch)
+    }
+  })
+
+  // 空の標準出力を 1 行と数えて成功扱いにしない（番号が 1 件のとき expected_lines と一致して、空行を出して exit 0 になっていた）
+  test(label('GraphQL が空の出力で成功しても 1 行と数えず、1 件ずつの REST へ倒れる（1 件・複数件）'), () => {
+    for (const numbers of ['11', '11,12']) {
+      const stub = makeStub()
+      stub.issue(11, 'Depends on #5\n')
+      stub.issue(12, 'Depends on #6\n')
+      stub.gqlEmpty()
+      const r = run(bash, stub, ['--numbers', numbers])
+      assert.equal(r.status, 0, numbers)
+      assert.match(r.stderr, /GraphQL で取得できなかったため/, numbers)
+      const want = [{ number: 11, deps: [5], sig: sigOf(11, [5]) }, { number: 12, deps: [6], sig: sigOf(12, [6]) }].slice(0, numbers.split(',').length)
+      assert.deepEqual(lines(r.stdout), want, numbers)
+      assert.equal(stub.restCalls().length, want.length, numbers)
     }
   })
 

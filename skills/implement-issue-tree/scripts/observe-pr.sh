@@ -582,8 +582,9 @@ observe_push() {
   lhead=$(git rev-parse HEAD 2>/dev/null) || { fail "git rev-parse HEAD"; return 1; }
   case "${lhead}" in '' | *[!0-9a-f]*) fail "HEAD の形式"; return 1 ;; esac
   [ "${#lhead}" -eq 40 ] || { fail "HEAD の桁数"; return 1; }
-  # 状態・mergeable・bound とチェックを 1 回で取る（head が一致しない・コンフリクトのときのチェックは読まない）
-  fetch_snapshot 1 0 0 || return 1
+  # まず状態・mergeable・bound・head だけを取る（チェックの接続は読まない）。想定外の PR・OPEN でない・head 未更新・コンフリクトのときは
+  # チェックを使わないので、その接続の形の崩れで取得失敗にしない（head 未更新を pending で返せなくなる）
+  fetch_snapshot 0 0 0 || return 1
   O_STATE=${SNAP_STATE}
   O_BOUND=${SNAP_BOUND}
   # 想定外の PR・OPEN でない PR は待っても変わらない（呼び出し側が met として返す）。値は読まない
@@ -591,9 +592,22 @@ observe_push() {
     return 0
   fi
   [ "${HEAD}" = "${lhead}" ] || return 0
+  # コンフリクトのある PR は test merge commit が作られずチェックが構造的に 0 件のままなので、件数は待たない
+  if [ "${SNAP_MERGEABLE}" = CONFLICTING ]; then
+    O_PUSH_OK=1
+    O_MERGEABLE=${SNAP_MERGEABLE}
+    return 0
+  fi
+  # head が一致したのでチェックを読む。読み直した応答で判定し直す（間に head・状態が変わっていても古い値を返さない）
+  fetch_snapshot 1 0 0 || return 1
+  O_STATE=${SNAP_STATE}
+  O_BOUND=${SNAP_BOUND}
+  if [ "${O_BOUND}" -ne 1 ] || [ "${O_STATE}" != OPEN ]; then
+    return 0
+  fi
+  [ "${HEAD}" = "${lhead}" ] || return 0
   O_PUSH_OK=1
   O_MERGEABLE=${SNAP_MERGEABLE}
-  # コンフリクトのある PR は test merge commit が作られずチェックが構造的に 0 件のままなので、件数は待たない
   if [ "${O_MERGEABLE}" = CONFLICTING ]; then
     return 0
   fi

@@ -443,6 +443,16 @@ test('スキーマ: レート制限の申告フィールドは任意（required 
   for (const k of ['rateLimited', 'resetAt', 'waitSeconds']) assert.ok(DECLARED_DEPS_SCHEMA.properties[k], k)
 })
 
+// --rate-limit は core と graphql の少ない方を出す。スキーマの文面が core だけを枯渇の根拠にすると、graphql が 0 で core が残るとき agent が rateLimited を立てない
+test('スキーマ: rateLimited・resetAt・waitSeconds の文面は core だけでなく graphql の枯渇も対象にする', () => {
+  const P = DECLARED_DEPS_SCHEMA.properties
+  for (const k of ['rateLimited', 'resetAt', 'waitSeconds']) assert.match(P[k].description, /graphql/, `${k}: ${P[k].description}`)
+  assert.doesNotMatch(P.rateLimited.description, /core の remaining が 0/, P.rateLimited.description)
+  assert.doesNotMatch(P.resetAt.description, /core の枯渇/, P.resetAt.description)
+  assert.doesNotMatch(P.waitSeconds.description, /core の枯渇/, P.waitSeconds.description)
+  assert.match(P.rateLimited.description, /--rate-limit/, P.rateLimited.description)
+})
+
 test('parseRateLimit: 申告を検証し、不正な waitSeconds・resetAt は採用しない', () => {
   assert.equal(parseRateLimit({ entries: [] }), null)
   assert.equal(parseRateLimit({ rateLimited: 'true' }), null)
