@@ -15,6 +15,7 @@
 //   compare       gh api … repos/<repo>/compare/<from>...<head>?per_page=100（fix-overlap。--paginate --jq 付き。pulls-files と同じくページ（1 行 1 ページ）ごとに jq -c を当てる）
 //   graphql       gh api graphql …（PrObserveSnapshot 以外。threads-detail・review-history・added-files・fix-overlap）
 //   graphql-agg-trees gh api graphql の AggWorkflowTrees（merge-gate.sh の G0 が .github/workflows の tree oid と集約の workflow ファイルの blob sha を HEAD と base で読む。Issue #1120）
+//   graphql-base-checks gh api graphql の BaseChecks（observe-pr.sh の failed-checks の base 上の結論と base-checks。base の最新コミットの check-run と commit status。応答は baseChecksResponse で組む）
 //   graphql-snapshot  gh api graphql の PrObserveSnapshot（observe-pr.sh の観測 1 回分）。応答が無ければ prview・check-runs・status・statuses・reviews・graphql の旧フィクスチャから snapshot-synth.jq が合成する
 //   prchecks      gh pr checks <n> [-R repo] --json state [--jq …]（--jq は prview と同じ扱い。第 6 弾 merge-gate.sh）
 //   rulesets-<id> gh api …/rulesets/<id>（merge-gate.sh の G0 が bypass_actors と enforcement を読む）
@@ -63,6 +64,7 @@ elif [ "$1" = "api" ]; then
       graphql) key=graphql ;;
       query=*PrObserveSnapshot*) snap=1 ;;
       query=*AggWorkflowTrees*) aggt=1 ;;
+      query=*BaseChecks*) bcq=1 ;;
       repos/*/check-runs?per_page=1) key=check-runs-total ;;
       repos/*/check-runs) key=check-runs ;;
       repos/*/status) key=status ;;
@@ -82,6 +84,7 @@ elif [ "$1" = "api" ]; then
 fi
 [ "$key" = graphql ] && [ "\${snap:-0}" = 1 ] && key=graphql-snapshot
 [ "$key" = graphql ] && [ "\${aggt:-0}" = 1 ] && key=graphql-agg-trees
+[ "$key" = graphql ] && [ "\${bcq:-0}" = 1 ] && key=graphql-base-checks
 if [ -z "$key" ]; then
   echo "gh stub: 未定義の呼び出し: $*" >&2
   exit 99
@@ -233,4 +236,12 @@ export function snapshotResponse({
   if (reviews) pr.reviews = conn(reviews)
   if (threads) pr.reviewThreads = conn(threads)
   return JSON.stringify({ ...(errors ? { errors } : {}), data: { repository: { pullRequest: pr } } })
+}
+
+// BaseChecks の GraphQL 応答（graphql-base-checks の out）を組み立てる。ref: null でブランチが無い応答、target: 'Tree' などで Commit でない応答、
+// rollup: null で statusCheckRollup が null の応答、contexts: { nodes, next } でページ分割（ctxRun・ctxStatus で nodes を作る）、errors で errors つきの応答
+export function baseChecksResponse({ oid, contexts = { nodes: [] }, rollup, ref, target = 'Commit', errors }) {
+  const conn = (c) => ({ pageInfo: { hasNextPage: c.next != null, endCursor: c.next ?? null }, nodes: c.nodes })
+  const node = target === 'Commit' ? { __typename: 'Commit', oid, statusCheckRollup: rollup === null ? null : { contexts: conn(contexts) } } : { __typename: target, oid }
+  return JSON.stringify({ ...(errors ? { errors } : {}), data: { repository: { ref: ref === null ? null : { target: node } } } })
 }
