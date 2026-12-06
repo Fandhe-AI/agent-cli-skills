@@ -138,6 +138,8 @@ required の集約 gate（例: `ai-review / ai-review-gate`）だけを必須チ
   - R3: PR が covers に一致する名前のジョブを同じ workflow（同じ App・同じ suite）に足すと、その失敗はマージ条件にならない。
   - R4（運用）: suite をまたぐ gate の残存（concurrency で cancel された古い run の gate）があると gate は不成立になり、兄弟は client-only に数える。復旧は [residual-check.md](./residual-check.md) の手順に従う。
   - R5（時点の限界）: checks 段が外す名前の集合は G0 の時点のもの。G0 と checks 段の取得の間に、除いた名前と同名の check-run が別 suite・別 App で増えても、checks 段は名前で外す（G0 を再実行すれば client-only として止まる）。
+  - R6: gate が別リポジトリの reusable workflow（`@latest` などの動く参照）の中にある場合、gate がどのジョブを `needs` に持つかは呼び出し先の版で変わり、宣言はその版を固定しない。呼び出し先の変更は呼び出し先のリポジトリのレビューで扱う。
+  - R7（運用）: covers に一致する名前のジョブを別の workflow ファイル（別 suite）で出すと除けず、client-only として止まる（安全側）。gate と同じ呼び出しの中に置く。
   - gate の外のジョブの失敗はサーバー側のマージ条件にならず、クライアント側でも止めない（この宣言の目的）。
 
 ## `treeFetchEpoch`
