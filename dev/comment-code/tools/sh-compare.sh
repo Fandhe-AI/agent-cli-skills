@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# sh-compare.sh [--non-sh] [--only-diff] <old.awk> <new.awk>: 2 つの comment-scan.awk で追跡済みファイルの出力を比べる（読み取り専用・手で実行する）。
+# sh-compare.sh [--non-sh] [--only-diff] [--hint-presence] <old.awk> <new.awk>: 2 つの comment-scan.awk で追跡済みファイルの出力を比べる（読み取り専用・手で実行する）。
 # - 対象: 既定は git ls-files の *.sh と *.bash。--non-sh は TRIM_EXT のうち sh・bash 以外（I5: sh 以外の出力は変えない）
-# - 比べる出力: mode=strip・hint・scan・words を 1 ファイルずつ（`./` 前置で渡す）。除外パスは trim-lib.sh の TRIM_EXCLUDE_RE
+# - 比べる出力: mode=strip・hint・scan・words を 1 ファイルずつ（`./` 前置で渡す）。--hint-presence は hint の 1:行,… を 1 に丸めて比べる。除外パスは trim-lib.sh の TRIM_EXCLUDE_RE
 # - 出力: 1 ファイル 1 行（パス・strip の増減行数・hint の前後・scan・words の一致）→ 差のあるファイルの diff -u → 件数の要約
 # - awk の実体は環境変数 AWK_BIN（既定 awk）。LC_ALL=C で流す
 # - 終了コード: 0 差分なし / 1 差分あり / 2 使い方の誤り・実行の失敗（awk の異常終了を差分なしとは扱わない）
@@ -12,17 +12,18 @@ TOP="$(cd "${HERE}" && git rev-parse --show-toplevel)" || { echo "エラー: git
 # shellcheck source=/dev/null
 source "${TOP}/skills/comment-code/scripts/trim-lib.sh" || { echo "エラー: trim-lib.sh を読めない" >&2; exit 2; }
 
-non_sh=0; only_diff=0
+non_sh=0; only_diff=0; presence=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --non-sh) non_sh=1; shift ;;
     --only-diff) only_diff=1; shift ;;
+    --hint-presence) presence=1; shift ;;
     --) shift; break ;;
     -*) echo "エラー: 未知のオプション: $1" >&2; exit 2 ;;
     *) break ;;
   esac
 done
-[ "$#" -eq 2 ] || { echo "使い方: sh-compare.sh [--non-sh] [--only-diff] <old.awk> <new.awk>" >&2; exit 2; }
+[ "$#" -eq 2 ] || { echo "使い方: sh-compare.sh [--non-sh] [--only-diff] [--hint-presence] <old.awk> <new.awk>" >&2; exit 2; }
 abs() { [ -r "$1" ] || { echo "エラー: $1 が読めない" >&2; return 1; }; printf '%s/%s\n' "$(cd "$(dirname "$1")" && pwd)" "$(basename "$1")"; }
 OLD="$(abs "$1")" || exit 2
 NEW="$(abs "$2")" || exit 2
@@ -52,6 +53,9 @@ for f in "${files[@]}"; do
   for m in strip hint scan words; do
     emit "${OLD}" "${m}" "${f}" "${tmp}/o.${m}" || { echo "エラー: ${OLD} が失敗（${m}: ${f}）" >&2; cat "${tmp}/err" >&2; exit 2; }
     emit "${NEW}" "${m}" "${f}" "${tmp}/n.${m}" || { echo "エラー: ${NEW} が失敗（${m}: ${f}）" >&2; cat "${tmp}/err" >&2; exit 2; }
+    if [ "${m}" = hint ] && [ "${presence}" -eq 1 ]; then
+      for s in o n; do LC_ALL=C sed -E 's/^1:[0-9]+(,[0-9]+)*(;[0-9]+)?$/1/' "${tmp}/${s}.hint" > "${tmp}/${s}.hint1" && mv "${tmp}/${s}.hint1" "${tmp}/${s}.hint" || exit 2; done
+    fi
     if cmp -s "${tmp}/o.${m}" "${tmp}/n.${m}"; then same=1; else same=0; d=1; fi
     case "${m}" in
       strip)

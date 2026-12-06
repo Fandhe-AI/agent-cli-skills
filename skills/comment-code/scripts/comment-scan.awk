@@ -2,7 +2,7 @@
 # - mode=scan : 目安超えの塊と、Issue 番号が 2 つ以上ある塊を出す
 # - mode=words: 経緯語を含むコメント行の件数をファイル別に出す（"件数 TAB パス"）
 # - mode=strip: コメントと空行を除いたコードを出す（変更前後の照合用）
-# - mode=hint: 要目視にする疑いの理由を出す（1 引用符・追えないヒアドキュメント / pct Ruby の % リテラル / bs C 系の行末 \ の //）
+# - mode=hint: 要目視にする疑いの理由を出す（1:行,… 引用符・追えないヒアドキュメント。行は入力の物理行で 20 まで、残りは ;件数 / pct Ruby の % リテラル / bs C 系の行末 \ の //）
 # - mode=del  : 標準入力の unified diff（-U0）の削除行から、保護語（PROT）・セキュリティ語（SEC）の件数と、
 #               SEC の行の "ファイル:行: 検出語" を出す（本文は出さない。未知の形式の認証情報を漏らさないため）
 # 方針: 迷う行はコードとして残す（strip に残れば、変更が照合で見つかる）。
@@ -44,7 +44,7 @@ END {
 function init(  k, part) {
   N = 0; mq = 0; dblk = 0; blk = ""; sd = ""; hd = ""; bt = 0; fence = 0; dt = 0; seen = 0; lastcode = ""
   split("", cg); docok = 0; docdone = 0; pend = 0; depth = 0; cont = 0; jw = 0; jcp = 0; pc = 0; bs = 0; prev = ""; qbad = 0
-  split("", SK); split("", SP); split("", SW); split("", SC); SN = 0; SK[0] = "T"; SP[0] = 0; SW[0] = ""; SC[0] = 0
+  split("", SK); split("", SP); split("", SW); split("", SC); split("", SL); split("", ML); SN = 0; SK[0] = "T"; SP[0] = 0; SW[0] = ""; SC[0] = 0
   fn = (name != "") ? name : FILENAME
   sub(/^\.\//, "", fn)
   k = split(fn, part, "."); ext = tolower(part[k])
@@ -164,7 +164,7 @@ function openq(line,  i, n, c, d, s, p) {
 }
 function after(line) { return substr(line, index(line, "*/") + 2) }
 # sh・bash の文脈追跡。枠（引用符・$( )・${ }・( )・case・[[ ]]・extglob 等）のスタックを行をまたいで持つ。規則は references/sh-scan.md。
-function shpush(k, w) { SN++; SK[SN] = k; SP[SN] = 0; SW[SN] = w; SC[SN] = 0 }
+function shpush(k, w) { SN++; SK[SN] = k; SP[SN] = 0; SW[SN] = w; SC[SN] = 0; SL[SN] = FNR }
 # 枠のスタックに引用符（Q・S・D）があるか。
 function shq(  j) { for (j = 1; j <= SN; j++) if (SK[j] == "Q" || SK[j] == "S" || SK[j] == "D") return 1; return 0 }
 # 引用符の枠を閉じる。行頭から持ち越した引用符が i 文字目で全部閉じたら、その位置を zqp に残す（shqok() が後ろを openq で読む）。
@@ -172,7 +172,7 @@ function qpop(i) { SN--; if (zq0 && !zqp && !shq()) zqp = i }
 # case を含む $( ) を閉じたら要目視にする（case のパターンの ) と $( ) の閉じを取り違え得るため）。
 function shpop(  j) {
   if (SK[SN] == "W") { for (j = SN - 1; j >= 1; j--) if (SK[j] == "C") { SC[j] = 1; break } }
-  else if (SK[SN] == "C" && SC[SN]) mq = 1
+  else if (SK[SN] == "C" && SC[SN]) mqat(SL[SN])
   SN--
 }
 # 行頭の # をコメントにせず、文字列などの中身（V）として残す文脈か。
@@ -340,7 +340,7 @@ function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp) {
     nc = 0
     if (kw) {
       # $( )・( ) の中の function は要目視（中の case を追わず、パターンの ) で枠を閉じ損ね得る）
-      if (zcp && w == "function") { for (j = 1; j <= SN; j++) if (SK[j] == "C" || SK[j] == "G") { mq = 1; break } }
+      if (zcp && w == "function") { for (j = 1; j <= SN; j++) if (SK[j] == "C" || SK[j] == "G") { mqat(FNR); break } }
       else if (zcp && w == "[[") shpush("K", "")
       else if (zcp && w == "case") shpush("W", "i")
       else if (t == "W" && SW[SN] == "i" && w == "in") SW[SN] = "s"
@@ -351,8 +351,8 @@ function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp) {
     zcp = nc; zlw = w
   }
   if (zh && SN < zhm) zhm = SN
-  for (j = 1; j <= SN; j++) if (SK[j] == "E" || SK[j] == "X") { mq = 1; break }
-  if (zlu) mq = 1
+  for (j = 1; j <= SN; j++) if (SK[j] == "E" || SK[j] == "X") { mqat(SL[j]); break }
+  if (zlu) mqat(FNR)
   return zo
 }
 # i 文字目からの (( が算術と確定すれば、閉じの )) の 2 文字目の位置を返す。違えば 0。許す文字だけで行末に達したら -1（行をまたぐ算術の疑い）。
@@ -372,15 +372,15 @@ function arith(line, i, f,  j, n, c, d) {
 # ヒアドキュメントの開始を h から探す。見つかれば終端語を hd に入れて 1 を返す。追えない形は要目視（mq）にする。
 function hdscan(h,  w, nx, q, t, nh) {
   t = h; gsub(/<<</, "", t); nh = cnt(t, "<<")
-  if (nh >= 2) mq = 1
+  if (nh >= 2) mqat(FNR)
   if (nh >= 1 && match(h, /(^|[^<])<<-?[[:space:]]*["'\\]?[A-Za-z_][A-Za-z0-9_]*/)) {
     w = substr(h, RSTART, RLENGTH); nx = substr(h, RSTART + RLENGTH, 1); hdtab = (w ~ /<<-/)
     q = (w ~ /<<-?[[:space:]]*'/) ? "'" : (w ~ /<<-?[[:space:]]*"/) ? "\"" : ""
     sub(/^[^<]?<<-?[[:space:]]*["'\\]?/, "", w); hd = w
-    if (q != "") { if (nx != q) mq = 1 } else if (nx != "" && nx !~ /^[[:space:];|&<>)]$/) mq = 1
+    if (q != "") { if (nx != q) mqat(FNR) } else if (nx != "" && nx !~ /^[[:space:];|&<>)]$/) mqat(FNR)
     return 1
   }
-  if (nh >= 1 && t !~ /\(\(/) mq = 1
+  if (nh >= 1 && t !~ /\(\(/) mqat(FNR)
   return 0
 }
 # コード行の後続追跡（引用符・ヒアドキュメント・バッククォート）。継続行（V）にも同じ追跡を適用する。
@@ -391,10 +391,10 @@ function trk(line,  h, oq) {
   oq = openq(line)
   if (sh) {
     h = shscan(line); if (!hdscan(h) && zlu) hdscan(line)
-    if (hd != "" && hdlate()) mq = 1
-    if (!shqok(line, oq) && oq) mq = 1
+    if (hd != "" && hdlate()) mqat(FNR)
+    if (!shqok(line, oq) && oq) mqat(FNR)
   }
-  else if (oq) mq = 1
+  else if (oq) mqat(FNR)
   if (tick && ticks(line) % 2 == 1) bt = 1
 }
 # sh: ヒアドキュメントを始めた行で、<< を通ってから行末までの最も浅い位置（zhm）より上に、語の中の枠
@@ -476,10 +476,19 @@ function classify(line,  w, m, lead, t, nh, nx, q) {
   trk(line)
 }
 function iscomment(c) { return c == "M" || c == "P" }
+# 要目視（mq）を立て、hint に出す行（ファイル内の物理行）を ML に記録する。
+function mqat(n) { mq = 1; ML[n] = 1 }
+# hint の 1 の行。記録した行を昇順に 20 行まで並べ、残りは件数だけ付ける。並べる行が無ければ 1 だけにする。
+function mqlines(  i, c, s) {
+  c = 0; s = ""
+  for (i = 1; i <= N; i++) if (i in ML) { c++; if (c <= 20) s = s ((c > 1) ? "," : "") i }
+  if (s == "") return "1"
+  return "1:" s ((c > 20) ? ";" (c - 20) : "")
+}
 # 1 ファイル分を出力する。コメントの塊（M と P の連続）ごとに、保護するかを決める。
 function fin(  i, j, k, first, hp, gen, rp, cp, prot, n, lim, kind, ids, hc, t) {
-  if (sh && SN > 0) mq = 1
-  if (mode == "hint") { if (mq) print "1"; if (pc) print "pct"; if (bs) print "bs"; return }
+  if (sh && SN > 0) mqat(SL[1])
+  if (mode == "hint") { if (mq) print mqlines(); if (pc) print "pct"; if (bs) print "bs"; return }
   first = N + 1
   for (i = 1; i <= N; i++) {
     if (cls[i] == "C" && txt[i] ~ /^(#!|<\?php)/) continue
