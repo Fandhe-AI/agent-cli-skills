@@ -380,8 +380,20 @@ for (const bash of BASHES) {
       assert.match(r.stdout, /コード行に差分がある/)
     })
 
-    it('sh: 複数行の引用符があるファイルのコメント削除は OK 単独にならない（要目視 3）', () => {
-      const r = verify(bash, { 'src/a.sh': "# 経緯\nx='\n# old\n'\necho \"$x\"\n" }, (root) => write(root, 'src/a.sh', "x='\n# old\n'\necho \"$x\"\n"))
+    // #1121: 中の行は照合に乗る（上のテスト）ので、引用符の外のコメントの整理は要目視にしない。
+    for (const [where, base, edited] of [
+      ['前', "# 経緯\nx='\n# old\n'\necho \"$x\"\n", "x='\n# old\n'\necho \"$x\"\n"],
+      ['後', "x='\n# in\n'\necho \"$x\"\n# 経緯\n", "x='\n# in\n'\necho \"$x\"\n"],
+    ]) {
+      it(`sh: 複数行の引用符の${where}のコメント削除は OK`, () => {
+        const r = verify(bash, { 'src/a.sh': base }, (root) => write(root, 'src/a.sh', edited))
+        assert.equal(r.status, 0, r.stdout + r.stderr)
+        assert.match(last(r), /^検証 OK/)
+      })
+    }
+
+    it('sh: openq と状態機械が食い違う行のあるファイルのコメント削除は OK 単独にならない（要目視 3）', () => {
+      const r = verify(bash, { 'src/a.sh': "# 経緯\necho $'it\\'s'\n" }, (root) => write(root, 'src/a.sh', "echo $'it\\'s'\n"))
       assert.equal(r.status, 3, r.stdout)
       assert.match(r.stdout, /複数行文字列・ヒアドキュメントの疑い/)
       assert.doesNotMatch(last(r), /^検証 OK/)

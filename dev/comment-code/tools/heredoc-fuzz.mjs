@@ -5,13 +5,14 @@
 // ラベルの付け方（#1112 と同じ）: `f() { … }` に包んで bash -n を通し、本文の行を `)(` にしても通り（読まれない行）、
 //       終端語を変えると通らなければヒアドキュメント、通れば文字列の中身、通らなければコードの行（コメントとして落ちてよい）。
 //       bash は /bin/bash と PATH の bash の実体ごとに判定し、どれか 1 つでもヒアドキュメントなら本物として扱う。
+//       --target quote は本文の行を複数行の引用符の中に置く（#1121。終端語が無いので、読まれない行は文字列の中身になる）。
 // 数える指標（awk の実装ごと・seed ごと）:
 //   failOpen  本物（ヒアドキュメント・文字列）の本文を strip で落とし、かつ hint が空。0 件が条件
 //   dropHint  本物の本文を落とすが hint が 1 などで要目視になる
 //   falseNG   コードの行（コメント）を strip が残す。偽の要目視で、少ないほどよい
 //   regress   --base の awk が本文を残し、--script の awk が落とす（hint の有無は failOpen で別に見る）
 // 使い方: node heredoc-fuzz.mjs [--seeds 21,22,23] [--count 15000] [--awk awk,gawk,mawk] [--script <awk>] [--base <awk>]
-//         [--show N] [--emit-corpus <json> --corpus-size N] [--jobs N]
+//         [--show N] [--emit-corpus <json> --corpus-size N] [--jobs N] [--target heredoc|quote]
 // 終了コード: 0 failOpen が 0 件 / 1 failOpen がある / 2 使い方の誤り・実行の失敗（awk の非 0 終了と signal 終了・起動失敗は集計せず stderr に診断を出して中止）
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, realpathSync, writeFileSync } from 'node:fs'
@@ -23,7 +24,7 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_SCRIPT = resolve(HERE, '..', '..', '..', 'skills', 'comment-code', 'scripts', 'comment-scan.awk')
 
 function parseArgs(argv) {
-  const o = { seeds: [21, 22, 23], count: 15000, awks: ['awk', 'gawk', 'mawk'], script: DEFAULT_SCRIPT, base: null, show: 0, emit: null, corpusSize: 150, jobs: Math.max(2, Math.min(8, cpus().length)) }
+  const o = { seeds: [21, 22, 23], count: 15000, awks: ['awk', 'gawk', 'mawk'], script: DEFAULT_SCRIPT, base: null, show: 0, emit: null, corpusSize: 150, target: 'heredoc', jobs: Math.max(2, Math.min(8, cpus().length)) }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], v = argv[i + 1]
     const need = () => { if (v === undefined) die(`${a} に値が要る`); i++; return v }
@@ -36,6 +37,7 @@ function parseArgs(argv) {
     else if (a === '--emit-corpus') o.emit = resolve(need())
     else if (a === '--corpus-size') o.corpusSize = Number(need())
     else if (a === '--jobs') o.jobs = Number(need())
+    else if (a === '--target') o.target = need()
     else die(`未知の引数: ${a}`)
   }
   const posInt = (n) => Number.isInteger(n) && n > 0
@@ -43,6 +45,7 @@ function parseArgs(argv) {
     die('--seeds は整数、--count・--jobs・--corpus-size は正の整数')
   }
   if (!Number.isInteger(o.show) || o.show < 0) die('--show は 0 以上の整数')
+  if (!['heredoc', 'quote'].includes(o.target)) die('--target は heredoc か quote')
   for (const f of [o.script, o.base]) if (f && !existsSync(f)) die(`${f} が無い`)
   return o
 }
@@ -119,6 +122,58 @@ function gen(r) {
   return out.join('\n') + '\n'
 }
 
+// --target quote（#1121）: 本文の行 `# in` を複数行の引用符の中に置く。[開く行…, 閉じる行…]（`# in` はその間）。
+const QCORE = [
+  ["x='", "'"], ["x='a", "b'"], ['x="a', 'b"'], ["x=$'a", "'"], ['x="$(echo "', '")"'], ["x=${y:-'a", "'}"], ['x="${y:-a', 'b}"'],
+  ["x=`echo 'a", "'`"], ["jq -r '", ".a' \"$f\""], ["x=\"$(jq -r '", ".a')\""], ['echo "it\'s', '"'], ["x='it\"s", "'"],
+  ["f() { echo '", "'; }"], ["[[ $x == 'a", "' ]]"], ["case $v in a) echo '", "';; esac"], ["x=(a 'b", "c')"], ["echo @(a|'b", "c')"],
+  [['echo a \\', "  'x"], ["'"]], [["x='a"], ["'; y='b", "c'"]], [['x="a'], ['b"; echo \'c\'']], [["x='a"], ["' # don't"]],
+  [["x='a"], ["';# don't"]], [["x='a"], ["' && echo $'b' # it's"]], [["x='a"], ["'\"b", 'c"']], [["x=\"$(echo 'a"], ["')\" # c"]],
+  // ヒアドキュメントの開始行で << より後ろの枠が残る形。`# in` は枠を閉じた後の本物の本文
+  ...['"$(echo a|b)"', '"${x:-$(echo a|b)}"', '"`echo a|b`"', '"$(echo $(echo a|b))"', '$(echo a|b)', '${x:-$(echo a|b)}', '`echo a|b`',
+    '$(echo $(echo a|b))', '<(echo a|b)', "'a|b'", '"a|b"'].map((w) => { const [a, b] = w.split('|'); return [[`cat <<EOH ${a}`, 'EOH', b], ['EOH']] }),
+  // 関数定義の中の case（状態機械は case と読まず、パターンの ) で $( を閉じ損ねる）
+  [["x=\"$(function f { case $v in a) echo 'a"], ["';; esac; }; f)\""]], [['x="$(function f { case $v in a) echo "a'], ['";; esac; }; f)"']],
+]
+// 状態機械と openq が同じ向きに誤り得る行（bash はコメントと読む #・$' の後ろの語頭の #・$( の直後の #）と、その対照。
+const ADV = [
+  "echo a;# don't", "echo a&# it's", "x=1;# it's", "echo $'a' # it's", "echo $'a\\'b' # it's", 'echo "a" #it\'s', "echo a#b'c'",
+  "echo ${x#*'a'}", "echo \\# it's'", "(echo a)# it's", "echo it's'", "echo \"it's\" # don't", "echo $'it\\'s'", "echo 'a'\\''b'",
+]
+const ADV_MULTI = [
+  ["x=$(# it's", 'echo a', ')'], ["(# it's", 'echo a)'], ['x="$(echo a;# it\'s', ')"'], ['echo a \\', "# it's"],
+  // ヒアドキュメントの開始行が枠（引用符・$( )・${ }・バッククォート・<( )）の内側で終わる形（bash は枠を閉じてから本文に入る）
+  ["cat <<EOH 'a", "b'", 'body', 'EOH'], ['cat <<EOH "a', 'b"', 'body', 'EOH'], ["cat <<EOH $'a", "b'", 'EOH'], ['cat <<EOH ${x:-a', 'b}', 'EOH'],
+  ['cat <<EOH "$(echo a', 'EOH', 'b)"', 'body', 'EOH'], ['cat <<EOH "${x:-$(echo a', 'EOH', 'b)}"', 'body', 'EOH'],
+  ['cat <<EOH "`echo a', 'EOH', 'b`"', 'body', 'EOH'], ['cat <<EOH "$(echo $(echo a', 'EOH', 'b))"', 'body', 'EOH'],
+  ['cat <<EOH $(echo a', 'EOH', 'b)', "it's", 'EOH'], ['cat <<EOH "$(echo a', 'EOH', 'b)"', "it's", 'EOH'], ['cat <<EOH `echo a', 'EOH', 'b`', "it's", 'EOH'],
+  ['cat <<EOH <(echo a', 'EOH', 'b)', "it's", 'EOH'],
+  // 関数定義の中の case で $( を閉じ損ねる形
+  ["x=\"$(function f { case $v in a) echo b;; esac; } # it's", 'f)"'], ["x=$(function f { case $v in a) echo b;; esac; } # it's", 'f)'],
+]
+const QWRAP = [['', ''], ['x="$(', ')"'], ['(', ')'], ['{', '}'], ['if :; then', 'fi'], ['x=$(', ')'], ['for i in a; do', 'done']]
+
+function genQuote(r) {
+  const w = () => WORD(r)
+  const side = () => {
+    const out = []
+    for (let i = Math.floor(r() * 3); i > 0; i--) {
+      const k = r()
+      if (k < 0.45) out.push(pick(r, ADV))
+      else if (k < 0.6) out.push(...pick(r, ADV_MULTI))
+      else if (k < 0.8) out.push(pick(r, POISON))
+      else out.push(pick(r, SINGLE)(w).replaceAll(SLOT, 'x'))
+    }
+    return out
+  }
+  const [o, c] = pick(r, QCORE)
+  const core = [...[o].flat(), '# in', ...[c].flat()]
+  const [pre, post] = pick(r, QWRAP)
+  const mid = [...side(), ...core, ...side()]
+  const body = pre ? [pre, ...mid, post] : mid
+  return ['y=1', ...body].join('\n') + '\n'
+}
+
 // ---- 実行 ----
 function exec(bin, args, input) {
   return new Promise((res) => {
@@ -178,7 +233,7 @@ async function main() {
   if (bashes.length === 0) die('bash が見つからない')
   const awks = []
   for (const name of o.awks) {
-    const r = spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' })
+    const r = spawnSync('sh', ['-c', 'command -v "$1"', 'sh', name], { encoding: 'utf8' })
     if (r.status !== 0) { console.error(`注意: ${name} が無いので省く`); continue }
     awks.push({ name, bin: r.stdout.trim() })
   }
@@ -202,7 +257,8 @@ async function main() {
     const r = mulberry32(seed)
     const srcs = []
     const dup = new Set()
-    for (let i = 0; i < o.count; i++) { const s = gen(r); if (!dup.has(s)) { dup.add(s); srcs.push(s) } }
+    const generate = o.target === 'quote' ? genQuote : gen
+    for (let i = 0; i < o.count; i++) { const s = generate(r); if (!dup.has(s)) { dup.add(s); srcs.push(s) } }
     const labels = await pool(srcs, o.jobs, (s) => label(bashes, s))
     const items = srcs.map((src, i) => ({ id: `s${seed}-${i}`, src, lab: labels[i] })).filter((x) => x.lab)
     const tally = { generated: srcs.length, valid: items.length, heredoc: 0, string: 0, code: 0, split: 0 }

@@ -281,9 +281,11 @@ describe('strip: コードとして残す行（fail-closed）', () => {
 
 describe('hint: 複数行の引用符・追えないヒアドキュメント', () => {
   const hint = (input) => awk('hint', 'a.sh', input)
-  it('引用符の内側で終わるコード行があれば 1 を出す', () => {
-    assert.equal(hint("x='\n# old\n'\n"), '1\n')
-    assert.equal(hint('x="a\n# old\nb"\n'), '1\n')
+  it('sh: 複数行の引用符は枠を持ち越して中の行を strip に残すので、hint は出さない（#1121）', () => {
+    assert.equal(hint("x='\n# old\n'\n"), '')
+    assert.equal(hint('x="a\n# old\nb"\n'), '')
+    assert.equal(strip('a.sh', "x='\n# old\n'\n"), "x='\n# old\n'\n")
+    assert.equal(strip('a.sh', 'x="a\n# old\nb"\n'), 'x="a\n# old\nb"\n')
   })
   it('rb・php・js の引用符をまたぐ文字列', () => {
     assert.equal(awk('hint', 'a.rb', "x = 'a\n# old\nb'\n"), '1\n')
