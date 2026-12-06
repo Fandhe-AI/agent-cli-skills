@@ -91,6 +91,8 @@ const MULTI = [
   () => ['(', 'echo a', `) && echo @( #b) ${SLOT}`], () => [`x=$(cat ${SLOT}`, ')'], () => [`x="$(cat ${SLOT}`, ')"'], () => [`x="$( (cat ${SLOT}`, ') )"'],
   () => [`echo "\${x:-"a # b"}" ${SLOT}`], () => ['echo "a`echo b`" ' + SLOT], () => [`echo a\\\\ ${SLOT}`], () => [`echo a\\ ${SLOT}`], () => ['echo a\\\\ \\', `# c ${SLOT}`],
   () => [`x="a`, `# c ${SLOT} d"`], () => ["x='a", `# c ${SLOT} d'`], () => [`echo "$(echo a)" ${SLOT}`, 'echo "$(echo a)" ${x}'],
+  // 空白の後の継続: 次の行頭の語は引数（case・[[ をコマンドの位置と読まない）
+  () => ['echo foo \\', `case ${SLOT}`], () => ['echo foo \\', `  [[ ${SLOT}`], () => ['echo a \\', 'b \\', `for ${SLOT}`], () => ['x=$(echo foo \\', `case ${SLOT}`, ')'],
 ]
 // 状態を追えなくなりやすい行（main では shu が立つ形）。先頭に 0〜2 行置いて、固着してから本物の開始が来る形を作る。
 const POISON = ['echo "`date`"', 'echo `date`', 'x=$(case $v in a) echo b;; esac)', "echo $'a'", 'echo ${x:-"a"}', 'echo ${x:-$y}', '((x=1))', 'echo @(a|b)', 'echo ${x:-$y} # c', "echo \"`date`\" # c", ': $((1<<2))']

@@ -1,6 +1,6 @@
-// comment-scan-sh.test.mjs — sh・bash の文脈追跡（comment-scan.awk の shcode・trk）の再現テスト（#1118）。
-// 契約: 状態機械への置き換え（#1118 の PR B）の前後で変えてはならない出力を、main の挙動のまま固定する。
-// todo は main で誤る既知の形（Bugbot の 7 件と、局所化・#1101 類型の新しい期待）で、PR B が通常のテストへ戻す。
+// comment-scan-sh.test.mjs — sh・bash の文脈追跡（comment-scan.awk の shscan。規則は references/sh-scan.md）の回帰テスト（#1118）。
+// 契約: 追跡不能を後続の行へ持ち越さず（固着しない）、本物のヒアドキュメントの本文を strip で落として hint も空にする形（fail-open）を作らない。
+// 再現（Bugbot の 7 件と、局所化・#1101 類型）の期待は、状態機械への置き換えの前後で変えていない。
 // 判定は awk の実装ごと（PATH の awk・gawk・mawk のうち見つかったもの）に流し、実装間で出力が一致することも見る。
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -12,7 +12,6 @@ import { SCRIPTS, REPO, BASHES, baseEnv, cleanup } from './lib/harness.mjs'
 after(cleanup)
 const AWK = join(SCRIPTS, 'comment-scan.awk')
 const CORPUS = join(REPO, 'dev', 'comment-code', 'tests', 'fixtures', 'sh-corpus', 'corpus.json')
-const TODO = { todo: '#1118 PR B（状態機械）で通常のテストへ戻す' }
 
 // 見つかった awk 実装。同じ実体は 1 つにまとめる（ubuntu の awk は mawk へのリンク）。
 function findAwks() {
@@ -48,7 +47,7 @@ const SH = 'a.sh'
 // [名前, 入力, 期待する strip, 期待する hint]
 const REPRO = [
   ['1: $( ) を閉じた後の "…<<EOF…"', `x=$(echo a); echo "a <<EOF b"\n# c1\n${PROBE}`, `x=$(echo a); echo "a <<EOF b"\n${TAIL}`, ''],
-  ['1\': $( ) の後の "${z} <<EOF"（main は hint 1 を出す）', `x=$(echo a); y="\${z} <<EOF"\n# c1\n${PROBE}`, `x=$(echo a); y="\${z} <<EOF"\n${TAIL}`, ''],
+  ['1\': $( ) の後の "${z} <<EOF"（hint は空）', `x=$(echo a); y="\${z} <<EOF"\n# c1\n${PROBE}`, `x=$(echo a); y="\${z} <<EOF"\n${TAIL}`, ''],
   ['1\'\': "a$b <<EOF"（同上）', `echo "a$b <<EOF"\n# c1\n${PROBE}`, `echo "a$b <<EOF"\n${TAIL}`, ''],
   ['2: [[ の中の # はコメント', `[[ $x == a # c <<EOF\n]]\n# c1\n${PROBE}`, `[[ $x == a # c <<EOF\n]]\n${TAIL}`, ''],
   ['3: $ を含む "…<<EOF…"', `echo "v=$x <<EOF y"\n# c1\n${PROBE}`, `echo "v=$x <<EOF y"\n${TAIL}`, ''],
@@ -65,8 +64,8 @@ const REPRO = [
   ['7: for の算術の << を終端語にしない', `{ for ((i=0;i<1<<EOF;i++)); do :; done; }\n# c1\n${PROBE}`, `{ for ((i=0;i<1<<EOF;i++)); do :; done; }\n${TAIL}`, ''],
 ]
 
-// 以前の Bugbot 指摘（#1100・#1112）と #1101 の許容類型のうち、main が既に正しい形。PR B の後も変えない。
-// hint が null の行は strip だけを固定する（main の hint 1 は中に case の語がある $( ) の閉じの保守側で、B の互換規則で変わり得る）。
+// 以前の Bugbot 指摘（#1100・#1112）と #1101 の許容類型のうち、状態機械への置き換え前から正しかった形。変えない。
+// hint が null の行は strip だけを固定する（hint 1 は中に case の語がある $( ) の閉じの保守側の規則による）。
 const PINNED = [
   ['#1100: $((…)) を含む for の算術', `for ((i=0; i<$((1<<n)); i++)); do :; done\n# c1\n${PROBE}`, `for ((i=0; i<$((1<<n)); i++)); do :; done\n${TAIL}`, ''],
   ['#1100: [[ ]] の後の行末コメント', `[[ a == a ]] # x <<EOF\n# c1\n${PROBE}`, `[[ a == a ]] # x <<EOF\n${TAIL}`, ''],
@@ -75,7 +74,7 @@ const PINNED = [
   ...[
     ['&& for', ': && for ((i=0;i<1<<n;i++)); do :; done'],
     ['$(for', 'x=$(for ((i=0;i<1<<n;i++)); do :; done)'],
-  ].map(([n, line]) => [`6 の前置き: ${n}（main は既に正しい）`, `${line}\n# c1\n${PROBE}`, `${line}\n${TAIL}`, '']),
+  ].map(([n, line]) => [`6 の前置き: ${n}（置き換え前から正しい）`, `${line}\n# c1\n${PROBE}`, `${line}\n${TAIL}`, '']),
   ['語の途中の for は前置きに限らず従来どおり（x=1;for）', `x=1;for ((i=0;i<1<<n;i++)); do :; done\n# c1\n${PROBE}`, `x=1;for ((i=0;i<1<<n;i++)); do :; done\n${TAIL}`, ''],
   ['#1112: case の語を含む $( ) の後の本物のヒアドキュメント', 'x=$(echo case); cat <<EOF # 1 << k\n# in\nEOF\n# c\ny\n', 'x=$(echo case); cat <<EOF # 1 << k\n# in\nEOF\ny\n', null],
   ['#1112: 対応の無い ) の後でも中和済みの << が終端語を奪わない', "case $v in a) echo 'a <<X'; cat <<EOF\n# in\nEOF\n;; esac\n# c\ny\n", "case $v in a) echo 'a <<X'; cat <<EOF\n# in\nEOF\n;; esac\ny\n", ''],
@@ -95,6 +94,26 @@ const REAL = [
   'case $v in a) cat <<EOF\n# in\nEOF\n;; esac\n',
 ]
 
+// 空白の後の行継続（引数の途中）。次の行頭の語はコマンドの位置ではないので、case・[[ 等も引数で、<<EOF は本物の開始。本文は残り、hint は空。
+// bash では `echo foo \<改行>case <<EOF` は `echo foo case <<EOF` と同じ（#1118・Bugbot）。
+const CONT = [
+  ['空白の後の継続 + case', 'echo foo \\\ncase <<EOF\n# in\nEOF\n'],
+  ['TAB の後の継続 + case', 'echo foo\t\\\ncase <<EOF\n# in\nEOF\n'],
+  ['次の行が字下げされた case', 'echo foo \\\n  case <<EOF\n# in\nEOF\n'],
+  ['複数行の継続 + case', 'echo a \\\n  b \\\n  case <<EOF\n# in\nEOF\n'],
+  ['空白だけの継続行をはさむ + case', 'echo a \\\n\\\ncase <<EOF\n# in\nEOF\n'],
+  ['$( ) の中の継続 + case', 'x=$(echo foo \\\ncase <<EOF\n# in\nEOF\n)\n'],
+  ...['[[', 'for', 'select', 'if', 'while', 'until', '{', '!', 'then', 'time'].map((k) => [`空白の後の継続 + ${k}`, `echo foo \\\n${k} <<EOF\n# in\nEOF\n`]),
+  ['空白なしの継続 + case（語の続き）', 'echo foo\\\ncase <<EOF\n# in\nEOF\n'],
+  ['継続の次がコメント行で、その次の行は新しいコマンド', 'echo foo \\\n# c\ncat <<EOF\n# in\nEOF\n'],
+]
+// 継続の前がコマンドの位置なら、次の行頭もコマンドの位置のまま（持ち越しの対照。本物の case）。
+const CONT_CP = [
+  ['&& の後の継続 + case', 'true && \\\ncase $v in a) cat <<EOF\n# in\nEOF\n;; esac\n'],
+  ['if の後の継続 + case', 'if \\\ncase $v in a) cat <<EOF\n# in\nEOF\n;; esac\nthen :; fi\n'],
+  ['; の後の継続 + case', 'true; \\\ncase $v in a) cat <<EOF\n# in\nEOF\n;; esac\n'],
+]
+
 describe('sh の文脈追跡（comment-scan.awk）', () => {
   const outputs = new Map()
   for (const impl of IMPLS) {
@@ -107,43 +126,61 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
     const hint = (input) => run('hint', SH, input)
 
     describe(`${impl.name}`, () => {
-      describe('#1118 の再現（main は誤る。PR B で正しい strip と空の hint にする）', () => {
+      describe('#1118 の再現（正しい strip と空の hint）', () => {
         for (const [name, input, expStrip, expHint] of REPRO) {
-          it(name, TODO, () => {
+          it(name, () => {
             assert.equal(strip(input), expStrip)
             assert.equal(hint(input), expHint)
           })
         }
       })
 
-      describe('局所化と #1101 類型の新しい期待（main は固着・見落としのまま）', () => {
-        it('曖昧な (( の 2 行後でも固着しない。その行は hint 1', TODO, () => {
+      describe('空白の後の行継続は、次の行頭をコマンドの位置にしない（#1118・Bugbot）', () => {
+        for (const [name, input] of CONT) {
+          it(name, () => {
+            assert.match(strip(`${input}# c\ny\n`), /\n# in\nEOF\n/)
+            assert.equal(hint(input), '')
+          })
+        }
+        it('継続の前に # が付く行（コメントの中の \\ は継続ではない）は、次の行をコマンドの位置のまま読む', () => {
+          assert.match(strip('echo foo # c \\\ncase $v in a) cat <<EOF\n# in\nEOF\n;; esac\n# c\ny\n'), /\n# in\nEOF\n/)
+        })
+        for (const [name, input] of CONT_CP) {
+          it(`持ち越し: ${name}`, () => {
+            assert.match(strip(`${input}# c\ny\n`), /\n# in\nEOF\n/)
+            assert.equal(hint(input), '')
+          })
+        }
+      })
+
+      describe('局所化と #1101 類型の期待（判定不能は行の中だけ。固着しない）', () => {
+        it('曖昧な (( の 2 行後でも固着しない。その行は hint 1', () => {
           const input = `(( x = 1 +\n2 ))\n# c1\n${PROBE}`
           assert.equal(strip(input), `(( x = 1 +\n2 ))\n${TAIL}`)
           assert.equal(hint(input), '1\n')
         })
-        it('case の行末コメントは、コメントとして切る（#1101 の許容類型の精度向上）', TODO, () => {
+        it('case の行末コメントは、コメントとして切る（#1101 の許容類型の精度向上）', () => {
           assert.equal(strip(`case $x in a) echo # 1 << k\n# c1\n${PROBE}`), `case $x in a) echo # 1 << k\n${TAIL}`)
         })
-        it('持ち越した extglob の中の行頭 # は行ごとコメントにせず、本文を残す。hint は 1', TODO, () => {
+        it('持ち越した extglob の中の行頭 # は行ごとコメントにせず、本文を残す。hint は 1', () => {
           const input = 'echo !(a|\n#c) <<EOF\n# in\nEOF\n# c\ny\n'
           assert.equal(strip(input), 'echo !(a|\n#c) <<EOF\n# in\nEOF\ny\n')
           assert.equal(hint(input), '1\n')
         })
       })
 
-      describe('main の fail-open（固着の後の複数行 extglob。ヒアドキュメントの本文を落とし、hint も空）', () => {
-        it('実例: バッククォートの行で shu が立った後の `echo @(a|` の次の行頭 # は、本文を落とさず hint 1', TODO, () => {
+      describe('固着の後の複数行 extglob（本文を落とさず hint 1。以前は本文を落とし、hint も空だった）', () => {
+        it('実例: バッククォートの行の後の `echo @(a|` の次の行頭 # は、本文を落とさず hint 1', () => {
           const input = 'echo "`date`"\necho @(a|\n#c) <<EOF\n# in\nEOF\n# c\ny\n'
           assert.ok(strip(input).includes('\n# in\nEOF\n'))
           assert.equal(hint(input), '1\n')
         })
-        it('対照: 固着が無い同じ形は main でも hint 1（本文は strip では落ちる。#1101 の許容類型）', () => {
+        it('対照: 前の行にバッククォートが無い同じ形も hint 1（#1101 の許容類型）', () => {
           assert.equal(hint('echo a\necho @(a|\n#c) <<EOF\n# in\nEOF\n# c\ny\n'), '1\n')
         })
       })
 
-      describe('main の挙動の固定（PR B の後も変えない）', () => {
+      describe('既に正しかった形の固定（状態機械の後も変えない）', () => {
         for (const [name, input, expStrip, expHint] of PINNED) {
           it(name, () => {
             assert.equal(strip(input), expStrip)
@@ -163,6 +200,40 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
         })
       })
 
+      describe('枠のスタックの規則（references/sh-scan.md）', () => {
+        it('複数行の引用符の中は、行頭が # の行も空行も V として残す', () => {
+          assert.equal(strip("x='a\n\n# in\n'\n# c\ny\n"), "x='a\n\n# in\n'\ny\n")
+          assert.equal(strip('x="a\n\n# in\n"\n# c\ny\n'), 'x="a\n\n# in\n"\ny\n')
+        })
+        it('複数行の $( )・サブシェル・配列の中の行頭 # はコメント。閉じた後の # も同じ', () => {
+          assert.equal(strip('x=$(\n# c1\necho a\n)\n# c2\ny\n'), 'x=$(\necho a\n)\ny\n')
+          assert.equal(strip('(\n# c1\necho a\n)\n# c2\ny\n'), '(\necho a\n)\ny\n')
+          assert.equal(strip('a=(\n# c1\nb\n)\n# c2\ny\n'), 'a=(\nb\n)\ny\n')
+        })
+        it('複数行の case はパターンの ) と esac で枠を閉じる。hint は出さない', () => {
+          const input = 'case $v in\n# c1\na|b)\n  echo x # c2 <<EOF\n  ;;\n(c) echo y ;;\n*) : ;;\nesac\n# c3\nz\n'
+          assert.equal(strip(input), 'case $v in\na|b)\n  echo x # c2 <<EOF\n  ;;\n(c) echo y ;;\n*) : ;;\nesac\nz\n')
+          assert.equal(hint(input), '')
+        })
+        it('複数行の [[ ]] の深さ 0 の # はコメント。括弧の中の # は文字で、その行は hint 1', () => {
+          assert.equal(strip('[[ a == b &&\n# c1\n  c == d ]]\n# c2\ny\n'), '[[ a == b &&\n  c == d ]]\ny\n')
+          assert.equal(hint('[[ a =~ ( #|a) ]]\n'), '1\n')
+        })
+        it('開いたままの枠でファイルが終わると hint 1。閉じていれば出さない', () => {
+          assert.equal(hint('x=$(\necho a\n'), '1\n')
+          assert.equal(hint('echo @(a|\n'), '1\n')
+          assert.equal(hint('x=$(\necho a\n)\n'), '')
+        })
+        it('対応の無い ) の行は hint 1。その次の行からは通常どおり追う', () => {
+          const input = 'echo a)\n# c1\n' + PROBE
+          assert.equal(hint(input), '1\n')
+          assert.equal(strip(input), 'echo a)\n' + TAIL)
+        })
+        it('偶数個の \\ の後の行末 \\ は継続ではない（次の行頭の # はコメント）', () => {
+          assert.equal(strip('echo a\\\\\n# c\ny\n'), 'echo a\\\\\ny\n')
+        })
+      })
+
       describe('ラベル付きコーパス（bash の判定結果。fixtures/sh-corpus）', () => {
         const corpus = existsSync(CORPUS) ? JSON.parse(readFileSync(CORPUS, 'utf8')) : null
         it('コーパスがある', () => assert.ok(corpus && corpus.entries.length > 0))
@@ -173,11 +244,11 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
           const input = `${e.src}# c\ny\n`
           return !strip(input).includes('# in\n') && hint(input) === ''
         }
-        it('本物のヒアドキュメント・文字列の本文を strip で落とし、かつ hint も空にする形は、main で既知のもの以外に無い（I1）', () => {
+        it('mainFailOpen の印の無い本物の本文を、strip で落として hint も空にする形は無い（I1）', () => {
           const bad = real.filter((e) => !e.mainFailOpen && failOpen(e)).map((e) => e.id)
           assert.deepEqual(bad, [])
         })
-        it('main で既知の fail-open が 0 件になる', TODO, () => {
+        it('以前の実装で fail-open だった形（mainFailOpen の印）が 0 件になる', () => {
           const bad = real.filter((e) => e.mainFailOpen && failOpen(e)).map((e) => e.id)
           assert.deepEqual(bad, [])
         })
@@ -194,7 +265,7 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
   }
 
   it('再現・固定の入力は、どの bash でも構文として正しい（関数に包んで bash -n）', () => {
-    for (const [name, input] of [...REPRO, ...PINNED]) {
+    for (const [name, input] of [...REPRO, ...PINNED, ...CONT, ...CONT_CP]) {
       for (const bash of BASHES) {
         const r = spawnSync(bash, ['-O', 'extglob', '-n', '-c', `f() {\n${input}}\n`], { encoding: 'utf8', env: baseEnv() })
         assert.equal(r.status, 0, `${bash}: ${name}: ${r.stderr}`)
@@ -205,7 +276,7 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
   it('実装間で出力が一致する（再現・固定の入力の strip・hint）', () => {
     const impls = IMPLS.filter((i) => i.bin)
     if (impls.length < 2) return
-    const inputs = [...REPRO, ...PINNED].map((c) => c[1]).concat(REAL)
+    const inputs = [...REPRO, ...PINNED, ...CONT, ...CONT_CP].map((c) => c[1]).concat(REAL)
     const [base, ...rest] = impls.map((i) => awkOf(i.bin))
     for (const input of inputs) {
       const want = JSON.stringify([base('strip', SH, input), base('hint', SH, input)])

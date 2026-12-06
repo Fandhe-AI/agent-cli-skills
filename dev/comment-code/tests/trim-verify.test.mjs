@@ -374,8 +374,14 @@ for (const bash of BASHES) {
       assert.equal(r.status, 1, r.stdout)
     })
 
-    it('sh: 複数行の引用符の中の `# old` の変更は OK 単独にならない（要目視 3）', () => {
+    it('sh: 複数行の引用符の中の `# old` の変更は NG（文字列の中身はコードとして照合する）', () => {
       const r = verify(bash, { 'src/a.sh': "x='\n# old\n'\necho \"$x\"\n" }, (root) => write(root, 'src/a.sh', "x='\n# new\n'\necho \"$x\"\n"))
+      assert.equal(r.status, 1, r.stdout)
+      assert.match(r.stdout, /コード行に差分がある/)
+    })
+
+    it('sh: 複数行の引用符があるファイルのコメント削除は OK 単独にならない（要目視 3）', () => {
+      const r = verify(bash, { 'src/a.sh': "# 経緯\nx='\n# old\n'\necho \"$x\"\n" }, (root) => write(root, 'src/a.sh', "x='\n# old\n'\necho \"$x\"\n"))
       assert.equal(r.status, 3, r.stdout)
       assert.match(r.stdout, /複数行文字列・ヒアドキュメントの疑い/)
       assert.doesNotMatch(last(r), /^検証 OK/)
