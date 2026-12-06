@@ -614,7 +614,7 @@ open のサブイシューが残っている場合、または受入基準が未
 | `optin-record-verify:#N`（opt-in テスト記録ゲートの観測。Issue #495 / #603） | haiku（転記ミス・例外・取得失敗のときだけ sonnet で 1 回取り直す） | low | `observe-pr.sh --mode optin-record` の封筒の転記のみ（判定は `classifyOptinRecordGate`。観測できなければ全件不合格 = `blocked`） |
 | `optin-record-reverify:#N`（上の観測が合格のときだけの独立な 2 回目。Issue #804） | sonnet（失敗のとき sonnet で 1 回取り直す） | low | 同じコマンドを別の nonce で実行した封筒の転記のみ（1 回目と一致しなければ `blocked`） |
 | `merge:fix-overlap:#N`（同じ行への指摘の連鎖ゲートの観測。Issue #910） | haiku（転記ミス・例外・取得失敗のときだけ sonnet で 1 回取り直す） | low | `observe-pr.sh --mode fix-overlap` の封筒の転記のみ（判定はホストの決定的コード。観測できなければ止めずに進む） |
-| `merge:failed-checks:#N`（base 側の失敗のゲートの観測。monitor が needs-fix で失敗したチェックを申告したときだけ）・`base-red:recheck:#N`（控えの解除の再観測。控えている間だけ。再観測はラン全体で最大 7 回・呼び出しは 20 件ずつに分けて最大 13 回） | haiku（転記ミス・例外・取得失敗のときだけ sonnet で 1 回取り直す） | low | `observe-pr.sh --mode failed-checks` / `--mode base-checks` の封筒の転記のみ（判定はホストの決定的コード。観測できなければ止めずに進む） |
+| `merge:failed-checks:#N`（base 側の失敗のゲートの観測。monitor が needs-fix で失敗したチェックを申告したときだけ）・`base-red:recheck:#N`（控えの解除の再観測。控えている間だけ。再観測はラン全体で最大 7 回・呼び出しは 20 件ずつに分けて最大 14 回） | haiku（転記ミス・例外・取得失敗のときだけ sonnet で 1 回取り直す） | low | `observe-pr.sh --mode failed-checks` / `--mode base-checks` の封筒の転記のみ（判定はホストの決定的コード。観測できなければ止めずに進む） |
 | `merge:policy-paths:#N`（方針パスのゲートの観測。Issue #760） | haiku（転記ミス・例外・取得失敗のときだけ sonnet で 1 回取り直す） | low | `observe-pr.sh --mode policy-paths` の封筒の転記のみ（判定はホストの決定的コード。観測できなければ `blocked`） |
 | `close:#N`（受入基準確認・クローズ） | sonnet | medium | 受入基準確認・クローズ |
 
