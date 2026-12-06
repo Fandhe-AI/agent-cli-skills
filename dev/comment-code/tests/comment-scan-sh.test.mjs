@@ -114,6 +114,27 @@ const CONT_CP = [
   ['; の後の継続 + case', 'true; \\\ncase $v in a) cat <<EOF\n# in\nEOF\n;; esac\n'],
 ]
 
+// 複数行の引用符（#1121）。中の行 `# in` は文字列の中身。枠を行をまたいで持ち越すので strip に残り、変更は照合で NG になる。hint は空。
+const MLQ = [
+  ["'…'", "x='\n# in\n'\n"],
+  ['"…"', 'x="a\n# in\nb"\n'],
+  ["$'…'", "x=$'a\n# in\n'\n"],
+  ['"$( "…" )"', 'x="$(echo "\n# in\n")"\n'],
+  ["${y:-'…'}", "x=${y:-'a\n# in\n'}\n"],
+  ["\"$(jq '…')\"", "x=\"$(jq -r '\n# in\n.a')\"\n"],
+  ["閉じ行で次の引用符を開く（'; y='）", "x='a\n# in\n'; y='b\n# in\n'\n"],
+  ['空白の後の継続行で開く', "echo a \\\n  'x\n# in\n'\n"],
+]
+// 要目視（hint 1）を残す形。openq と状態機械が食い違う行・判定不能の行と、
+// bash がコメントと読む # を状態機械も openq も文字と読む形（両方が同じ向きに誤る。引用符の内外が反転し得る）。
+const MLQ_KEEP = [
+  ["食い違い: $'…' の中の \\'（openq は開いたと読み、状態機械は閉じたと読む）", "echo $'it\\'s'\n"],
+  ["判定不能の行で開く（\"${y:-'…）", "x=\"${y:-'a\n# in\n'}\"\n"],
+  ["メタ文字の直後の #（;#）に ' がある", "echo a;# don't\nx='\n# in\n'\necho b;# don't\n"],
+  ["$' のある行の行末コメントに ' がある", "echo $'a' # it's\nx='\n# in\n'\necho $'b' # it's\n"],
+  ["$( の直後の # に ' がある", "x=$(# it's\necho a\n)\ny='\n# in\n'\n"],
+]
+
 describe('sh の文脈追跡（comment-scan.awk）', () => {
   const outputs = new Map()
   for (const impl of IMPLS) {
@@ -234,6 +255,25 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
         })
       })
 
+      describe('複数行の引用符（#1121。枠を持ち越せる行は要目視にしない）', () => {
+        for (const [name, input] of MLQ) {
+          it(`${name}: 中の行を strip に残し、hint は空`, () => {
+            const ins = (s) => s.split('\n').filter((l) => l === '# in').length
+            const out = strip(`${input}# c\ny\n`)
+            assert.equal(ins(out), ins(input))
+            assert.ok(out.endsWith('\ny\n') && !out.includes('# c\n'), out)
+            assert.equal(hint(input), '')
+          })
+        }
+        it('引用符の外のコメントは落とす', () => {
+          assert.equal(strip("x='\n# in\n'\n# out\ny=1\n"), "x='\n# in\n'\ny=1\n")
+        })
+        for (const [name, input] of MLQ_KEEP) {
+          it(`${name}: hint 1`, () => assert.equal(hint(input), '1\n'))
+        }
+        it('ファイル末尾で閉じない引用符は hint 1', () => assert.equal(hint("x='\n# in\n"), '1\n'))
+      })
+
       describe('ラベル付きコーパス（bash の判定結果。fixtures/sh-corpus）', () => {
         const corpus = existsSync(CORPUS) ? JSON.parse(readFileSync(CORPUS, 'utf8')) : null
         it('コーパスがある', () => assert.ok(corpus && corpus.entries.length > 0))
@@ -265,7 +305,7 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
   }
 
   it('再現・固定の入力は、どの bash でも構文として正しい（関数に包んで bash -n）', () => {
-    for (const [name, input] of [...REPRO, ...PINNED, ...CONT, ...CONT_CP]) {
+    for (const [name, input] of [...REPRO, ...PINNED, ...CONT, ...CONT_CP, ...MLQ, ...MLQ_KEEP]) {
       for (const bash of BASHES) {
         const r = spawnSync(bash, ['-O', 'extglob', '-n', '-c', `f() {\n${input}}\n`], { encoding: 'utf8', env: baseEnv() })
         assert.equal(r.status, 0, `${bash}: ${name}: ${r.stderr}`)

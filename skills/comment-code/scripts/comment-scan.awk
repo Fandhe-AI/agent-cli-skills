@@ -43,7 +43,7 @@ END {
 
 function init(  k, part) {
   N = 0; mq = 0; dblk = 0; blk = ""; sd = ""; hd = ""; bt = 0; fence = 0; dt = 0; seen = 0; lastcode = ""
-  split("", cg); docok = 0; docdone = 0; pend = 0; depth = 0; cont = 0; jw = 0; jcp = 0; pc = 0; bs = 0; prev = ""
+  split("", cg); docok = 0; docdone = 0; pend = 0; depth = 0; cont = 0; jw = 0; jcp = 0; pc = 0; bs = 0; prev = ""; qtr = 0
   split("", SK); split("", SP); split("", SW); split("", SC); SN = 0; SK[0] = "T"; SP[0] = 0; SW[0] = ""; SC[0] = 0
   fn = (name != "") ? name : FILENAME
   sub(/^\.\//, "", fn)
@@ -165,6 +165,10 @@ function openq(line,  i, n, c, d, s, p) {
 function after(line) { return substr(line, index(line, "*/") + 2) }
 # sh・bash の文脈追跡。枠（引用符・$( )・${ }・( )・case・[[ ]]・extglob 等）のスタックを行をまたいで持つ。規則は references/sh-scan.md。
 function shpush(k, w) { SN++; SK[SN] = k; SP[SN] = 0; SW[SN] = w; SC[SN] = 0 }
+# 枠のスタックに引用符（Q・S・D）があるか。
+function shq(  j) { for (j = 1; j <= SN; j++) if (SK[j] == "Q" || SK[j] == "S" || SK[j] == "D") return 1; return 0 }
+# 引用符の枠を閉じる。行頭から持ち越した引用符が i 文字目で全部閉じたら、その位置を zqp に残す（shqok() が後ろを openq で読む）。
+function qpop(i) { SN--; if (zq0 && !zqp && !shq()) zqp = i }
 # case を含む $( ) を閉じたら要目視にする（case のパターンの ) と $( ) の閉じを取り違え得るため）。
 function shpop(  j) {
   if (SK[SN] == "W") { for (j = SN - 1; j >= 1; j--) if (SK[j] == "C") { SC[j] = 1; break } }
@@ -199,7 +203,7 @@ function shdollar(line, i, t,  d, r) {
 # cont・jw・jcp（行継続）と mq（判定不能・開いたままの extglob と (( ）を更新する。判定不能の行は zlu が立つ。
 # jw は継続の種別（1 語の途中・2 $ の直後・3 空白の後）。3 のときだけ jcp（行末のコマンドの位置）を次の行頭へ持ち越す。
 function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp) {
-  n = length(line); zo = ""; zlu = 0; znc = 0; zpd = 0; zlw = ""
+  n = length(line); zo = ""; zlu = 0; znc = 0; zpd = 0; zlw = ""; zch = 0; zq0 = shq(); zqp = 0
   pj = cont ? jw : 0; pcp = jcp; cont = 0; jw = 0; jcp = 0
   t = SK[SN]; zws = 1; zbw = 1; zcp = 0
   if (pj == 3) zcp = pcp
@@ -209,18 +213,18 @@ function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp) {
     c = substr(line, i, 1); t = SK[SN]; pd = zpd; zpd = 0
     if (t == "S") {
       zo = zo nl(c)
-      if (c == "'") { SN--; zws = 0; zbw = 0; zcp = 0; zlw = "" }
+      if (c == "'") { qpop(i); zws = 0; zbw = 0; zcp = 0; zlw = "" }
       continue
     }
     if (t == "D") {
       if (c == "\\") { zo = zo c nl(substr(line, i + 1, 1)); i++; continue }
       zo = zo nl(c)
-      if (c == "'") { SN--; zws = 0; zbw = 0; zcp = 0; zlw = "" }
+      if (c == "'") { qpop(i); zws = 0; zbw = 0; zcp = 0; zlw = "" }
       continue
     }
     if (t == "Q") {
       if (c == "\\") { zo = zo c nl(substr(line, i + 1, 1)); i++; continue }
-      if (c == "\"") { SN--; zo = zo c; zws = 0; zbw = 0; zcp = 0; zlw = ""; continue }
+      if (c == "\"") { qpop(i); zo = zo c; zws = 0; zbw = 0; zcp = 0; zlw = ""; continue }
       if (c == "$" && (j = shdollar(line, i, t))) { i = j; continue }
       if (c == "`") shpush("B", "")
       zo = zo nl(c); continue
@@ -285,6 +289,8 @@ function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp) {
       i++; zws = 0; zbw = 0; zcp = 0; zlw = ""; continue
     }
     if (c == " " || c == "\t") { zo = zo c; zws = 1; zbw = 1; continue }
+    # bash がコメントと読み得る #（;# 等のメタ文字の直後・$' の後ろの語頭）を文字として読んだ行は zch を立てる。
+    if (c == "#" && ((zws && znc) || (!zws && i > 1 && index(";&|()<>", substr(line, i - 1, 1))))) zch = 1
     if (c == "#" && zws && !znc) {
       if (SP[SN] == 0) break
       zlu = 1; znc = 1
@@ -374,10 +380,21 @@ function hdscan(h,  w, nx, q, t, nh) {
 }
 # コード行の後続追跡（引用符・ヒアドキュメント・バッククォート）。継続行（V）にも同じ追跡を適用する。
 # sh は shscan() の照合用の行で探す。判定不能の行は、見つからなければ生の行でも探す（見落とすより偽の開始を許す）。
-function trk(line,  h) {
-  if (openq(line)) mq = 1
-  if (sh) { h = shscan(line); if (!hdscan(h) && zlu) hdscan(line) }
+# 引用符の内側で終わる行（openq）は要目視にする。sh だけは、状態機械の読みが openq と合う行を除く（shqok()）。
+function trk(line,  h, oq) {
+  oq = openq(line)
+  if (sh) { h = shscan(line); if (!hdscan(h) && zlu) hdscan(line); if (!shqok(line, oq) && oq) mq = 1 }
+  else if (oq) mq = 1
   if (tick && ticks(line) % 2 == 1) bt = 1
+}
+# sh: 引用符の枠を行をまたいで持ち越す読みが openq と合えば 1。合う行の中の行は V で strip に残り、変更は照合で見つかる。
+# 行頭に枠が無ければ行全体を、行頭の枠が途中で閉じればその後ろを openq で読み、行末に枠が残るかと比べる。
+# 持ち越した枠は、開いた行で読みが合ったとき（qtr）だけ信じる。判定不能の行・zch の行は合わないとする。全行で呼んで qtr を更新する。
+function shqok(line, oq,  q1, ok) {
+  q1 = shq()
+  ok = !zlu && !zch && (!zq0 ? q1 == oq : qtr && (!zqp || q1 == openq(substr(line, zqp + 1))))
+  qtr = q1 && ok
+  return ok
 }
 # Ruby の % リテラル（%q{ %Q( %w[ %( 等）が、同じ行で閉じないものを疑う。
 function pct(line,  r, o, e, p) {
