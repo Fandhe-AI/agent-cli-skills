@@ -212,6 +212,28 @@ describe('strip: コードとして残す行（fail-closed）', () => {
   it('js のテンプレート内の \\` はエスケープとして数える（Markdown のフェンスを含む本文を壊さない）', () => {
     assert.equal(strip('a.js', 'const h = `\n\\`\\`\\`js\n// x\n\\`\\`\\`\n`\nfoo()\n// y\nbar()\n'), 'const h = `\n\\`\\`\\`js\n// x\n\\`\\`\\`\n`\nfoo()\nbar()\n')
   })
+  it('js: 正規表現リテラルの中のバッククォートはテンプレートの開始と数えない', () => {
+    const re = String.raw`const ATTR_RE = /([^\t\n\f\r "'<>/=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r "'=<>` + '`' + ']+)))?/g;\n'
+    assert.equal(strip('a.mjs', `${re}// c\nx\n`), `${re}x\n`)
+    assert.equal(awk('hint', 'a.mjs', `${re}// c\nx\n`), '')
+    assert.equal(strip('a.js', 'const r = /\\//g, s = `\n// in\n`\n// c\ny\n'), 'const r = /\\//g, s = `\n// in\n`\ny\n')
+    assert.equal(strip('a.ts', 'if (/[`]/.test(s)) f()\n// c\ny\n'), 'if (/[`]/.test(s)) f()\ny\n')
+  })
+  it('js: テンプレートの閉じの行の後ろにある正規表現は数えない', () => {
+    assert.equal(strip('a.js', 'const a = `\n// in\n`.replace(/`/g, "")\n// c\ny\n'), 'const a = `\n// in\n`.replace(/`/g, "")\ny\n')
+  })
+  it('対照: 除算・文字列・閉じない / の後のバッククォートは従来どおりテンプレートの開始と数える', () => {
+    for (const head of ['const q = n / 2; const s = `a/b', "const s = '/' + `start/", 'const u = "http://x"; const s = `', 'const r = /`', 'return /re/.source + `']) {
+      assert.equal(strip('a.js', `${head}\n// in\n\`\n// c\ny\n`), `${head}\n// in\n\`\ny\n`, head)
+    }
+  })
+  it('対照: テンプレート本文の行の / は正規表現として読まない', () => {
+    assert.equal(strip('a.js', 'const t = `\nre = /a/\n</div>(/\n// in\n`\n// c\ny\n'), 'const t = `\nre = /a/\n</div>(/\n// in\n`\ny\n')
+  })
+  it('対照: Go は正規表現を読まない（raw string のバッククォートだけを数える）', () => {
+    assert.equal(strip('a.go', 's := "/" + `\n// in\n`\n// c\ny\n'), 's := "/" + `\n// in\n`\ny\n')
+    assert.equal(strip('a.go', 'var re = regexp.MustCompile(`/a/`)\n// c\nx\n'), 'var re = regexp.MustCompile(`/a/`)\nx\n')
+  })
   it('Python: docstring になるのは宣言（def・async def・class・複数行の署名の閉じ）の直後とモジュール先頭だけ', () => {
     assert.equal(strip('a.py', 'd = {\n    "key":\n        """old""",\n}\n'), 'd = {\n    "key":\n        """old""",\n}\n')
     assert.equal(strip('a.py', 'def f(\n    a,\n) -> int:\n    """d"""\n    return 1\n'), 'def f(\n    a,\n) -> int:\n    return 1\n')

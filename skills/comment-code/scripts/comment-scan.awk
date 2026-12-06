@@ -91,8 +91,37 @@ function rtail(s) {
 # 1 文字（UTF-8 の 3 バイト）が片仮名か。ァ〜ヺ・ー・ヽヾ。中黒（・）は語の区切りなので含めない。先頭 2 バイトだけでは を・ん と区別できない。
 function kana(c) { return c ~ /^\343(\202[\241-\277]|\203[\200-\272\274-\276])$/ }
 function cnt(str, d,  t) { t = str; return gsub(d, "", t) }
-# バッククォートの数。js 系は \` をエスケープとして除く（Go の raw string にエスケープは無い）。
-function ticks(line,  t) { t = line; if (ext != "go") gsub(/\\./, "", t); return cnt(t, "`") }
+# バッククォートの数。js 系は \` をエスケープとして除き、正規表現リテラルの中も数えない（Go の raw string にエスケープは無い）。
+function ticks(line,  t) { t = (ext == "go") ? line : norx(line); if (ext != "go") gsub(/\\./, "", t); return cnt(t, "`") }
+# js 系の行から正規表現リテラルを除く。`/` の直前（空白を除く）が行頭か ( , = : [ ! & | ? { ; のときだけ正規表現とみなし、
+# 同じ行で閉じなければ除かない。文字列とテンプレート（bt なら行頭はテンプレートの中）は読み飛ばし、// 以降はそのまま残す。
+function norx(line,  n, i, j, c, s, k, pv, out, st) {
+  n = length(line); s = bt ? "`" : ""; pv = ""; out = ""; st = 1
+  for (i = 1; i <= n; i++) {
+    c = substr(line, i, 1)
+    if (s != "") { if (c == "\\") i++; else if (c == s) { s = ""; pv = "x" }; continue }
+    if (c == "\\") { i++; pv = "x"; continue }
+    if (c == "\"" || c == "\047" || c == "`") { s = c; continue }
+    if (c ~ /[[:space:]]/) continue
+    if (c != "/") { pv = c; continue }
+    c = substr(line, i + 1, 1)
+    if (c == "/") break
+    if (c == "*") { j = index(substr(line, i + 2), "*/"); if (!j) break; i += j + 2; continue }
+    if (pv != "" && !index("(,=:[!&|?{;", pv)) { pv = "/"; continue }
+    for (j = i + 1; j <= n; j++) {
+      c = substr(line, j, 1)
+      if (c == "\\") j++
+      else if (k) { if (c == "]") k = 0 }
+      else if (c == "[") k = 1
+      else if (c == "/") break
+    }
+    k = 0
+    if (j > n) { pv = "/"; continue }
+    while (j < n && substr(line, j + 1, 1) ~ /[a-z]/) j++
+    out = out substr(line, st, i - st); st = j + 1; i = j; pv = "x"
+  }
+  return out substr(line, st)
+}
 function add(c, line) { N++; txt[N] = line; cls[N] = c; brk[N] = 0 }
 function body(s) { sub(/^[[:space:]]*(\/\/[\/!]?|\/\*[*!]?|\*|#|"""|''')[[:space:]]?/, "", s); return s }
 # 通常のコード行（B = 空行、C = コード）。フェンスと doctest の状態はここで切る。
