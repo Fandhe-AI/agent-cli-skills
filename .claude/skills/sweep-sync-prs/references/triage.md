@@ -165,6 +165,7 @@ gh pr merge <n> -R "Fandhe-AI/$r" --squash --match-head-commit "${approved_sha}"
      ```
   3. PR の head と既定ブランチで、各 submodule の gitlink の sha を比べる。REST のループの前は残量ゲートを通す（`api-budget.md` 10。1 PR あたり 5 回前後を見積りの目安にする。未測定）。
      ```bash
+     # path を直接指定すると type は submodule になる（親ディレクトリの一覧では互換のため file と返るので、一覧からは取らない）
      # sub_sha <repo> <path> <ref>   出力 1 行: <40 桁 sha> / unknown <理由>
      sub_sha() {
        local r="$1" p="$2" ref="$3" ref_enc v

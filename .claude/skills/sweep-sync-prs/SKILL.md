@@ -90,7 +90,7 @@ GQL="${SKILL_DIR}/scripts/gql-scan.sh"
    ```
    `gh` と `jq` の終了コードを段ごとに確認し、取得失敗を空の一覧にしない。失敗したときは停止して「判定不能」と報告する。取得に成功して一覧が空なら、「対象 0 件」と明示して報告し、取得失敗と区別する。一覧が 300 件に達したら打ち切りの可能性があるので、その旨を報告する。以降の手順と Step 7 が `repos` を使うのは、この取得が成功したときに限る。
    続けて、`repos` を 2 の `scan` に渡す。`lock` が null（既定ブランチに `skills-lock.json` が無い。エラーなしの null）のリポは「スキル未導入」として別枠で報告し、3（workflow）と 4（鮮度）の判定対象から外す。`status` が `unknown` のリポ（リポの取得エラー・バッチ全体の失敗）は「判定不能」とし、未導入にしない。
-2. open の同期 PR・submodule 更新 PR・lock・スキルのツリー: **取得方法はここが唯一の定義**で、Step 7 の完了確認も同じ手順（`scan`）を使う。submodule 更新 PR（`chore/submodule-update-*`）はスキル同期ではないので `prs` には入れず、別フィールド `subPrs` で出す。鮮度・dispatch の判定には使わず、マージまでの対象として 5 の取得と Step 2 以降へ渡す。
+2. open の同期 PR・submodule 更新 PR・lock・スキルのツリー: **取得方法はここが唯一の定義**で、Step 7 の完了確認も同じ手順（`scan`）を使う。submodule 更新 PR（`chore/submodule-update-*`）はスキル同期ではないので `prs` には入れず、別フィールド `subPrs` で出す（head が `chore/submodule-update-` の PR はタイトルに関わらず `subPrs` だけに入り、`prs` と `subPrs` は重ならない）。鮮度・dispatch の判定には使わず、マージまでの対象として 5 の取得と Step 2 以降へ渡す。
    `repos` を `scan` に渡す。1 リポにつき 1 回の問い合わせで、`lock`（`skills-lock.json`）・`agents` と `claude`（`.agents/skills` と `.claude/skills` の entries）・open PR（最大 100 件）を取り、同期 PR（`prs`）と submodule 更新 PR（`subPrs`）に絞って NDJSON 1 行で出す。同期 PR は、head が `chore/skills-update-` で始まるか、タイトルに「エージェントスキルを最新に更新」を含むもの（2 条件の和集合）。submodule 更新 PR は、head が `chore/submodule-update-` で始まるもの（タイトルは使わない）。
    ```bash
    # 先頭に上の SKILL_DIR の 5 行を置く

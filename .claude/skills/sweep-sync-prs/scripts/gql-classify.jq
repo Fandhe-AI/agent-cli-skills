@@ -65,7 +65,7 @@ def up_target:
 def is_sync_pr:
   (.headRefName | startswith("chore/skills-update-")) or (.title | contains("エージェントスキルを最新に更新"));
 
-# submodule 更新 PR は head だけで判定する（タイトルは使わない）。subPrs 専用で、prs の絞り込み（is_sync_pr）には使わない。
+# submodule 更新 PR は head だけで判定する（タイトルは使わない）。scan_rows は prs から除き、subPrs にだけ入れる（2 つは重ならない）。
 def is_submodule_pr:
   .headRefName | startswith("chore/submodule-update-");
 
@@ -86,7 +86,7 @@ def scan_rows($repos; $code):
         else {
           repo: $r, status: "ok",
           lock: $x.lock, agents: $x.agents, claude: $x.claude,
-          prs: [$x.pullRequests.nodes[]? | select(is_sync_pr) | {number, headRefName, title}],
+          prs: [$x.pullRequests.nodes[]? | select(is_sync_pr and (is_submodule_pr | not)) | {number, headRefName, title}],
           subPrs: [$x.pullRequests.nodes[]? | select(is_submodule_pr) | {number, headRefName, title}],
           prTruncated: (($x.pullRequests.pageInfo.hasNextPage) == true)
         } end

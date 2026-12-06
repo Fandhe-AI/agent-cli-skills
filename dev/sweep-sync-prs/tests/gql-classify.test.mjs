@@ -125,6 +125,14 @@ test("scan_rows: submodule 更新 PR は subPrs に入り、prs には入らな�
   assert.deepEqual(r.subPrs, [{ number: 3, headRefName: "chore/submodule-update-20261205", title: "chore: submodule を最新に更新" }]);
 });
 
+test("scan_rows: head が submodule 更新でタイトルが同期 PR 風でも subPrs だけに入る", () => {
+  const nodes = [{ number: 4, headRefName: "chore/submodule-update-1", title: "chore: エージェントスキルを最新に更新" }];
+  const repo = { ...okRepo, pullRequests: { ...okRepo.pullRequests, nodes } };
+  const r = one(`${scanBody(repo)} | scan_rows(["a"]; "200")`);
+  assert.deepEqual(r.prs, []);
+  assert.deepEqual(r.subPrs.map((p) => p.number), [4]);
+});
+
 test("scan_rows: submodule 更新 PR だけのリポは prs が空で subPrs に出る", () => {
   const nodes = [{ number: 9, headRefName: "chore/submodule-update-1", title: "t" }];
   const repo = { ...okRepo, pullRequests: { ...okRepo.pullRequests, nodes } };
