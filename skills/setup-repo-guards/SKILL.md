@@ -529,11 +529,11 @@ Step 4-a / 4-b スイープを実行し、崩れていたら 4.4 で戻す。新
     ステップ。外部チェックを required から外さないことが本スキルの前提であり、同リポの
     `.claude/rules/ci.md`「`ci-complete` 集約ジョブと ruleset 必須チェック」節〔イシュー #2325〕は
     同じ運用の補足として参照できる。対象リポジトリに無いことがある）。
-  - **ai-review は gate の 1 本だけを必須にし、#1126 まで G0 は辞退する**（2026-12-06 決定）: autoMerge を使う場合も
+  - **ai-review は gate の 1 本だけを必須にし、集約チェックの除外宣言が入るまで G0 は辞退する**（2026-12-06 決定）: autoMerge を使う場合も
     ai-review の required は `ai-review / ai-review-gate` だけにし、provider ごとの context
     （`ai-review / <provider> / preflight`・`review`・`post_feedback`）は required に入れない。provider ごとの context は
     G0 (f) に「required でない context」として検出されるため、G0 は `server-enforcement-missing` で辞退する（fail-closed）。
-    gate が代表するチェックを G0 の除外として宣言する引数（イシュー #1126）が入るまでは、ai-review を導入した
+    gate が代表するチェックを G0 の除外として宣言する引数が `implement-issue-tree` に入るまでは、ai-review を導入した
     リポジトリで自動マージが止まることを受容する（人がマージする）
   - **チェック名が変わる PR をマージするときは、マージ前に ruleset を新チェック名へ PUT で置換する**
     （旧名のままだと CI 全 pass でも「Expected」のまま BLOCKED になる）。PUT は GET した JSON の
@@ -710,7 +710,7 @@ Step 0 で拒否した引数があれば理由付きで載せる。
 | ruleset を PUT したら `integration_id` 束縛が落ち、自動マージが静かに止まる（strict と bypass だけ見ると全 green に見える） | Step 4-a: PUT 後に 3 軸スイープ（`select(.integration_id==null)`）を実行する |
 | 旧 ruleset / classic BP の掃き漏らしで未束縛・strict=true が残る | Step 4-a/4-b: 全 branch ruleset を列挙して掃き、classic BP は `defaultBranchRef` 解決 + status 分岐で別枠確認する |
 | AGENTS.md に自動マージの G0 契約を書く際 strict を要件として列挙し、実装より強い契約が AI レビューの P0 の根拠になる | Step 2: G0 契約を書くなら strict は「意図的な非要件」と明記する（実行環境に `.claude/rules/ruleset-policy.md` があれば参照） |
-| autoMerge 運用で外部アプリ・post_feedback 等を required から外すと G0 (f) が server-enforcement-missing で辞退し自動マージが静かに恒久停止する | Step 4: autoMerge を使う場合は PR HEAD の全 context を required に列挙する（外部アプリを含む。ai-review は gate の 1 本だけで、#1126 まで G0 は辞退する） |
+| autoMerge 運用で外部アプリ・post_feedback 等を required から外すと G0 (f) が server-enforcement-missing で辞退し自動マージが静かに恒久停止する | Step 4: autoMerge を使う場合は PR HEAD の全 context を required に列挙する（外部アプリを含む。ai-review は gate の 1 本だけで、集約チェックの除外宣言が入るまで G0 は辞退する） |
 | ai-review テンプレートを ref 指定なし・無検証で配置し、取得元の改ざん・誤更新がそのまま workflow になる | Step 1: `latest` を commit SHA に解決して固定取得し、`verify-ai-review-wrapper.sh` と `cat` の目視を通してから配置する |
 | 旧 `codex-review.yml` wrapper を新規導入する・残したままにする（Fandhe-AI/actions から削除済みで workflow を解決できない） | Step 1: `ai-review/templates/ai-review.multi.yml` から導入し、旧 wrapper は「codex-review からの移行」で置き換える |
 | 単一 provider 形式（`ai-review.yml@latest` + `provider`）の wrapper を配置する・残す（`ai-review / ai-review-gate` が報告されず、必須チェックが Expected のまま止まる） | Step 1: multi テンプレートから導入し、`verify-ai-review-wrapper.sh`（単一形式は不合格）を通す。既存の単一形式は「複数モデルでの同時レビュー」に従って置き換える |
