@@ -626,8 +626,9 @@ const IV=(c)=>we(c)&& !Dq.test(c)&&Uc.test(c)&& !/[\u2028\u2029]/.test(c)
 
 const gZ=(a,n)=>(a.endsWith(' / *')?n.startsWith(`${a.slice(0, -4)} / `):n===a)
 
+
 const Dd= /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/
-const v3=(p)=>we(p)&&p.length<=255&&Dd.test(p)&&p.split('/').every((s)=>s!=='.'&&s!=='..')
+const v3=(p)=>we(p)&& !/[\n\r\u2028\u2029]/.test(p) && p.length <= 255 && Dd.test(p) && p.split('/').every((s) => s !== '.' && s !== '..')
 function Ly(a,b){
 if(a==null)return[]
 if(!Array.isArray(a)){

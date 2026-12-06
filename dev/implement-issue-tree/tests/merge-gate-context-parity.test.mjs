@@ -58,6 +58,10 @@ const TABLE = [
   ['内部の U+2029', 'a b', false],
   ['内部のタブ', 'a\tb', false],
   ['内部の改行', 'a\nb', false],
+  ['末尾の \\n', 'a\n', false],
+  ['末尾の \\r\\n', 'a\r\n', false],
+  ['末尾の \\r', 'a\r', false],
+  ['末尾の U+2029', 'a\u2029', false],
   ['内部の CR', 'a\rb', false],
   ['内部の NUL 相当（U+0001）', 'a\u0001b', false],
   ['DEL', 'a\u007fb', false],

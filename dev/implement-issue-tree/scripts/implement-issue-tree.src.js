@@ -625,9 +625,10 @@ const COVERED_CHECK_WS = /^[\t\v\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u
 const coveredCtxOk = (c) => isStr(c) && !COVERED_CHECK_WS.test(c) && EXTERNAL_CHECK_CONTEXT_RE.test(c) && !/[\u2028\u2029]/.test(c)
 // covers 1 件が名前 n に一致するか（完全一致か、末尾 " / *" の前方一致 = 「接頭辞 + " / "」で始まる名前）
 const coveredMatch = (pat, n) => (pat.endsWith(' / *') ? n.startsWith(`${pat.slice(0, -4)} / `) : n === pat)
-// pinPaths 1 件の形: repo 相対のパス（英数字と . _ - の成分を / で区切る・255 文字以内・. と .. の成分なし）。絶対パス・空・glob・空白は受けない
+// pinPaths 1 件の形: repo 相対のパス（英数字と . _ - の成分を / で区切る・255 文字以内・. と .. の成分なし）。絶対パス・空・glob・空白は受けない。
+// 行終端（\n・\r・U+2028・U+2029）は文字クラスの外だが、jq の \z と揃えることを明示するため先に拒む
 const COVERED_PIN_RE = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/
-const coveredPinOk = (p) => isStr(p) && p.length <= 255 && COVERED_PIN_RE.test(p) && p.split('/').every((s) => s !== '.' && s !== '..')
+const coveredPinOk = (p) => isStr(p) && !/[\n\r\u2028\u2029]/.test(p) && p.length <= 255 && COVERED_PIN_RE.test(p) && p.split('/').every((s) => s !== '.' && s !== '..')
 function parseCoveredChecks(raw, aggregateEntries) {
   if (raw == null) return []
   if (!Array.isArray(raw)) {
