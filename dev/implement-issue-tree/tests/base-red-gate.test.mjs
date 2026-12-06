@@ -8,7 +8,9 @@
 //   - classifyFailedChecks: 照合を通った封筒だけを ok にする。形の違う名前・件数の矛盾は skip
 //   - noteFailedChecks: 同じ名前が BASE_RED_MIN_PRS 件以上の PR で落ちたら返す
 //   - 結合: 2 件目の PR で同じチェックが落ちたら fix を起動せず blocked（base-red。fixCount を使わない）。新規着手を控え、未着手の note に理由が出る。
-//     monitor の申告が無ければ観測しない。baseRedGate: false なら観測しない。ready を観測したら控えを解除する
+//     monitor の申告が無ければ観測しない。baseRedGate: false なら観測しない。無関係な PR の通過では他の PR の記録も控えも消さず、
+//     控えの対象のチェックで落ちていた PR が通ったときだけ控えを解く。前のランで止めた同じ PR が同じチェックで落ち続けていれば 1 件でも停止を維持する。
+//     monitor の failedChecks は件数・長さの上限で schema を落とさない
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -25,7 +27,7 @@ const LIB = join(SCRIPTS, 'lib', 'observe-checks-lib.sh')
 const jq = toolExists('jq')
 const HEAD = 'a1'.repeat(20)
 
-const m = await importDefinitions(['classifyFailedChecks', 'noteFailedChecks', 'forgetFailedChecks', 'seedFailedChecks', 'baseRedBlockedReason', 'BASE_RED_MIN_PRS', 'observeInputText', 'observeCommand', 'stopNote'], 'base-red-gate')
+const m = await importDefinitions(['classifyFailedChecks', 'noteFailedChecks', 'forgetFailedChecks', 'seedFailedChecks', 'carriedBaseRedChecks', 'baseRedHoldAfterPass', 'MERGE_SCHEMA', 'baseRedBlockedReason', 'BASE_RED_MIN_PRS', 'observeInputText', 'observeCommand', 'stopNote'], 'base-red-gate')
 
 const cr = (id, name, status, conclusion = null, app = 1) => ({ id, name, status, conclusion, app: { id: app } })
 const st = (id, context, state) => ({ id, context, state })
@@ -108,6 +110,44 @@ test('noteFailedChecks: 同じ名前が 2 件以上の PR で落ちたら返す�
   assert.deepEqual(m.noteFailedChecks(map, 1003, ['audit deps']), ['audit deps'], '1002 と 1003')
   assert.deepEqual(m.noteFailedChecks(map, 1004, ['lint']), ['lint'], '1002 と 1004')
   assert.match(m.baseRedBlockedReason(1002, { checks: ['audit deps'], prs: [1001, 1002] }), /PR #1002 で失敗したチェック（audit deps）は、このランと前のランで合わせて 2 件の PR（#1001, #1002）で落ちている。base 側の失敗とみて、fix を起動せず停止した/)
+})
+
+test('baseRedHoldAfterPass: 通った PR の記録だけを外す。控えは、対象のチェックで落ちていた PR が通って落ちている PR が 2 件未満になったときだけ解く', () => {
+  const mk = () => new Map([['audit deps', new Set([1002, 1003, 1004])], ['lint', new Set([1002, 1003])], ['test', new Set([1005])]])
+  const hold = { checks: ['audit deps', 'lint'], prs: [1002, 1003, 1004] }
+  // 無関係な PR（控えの対象のチェックでは落ちていなかった）が通っても、他の PR の記録も控えも残る
+  let map = mk()
+  assert.deepEqual(m.baseRedHoldAfterPass(hold, map, 1005), hold)
+  assert.deepEqual([...map].map(([k, v]) => [k, [...v]]), [['audit deps', [1002, 1003, 1004]], ['lint', [1002, 1003]], ['test', []]], '通った PR の分だけ外れる')
+  // 控えの対象で落ちていた PR が通っても、まだ 2 件以上で落ちているチェックが残れば、その分に絞って続ける
+  map = mk()
+  assert.deepEqual(m.baseRedHoldAfterPass(hold, map, 1002), { checks: ['audit deps'], prs: [1003, 1004] }, 'lint は 1003 だけになり外れる')
+  // 2 件未満になったら解く
+  map = new Map([['audit deps', new Set([1002, 1003])]])
+  assert.equal(m.baseRedHoldAfterPass({ checks: ['audit deps'], prs: [1002, 1003] }, map, 1003), null)
+  assert.deepEqual([...map.get('audit deps')], [1002], '他の PR の記録は残る')
+  // 控えが無ければそのまま
+  assert.equal(m.baseRedHoldAfterPass(null, mk(), 1002), null)
+})
+
+test('carriedBaseRedChecks: 前のランで止めたのと同じ PR（blocked・base-red・PR 番号が一致）が同じチェックで落ち続けているときだけ返す', () => {
+  const saved = { status: 'blocked', strandedKind: 'base-red', pr: 1002, baseRedChecks: ['audit deps', 'lint', 'bad;name', 5] }
+  assert.deepEqual(m.carriedBaseRedChecks(saved, 1002, ['test', 'lint', 'audit deps']), ['audit deps', 'lint'])
+  assert.deepEqual(m.carriedBaseRedChecks(saved, 1002, ['test']), [], '保存済みの名前が落ちていなければ止めない')
+  assert.deepEqual(m.carriedBaseRedChecks(saved, 1003, ['lint']), [], 'PR が作り直されていれば引き継がない')
+  for (const over of [{ status: 'monitoring' }, { strandedKind: 'fix-budget-exhausted' }, { strandedKind: '' }, { baseRedChecks: 'lint' }, { baseRedChecks: undefined }, { pr: '1002' }]) {
+    assert.deepEqual(m.carriedBaseRedChecks({ ...saved, ...over }, 1002, ['lint', 'audit deps']), [], JSON.stringify(over))
+  }
+  assert.deepEqual(m.carriedBaseRedChecks(undefined, 1002, ['lint']), [])
+  assert.deepEqual(m.carriedBaseRedChecks({ ...saved, baseRedChecks: ['a', 'b', 'c', 'd', 'e', 'lint'] }, 1002, ['lint']), [], '5 件までしか読まない')
+  assert.match(m.baseRedBlockedReason(1002, { checks: ['audit deps'], prs: [1002] }), /前のランで base 側の失敗とみて止めたチェックで、今回も落ちている。.*fix を起動せず停止した/)
+})
+
+test('MERGE_SCHEMA.failedChecks: 起動の合図にすぎないので件数・長さの上限を置かない（大きな CI マトリクスで schema 検証が落ち、monitor の結果ごと失われない）', () => {
+  const p = m.MERGE_SCHEMA.properties.failedChecks
+  assert.equal(p.type, 'array')
+  assert.deepEqual(p.items, { type: 'string' })
+  assert.equal(p.maxItems, undefined)
 })
 
 test('observeInputText / observeCommand: failed-checks は追加の行を持たない', () => {
@@ -200,15 +240,61 @@ test('結合: baseRedGate: false なら観測せず従来どおり fix へ進む
   await assert.rejects(runScript({ args: { ...BASE_ARGS, baseRedGate: 'yes' } }), /args\.baseRedGate は boolean/)
 })
 
-test('結合: 控えの後に ready を観測したら解除する（返却値の active が false）', async () => {
-  // #2・#3 は 1 回目の監視で同じチェックが落ちる（base-red）。#4 は 1 回目に指摘だけの needs-fix で fix を経て、2 回目の監視で ready
+// 同じ名前のチェックが落ちた 2 件目の PR の観測まで、前の PR の分の処理を先に流し切る（agent の応答は微小タスクだけなので setImmediate で流れ切る）
+const settle = () => new Promise((r) => setImmediate(r))
+
+test('結合: 控えの後に、控えの対象のチェックで落ちていなかった PR（無関係な PR）が ready になっても控えを解除しない', async () => {
+  // #2・#3 は 1 回目の監視で同じチェックが落ちる（base-red）。#4 は 1 回目に指摘だけの needs-fix で fix を経て、2 回目の監視で ready。#4 はそのチェックでは落ちていない（パスフィルタで走らない等）
   const { result, logs } = await runTree({
     parallel: 3,
     leaves: [2, 3, 4],
     monitor: (n, k) => (n === 4 ? (k === 1 ? { state: 'needs-fix', summary: '指摘' } : { state: 'ready', summary: 'ok', headSha: HEAD }) : k === 1 ? failingMonitor() : { state: 'blocked', blockedReason: 'quality', summary: '打ち切り' }),
   })
+  assert.deepEqual(result.baseRed, { checks: ['audit deps'], prs: [1002, 1003], active: true })
+  assert.ok(!logs.some((l) => /控えを解除する/.test(l)))
+})
+
+test('結合: 控えの対象のチェックで落ちていた PR が、そのチェックを含めて通ったら、落ちている PR が 2 件未満になる限り控えを解除する', async () => {
+  // #2 が落ちる → fix。#3 が落ちる → 2 件目で base-red（控え）。#2 の fix の後の監視が ready（#2 は #3 の観測が済んだ後に返す）→ 落ちているのは #3 だけになり解除（解除後に別の PR が着手して同じチェックで落ちれば、再び控える）
+  const { result, logs } = await runTree({
+    parallel: 2,
+    leaves: [2, 3],
+    monitor: async (n, k) => {
+      if (n === 2 && k === 2) {
+        await settle()
+        return { state: 'ready', summary: 'ok', headSha: HEAD }
+      }
+      return k === 1 ? failingMonitor() : { state: 'blocked', blockedReason: 'quality', summary: '打ち切り' }
+    },
+  })
   assert.deepEqual(result.baseRed, { checks: ['audit deps'], prs: [1002, 1003], active: false })
-  assert.ok(logs.some((l) => /base 側の失敗とみたチェック（audit deps）の控えを解除する（PR #1004 の CI が通った）/.test(l)))
+  assert.ok(logs.some((l) => /base 側の失敗とみたチェック（audit deps）の控えを解除する（落ちていた PR #1002 の CI が通り/.test(l)))
+})
+
+test('結合: 無関係な PR が通っても、他の PR の失敗の記録は消えない（後の PR の同じチェックの失敗で base 側の失敗と判定される）', async () => {
+  // #2 が落ちる（1 件目・fix）。#4 は同時に ready（無関係）。#3 は #4 が処理された後に同じチェックで落ちる → #2 の記録が残っているので 2 件目で base-red
+  const { result, fixes } = await runTree({
+    parallel: 3,
+    leaves: [2, 3, 4],
+    monitor: async (n, k) => {
+      if (n === 4) return { state: 'ready', summary: 'ok', headSha: HEAD }
+      if (n === 3 && k === 1) {
+        await settle()
+        return failingMonitor()
+      }
+      return k === 1 ? failingMonitor() : { state: 'blocked', blockedReason: 'quality', summary: '打ち切り' }
+    },
+  })
+  assert.equal(fixes[3], undefined, '#3 は fix を起動せず base-red')
+  assert.equal(entry(result, 3).strandedKind, 'base-red')
+  assert.deepEqual(result.baseRed.prs, [1002, 1003])
+})
+
+test('結合: monitor が大きな CI マトリクスの失敗名を 20 件を超えて申告しても、ゲートは起動する（件数は合図にすぎない）', async () => {
+  const many = Array.from({ length: 40 }, (_, i) => `matrix-${i}-${'x'.repeat(120)}`)
+  const { result, observed } = await runTree({ leaves: [2, 3], parallel: 2, monitor: (n, k) => (k <= 2 ? failingMonitor({ failedChecks: many }) : { state: 'blocked', blockedReason: 'quality', summary: '打ち切り' }) })
+  assert.ok(observed.length >= 2)
+  assert.equal(entry(result, 3).strandedKind, 'base-red')
 })
 
 test('結合: 先に落ちた PR が直った（ready）後に、別の PR が同じ名前のチェックを落としても base 側の失敗とみない', async () => {
@@ -258,7 +344,7 @@ test('seedFailedChecks: 開いている issue の blocked・base-red の記録�
 // 保存済みの base-red の PR（前のランで止めた分）を引き継ぐ。blocked は次のランで monitoring から再開し、fixCount は残る
 const redSaved = (extra = {}) => ({ type: 'implement', status: 'blocked', pr: 0, branch: 'feat/0-x', fixCount: 0, strandedKind: 'base-red', baseRedChecks: ['audit deps'], ...extra })
 const savedRed = (issues) => Object.fromEntries(issues.map((n) => [n, redSaved({ pr: 1000 + n, branch: `feat/${n}-x` })]))
-async function runResume({ saved, leaves, monitor }) {
+async function runResume({ saved, leaves, observedNames = ['audit deps'] }) {
   const observed = []
   const fixes = {}
   const monitorCalls = {}
@@ -272,7 +358,7 @@ async function runResume({ saved, leaves, monitor }) {
       const n = Number(/#(\d+)/.exec(label)?.[1])
       if (label.startsWith('merge:failed-checks:#')) {
         observed.push(n)
-        return failedChecksReply(prompt, ['audit deps'])
+        return failedChecksReply(prompt, observedNames)
       }
       if (label.startsWith('merge:#')) {
         monitorCalls[n] = (monitorCalls[n] ?? 0) + 1
@@ -300,13 +386,32 @@ test('結合: 前のランで base-red として止めた PR が別にあれば�
   assert.ok(calls.some((c) => c.opts.label === 'state:update:#2' && c.prompt.includes('"strandedKind":"base-red"') && c.prompt.includes('"baseRedChecks":["audit deps"]')), '止めた PR のチェック名を状態ファイルへ書く')
 })
 
-test('結合: 前のランで止めた PR が 1 件だけなら、再開した PR は単独とみなして従来どおり fix へ進む（止める向きにだけ働く）', async () => {
-  const { fixes } = await runResume({ saved: savedRed([2]), leaves: [2] })
+test('結合: 前のランで止めた別の PR（保存済みの base-red）の分を読み戻し、新しく着手した PR の 1 件目の観測で fix を呼ばずに止める', async () => {
+  const { result, fixes } = await runResume({ saved: { 3: redSaved({ pr: 1003, branch: 'feat/3-x' }) }, leaves: [2, 3] })
+  assert.equal(fixes[2], undefined, '#2 は読み戻した #3 と合わせて 2 件になり fix を呼ばない')
+  assert.equal(entry(result, 2).strandedKind, 'base-red')
+})
+
+test('結合: 前のランで止めた PR が 1 件だけでも、再開した同じ PR が同じチェックで落ち続けていれば、fix を呼ばずに blocked（base-red）を維持する', async () => {
+  // 先頭の PR が修正上限で止まり 2 件目だけが base-red になった実行の再実行（保存済みの停止は 1 件）に当たる
+  const { result, fixes, observed } = await runResume({ saved: savedRed([2]), leaves: [2] })
+  assert.deepEqual(fixes, {}, 'fix を呼ばない')
+  assert.deepEqual(observed, [2])
+  const e = entry(result, 2)
+  assert.deepEqual([e.status, e.strandedKind], ['blocked', 'base-red'])
+  assert.match(e.note, /前のランで base 側の失敗とみて止めたチェックで、今回も落ちている/)
+  assert.deepEqual(result.baseRed, { checks: ['audit deps'], prs: [1002], active: true })
+})
+
+test('結合: 保存済みのチェックが今回落ちていなければ、1 件だけの引き継ぎでは止めず従来どおり fix へ進む（止める向きにだけ働く）', async () => {
+  const { fixes } = await runResume({ saved: savedRed([2]), leaves: [2], observedNames: ['lint'] })
   assert.ok(fixes[2] >= 1)
 })
 
 test('結合: 保存済みの分類が base-red でない PR は引き継がない', async () => {
-  const saved = { ...savedRed([2]), 3: redSaved({ pr: 1003, branch: 'feat/3-x', strandedKind: 'fix-budget-exhausted' }) }
-  const { fixes } = await runResume({ saved, leaves: [2, 3] })
-  assert.ok(fixes[2] >= 1, '#3 は base-red として数えない')
+  const other = (n) => redSaved({ pr: 1000 + n, branch: `feat/${n}-x`, strandedKind: 'fix-budget-exhausted' })
+  const own = await runResume({ saved: { 2: other(2) }, leaves: [2] })
+  assert.ok(own.fixes[2] >= 1, '同じ PR でも分類が base-red でなければ維持しない')
+  const peer = await runResume({ saved: { 3: other(3) }, leaves: [2, 3] })
+  assert.ok(peer.fixes[2] >= 1, '#3 は base-red として数えない')
 })

@@ -155,10 +155,10 @@ volta run --node 22 node dev/implement-issue-tree/tests/tools/mutate.mjs --run a
 
 ## PR を取り残さないための停止と分類
 
-- `dev/implement-issue-tree/tests/base-red-gate.test.mjs`（base 側の失敗のゲート。lib の `checks_failed_names` の表と `observe-pr.sh --mode failed-checks` の実スクリプト〔偽 gh〕を bash ごとに、ホストの `classifyFailedChecks`・`noteFailedChecks`・`stopNote`、結合〔2 件目の PR で fix を起動せず blocked・新規着手の控えと note・申告が無ければ観測しない・`baseRedGate: false`・ready と unresolved-comments での解除・前のランで止めた base-red の読み戻し〔`seedFailedChecks`〕・保存済みの分類が base-red でない PR は読まない〕）
-- `dev/implement-issue-tree/tests/out-of-scope-only-gate.test.mjs`（対象外と記録したスレッドだけが残ったゲート。判定・表示・fix の入力から外す純関数と、結合〔fix を起動せず blocked・記録済みと未記録が混ざる場合〕）
+- `dev/implement-issue-tree/tests/base-red-gate.test.mjs`（base 側の失敗のゲート。lib の `checks_failed_names` の表と `observe-pr.sh --mode failed-checks` の実スクリプト〔偽 gh〕を bash ごとに、ホストの `classifyFailedChecks`・`noteFailedChecks`・`stopNote`、結合〔2 件目の PR で fix を起動せず blocked・新規着手の控えと note・申告が無ければ観測しない・`baseRedGate: false`・無関係な PR の通過では記録も控えも消さず落ちていた PR の通過でだけ解除〔`baseRedHoldAfterPass`〕・monitor の `failedChecks` に上限を置かない・前のランで止めた base-red の読み戻し〔`seedFailedChecks`〕と同じ PR が同じチェックで落ち続ければ 1 件でも停止を維持〔`carriedBaseRedChecks`〕・保存済みの分類が base-red でない PR は読まない〕）
+- `dev/implement-issue-tree/tests/out-of-scope-only-gate.test.mjs`（対象外と記録したスレッドだけが残ったゲート。判定・表示・fix の入力から外す純関数と、結合〔fix を起動せず blocked・記録済みと未記録が混ざる場合・上限の 20 件で切れた一覧が全件記録済みで空になる場合は止め、needs-fix は止めない〕）
 - `dev/implement-issue-tree/tests/fix-budget.test.mjs`（`args.maxFixes` の検証と、上限に届いた PR の分類 `fix-budget-exhausted`）
 - `dev/implement-issue-tree/tests/observe-fail-retry.test.mjs`（観測の失敗の再試行。`observeFailed`・checks 封筒の取得失敗を合図に、待って監視し直す回数と上限での分類 `observe-failed`。`observeRetryWaitSeconds: 0` で実時間を待たない）
 - `dev/implement-issue-tree/tests/stranded-prs.test.mjs`（返却値 `strandedPrs` の組み立て・状態の写し・ルート issue へのコメントの本文）
 - `state.sh` の一時ファイルの置き場は `state-script.test.mjs`（`TMPDIR` が無い・書けなくても書ける）
-- 変異テスト: `node dev/implement-issue-tree/tests/tools/mutate.mjs --run SP1-base-red-min-prs-one …`（`SP1`〜`SP20`）
+- 変異テスト: `node dev/implement-issue-tree/tests/tools/mutate.mjs --run SP1-base-red-min-prs-one …`（`SP1`〜`SP27`）

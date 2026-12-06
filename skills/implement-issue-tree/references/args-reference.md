@@ -37,7 +37,7 @@ Review と Merge の fix の合計回数（`fixCount`）の上限（1〜20 の�
 - 必須: 任意
 - 既定: `true`
 
-base 側の失敗のゲート。monitor が needs-fix で失敗したチェックを申告したとき、fix の前に `observe-pr.sh --mode failed-checks` の署名済み封筒で不合格のチェック名を取り直し、同じランで同じ名前が 2 件以上の PR で落ちていたら fix を起動せず `blocked`（分類 `base-red`）で止め、実装の新規着手を控える。PR の CI が通った（monitor の `ready`）時点で、その PR は集計から外す。無関係な PR が同じ名前のチェックをそれぞれの変更で同時に落とした場合も一致するので、誤検知が続くなら `false` で無効にする。boolean 以外はエラーで停止。設計は `automerge-design.md` の「base 側の失敗のゲート」。
+base 側の失敗のゲート。monitor が needs-fix で失敗したチェックを申告したとき、fix の前に `observe-pr.sh --mode failed-checks` の署名済み封筒で不合格のチェック名を取り直し、同じランで同じ名前が 2 件以上の PR で落ちていたら fix を起動せず `blocked`（分類 `base-red`）で止め、実装の新規着手を控える。PR の CI が通った（monitor の `ready`）時点で、その PR だけを集計から外す（控えは、控えの対象のチェックで落ちていた PR が通ったときだけ解く）。無関係な PR が同じ名前のチェックをそれぞれの変更で同時に落とした場合も一致するので、誤検知が続くなら `false` で無効にする。boolean 以外はエラーで停止。設計は `automerge-design.md` の「base 側の失敗のゲート」。
 
 ## `observeRetryWaitSeconds`
 
