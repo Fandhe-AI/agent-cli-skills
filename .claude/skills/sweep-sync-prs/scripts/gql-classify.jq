@@ -65,6 +65,10 @@ def up_target:
 def is_sync_pr:
   (.headRefName | startswith("chore/skills-update-")) or (.title | contains("エージェントスキルを最新に更新"));
 
+# submodule 更新 PR は head だけで判定する（タイトルは使わない）。subPrs 専用で、prs の絞り込み（is_sync_pr）には使わない。
+def is_submodule_pr:
+  .headRefName | startswith("chore/submodule-update-");
+
 def unknown_row($r; $why): {repo: $r, status: "unknown", reason: $why};
 
 # 入力は生の応答本文。リポジトリごとに 1 つの object を出す。
@@ -83,6 +87,7 @@ def scan_rows($repos; $code):
           repo: $r, status: "ok",
           lock: $x.lock, agents: $x.agents, claude: $x.claude,
           prs: [$x.pullRequests.nodes[]? | select(is_sync_pr) | {number, headRefName, title}],
+          subPrs: [$x.pullRequests.nodes[]? | select(is_submodule_pr) | {number, headRefName, title}],
           prTruncated: (($x.pullRequests.pageInfo.hasNextPage) == true)
         } end
     end;
