@@ -14,6 +14,7 @@
 #   cov_prefix   末尾が " / *" の前方一致の covers から " / *" を外した接頭辞
 #   cov_pat_ok   covers 1 件の形: 完全一致か末尾 " / *" の前方一致だけ。どちらも「名前空間 + " / "」で始まり、その後に 1 文字以上ある
 #   cov_match    入力の名前が covers 1 件に一致するか（前方一致は「接頭辞 + " / "」で始まる名前）
+#   cov_pin_ok   pinPaths 1 件の形: repo 相対のパス（英数字と . _ - の成分を / で区切る・255 文字以内・. と .. の成分なし）
 # shellcheck disable=SC2016  # jq の変数（$n・$pat 等）はシェルで展開しない
 COV_JQ_DEFS='
   def cov_ws: "[\\t\u000b\\f    -     　﻿]";
@@ -28,6 +29,8 @@ COV_JQ_DEFS='
     else startswith($n + " / ") and . != $n + " / " end;
   def cov_match($pat):
     if ($pat | test(" / \\*\\z")) then startswith(($pat | cov_prefix) + " / ") else . == $pat end;
+  def cov_pin_ok: type == "string" and length <= 255 and test("\\A[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*\\z")
+    and (split("/") | all(.[]; . != "." and . != ".."));
 '
 
 # cov_json1 VALUE TYPES
@@ -39,7 +42,7 @@ cov_json1() {
 }
 
 # cov_valid DECL AGG_JSON
-#   DECL      宣言 [{gate: {app, context}, covers: [...]}, …] の JSON 文字列
+#   DECL      宣言 [{gate: {app, context}, covers: [...], pinPaths?: [...]}, …] の JSON 文字列
 #   AGG_JSON  --aggregate-checks の宣言（[{name, path, sha}]。無ければ []）。gate がその name と同じなら受理しない
 #   成立 = 0、不成立・JSON でない = 非ゼロ。何も出力しない
 cov_valid() {
@@ -50,7 +53,9 @@ cov_valid() {
     .agg as $agg | .decl
     | type == "array" and length <= 5
       and all(.[];
-        type == "object" and (keys | sort) == ["covers", "gate"]
+        type == "object" and ((keys | sort) == ["covers", "gate"] or (keys | sort) == ["covers", "gate", "pinPaths"])
+        and ((has("pinPaths") | not) or ((.pinPaths | type) == "array" and (.pinPaths | length) >= 1 and (.pinPaths | length) <= 10
+          and all(.pinPaths[]; cov_pin_ok) and ((.pinPaths | unique | length) == (.pinPaths | length))))
         and (.gate | type) == "object" and (.gate | keys | sort) == ["app", "context"]
         and (.gate.app | type) == "string" and (.gate.app | test("\\A[a-z0-9][a-z0-9-]{0,38}\\z"))
         and (.gate.context | cov_ctx_ok) and (.gate.context | test(" / "))
@@ -115,7 +120,7 @@ cov_drop() {
               and any($gt.suites[]; . == $r.check_suite.id)
               and any($gt.covers[]; . as $c | $r.name | cov_match($c))))} ] as $m
     | {runs: [$m[] | select(.d | not) | .r], dropped: ([$m[] | select(.d) | .r.name] | unique),
-       ids: ([$m[] | select(.d) | .r.id | if type == "number" then floor else error("id") end] | unique)}' 2>/dev/null || return 1
+        ids: ([$m[] | select(.d) | .r.id | if type == "number" then floor else error("id") end] | unique)}' 2>/dev/null || return 1
 }
 
 # cov_checks_names DROPPED KEPT_ALL STATUSES

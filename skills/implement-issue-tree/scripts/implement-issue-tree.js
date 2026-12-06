@@ -625,6 +625,9 @@ const Dq= /^[\t\v\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufef
 const IV=(c)=>we(c)&& !Dq.test(c)&&Uc.test(c)&& !/[\u2028\u2029]/.test(c)
 
 const gZ=(a,n)=>(a.endsWith(' / *')?n.startsWith(`${a.slice(0, -4)} / `):n===a)
+
+const Dd= /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/
+const v3=(p)=>we(p)&&p.length<=255&&Dd.test(p)&&p.split('/').every((s)=>s!=='.'&&s!=='..')
 function Ly(a,b){
 if(a==null)return[]
 if(!Array.isArray(a)){
@@ -634,28 +637,33 @@ if(a.length>5)throw new Error(`args.coveredChecks の要素数が多すぎる（
 const c=[]
 for(const v of a){
 const g=v&&typeof v==='object'&& !Array.isArray(v)?v.gate:undefined
-if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!=='covers,gate'
+const a=v&&typeof v==='object'&& !Array.isArray(v)?Object.keys(v).sort().join(','):''
+if(!v||typeof v!=='object'||Array.isArray(v)||(a!=='covers,gate'&&a!=='covers,gate,pinPaths')
 || !g||typeof g!=='object'||Array.isArray(g)||Object.keys(g).sort().join(',')!=='app,context'){
-throw new Error('args.coveredChecks の要素は {"gate": {"app": "<App slug>", "context": "<required の集約 gate>"}, "covers": ["<context>", "<名前空間> / <名前> / *", …]} のキーだけで指定すること')
+throw new Error('args.coveredChecks の要素は {"gate": {"app": "<App slug>", "context": "<required の集約 gate>"}, "covers": ["<context>", "<名前空間> / <名前> / *", …], "pinPaths": ["<任意。repo 相対のパス>", …]} のキーだけで指定すること')
 }
 if(!we(g.app)|| !I3.test(g.app))throw new Error(`args.coveredChecks の gate.app が GitHub App slug の形式ではない: ${String(g.app).slice(0, 50)}`)
-const a=g.context
-if(!IV(a)|| !a.includes(' / ')){
-throw new Error(`args.coveredChecks の gate.context は " / " を含む required context の形式（1〜255 文字、制御文字と前後空白は不可）で指定すること: ${String(a).slice(0, 80)}`)
+const b=g.context
+if(!IV(b)|| !b.includes(' / ')){
+throw new Error(`args.coveredChecks の gate.context は " / " を含む required context の形式（1〜255 文字、制御文字と前後空白は不可）で指定すること: ${String(b).slice(0, 80)}`)
 }
 
-const b=`${a.slice(0, a.lastIndexOf(' / '))} / `
-const d=v.covers
-if(!Array.isArray(d)||d.length<1||d.length>20||new Set(d).size!==d.length){
+const d=`${b.slice(0, b.lastIndexOf(' / '))} / `
+const e=v.covers
+if(!Array.isArray(e)||e.length<1||e.length>20||new Set(e).size!==e.length){
 throw new Error('args.coveredChecks の covers は重複のない 1〜20 件の配列で指定すること')
 }
-for(const c of d){
+for(const c of e){
 const a=we(c)&&c.endsWith(' / *')?c.slice(0,-4):c
-if(!IV(c)||a.includes('*')|| !a.startsWith(b)||a===b){
-throw new Error(`args.coveredChecks の covers は gate と同じ名前空間（${b.slice(0, 80)}…）の下の完全一致か、末尾 " / *" の前方一致で指定すること: ${String(c).slice(0, 80)}`)
+if(!IV(c)||a.includes('*')|| !a.startsWith(d)||a===d){
+throw new Error(`args.coveredChecks の covers は gate と同じ名前空間（${d.slice(0, 80)}…）の下の完全一致か、末尾 " / *" の前方一致で指定すること: ${String(c).slice(0, 80)}`)
 }
 }
-c.push({gate:{app:g.app,context:a},covers:[...d]})
+const f=v.pinPaths
+if(a.endsWith(',pinPaths')&&(!Array.isArray(f)||f.length<1||f.length>10||new Set(f).size!==f.length|| !f.every(v3))){
+throw new Error('args.coveredChecks の pinPaths は重複のない 1〜10 件の repo 相対のパス（英数字と . _ - の成分を / で区切る。絶対パス・.. ・glob・空白は不可）で指定すること')
+}
+c.push({gate:{app:g.app,context:b},covers:[...e], ...(a.endsWith(',pinPaths')?{pinPaths:[...f]}:{})})
 }
 const d=c.map((e)=>e.gate.context)
 if(new Set(d).size!==d.length)throw new Error('args.coveredChecks に同じ gate が重ねて宣言されている')
@@ -4287,21 +4295,21 @@ return''
 
 
 const aG={
-'measure-residual-bytes.sh':'e488164cdf93f156cda33c11828be68574f183cdad2c6a2911d57ce64b0ac9fd',
-'measure-free-disk.sh':'a97f3ced9748d3fc29140124faadfb3bcfcc2aa50d9754d79b9577f58745afd0',
-'measure-rate-limit.sh':'568390f0537e9ab4197251173afc1822d36eeb24e32eb2bf47efc3a051c44326',
-'observe-pr.sh':'8ff33d16d23680a08375d6aa348151bd68ab5693716f26e8b63ad15793b20ccb',
-'base-merge.sh':'3a71bee49ca2d37a2684873404763d63fe222838bd2ebc10a5d94032b77f4e83',
-'pr-push.sh':'408ff11cb4f4fc3077891705df68ed8e4c8a671ecd2fa2edf682638b40f13b6b',
-'reply-resolve.sh':'c4cd1a0d73dad7a82c6dd1851c2be0bab825a1c3dff3c21c4553f7c692272acb',
-'state.sh':'03d4a14c6268d8eeaf201e83ca605914f2ae7906eed37767cfa6f3c21482efd1',
-'merge-gate.sh':'1f3da3fb94066a184eebe146fbff3e13d32e210f97a8f24836f3baedeb3c9d0c',
-'worktree-remove.sh':'686d8078b97ecea223b2f26a043e02541742bfe812db1fdb8452f626e4883a27',
-'recover-prep.sh':'a4cf278f2f67c60fe8a6b63c0bb18e0c74f125bc0a4e0be0cae08bce12e11f97',
-'fetch-tree.sh':'787f0536cc94d3b94c09fa7776882745024a28ae23d8d62f017983744b416ab5',
-'declared-deps.sh':'1fa52657179f8fa1c0337d57ade2281f817b194f035b0e9f8faefcc3c3041062',
-'repo-scan.sh':'d7d999f4b85e8daacb39a20f7f28751c5f9c77cab10dc84f75f5f23b4fb695e4',
-'human-result.sh':'a47e96631c3e2319701017a12d06520a32a335179f59d735d4f34f90ab9ab2d7',
+'measure-residual-bytes.sh':'55c7fbb25e6d72d86362625bffb924138ebec1d785bfa58ebf6a18f3c4f62e83',
+'measure-free-disk.sh':'7e993c63d666b3a36b931243948642d8022488b6e52a615b39b8cbe8f62f6a44',
+'measure-rate-limit.sh':'806be3750d0286305ca81317753ac0f72ef8e8eab3e57f363922f328d3fee6c0',
+'observe-pr.sh':'87860c7a781234b8ab7ffecca2cef7dca622216264c227c591ed71a8c3098a4d',
+'base-merge.sh':'c1a01332e05a20855e694850e0177bd48f94d55ff95958465d13e41a07f52926',
+'pr-push.sh':'bef291a76f3eb2fdd1da547f9e457a13c4d3856dd750f6d0a17778731063e2fc',
+'reply-resolve.sh':'d5c1c4556859c55fda875185247408250eee6fec61e602daf5677fcd0334d09d',
+'state.sh':'73f03f9d1d8ffd28d6213e35827970c17bc5af6d9c623f38263ca4751ab36ab6',
+'merge-gate.sh':'21724213ad7334337e351c2fe3b932afadb2827b5fcaa50fbd4d15cf2688a6a0',
+'worktree-remove.sh':'2f3bed2ed4cbde6e56080e7fab49e5ecc0c6920fa7e47fe3a315cc59f5a5c896',
+'recover-prep.sh':'a72472f50c27f000b3622755be646c89eb4e741147643b4f372bec5dab0005c1',
+'fetch-tree.sh':'6f24e0d4908fb1a533392f7992da33d7509815c9b2e0dbde00c6b1b57ed9e14c',
+'declared-deps.sh':'b6ab984bb0109e0c87cf097b18428c91ad341787f381dd59be5d439cafd9bb73',
+'repo-scan.sh':'d0cb75da784ef9b41e2221f2f2cdfceeb106794817a28f92558aa99a6a76c79b',
+'human-result.sh':'b9f66f719bcc4aa84b414320143052a2493a3a25739c8036093dd9c6fb48e87c',
 }
 
 

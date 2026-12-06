@@ -112,6 +112,38 @@ const TABLE = [
   ['要素が配列', [[e()]], false],
   ['配列でない（オブジェクト）', e(), false],
   ['配列でない（文字列）', 'x', false],
+  // pinPaths（任意）: gate の判定が依存する repo 相対のパス。1〜10 件・重複なし・英数字と . _ - の成分を / で区切る・. と .. の成分なし・255 文字以内
+  ...[
+    ['ディレクトリとファイル', ['scripts', 'tools/gate.sh'], true],
+    ['.github の下', ['.github', '.github/actions/review'], true],
+    ['. で始まる成分・... の成分', ['.config/x', 'a/.../b'], true],
+    ['10 件', Array.from({ length: 10 }, (_, i) => `p${i}`), true],
+    ['11 件', Array.from({ length: 11 }, (_, i) => `p${i}`), false],
+    ['空配列', [], false],
+    ['重複', ['scripts', 'scripts'], false],
+    ['配列でない', 'scripts', false],
+    ['数値', [1], false],
+    ['空文字列', [''], false],
+    ['..', ['..'], false],
+    ['途中の ..', ['a/../b'], false],
+    ['.', ['.'], false],
+    ['./ で始まる', ['./scripts'], false],
+    ['途中の .', ['a/./b'], false],
+    ['絶対パス', ['/etc/passwd'], false],
+    ['末尾の /', ['scripts/'], false],
+    ['// の空の成分', ['a//b'], false],
+    ['glob の *', ['scripts/*'], false],
+    ['glob の ?', ['a?'], false],
+    ['glob の [', ['a[b]'], false],
+    ['空白', ['a b'], false],
+    ['改行', ['a\nb'], false],
+    ['バックスラッシュ', ['a\\b'], false],
+    ['コロン（式の区切り）', ['a:b'], false],
+    ['非 ASCII', ['スクリプト'], false],
+    ['255 文字', [`a/${'b'.repeat(253)}`], true],
+    ['256 文字', [`a/${'b'.repeat(254)}`], false],
+  ].map(([name, pins, ok]) => [`pinPaths: ${name}`, [{ ...e(), pinPaths: pins }], ok]),
+  ['pinPaths が null', [{ ...e(), pinPaths: null }], false],
 ]
 
 const hostAccepts = (v, agg = []) => {
@@ -137,6 +169,9 @@ test('ホストの正規化: 未指定・null・[] は宣言なし、キーの�
   assert.deepEqual(parseCoveredChecks([], []), [])
   const swapped = [{ covers: ['ai-review / codex / *'], gate: { context: GATE, app: 'github-actions' } }]
   assert.equal(JSON.stringify(parseCoveredChecks(swapped, [])), JSON.stringify([e()]))
+  // pinPaths は宣言したときだけ covers の後ろに置く（宣言なしは従来とバイト一致）
+  const pinned = [{ pinPaths: ['tools', 'scripts'], covers: ['ai-review / codex / *'], gate: { context: GATE, app: 'github-actions' } }]
+  assert.equal(JSON.stringify(parseCoveredChecks(pinned, [])), JSON.stringify([{ ...e(), pinPaths: ['tools', 'scripts'] }]))
 })
 
 if (!toolExists('jq')) {

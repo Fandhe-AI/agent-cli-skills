@@ -142,7 +142,7 @@ mg_agg_cands() {
     | unique'
 }
 
-# AggWorkflowTrees の応答の共通定義（mg_agg_pinned と mg_wf_tree_same が共有する）。wf_repo は errors・形の崩れを error にして .data.repository を返し、
+# AggWorkflowTrees の応答の共通定義（mg_agg_pinned と mg_cov_pinned が共有する）。wf_repo は errors・形の崩れを error にして .data.repository を返し、
 # wf_same($r) は HEAD と base の .github/workflows の tree oid が 40 桁 16 進で一致するか（取れない null は不一致）
 # shellcheck disable=SC2016  # jq の変数（$t・$r 等）はシェルで展開しない
 MG_WF_TREE_DEFS='
@@ -180,10 +180,16 @@ mg_agg_pinned() {
       else [] end'
 }
 
-# $1 = GraphQL（AggWorkflowTrees）の応答。mg_agg_pinned の (d) と同じ判定で、HEAD と base 先端の .github/workflows の tree oid が 40 桁 16 進で一致すれば 1、
-# 取れない（null）・一致しないなら 0 を出す（--covered-checks の除外の前提 = PR が .github/workflows 配下を 1 つも変えていない）。errors・形の崩れは非ゼロ（判定不能）
-mg_wf_tree_same() {
-  printf '%s' "$1" | jq -er "${MG_WF_TREE_DEFS}"'wf_repo as $r | if wf_same($r) then "1" else "0" end' 2>/dev/null
+# $1 = GraphQL（AggWorkflowTrees）の応答、$2 = pinPaths の件数 N。--covered-checks の除外の前提（gate の判定が依存するファイルを PR が変えていない）を見る。
+# HEAD と base の .github（別名 gh・gb）と pinPaths の各パス（p<i>h・p<i>b）の oid が全組 40 桁 16 進で一致すれば 1、
+# どれか取れない（null = パスが無い）・一致しないなら 0。別名の欠落・errors・形の崩れは非ゼロ（判定不能）
+mg_cov_pinned() {
+  printf '%s' "$1" | jq -er --argjson n "$2" "${MG_WF_TREE_DEFS}"'
+    def pairs: [["gh", "gb"]] + [range(0; $n) | ["p\(.)h", "p\(.)b"]];
+    def same($a; $b): treeoid($a) as $x | treeoid($b) as $y | ($x != null and $x == $y and ($x | test("\\A[0-9a-f]{40}\\z")));
+    wf_repo as $r
+    | if all(pairs[]; . as $k | ($r | has($k[0]) and has($k[1]))) then . else error("shape") end
+    | if all(pairs[]; same($r[.[0]]; $r[.[1]])) then "1" else "0" end' 2>/dev/null
 }
 
 # $1 = actions/runs?check_suite_id= の応答。判定に要る項目だけの行 {n: total_count, r: [{p: path, e: event, h: head_sha}]} へ畳む。形の崩れは非ゼロ（判定不能）

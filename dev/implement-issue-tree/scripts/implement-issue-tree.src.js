@@ -620,11 +620,14 @@ const aggregateChecksInput = parseAggregateChecks(argOf('aggregateChecks'))
 const aggregateChecksArg = aggregateChecksInput.length ? JSON.stringify(aggregateChecksInput) : ''
 // 集約 gate が代表する context の宣言 args.coveredChecks（Issue #1126）。required の集約 gate（例: ai-review / ai-review-gate）が needs で代表し、required にしない context を covers で宣言する。
 // G0 は gate が required に App ID 束縛で載り HEAD で success のときだけ、covers に一致する同じ App・同じ suite の check-run を client-only から除き、checks 段と monitor の完了待ちでも数えない。人間の宣言であり、観測や agent の申告で埋めない。
-// 契約: undefined/null/[] → []、{gate: {app, context}, covers} の配列 → キー順を揃えて正規化、形式不正 → throw。受理条件は scripts/lib/covered-checks-lib.sh の cov_valid と同じ（merge-gate-covered-parity.test.mjs が固定する）
+// 契約: undefined/null/[] → []、{gate: {app, context}, covers, pinPaths?} の配列 → キー順を揃えて正規化（pinPaths は宣言したときだけ置く）、形式不正 → throw。受理条件は scripts/lib/covered-checks-lib.sh の cov_valid と同じ（merge-gate-covered-parity.test.mjs が固定する）
 const COVERED_CHECK_WS = /^[\t\v\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]|[\t\v\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]$/
 const coveredCtxOk = (c) => isStr(c) && !COVERED_CHECK_WS.test(c) && EXTERNAL_CHECK_CONTEXT_RE.test(c) && !/[\u2028\u2029]/.test(c)
 // covers 1 件が名前 n に一致するか（完全一致か、末尾 " / *" の前方一致 = 「接頭辞 + " / "」で始まる名前）
 const coveredMatch = (pat, n) => (pat.endsWith(' / *') ? n.startsWith(`${pat.slice(0, -4)} / `) : n === pat)
+// pinPaths 1 件の形: repo 相対のパス（英数字と . _ - の成分を / で区切る・255 文字以内・. と .. の成分なし）。絶対パス・空・glob・空白は受けない
+const COVERED_PIN_RE = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/
+const coveredPinOk = (p) => isStr(p) && p.length <= 255 && COVERED_PIN_RE.test(p) && p.split('/').every((s) => s !== '.' && s !== '..')
 function parseCoveredChecks(raw, aggregateEntries) {
   if (raw == null) return []
   if (!Array.isArray(raw)) {
@@ -634,9 +637,10 @@ function parseCoveredChecks(raw, aggregateEntries) {
   const entries = []
   for (const v of raw) {
     const g = v && typeof v === 'object' && !Array.isArray(v) ? v.gate : undefined
-    if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).sort().join(',') !== 'covers,gate'
+    const vk = v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v).sort().join(',') : ''
+    if (!v || typeof v !== 'object' || Array.isArray(v) || (vk !== 'covers,gate' && vk !== 'covers,gate,pinPaths')
       || !g || typeof g !== 'object' || Array.isArray(g) || Object.keys(g).sort().join(',') !== 'app,context') {
-      throw new Error('args.coveredChecks の要素は {"gate": {"app": "<App slug>", "context": "<required の集約 gate>"}, "covers": ["<context>", "<名前空間> / <名前> / *", …]} のキーだけで指定すること')
+      throw new Error('args.coveredChecks の要素は {"gate": {"app": "<App slug>", "context": "<required の集約 gate>"}, "covers": ["<context>", "<名前空間> / <名前> / *", …], "pinPaths": ["<任意。repo 相対のパス>", …]} のキーだけで指定すること')
     }
     if (!isStr(g.app) || !EXTERNAL_CHECK_APP_SLUG_RE.test(g.app)) throw new Error(`args.coveredChecks の gate.app が GitHub App slug の形式ではない: ${String(g.app).slice(0, 50)}`)
     const ctx = g.context
@@ -655,7 +659,11 @@ function parseCoveredChecks(raw, aggregateEntries) {
         throw new Error(`args.coveredChecks の covers は gate と同じ名前空間（${nsHead.slice(0, 80)}…）の下の完全一致か、末尾 " / *" の前方一致で指定すること: ${String(c).slice(0, 80)}`)
       }
     }
-    entries.push({ gate: { app: g.app, context: ctx }, covers: [...covers] })
+    const pins = v.pinPaths
+    if (vk.endsWith(',pinPaths') && (!Array.isArray(pins) || pins.length < 1 || pins.length > 10 || new Set(pins).size !== pins.length || !pins.every(coveredPinOk))) {
+      throw new Error('args.coveredChecks の pinPaths は重複のない 1〜10 件の repo 相対のパス（英数字と . _ - の成分を / で区切る。絶対パス・.. ・glob・空白は不可）で指定すること')
+    }
+    entries.push({ gate: { app: g.app, context: ctx }, covers: [...covers], ...(vk.endsWith(',pinPaths') ? { pinPaths: [...pins] } : {}) })
   }
   const gates = entries.map((e) => e.gate.context)
   if (new Set(gates).size !== gates.length) throw new Error('args.coveredChecks に同じ gate が重ねて宣言されている')

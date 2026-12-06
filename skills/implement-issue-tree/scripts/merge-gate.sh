@@ -15,8 +15,8 @@
 # --org-workflows [{path, sha}]: 宣言があるときだけ、規則が workflows だけで全 workflow が宣言と完全一致・詳細が Organization・active・bypass_actors 空の Organization ruleset を許し、宣言した workflow が HEAD で発行した成功の check-run を client-only から除く（sha の固定は ruleset の強制だけが根拠）。
 #   strict_required_status_checks_policy は読まない（意図的な非要件。ruleset-policy.md）
 # --aggregate-checks [{name, path, sha}, …]: 宣言した集約チェックが HEAD で成立（Actions 発行・最新 attempt が success・同名は全件 success・required に integration_id 15368 で登録）し、HEAD と base の .github/workflows の tree oid が一致（PR が workflow を変えていない）して path の blob sha が sha と一致し、suite の workflow run の path・event・head_sha が合うとき、同じ check_suite の Actions の check-run を client-only から除く。確かめられなければ除かない（references/args-reference.md）
-# --covered-checks [{gate: {app, context}, covers: [...]}, …]: 宣言した gate が HEAD で成立（App ID が gh api apps/<slug> で取れ、required に {context, integration_id} で登録、
-#   同名の check-run の最新 attempt が全件その App の success、成立した suite が 1〜10 件）したとき、covers に一致する同じ App・同じ suite・required に無い check-run を
+# --covered-checks [{gate: {app, context}, covers: [...], pinPaths?: [...]}, …]: 宣言した gate が HEAD で成立（App ID が gh api apps/<slug> で取れ、required に {context, integration_id} で登録、
+#   同名の check-run の最新 attempt が全件その App の success、成立した suite が 1〜10 件、.github と pinPaths の oid が base と一致）したとき、covers に一致する同じ App・同じ suite・required に無い check-run を
 #   client-only から除き、checks 段でもその名前を数えない。確かめられなければ除かない（lib/covered-checks-lib.sh。references/args-reference.md）
 # 出力: 1 行の封筒 {nonce, payload, sha256}（lib/signed-output.sh）。payload は整数・ASCII の固定語彙・40 桁 16 進だけ（ruleset 名・context 名・App 名・PR の題名や本文のような外部由来の文字列を含めない）。キー: mode(=merge-gate) / inputSha256 / err(取得失敗 = 1) / verdict / stage / detail / headSha /
 #   checks・notGreen・unresolved・requiredTotal・clientOnly・unbound・unissued（件数。段階に達しなければ 0）。ホストは封筒を再計算して照合し、merged: true の受理に verdict == ok と headSha の一致を要求する。inputSha256 は merge-gate・pr・repo・base・expect-sha・external（引数の文字列そのまま）を改行で連ね、--org-workflows・--aggregate-checks・--covered-checks のどれかが空でないときだけ改行と --org-workflows の文字列（空もあり）を足し、
@@ -427,12 +427,38 @@ if [ "${ow_eff}" != '[]' ] || [ "${ag_json}" != '[]' ] || [ "${cov_json}" != '[]
 fi
 # HEAD と base の .github/workflows の tree oid と直下の blob を読む GraphQL（集約と gate の宣言で共有し、1 回だけ呼ぶ）
 # shellcheck disable=SC2016  # GraphQL の $変数は gh に渡す文字列であり、シェルで展開しない
-AGG_TREES_QUERY='query AggWorkflowTrees($owner:String!,$name:String!,$head:String!,$base:String!){repository(owner:$owner,name:$name){head:object(expression:$head){oid ... on Tree{entries{name type oid}}} base:object(expression:$base){oid ... on Tree{entries{name type oid}}}}}'
+AGG_TREES_VARS='$owner:String!,$name:String!,$head:String!,$base:String!'
+# shellcheck disable=SC2016
+AGG_TREES_SEL='head:object(expression:$head){oid ... on Tree{entries{name type oid}}} base:object(expression:$base){oid ... on Tree{entries{name type oid}}}'
+# shellcheck disable=SC2016
+AGG_TREES_REPO='repository(owner:$owner,name:$name)'
+AGG_TREES_QUERY="query AggWorkflowTrees(${AGG_TREES_VARS}){${AGG_TREES_REPO}{${AGG_TREES_SEL}}}"
 wf_trees=""
-# AggWorkflowTrees を 1 回だけ取って wf_trees に置く（2 回目以降は取らない）。取得失敗は return 1
+# gate の宣言（--covered-checks）があるときは、同じ問い合わせに .github（別名 gh・gb）と pinPaths の各パス（p<i>h・p<i>b）の
+# HEAD と base の oid を足す。パスは cov_valid が受けた形（英数字と . _ - を / で区切る）だけで、式の値は -f の変数で渡す
+cov_pins='[]'
+[ "${cov_json}" = '[]' ] || cov_pins=$(printf '%s' "${cov_json}" | jq -c '[.[].pinPaths // [] | .[]] | unique') || stop server-enforcement-missing g0 client-only-fetch 1
+# AggWorkflowTrees を 1 回だけ取って wf_trees に置く（2 回目以降は取らない）。取得失敗・想定外のパスは return 1
 fetch_wf_trees() {
+  local q="${AGG_TREES_QUERY}" vars="" sel="" i=0 p
   [ -z "${wf_trees}" ] || return 0
-  gh_api graphql -f query="${AGG_TREES_QUERY}" -F owner="${gql_owner}" -F name="${gql_name}" -f head="${HEAD}:.github/workflows" -f base="refs/heads/${base}:.github/workflows" || return 1
+  set --
+  if [ "${cov_json}" != '[]' ]; then
+    # shellcheck disable=SC2016
+    vars=',$gh:String!,$gb:String!'
+    # shellcheck disable=SC2016
+    sel=' gh:object(expression:$gh){oid} gb:object(expression:$gb){oid}'
+    set -- -f gh="${HEAD}:.github" -f gb="refs/heads/${base}:.github"
+    for p in $(printf '%s' "${cov_pins}" | jq -r '.[]'); do
+      case "${p}" in '' | /* | *[!A-Za-z0-9._/-]*) return 1 ;; esac
+      vars="${vars},\$p${i}h:String!,\$p${i}b:String!"
+      sel="${sel} p${i}h:object(expression:\$p${i}h){oid} p${i}b:object(expression:\$p${i}b){oid}"
+      set -- "$@" -f "p${i}h=${HEAD}:${p}" -f "p${i}b=refs/heads/${base}:${p}"
+      i=$((i + 1))
+    done
+    q="query AggWorkflowTrees(${AGG_TREES_VARS}${vars}){${AGG_TREES_REPO}{${AGG_TREES_SEL}${sel}}}"
+  fi
+  gh_api graphql -f query="${q}" -F owner="${gql_owner}" -F name="${gql_name}" -f head="${HEAD}:.github/workflows" -f base="refs/heads/${base}:.github/workflows" "$@" || return 1
   wf_trees=${OUT}
 }
 # 集約チェック: 宣言と実測が一致した集約と同じ check_suite の Actions の check-run を除く（宣言なしなら何もしない）。確かめられないものは除かず、client-only として止まる。
@@ -473,10 +499,10 @@ if [ "${cov_json}" != '[]' ]; then
       '$d + [$c[] | select(.gate.app == $s) | {gate: {app: .gate.app, context: .gate.context, id: $id}, covers}]') || stop server-enforcement-missing g0 client-only-fetch 1
   done
   cov_gates=$(cov_gate_suites "${rsc}" "${runs_all}" "${cov_decl}") || stop server-enforcement-missing g0 client-only-fetch 1
-  # gate の定義（needs・判定）は workflow にあるので、PR が .github/workflows を 1 つでも変えていたら（tree oid が base と違う・取れない）除外を一切しない
+  # gate の判定（workflow・composite action・スクリプト）が依存するファイルを PR が変えていたら（.github 全体と pinPaths の oid が base と違う・取れない）除外を一切しない
   if [ "$(printf '%s' "${cov_gates}" | jq 'length')" -ge 1 ]; then
     fetch_wf_trees || stop server-enforcement-missing g0 client-only-fetch 1
-    wf_same=$(mg_wf_tree_same "${wf_trees}") || stop server-enforcement-missing g0 client-only-fetch 1
+    wf_same=$(mg_cov_pinned "${wf_trees}" "$(printf '%s' "${cov_pins}" | jq 'length')") || stop server-enforcement-missing g0 client-only-fetch 1
     [ "${wf_same}" = 1 ] || cov_gates='[]'
   fi
   cov_res=$(cov_drop "${rsc}" "${runs_flat}" "${cov_gates}") || stop server-enforcement-missing g0 client-only-fetch 1
