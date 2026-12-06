@@ -165,10 +165,10 @@ function bsend(line) { return match(line, /\\+$/) && RLENGTH % 2 == 1 }
 function after(line) { return substr(line, index(line, "*/") + 2) }
 # sh の行から、ヒアドキュメントを始めない区間を除く。確定できない形は除かず、main と同じく行全体で照合させる。
 # - 除く: 最上位（引用符・$( )・${ }・( )・[[ ]] の外）の行頭かエスケープでない空白の後の # から行末、arith() が確定した算術、同じ行で閉じる字句だけの '…'・"…"・${…} の中の <
-# - 字句だけの区間は $( ) を閉じた後（pp）は見ない。case のある行で $( ) が閉じたら行をそのまま返す（a) を閉じと取り違えると、引用符の内外が逆になるため）
+# - 字句だけの区間は $( ) を閉じた後（pp）は見ない。中に case のある $( ) が閉じたら、行をそのまま返して要目視にする（a) を閉じと取り違えると、引用符の内外が逆になるため）
 # - 追えない形（`・$'…'・${ } の入れ子・$( ) の中の #）と、語が続く行継続の次の行（cj。末尾の \ の前がエスケープでない空白でない。foo\ や foo\ \ の次の #bar）は行をそのまま返す
 # - これらと行末で文脈が閉じない行の後は、以降の行も除かない（shu）。(( と extglob（@( 等）が開いたまま終わる行は、次の行の # がコメントとは限らないので要目視（mq）にもする
-function shcode(line, cl,  i, j, n, c, k, o, st, dp, bk, e, ua, pp) {
+function shcode(line, cl,  i, j, n, c, k, o, st, dp, bk, e, ua, pp, ps) {
   if (shu) return line
   if (cl && cj) { shu = 1; return line }
   n = length(line); o = ""; k = 1; st[1] = "c"; dp[1] = 0; bk = 0; e = 0; ua = 0
@@ -183,7 +183,7 @@ function shcode(line, cl,  i, j, n, c, k, o, st, dp, bk, e, ua, pp) {
     }
     if (c == "\\") { o = o substr(line, i, 2); i++; e = i; continue }
     if (c == "(" && (st[k] == "c" || substr(line, i - 1, 1) == "$") && (j = arith(line, i))) { o = o "()"; i = j; continue }
-    if (c == "$" && substr(line, i + 1, 1) == "(" && !arith(line, i + 1)) { o = o "$("; i++; st[++k] = "c"; dp[k] = 0; continue }
+    if (c == "$" && substr(line, i + 1, 1) == "(" && !arith(line, i + 1)) { o = o "$("; i++; st[++k] = "c"; dp[k] = 0; ps[k] = i; continue }
     if (c == "$" && substr(line, i + 1, 1) == "{") {
       if (!pp && (j = lit(line, i + 2, "}", "${(\"\\\047`"))) { o = o "${" nolt(substr(line, i + 2, j - i - 1)); i = j; continue }
       o = o "${"; i++; st[++k] = "b"; continue
@@ -204,7 +204,7 @@ function shcode(line, cl,  i, j, n, c, k, o, st, dp, bk, e, ua, pp) {
     }
     else if (c == "(") { dp[k]++; if (substr(line, i + 1, 1) == "(" || substr(line, i - 1, 1) ~ /[?*+@!]/) ua = 1 }
     else if (c == ")") {
-      if (k > 1 && dp[k] == 0) { if (line ~ /(^|[^[:alnum:]_])case([^[:alnum:]_]|$)/) { shu = 1; return line } k--; pp = 1 }
+      if (k > 1 && dp[k] == 0) { if (substr(line, ps[k], i - ps[k]) ~ /(^|[^[:alnum:]_])case([^[:alnum:]_]|$)/) { shu = 1; mq = 1; return line } k--; pp = 1 }
       else dp[k]--
     }
     else if (k == 1 && substr(line, i, 2) == "[[") bk++

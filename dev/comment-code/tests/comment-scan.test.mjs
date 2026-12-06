@@ -192,6 +192,7 @@ describe('strip: コードとして残す行（fail-closed）', () => {
       ['[[ $x == @(#|a) ]] && cat <<EOF\n# in\nEOF\n# c\ny\n', '[[ $x == @(#|a) ]] && cat <<EOF\n# in\nEOF\ny\n'],
       ['cat << "EOF"\n# in\nEOF\n# c\ny\n', 'cat << "EOF"\n# in\nEOF\ny\n'],
       ['cat <<-EOF\n\t# in\n\tEOF\n# c\ny\n', 'cat <<-EOF\n\t# in\n\tEOF\ny\n'],
+      ['x=$(echo b); case $v in (a) cat <<EOF;; esac # 1 << A\n# in\nEOF\n# c\ny\n', 'x=$(echo b); case $v in (a) cat <<EOF;; esac # 1 << A\n# in\nEOF\ny\n'],
       ["echo 'a'<<EOF \"b\"\n# in\nEOF\n# c\ny\n", "echo 'a'<<EOF \"b\"\n# in\nEOF\ny\n"],
       ['echo "a"<<EOF\n# in\nEOF\n# c\ny\n', 'echo "a"<<EOF\n# in\nEOF\ny\n'],
       ['echo ${a}<<EOF\n# in\nEOF\n# c\ny\n', 'echo ${a}<<EOF\n# in\nEOF\ny\n'],
@@ -282,6 +283,11 @@ describe('hint: 複数行の引用符・追えないヒアドキュメント', (
   it('sh: extglob（@( 等）や (( が開いたまま終わる行は 1（次の行の # がコメントとは限らない）', () => {
     for (const l of ['echo @(a|\n#c) <<EOF\n# in\nEOF\n', 'echo !(a|\nb)\n', '((\nx = 1 << n\n))\n']) assert.equal(awk('hint', 'a.sh', l), '1\n', l)
     assert.equal(awk('hint', 'a.sh', '(\n  echo a # c\n)\nx=(\n  a # c\n)\n'), '')
+  })
+  it('sh: 中に case のある $( ) が閉じる行は 1（a) を閉じと取り違えると引用符の内外が逆になる）。case が $( ) の外なら出さない', () => {
+    assert.equal(awk('hint', 'a.sh', 'x="$(case $v in a) echo "1\nmore" <<EOF "y"\n# in\nEOF\n;; esac)"\n'), '1\n')
+    assert.equal(awk('hint', 'a.sh', 'x=$(case $v in (a) echo;; esac)\n'), '1\n')
+    assert.equal(awk('hint', 'a.sh', 'x=$(echo b); case $v in (a) :;; esac # 1 << A\n'), '')
   })
   it('対照: 閉じた引用符・コメント内の引用符・${#x}・エスケープは出さない', () => {
     assert.equal(hint('echo "it\'s" # don\'t\nn=${#x}\n# a\'b\necho it\\\'s\ncat <<\'EOF\'\nit\'s\nEOF\n'), '')
