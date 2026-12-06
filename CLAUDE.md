@@ -58,7 +58,8 @@ skills/                               -- スキル本体（各ディレクトリ
   sync-skills-lock/
 dev/                                  -- 開発専用（配布物 skills/ の外・下流へ配布されない）。dev/<name>/tests/ が skills/<name>/ のテスト
   comment-code/
-    tests/                            -- node:test 回帰テスト（言語別の strip・scan、trim-verify の NG 経路〔docstring だけの本体・ヒアドキュメント・行内コード・doctest・保護語・引数〕、SKILL_DIR フェンス）
+    tests/                            -- node:test 回帰テスト（言語別の strip・scan、trim-verify の NG 経路〔docstring だけの本体・ヒアドキュメント・行内コード・doctest・保護語・引数〕、SKILL_DIR フェンス、sh の文脈追跡〔#1118 の再現は todo・main の挙動の固定・bash ラベル付きコーパス fixtures/sh-corpus・awk 実装ごと〕）
+    tools/                            -- 手で実行する道具（CI では流さない）。sh-compare.sh は 2 つの awk で全 sh/bash（--non-sh は他言語）の出力を比べ、heredoc-fuzz.mjs は bash で本文の読まれ方を判定して fail-open を数える
   contribute-skill/
     tests/                            -- node:test 回帰テスト（lock 不在・未登録・source 欠落・解析失敗の中止、未コミット・未追跡・ignore 対象の検出時にコピー前で中止すること・Step 5 フェンスは SKILL_DIR 基準〔正規形との一致・作業ディレクトリの囮を実行しない・ユーザー領域の配置・不備は gh を呼ばず exit 1〕）
   implement-issue-tree/
