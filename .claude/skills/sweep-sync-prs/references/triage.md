@@ -2,7 +2,7 @@
 
 `SKILL.md` Step 2 の類型ごとの詳細。順序規則・3 巡ルール・dispatch の 2 経路・承認ゲート・マージ系操作の前提は `SKILL.md` Step 3・4 が正典で、ここでは重複して書かず参照する。`$W` は `SKILL.md` Step 1 の定義を使う。日付つきの事例は実績であり、末尾の「→ 判断基準」を一般化した規則として使う。
 
-resolve・`--auto` の武装・手動マージは、いずれも `SKILL.md` Step 4 の承認一覧に載せ、オーナーの承認を得てから実行する。以下の各類型で「承認一覧に載せる」とあるのはこの意味である。
+resolve・`--auto` の武装・手動マージ・`gh pr close` は、いずれも `SKILL.md` Step 4 の承認一覧に載せ、オーナーの承認を得てから実行する。以下の各類型で「承認一覧に載せる」とあるのはこの意味である。
 
 ## Bugbot 未起動
 
@@ -126,6 +126,44 @@ gh pr merge <n> -R "Fandhe-AI/$r" --squash --match-head-commit "${approved_sha}"
 ```
 
 `approved_sha` は承認一覧に載せた HEAD sha。不一致で失敗したら停止し、HEAD を取り直して再承認を得る。
+
+## submodule 更新 PR
+
+- 見分け方: head が `chore/submodule-update-` で始まる open PR（`scan` の `subPrs`。タイトルは「chore: submodule を最新に更新」）。`update-external.yml` の submodule ジョブが作り、差分は submodule の gitlink（指す commit）だけ。
+- 適用しない規則:
+  - 上流修正の順序（`SKILL.md` Step 3）。中身は gitlink だけで、上流のスキルを直す類型ではない。
+  - lock・canary の鮮度判定と `-f target=skill` の dispatch。`target=submodule` の dispatch 経路は足さない。
+  - dispatch 経路 (i)(ii) の「open の同期 PR」には数えない（`prs` だけを見る）。
+- 適用する規則（どれも緩めない）: 保護ゲート（Step 3）・承認ゲート（Step 4）・マージ判定（Step 5）・`--match-head-commit`。
+- 事前確認（fail-closed）: 取得に失敗した値は同じ・古い・新しいのどれにも数えず、判定不能にする。
+  1. `head_sha` は PR の `headRefOid`、既定ブランチは `defaultBranchRef` から解決する（`main` に決め打ちしない）。`.gitmodules` は `head_sha` で読み、`path` と GitHub 上の URL（`https://github.com/<owner>/<repo>(.git)` または `git@github.com:<owner>/<repo>(.git)`）を取る。`path` は `^[A-Za-z0-9._/-]+$` で `/` 始まり・`..` 成分なしのものだけ使い、`<owner>` と `<repo>` は `^[A-Za-z0-9._-]+$` で検証する。相対 URL・GitHub 以外の URL・検証に通らない値は判定不能にする。複数の submodule があれば 1 件ずつ確かめる。
+  2. PR の head と既定ブランチで、各 submodule の gitlink の sha を比べる。REST のループの前は残量ゲートを通す（`api-budget.md` 10。1 PR あたり 5 回前後を見積りの目安にする。未測定）。
+     ```bash
+     # sub_sha <repo> <path> <ref>   出力 1 行: <40 桁 sha> / unknown <理由>
+     sub_sha() {
+       local r="$1" p="$2" ref="$3" ref_enc v
+       case "$p" in ''|/*|*..*|*[!A-Za-z0-9._/-]*) echo "unknown path"; return ;; esac
+       ref_enc=$(printf '%s' "$ref" | jq -sRr @uri) || { echo "unknown encode"; return; }
+       v=$(gh api "repos/Fandhe-AI/$r/contents/$p?ref=$ref_enc" --jq 'select(.type=="submodule") | .sha' 2>/dev/null) || { echo "unknown api"; return; }
+       case "$v" in *[!0-9a-f]*|'') echo "unknown value"; return ;; esac
+       [ "${#v}" -eq 40 ] && echo "$v" || echo "unknown value"
+     }
+     ```
+  3. 各 submodule の結果を次で決める。
+     - 同じ sha: 差分なしの重複。`SKILL.md` Step 4 の承認を得て close する（`gh pr close <n> -R "Fandhe-AI/$r" --comment "<理由>"`）。`gh pr close` には `--match-head-commit` が無いので、close の直前に `headRefOid` を取り直し、承認一覧の sha と違えば close せず、sha の比較からやり直して承認を取り直す。
+     - 既定ブランチの sha が PR の sha より新しい（後退）: マージしない。Step 4 の承認を得て close する。
+     - PR の sha が新しい: マージの対象。
+     - 判定不能: マージも close もせず報告する。
+  4. 新しさは submodule 側のリポで compare して決める。両方の sha は 40 桁の 16 進で検証してから使う。
+     ```bash
+     gh api "repos/<owner>/<sub>/compare/<pr_sha>...<main_sha>" --jq .status
+     ```
+     `ahead` なら既定ブランチが新しい。`behind` なら PR が新しい。`identical` は同じ sha として扱う。それ以外（`diverged`・404・権限なし・取得失敗）は判定不能で、マージも close もしない。
+  5. 複数の submodule は、すべて同じなら重複。1 つでも判定不能なら全体が判定不能。「同じ」と「PR が新しい」の混在はマージの対象、「同じ」と「既定ブランチが新しい」の混在は close の対象。「PR が新しい」と「既定ブランチが新しい」が混ざるときは、PR の base が古いだけのことがあるので、`gh pr update-branch` で取り込んで比べ直し、それでも混ざるならマージも close もせず報告する。
+- PR が新しいとき: 同期 PR と同じ手順で進める。保護ゲート → Step 4 の承認 → Step 5 の 4 条件（全チェック完了・Bugbot が HEAD に対して完了・未解決スレッド 0・CLEAN）→ `--match-head-commit "${approved_sha}"` でマージ。auto-merge が武装済みで条件を満たすのに発火しないときは、上の「発火漏れ」の手順をそのまま使う。条件を満たさないときは、Bugbot 未起動・CI 失敗・古い base・auto-merge 欠落の各類型の手順を使う。未解決スレッドに実在のバグがあるときは、上流修正の対象にならないので、オーナー判断待ちとして報告する。
+- close した後の作り直しは翌日の schedule を待つ。dispatch はしない。
+- 事例: 2026-12-05 の ideas#889 は auto-merge が武装済みで全チェックが pass のまま約 10 時間マージされず、発火漏れとして手動マージした。remote-control#2148 は既定ブランチがすでに同じ sha を指していて差分がなく、close した。
+  - → 判断基準: submodule 更新 PR は報告だけにせず、sha を比べて、重複と後退は close、新しいものはマージまで見届ける。
 
 ## run 異常(cancel / ハング)
 
