@@ -95,6 +95,12 @@ test("is_sync_pr: head 前方一致とタイトル一致の和集合", () => {
   assert.equal(one(`{headRefName:"chore/submodule-update-1",title:"docs"} | is_sync_pr`), false);
 });
 
+test("is_submodule_pr: head 前方一致だけで判定し、タイトルは見ない", () => {
+  assert.equal(one(`{headRefName:"chore/submodule-update-20261205",title:"x"} | is_submodule_pr`), true);
+  assert.equal(one(`{headRefName:"feat/x",title:"chore: submodule を最新に更新"} | is_submodule_pr`), false);
+  assert.equal(one(`{headRefName:"chore/skills-update-1",title:"エージェントスキルを最新に更新"} | is_submodule_pr`), false);
+});
+
 const scanBody = (r0) => q(JSON.stringify({ data: { r0 } }));
 const okRepo = { lock: null, agents: null, claude: null, pullRequests: { totalCount: 1, pageInfo: { hasNextPage: false }, nodes: [
   { number: 1, headRefName: "chore/skills-update-1", title: "a" }, { number: 2, headRefName: "feat/x", title: "b" }] } };
@@ -105,6 +111,43 @@ test("scan_rows: 正常・同期 PR だけに絞る・lock null は ok のまま
   assert.deepEqual(r.prs.map((p) => p.number), [1]);
   assert.equal(r.prTruncated, false);
   assert.equal(r.lock, null);
+});
+
+test("scan_rows: submodule 更新 PR は subPrs に入り、prs には入らない", () => {
+  const nodes = [
+    { number: 1, headRefName: "chore/skills-update-1", title: "a" },
+    { number: 2, headRefName: "feat/x", title: "b" },
+    { number: 3, headRefName: "chore/submodule-update-20261205", title: "chore: submodule を最新に更新" },
+  ];
+  const repo = { ...okRepo, pullRequests: { ...okRepo.pullRequests, nodes } };
+  const r = one(`${scanBody(repo)} | scan_rows(["a"]; "200")`);
+  assert.deepEqual(r.prs.map((p) => p.number), [1]);
+  assert.deepEqual(r.subPrs, [{ number: 3, headRefName: "chore/submodule-update-20261205", title: "chore: submodule を最新に更新" }]);
+});
+
+test("scan_rows: head が submodule 更新でタイトルが同期 PR 風でも subPrs だけに入る", () => {
+  const nodes = [{ number: 4, headRefName: "chore/submodule-update-1", title: "chore: エージェントスキルを最新に更新" }];
+  const repo = { ...okRepo, pullRequests: { ...okRepo.pullRequests, nodes } };
+  const r = one(`${scanBody(repo)} | scan_rows(["a"]; "200")`);
+  assert.deepEqual(r.prs, []);
+  assert.deepEqual(r.subPrs.map((p) => p.number), [4]);
+});
+
+test("scan_rows: submodule 更新 PR だけのリポは prs が空で subPrs に出る", () => {
+  const nodes = [{ number: 9, headRefName: "chore/submodule-update-1", title: "t" }];
+  const repo = { ...okRepo, pullRequests: { ...okRepo.pullRequests, nodes } };
+  const r = one(`${scanBody(repo)} | scan_rows(["a"]; "200")`);
+  assert.deepEqual(r.prs, []);
+  assert.deepEqual(r.subPrs.map((p) => p.number), [9]);
+});
+
+test("scan_rows: 同期 PR だけのリポは subPrs が空", () => {
+  assert.deepEqual(one(`${scanBody(okRepo)} | scan_rows(["a"]; "200")`).subPrs, []);
+});
+
+test("scan_rows: unknown 行の形は変わらず subPrs を持たない", () => {
+  const rows = jq(`${q(JSON.stringify({ data: { r0: null }, errors: [{ type: "NOT_FOUND", path: ["r0"] }] }))} | scan_rows(["a"]; "200")`);
+  assert.deepEqual(rows[0], { repo: "a", status: "unknown", reason: "取得エラー" });
 });
 
 test("scan_rows: hasNextPage は打ち切りとして報告する", () => {
