@@ -583,6 +583,42 @@ const Af=hf(SV('orgWorkflows'))
 
 const Jk=Af.length?JSON.stringify(Af):''
 
+function fw(a){
+if(a==null)return[]
+if(!Array.isArray(a)){
+throw new Error('args.aggregateChecks は配列で指定すること（例: {"aggregateChecks": [{"name": "ci-complete", "path": ".github/workflows/ci.yml", "sha": "<workflow の blob sha>"}]}。集約ジョブを使わないなら未指定にする）')
+}
+if(a.length>10){
+throw new Error(`args.aggregateChecks の要素数が多すぎる（最大 10 件）: ${a.length}`)
+}
+const b=[]
+for(const v of a){
+if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!=='name,path,sha'){
+throw new Error('args.aggregateChecks の要素は {"name": "<集約チェック名>", "path": "<.github/workflows/ 配下の workflow>", "sha": "<40 桁の小文字 16 進>"} の 3 キーだけで指定すること')
+}
+
+const[a,c,d]=Object.keys(v).sort().map((k)=>v[k])
+if(!we(a)||a!==a.trim()|| !Uc.test(a)){
+throw new Error(`args.aggregateChecks の name が check 名の形式（1〜255 文字、制御文字と前後空白は不可）ではない: ${String(a).slice(0, 80)}`)
+}
+if(!we(c)||c.length>200|| !VK.test(c)|| /(^|\/)\.{1,2}(\/|$)/.test(c)) {
+throw new Error(`args.aggregateChecks の path は .github/workflows/ 配下の .yml / .yaml（使える文字は英数字と . _ - だけ・. と .. の成分は不可・200 文字以内）で指定すること: ${String(c).slice(0, 80)}`)
+}
+if(!we(d)|| !iT.test(d)){
+throw new Error(`args.aggregateChecks の sha は 40 桁の小文字 16 進（workflow ファイルの git blob sha）で指定すること: ${String(d).slice(0, 50)}`)
+}
+const e=b.find((e)=>e.checkName===a)
+if(e&&(e.path!==c||e.sha!==d)){
+throw new Error(`args.aggregateChecks の name に別の path・sha が重ねて宣言されている: ${a.slice(0, 80)}`)
+}
+if(!e)b.push({checkName:a,path:c,sha:d})
+}
+return b.map((e)=>({name:e.checkName,path:e.path,sha:e.sha}))
+}
+const pS=fw(SV('aggregateChecks'))
+
+const $8=pS.length?JSON.stringify(pS):''
+
 const Gx=(()=>{
 const a=SV('autoMerge')
 if(a==null)return false
@@ -2809,7 +2845,7 @@ return{monitorsLeft:a,rescueUsed:b,granted:false}
 }
 
 
-function fw(a,b,c){
+function fx(a,b,c){
 if(!b||a!=='timeout'){
 return{terminate:false,qualityBlock:false,rescuePending:false,timeoutOrigin:'none'}
 }
@@ -4201,21 +4237,21 @@ return''
 
 
 const aG={
-'measure-residual-bytes.sh':'cd4ba6efa8f30ced93b3f710040a4790991b1f5ca278478eaa0ca61a95e27da2',
-'measure-free-disk.sh':'ee8616bda9e0b496b33d22af3e33b0b38657d4a701288a13d1b127532f452d95',
-'measure-rate-limit.sh':'7084ab5b3a5413a518a1904f7ace08b2d6ed9318cebe13c9c0f803a850a9841f',
-'observe-pr.sh':'5a8c78034f749c33eeabe728876c410012e58e17816d04c2d6dd86c5ca051681',
-'base-merge.sh':'73064a658ff884f9395c0823f2cce3d114ea149f8b42c5c8be5c7e6aaaaacb34',
-'pr-push.sh':'27a11a5772019bdcf6081421c4cb3587223c1da0a3d1653e1311ed6592f96577',
-'reply-resolve.sh':'44de28b93a113f42dae7a24162e12a581eac784d1ae30a37b1ee9ddfc3ad5baa',
-'state.sh':'60b00db89ee4d9981c40cfb8d9d02fedb458cf5a7a3f3572c8e23872f2be37b4',
-'merge-gate.sh':'04cb5695f5964004e247a6f755e3d037381d4041296e78470e364e1899cb3b0c',
-'worktree-remove.sh':'ee7d3d70af096cf0afab128189eb384b014e80d7f8ab140a1c5a50973a845b0e',
-'recover-prep.sh':'7cd942c8cfe5c70a13d8316cbc9493a5c01eef21d0202f1ca3020b62cbbbb92a',
-'fetch-tree.sh':'dd4253452e12e903f6bfaa6fa6f0d8256c9bd1807c3be8a5f8cc28b1b63edf6b',
-'declared-deps.sh':'c03b7080c22c2e594d9c30b96068a4a9aec626b3a26d86f6f200c96a83ae3d4d',
-'repo-scan.sh':'c57e27447d43dca4603efa45c4f940a58b3f335e536669bcdb961e3a6f0387b8',
-'human-result.sh':'2dff76ed715d1f1aaf24c40a8415eddeb53545aeeececf30c209ae42ce89142f',
+'measure-residual-bytes.sh':'de446389ed692912ab1edd325b36935121a289d316ff5fd7bbe70cfa565ba46f',
+'measure-free-disk.sh':'630093b6262ff5a4cccbbaefce8ae378036db962b02bef191eb2aa8ebe445736',
+'measure-rate-limit.sh':'119cddc748b470a161cfaf8517d4fa071a86e9fb5257a516e803b02fc1d7e991',
+'observe-pr.sh':'36f07b023c2dc1692e0b74d513c40c7308db6677848b6df2b5cd77088839fcb1',
+'base-merge.sh':'479cdd1f0d1d2ebd1644c517428db592a448fdc03bd2be8a41b551c40d99cab8',
+'pr-push.sh':'9601433fd3aadd09d566193dae7e8dd2884b7ca85af622b5b9d2e63b73516cd0',
+'reply-resolve.sh':'171efce93669f8436a08826158017a8ab974ab5108988f46f28c6fead4b803ed',
+'state.sh':'6acc21eb021c8ae304a7d3e7c1972f2484f1b8665aa582b4891964d369779700',
+'merge-gate.sh':'dd24989ce2707fc21e492061c4a947961d1c477d387e97b483660d82f93b27ed',
+'worktree-remove.sh':'541e3fe694735b9ef729d7a64645ce4ea192d4a3fbd0b7e5d5546fa6fa414262',
+'recover-prep.sh':'d02c9a506d845a889e42f6ed799817b8b3999010d56522a8bccfd3bca2763457',
+'fetch-tree.sh':'0c3171dd4a30b02a619c3379a8d3b4a86c1bb22223e0532e69e99fdb72f52530',
+'declared-deps.sh':'09388b50807cf44e431549c4eef369ea3b61b795bcf50e7170af4a6e70468680',
+'repo-scan.sh':'c238481767cd52736039d1764d1189ca3d071cccadaf311c1957494097749ca5',
+'human-result.sh':'9d4c07e5be99f95ac628c5cc4057c0541e2427226f8857c780eea04d0bc65d46',
 }
 
 
@@ -6256,7 +6292,8 @@ return b.length?JSON.stringify(b.map((e)=>({app:e.app,contexts:e.contexts}))):''
 }
 
 function U6(a,b,c){
-return['merge-gate',String(a),$X,I$,b,c, ...(Jk!==''?[Jk]:[])].join('\n')
+const d=Jk!==''||$8!==''?[Jk, ...($8!==''?[$8]:[])]:[]
+return['merge-gate',String(a),$X,I$,b,c, ...d].join('\n')
 }
 function cx(a,b,c,d){
 if(!M1(b)||b<=0)throw new Error('mergeGateCommand: PR 番号が正の整数でない')
@@ -6268,6 +6305,7 @@ $X!==''?` --repo ${$X}`:'',
 c!==''?` --expect-sha ${c}`:'',
 d!==''?` --external ${e_(d)}`:'',
 Jk!==''?` --org-workflows ${e_(Jk)}`:'',
+$8!==''?` --aggregate-checks ${e_($8)}`:'',
 ].join('')
 return`bash '${V1 || '<skillDir>'}/scripts/run-verified.sh' ${aG['merge-gate.sh']} merge-gate.sh --nonce ${a || 'NONCE_NOT_PROVIDED'}${e}`
 }
@@ -9120,7 +9158,7 @@ G=G||O2(`PR が未マージのままクローズされている: ${l}`)
 
 F(k)
 B=O2(
-`ベースブランチのサーバー側強制（required status checks の bypass 不能性・レビュースレッド解消の必須化・合格判定対象チェック context の required 化（client-only チェックの不在）・外部チェック App の宣言 context + App ID 組束縛の required 化）を確認できないためクライアント側自動マージを停止した（G0 ゲート）。対象ブランチへ ruleset で required status checks（1 件以上・bypass actor なし。PR で実行される全チェックの context を含める。strict = base 最新化必須は並列ランを止めるため false にする）と required_review_thread_resolution を構成し、args.externalChecks で App を確定している場合は宣言した context の required check を当該 App の App ID（integration_id）束縛付きで追加してから再実行するか、autoMerge を外して人間がマージする（組織の ruleset が workflows 規則だけを掛けている場合は args.orgWorkflows に path と sha を宣言すれば検証して通す。それ以外の org 継承 ruleset のリポジトリはサーバー側 auto-merge workflow へ委譲する）: ${l}`,
+`ベースブランチのサーバー側強制（required status checks の bypass 不能性・レビュースレッド解消の必須化・合格判定対象チェック context の required 化（client-only チェックの不在）・外部チェック App の宣言 context + App ID 組束縛の required 化）を確認できないためクライアント側自動マージを停止した（G0 ゲート）。対象ブランチへ ruleset で required status checks（1 件以上・bypass actor なし。PR で実行される全チェックの context を含める。strict = base 最新化必須は並列ランを止めるため false にする）と required_review_thread_resolution を構成し、args.externalChecks で App を確定している場合は宣言した context の required check を当該 App の App ID（integration_id）束縛付きで追加してから再実行するか、autoMerge を外して人間がマージする（全 PR で起動する集約ジョブを required にしている場合は args.aggregateChecks に名前と workflow の path・blob sha を宣言すれば、検証して同じ check suite の check-run を除いて通す。組織の ruleset が workflows 規則だけを掛けている場合は args.orgWorkflows に path と sha を宣言すれば検証して通す。それ以外の org 継承 ruleset のリポジトリはサーバー側 auto-merge workflow へ委譲する）: ${l}`,
 )
 Cn(a,B)
 }else if(k==='classic-unsupported'){
@@ -9553,7 +9591,7 @@ const b=z
 ||`マージに到達できなかった（最終状態: ${n}）${T ? `。${T}` : ''}`
 
 
-const c=fw(n,R,V)
+const c=fx(n,R,V)
 
 R=c.rescuePending
 

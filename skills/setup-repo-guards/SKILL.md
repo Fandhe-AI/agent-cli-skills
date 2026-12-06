@@ -192,37 +192,48 @@ bash "${SCRIPT}" rate graphql "$(( 20 * ((REPO_COUNT + 9) / 10) + 500 ))"
 - `0` なら進む。秒数が出たら待機ループには入らず、不足量とリセットまでの秒数を報告して止める（利用者が再実行する）。
   `unknown`（読み取り失敗）も止める。残量ゲートは 4.2 の明示承認の代わりにならず、承認を省く理由にもしない
 
-### Step 1: ai-review の導入（未導入の場合のみ）
+### Step 1: ai-review の導入（multi 形式が未導入の場合のみ）
 
 `.github/workflows/ai-review.yml` を wrapper として追加し、Fandhe-AI/actions の reusable workflow
-`ai-review.yml` を **可変タグ `@latest`** で参照する（Fandhe-AI/actions の利用側規約。`latest` は main へ
+`ai-review-multi.yml` を **可変タグ `@latest`** で参照する（Fandhe-AI/actions の利用側規約。`latest` は main へ
 自動追従するため、参照の更新作業は不要。commit SHA 固定・`@main` は使わない）。
+`ai-review-multi.yml` は中で provider ごと（現在は codex と antigravity）に `ai-review.yml` を呼び、結果を
+集約ジョブ `ai-review-gate` にまとめる。呼ぶ provider は Fandhe-AI/actions 側が持つため、wrapper に `provider` は書かない。
 旧 `codex-review.yml` は Fandhe-AI/actions から削除済みのため、新規導入では使わない。
 
-- 既に `.github/workflows/ai-review.yml` がある場合はこの Step をスキップする
+- 既に multi 形式の `.github/workflows/ai-review.yml`（`ai-review-multi.yml@latest` を呼ぶ形）がある場合だけ、
+  この Step をスキップする。単一 provider 形式の場合はスキップせず、下記の置き換えへ進む
 - 旧 `.github/workflows/codex-review.yml` が残っている場合は、`codex-review.yml@latest` が解決できず
   レビューが動かない状態になっている。Fandhe-AI/actions の `ai-review/README.md`「codex-review からの移行」の
   手順（入力名の対応表・required check 名の差し替え順序）に従って置き換える
+- 既存の `ai-review.yml` が単一 provider 形式（`ai-review.yml@latest` を呼び `with:` に `provider` を書く形）の場合は、
+  そのままでは `ai-review / ai-review-gate` が報告されず、下記「検証」の構造検査にも合格しない。Fandhe-AI/actions の `ai-review/README.md`「複数モデルでの同時レビュー」に従って
+  multi 形式へ置き換え、必須チェックを `ai-review / ai-review-gate` へ差し替える（チェック名が変わるため、
+  Step 4「チェック名が変わる PR をマージするとき」の順序に従う）
 
-一括適用では、`latest` の commit SHA 解決・テンプレートの取得と構造検査・org variables の確認は run の最初に 1 回だけ行い、
+一括適用では、`latest` の commit SHA 解決・テンプレートの取得と構造検査は run の最初に 1 回だけ行い、
 全リポジトリで同じ SHA とファイルを使う（取得元が同じため。リポジトリごとに繰り返さない）。
 
-wrapper は単一 provider テンプレートをコピーして作る（既定は `provider: codex`、ジョブ ID `codex`）。
+wrapper は複数モデルのテンプレート（`ai-review/templates/ai-review.multi.yml`）をコピーして作る（ジョブ ID は `ai-review`。
+必須チェック名 `ai-review / ai-review-gate` の先頭になるため変えない）。
 取得元を commit SHA に固定し、配置前に構造検査を通す。テンプレートを ref 指定なし・無検証で配置すると、
 取得元の改ざん・誤更新がそのまま対象リポジトリの workflow になるため。
 
 - `@latest` を wrapper に残すのは Fandhe-AI/actions の組織規約として受容した残留リスクである
   （実行時の reusable workflow の内容は wrapper 側で固定しない）。本手順の固定取得と検査が塞ぐのは
   「wrapper ファイル自体の改ざん・誤配置」だけで、`latest` タグ自体の改ざんは検査と目視で補う限界がある
-- 検査スクリプト（`scripts/verify-ai-review-wrapper.sh`）は allow-list 方式で、`uses:` が期待値と完全一致で
-  ちょうど 1 件・特権トリガー無し・`run:` / `steps:` / `env:` 無し・`secrets: inherit` 無し・権限が
+- 検査スクリプト（`scripts/verify-ai-review-wrapper.sh`）は allow-list 方式で、`uses:` が期待値
+  （`Fandhe-AI/actions/.github/workflows/ai-review-multi.yml@latest`）と完全一致でちょうど 1 件・特権トリガー無し・`run:` / `steps:` / `env:` 無し・`secrets: inherit` 無し・権限が
   `contents: read`（ジョブ側のみ加えて `pull-requests: write`）に限られ、両 permissions が欠落していないこと、
   `on:` 配下が `pull_request` のみであることを確かめる（親キーを追跡し、任意のジョブ名は `jobs:` 直下だけ許可）。
-  構造は行の位置に依存しない状態機械で追い、ジョブの設定はジョブ ID の行より後ろ（現在のジョブ）でだけ受理して、そのジョブ自身が `uses`・権限・`with.provider` を揃えていることを確かめる（ジョブ ID を末尾へ移す等の並べ替えは不可）。
+  構造は行の位置に依存しない状態機械で追い、ジョブの設定はジョブ ID の行より後ろ（現在のジョブ）でだけ受理して、そのジョブ自身が `uses`・権限を揃えていることを確かめる（ジョブ ID を末尾へ移す等の並べ替えは不可）。
+  ジョブ ID は `ai-review` に完全一致させ、`with` に `provider`・`runner` を書いた形は不合格にする（呼ぶ provider と review ジョブの runner は `ai-review-multi.yml` が持つ）。
+  単一 provider 形式（`ai-review.yml@latest` + `with.provider`）も不合格（このスキルが配置するのは multi テンプレートだけで、単一形式は `ai-review / ai-review-gate` を報告しない）。
+  `with` は任意だが、書くなら子キーが 1 件以上要る。キーは `ai-review-multi.yml` の入力のうち許可リストにある `skip-branch-prefixes`・`post-feedback-runner`・`collaborators-only`・`allowed-bot-actors`・`block-priorities`・`prompt-path` に限り、`secrets` は書かない（`ai-review-multi.yml` は secret を受け取らない）。
   値はキーごとに許可する文法へ完全一致させる（`with` の値は 1 行の plain scalar か全体を引用符で囲んだ文字列で、`: `・`#`・anchor・tag・flow 記法は不可。
   `types` / `branches` は `[a, b]` を要素に分割し、各要素の前後の空白だけを除いて許可語と完全一致、`types` は `opened` / `synchronize` / `reopened` が要素として揃うこと。空要素・要素内部の空白・重複は不可）。
   文字列が必要な位置（`name`・ジョブ ID・`concurrency.group`・`with` の文字列キー・`branches` の要素）では、引用符なしで書くと YAML が null・真偽値・数値・日付に解決する値（`null`・`~`・`true`・`yes`・`on`・`1`・`1_000`・`0x1F`・`1.5`・`.inf`・`2026-10-24` 等。YAML 1.1 と 1.2 の和集合）を拒否する。
-  `with` の値は引用符で囲めば文字列として許可する（`runner: "yes"`）。`branches` の要素は引用符つきに未対応のため、数字だけ・日付形のブランチ名は許可リスト更新の対象にする。
+  `with` の値は引用符で囲めば文字列として許可する（`post-feedback-runner: "yes"`）。`branches` の要素は引用符つきに未対応のため、数字だけ・日付形のブランチ名は許可リスト更新の対象にする。
   `concurrency` は任意だが、あるときは `group` を必須とする。ファイル内容は出力しない
 
 検査スクリプトの場所も、Step 0 と同じ `SKILL_DIR` の受け取り方（取得元・埋め込み前の確認）で求める。
@@ -256,7 +267,7 @@ sha="$(gh api repos/Fandhe-AI/actions/commits/latest --jq .sha)" || exit 1
 printf '%s' "${sha}" | grep -Eq '(^[0-9a-f]{40}$)' || { echo "SHA の形式が不正のため中止"; exit 1; }
 # gh api はエラー本文も stdout へ出すため、成否は終了コードで判定する
 gh api --method GET -H 'Accept: application/vnd.github.raw' -f ref="${sha}" \
-  repos/Fandhe-AI/actions/contents/ai-review/templates/ai-review.single.yml \
+  repos/Fandhe-AI/actions/contents/ai-review/templates/ai-review.multi.yml \
   > "${tmp}/ai-review.yml" || { echo "取得失敗のため中止"; exit 1; }
 # 構造検査（不合格なら配置しない。SCRIPT は上の SKILL_DIR 正規形で求めた verify-ai-review-wrapper.sh）
 bash "${SCRIPT}" "${tmp}/ai-review.yml" || exit 1
@@ -273,12 +284,12 @@ echo "取得元: Fandhe-AI/actions@${sha}"
 - 書き方・適用条件（fork PR 拒否・sudo なし runner 等）は Fandhe-AI/actions の `ai-review/README.md` と
   `ai-review/docs/runner-exception.md`、既存導入リポジトリ（fandhe-frontend 等）の wrapper を参照して揃える
 - runner 方針: CI ジョブは public なら ubuntu ホステッド、private なら self-hosted。
-  ai-review の review ジョブ（`runner`。codex の既定は self-hosted の `codex` ラベル）のみ専用 runner の例外。
-  `preflight` / `post_feedback`（`post-feedback-runner`）は資格情報に触れず、既定で可視性に応じて
-  自動切替する（public は `ubuntu-latest`、private は `self-hosted`）ため、明示指定は不要
-- 資格情報: `CODEX_HOME_DIR` は org 単位の Actions variable（visibility: all）として設定済みのため、リポジトリには設定しない。
-  `gh api orgs/Fandhe-AI/actions/variables --jq '.variables[].name'` で存在を確認し、無い場合（他 org 等）は
-  `ai-review/README.md`「セットアップ」手順 3 に従ってリポジトリへ設定する
+  ai-review の provider ごとの review ジョブのみ専用 runner の例外（self-hosted。ラベルは provider 名で、
+  `ai-review-multi.yml` が指定するため wrapper では指定しない）。
+  `preflight` / `post_feedback` / `ai-review-gate`（`post-feedback-runner`）は資格情報に触れず、既定で可視性に応じて
+  自動切替する（public は `ubuntu-latest`、private は `gha-pool`）ため、明示指定は不要
+- 資格情報: 各 provider の review ジョブはランナー内の決まったパスから読む（`ai-review-multi.yml` が
+  `fixed-home-dir: true` で呼ぶ）。リポジトリ・org の Actions variable（`CODEX_HOME_DIR` 等）や secret の設定は要らない
 - `update-external` の日次同期 PR（`chore/skills-update-*` / `chore/submodule-update-*`）がある場合は
   `skip-branch-prefixes: chore/skills-update-,chore/submodule-update-` を指定する。push できる主体は
   ブランチ名で gate を回避できる受容済み残留リスクがある（`ai-review/README.md`
@@ -302,8 +313,9 @@ echo "取得元: Fandhe-AI/actions@${sha}"
     本スキルの範囲外。提案にとどめる）
   - 確認結果と判断（受容した／しなかった、根拠）を完了報告に 1 行で記録する
 - `collaborators-only`（write 未満の actor のイベントでは `preflight` を失敗させる）は既定の `true` のまま使う
-- 資格情報が使えない間は review ジョブが `skipped` になり、workflow 全体では成功に見える。
-  導入 PR では必ずジョブ単位で `review` が実行されたことを確認する（下記「検証」）
+- 資格情報が使えない間は provider の review ジョブが `skipped` または失敗になる。`ai-review-gate` は fail-closed で
+  失敗するが、原因は provider ごとのジョブにしか出ない。導入 PR では必ずジョブ単位で各 provider の `review` が
+  実行されたことを確認する（下記「検証」）
 
 ### Step 2: AGENTS.md（AI レビューの観点集）の追加
 
@@ -465,8 +477,8 @@ Step 4-a / 4-b スイープを実行し、崩れていたら 4.4 で戻す。新
     ai-review の必須チェックで担保）・required_review_thread_resolution true・allowed_merge_methods ["squash"]
     - **0 承認では ai-review の必須チェックが唯一のレビューゲートになる**。これは設計上の受容事項であり、
       次の条件をすべて満たすリポジトリでのみ適用する（strict false の規定とは独立の論点）:
-      人間 approver 不在の運用を意図している／必須チェックに `preflight`・`review`・`post_feedback`
-      （または `ai-review-gate`）が入っている／`collaborators-only` が既定の `true`／bypass_actors が空
+      人間 approver 不在の運用を意図している／必須チェックに `ai-review / ai-review-gate` が入っている／
+      `collaborators-only` が既定の `true`／bypass_actors が空
     - 適用後（下記「検証」）に `review` ジョブが実際に実行されたことを確認する（適用前には確認できないため、
       条件ではなく適用後の事後確認として扱う）。確認できない、または skipped のままなら、受容条件を満たさない
       ものとして `required_approving_review_count` を 1 以上へ是正する。**この是正も ruleset の書き込みであり、
@@ -486,13 +498,12 @@ Step 4-a / 4-b スイープを実行し、崩れていたら 4.4 で戻す。新
     bypass 不能性の制御ではないため、false でもクライアント側自動マージの G0 は通過する。
     実行環境に `.claude/rules/ruleset-policy.md` が存在する場合はそちらの詳細に従う）: 必須集合は
     `autoMerge` を使うかどうかで変わる（下記「必須チェック選定の注意」参照）。使わない場合は
-    **[<集約ジョブ>, （集約できない別 workflow の常時チェック）, ai-review の 3 チェック]** の最小集合、
-    使う場合は PR HEAD へ報告される全 context。ai-review の 3 チェックはジョブ ID が先頭になる
-    `<job> / preflight`・`<job> / review`・`<job> / post_feedback`（テンプレート既定なら `codex / preflight` 等。
-    複数モデル構成ではテンプレート同梱の集約 gate `ai-review-gate` 1 件でもよい）。個別ジョブを登録する場合は
-    **`preflight` を必ず含める**: actor 判定等で `preflight` が失敗すると後続が skipped になり、skipped は
-    required check を満たしてしまう（`ai-review-gate` は reviewer の `preflight` 失敗で自身も失敗するため、
-    gate 1 件で登録する場合は個別の `preflight` を追加しなくてよい）
+    **[<集約ジョブ>, （集約できない別 workflow の常時チェック）, `ai-review / ai-review-gate`]** の最小集合、
+    使う場合は PR HEAD へ報告される全 context（ai-review は除く）。ai-review の必須チェックは autoMerge の有無によらず集約 gate の
+    **`ai-review / ai-review-gate` 1 本**にする（wrapper のジョブ ID `ai-review` が先頭になる）。gate は fail-closed で、
+    どれかの provider の `preflight` 失敗（actor 判定等）・`review` の skip や失敗で自身も失敗するため、
+    個別の `preflight` 等を追加しなくてよい。provider ごとの `ai-review / codex / review` 等だけを登録すると、
+    `preflight` 失敗で後続が skipped になり、skipped は required check を満たしてしまう
   - 自動マージ（implement-issue-tree の `autoMerge: true`）を使う場合、required_status_checks の
     各エントリに発行元 App の `integration_id` を束縛する（未束縛だと G0 が `issuer-unbound` で辞退する）。
     **ruleset を PUT で更新した後は必ず下記「検証」の 3 軸スイープを実行する**（`PUT` は
@@ -508,8 +519,7 @@ Step 4-a / 4-b スイープを実行し、崩れていたら 4.4 で戻す。新
     （`skills/implement-issue-tree/references/automerge-design.md` の G0 (d)/(f)/(g)）。
     外部アプリを required から外すと、その context が G0 (f) に「required でない context」として
     検出され `server-enforcement-missing` で辞退し、自動マージが構造的に成立しない。
-    `args.externalChecks` で宣言した外部 App の context と ai-review workflow の全ジョブ
-    （`preflight` / `review` / `post_feedback`）を含め、**PR HEAD へ報告される全 context**
+    `args.externalChecks` で宣言した外部 App の context を含め、**PR HEAD へ報告される全 context**（ai-review を除く）
     を required に列挙し、外部 App の required エントリは発行元 App の ID（ruleset は
     `integration_id`）で束縛する。commit status は App 束縛（`integration_id`）を持てないため、
     束縛不能な commit-status 専用チェックしか発行しない外部プロバイダは autoMerge と併用できない
@@ -520,6 +530,12 @@ Step 4-a / 4-b スイープを実行し、崩れていたら 4.4 で戻す。新
     ステップ。外部チェックを required から外さないことが本スキルの前提であり、同リポの
     `.claude/rules/ci.md`「`ci-complete` 集約ジョブと ruleset 必須チェック」節〔イシュー #2325〕は
     同じ運用の補足として参照できる。対象リポジトリに無いことがある）。
+  - **ai-review は gate の 1 本だけを必須にし、集約チェックの除外宣言が入るまで G0 は辞退する**（2026-12-06 決定）: autoMerge を使う場合も
+    ai-review の required は `ai-review / ai-review-gate` だけにし、provider ごとの context
+    （`ai-review / <provider> / preflight`・`review`・`post_feedback`）は required に入れない。provider ごとの context は
+    G0 (f) に「required でない context」として検出されるため、G0 は `server-enforcement-missing` で辞退する（fail-closed）。
+    gate が代表するチェックを G0 の除外として宣言する引数が `implement-issue-tree` に入るまでは、ai-review を導入した
+    リポジトリで自動マージが止まることを受容する（人がマージする）
   - **チェック名が変わる PR をマージするときは、マージ前に ruleset を新チェック名へ PUT で置換する**
     （旧名のままだと CI 全 pass でも「Expected」のまま BLOCKED になる）。PUT は GET した JSON の
     required_status_checks のみ差し替えて送る
@@ -695,10 +711,11 @@ Step 0 で拒否した引数があれば理由付きで載せる。
 | ruleset を PUT したら `integration_id` 束縛が落ち、自動マージが静かに止まる（strict と bypass だけ見ると全 green に見える） | Step 4-a: PUT 後に 3 軸スイープ（`select(.integration_id==null)`）を実行する |
 | 旧 ruleset / classic BP の掃き漏らしで未束縛・strict=true が残る | Step 4-a/4-b: 全 branch ruleset を列挙して掃き、classic BP は `defaultBranchRef` 解決 + status 分岐で別枠確認する |
 | AGENTS.md に自動マージの G0 契約を書く際 strict を要件として列挙し、実装より強い契約が AI レビューの P0 の根拠になる | Step 2: G0 契約を書くなら strict は「意図的な非要件」と明記する（実行環境に `.claude/rules/ruleset-policy.md` があれば参照） |
-| autoMerge 運用で外部アプリ・post_feedback 等を required から外すと G0 (f) が server-enforcement-missing で辞退し自動マージが静かに恒久停止する | Step 4: autoMerge を使う場合は PR HEAD の全 context を required に列挙する（外部アプリ・ai-review の全ジョブを含む） |
+| autoMerge 運用で外部アプリ・post_feedback 等を required から外すと G0 (f) が server-enforcement-missing で辞退し自動マージが静かに恒久停止する | Step 4: autoMerge を使う場合は PR HEAD の全 context を required に列挙する（外部アプリを含む。ai-review は gate の 1 本だけで、集約チェックの除外宣言が入るまで G0 は辞退する） |
 | ai-review テンプレートを ref 指定なし・無検証で配置し、取得元の改ざん・誤更新がそのまま workflow になる | Step 1: `latest` を commit SHA に解決して固定取得し、`verify-ai-review-wrapper.sh` と `cat` の目視を通してから配置する |
-| 旧 `codex-review.yml` wrapper を新規導入する・残したままにする（Fandhe-AI/actions から削除済みで workflow を解決できない） | Step 1: `ai-review/templates/ai-review.single.yml` から導入し、旧 wrapper は「codex-review からの移行」で置き換える |
-| ai-review の `preflight` を required から外し、actor 判定の失敗で review が skipped のまま必須チェックを満たす | Step 4: `<job> / preflight` を必ず required に含める |
+| 旧 `codex-review.yml` wrapper を新規導入する・残したままにする（Fandhe-AI/actions から削除済みで workflow を解決できない） | Step 1: `ai-review/templates/ai-review.multi.yml` から導入し、旧 wrapper は「codex-review からの移行」で置き換える |
+| 単一 provider 形式（`ai-review.yml@latest` + `provider`）の wrapper を配置する・残す（`ai-review / ai-review-gate` が報告されず、必須チェックが Expected のまま止まる） | Step 1: multi テンプレートから導入し、`verify-ai-review-wrapper.sh`（単一形式は不合格）を通す。既存の単一形式は「複数モデルでの同時レビュー」に従って置き換える |
+| ai-review の `ai-review / ai-review-gate` を required に入れず provider ごとのジョブだけを登録し、actor 判定の失敗で review が skipped のまま必須チェックを満たす | Step 4: `ai-review / ai-review-gate` を required に登録する |
 | 資格情報未設定で review が skipped なのに workflow 全体の成功を見て導入完了とする | 検証: `gh run view --json jobs` でジョブ単位に `review` の実行を確認する |
 | GraphQL の部分エラー・打ち切り・null・権限不足を 0 件・clean・「BP なし」と読む | 検証・Step 0: `status` が `ok` 以外の行は判定不能として止める（`guards-scan.sh` が fail-closed で `unknown` / `limit` に倒す） |
 | 退避を GraphQL で取り、REST の形へ組み直して復旧 body にする（`integration_id` が黙って脱落する） | Step 4.1: 退避・復旧の入力は REST の JSON のまま使う |
