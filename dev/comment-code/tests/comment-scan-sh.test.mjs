@@ -135,6 +135,7 @@ const MLQ_KEEP = [
   ["$( の直後の # に ' がある", "x=$(# it's\necho a\n)\ny='\n# in\n'\n"],
   // 生成器の例: 1 行目でずれた後、openq に見えないバッククォートの中で閉じ、ずれたまま別の行で読みが合う。ずれた後は外さない（qbad）
   ["ずれた後に読みが合う行（$' の行・バッククォート）", "echo $'a' # it's\nx=`echo 'a\n# in\n'`\nx=1;# it's\n"],
+  ...["'", '"'].map((q) => [`ヒアドキュメントの開始行が ${q} の内側で終わる`, `cat <<EOF ${q}a\nb${q}\nbody\nEOF\ny='\n# in\n'\nx=1 # it's\n`]),
 ]
 
 describe('sh の文脈追跡（comment-scan.awk）', () => {

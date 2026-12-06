@@ -389,10 +389,11 @@ function trk(line,  h, oq) {
 }
 # sh: 引用符の枠を行をまたいで持ち越す読みが openq と合えば 1。合う行の中の行は V で strip に残り、変更は照合で見つかる。
 # 行頭に枠が無ければ行全体を、行頭の枠が途中で閉じればその後ろを openq で読み、行末に枠が残るかと比べる。
-# 判定不能の行・zch の行も合わないとする。一度合わない行があれば、以降は外さない（qbad。枠の内外がずれた恐れがある）。全行で呼ぶ。
+# 判定不能の行・zch の行と、ヒアドキュメントを始めて枠の中で終わる行（bash は枠を閉じてから本文に入る）も合わないとする。
+# 一度合わない行があれば、以降は外さない（qbad。枠の内外がずれた恐れがある）。全行で呼ぶ。
 function shqok(line, oq,  q1) {
   q1 = shq()
-  if (zlu || zch || (!zq0 ? q1 != oq : zqp && q1 != openq(substr(line, zqp + 1)))) qbad = 1
+  if (zlu || zch || (hd != "" && shv()) || (!zq0 ? q1 != oq : zqp && q1 != openq(substr(line, zqp + 1)))) qbad = 1
   return !qbad
 }
 # Ruby の % リテラル（%q{ %Q( %w[ %( 等）が、同じ行で閉じないものを疑う。

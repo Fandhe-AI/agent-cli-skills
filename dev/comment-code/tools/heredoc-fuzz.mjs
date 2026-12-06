@@ -135,7 +135,11 @@ const ADV = [
   "echo a;# don't", "echo a&# it's", "x=1;# it's", "echo $'a' # it's", "echo $'a\\'b' # it's", 'echo "a" #it\'s', "echo a#b'c'",
   "echo ${x#*'a'}", "echo \\# it's'", "(echo a)# it's", "echo it's'", "echo \"it's\" # don't", "echo $'it\\'s'", "echo 'a'\\''b'",
 ]
-const ADV_MULTI = [["x=$(# it's", 'echo a', ')'], ["(# it's", 'echo a)'], ['x="$(echo a;# it\'s', ')"'], ['echo a \\', "# it's"]]
+const ADV_MULTI = [
+  ["x=$(# it's", 'echo a', ')'], ["(# it's", 'echo a)'], ['x="$(echo a;# it\'s', ')"'], ['echo a \\', "# it's"],
+  // ヒアドキュメントの開始行が引用符の内側で終わる形（bash は引用符を閉じてから本文に入る）
+  ["cat <<EOH 'a", "b'", 'body', 'EOH'], ['cat <<EOH "a', 'b"', 'body', 'EOH'], ["cat <<EOH $'a", "b'", 'EOH'], ['cat <<EOH ${x:-a', 'b}', 'EOH'],
+]
 const QWRAP = [['', ''], ['x="$(', ')"'], ['(', ')'], ['{', '}'], ['if :; then', 'fi'], ['x=$(', ')'], ['for i in a; do', 'done']]
 
 function genQuote(r) {
