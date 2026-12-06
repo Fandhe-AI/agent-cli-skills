@@ -235,11 +235,11 @@ function lit(line, p, d, bad,  j, c) {
 }
 function nolt(s) { gsub(/</, ".", s); return s }
 # コード行の後続追跡（引用符・ヒアドキュメント・バッククォート）。継続行（V）にも同じ追跡を適用する。
-# sh のヒアドキュメントは shcode() で行末コメントと算術を除いた部分だけで探す。
+# sh のヒアドキュメントは shcode() で行末コメントと算術を除いた部分だけで探す。行継続（cont・cj）も同じ部分で判定する（確定した行末コメントの中の末尾 \ は継続ではない。確定できない行は行全体のまま）。
 function trk(line, cl,  w, nx, q, t, nh, h) {
   if (openq(line)) mq = 1
   if (sh) {
-    h = shcode(line, cl); cont = bsend(line); cj = cont && line !~ /(^|[^\\])[[:space:]]\\$/; t = h; gsub(/<<</, "", t); nh = cnt(t, "<<")
+    h = shcode(line, cl); cont = bsend(h); cj = cont && h !~ /(^|[^\\])[[:space:]]\\$/; t = h; gsub(/<<</, "", t); nh = cnt(t, "<<")
     if (nh >= 2) mq = 1
     if (nh >= 1 && match(h, /(^|[^<])<<-?[[:space:]]*["'\\]?[A-Za-z_][A-Za-z0-9_]*/)) {
       w = substr(h, RSTART, RLENGTH); nx = substr(h, RSTART + RLENGTH, 1); hdtab = (w ~ /<<-/)

@@ -225,6 +225,27 @@ describe('strip: コードとして残す行（fail-closed）', () => {
     assert.equal(strip('a.sh', 'echo a \\\n\nb\n'), 'echo a \\\n\nb\n')
     assert.equal(strip('a.sh', 'echo a \\\\\n# c\nb\n'), 'echo a \\\\\nb\n')
   })
+  it('sh: 行末コメントの中の末尾 \\ は継続ではない。次の行をコメントとして落とし、cj で以降を固着させず、コメント中の << をヒアドキュメントにしない', () => {
+    assert.equal(strip('a.sh', 'echo hi # note \\\n# real c\necho z\n'), 'echo hi # note \\\necho z\n')
+    assert.equal(strip('a.sh', 'echo hi # note\\\n# real c\necho z # <<EOF\n# c2\ny=1\n'), 'echo hi # note\\\necho z # <<EOF\ny=1\n')
+    assert.equal(awk('hint', 'a.sh', 'echo hi # note\\\n# real c\necho z # a << b << c\n'), '')
+  })
+  it('sh: 継続行の行末コメントと、ヒアドキュメント開始行の行末コメントの中の末尾 \\ も継続ではない', () => {
+    assert.equal(strip('a.sh', 'echo a \\\nb # c \\\n# d\ny\n'), 'echo a \\\nb # c \\\ny\n')
+    assert.equal(strip('a.sh', 'cat <<EOF # n \\\n# in\nEOF\n# c\ny\n'), 'cat <<EOF # n \\\n# in\nEOF\ny\n')
+  })
+  it('対照: 語が続く行継続（cj）の次の行は行全体のまま見る。コメントの \\ を継続と見る側に倒れても本文を落とさない', () => {
+    assert.equal(strip('a.sh', 'echo a\\\nb # c \\\n# d\ny\n'), 'echo a\\\nb # c \\\n# d\ny\n')
+  })
+  it('対照: 本物の行継続は従来どおり次の行をコードに残す（# が語の途中・引用符の中・追えない形の行）', () => {
+    const keep = [
+      'echo hi#x \\\n# c\ny=1\n',
+      'echo "a # b \\\n# c"\ny=1\n',
+      "echo $'a' # n \\\n# c\ny=1\n",
+      'echo hi \\\n# c\ny=1\n',
+    ]
+    for (const input of keep) assert.match(strip('a.sh', input), /\n# c(")?\n/, input)
+  })
   it('Python: docstring の終端の後にコードがある行はコード（1 行・複数行の終端行）', () => {
     assert.equal(strip('a.py', 'def f():\n    \"\"\"doc\"\"\"; print(1)\n'), 'def f():\n    \"\"\"doc\"\"\"; print(1)\n')
     assert.equal(strip('a.py', 'def f():\n    \"\"\"a\n    end\"\"\"; print(1)\n    x = 1\n'), 'def f():\n    end\"\"\"; print(1)\n    x = 1\n')
