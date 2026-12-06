@@ -342,9 +342,9 @@ jq '{hw: .perWorktreeByteReserveHighWater, v: .perWorktreeByteReserveHighWaterVe
 
 **0b-b（リモートブランチ再利用）**: open PR が見つからない場合、`git ls-remote --heads origin` でイシュー番号を含むリモートブランチ（命名規約 `<type>/<N>-<short-name>`）が残っていないか確認する。「push 成功・PR 作成失敗」で残ったブランチを検出し、`git fetch origin <branch> && git checkout -B <branch> origin/<branch>` でそのブランチを取得して push 済みコミットを保持したまま続きを実装する。`origin/<base>` から新規作成し直さないため、push 済みコミットが孤児化しない。このブランチ名を branch として返し、prNumber は 0 のまま（PR は後続の PR Create フェーズが作成する）。
 
-### open のまま残った PR（`strandedPrs`）の分類ごとの対処
+### 止まった PR（`strandedPrs`）の分類ごとの対処
 
-ランの終了時に返却値 `strandedPrs` が空でなければ、PR を持ったまま merged / closed にならなかった issue がある。分類（`kind`。状態ファイルの項目の `strandedKind` にも書かれる）ごとに次を行ってから、同じ args で再実行する。`blocked` の PR は次のランで monitoring から再開する。
+ランの終了時に返却値 `strandedPrs` が空でなければ、PR 番号を持ったまま issue が merged / closed にならなかったものがある（PR 自体が open かは確かめていない。このランで MERGED・CLOSED を観測した PR は一覧に入らない）。分類（`kind`。状態ファイルの項目の `strandedKind` にも書かれる）ごとに次を行ってから、同じ args で再実行する。`blocked` の PR は次のランで monitoring から再開する。
 
 | `kind` | 状況 | 対処 |
 |--------|------|------|

@@ -2576,7 +2576,7 @@ const c=[['ツリー外の前提で待機中',w.outOfTree],['対象外ラベル�
 .filter(([,a])=>a.length>0)
 .map(([t,a])=>`- ${t}: ${Os(a.map((n) => Ix(n, 'notify number')), 30)}`)
 const d=Pv(b).slice(0,30).map((e)=>`  - #${Ix(e.issue, 'notify number')} → PR #${Ix(e.pr, 'notify number')}: ${hO[e.kind] ?? hO.other}`)
-if(d.length>0)c.push(`- open のまま残った PR（${Pv(b).length} 件${Pv(b).length > 30 ? '・先頭 30 件' : ''}）:`, ...d)
+if(d.length>0)c.push(`- 止まった PR（${Pv(b).length} 件${Pv(b).length > 30 ? '・先頭 30 件' : ''}）:`, ...d)
 return[
 `ルート issue #${a} へ待機中の issue の一覧をコメントするエージェント。コードの変更・コミット・push は行わない。`,
 FB,
@@ -3689,20 +3689,21 @@ const b=Object.fromEntries(['status','pr','strandedKind'].filter((k)=>Zp(a??{},k
 if(Object.keys(b).length>0)az.set(n,{ ...(az.get(n)??{}), ...b})
 }
 
-function Ox(a,b,c,d,e,f=new Map()){
-const g=[]
+function Ox(a,b,c,d,e,f=new Map(),g=new Map()){
+const h=[]
 for(const n of a){
 if(d.has(n))continue
+if(['MERGED','CLOSED'].includes(g.get(n)))continue
 const r={ ...(b?.[String(n)]??{}), ...(c.get(n)??{})}
 if(r.status==='merged'||r.status==='closed')continue
 const a=(v)=>(M1(v)&&v>0?v:0)
-const h=a(r.pr)||a(r.unverifiedPr)||a(e.get(n)?.pr)
-if(h===0)continue
-const i=f.get(n)??{}
-const j=zO.includes(i.kind)?i.kind:zO.includes(r.strandedKind)?r.strandedKind:'other'
-g.push({issue:n,pr:h,status:we(r.status)?r.status:'',kind:j, ...(Pv(i.checks).length>0?{checks:i.checks}:{}), ...(Pv(i.threads).length>0?{threads:i.threads}:{})})
+const i=a(r.pr)||a(r.unverifiedPr)||a(e.get(n)?.pr)
+if(i===0)continue
+const j=f.get(n)??{}
+const k=zO.includes(j.kind)?j.kind:zO.includes(r.strandedKind)?r.strandedKind:'other'
+h.push({issue:n,pr:i,status:we(r.status)?r.status:'',kind:k, ...(Pv(j.checks).length>0?{checks:j.checks}:{}), ...(Pv(j.threads).length>0?{threads:j.threads}:{})})
 }
-return g.sort((a,b)=>a.issue -b.issue)
+return h.sort((a,b)=>a.issue -b.issue)
 }
 
 
@@ -7573,6 +7574,8 @@ const Gy=new Map()
 
 const E1=new Map()
 
+const Gj=new Map()
+
 const x7=(n,a,b,c)=>{
 const e=Gy.get(n)
 if(e&&e.pr===a&&(b==='monitoring'||b==='blocked')&&M1(a)&&a>0&&F_(c)&&Nk(c,n))e.resumable=true
@@ -9020,6 +9023,7 @@ h=O2(
 
 if(x?.issueClosed!==true){
 A=true
+Gj.set(a.number,'MERGED')
 n='timeout'
 Cn(a,`PR はマージ済みだがイシューのクローズを確認できなかった。再試行する`)
 continue
@@ -9110,6 +9114,7 @@ Cn(a,B)
 }else if(k==='pr-closed'){
 
 F(k)
+Gj.set(a.number,'CLOSED')
 G=G||O2(`PR が未マージのままクローズされている: ${l}`)
 }else if(k==='server-enforcement-missing'){
 
@@ -10744,8 +10749,8 @@ log(`⚠️ blocked の状態ファイル記録: ${Du.unwritten} 件を書けな
 }
 
 
-const nD=Ox(u3.filter((q)=>q.kind==='implement').map((q)=>q.number),or,az,j_,Gy,E1)
-if(nD.length>0)log(`⚠️ open のまま残った PR: ${nD.map((e) => `#${e.issue}→PR #${e.pr}（${hO[e.kind]}）`).join(', ')}`)
+const nD=Ox(u3.filter((q)=>q.kind==='implement').map((q)=>q.number),or,az,j_,Gy,E1,Gj)
+if(nD.length>0)log(`⚠️ 止まった PR（PR の state は未確認）: ${nD.map((e) => `#${e.issue}→PR #${e.pr}（${hO[e.kind]}）`).join(', ')}`)
 
 
 const rF=(a,b)=>a-b

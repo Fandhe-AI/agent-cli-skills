@@ -581,9 +581,9 @@ fix では直せない理由で止まる PR が、fix の回数を空費した�
 - **動き**: `observeRetryWaitSeconds`（既定 60 秒）待ってから同じランの中で監視し直す。回数は `OBSERVE_FAIL_RETRY_MAX`（2）で、監視の回数（`monitorsLeft`）は消費しない。救済ラウンドの予約は持ち越す。上限に届いたら従来どおり `blocked` で終え、分類 `observe-failed` を返す。`unrecoverable`・`unbound` は再試行しない。
 - **信頼境界**: 合図が偽でも、監視を最大 2 回余分に回すだけ（マージ判定には関わらない）。
 
-### open のまま残った PR の分類（`strandedPrs`）
+### 止まった PR の分類（`strandedPrs`）
 
-Merge ループの終端（`failMergeTerminal`）は分類を固定語彙の 1 欄 `strandedKind`（`base-red` / `out-of-scope-threads` / `fix-budget-exhausted` / `observe-failed`。どれでもなければ `''`）として状態ファイルへ書き、monitoring 再開の同期で `''` に戻す。`base-red` の終端だけは、次のランの集計へ読み戻すチェック名（`baseRedChecks`。安全な文字集合に合う名前を 5 件まで）を 1 欄で併せて書く。それ以外のチェック名・URL・理由などの自由文は欄にせず、note と返却値にだけ載せる（読込エージェントの書き写しを増やして照合に落ちないようにするため。note を射影から外した理由と同じ）。終了時は、開始時の状態ファイルの記録に、このランで書けた `status` / `pr` / `strandedKind` の写し（`updateStateDetailed` と終了時の一括書き込みが成功した patch だけ）を重ね、merged / closed でない PR を返却値 `strandedPrs` に入れる。状態ファイルに `pr` が無い未監視の PR（`unmonitoredPrs`）も含める。`notifyBlocked: true` のルート issue へのコメントには番号と固定の分類だけを載せる。
+Merge ループの終端（`failMergeTerminal`）は分類を固定語彙の 1 欄 `strandedKind`（`base-red` / `out-of-scope-threads` / `fix-budget-exhausted` / `observe-failed`。どれでもなければ `''`）として状態ファイルへ書き、monitoring 再開の同期で `''` に戻す。`base-red` の終端だけは、次のランの集計へ読み戻すチェック名（`baseRedChecks`。安全な文字集合に合う名前を 5 件まで）を 1 欄で併せて書く。それ以外のチェック名・URL・理由などの自由文は欄にせず、note と返却値にだけ載せる（読込エージェントの書き写しを増やして照合に落ちないようにするため。note を射影から外した理由と同じ）。終了時は、開始時の状態ファイルの記録に、このランで書けた `status` / `pr` / `strandedKind` の写し（`updateStateDetailed` と終了時の一括書き込みが成功した patch だけ）を重ね、issue が merged / closed でない PR を返却値 `strandedPrs` に入れる。`status` は issue 処理の状態で PR 自体の状態ではないため、PR 自体が open かは確かめていない。このランで PR の state を観測できたもの（merge-verify が MERGED を確かめたがイシューのクローズを確認できなかった PR、merge-exec が `pr-closed` を返した PR）だけを、観測値（`strandedPrState`。状態ファイルへは書かない）で一覧から除く。観測の無い項目（前のランの保存値だけのもの、monitor が CLOSED とみて止めたものなど）は除かず、閉じた PR も入り得る。状態ファイルに `pr` が無い未監視の PR（`unmonitoredPrs`）も含める。`notifyBlocked: true` のルート issue へのコメントには番号と固定の分類だけを載せる。
 
 ## opt-in テスト実行記録ゲート（Issue #495）
 

@@ -2576,7 +2576,7 @@ function notifyBlockedPrompt(root, w, stranded = []) {
     .filter(([, a]) => a.length > 0)
     .map(([t, a]) => `- ${t}: ${formatIssueList(a.map((n) => assertInt(n, 'notify number')), 30)}`)
   const strandedRows = arr(stranded).slice(0, 30).map((e) => `  - #${assertInt(e.issue, 'notify number')} → PR #${assertInt(e.pr, 'notify number')}: ${STRANDED_KIND_TEXT[e.kind] ?? STRANDED_KIND_TEXT.other}`)
-  if (strandedRows.length > 0) rows.push(`- open のまま残った PR（${arr(stranded).length} 件${arr(stranded).length > 30 ? '・先頭 30 件' : ''}）:`, ...strandedRows)
+  if (strandedRows.length > 0) rows.push(`- 止まった PR（${arr(stranded).length} 件${arr(stranded).length > 30 ? '・先頭 30 件' : ''}）:`, ...strandedRows)
   return [
     `ルート issue #${root} へ待機中の issue の一覧をコメントするエージェント。コードの変更・コミット・push は行わない。`,
     COMMON,
@@ -3678,7 +3678,7 @@ async function loadState() {
   }
 }
 
-// --- 残った open の PR（strandedPrs）--- ラン終了時に、PR を持ったまま merged / closed にならなかった issue を、止まった理由の分類つきで返す。分類は終端で状態ファイルの項目に固定語彙の 1 欄（strandedKind）として書き、次のランからも読める。自由文（URL・理由。チェック名も base-red の終端が書く baseRedChecks〔安全な形の名前 5 件まで〕を除く）は欄にせず note と返却値だけに載せる（読込の照合を壊さない）。
+// --- 止まった PR（strandedPrs）--- ラン終了時に、PR 番号を持ったまま issue が merged / closed にならなかったものを、止まった理由の分類つきで返す。PR 自体が open かは確かめていない（このランで MERGED / CLOSED を観測した PR だけ除く。下の strandedPrState）。分類は終端で状態ファイルの項目に固定語彙の 1 欄（strandedKind）として書き、次のランからも読める。自由文（URL・理由。チェック名も base-red の終端が書く baseRedChecks〔安全な形の名前 5 件まで〕を除く）は欄にせず note と返却値だけに載せる（読込の照合を壊さない）。
 // base-red = base 側の失敗とみたチェックで止めた / out-of-scope-threads = 未解決が fix の対象外の記録だけ / fix-budget-exhausted = fix の回数の上限 / observe-failed = 観測の失敗が続いた。それ以外は other。
 const STRANDED_KINDS = ['base-red', 'out-of-scope-threads', 'fix-budget-exhausted', 'observe-failed']
 const STRANDED_KIND_TEXT = { 'base-red': 'base 側の失敗', 'out-of-scope-threads': '対象外と記録したスレッドだけが未解決', 'fix-budget-exhausted': 'fix の回数の上限', 'observe-failed': '観測の失敗', other: 'その他' }
@@ -3688,11 +3688,12 @@ function mirrorStatePatch(n, patch) {
   const picked = Object.fromEntries(['status', 'pr', 'strandedKind'].filter((k) => hasOwn(patch ?? {}, k)).map((k) => [k, patch[k]]))
   if (Object.keys(picked).length > 0) stateMirror.set(n, { ...(stateMirror.get(n) ?? {}), ...picked })
 }
-// 純関数（strandedPrs の組み立て）。issues の順に、done（merged / closed）でなく、記録の pr（無ければ照合待ちの unverifiedPr、それも無ければ未監視の PR）が正のものを入れる。kind は strandedKind が固定語彙なら採り、無ければ other。detail（このランで止めた分の補足: checks・threads）は issue ごとに足す
-function buildStrandedPrs(issues, saved, mirror, done, unmonitored, detail = new Map()) {
+// 純関数（strandedPrs の組み立て）。issues の順に、done（merged / closed）でなく、記録の pr（無ければ照合待ちの unverifiedPr、それも無ければ未監視の PR）が正のものを入れる。observedPrState（issue → このランで観測した PR の state）が MERGED / CLOSED のものは入れない（status は issue 処理の状態で PR の状態ではないため）。観測の無い PR は state 未確認のまま入れる。kind は strandedKind が固定語彙なら採り、無ければ other。detail（このランで止めた分の補足: checks・threads）は issue ごとに足す
+function buildStrandedPrs(issues, saved, mirror, done, unmonitored, detail = new Map(), observedPrState = new Map()) {
   const out = []
   for (const n of issues) {
     if (done.has(n)) continue
+    if (['MERGED', 'CLOSED'].includes(observedPrState.get(n))) continue
     const r = { ...(saved?.[String(n)] ?? {}), ...(mirror.get(n) ?? {}) }
     if (r.status === 'merged' || r.status === 'closed') continue
     const pos = (v) => (isInt(v) && v > 0 ? v : 0)
@@ -7572,6 +7573,8 @@ const knownBranchByIssue = new Map()
 const unmonitoredPrs = new Map()
 // このランの Merge ループが分類つきで止めた PR の補足（issue → { kind, checks?, threads? }）。strandedPrs の組み立て専用（状態ファイルへの書き込みの成否に依らず、このランの判断を返す）
 const strandedDetail = new Map()
+// このランで PR 自体の state を観測できた issue（issue → 'MERGED' | 'CLOSED'）。merge-verify が MERGED を確かめた（イシューのクローズ未確認で止めた）か、merge-exec が pr-closed を返した issue だけ載る。strandedPrs から除く専用（状態ファイルへは書かない。観測の無い PR は載せず state 未確認のまま返す）
+const strandedPrState = new Map()
 // 未監視の PR を「次回ランが monitoring 再開できる」(resumable: true) へ上げる。根拠は事実であって到達点ではない: 状態ファイルへ pr を含む patch を書けたときだけ呼ぶ。判定は isActiveMonitoring（次回ランの再開条件）と同一: status が monitoring / blocked、pr が正の整数、branch が妥当かつその issue の命名。 blockedReason 等の追加条件は isActiveMonitoring に無いので課さない。呼び出し側は書き込み成功後に限る。
 const markPrResumable = (n, pr, status, branch) => {
   const e = unmonitoredPrs.get(n)
@@ -9020,6 +9023,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
             // Merge フェーズの契約は「squash merge + イシューのクローズ」のためクローズ未確認のまま merged 終端しない。次ラウンドが already-merged 経路でクローズのみ再試行する。
             if (x?.issueClosed !== true) {
               mergedButIssueOpen = true
+              strandedPrState.set(item.number, 'MERGED')
               lastState = 'timeout'
               warnItem(item, `PR はマージ済みだがイシューのクローズを確認できなかった。再試行する`)
               continue
@@ -9110,6 +9114,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
         } else if (execReason === 'pr-closed') {
           // 未マージクローズは再監視で回復し得ないため blocked + unrecoverable で終端（'quality' に誤分類すると毎ラン再開で halt 防御を迂回する。Issue #142）。
           dispatchExec(execReason)
+          strandedPrState.set(item.number, 'CLOSED')
           lastUnresolvedInfo = lastUnresolvedInfo || capText(`PR が未マージのままクローズされている: ${execSummaryText}`)
         } else if (execReason === 'server-enforcement-missing') {
           // G0 ゲート: サーバー側強制を実測確認できなかった。クライアント側自動マージは「実強制は branch protection」という前提の上でのみ許可するため fail-closed で blocked 終端する（構成後の再実行で monitoring 再開により継続）。
@@ -10743,9 +10748,9 @@ if (blockedStateWrite.unwritten > 0) {
   log(`⚠️ blocked の状態ファイル記録: ${blockedStateWrite.unwritten} 件を書けなかった（失敗チャンク ${blockedStateWrite.failedChunks} 回。先頭: ${formatIssueList(blockedStateWrite.unwrittenIssues)}）。返却値の done と状態ファイルの件数がずれる。エージェント数の上限（1 ラン 1,000）でも起きる。同じ引数で再実行すると書き直される`)
 }
 
-// 残った open の PR（strandedPrs）。開始時の状態ファイルの記録に、このランで書けた分の写しを重ね、merged / closed でない PR を分類つきで返す（人が見落とさないため）。状態ファイルに pr が無い未監視の PR（unmonitoredPrs）も含める
-const strandedPrs = buildStrandedPrs(work.filter((q) => q.kind === 'implement').map((q) => q.number), savedItems, stateMirror, done, unmonitoredPrs, strandedDetail)
-if (strandedPrs.length > 0) log(`⚠️ open のまま残った PR: ${strandedPrs.map((e) => `#${e.issue}→PR #${e.pr}（${STRANDED_KIND_TEXT[e.kind]}）`).join(', ')}`)
+// 止まった PR（strandedPrs）。開始時の状態ファイルの記録に、このランで書けた分の写しを重ね、issue が merged / closed でない PR を分類つきで返す（人が見落とさないため）。このランで PR の MERGED / CLOSED を観測したものは除く。それ以外は PR 自体の state を確かめていない。状態ファイルに pr が無い未監視の PR（unmonitoredPrs）も含める
+const strandedPrs = buildStrandedPrs(work.filter((q) => q.kind === 'implement').map((q) => q.number), savedItems, stateMirror, done, unmonitoredPrs, strandedDetail, strandedPrState)
+if (strandedPrs.length > 0) log(`⚠️ 止まった PR（PR の state は未確認）: ${strandedPrs.map((e) => `#${e.issue}→PR #${e.pr}（${STRANDED_KIND_TEXT[e.kind]}）`).join(', ')}`)
 
 // 待機中の issue の通知（args.notifyBlocked。Issue #720）。待ちがあるときだけルート issue へ 1 回コメントする（dryRun は上で返却済みのため投稿しない）。コメントは非致命。メインセッションの通知は返却値の blockedWaiting を SKILL.md Step 8 が読んで行う（Workflow からは通知できない）。再実行のたびにコメントは増える（opt-in のため許容）。
 const ascending = (a, b) => a - b

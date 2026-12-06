@@ -21,7 +21,7 @@
 ### 失敗・未着手イシュー（要確認）
 - #N: タイトル — 理由（CI 失敗 / レビュー未解決 / 依存先失敗 / halt / 前 Phase 未完了（phaseGate）等）。blocked の場合は残置 worktree / branch / 最終指摘（`worktree` / `branch` / `lastReviewFinding`。あれば併記）。`phaseGate: true` ランで前 Phase が未完了の場合は「前 Phase 未完了（phaseGate）により未着手: #…」の note になる（本文由来の `dependsOn` 前提失敗とは文言を区別する）。note の issue 番号列挙は 5 件までは「#a, #b」の昇順、6 件以上は「N 件（先頭 5 件: #a, #b, …）」に縮める（ツリー外の前提待ち・子の保留・前提失敗の各 note も同じ。Issue #585）。ツリー外の前提イシューが open（または state 取得不能）の場合は「ツリー外の前提イシュー #… が open のため未着手（close 後に再実行すると着手する）」の note になり、待ちの理由の番号を `outOfTreeDeps` に併記する。`args.skipLabels` に該当した open ノードは「対象外ラベル（owner:human）のため未着手（close するかラベルを外して再実行すると着手する）」の note で `blocked`（`failures` にも載る。halt 非カウント）になり、ラベルの一覧を取得できなかったときは open ノードを全て「対象外ラベル（…）の一覧を取得できず未着手（再実行で再取得する）」で `blocked` にする
 
-### open のまま残った PR — 返却値 strandedPrs が空でなければ必ず出力する
+### 止まった PR — 返却値 strandedPrs が空でなければ必ず出力する
 - #N → PR #M（status）: 分類（base 側の失敗: チェック名 / 対象外と記録したスレッドだけが未解決: スレッド URL と理由 / fix の回数の上限 / 観測の失敗 / その他）と次の行動
 
 ### 対象外（out-of-scope）— 各 PR 本文の「対象外」節を参照
@@ -48,13 +48,13 @@
 - ツリー外の前提で待機中: #11, #12
 - 対象外ラベルで待機中: #3
 - 待たれている前提: #99
-- open のまま残った PR（2 件）:
+- 止まった PR（2 件）:
   - #5 → PR #105: base 側の失敗
   - #6 → PR #106: 対象外と記録したスレッドだけが未解決
 前提の close か対象外ラベルの除去の後に再実行すると着手する。
 ```
 
-該当のない行は出さない。open のまま残った PR は返却値 `strandedPrs` と同じ一覧で、分類は固定の文言（base 側の失敗 / 対象外と記録したスレッドだけが未解決 / fix の回数の上限 / 観測の失敗 / その他）だけを書く。31 件以上は先頭 30 件に切る。再実行のたびにコメントが増える。
+該当のない行は出さない。止まった PR（PR 自体が open かは確かめていない）は返却値 `strandedPrs` と同じ一覧で、分類は固定の文言（base 側の失敗 / 対象外と記録したスレッドだけが未解決 / fix の回数の上限 / 観測の失敗 / その他）だけを書く。31 件以上は先頭 30 件に切る。再実行のたびにコメントが増える。
 
 `args.skipLabels` の一覧を取得できないランは、ノードごとの処理の前に次を返して終了する（`dryRun` も同じ。Issue #1021）: `stoppedBeforeStart: true` / `dryRun` / `parent` / `baseBranch` / `reason: 'skip-labels-unavailable'` / `message`（原因と再実行の案内）/ `retry`（`{ rateLimited, resetAt, waitSeconds }`。API 上限と確認できたときだけ `rateLimited: true` で、`resetAt`・`waitSeconds` は分かるときだけ値が入る）/ `skippedLabels`（`unknown` に取得できなかったラベル）。状態ファイルへは何も書かない。
 
