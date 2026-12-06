@@ -439,6 +439,8 @@ describe('保護語: rustfmt と coding は指示の形だけを保護する', (
     ['a.rs', '// encoding: utf-8 で保存する'],
     ['a.rs', '// see coding: style guide'],
     ['a.rs', '// Coding::Utf8 の値'],
+    ['a.js', '// Issue #235: Content-Encoding: br を付ける'],
+    ['a.rs', '// 手順は #12 を参照。encoding: utf-8 で保存する'],
   ]
   const directives = [
     ['a.rs', '// rustfmt::skip'],
@@ -456,6 +458,7 @@ describe('保護語: rustfmt と coding は指示の形だけを保護する', (
     ['a.py', '# encoding: utf-8'],
     ['a.py', '# This Python file uses the following encoding: utf-8'],
     ['a.rb', '# encoding: utf-8'],
+    ['a.py', '  # coding: utf-8'],
   ]
   for (const [f, line] of prose) {
     it(`散文は保護しない（strip で落ち、del で数えない）: ${line}`, () => {
@@ -469,6 +472,15 @@ describe('保護語: rustfmt と coding は指示の形だけを保護する', (
       assert.equal(awk('del', f, diff(`-${line}`)), 'PROT=1 SEC=0\n')
     })
   }
+  it('doc 継続行の `#N）: … Encoding: br` は coding 宣言として保護しない（strip で落ち、del で数えない）', () => {
+    const doc = '/**\n * TASK-4.5（Issue #235）: 実配信（Content-Encoding: br）を模す。\n */\nx\n'
+    assert.equal(strip('a.mjs', doc), 'x\n')
+    assert.equal(awk('del', 'a.mjs', diff('-/**', '- * TASK-4.5（Issue #235）: 実配信（Content-Encoding: br）を模す。', '- */')), 'PROT=0 SEC=0\n')
+  })
+  it('PEP 263 の宣言はコメントだけの行に限る（コード行の末尾の `# coding:` は del で数えない）', () => {
+    assert.equal(awk('del', 'a.py', diff('-x = 1  # coding: utf-8')), 'PROT=0 SEC=0\n')
+    assert.equal(awk('del', 'a.py', diff('-# coding: utf-8')), 'PROT=1 SEC=0\n')
+  })
 })
 
 describe('del: 削除行の保護語とセキュリティ語', () => {
