@@ -133,6 +133,8 @@ const MLQ_KEEP = [
   ["メタ文字の直後の #（;#）に ' がある", "echo a;# don't\nx='\n# in\n'\necho b;# don't\n"],
   ["$' のある行の行末コメントに ' がある", "echo $'a' # it's\nx='\n# in\n'\necho $'b' # it's\n"],
   ["$( の直後の # に ' がある", "x=$(# it's\necho a\n)\ny='\n# in\n'\n"],
+  // 生成器の例: 1 行目でずれた後、openq に見えないバッククォートの中で閉じ、ずれたまま別の行で読みが合う。ずれた後は外さない（qbad）
+  ["ずれた後に読みが合う行（$' の行・バッククォート）", "echo $'a' # it's\nx=`echo 'a\n# in\n'`\nx=1;# it's\n"],
 ]
 
 describe('sh の文脈追跡（comment-scan.awk）', () => {

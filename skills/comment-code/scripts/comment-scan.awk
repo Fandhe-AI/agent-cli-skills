@@ -43,7 +43,7 @@ END {
 
 function init(  k, part) {
   N = 0; mq = 0; dblk = 0; blk = ""; sd = ""; hd = ""; bt = 0; fence = 0; dt = 0; seen = 0; lastcode = ""
-  split("", cg); docok = 0; docdone = 0; pend = 0; depth = 0; cont = 0; jw = 0; jcp = 0; pc = 0; bs = 0; prev = ""; qtr = 0
+  split("", cg); docok = 0; docdone = 0; pend = 0; depth = 0; cont = 0; jw = 0; jcp = 0; pc = 0; bs = 0; prev = ""; qbad = 0
   split("", SK); split("", SP); split("", SW); split("", SC); SN = 0; SK[0] = "T"; SP[0] = 0; SW[0] = ""; SC[0] = 0
   fn = (name != "") ? name : FILENAME
   sub(/^\.\//, "", fn)
@@ -389,12 +389,11 @@ function trk(line,  h, oq) {
 }
 # sh: 引用符の枠を行をまたいで持ち越す読みが openq と合えば 1。合う行の中の行は V で strip に残り、変更は照合で見つかる。
 # 行頭に枠が無ければ行全体を、行頭の枠が途中で閉じればその後ろを openq で読み、行末に枠が残るかと比べる。
-# 持ち越した枠は、開いた行で読みが合ったとき（qtr）だけ信じる。判定不能の行・zch の行は合わないとする。全行で呼んで qtr を更新する。
-function shqok(line, oq,  q1, ok) {
+# 判定不能の行・zch の行も合わないとする。一度合わない行があれば、以降は外さない（qbad。枠の内外がずれた恐れがある）。全行で呼ぶ。
+function shqok(line, oq,  q1) {
   q1 = shq()
-  ok = !zlu && !zch && (!zq0 ? q1 == oq : qtr && (!zqp || q1 == openq(substr(line, zqp + 1))))
-  qtr = q1 && ok
-  return ok
+  if (zlu || zch || (!zq0 ? q1 != oq : zqp && q1 != openq(substr(line, zqp + 1)))) qbad = 1
+  return !qbad
 }
 # Ruby の % リテラル（%q{ %Q( %w[ %( 等）が、同じ行で閉じないものを疑う。
 function pct(line,  r, o, e, p) {
