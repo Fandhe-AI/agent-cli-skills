@@ -582,6 +582,42 @@ function parseOrgWorkflows(raw) {
 const orgWorkflowsInput = parseOrgWorkflows(argOf('orgWorkflows'))
 // merge-gate.sh へ渡す文字列（宣言なしは空 = 引数も入力の束縛も足さず、従来とバイト一致）
 const orgWorkflowsArg = orgWorkflowsInput.length ? JSON.stringify(orgWorkflowsInput) : ''
+// 集約チェックの宣言 args.aggregateChecks。全 PR で起動する workflow の集約ジョブ（例: ci-complete）を {name, path, sha} で宣言する。sha はその workflow ファイルの git blob sha で、人が読んで「集約が needs に全ジョブを列挙し if: always() で needs.*.result を判定する」と確かめた版。G0 は、集約の成立・HEAD と base の .github/workflows の tree oid が一致（PR が workflow を 1 つも変えていない）・その path の blob sha が sha と一致・suite の workflow run の path が一致を実測したときに限り、同じ check_suite の Actions の check-run を client-only から除く。人間の宣言であり、観測や agent の申告で埋めない。契約: undefined/null/[] → []（宣言なし）、{name, path, sha} の配列 → 完全に同じ要素は畳み順を保つ、形式不正（配列でない・11 件以上・キー違い・name が required context の形でない・path / sha が orgWorkflows と同じ形でない・同じ name に別の path・sha）→ throw。scripts/merge-gate.sh の --aggregate-checks と同じ受理条件（merge-gate-aggregate-parity.test.mjs が固定する）。
+function parseAggregateChecks(raw) {
+  if (raw == null) return []
+  if (!Array.isArray(raw)) {
+    throw new Error('args.aggregateChecks は配列で指定すること（例: {"aggregateChecks": [{"name": "ci-complete", "path": ".github/workflows/ci.yml", "sha": "<workflow の blob sha>"}]}。集約ジョブを使わないなら未指定にする）')
+  }
+  if (raw.length > 10) {
+    throw new Error(`args.aggregateChecks の要素数が多すぎる（最大 10 件）: ${raw.length}`)
+  }
+  const entries = []
+  for (const v of raw) {
+    if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).sort().join(',') !== 'name,path,sha') {
+      throw new Error('args.aggregateChecks の要素は {"name": "<集約チェック名>", "path": "<.github/workflows/ 配下の workflow>", "sha": "<40 桁の小文字 16 進>"} の 3 キーだけで指定すること')
+    }
+    // ビルダー（alpha-verify）はメンバー名 name の参照を関数名の観測として拒否するため、キーの昇順（name・path・sha）で値を取る
+    const [checkName, path, sha] = Object.keys(v).sort().map((k) => v[k])
+    if (!isStr(checkName) || checkName !== checkName.trim() || !EXTERNAL_CHECK_CONTEXT_RE.test(checkName)) {
+      throw new Error(`args.aggregateChecks の name が check 名の形式（1〜255 文字、制御文字と前後空白は不可）ではない: ${String(checkName).slice(0, 80)}`)
+    }
+    if (!isStr(path) || path.length > 200 || !ORG_WORKFLOW_PATH_RE.test(path) || /(^|\/)\.{1,2}(\/|$)/.test(path)) {
+      throw new Error(`args.aggregateChecks の path は .github/workflows/ 配下の .yml / .yaml（使える文字は英数字と . _ - だけ・. と .. の成分は不可・200 文字以内）で指定すること: ${String(path).slice(0, 80)}`)
+    }
+    if (!isStr(sha) || !ORG_WORKFLOW_SHA_RE.test(sha)) {
+      throw new Error(`args.aggregateChecks の sha は 40 桁の小文字 16 進（workflow ファイルの git blob sha）で指定すること: ${String(sha).slice(0, 50)}`)
+    }
+    const same = entries.find((e) => e.checkName === checkName)
+    if (same && (same.path !== path || same.sha !== sha)) {
+      throw new Error(`args.aggregateChecks の name に別の path・sha が重ねて宣言されている: ${checkName.slice(0, 80)}`)
+    }
+    if (!same) entries.push({ checkName, path, sha })
+  }
+  return entries.map((e) => ({ name: e.checkName, path: e.path, sha: e.sha }))
+}
+const aggregateChecksInput = parseAggregateChecks(argOf('aggregateChecks'))
+// merge-gate.sh へ渡す文字列（宣言なしは空 = 引数も入力の束縛も足さず、従来とバイト一致）
+const aggregateChecksArg = aggregateChecksInput.length ? JSON.stringify(aggregateChecksInput) : ''
 // 自動マージの明示 opt-in（Issue #165）。opt-in ランに限りクライアント側 squash merge を実行。 monitor 虚偽出力対処（references/automerge-design.md）: monitor 出力をマージ経路の入力に使わず merge-exec が enum/件数を自己取得、G0 でサーバー側強制を実測確認できなければ辞退（classic のみは無条件辞退）。既定は fail-closed で blocked 停止。undefined/null → false、他型 → throw。
 const autoMergeEnabled = (() => {
   const raw = argOf('autoMerge')
@@ -6256,7 +6292,8 @@ function mergeGateExternalArg(entries) {
 }
 // scripts/merge-gate.sh が payload.inputSha256 に入れる入力文字列と同じ定義。expectSha はホストが確認済みの HEAD sha（無ければ空）
 function mergeGateInputText(pr, expectSha, external) {
-  return ['merge-gate', String(pr), repoArg, baseBranch, expectSha, external, ...(orgWorkflowsArg !== '' ? [orgWorkflowsArg] : [])].join('\n')
+  const tail = orgWorkflowsArg !== '' || aggregateChecksArg !== '' ? [orgWorkflowsArg, ...(aggregateChecksArg !== '' ? [aggregateChecksArg] : [])] : []
+  return ['merge-gate', String(pr), repoArg, baseBranch, expectSha, external, ...tail].join('\n')
 }
 function mergeGateCommand(nonce, pr, expectSha, external) {
   if (!isInt(pr) || pr <= 0) throw new Error('mergeGateCommand: PR 番号が正の整数でない')
@@ -6268,6 +6305,7 @@ function mergeGateCommand(nonce, pr, expectSha, external) {
     expectSha !== '' ? ` --expect-sha ${expectSha}` : '',
     external !== '' ? ` --external ${shellSingleQuote(external)}` : '',
     orgWorkflowsArg !== '' ? ` --org-workflows ${shellSingleQuote(orgWorkflowsArg)}` : '',
+    aggregateChecksArg !== '' ? ` --aggregate-checks ${shellSingleQuote(aggregateChecksArg)}` : '',
   ].join('')
   return `bash '${skillDir || '<skillDir>'}/scripts/run-verified.sh' ${SCRIPT_SHA256['merge-gate.sh']} merge-gate.sh --nonce ${nonce || 'NONCE_NOT_PROVIDED'}${rest}`
 }
@@ -9120,7 +9158,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
           // G0 ゲート: サーバー側強制を実測確認できなかった。クライアント側自動マージは「実強制は branch protection」という前提の上でのみ許可するため fail-closed で blocked 終端する（構成後の再実行で monitoring 再開により継続）。
           dispatchExec(execReason)
           terminalReasonOverride = capText(
-            `ベースブランチのサーバー側強制（required status checks の bypass 不能性・レビュースレッド解消の必須化・合格判定対象チェック context の required 化（client-only チェックの不在）・外部チェック App の宣言 context + App ID 組束縛の required 化）を確認できないためクライアント側自動マージを停止した（G0 ゲート）。対象ブランチへ ruleset で required status checks（1 件以上・bypass actor なし。PR で実行される全チェックの context を含める。strict = base 最新化必須は並列ランを止めるため false にする）と required_review_thread_resolution を構成し、args.externalChecks で App を確定している場合は宣言した context の required check を当該 App の App ID（integration_id）束縛付きで追加してから再実行するか、autoMerge を外して人間がマージする（組織の ruleset が workflows 規則だけを掛けている場合は args.orgWorkflows に path と sha を宣言すれば検証して通す。それ以外の org 継承 ruleset のリポジトリはサーバー側 auto-merge workflow へ委譲する）: ${execSummaryText}`,
+            `ベースブランチのサーバー側強制（required status checks の bypass 不能性・レビュースレッド解消の必須化・合格判定対象チェック context の required 化（client-only チェックの不在）・外部チェック App の宣言 context + App ID 組束縛の required 化）を確認できないためクライアント側自動マージを停止した（G0 ゲート）。対象ブランチへ ruleset で required status checks（1 件以上・bypass actor なし。PR で実行される全チェックの context を含める。strict = base 最新化必須は並列ランを止めるため false にする）と required_review_thread_resolution を構成し、args.externalChecks で App を確定している場合は宣言した context の required check を当該 App の App ID（integration_id）束縛付きで追加してから再実行するか、autoMerge を外して人間がマージする（全 PR で起動する集約ジョブを required にしている場合は args.aggregateChecks に名前と workflow の path・blob sha を宣言すれば、検証して同じ check suite の check-run を除いて通す。組織の ruleset が workflows 規則だけを掛けている場合は args.orgWorkflows に path と sha を宣言すれば検証して通す。それ以外の org 継承 ruleset のリポジトリはサーバー側 auto-merge workflow へ委譲する）: ${execSummaryText}`,
           )
           warnItem(item, terminalReasonOverride)
         } else if (execReason === 'classic-unsupported') {

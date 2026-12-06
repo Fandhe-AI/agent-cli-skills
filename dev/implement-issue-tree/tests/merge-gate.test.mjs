@@ -555,6 +555,301 @@ for (const bash of availableBashes()) {
       assert.equal(stub.calls().length, 0)
     })
   }
+
+  // ---- 集約チェックの宣言（--aggregate-checks。Issue #1120）----
+  // 構成は Fandhe-AI/actions#432 の実測に合わせる: 集約 ci-complete（suite 90）の兄弟は success と skipped、ai-review / ai-review-gate（suite 91）の兄弟は入れ子の reusable workflow のジョブ。
+  // 宣言は名前に workflow の path と blob sha を束縛する。HEAD と base の .github/workflows 直下の blob sha（GraphQL 1 回）と、suite の workflow run の path・event・head_sha（REST）を実測する
+  const CI_PATH = '.github/workflows/ci.yml'
+  const AI_PATH = '.github/workflows/ai-review.yml'
+  const CI_BLOB = 'e1'.repeat(20)
+  const AI_BLOB = 'e2'.repeat(20)
+  const AGG_DECL = [{ name: 'ci-complete', path: CI_PATH, sha: CI_BLOB }, { name: 'ai-review / ai-review-gate', path: AI_PATH, sha: AI_BLOB }]
+  const aggArg = J(AGG_DECL)
+  const A_SUITE = 90
+  const R_SUITE = 91
+  const aRun = (id, name, suite, over = {}) => ({ id, name, app: { id: CI_APP, slug: 'github-actions' }, status: 'completed', conclusion: 'success', check_suite: { id: suite }, ...over })
+  const bugbot = () => aRun(6, 'Cursor Bugbot', 92, { app: { id: CURSOR_APP, slug: 'cursor' } })
+  const aggRuns = () => [
+    aRun(10, 'ci-complete', A_SUITE), aRun(11, 'test / unit', A_SUITE), aRun(12, 'test / e2e', A_SUITE, { conclusion: 'skipped' }),
+    aRun(20, 'ai-review / ai-review-gate', R_SUITE), aRun(21, 'ai-review / codex / review', R_SUITE), bugbot(),
+  ]
+  const aggRules = (...e) => ok([[rsc(...(e.length ? e : [{ context: 'ci-complete', integration_id: CI_APP }, { context: 'ai-review / ai-review-gate', integration_id: CI_APP }, { context: 'Cursor Bugbot', integration_id: CURSOR_APP }])), prRule(true)]])
+  const wfEntry = (name, oid, type = 'blob') => ({ name, type, oid })
+  // oid は .github/workflows ディレクトリの tree oid。blob の差だけを見る行は同じ oid のまま entries だけを変える（述語ごとの検査。実物の git では entries が違えば oid も違う）
+  const TREE_OID = 'c1'.repeat(20)
+  const TREE_OID2 = 'c2'.repeat(20)
+  const wfTree = (over = {}) => ({ oid: TREE_OID, entries: [wfEntry('ci.yml', CI_BLOB), wfEntry('ai-review.yml', AI_BLOB), wfEntry('other.yml', 'e3'.repeat(20))], ...over })
+  const noOid = (t) => { const { oid, ...rest } = t; return rest }
+  const treesResp = (head = wfTree(), base = wfTree(), extra = {}) => ok({ ...extra, data: { repository: { head, base } } })
+  const runResp = (path, over = {}) => ok({ total_count: 1, workflow_runs: [{ path, event: 'pull_request', head_sha: HEAD, status: 'completed', conclusion: 'success', ...over }] })
+  function aggHappy(runs = aggRuns()) {
+    const r = happy()
+    r.rules = aggRules()
+    r['check-runs'] = ok([{ check_runs: runs }])
+    r['graphql-agg-trees'] = treesResp()
+    r[`suite-runs-${A_SUITE}`] = runResp(CI_PATH)
+    r[`suite-runs-${R_SUITE}`] = runResp(AI_PATH)
+    return r
+  }
+  const aggArgs = (decl = aggArg, ow = null) => ['--pr', '5', '--base', 'main', '--repo', REPO, '--external', externalArg, ...(ow === null ? [] : ['--org-workflows', ow]), ...(decl === null ? [] : ['--aggregate-checks', decl])]
+  const ONE = J([AGG_DECL[0]])
+  const CLIENT_ONLY = 'server-enforcement-missing/g0/client-only/0'
+  const FETCH = 'server-enforcement-missing/g0/client-only-fetch/1'
+
+  t('agg: 宣言と実測が一致する集約の suite の兄弟（success・skipped・入れ子の reusable workflow）は除かれ ok。入力の束縛は orgWorkflows の欄が空', async () => {
+    const { r, stub } = await execute(bash, aggHappy(), { args: aggArgs() })
+    const p = payloadOf(r)
+    assert.equal(verdictOf(p), 'ok/done/ok/0')
+    assert.equal(p.inputSha256, inputSha256(`${inputOf({ external: externalArg })}\n\n${aggArg}`))
+    assert.equal(p.clientOnly, 0)
+    // 追加の API 呼び出しは、blob sha の GraphQL 1 回と、集約の suite ごとの workflow run の照会だけ
+    assert.equal(stub.countOf('graphql-agg-trees'), 1)
+    assert.equal(stub.countOf(`suite-runs-${A_SUITE}`), 1)
+    assert.equal(stub.countOf(`suite-runs-${R_SUITE}`), 1)
+    assert.ok(!stub.calls().some((c) => /local-workflows|git\/trees|actions\/workflows/.test(c)), 'orgWorkflows の取得経路は使わない')
+    const tc = stub.calls().find((c) => c.includes('AggWorkflowTrees'))
+    assert.ok(tc.includes(`head=${HEAD}:.github/workflows`) && tc.includes('base=refs/heads/main:.github/workflows'), tc)
+    // tree oid は別の問い合わせにせず、同じ GraphQL の 1 回で読む（API 呼び出しを増やさない）
+    assert.ok(tc.includes('head:object(expression:$head){oid ') && tc.includes('base:object(expression:$base){oid '), tc)
+    for (const c of stub.calls()) {
+      assert.ok(/ -R o\/r |repos\/o\/r\/|^api apps\/cursor $|-F owner=o -F name=r /.test(`${c} `), c)
+      assert.ok(!/(^| )(-X|--method|--input|merge|close|approve|--field|--raw-field)( |$)/.test(c), c)
+    }
+  })
+
+  t('agg: 宣言なし（--aggregate-checks なし）は同じ check-run で client-only。追加の API 呼び出しは 0 回', async () => {
+    const { r, stub } = await execute(bash, aggHappy(), { args: aggArgs(null) })
+    assert.equal(verdictOf(payloadOf(r)), CLIENT_ONLY)
+    assert.equal(stub.countOf('graphql-agg-trees'), 0)
+    assert.ok(!stub.calls().some((c) => /suite-runs|actions\/runs|git\/trees|local-workflows/.test(c)), '宣言なしは何も照会しない')
+  })
+
+  t('agg: 宣言が空配列なら宣言なしと同じ（入力の束縛は従来とバイト一致・追加の API 呼び出しなし）', async () => {
+    const { r, stub } = await execute(bash, happy(), { args: aggArgs('[]') })
+    const p = payloadOf(r)
+    assert.equal(verdictOf(p), 'ok/done/ok/0')
+    assert.equal(p.inputSha256, inputSha256(inputOf({ external: externalArg })))
+    assert.equal(stub.countOf('graphql-agg-trees'), 0)
+  })
+
+  t('agg: 宣言した集約が HEAD で成立しなければ、blob も workflow run も照会しない', async () => {
+    const { r, stub } = await execute(bash, aggHappy(aggRuns().filter((c) => !/^(ci-complete|ai-review \/ ai-review-gate)$/.test(c.name))), { args: aggArgs() })
+    assert.equal(verdictOf(payloadOf(r)), CLIENT_ONLY)
+    assert.equal(stub.countOf('graphql-agg-trees'), 0)
+    assert.ok(!stub.calls().some((c) => /suite-runs/.test(c)))
+  })
+
+  t('agg: 同名の集約が 2 つの suite で、どちらも pull_request 系の run なら ok', async () => {
+    const routes = aggHappy([...aggRuns(), aRun(30, 'ci-complete', 93), aRun(31, 'test / unit', 93)])
+    routes['suite-runs-93'] = runResp(CI_PATH, { event: 'merge_group' })
+    const { r, stub } = await execute(bash, routes, { args: aggArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'ok/done/ok/0')
+    assert.equal(stub.countOf('suite-runs-93'), 1)
+  })
+
+  t('agg: 同名の集約が push の suite でも走っていれば、その宣言は成立させず client-only（通常の push の run は認めない）', async () => {
+    const routes = aggHappy([...aggRuns(), aRun(30, 'ci-complete', 93), aRun(31, 'test / unit', 93)])
+    routes['suite-runs-93'] = runResp(CI_PATH, { event: 'push' })
+    const { r } = await execute(bash, routes, { args: aggArgs() })
+    const p = payloadOf(r)
+    assert.equal(verdictOf(p), CLIENT_ONLY)
+    assert.ok(p.clientOnly >= 1)
+  })
+
+  t('agg: 同じ suite の再実行（古い attempt の集約が failure・新しい attempt が success）は最新だけを見て ok', async () => {
+    const runs = [aRun(5, 'ci-complete', A_SUITE, { conclusion: 'failure' }), ...aggRuns()]
+    const { r } = await execute(bash, aggHappy(runs), { args: aggArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'ok/done/ok/0')
+  })
+
+  t('agg: orgWorkflows と併用でき、入力の束縛は orgWorkflows の欄の次に集約の欄が入る', async () => {
+    const r = orgHappy()
+    r.rules = ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Cursor Bugbot', integration_id: CURSOR_APP }, { context: 'ci-complete', integration_id: CI_APP }), prRule(true), orgRule()]])
+    r['check-runs'] = ok([{ check_runs: [aRun(1, 'ci', 50), aRun(10, 'ci-complete', A_SUITE), aRun(11, 'test / unit', A_SUITE), { ...bugbot() }, aRun(40, 'validate', 77)] }])
+    r['graphql-agg-trees'] = treesResp()
+    r[`suite-runs-${A_SUITE}`] = runResp(CI_PATH)
+    const { r: res, stub } = await execute(bash, r, { args: aggArgs(ONE, orgArg) })
+    const p = payloadOf(res)
+    assert.equal(verdictOf(p), 'ok/done/ok/0')
+    assert.equal(p.inputSha256, inputSha256(`${inputOf({ external: externalArg })}\n${orgArg}\n${ONE}`))
+    assert.equal(stub.countOf('suite-runs-77'), 1, 'orgWorkflows の照会は従来どおり')
+    assert.equal(stub.countOf(`suite-runs-${A_SUITE}`), 1)
+  })
+
+  const aggCases = [
+    ['別 suite の兄弟', (x) => [...x, aRun(40, 'test / other', 99)], CLIENT_ONLY],
+    ['同じ suite でも別 App の check-run', (x) => [...x, aRun(40, 'evil / x', A_SUITE, { app: { id: 9, slug: 'evil' } })], CLIENT_ONLY],
+    ['集約が skipped', (x) => x.map((c) => (c.name === 'ci-complete' ? { ...c, conclusion: 'skipped' } : c)), CLIENT_ONLY],
+    ['集約が neutral', (x) => x.map((c) => (c.name === 'ci-complete' ? { ...c, conclusion: 'neutral' } : c)), CLIENT_ONLY],
+    ['集約が failure', (x) => x.map((c) => (c.name === 'ci-complete' ? { ...c, conclusion: 'failure' } : c)), CLIENT_ONLY],
+    ['集約が in_progress', (x) => x.map((c) => (c.name === 'ci-complete' ? { ...c, status: 'in_progress', conclusion: null } : c)), CLIENT_ONLY],
+    ['集約が非 Actions の App から出ている（同名）', (x) => x.map((c) => (c.name === 'ci-complete' ? { ...c, app: { id: 9, slug: 'evil' } } : c)), CLIENT_ONLY],
+    ['同名の集約の片方が failure', (x) => [...x, aRun(30, 'ci-complete', 93, { conclusion: 'failure' })], CLIENT_ONLY],
+    ['同じ suite の再実行で、古い attempt が success・新しい attempt が failure', (x) => x.map((c) => (c.name === 'ci-complete' ? { ...c, id: 20 + c.id, conclusion: 'failure' } : c)).concat([aRun(9, 'ci-complete', A_SUITE)]), CLIENT_ONLY],
+    ['suite をまたぐ残存（古い suite の集約が cancelled）', (x) => [...x, aRun(4, 'ci-complete', 89, { conclusion: 'cancelled' }), aRun(3, 'test / unit', 89)], CLIENT_ONLY],
+    ['宣言した集約が HEAD に無い', (x) => x.filter((c) => c.name !== 'ci-complete'), CLIENT_ONLY],
+    ['兄弟の suite id が null', (x) => x.map((c) => (c.name === 'test / unit' ? { ...c, check_suite: { id: null } } : c)), CLIENT_ONLY],
+    ['集約の suite id が null（判定不能）', (x) => x.map((c) => (c.name === 'ci-complete' ? { ...c, check_suite: { id: null } } : c)), FETCH],
+  ]
+  for (const [name, mutate, want] of aggCases) {
+    t(`agg: ${name}は除外せず ${want.split('/')[2]}`, async () => {
+      const { r } = await execute(bash, aggHappy(mutate(aggRuns())), { args: aggArgs() })
+      assert.equal(verdictOf(payloadOf(r)), want)
+    })
+  }
+
+  const aggRuleCases = [
+    ['集約が required に無い', () => aggRules({ context: 'ai-review / ai-review-gate', integration_id: CI_APP }, { context: 'Cursor Bugbot', integration_id: CURSOR_APP })],
+    ['集約の integration_id が null（未束縛。issuer-unbound より前に client-only で止まる）', () => aggRules({ context: 'ci-complete', integration_id: null }, { context: 'ai-review / ai-review-gate', integration_id: CI_APP }, { context: 'Cursor Bugbot', integration_id: CURSOR_APP })],
+    ['集約の integration_id が別 App', () => aggRules({ context: 'ci-complete', integration_id: 9 }, { context: 'ai-review / ai-review-gate', integration_id: CI_APP }, { context: 'Cursor Bugbot', integration_id: CURSOR_APP })],
+  ]
+  for (const [name, rules] of aggRuleCases) {
+    t(`agg: ${name}は除外せず client-only`, async () => {
+      const routes = aggHappy()
+      routes.rules = rules()
+      const { r } = await execute(bash, routes, { args: aggArgs(ONE) })
+      assert.equal(verdictOf(payloadOf(r)), CLIENT_ONLY)
+    })
+  }
+
+  // ---- 宣言の束縛: 名前に workflow の path と blob sha を結びつける。確かめられなければ除外しない ----
+  const bindCases = [
+    // (b) HEAD / (c) base のツリー
+    ['HEAD の blob sha が宣言と違う（PR が workflow を書き換えた）', (r) => { r['graphql-agg-trees'] = treesResp(wfTree({ entries: [wfEntry('ci.yml', 'f0'.repeat(20)), wfEntry('ai-review.yml', AI_BLOB)] })) }, CLIENT_ONLY, { trees: 1, runs: 1 }],
+    ['base の blob sha が宣言と違う', (r) => { r['graphql-agg-trees'] = treesResp(wfTree(), wfTree({ entries: [wfEntry('ci.yml', 'f0'.repeat(20)), wfEntry('ai-review.yml', AI_BLOB)] })) }, CLIENT_ONLY, { trees: 1, runs: 1 }],
+    // (d) tree oid: PR が .github/workflows 配下のどれかを変えていれば除外しない（宣言した blob が同じでも）。呼び出し先の reusable workflow だけを変える PR もここで止まる
+    ['PR が宣言していない workflow（reusable workflow の呼び出し先を想定）だけを変えた（宣言した blob は同じ・tree oid が違う）', (r) => { r['graphql-agg-trees'] = treesResp(wfTree({ oid: TREE_OID2, entries: [wfEntry('ci.yml', CI_BLOB), wfEntry('ai-review.yml', AI_BLOB), wfEntry('other.yml', 'f1'.repeat(20))] })) }, CLIENT_ONLY, { trees: 1, runs: 0 }],
+    ['PR が workflow を足した', (r) => { r['graphql-agg-trees'] = treesResp(wfTree({ oid: TREE_OID2, entries: [wfEntry('ci.yml', CI_BLOB), wfEntry('ai-review.yml', AI_BLOB), wfEntry('other.yml', 'e3'.repeat(20)), wfEntry('new.yml', 'f2'.repeat(20))] })) }, CLIENT_ONLY, { trees: 1, runs: 0 }],
+    ['base 先端だけが workflow を変えている（HEAD が古い。tree oid が違う）', (r) => { r['graphql-agg-trees'] = treesResp(wfTree(), wfTree({ oid: TREE_OID2, entries: [wfEntry('ci.yml', CI_BLOB), wfEntry('ai-review.yml', AI_BLOB), wfEntry('other.yml', 'f1'.repeat(20))] })) }, CLIENT_ONLY, { trees: 1, runs: 0 }],
+    ['HEAD の tree oid が無い', (r) => { r['graphql-agg-trees'] = treesResp(noOid(wfTree())) }, CLIENT_ONLY, { trees: 1, runs: 0 }],
+    ['base の tree oid が無い', (r) => { r['graphql-agg-trees'] = treesResp(wfTree(), noOid(wfTree())) }, CLIENT_ONLY, { trees: 1, runs: 0 }],
+    ['双方の tree oid が無い（null 同士を一致と扱わない）', (r) => { r['graphql-agg-trees'] = treesResp(noOid(wfTree()), noOid(wfTree())) }, CLIENT_ONLY, { trees: 1, runs: 0 }],
+    ['tree oid が 40 桁 16 進でない', (r) => { r['graphql-agg-trees'] = treesResp(wfTree({ oid: 'zz' }), wfTree({ oid: 'zz' })) }, CLIENT_ONLY, { trees: 1, runs: 0 }],
+    ['tree oid が文字列でない（型違い）', (r) => { r['graphql-agg-trees'] = treesResp(wfTree({ oid: 5 }), wfTree({ oid: 5 })) }, FETCH, { trees: 1, runs: 0 }],
+    ['HEAD に .github/workflows が無い（null）', (r) => { r['graphql-agg-trees'] = treesResp(null) }, CLIENT_ONLY, { trees: 1, runs: 0 }],
+    ['base に .github/workflows が無い（null）', (r) => { r['graphql-agg-trees'] = treesResp(wfTree(), null) }, CLIENT_ONLY, { trees: 1, runs: 0 }],
+    ['HEAD に宣言した path のファイルが無い', (r) => { r['graphql-agg-trees'] = treesResp(wfTree({ entries: [wfEntry('ai-review.yml', AI_BLOB)] })) }, CLIENT_ONLY, { trees: 1, runs: 1 }],
+    ['宣言した path が blob でない（tree）', (r) => { r['graphql-agg-trees'] = treesResp(wfTree({ entries: [wfEntry('ci.yml', CI_BLOB, 'tree'), wfEntry('ai-review.yml', AI_BLOB)] })) }, CLIENT_ONLY, { trees: 1, runs: 1 }],
+    // (a) suite の workflow run
+    ['suite の workflow run の path が宣言と違う', (r) => { r[`suite-runs-${A_SUITE}`] = runResp('.github/workflows/other.yml') }, CLIENT_ONLY, { trees: 1, runs: 2 }],
+    ['suite の workflow run が push の event', (r) => { r[`suite-runs-${A_SUITE}`] = runResp(CI_PATH, { event: 'push' }) }, CLIENT_ONLY, { trees: 1, runs: 2 }],
+    ['suite の workflow run が workflow_dispatch の event', (r) => { r[`suite-runs-${A_SUITE}`] = runResp(CI_PATH, { event: 'workflow_dispatch' }) }, CLIENT_ONLY, { trees: 1, runs: 2 }],
+    ['suite の workflow run の head_sha が HEAD と違う', (r) => { r[`suite-runs-${A_SUITE}`] = runResp(CI_PATH, { head_sha: 'b'.repeat(40) }) }, CLIENT_ONLY, { trees: 1, runs: 2 }],
+    ['suite の workflow run が 2 件', (r) => { r[`suite-runs-${A_SUITE}`] = ok({ total_count: 2, workflow_runs: [{ path: CI_PATH, event: 'pull_request', head_sha: HEAD }, { path: CI_PATH, event: 'pull_request', head_sha: HEAD }] }) }, CLIENT_ONLY, { trees: 1, runs: 2 }],
+    ['suite の workflow run が 0 件', (r) => { r[`suite-runs-${A_SUITE}`] = ok({ total_count: 0, workflow_runs: [] }) }, CLIENT_ONLY, { trees: 1, runs: 2 }],
+    // 名前と path の束縛: 宣言の path を入れ替えると、suite の run の path と合わない
+    ['宣言の path を名前の間で入れ替える（blob sha は両方一致するが、suite の run の path が宣言の path と合わない）', (r) => { r.__args = J([{ name: 'ci-complete', path: AI_PATH, sha: AI_BLOB }, { name: 'ai-review / ai-review-gate', path: CI_PATH, sha: CI_BLOB }]) }, CLIENT_ONLY, { trees: 1, runs: 2 }],
+    // 取得失敗・形の崩れは判定不能（err=1）
+    ['blob の GraphQL が失敗', (r) => { r['graphql-agg-trees'] = { out: '', exit: 1 } }, FETCH, { trees: 1, runs: 0 }],
+    ['blob の GraphQL が errors を返す', (r) => { r['graphql-agg-trees'] = treesResp(wfTree(), wfTree(), { errors: [{ message: 'x' }] }) }, FETCH, { trees: 1, runs: 0 }],
+    ['blob の GraphQL の応答の形が崩れている', (r) => { r['graphql-agg-trees'] = ok({ data: { repository: { head: 'x', base: {} } } }) }, FETCH, { trees: 1, runs: 0 }],
+    ['workflow run の照会が失敗', (r) => { r[`suite-runs-${A_SUITE}`] = { out: '', exit: 1 } }, FETCH, { trees: 1, runs: 1 }],
+    ['workflow run の応答の形が崩れている', (r) => { r[`suite-runs-${A_SUITE}`] = ok({ total_count: 'x' }) }, FETCH, { trees: 1, runs: 1 }],
+  ]
+  for (const [name, setup, want, calls] of bindCases) {
+    t(`agg: ${name}は除外しない（${want.split('/')[2]}）`, async () => {
+      const routes = aggHappy()
+      setup(routes)
+      const args = routes.__args ? aggArgs(routes.__args) : aggArgs()
+      delete routes.__args
+      const { r, stub } = await execute(bash, routes, { args })
+      assert.equal(verdictOf(payloadOf(r)), want)
+      assert.equal(stub.countOf('graphql-agg-trees'), calls.trees, 'blob の照会回数')
+      const nruns = [A_SUITE, R_SUITE].reduce((n, sid) => n + stub.countOf(`suite-runs-${sid}`), 0)
+      assert.equal(nruns, calls.runs, 'workflow run の照会回数')
+    })
+  }
+
+  t('agg: 2 つの宣言のうち片方の blob sha だけが合わなければ、その宣言の suite の兄弟だけが client-only に残る', async () => {
+    const routes = aggHappy()
+    routes['graphql-agg-trees'] = treesResp(wfTree({ entries: [wfEntry('ci.yml', CI_BLOB), wfEntry('ai-review.yml', 'f0'.repeat(20))] }))
+    const { r, stub } = await execute(bash, routes, { args: aggArgs() })
+    const p = payloadOf(r)
+    assert.equal(verdictOf(p), CLIENT_ONLY)
+    assert.equal(p.clientOnly, 1, 'ci-complete の suite は除かれ、ai-review の suite の codex / review だけが残る')
+    assert.equal(stub.countOf(`suite-runs-${A_SUITE}`), 1)
+    assert.equal(stub.countOf(`suite-runs-${R_SUITE}`), 0, '合わなかった宣言の suite は照会しない')
+  })
+
+  t('agg: HEAD の blob sha は HEAD で、base の blob sha は base のブランチ名で引く（対象ブランチが main でも別でも）', async () => {
+    const routes = aggHappy()
+    const { r, stub } = await execute(bash, routes, { args: ['--pr', '5', '--base', 'main', '--repo', REPO, '--external', externalArg, '--aggregate-checks', aggArg] })
+    assert.equal(verdictOf(payloadOf(r)), 'ok/done/ok/0')
+    assert.ok(stub.calls().filter((c) => c.includes('AggWorkflowTrees')).length === 1)
+  })
+
+  t('agg: commit status（集約の suite と無関係）は除かない', async () => {
+    const routes = aggHappy()
+    routes.statuses = ok([[{ context: 'legacy-ci', state: 'success' }]])
+    const { r } = await execute(bash, routes, { args: aggArgs() })
+    assert.equal(verdictOf(payloadOf(r)), CLIENT_ONLY)
+  })
+
+  t('agg: 集約が成立した suite が 11 件なら照会せず除外しない（上限 10）', async () => {
+    const runs = [aRun(20, 'ai-review / ai-review-gate', R_SUITE), bugbot()]
+    for (let i = 0; i < 11; i++) runs.push(aRun(100 + i, 'ci-complete', 200 + i), aRun(300 + i, `test / t${i}`, 200 + i))
+    const routes = aggHappy(runs)
+    for (let i = 0; i < 11; i++) routes[`suite-runs-${200 + i}`] = runResp(CI_PATH)
+    const { r, stub } = await execute(bash, routes, { args: aggArgs() })
+    assert.equal(verdictOf(payloadOf(r)), CLIENT_ONLY)
+    assert.ok(!stub.calls().some((c) => /suite-runs/.test(c)), '11 件なら workflow run を 1 件も照会しない')
+  })
+
+  t('agg: 成立した suite が 10 件ちょうどなら除外する（境界）', async () => {
+    const runs = [aRun(20, 'ai-review / ai-review-gate', R_SUITE), bugbot()]
+    for (let i = 0; i < 9; i++) runs.push(aRun(100 + i, 'ci-complete', 200 + i), aRun(300 + i, `test / t${i}`, 200 + i))
+    const routes = aggHappy(runs)
+    for (let i = 0; i < 9; i++) routes[`suite-runs-${200 + i}`] = runResp(CI_PATH)
+    const { r, stub } = await execute(bash, routes, { args: aggArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'ok/done/ok/0')
+    assert.equal(stub.calls().filter((c) => c.includes('actions/runs?check_suite_id=')).length, 10)
+  })
+
+  t('agg: 集約が success でも兄弟が failure なら G0 は通り、checks 段が checks-not-green で止める', async () => {
+    const routes = aggHappy(aggRuns().map((c) => (c.name === 'test / unit' ? { ...c, conclusion: 'failure' } : c)))
+    routes.prchecks = ok([{ state: 'SUCCESS' }, { state: 'FAILURE' }])
+    const { r } = await execute(bash, routes, { args: aggArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'checks-not-green/checks/checks-not-green/0')
+  })
+
+  t('agg: 兄弟が pending なら G0 は通り、checks 段が checks-not-green（一過性）で止める', async () => {
+    const routes = aggHappy(aggRuns().map((c) => (c.name === 'test / unit' ? { ...c, status: 'in_progress', conclusion: null } : c)))
+    routes.prchecks = { out: J([{ state: 'SUCCESS' }, { state: 'PENDING' }]), exit: 8 }
+    const { r } = await execute(bash, routes, { args: aggArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'checks-not-green/checks/checks-not-green/0')
+  })
+
+  t('agg: スナップショットの取得失敗は宣言ありでも client-only-fetch（err=1）', async () => {
+    const routes = aggHappy()
+    routes['graphql-snapshot'] = { out: '', exit: 1 }
+    const { r } = await execute(bash, routes, { args: aggArgs() })
+    assert.equal(verdictOf(payloadOf(r)), FETCH)
+  })
+
+  t('agg: 集約の check-run の id が数値でなければ判定不能（client-only-fetch）', async () => {
+    const { r } = await execute(bash, aggHappy(aggRuns().map((c) => (c.name === 'ci-complete' ? { ...c, id: null } : c))), { args: aggArgs() })
+    assert.equal(verdictOf(payloadOf(r)), FETCH)
+  })
+
+  const SHA_OK = 'e1'.repeat(20)
+  for (const [name, bad] of [
+    ['JSON でない', 'x'], ['配列でない', '{}'], ['文字列の要素（旧形式）', '["ci-complete"]'], ['数値の要素', '[1]'], ['キーが足りない（sha なし）', J([{ name: 'ci', path: CI_PATH }])],
+    ['余分なキー', J([{ name: 'ci', path: CI_PATH, sha: SHA_OK, x: 1 }])], ['name が空', J([{ name: '', path: CI_PATH, sha: SHA_OK }])],
+    ['name の前の空白', J([{ name: ' ci', path: CI_PATH, sha: SHA_OK }])], ['name に制御文字', J([{ name: 'a\nb', path: CI_PATH, sha: SHA_OK }])],
+    ['name が 256 文字', J([{ name: 'a'.repeat(256), path: CI_PATH, sha: SHA_OK }])], ['path が .github/workflows の外', J([{ name: 'ci', path: 'ci.yml', sha: SHA_OK }])],
+    ['path に ..', J([{ name: 'ci', path: '.github/workflows/../x.yml', sha: SHA_OK }])], ['path の拡張子', J([{ name: 'ci', path: '.github/workflows/ci.txt', sha: SHA_OK }])],
+    ['sha が 39 桁', J([{ name: 'ci', path: CI_PATH, sha: 'a'.repeat(39) }])], ['sha が大文字', J([{ name: 'ci', path: CI_PATH, sha: 'A'.repeat(40) }])],
+    ['同じ name に別の sha', J([{ name: 'ci', path: CI_PATH, sha: SHA_OK }, { name: 'ci', path: CI_PATH, sha: 'a'.repeat(40) }])],
+    ['同じ name に別の path', J([{ name: 'ci', path: CI_PATH, sha: SHA_OK }, { name: 'ci', path: AI_PATH, sha: SHA_OK }])],
+    ['11 件', J(Array.from({ length: 11 }, (_, i) => ({ name: `c${i}`, path: CI_PATH, sha: SHA_OK })))],
+  ]) {
+    t(`agg: --aggregate-checks の形式不正（${name}）は使い方の誤り（exit 2・封筒なし・gh を呼ばない）`, async () => {
+      const { r, stub } = await execute(bash, aggHappy(), { args: aggArgs(bad) })
+      assert.equal(r.status, 2)
+      assert.equal(r.stdout, '')
+      assert.equal(stub.calls().length, 0)
+    })
+  }
   })
 }
 
