@@ -819,7 +819,9 @@ batch_results() {
             else ([$es[] | select((.path | type) == "array" and .path[0] == $a) | (.message // "") | tostring][0]) as $e
               | if $e != null then "err \($e | gsub("[[:cntrl:]]"; " ") | .[0:200])"
                 elif ($r.data | type) == "object" then "unknown" else "lost" end end
-        end' "${OUT_FILE}" 2>/dev/null) && [[ "$(printf '%s\n' "${res}" | grep -c '')" == "${cnt}" ]]; then
+        end' "${OUT_FILE}" 2>/dev/null) && [[ -n "${res}" && "$(printf '%s\n' "${res}" | grep -c '')" == "${cnt}" ]]; then
+    # res が空（応答が JSON でない・本文が無い）のとき、printf が足す改行 1 行を grep が 1 行と数えるので、1 件のバッチでは
+    # 行数が合って見える。空は行数の照合へ進めず、下の lost へ倒す
     printf '%s\n' "${res}"
   else
     for ((i = 0; i < cnt; i++)); do echo lost; done
@@ -1442,8 +1444,10 @@ fi
 BATCH_MAX=10
 # リポジトリとラベルの node id と、対象リポジトリの最新の issue 番号（latest）を 1 回だけ読む。応答は対象リポジトリ・ラベル名と
 # 照合し、食い違えば issue を作らずに止める（Repository.label(name:) が大小を区別せず引けるかは実物で未確認。引けなければ
-# null で止まる）。latest は照合の下限（floor）: これから作る issue の番号は必ずこれより大きい（issue が無ければ 0）
-ID_QUERY='query($login:String!,$name:String!,$phase:String!,$human:String!){repository(owner:$login,name:$name){id nameWithOwner phase:label(name:$phase){id name} human:label(name:$human){id name} latest:issues(first:1,states:[OPEN,CLOSED],orderBy:{field:CREATED_AT,direction:DESC}){nodes{number}}}}'
+# null で止まる）。latest は照合の下限（floor）: これから作る issue の番号は必ずこれより大きい（issue が無ければ 0）。
+# 削除・アクセス不可の issue は nodes に null で現れ得るので、null は飛ばして最新の実在の番号を floor にする（先頭が null でも
+# 5 件先まで見るので floor が 0 へ落ちにくい。5 件とも null なら 0）
+ID_QUERY='query($login:String!,$name:String!,$phase:String!,$human:String!){repository(owner:$login,name:$name){id nameWithOwner phase:label(name:$phase){id name} human:label(name:$human){id name} latest:issues(first:5,states:[OPEN,CLOSED],orderBy:{field:CREATED_AT,direction:DESC}){nodes{number}}}}'
 REPO_ID=''
 PHASE_LABEL_ID=''
 HUMAN_LABEL_ID=''
@@ -1458,9 +1462,9 @@ load_ids() {
       elif ($r.id | type) != "string" or $r.id == "" then error("id")
       elif ($r.phase | type) != "object" or (($r.phase.name // "" | ascii_downcase) != ($phase | ascii_downcase)) or ($r.phase.id | type) != "string" then error("phase")
       elif $needhuman > 0 and (($r.human | type) != "object" or (($r.human.name // "" | ascii_downcase) != $human) or ($r.human.id | type) != "string") then error("human")
-      elif ($r.latest | type) != "object" or ($r.latest.nodes | type) != "array" or ($r.latest.nodes | length) > 1
-        or ($r.latest.nodes | any(.[]; (type != "object") or ((.number | type) != "number") or ((.number | tostring | test("^[1-9][0-9]*$")) | not))) then error("latest")
-      else [$r.id, $r.phase.id, (if $needhuman > 0 then $r.human.id else "" end), (($r.latest.nodes[0].number // 0) | tostring)] | join("|") end') \
+      elif ($r.latest | type) != "object" or ($r.latest.nodes | type) != "array" or ($r.latest.nodes | length) > 5
+        or ($r.latest.nodes | any(.[]; (. != null) and ((type != "object") or ((.number | type) != "number") or ((.number | tostring | test("^[1-9][0-9]*$")) | not)))) then error("latest")
+      else [$r.id, $r.phase.id, (if $needhuman > 0 then $r.human.id else "" end), (([$r.latest.nodes[] | select(. != null)][0].number // 0) | tostring)] | join("|") end') \
     || die 3 "node id の応答が対象リポジトリ ${REPO_SLUG}・ラベルと一致しません（応答の形の崩れ）。issue は作っていません。"
   IFS='|' read -r REPO_ID PHASE_LABEL_ID HUMAN_LABEL_ID INFLIGHT_FLOOR <<<"${parsed}"
   [[ "${REPO_ID}" =~ ^[A-Za-z0-9_=+/-]+$ && "${PHASE_LABEL_ID}" =~ ^[A-Za-z0-9_=+/-]+$ ]] \
