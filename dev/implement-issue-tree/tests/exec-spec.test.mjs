@@ -197,7 +197,13 @@ const stages = [
     name: 'merge:failed-checks（observe-pr.sh --mode failed-checks）',
     label: 'merge:failed-checks',
     script: 'observe-pr.sh', ret: 'envelope', stdin: false,
-    prompt: async () => m.observeGatePrompt({ mode: 'failed-checks', pr: 7 }, 'CI の不合格のチェック', 'n0nce9'),
+    prompt: async () => m.observeGatePrompt({ mode: 'failed-checks', pr: 7, base: 'main' }, 'CI の不合格のチェック', 'n0nce9'),
+  },
+  {
+    name: 'base-red:recheck（observe-pr.sh --mode base-checks --all-names・名前は渡さない）',
+    label: 'base-red:recheck:#2',
+    script: 'observe-pr.sh', ret: 'envelope', stdin: false,
+    prompt: async () => m.observeGatePrompt({ mode: 'base-checks', pr: 7, base: 'main', allNames: true }, 'base の最新コミットのチェックの結論', 'n0nce5'),
   },
   {
     name: 'merge:optin-record（observe-pr.sh --mode optin-record・引用符つきの引数）',
@@ -325,7 +331,7 @@ test('全体の流れ: 仕様を持つ呼び出しは対象の label だけで�
   })
   const allowed = [
     /^state:/, /^script-hash-precheck$/, /^plan:issue-tree-release$/, /^free:#/, /^worktree:(absent|sweep|residual-bytes|free-disk-bytes)/, /^rate-limit:measure$/,
-    /^detect:external-checks$/, /^plan:skip-labels/, /^merge:(added-files|policy-paths|fix-overlap|failed-checks|optin-record)/,
+    /^detect:external-checks$/, /^plan:skip-labels/, /^merge:(added-files|policy-paths|fix-overlap|failed-checks|optin-record)/, /^base-red:recheck/,
   ]
   const withSpec = ran.filter((c) => specOf(c.prompt) !== null)
   assert.ok(withSpec.length >= 3, `仕様つきの呼び出しが少なすぎる（${withSpec.length}）`)

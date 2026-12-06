@@ -77,7 +77,7 @@ function pV(a){
 return UF([...a].sort((a,b)=>a.number-b.number).map((n)=>[n.number,n.parent,n.siblingIndex,n.state,n.subIssuesTotal].join('\t')).join('\n'))
 }
 
-function ay(a){
+function ax(a){
 return UF([...a].sort((a,b)=>a.number-b.number).map((n)=>`${n.number}\t${yX(n.title)}`).join('\n'))
 }
 
@@ -109,7 +109,7 @@ const e=ut({nonce:a?.nonce,payload:a?.payload,sha256:a?.sha256},b,c)
 if(!e.ok)return{ok:false,reason:e.reason}
 if(e.payload.count!==d.length)return{ok:false,reason:'count'}
 if(typeof e.payload.structSha256!=='string'||e.payload.structSha256!==pV(d))return{ok:false,reason:'digest'}
-if(typeof e.payload.taskIdSha256!=='string'||e.payload.taskIdSha256!==ay(d))return{ok:false,reason:'digest'}
+if(typeof e.payload.taskIdSha256!=='string'||e.payload.taskIdSha256!==ax(d))return{ok:false,reason:'digest'}
 if(typeof e.payload.optinSha256!=='string'||e.payload.optinSha256!==WD(d))return{ok:false,reason:'digest'}
 return{ok:true,titleMismatch:e.payload.nodesSha256!==JK(d)}
 }
@@ -2438,7 +2438,7 @@ Zs,
 }
 
 
-function XZ(a){
+function X_(a){
 Ix(a,'rootAncestorsPrompt root')
 let b='number'
 for(let i=0;i<CV;i++)b=`number parent{${b}}`
@@ -3654,7 +3654,7 @@ const b=[]
 for(let c=0;c===0||c<b[0].pages;c++){
 const d=bL(`state-verify:${a}:${c}`)
 const{result:e}=await j3(
-T6('state.sh',i$(d,` --file ${Hz} verify --page ${c}`),'envelope')+[
+T6('state.sh',i0(d,` --file ${Hz} verify --page ${c}`),'envelope')+[
 `状態ファイルのハッシュ取得（読み取り専用。何も変更しない）。`,
 r5,
 `${oV}:`,
@@ -3986,7 +3986,7 @@ const v=a?.closedCleanupAttempts
 return M1(v)&&v>0?Math.min(v,1000000):0
 }
 
-function ko(a){
+function kp(a){
 return a.map((e,i)=>({e,i})).sort((a,b)=>a.e.attempts-b.e.attempts||a.i-b.i).map((x)=>x.e)
 }
 
@@ -4066,7 +4066,7 @@ return`closed 後始末: PR #${b.pr} のマージ済みを確認し、worktree �
 }
 
 
-function iV(a,b){
+function iW(a,b){
 const c=M1(a)&&a>0
 ?a
 :0
@@ -4287,21 +4287,21 @@ return''
 
 
 const aG={
-'measure-residual-bytes.sh':'db5b87751abd3e5a24702aabec1d778cbc2d8ba1db89ef980854f5579deb3e00',
-'measure-free-disk.sh':'bb3cc7a48ed43753463578ad465334563037e364fcd149a3d27bfc588894467f',
-'measure-rate-limit.sh':'b05a36f82c441564d8416497399a12a154e41b9b4d8303c6d378b859c8f843f6',
-'observe-pr.sh':'4229a98dca339186e45d9cf1e67f7952decb5cc2ebf96ff93ee082a261d67f9e',
-'base-merge.sh':'59cc959345873b49a5af5d5421b78c92e27ceb8a874e37a69d5f33207f4f0887',
-'pr-push.sh':'87f45f5fc5c320fe9da60a9a560dcb1c8eb650898c703bbf713bfdbf8322277e',
-'reply-resolve.sh':'48ab704870ff368ec16545bd2a8bb8b0f576d00af988d476372d83116368b731',
-'state.sh':'af9155fe5f81b2f4be53176394a21a33502111e72234842d3ebf38369eaafc35',
-'merge-gate.sh':'a49a2de1c31cbca01fd8bc30a32ad847a186e74cf4cbbe8a6d6827bbe077db6c',
-'worktree-remove.sh':'5a5f878fdc2c8276d77909419c7855f024ecf6b36d1de44956aabbde35aad1e4',
-'recover-prep.sh':'62731c9e5fb24aeb228eb84c65cf5ece18fde0cfc89b83393063e1f5aea8857b',
-'fetch-tree.sh':'646f7c874257bcdd37a715a072994a825380e8c739e37dfb9a7f13c02826317a',
-'declared-deps.sh':'963aab75ec53ab9359cf147f12ba8c0403b759255b3b51ac6bffa5fb8efa42e5',
-'repo-scan.sh':'594f067cbf69e39ee92874f1ae0f5ffee98552acd499e3114038a1e643786cdb',
-'human-result.sh':'447433a816a39e5462aa1e367b17c2f419c74d7c4b04408cd85d024f282bb4ce',
+'measure-residual-bytes.sh':'c0fee43b0e1e7c6bc6ffdfe76eda762a0ea2738518f7f3c592da3cca84f205d2',
+'measure-free-disk.sh':'8251558f49b8e58430edaac1cd605b234d0bf1c76411de146d42bb83f22cec31',
+'measure-rate-limit.sh':'f6e1e7c3589d5d299255dba29d34e3f48e5cc7e238ed9fbc2678a71b1054a4aa',
+'observe-pr.sh':'f633aa1937a8b5eebde4fd3ca8707ee065836b5aafc4b04fda56b0bdc2a65ee7',
+'base-merge.sh':'824b84277c94b3bbff9203bcf22971159389138d88964b361fc137e188963456',
+'pr-push.sh':'386ce1ea6abfe2eb468a95ff94489aa5e731e1df143aa0ac311c160874d00392',
+'reply-resolve.sh':'a1f780f002b27a4a508f3fc06db223576c2871be039db7e90725670c587cb30e',
+'state.sh':'0b469eb18739cf7cf65d3324c730f81c8e3615b2624da2643c2194ca1d089cc6',
+'merge-gate.sh':'bc32982d2845e7853658ab72b73d0be0c7398d8d3891d1372759f63ffb456d75',
+'worktree-remove.sh':'3dbf9c7f584c4298c9555eca7ee6ea1345a23297e456ccac661cb987969ad7a6',
+'recover-prep.sh':'d8e754f5dd28739a5c083ccf888e15fb536a32cafe3fd3697dcfd33ae5e161a6',
+'fetch-tree.sh':'20fef1f094d8e23d2960192a85bfb1e00f6d86c03bba8dc41e472b915de9b827',
+'declared-deps.sh':'d2f92a1160e14d322d34bc31c762d9f4f8de439e31265e6ea4a337dc03637d8c',
+'repo-scan.sh':'7655d5150d3d94b156f650bd3c2c4362ade32e8c2ce9896fd1a5c70bdccdd947',
+'human-result.sh':'0f245a0dbd92a5d54082aa6a9400c42397907220d2606b5ced026882b2b684cb',
 }
 
 
@@ -4354,9 +4354,9 @@ return`${b}（待ち ${a.map((x) => `#${x.n}`).join(', ')}）。復旧: 人の�
 
 function pI(a,b,c){
 if(!V1)throw new Error('args.skillDir が未指定のため測定スクリプトの場所を決められない')
-return`bash '${V1}/scripts/run-verified.sh' ${aG[a]} ${a}${i$(b, c)}`
+return`bash '${V1}/scripts/run-verified.sh' ${aG[a]} ${a}${i0(b, c)}`
 }
-const i$=(a,b)=>`${a === undefined ? '' : ` --nonce ${a}`}${b}`
+const i0=(a,b)=>`${a === undefined ? '' : ` --nonce ${a}`}${b}`
 
 
 
@@ -4679,7 +4679,7 @@ f,
 'worktree:residual-bytes',
 b,
 pE,
-T6('measure-residual-bytes.sh',i$(d,''),'envelope',`${c}\n`),
+T6('measure-residual-bytes.sh',i0(d,''),'envelope',`${c}\n`),
 )
 }catch(e){
 return{thrown:e}
@@ -4811,7 +4811,7 @@ d,
 'worktree:free-disk-bytes',
 a,
 Yd,
-T6('measure-free-disk.sh',i$(c,` -- '${b}'`),'envelope'),
+T6('measure-free-disk.sh',i0(c,` -- '${b}'`),'envelope'),
 )
 }catch(e){
 log(`⚠️ 実ディスク空き容量測定の agent 呼び出しが例外を投げた（${e?.message ?? e}）`)
@@ -4859,7 +4859,7 @@ c,
 'rate-limit:measure',
 a,
 jc,
-T6('measure-rate-limit.sh',i$(b,''),'envelope'),
+T6('measure-rate-limit.sh',i0(b,''),'envelope'),
 )
 }catch(e){
 log(`⚠️ API 残量測定の agent 呼び出しが例外を投げた（${e?.message ?? e}）`)
@@ -5254,7 +5254,7 @@ log(`⚠️ 状態ファイル一括初期化失敗: エージェントが ok:fa
 
 
 
-const sJ=100
+const sK=100
 
 
 
@@ -5300,7 +5300,7 @@ return a(...e)
 function _g(a,{running:b,kind:c,pending:d,credit:e=0}){
 const f=a.limit-a.used+e
 const g=b===0&&(a.starts??0)===0
-const h=Math.ceil(Math.max(d,0) / sJ)
+const h=Math.ceil(Math.max(d,0) / sK)
 const i=XY.implement*b+XY[c]+l6 +(a.terminalVerify??0)+(g?0:h)
 
 return f<i?{remaining:f,required:i,chunks:h,needed:a.used+i}:null
@@ -5358,7 +5358,7 @@ function WG(f){
 const r=[]
 if(f.halted)r.push('halt')
 if(f.rate)r.push('rate')
-if(!f.resume&&dN(f.latch,f.kind))r.push('latch')
+if(!f.resume&&dO(f.latch,f.kind))r.push('latch')
 if(!f.resume&&f.baseRed&&f.kind==='implement')r.push('baseRed')
 if(f.waiting?.length||f.failedDeps?.length)r.push('dep')
 if(f.gate)r.push('gate')
@@ -5432,7 +5432,7 @@ if(o2(b?.[String(a)],g,c?.[String(a)]))f++
 else e.push({number:a,patch:g})
 }
 const g=[]
-for(let i=0;i<e.length;i+=sJ)g.push(e.slice(i,i+sJ))
+for(let i=0;i<e.length;i+=sK)g.push(e.slice(i,i+sK))
 let h=0
 let i=0
 const j=[]
@@ -5777,6 +5777,7 @@ if(f.mode==='added-files')a.push((f.peers??[]).join(','))
 if(f.mode==='policy-paths')a.push((f.allow??[]).join(','))
 if(f.mode==='fix-overlap')a.push(f.from)
 if(f.mode==='optin-record')a.push(String(f.optinCommands.length), ...f.optinCommands)
+if(f.mode==='base-checks')a.push('all-names')
 
 if(f.covered!==undefined)a.push(f.covered)
 return a.join('\n')
@@ -5804,6 +5805,9 @@ if(f.optinCommands!==undefined&&(!Array.isArray(f.optinCommands)||f.optinCommand
 throw new Error('observeCommand: optinCommands の形式が不正')
 }
 
+if((f.mode==='failed-checks'||f.mode==='base-checks')&&f.base===undefined)throw new Error(`observeCommand: ${f.mode} には base が必要`)
+if((f.mode==='base-checks')!==(f.allNames===true)||(f.allNames!==undefined&&f.allNames!==true))throw new Error('observeCommand: allNames は base-checks だけが true で取る')
+
 const c=f.repo!==undefined?f.repo:$X
 if(c!==''&& !gk(c))throw new Error('observeCommand: repo の形式が不正')
 const d=[
@@ -5818,6 +5822,7 @@ f.peers!==undefined&&f.peers.length>0?` --peers ${f.peers.join(',')}`:'',
 f.allow!==undefined&&f.allow.length>0?` --allow ${f.allow.join(',')}`:'',
 f.from!==undefined?` --from ${f.from}`:'',
 f.optinCommands!==undefined?f.optinCommands.map((c)=>` --optin-cmd ${e_(c)}`).join(''):'',
+f.allNames===true?' --all-names':'',
 f.covered!==undefined?` --covered ${e_(f.covered)}`:'',
 b>0?(f.mode==='pr'?' --wait':` --wait --attempt ${b}`):'',
 ].join('')
@@ -5939,7 +5944,7 @@ return`PR #${a} は同じランの先行 PR ${aJ(c.pathPeers)} と同じパス�
 const n4={}
 
 
-const Ye=['pr','checks','required','reviews','threads','threads-detail','push','added-files','policy-paths','fix-overlap','failed-checks','optin-record']
+const Ye=['pr','checks','required','reviews','threads','threads-detail','push','added-files','policy-paths','fix-overlap','failed-checks','base-checks','optin-record']
 const L1=(a,f)=>Ye.includes(f.mode)&&(f.until===undefined||f.until===''||['review','settled','started'].includes(f.until))&&(f.issue===undefined||(M1(f.issue)&&f.issue>0))
 ?T6('observe-pr.sh',SF(a,f),'envelope')
 :''
@@ -6091,85 +6096,136 @@ z6(a,{mode:'fix-overlap',pr:b,from:c},'fix-overlap','同じ行への指摘',Wf,(
 
 
 
-const Wy=2
+
+
+
+const By=6
+const ko=20
+
+const xd=1000
+const jS= /^[0-9a-f]{40}$/
 const lc={
 type:'object',
-required:['mode','inputSha256','outcome','err','headSha','failed','unsafe','names'],
-properties:{mode:dv,inputSha256:dv,outcome:dv,err:f7,headSha:dv,failed:f7,unsafe:f7,names:{type:'array',items:dv}},
+required:['mode','inputSha256','outcome','err','headSha','failed','unsafe','names','baseErr','baseSha','baseVerdict'],
+properties:{mode:dv,inputSha256:dv,outcome:dv,err:f7,headSha:dv,failed:f7,unsafe:f7,names:{type:'array',items:dv},baseErr:f7,baseSha:dv,baseVerdict:{type:'array',items:f7}},
+description:'標準出力 JSON の payload をそのまま転記する',
+}
+const sJ={
+type:'object',
+required:['mode','inputSha256','outcome','err','baseSha','names','verdict','unsafe'],
+properties:{mode:dv,inputSha256:dv,outcome:dv,err:f7,baseSha:dv,names:{type:'array',items:dv},verdict:{type:'array',items:f7},unsafe:f7},
 description:'標準出力 JSON の payload をそのまま転記する',
 }
 
 const Oe= /^[A-Za-z0-9][A-Za-z0-9 ._:/()+,=@#[\]-]{0,99}$/
+
+const i$=(v,n)=>Array.isArray(v)&&v.length===n&&v.every((x)=>M1(x)&&x>=0&&x<=3)
 
 function q0(a,b,c){
 const o=x_(a,b,c,'failed-checks')
 if(o.kind)return o
 const p=o.p
 const d=(x)=>M1(x)&&x>=0&&x<=100000
-if(![p.failed,p.unsafe].every(d)|| !Array.isArray(p.names)||p.names.length>20||p.names.length+p.unsafe>p.failed||new Set(p.names).size!==p.names.length
+if(![p.failed,p.unsafe].every(d)|| !Array.isArray(p.names)||p.names.length>ko||p.names.length+p.unsafe>p.failed||new Set(p.names).size!==p.names.length
 || !p.names.every((a)=>we(a)&&Oe.test(a))||xa(p.headSha)!==p.headSha|| !p.headSha){
 return{kind:'skip',reason:'payload'}
 }
-return{kind:'ok',names:p.names,failed:p.failed,headSha:p.headSha,reason:''}
-}
-
-function sV(a,b,c){
-xv(a,b)
-for(const d of c){
-if(!a.has(d))a.set(d,new Set())
-a.get(d).add(b)
-}
-return c.filter((b)=>a.get(b).size>=Wy).sort()
-}
-
-function xv(a,b){
-for(const c of a.values())c.delete(b)
+const n=p.names.length
+const e=p.baseErr===1?p.baseSha===''&&Pv(p.baseVerdict).every((x)=>x===0):n>0?we(p.baseSha)&&jS.test(p.baseSha):p.baseSha===''
+if(!(p.baseErr===0||p.baseErr===1)|| !i$(p.baseVerdict,n)|| !e)return{kind:'skip',reason:'payload'}
+return{kind:'ok',names:p.names,failed:p.failed,headSha:p.headSha,baseErr:p.baseErr,baseSha:p.baseSha,baseVerdict:p.baseVerdict,reason:''}
 }
 
 
-function Ze(a,b,c){
-xv(b,c)
-if(!a)return null
-const d=a.checks.filter((a)=>(b.get(a)?.size??0)>=Wy)
-if(d.length===0)return null
-return{checks:d,prs:aw(b,d)}
+function XZ(a,b,c){
+const o=x_(a,b,c,'base-checks')
+if(o.kind)return o
+const p=o.p
+const d=p.names
+if(!we(p.baseSha)|| !jS.test(p.baseSha)|| !Array.isArray(d)||d.length>xd||new Set(d).size!==d.length
+|| !d.every((a)=>we(a)&&Oe.test(a))|| !i$(p.verdict,d.length)||p.verdict.includes(0)|| !M1(p.unsafe)||p.unsafe<0){
+return{kind:'skip',reason:'payload'}
+}
+return{kind:'ok',baseSha:p.baseSha,verdictOf:new Map(d.map((a,i)=>[a,p.verdict[i]])),reason:''}
 }
 
-function aw(a,b){
-return[...new Set(b.flatMap((b)=>[...(a.get(b)??[])]))].sort((a,b)=>a-b)
+const hn=(r,a)=>Pv(a).map((a)=>r.verdictOf.get(a)??0)
+
+
+function FX({names:a,verdict:b,held:c,aggregate:d}){
+const e=new Set(Pv(d))
+const f=[]
+const g=[]
+const h=[]
+Pv(a).forEach((a,i)=>{
+const v=b?.[i]
+const d=c.has(a)
+if(d&&v===1)h.push(a)
+else if(!e.has(a)&&(v===3||d)){
+f.push(a)
+if(v===3)g.push(a)
+}
+})
+return{red:f.sort(),evidence:g.sort(),released:h.sort()}
+}
+
+function j$(a){
+if(a.size===0)return null
+return{checks:[...a.keys()].sort(),prs:[...new Set([...a.values()].flatMap((a)=>[...a]))].sort((a,b)=>a-b)}
+}
+
+function Zk(a,b,c){
+const d=Pv(b).filter((b,i)=>a.has(b)&&c?.[i]===1).sort()
+for(const b of d)a.delete(b)
+return d
 }
 
 
-function Lw(a,b,c){
-for(const n of c){
-const r=b?.[String(n)]
-if(!r||r.status!=='blocked'||r.strandedKind!=='base-red'|| !M1(r.pr)||r.pr<=0|| !Array.isArray(r.baseRedChecks))continue
-for(const b of r.baseRedChecks.slice(0,5)){
-if(!we(b)|| !Oe.test(b))continue
-if(!a.has(b))a.set(b,new Set())
-a.get(b).add(r.pr)
+function YY(a,b){
+const c=[]
+const d=new Set()
+for(const n of Pv(b)){
+const r=a?.[String(n)]
+if(!r|| !M1(r.pr)||r.pr<=0|| !Array.isArray(r.baseRedChecks))continue
+for(const a of r.baseRedChecks.slice(0,5)){
+if(!we(a)|| !Oe.test(a)||(!d.has(a)&&d.size>=ko))continue
+if(c.some((x)=>x.check===a&&x.pr===r.pr))continue
+d.add(a)
+c.push({check:a,pr:r.pr,issue:n})
 }
 }
+return c
 }
 
+function lG(a,b,c,d,e){
+const f=new Set(Pv(e))
+const g=Pv(c).filter((a,i)=>d?.[i]===3&& !f.has(a)).sort()
+for(const c of g){
+if(!a.has(c))a.set(c,new Set())
+for(const x of b)if(x.check===c)a.get(c).add(x.pr)
+}
+return g
+}
 
-function Jh(a,b,c){
-if(!a||a.status!=='blocked'||a.strandedKind!=='base-red'|| !M1(a.pr)||a.pr!==b|| !Array.isArray(a.baseRedChecks))return[]
-const d=new Set(a.baseRedChecks.slice(0,5).filter((a)=>we(a)&&Oe.test(a)))
-return Pv(c).filter((a)=>d.has(a)).sort()
-}
-function ZW(a,b){
-if(b.prs.length<Wy){
-return`PR #${a} で失敗したチェック（${b.checks.join(', ')}）は、前のランで base 側の失敗とみて止めたチェックで、今回も落ちている。base 側の失敗が続いているとみて、fix を起動せず停止した（fix の回数は使わない。このランの新規着手も控える）。`
-+`base（${I$}）の CI を直し、この PR の CI をやり直してから同じ args で再実行する。PR ごとの変更による失敗なら args.baseRedGate を false にして（指定しなくてもよい）再実行する`
-}
-return`PR #${a} で失敗したチェック（${b.checks.join(', ')}）は、このランと前のランで合わせて ${b.prs.length} 件の PR（${aJ(b.prs)}）で落ちている。base 側の失敗とみて、fix を起動せず停止した（fix の回数は使わない。このランの新規着手も控える）。`
+const u8=(a,b,c)=>(a==='drain'? !c:b<By)
+
+const or=(a,b)=>`base（${I$}）の最新コミット ${we(a) && a ? a.slice(0, 7) : '?'} で ${b.join(', ')} の成功を観測したため、base 側の失敗の控えを解除する`
+function ZW(a,d,b){
+const c=d.red.filter((a)=> !d.evidence.includes(a))
+const e=[
+...(d.evidence.length>0?[`PR #${a} で失敗したチェック（${d.evidence.join(', ')}）は、base（${I$}）の最新コミット ${we(b) && b ? b.slice(0, 7) : '?'} でも失敗している`]:[]),
+...(c.length>0?[`PR #${a} で失敗したチェック（${c.join(', ')}）は、base 側の失敗とみて控えているチェックで、base の成功をまだ観測していない`]:[]),
+]
+return`${e.join('。また、')}。base 側の失敗とみて、fix を起動せず停止した（fix の回数は使わない。このランの新規着手も控える）。`
 +`base（${I$}）の CI を直してから同じ args で再実行する。PR ごとの変更による失敗なら args.baseRedGate を false にして（指定しなくてもよい）再実行する`
 }
 
 const rS=()=>(XE!==''?{covered:XE}:{})
 const Rc=(a,b)=>
-z6(a,{mode:'failed-checks',pr:b, ...rS()},'failed-checks','CI の不合格のチェック',lc,(a,n,b)=>q0(a,n,b))
+z6(a,{mode:'failed-checks',pr:b,base:I$, ...rS()},'failed-checks','CI の不合格のチェック',lc,(a,n,b)=>q0(a,n,b))
+
+const Pm=(a,b)=>
+z6({number:a},{mode:'base-checks',pr:b,base:I$,allNames:true},'base-checks','base の最新コミットのチェックの結論',sJ,(a,n,b)=>XZ(a,n,b),{label:`base-red:recheck:#${a}`})
 
 
 
@@ -7001,7 +7057,7 @@ return{latch:a,changed:false,escalated:false}
 }
 
 
-function dN(a,b){
+function dO(a,b){
 if(!a)return false
 if(a.implementOnly)return b==='implement'
 return true
@@ -7101,19 +7157,19 @@ Ce.thresholds=x2
 if(!ML)await cm()
 
 const{
-items:or,
+items:os,
 noteHashes:G_,
 highWaterBytes:eZ,
 highWaterVersion:ac,
-verified:b0,
+verified:b3,
 unverified:pd,
 keys:y_,
 }=await fS()
 Gw.terminalVerify=Ac(y_.length)
 
 const m3=new Set(pd)
-log(`状態ファイルを読み込んだ（既存エントリ: ${Object.keys(or).length} 件）`)
-for(const[k,v]of Object.entries(or))if(Array.isArray(v?.planPolicyPaths))FV.set(Number(k),de(v.planPolicyPaths))
+log(`状態ファイルを読み込んだ（既存エントリ: ${Object.keys(os).length} 件）`)
+for(const[k,v]of Object.entries(os))if(Array.isArray(v?.planPolicyPaths))FV.set(Number(k),de(v.planPolicyPaths))
 
 
 phase('Tree')
@@ -7255,7 +7311,7 @@ let b=new Set()
 for(let c=1;c<=FL;c++){
 let d=null
 try{
-d=MO(await agent(XZ(a),{label:`plan:root-ancestors-${c}`,phase:'Tree',model:'haiku',effort:'low',schema:hv}),a)
+d=MO(await agent(X_(a),{label:`plan:root-ancestors-${c}`,phase:'Tree',model:'haiku',effort:'low',schema:hv}),a)
 }catch(e){
 log(`⚠️ ルートの祖先チェーン取得（ラウンド ${c}）が失敗した: ${As(e)}`)
 }
@@ -7421,7 +7477,7 @@ let DY= -1
 
 let nN=Infinity
 
-let ax=null
+let aw=null
 const cf=new Set()
 const eo=[]
 
@@ -7440,8 +7496,8 @@ if(!kr&&b.length>0){
 log('⚠️ メイン worktree を特定できないため開始時の孤立 worktree 記録を見送る（fail-closed）')
 }
 
-if(!b0)log('⚠️ 内容照合未成立のため開始時の孤立 worktree 記録を見送る')
-for(const a of kr&&b0?b:[]){
+if(!b3)log('⚠️ 内容照合未成立のため開始時の孤立 worktree 記録を見送る')
+for(const a of kr&&b3?b:[]){
 if(a?.isMain)continue
 const p=B7(a?.path??'')
 if(!p||(kr&&p===kr))continue
@@ -7452,13 +7508,13 @@ const c=om.find(
 (q)=>q.kind==='implement'&&q.state==='open'&&Nk(b,q.number),
 )
 if(!c)continue
-const d=or[String(c.number)]??{}
+const d=os[String(c.number)]??{}
 if(d.worktree)continue
 const e={worktree:p, ...(d.branch?{}:{branch:b})}
 const f=await eS(c.number,e)
 if(f){
 
-or[String(c.number)]={ ...d, ...e}
+os[String(c.number)]={ ...d, ...e}
 log(`#${c.number}: 孤立 worktree を検出し状態ファイルへ記録した（${p}）`)
 }else{
 log(`⚠️ #${c.number}: 孤立 worktree を検出したが状態ファイルへの記録に失敗した（${p}）`)
@@ -7763,11 +7819,86 @@ let Jo=0
 let dI=0
 let _$=null
 
-const Hd=new Map()
 
-if(j5)Lw(Hd,or,Pc.nodes.filter((x)=>x.state==='open').map((x)=>x.number))
+const HA=new Map()
+const b0={checks:new Set(),prs:new Set()}
+const nX=new Map()
+const OG=new Set()
+
+const Bg=pS.map((e)=>Object.values(e)[0])
 let l2=null
-let My=null
+let PZ=''
+let $U=0
+let r6=false
+let iU=null
+
+let dN=''
+function YC(){
+l2=j$(HA)
+if(l2){
+for(const a of l2.checks)b0.checks.add(a)
+for(const a of l2.prs)b0.prs.add(a)
+}
+}
+
+
+
+function cW(a,b,c){
+if(!j5||ML||HA.size===0)return Promise.resolve(false)
+if(iU)return iU
+if(!u8(a,$U,r6))return Promise.resolve(false)
+if(a==='drain')r6=true
+else $U+=1
+const d=[...HA.keys()].sort()
+
+const e=c??Math.min(...l2.prs)
+const f=b??nX.get(e)
+if(!M1(e)|| !M1(f))return Promise.resolve(false)
+iU=(async()=>{
+try{
+const r=await Pm(f,e)
+if(r.kind!=='ok'){
+dN=r.reason
+log(`base 側の失敗の控えの再観測を飛ばした（${r.reason}）。控えは変えない`)
+return false
+}
+dN=''
+PZ=r.baseSha
+const a=Zk(HA,d,hn(r,d))
+if(a.length===0)return false
+for(const b of a)OG.add(b)
+YC()
+log(or(r.baseSha,a))
+return true
+}catch(e){
+dN=As(e).slice(0,120)
+log(`base 側の失敗の控えの再観測に失敗した（${dN}）。控えは変えない`)
+return false
+}finally{
+iU=null
+}
+})()
+return iU
+}
+
+if(j5&& !ML){
+const a=YY(os,Pc.nodes.filter((x)=>x.state==='open').map((x)=>x.number))
+if(a.length>0){
+const b=[...new Set(a.map((x)=>x.check))].sort()
+const c=a.reduce((a,c)=>(c.pr<a.pr?c:a))
+$U=1
+const r=await Pm(c.issue,c.pr)
+if(r.kind==='ok'){
+PZ=r.baseSha
+const c=lG(HA,a,b,hn(r,b),Bg)
+for(const x of a)if(c.includes(x.check))nX.set(x.pr,x.issue)
+YC()
+if(c.length>0)log(`前のランで base 側の失敗とみたチェック（${c.join(', ')}）は base（${I$}）の最新コミット ${r.baseSha.slice(0, 7)} でも不合格のため、控えを引き継ぐ`)
+}else{
+log(`前のランの base 側の失敗の記録（${b.join(', ')}）を base で確かめられなかった（${r.reason}）。控えを引き継がない`)
+}
+}
+}
 
 
 
@@ -7889,7 +8020,7 @@ return c
 }
 async function Va(a){
 
-let b=or[String(a.number)]??{}
+let b=os[String(a.number)]??{}
 
 
 
@@ -7925,7 +8056,7 @@ if(!(b.pr>0)&&Number.isInteger(b.unverifiedPr)&&b.unverifiedPr>0){
 const e=await fj(a,b.unverifiedPr,b.branch)
 if(e)return c(`未照合の PR #${b.unverifiedPr} を本イシューに結び付けられない（${c0(e)}）`)
 b={ ...b,pr:b.unverifiedPr}
-or[String(a.number)]=b
+os[String(a.number)]=b
 d=true
 }
 
@@ -8768,7 +8899,7 @@ const i=`${c}${g}${h}`
 
 
 if(e)E1.set(a.number,{kind:e, ...f})
-const j=await eS(a.number,{status:d,pr:b.prNumber,fixCount:o,baseMergeCount:p,note:i,strandedKind:e, ...(e==='base-red'?{baseRedChecks:Pv(f.checks).slice(0,5)}:{}),outOfScopeLog:I,outOfScopeSeen:[...J].slice(0,fY),lastUnresolvedInfo:G,lastUnresolvedComments:H,pathRounds:{pr:b.prNumber,entries:v},optinFixState:N?{attempted:true,runs:N.runs,headSha:N.headSha,unbound:N.unbound===true}:undefined})
+const j=await eS(a.number,{status:d,pr:b.prNumber,fixCount:o,baseMergeCount:p,note:i,strandedKind:e, ...(e==='base-red'?{baseRedChecks:Pv(f.checks).slice(0,5)}:j5?{baseRedChecks:[]}:{}),outOfScopeLog:I,outOfScopeSeen:[...J].slice(0,fY),lastUnresolvedInfo:G,lastUnresolvedComments:H,pathRounds:{pr:b.prNumber,entries:v},optinFixState:N?{attempted:true,runs:N.runs,headSha:N.headSha,unbound:N.unbound===true}:undefined})
 
 if(!j){
 Cn(a,`終端状態（${d}）の状態ファイル永続化に失敗した（次回は古い状態から再開し得る）`)
@@ -8920,12 +9051,7 @@ H=UT(f.unresolvedComments)
 }
 
 const i=(n==='ready'||n==='unresolved-comments')&& !c
-if(i){
-const a=l2
-l2=Ze(l2,Hd,b.prNumber)
-if(a&& !l2)log(`base 側の失敗とみたチェック（${a.checks.join(', ')}）の控えを解除する（落ちていた PR #${b.prNumber} の CI が通り、そのチェックで落ちている PR が ${Wy} 件未満になった）`)
-else if(a&&l2.checks.length!==a.checks.length)log(`base 側の失敗とみたチェックの控えを（${l2.checks.join(', ')}）に絞って続ける（PR #${b.prNumber} の CI が通った）`)
-}
+if(i&&l2)await cW('signal',a.number,b.prNumber)
 
 if(!c&&qn(n,f?.unresolvedComments))u=$l(u,f?.unresolvedComments,o)
 
@@ -8938,7 +9064,7 @@ return await W(O2(c),'blocked')
 }
 
 if(n==='ready'){
-const c=I0(a.number,b.prNumber,wC,Object.entries(or))
+const c=I0(a.number,b.prNumber,wC,Object.entries(os))
 const d=await Dw(a,b.prNumber,c)
 if(d.kind==='skip'){
 Cn(a,`新規追加ファイルの衝突を確かめられなかった（${d.reason}）。判定を飛ばして続行する`)
@@ -9291,6 +9417,8 @@ e.note=`${e.note}（注意: merged 終端の状態ファイル更新または wo
 }
 }
 }
+
+if(l2)await cW('signal',a.number,b.prNumber)
 }else if(n==='conflicting'){
 
 if(sF===''){
@@ -9388,15 +9516,25 @@ if(n==='needs-fix'||n==='unresolved-comments'){
 if(j5&&n==='needs-fix'&&g===f&&(Pv(f?.failedChecks).length>0||f?.baseFailureSuspected===true)){
 const c=await Rc(a,b.prNumber)
 if(c.kind!=='ok')Cn(a,`失敗したチェックの名前を確かめられなかった（${c.reason}）。base 側の失敗の判定を飛ばして続行する`)
-const d=c.kind==='ok'?sV(Hd,b.prNumber,c.names):[]
-const e=c.kind==='ok'?Jh(or[String(a.number)],b.prNumber,c.names):[]
-const f=[...new Set([...d, ...e])].sort()
-if(f.length>0){
-l2={checks:f,prs:aw(Hd,f)}
-My=l2
-const c=ZW(b.prNumber,l2)
-Cn(a,c)
-return await W(O2(c),'blocked','base-red',{checks:f})
+else{
+if(c.baseSha)PZ=c.baseSha
+const d=FX({names:c.names,verdict:c.baseVerdict,held:HA,aggregate:Bg})
+for(const a of d.released){
+HA.delete(a)
+OG.add(a)
+}
+if(d.released.length>0)log(or(c.baseSha,d.released))
+for(const a of d.red){
+if(!HA.has(a))HA.set(a,new Set())
+HA.get(a).add(b.prNumber)
+}
+if(d.red.length>0)nX.set(b.prNumber,a.number)
+YC()
+if(d.red.length>0){
+const e=ZW(b.prNumber,d,c.baseSha)
+Cn(a,e)
+return await W(O2(e),'blocked','base-red',{checks:d.red})
+}
 }
 }
 
@@ -9723,11 +9861,11 @@ const b={issue:a.number,status:'skipped',note:'すでに closed'}
 w1.push(b)
 j_.add(a.number)
 
-const c=gu(a,or[String(a.number)],{dryRun:ML,verified:b0,unverified:m3})
-if(c)ow.push({item:a,cleanup:c,skipEntry:b,attempts:Do(or[String(a.number)])})
+const c=gu(a,os[String(a.number)],{dryRun:ML,verified:b3,unverified:m3})
+if(c)ow.push({item:a,cleanup:c,skipEntry:b,attempts:Do(os[String(a.number)])})
 }else{
 
-const b=or[String(a.number)]??{}
+const b=os[String(a.number)]??{}
 
 const c=y4.get(a.number)
 if(c!==undefined){
@@ -9751,7 +9889,7 @@ Nk(b.branch,a.number)
 if(a.kind==='verify-close'){
 BV(a,`状態ファイルは ${b.status} だが GitHub では open のため verify-close を再実行する`)
 }else if(c){
-or[String(a.number)]={ ...b,status:'monitoring'}
+os[String(a.number)]={ ...b,status:'monitoring'}
 BV(a,`状態ファイルは merged だが GitHub では open のため monitor を再実行する（PR #${b.pr} の MERGED 確認と issue close を再試行）`)
 }else{
 w1.push({
@@ -9767,7 +9905,7 @@ Cn(a,`状態ファイルは ${b.status} だが GitHub では open。再開情報
 }
 }
 
-for(const{item:a,cleanup:b,skipEntry:c,attempts:d}of ko(ow)){
+for(const{item:a,cleanup:b,skipEntry:c,attempts:d}of kp(ow)){
 const e=Y9({limit:Gw.limit-Gw.terminalVerify,used:Gw.used,attempted:CK.run,reserveImplement:Qt})
 CK[e]++
 if(e==='run'){
@@ -9908,7 +10046,7 @@ return UK.get(a.number)??new Set()
 
 
 function RA(n){
-const s=or[String(n)]??{}
+const s=os[String(n)]??{}
 return(
 (s.status==='monitoring'||s.status==='blocked')&&
 M1(s.pr)&&
@@ -9921,13 +10059,13 @@ Nk(s.branch,n)
 
 const mi=(a)=>`状態ファイルに PR #${a} の記録あり（未照合）`
 
-const Uz=(n,b=or[String(n)]?.branch)=>(m3.has(n)||(b&& !Nk(String(b),n))?{}:{pr:0})
+const Uz=(n,b=os[String(n)]?.branch)=>(m3.has(n)||(b&& !Nk(String(b),n))?{}:{pr:0})
 
-const iU=[]
+const iV=[]
 
 for(const{number:a,note:b}of[...To, ...s_]){
-const c=or[String(a)]?.status
-if(!m3.has(a)&& !RA(a)&&c!=='merged'&&c!=='closed')iU.push({number:a,patch:{status:'blocked',note:b}})
+const c=os[String(a)]?.status
+if(!m3.has(a)&& !RA(a)&&c!=='merged'&&c!=='closed')iV.push({number:a,patch:{status:'blocked',note:b}})
 }
 
 async function kK(a,b){
@@ -9981,7 +10119,7 @@ c.length>0
 :w1.push(a)
 
 if(RA(a.number)){
-const b=or[String(a.number)].pr
+const b=os[String(a.number)].pr
 k({
 issue:a.number,
 status:'blocked',
@@ -10002,7 +10140,7 @@ note:j,
 
 
 
-iU.push({number:a.number,patch:{status:'blocked',note:j, ...Uz(a.number)}})
+iV.push({number:a.number,patch:{status:'blocked',note:j, ...Uz(a.number)}})
 log(`#${a.number}: ${j}`)
 }
 
@@ -10014,13 +10152,13 @@ for(const b of u3){
 if(b.kind!=='implement')continue
 if(Array.isArray(b.optinTestsInvalid)&&b.optinTestsInvalid.length>0)a.set(b.number,'optinTestsInvalid')
 else{
-const c=or[String(b.number)]?.branch
+const c=os[String(b.number)]?.branch
 if(c&& !Nk(String(c),b.number))a.set(b.number,'savedBranchMismatch')
 }
 }
 const b=aB(u3,UK,j_,new Set(lH),{outOfTreeWait:b1,phaseGateEdgeKeys:vh,selfBlocked:a,skippedLabel:new Set(y4.keys()),rejectedPrereq:new Set(s_.map((r)=>r.number))})
 
-const c=om.filter((q)=>q.state!=='open'&&gu(q,or[String(q.number)],{dryRun:false,verified:b0,unverified:m3})).map((q)=>q.number)
+const c=om.filter((q)=>q.state!=='open'&&gu(q,os[String(q.number)],{dryRun:false,verified:b3,unverified:m3})).map((q)=>q.number)
 const d=Object.values(b.blocked).reduce((a,b)=>a+b.length,0)
 log(`dryRun: 着手見込み ${b.startable.length} 件（今すぐ ${b.readyNow} 件）・blocked 見込み ${d} 件（却下前提 ${(b.blocked.rejectedPrereq ?? []).length}・ツリー外前提待ち ${b.blocked.outOfTree.length}・phaseGate ${b.blocked.phaseGate.length}・下流 ${b.blocked.downstream.length}・opt-in 宣言不備 ${b.blocked.optinTestsInvalid.length}・保存済み branch 不一致 ${b.blocked.savedBranchMismatch.length}）・ツリー外の open な前提 ${H3.open.length} 件。状態ファイル・worktree・PR・issue へは何も書いていない`)
 return{
@@ -10089,7 +10227,7 @@ log(`⚠️ #${n}: ${r}`)
 }
 
 async function ck(a){
-const b=iV(wu,a)
+const b=iW(wu,a)
 if(b===null)return
 wu=b
 await Z8(b)
@@ -10335,7 +10473,7 @@ for(const d of a){
 
 if(m3.has(d))continue
 const a=w1.find((r)=>r.issue===d)?.pr
-const c=or[String(d)]?.pr
+const c=os[String(d)]?.pr
 const e=Number.isInteger(a)&&a>0?a:c
 if(Number.isInteger(e)&&e>0)b[d]=e
 }
@@ -10344,7 +10482,7 @@ if(Number.isInteger(e)&&e>0)b[d]=e
 const c={}
 for(const d of a){
 if(m3.has(d))continue
-const b=kR.get(d)??or[String(d)]?.branch
+const b=kR.get(d)??os[String(d)]?.branch
 if(F_(b)&&Nk(b,d))c[d]=b
 }
 
@@ -10556,7 +10694,7 @@ continue
 }
 
 t0.delete(n)
-log(`#${n}: monitoring 再開（PR #${or[String(n)].pr}）: ${c0(b.title)}`)
+log(`#${n}: monitoring 再開（PR #${os[String(n)].pr}）: ${c0(b.title)}`)
 
 if(b.kind==='implement')sH.add(n)
 Gw.starts+=1
@@ -10564,7 +10702,7 @@ xA.set(n,aL(b))
 continue
 }
 
-if(dN(Cz,b.kind))continue
+if(dO(Cz,b.kind))continue
 
 if(l2&&b.kind==='implement')continue
 
@@ -10726,13 +10864,15 @@ if(a.length>0){
 DY=qx
 nN=0
 
-if(ax){
-clearTimeout(ax.timer)
-ax=null
+if(aw){
+clearTimeout(aw.timer)
+aw=null
 }
 if((await Ci(a))>0)continue
 }
 }
+
+if(xA.size===0&&l2&&(await cW('drain')))continue
 if(xA.size===0)break
 
 let b
@@ -10752,19 +10892,19 @@ const d=
 !a&&c>0
 ?Math.min(QA,c)
 :QA
-if(!ax){
+if(!aw){
 
 const a={timer:undefined,promise:undefined}
 a.promise=new Promise((b)=>{
 a.timer=setTimeout(()=>{
 nN+=d
-if(ax===a)ax=null
+if(aw===a)aw=null
 b({tick:true})
 },d)
 })
-ax=a
+aw=a
 }
-b=await Promise.race([...xA.values(),ax.promise])
+b=await Promise.race([...xA.values(),aw.promise])
 if(b?.tick===true)continue
 }else{
 b=await Promise.race(xA.values())
@@ -10777,9 +10917,9 @@ if(b.ok)j_.add(b.number)
 else lH.add(b.number)
 }
 
-if(ax){
-clearTimeout(ax.timer)
-ax=null
+if(aw){
+clearTimeout(aw.timer)
+aw=null
 }
 
 
@@ -10805,15 +10945,15 @@ const d_=u3
 const Fl=d_.filter((n)=> !RA(n))
 const Iu=d_.filter((n)=>RA(n))
 
-const Bg=new Map(u3.map((q)=>[q.number,q.kind]))
+const Bi=new Map(u3.map((q)=>[q.number,q.kind]))
 const hb=new Map(u3.map((q)=>[q.number,q]))
 
 const Ua=(n)=>[...dR(hb.get(n))].filter((d)=> !j_.has(d))
-const e0=(n)=>({resume:RA(n),kind:Bg.get(n),halted:_$,latch:Cz,waiting:Ua(n).filter((d)=> !lH.has(d)),failedDeps:Ua(n).filter((d)=>lH.has(d)),gate:t0.get(n),held:Fm.get(n),rate:Ce.stopped,baseRed:l2})
+const e0=(n)=>({resume:RA(n),kind:Bi.get(n),halted:_$,latch:Cz,waiting:Ua(n).filter((d)=> !lH.has(d)),failedDeps:Ua(n).filter((d)=>lH.has(d)),gate:t0.get(n),held:Fm.get(n),rate:Ce.stopped,baseRed:l2})
 const EW=(n)=>{const r=WG(e0(n));return r.length===1&&r[0]==='budget'}
 
 
-Gw.held=d_.filter((n)=>Fm.has(n)).sort((a,b)=>a-b).map((n)=>{const h=Fm.get(n);return{issue:n,kind:Bg.get(n),resume:RA(n),used:h.used,required:h.required,chunks:h.chunks,needed:h.needed,budgetOnly:EW(n)}})
+Gw.held=d_.filter((n)=>Fm.has(n)).sort((a,b)=>a-b).map((n)=>{const h=Fm.get(n);return{issue:n,kind:Bi.get(n),resume:RA(n),used:h.used,required:h.required,chunks:h.chunks,needed:h.needed,budgetOnly:EW(n)}})
 const z5=Gw.held.filter((h)=>h.budgetOnly)
 Gw.starved=Gw.starts===0&&z5.length>0
 const SH=z5.length>0?z5.reduce((m,h)=>(h.needed<m.needed?h:m)):null
@@ -10822,11 +10962,11 @@ for(const n of Fl){
 const a=er(e0(n),Gw)
 w1.push({issue:n,status:'not-started',note:a})
 
-iU.push({number:n,patch:{status:'blocked',note:a, ...Uz(n)}})
+iV.push({number:n,patch:{status:'blocked',note:a, ...Uz(n)}})
 }
 for(const n of Iu){
 
-const{pr:a,status:b}=or[String(n)]
+const{pr:a,status:b}=os[String(n)]
 w1.push({issue:n,status:b,pr:a,note:`中断時に ${b}（${mi(a)}）。${er(e0(n), Gw)}`})
 
 log(`#${n}: monitor 中断のまま終了（状態 ${b}・PR #${a} の再開情報を保持）`)
@@ -10840,7 +10980,7 @@ log(`monitor 再開可能な中断: ${Os(Iu)}`)
 
 
 
-const Du=await xQ(iU.filter((e)=> !j_.has(e.number)),or,G_)
+const Du=await xQ(iV.filter((e)=> !j_.has(e.number)),os,G_)
 if(Du.requested>0){
 log(`blocked の状態ファイル記録: 対象 ${Du.requested} 件（保存済みと同一で省略 ${Du.unchanged} 件・書き込み ${Du.written} / ${Du.attempted} 件・エージェント ${Du.chunks} 回）`)
 }
@@ -10849,7 +10989,7 @@ log(`⚠️ blocked の状態ファイル記録: ${Du.unwritten} 件を書けな
 }
 
 
-const nD=Ox(u3.filter((q)=>q.kind==='implement').map((q)=>q.number),or,az,j_,Gy,E1,Gj)
+const nD=Ox(u3.filter((q)=>q.kind==='implement').map((q)=>q.number),os,az,j_,Gy,E1,Gj)
 if(nD.length>0)log(`⚠️ 止まった PR（PR の state は未確認）: ${nD.map((e) => `#${e.issue}→PR #${e.pr}（${hO[e.kind]}）`).join(', ')}`)
 
 
@@ -10878,7 +11018,7 @@ if(c3(false))log(`⚠️ PR 作成済みで未監視（状態ファイルに pr 
 log(`エージェント呼び出し数: ${Gw.used}/${Gw.limit}（新規着手停止時点 ${Gw.stoppedDispatchAt ?? 'なし'}）`)
 if(Gw.starved)log(`⚠️ 予算不足で 1 件も着手していない。${vv(SH, Gw.limit, Gw.starts)}`)
 
-if(l2)log(`⚠️ base 側の失敗とみたチェック（${l2.checks.join(', ')}。PR ${aJ(l2.prs)}）のため新規着手を控えたまま終了した。base の CI を直してから再実行する`)
+if(l2)log(`⚠️ base 側の失敗とみたチェック（${l2.checks.join(', ')}。PR ${aJ(l2.prs)}）のため新規着手を控えたまま終了した${dN ? `（最後の再観測は base の結論を得られず〔${dN}〕解除できなかった）` : PZ ? `（base の最新コミット ${PZ.slice(0, 7)} で成功を観測できず解除できなかった）` : ''}。base の CI を直してから再実行する`)
 if(_$)log(`中断: ${_$.reason}（直近の停滞イシュー: ${_$.issues.map((n) => `#${n}`).join(', ')}）`)
 
 
@@ -11035,4 +11175,4 @@ if(a)log(a)
 
 
 
-return{parent:_0,baseBranch:I$,parallel:hg,phaseGate:xU,phaseOrder:UO,models:iO,securityReview:{enabled:wH,model:Vh},autoMerge:Gx&&Tm&&mu,autoMergeRequested:Gx,externalChecks:hP,externalCheckContexts:Vq.map((e)=>({app:e.app,contexts:e.contexts})),externalChecksConfirmed:Tm,externalChecksContextsConfirmed:mu,externalChecksObserved:xK,mergeGuard:{hookDenyOnly:true},residualWorktrees:{observed:Wa,observedAtStart:DR,addedThisRun:qk,limit:pM,overLimit:nw,suppressed:Cz!==null,paths:oI,bytesObserved:I9,bytesAtStart:cP,bytesLastMeasured:aX,bytesAtEnd:cc,bytesEndObserved:S9,bytesLimit:Co,perWorktreeByteReserve:Xy},treeFetch:{attempts:vT.attempts,pages:vT.pages,foldedDuplicates:vT.folded,titleMismatch:vT.titleMismatch},total:om.length,done:w1,closedCleanup:CK,failures:cp,outOfTreeDeps:H3,notStarted:Fl,interrupted:Iu,halted:_$,blockedStateWrite:Du,agentBudget:{ ...Gw,reached:Gw.used>=Gw.limit},apiRate:Fv(),unmonitoredPrs:YO,strandedPrs:nD,baseRed:My?{ ...My,active:l2!==null}:null,sweptWorktrees:Cj,ephemeralWorktrees:ak,retainedWorktrees:_s,prereqTransitions:eo,mainWorktreeUntracked:{observed:Yw.observed,baselineCount:Yw.baselineCount,added:Yw.added.slice(0,50).map((p)=>c0(p))},mainWorktreeHead:{observed:k2.observed,changed:k2.changed,shaChanged:k2.shaChanged,baselineRef:c0(k2.baselineRef??''),endRef:c0(k2.endRef??'')}, ...(RL?{skippedLabels:Ud}:{}), ...(Ka?{blockedWaiting:AC}:{})}
+return{parent:_0,baseBranch:I$,parallel:hg,phaseGate:xU,phaseOrder:UO,models:iO,securityReview:{enabled:wH,model:Vh},autoMerge:Gx&&Tm&&mu,autoMergeRequested:Gx,externalChecks:hP,externalCheckContexts:Vq.map((e)=>({app:e.app,contexts:e.contexts})),externalChecksConfirmed:Tm,externalChecksContextsConfirmed:mu,externalChecksObserved:xK,mergeGuard:{hookDenyOnly:true},residualWorktrees:{observed:Wa,observedAtStart:DR,addedThisRun:qk,limit:pM,overLimit:nw,suppressed:Cz!==null,paths:oI,bytesObserved:I9,bytesAtStart:cP,bytesLastMeasured:aX,bytesAtEnd:cc,bytesEndObserved:S9,bytesLimit:Co,perWorktreeByteReserve:Xy},treeFetch:{attempts:vT.attempts,pages:vT.pages,foldedDuplicates:vT.folded,titleMismatch:vT.titleMismatch},total:om.length,done:w1,closedCleanup:CK,failures:cp,outOfTreeDeps:H3,notStarted:Fl,interrupted:Iu,halted:_$,blockedStateWrite:Du,agentBudget:{ ...Gw,reached:Gw.used>=Gw.limit},apiRate:Fv(),unmonitoredPrs:YO,strandedPrs:nD,baseRed:b0.checks.size>0?{checks:[...b0.checks].sort(),prs:[...b0.prs].sort((a,b)=>a-b),active:l2!==null,baseSha:PZ,released:[...OG].sort()}:null,sweptWorktrees:Cj,ephemeralWorktrees:ak,retainedWorktrees:_s,prereqTransitions:eo,mainWorktreeUntracked:{observed:Yw.observed,baselineCount:Yw.baselineCount,added:Yw.added.slice(0,50).map((p)=>c0(p))},mainWorktreeHead:{observed:k2.observed,changed:k2.changed,shaChanged:k2.shaChanged,baselineRef:c0(k2.baselineRef??''),endRef:c0(k2.endRef??'')}, ...(RL?{skippedLabels:Ud}:{}), ...(Ka?{blockedWaiting:AC}:{})}

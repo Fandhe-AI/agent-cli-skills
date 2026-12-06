@@ -475,7 +475,7 @@ test('スクリプトは paste・bc・GNU 専用機能に依存しない（BSD �
   ]
   const stubOf = (rs) => createObserveStub({ prview: { out: JSON.stringify({ headRefOid: SHA }) }, 'check-runs': { out: JSON.stringify([{ total_count: rs.length, check_runs: rs }]) }, status: { out: JSON.stringify({ state: 'success', statuses: [] }) } })
   const SETTLED = ['--mode', 'checks', '--pr', '12', '--until', 'settled']
-  const FAILED = ['--mode', 'failed-checks', '--pr', '12']
+  const FAILED = ['--mode', 'failed-checks', '--pr', '12', '--base', 'main']
   const settledOf = (p) => [p.passed, p.pending, p.failed, p.total]
 
   for (const bash of BASHES) {
@@ -486,9 +486,15 @@ test('スクリプトは paste・bc・GNU 専用機能に依存しない（BSD �
       assert.deepEqual([p.err, p.headSha], [0, SHA])
       assert.deepEqual(settledOf(p), [2, 0, 0, 2])
       assert.equal(p.inputSha256, inputSha256(`${inputOf({ mode: 'checks', pr: 12, until: 'settled' })}\n${COV}`))
-      const q = envelope(run(bash, stubOf(covRuns()), [...FAILED, '--covered', COV]))
+      const fstub = stubOf(covRuns())
+      const q = envelope(run(bash, fstub, [...FAILED, '--covered', COV]))
       assert.deepEqual([q.err, q.failed, q.names], [0, 0, []])
-      assert.equal(q.inputSha256, inputSha256(`${inputOf({ mode: 'failed-checks', pr: 12 })}\n${COV}`))
+      // 除いた名前は base の照会にも入れない（names が空なので base の GraphQL を呼ばない）
+      assert.equal(fstub.countOf('graphql-base-checks'), 0)
+      const nstub = stubOf(covRuns())
+      assert.ok(envelope(run(bash, nstub, FAILED)).names.includes('ai-review / local-llm / review'), '宣言なしは従来どおり names に入る')
+      assert.equal(nstub.countOf('graphql-base-checks'), 1, '宣言なしは不合格の名前の base の結論を読む')
+      assert.equal(q.inputSha256, inputSha256(`${inputOf({ mode: 'failed-checks', pr: 12, base: 'main' })}\n${COV}`))
       assert.ok(!JSON.stringify(p).includes('local-llm'))
     })
 

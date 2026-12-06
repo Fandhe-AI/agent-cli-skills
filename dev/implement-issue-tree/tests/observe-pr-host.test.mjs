@@ -503,23 +503,26 @@ test('coveredChecks: 宣言ありなら手順 3 の --until settled のコマン
 })
 
 test('coveredChecks: failed-checks の観測ゲートにも宣言を渡す。宣言以外の値・他のモードへの covered は組み立てずに例外にする', () => {
-  assert.ok(/observeGate\(item, \{ mode: 'failed-checks', pr: prNumber, \.\.\.coveredObserve\(\) \}/.test(source))
-  assert.match(mc.observeCommand(NONCE, { mode: 'failed-checks', pr: 12, covered: COV_ARG }), new RegExp(` --mode failed-checks --pr 12 --covered '${COV_ARG.replace(/[[\]{}()*+?.\\^$|/]/g, '\\$&')}'$`))
-  for (const f of [{ mode: 'checks', pr: 12, covered: COV_ARG }, { mode: 'threads', pr: 12, covered: COV_ARG }, { mode: 'failed-checks', pr: 12, covered: '[]' }, { mode: 'failed-checks', pr: 12, covered: '' }]) {
+  assert.ok(/observeGate\(item, \{ mode: 'failed-checks', pr: prNumber, base: baseBranch, \.\.\.coveredObserve\(\) \}/.test(source))
+  // base の控えの再観測（base-checks）には渡さない（base 上の名前すべての結論を読むモードで、PR の check-run を読まない）
+  assert.ok(/observeGate\(\{ number: issue \}, \{ mode: 'base-checks', pr: prNumber, base: baseBranch, allNames: true \}/.test(source))
+  assert.ok(mc.observeCommand(NONCE, { mode: 'failed-checks', pr: 12, base: 'main', covered: COV_ARG }).endsWith(` --mode failed-checks --pr 12 --base main --covered '${COV_ARG}'`))
+  for (const f of [{ mode: 'checks', pr: 12, covered: COV_ARG }, { mode: 'threads', pr: 12, covered: COV_ARG }, { mode: 'failed-checks', pr: 12, base: 'main', covered: '[]' }, { mode: 'failed-checks', pr: 12, base: 'main', covered: '' },
+    { mode: 'base-checks', pr: 12, base: 'main', allNames: true, covered: COV_ARG }]) {
     assert.throws(() => mc.observeCommand(NONCE, f), /observeCommand/, JSON.stringify(f))
   }
   // 宣言なしのランでは covered を渡せない（宣言と違う値は組み立てない）
-  assert.throws(() => m.observeCommand(NONCE, { mode: 'failed-checks', pr: 12, covered: COV_ARG }), /observeCommand/)
+  assert.throws(() => m.observeCommand(NONCE, { mode: 'failed-checks', pr: 12, base: 'main', covered: COV_ARG }), /observeCommand/)
 })
 
 test('coveredChecks: observeInputText（宣言あり）はスクリプトが実際に出す封筒の inputSha256 と一致する（settled・failed-checks）', { skip: !toolExists('jq') }, () => {
   const rs = [{ id: 1, name: 'ai-review / ai-review-gate', status: 'completed', conclusion: 'success', app: { id: 15368, slug: 'github-actions' }, check_suite: { id: 9 } }]
   const stub = createObserveStub({ prview: { out: JSON.stringify({ headRefOid: SHA }) }, 'check-runs': { out: JSON.stringify([{ total_count: 1, check_runs: rs }]) }, status: { out: JSON.stringify({ state: 'success', statuses: [] }) } })
   for (const bash of availableBashes()) {
-    for (const f of [{ mode: 'checks', pr: 12, until: 'settled', covered: COV_ARG }, { mode: 'failed-checks', pr: 12, covered: COV_ARG }]) {
+    for (const f of [{ mode: 'checks', pr: 12, until: 'settled', covered: COV_ARG }, { mode: 'failed-checks', pr: 12, base: 'main', covered: COV_ARG }]) {
       const cmd = mc.observeCommand(NONCE, f)
-      const args = ['--nonce', NONCE, '--mode', f.mode, '--pr', '12', ...(f.until ? ['--until', f.until] : []), '--covered', COV_ARG]
-      assert.ok(cmd.endsWith(` --mode ${f.mode} --pr 12${f.until ? ` --until ${f.until}` : ''} --covered '${COV_ARG}'`), cmd)
+      const args = ['--nonce', NONCE, '--mode', f.mode, '--pr', '12', ...(f.base ? ['--base', f.base] : []), ...(f.until ? ['--until', f.until] : []), '--covered', COV_ARG]
+      assert.ok(cmd.endsWith(` --mode ${f.mode} --pr 12${f.base ? ` --base ${f.base}` : ''}${f.until ? ` --until ${f.until}` : ''} --covered '${COV_ARG}'`), cmd)
       const r = spawnSync(bash, [OBSERVE_SH, ...args], { encoding: 'utf8', env: stub.env({}) })
       assert.equal(r.status, 0, r.stderr)
       const e = JSON.parse(r.stdout)
