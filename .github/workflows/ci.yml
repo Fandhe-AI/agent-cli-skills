@@ -97,6 +97,9 @@ jobs:
           # 2 つが同じ実体で 1 つだけ回っているかを、このログで確かめられるようにする。
           echo "/bin/bash -> $(realpath /bin/bash)"
           echo "PATH の bash: $(command -v bash) -> $(realpath "$(command -v bash)")"
+          # comment-code のテストは PATH の awk で comment-scan.awk を流す。どの実装・版かをログで確かめられるようにする（#1118）。
+          awk_ver="$({ awk --version 2>/dev/null || awk -W version 2>&1; } </dev/null | head -n 1)"
+          echo "awk: $(realpath "$(command -v awk)"): ${awk_ver}"
           shopt -s globstar failglob
           # テストは配布物 skills/ の外の dev/<name>/tests/ にある。
           node --test --test-shard=${{ matrix.shard }}/3 dev/*/tests/**/*.test.mjs
