@@ -103,6 +103,8 @@ function norx(line,  n, i, j, c, s, k, pv, out, st) {
     if (c == "\\") { i++; pv = "x"; continue }
     if (c == "\"" || c == "\047" || c == "`") { s = c; continue }
     if (c ~ /[[:space:]]/) continue
+    # 後置の ! は TypeScript の非 null アサーション（直後の / は除算）。前置の否定とみなすのは演算子・区切りの後だけ。
+    if (c == "!" && (pv == "" || !index("(,=:[!&|?{;", pv))) c = "x"
     if (c != "/") { pv = c; continue }
     c = substr(line, i + 1, 1)
     if (c == "/") break

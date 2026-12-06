@@ -218,12 +218,13 @@ describe('strip: コードとして残す行（fail-closed）', () => {
     assert.equal(awk('hint', 'a.mjs', `${re}// c\nx\n`), '')
     assert.equal(strip('a.js', 'const r = /\\//g, s = `\n// in\n`\n// c\ny\n'), 'const r = /\\//g, s = `\n// in\n`\ny\n')
     assert.equal(strip('a.ts', 'if (/[`]/.test(s)) f()\n// c\ny\n'), 'if (/[`]/.test(s)) f()\ny\n')
+    assert.equal(strip('a.ts', 'ok(!/[`]/.test(s), x != /`/.source)\n// c\ny\n'), 'ok(!/[`]/.test(s), x != /`/.source)\ny\n')
   })
   it('js: テンプレートの閉じの行の後ろにある正規表現は数えない', () => {
     assert.equal(strip('a.js', 'const a = `\n// in\n`.replace(/`/g, "")\n// c\ny\n'), 'const a = `\n// in\n`.replace(/`/g, "")\ny\n')
   })
   it('対照: 除算・文字列・閉じない / の後のバッククォートは従来どおりテンプレートの開始と数える', () => {
-    for (const head of ['const q = n / 2; const s = `a/b', "const s = '/' + `start/", 'const u = "http://x"; const s = `', 'const r = /`', 'return /re/.source + `', 'const q = 10\n  / `a/b']) {
+    for (const head of ['const q = n / 2; const s = `a/b', "const s = '/' + `start/", 'const u = "http://x"; const s = `', 'const r = /`', 'return /re/.source + `', 'const q = 10\n  / `a/b', 'const q = n! / `a/b', 'const q = f()! / `a/b']) {
       assert.equal(strip('a.js', `${head}\n// in\n\`\n// c\ny\n`), `${head}\n// in\n\`\ny\n`, head)
     }
   })
