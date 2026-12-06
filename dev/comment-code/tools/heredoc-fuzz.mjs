@@ -38,7 +38,11 @@ function parseArgs(argv) {
     else if (a === '--jobs') o.jobs = Number(need())
     else die(`未知の引数: ${a}`)
   }
-  if (o.seeds.some((s) => !Number.isInteger(s)) || !(o.count > 0) || !(o.jobs > 0)) die('--seeds・--count・--jobs は正の整数')
+  const posInt = (n) => Number.isInteger(n) && n > 0
+  if (o.seeds.some((s) => !Number.isInteger(s)) || !posInt(o.count) || !posInt(o.jobs) || !posInt(o.corpusSize)) {
+    die('--seeds は整数、--count・--jobs・--corpus-size は正の整数')
+  }
+  if (!Number.isInteger(o.show) || o.show < 0) die('--show は 0 以上の整数')
   for (const f of [o.script, o.base]) if (f && !existsSync(f)) die(`${f} が無い`)
   return o
 }
