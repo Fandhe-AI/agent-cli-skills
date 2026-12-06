@@ -224,3 +224,82 @@ test('orgWorkflows: 形式不正の宣言は起動時に throw する', async ()
     await assert.rejects(() => runScript({ args: { ...ARGS, orgWorkflows: bad } }), /orgWorkflows/)
   }
 })
+
+// --- 集約チェックの宣言（args.aggregateChecks。Issue #1120）---
+const AGG = ['ci-complete', 'ai-review / ai-review-gate']
+const AGG_ARG = JSON.stringify(AGG)
+// 任意の末尾欄の固定位置: --org-workflows の欄（空もあり）→ --aggregate-checks の欄。どちらも空なら欄ごと無い（独立に書いた定義）
+const tailInputOf = (pr, ow, ag) => [inputOf(pr, '', ''), ...(ow !== '' || ag !== '' ? [ow] : []), ...(ag !== '' ? [ag] : [])].join('\n')
+
+async function execWith(args, declared) {
+  const seen = []
+  const envelope = (prompt) => {
+    const m = /--pr (\d+) --base \S+/.exec(prompt)
+    return makeEnvelope(nonceOf(prompt), { mode: 'merge-gate', err: 0, verdict: 'ok', stage: 'done', detail: 'ok', headSha: HEAD, inputSha256: inputSha256(tailInputOf(Number(m[1]), declared.ow, declared.ag)), checks: 2, notGreen: 0, unresolved: 0, requiredTotal: 2, clientOnly: 0, unbound: 0, unissued: 0 })
+  }
+  const out = await runScript({
+    args,
+    override: (label, _opts, prompt) => {
+      if (label.startsWith('pr-bind:#')) return { state: 'OPEN', headRefOid: HEAD, headRefName: 'feat/2-x', baseRefName: 'main', isCrossRepository: false, closingIssues: [2] }
+      if (label.startsWith('merge:#')) return { state: 'ready', summary: 'ok', headSha: HEAD }
+      if (label.startsWith('merge-exec:#')) {
+        seen.push(prompt)
+        return merged(prompt, envelope(prompt))
+      }
+      if (label.startsWith('merge-verify:#')) return verifyReply
+      return undefined
+    },
+  })
+  return { ...out, seen }
+}
+
+test('aggregateChecks: 宣言ありのとき merge-gate のコマンドに --aggregate-checks が単一引用符で渡り、封筒の入力は orgWorkflows の欄（空）の次に宣言を束縛する', async () => {
+  const good = await execWith({ ...ARGS, aggregateChecks: AGG }, { ow: '', ag: AGG_ARG })
+  assert.equal(doneOf(good.result).status, 'merged', doneOf(good.result).note)
+  assert.ok(good.seen[0].includes(`--aggregate-checks '${AGG_ARG}'`), '宣言がコマンドに入る')
+  assert.ok(!good.seen[0].includes('--org-workflows'))
+  // 宣言なしで検証した封筒・別の宣言で検証した封筒は、宣言ありのランの証拠にならない
+  for (const declared of [{ ow: '', ag: '' }, { ow: '', ag: JSON.stringify(['other']) }]) {
+    const bad = await execWith({ ...ARGS, aggregateChecks: AGG }, declared)
+    assert.notEqual(doneOf(bad.result).status, 'merged', JSON.stringify(declared))
+  }
+})
+
+test('aggregateChecks: orgWorkflows との併用では、orgWorkflows の欄 → 集約の欄の順に束縛される（片方だけの封筒は通らない）', async () => {
+  const both = { ...ARGS, orgWorkflows: ORG, aggregateChecks: AGG }
+  const good = await execWith(both, { ow: ORG_ARG, ag: AGG_ARG })
+  assert.equal(doneOf(good.result).status, 'merged', doneOf(good.result).note)
+  assert.ok(good.seen[0].includes(`--org-workflows '${ORG_ARG}'`) && good.seen[0].includes(`--aggregate-checks '${AGG_ARG}'`))
+  for (const declared of [{ ow: ORG_ARG, ag: '' }, { ow: '', ag: AGG_ARG }, { ow: AGG_ARG, ag: ORG_ARG }]) {
+    const bad = await execWith(both, declared)
+    assert.notEqual(doneOf(bad.result).status, 'merged', JSON.stringify(declared))
+  }
+  // orgWorkflows だけのランは従来どおり（集約の欄を足さない）
+  const orgOnly = await execWith({ ...ARGS, orgWorkflows: ORG }, { ow: ORG_ARG, ag: '' })
+  assert.equal(doneOf(orgOnly.result).status, 'merged', doneOf(orgOnly.result).note)
+  assert.ok(!orgOnly.seen[0].includes('--aggregate-checks'))
+})
+
+test('aggregateChecks: 単一引用符を含む名前も shellSingleQuote で 1 つの引数として入る', async () => {
+  const name = "it's-ci"
+  const arg = JSON.stringify([name])
+  const run1 = await execWith({ ...ARGS, aggregateChecks: [name] }, { ow: '', ag: arg })
+  assert.equal(doneOf(run1.result).status, 'merged', doneOf(run1.result).note)
+  assert.ok(run1.seen[0].includes(`--aggregate-checks '${arg.replace(/'/g, `'\\''`)}'`), run1.seen[0])
+})
+
+test('aggregateChecks: 未宣言（undefined・null・[]）のコマンドに --aggregate-checks は出ず、入力は従来とバイト一致', async () => {
+  assert.ok(!mergeGateCommand(NONCE, PR, HEAD, '').includes('--aggregate-checks'))
+  assert.equal(mergeGateInputText(PR, HEAD, ''), inputOf(PR, HEAD, ''))
+  for (const v of [undefined, null, []]) {
+    const r = await execWith({ ...ARGS, ...(v === undefined ? {} : { aggregateChecks: v }) }, { ow: '', ag: '' })
+    assert.equal(doneOf(r.result).status, 'merged', doneOf(r.result).note)
+    assert.ok(!r.seen[0].includes('--aggregate-checks'))
+  }
+})
+
+test('aggregateChecks: 形式不正の宣言は起動時に throw する（エージェントを 1 回も呼ばない）', async () => {
+  for (const bad of ['x', [1], [''], [' ci'], ['ci '], ['a\nb'], ['a'.repeat(256)], Array.from({ length: 11 }, (_, i) => `c${i}`), [null], [{ name: 'ci' }]]) {
+    await assert.rejects(() => runScript({ args: { ...ARGS, aggregateChecks: bad } }), /aggregateChecks/, JSON.stringify(bad))
+  }
+})

@@ -555,6 +555,169 @@ for (const bash of availableBashes()) {
       assert.equal(stub.calls().length, 0)
     })
   }
+
+  // ---- 集約チェックの宣言（--aggregate-checks。Issue #1120）----
+  // 構成は Fandhe-AI/actions#432 の実測に合わせる: 集約 ci-complete（suite 90）の兄弟は success と skipped、ai-review / ai-review-gate（suite 91）の兄弟は入れ子の reusable workflow のジョブ
+  const AGG = ['ci-complete', 'ai-review / ai-review-gate']
+  const aggArg = J(AGG)
+  const A_SUITE = 90
+  const R_SUITE = 91
+  const aRun = (id, name, suite, over = {}) => ({ id, name, app: { id: CI_APP, slug: 'github-actions' }, status: 'completed', conclusion: 'success', check_suite: { id: suite }, ...over })
+  const bugbot = () => aRun(6, 'Cursor Bugbot', 92, { app: { id: CURSOR_APP, slug: 'cursor' } })
+  const aggRuns = () => [
+    aRun(10, 'ci-complete', A_SUITE), aRun(11, 'test / unit', A_SUITE), aRun(12, 'test / e2e', A_SUITE, { conclusion: 'skipped' }),
+    aRun(20, 'ai-review / ai-review-gate', R_SUITE), aRun(21, 'ai-review / codex / review', R_SUITE), bugbot(),
+  ]
+  const aggRules = (...e) => ok([[rsc(...(e.length ? e : [{ context: 'ci-complete', integration_id: CI_APP }, { context: 'ai-review / ai-review-gate', integration_id: CI_APP }, { context: 'Cursor Bugbot', integration_id: CURSOR_APP }])), prRule(true)]])
+  function aggHappy(runs = aggRuns()) {
+    const r = happy()
+    r.rules = aggRules()
+    r['check-runs'] = ok([{ check_runs: runs }])
+    return r
+  }
+  const aggArgs = (decl = aggArg, ow = null) => ['--pr', '5', '--base', 'main', '--repo', REPO, '--external', externalArg, ...(ow === null ? [] : ['--org-workflows', ow]), ...(decl === null ? [] : ['--aggregate-checks', decl])]
+  const ADDITIONAL_CALLS = /suite-runs|local-workflows|git\/trees|actions\/(runs|workflows)/
+
+  t('agg: 集約の suite の兄弟（success・skipped・入れ子の reusable workflow）は除かれ ok。入力の束縛は orgWorkflows の欄が空', async () => {
+    const { r, stub } = await execute(bash, aggHappy(), { args: aggArgs() })
+    const p = payloadOf(r)
+    assert.equal(verdictOf(p), 'ok/done/ok/0')
+    assert.equal(p.inputSha256, inputSha256(`${inputOf({ external: externalArg })}\n\n${aggArg}`))
+    assert.equal(p.clientOnly, 0)
+    assert.ok(!stub.calls().some((c) => ADDITIONAL_CALLS.test(c)), '追加の API 呼び出しは無い')
+    for (const c of stub.calls()) assert.ok(!/(^| )(-X|--method|--input|merge|close|approve|--field|--raw-field)( |$)/.test(c), c)
+  })
+
+  t('agg: 宣言なし（--aggregate-checks なし）は同じ check-run で client-only', async () => {
+    const { r } = await execute(bash, aggHappy(), { args: aggArgs(null) })
+    assert.equal(verdictOf(payloadOf(r)), 'server-enforcement-missing/g0/client-only/0')
+  })
+
+  t('agg: 宣言が空配列なら宣言なしと同じ（入力の束縛は従来とバイト一致）', async () => {
+    const { r } = await execute(bash, happy(), { args: aggArgs('[]') })
+    const p = payloadOf(r)
+    assert.equal(verdictOf(p), 'ok/done/ok/0')
+    assert.equal(p.inputSha256, inputSha256(inputOf({ external: externalArg })))
+  })
+
+  t('agg: 同名の集約が 2 つの suite（push と pull_request）で両方 success なら ok', async () => {
+    const { r } = await execute(bash, aggHappy([...aggRuns(), aRun(30, 'ci-complete', 93), aRun(31, 'test / unit', 93)]), { args: aggArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'ok/done/ok/0')
+  })
+
+  t('agg: 同じ suite の再実行（古い attempt の集約が failure・新しい attempt が success）は最新だけを見て ok', async () => {
+    const runs = [aRun(5, 'ci-complete', A_SUITE, { conclusion: 'failure' }), ...aggRuns()]
+    const { r } = await execute(bash, aggHappy(runs), { args: aggArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'ok/done/ok/0')
+  })
+
+  t('agg: orgWorkflows と併用でき、入力の束縛は orgWorkflows の欄の次に集約の欄が入る', async () => {
+    const r = orgHappy()
+    r.rules = ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Cursor Bugbot', integration_id: CURSOR_APP }, { context: 'ci-complete', integration_id: CI_APP }), prRule(true), orgRule()]])
+    r['check-runs'] = ok([{ check_runs: [aRun(1, 'ci', 50), aRun(10, 'ci-complete', A_SUITE), aRun(11, 'test / unit', A_SUITE), { ...bugbot() }, aRun(40, 'validate', 77)] }])
+    const { r: res, stub } = await execute(bash, r, { args: aggArgs(J(['ci-complete']), orgArg) })
+    const p = payloadOf(res)
+    assert.equal(verdictOf(p), 'ok/done/ok/0')
+    assert.equal(p.inputSha256, inputSha256(`${inputOf({ external: externalArg })}\n${orgArg}\n${J(['ci-complete'])}`))
+    assert.equal(stub.countOf('suite-runs-77'), 1, 'orgWorkflows の照会は従来どおり')
+    assert.equal(stub.countOf('suite-runs-90'), 0, '集約の suite は照会しない')
+  })
+
+  const aggCases = [
+    ['別 suite の兄弟', (x) => [...x, aRun(40, 'test / other', 99)], 'client-only'],
+    ['同じ suite でも別 App の check-run', (x) => [...x, aRun(40, 'evil / x', A_SUITE, { app: { id: 9, slug: 'evil' } })], 'client-only'],
+    ['集約が skipped', (x) => x.map((c) => (c.name === 'ci-complete' ? { ...c, conclusion: 'skipped' } : c)), 'client-only'],
+    ['集約が neutral', (x) => x.map((c) => (c.name === 'ci-complete' ? { ...c, conclusion: 'neutral' } : c)), 'client-only'],
+    ['集約が failure', (x) => x.map((c) => (c.name === 'ci-complete' ? { ...c, conclusion: 'failure' } : c)), 'client-only'],
+    ['集約が in_progress', (x) => x.map((c) => (c.name === 'ci-complete' ? { ...c, status: 'in_progress', conclusion: null } : c)), 'client-only'],
+    ['集約が非 Actions の App から出ている（同名）', (x) => x.map((c) => (c.name === 'ci-complete' ? { ...c, app: { id: 9, slug: 'evil' } } : c)), 'client-only'],
+    ['同名の集約の片方が failure', (x) => [...x, aRun(30, 'ci-complete', 93, { conclusion: 'failure' })], 'client-only'],
+    ['同じ suite の再実行で、古い attempt が success・新しい attempt が failure', (x) => x.map((c) => (c.name === 'ci-complete' ? { ...c, id: 20 + c.id, conclusion: 'failure' } : c)).concat([aRun(9, 'ci-complete', A_SUITE)]), 'client-only'],
+    ['suite をまたぐ残存（古い suite の集約が cancelled）', (x) => [...x, aRun(4, 'ci-complete', 89, { conclusion: 'cancelled' }), aRun(3, 'test / unit', 89)], 'client-only'],
+    ['宣言した集約が HEAD に無い', (x) => x.filter((c) => c.name !== 'ci-complete'), 'client-only'],
+    ['兄弟の suite id が null', (x) => x.map((c) => (c.name === 'test / unit' ? { ...c, check_suite: { id: null } } : c)), 'client-only'],
+    ['集約の suite id が null（判定不能）', (x) => x.map((c) => (c.name === 'ci-complete' ? { ...c, check_suite: { id: null } } : c)), 'client-only-fetch'],
+  ]
+  for (const [name, mutate, detail] of aggCases) {
+    t(`agg: ${name}は除外せず ${detail}`, async () => {
+      const { r } = await execute(bash, aggHappy(mutate(aggRuns())), { args: aggArgs() })
+      const p = payloadOf(r)
+      assert.equal(verdictOf(p), `server-enforcement-missing/g0/${detail}/${detail === 'client-only' ? 0 : 1}`)
+    })
+  }
+
+  const aggRuleCases = [
+    ['集約が required に無い', () => aggRules({ context: 'ai-review / ai-review-gate', integration_id: CI_APP }, { context: 'Cursor Bugbot', integration_id: CURSOR_APP })],
+    ['集約の integration_id が null（未束縛。issuer-unbound より前に client-only で止まる）', () => aggRules({ context: 'ci-complete', integration_id: null }, { context: 'ai-review / ai-review-gate', integration_id: CI_APP }, { context: 'Cursor Bugbot', integration_id: CURSOR_APP })],
+    ['集約の integration_id が別 App', () => aggRules({ context: 'ci-complete', integration_id: 9 }, { context: 'ai-review / ai-review-gate', integration_id: CI_APP }, { context: 'Cursor Bugbot', integration_id: CURSOR_APP })],
+  ]
+  for (const [name, rules] of aggRuleCases) {
+    t(`agg: ${name}は除外せず client-only`, async () => {
+      const routes = aggHappy()
+      routes.rules = rules()
+      const { r } = await execute(bash, routes, { args: aggArgs(J(['ci-complete'])) })
+      assert.equal(verdictOf(payloadOf(r)), 'server-enforcement-missing/g0/client-only/0')
+    })
+  }
+
+  t('agg: commit status（集約の suite と無関係）は除かない', async () => {
+    const routes = aggHappy()
+    routes.statuses = ok([[{ context: 'legacy-ci', state: 'success' }]])
+    const { r } = await execute(bash, routes, { args: aggArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'server-enforcement-missing/g0/client-only/0')
+  })
+
+  t('agg: 集約が成立した suite が 11 件なら除外しない（上限 10）', async () => {
+    const runs = [aRun(20, 'ai-review / ai-review-gate', R_SUITE), bugbot()]
+    for (let i = 0; i < 11; i++) runs.push(aRun(100 + i, 'ci-complete', 200 + i), aRun(300 + i, `test / t${i}`, 200 + i))
+    const { r } = await execute(bash, aggHappy(runs), { args: aggArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'server-enforcement-missing/g0/client-only/0')
+  })
+
+  t('agg: 成立した suite が 10 件ちょうどなら除外する（境界）', async () => {
+    const runs = [aRun(20, 'ai-review / ai-review-gate', R_SUITE), bugbot()]
+    for (let i = 0; i < 9; i++) runs.push(aRun(100 + i, 'ci-complete', 200 + i), aRun(300 + i, `test / t${i}`, 200 + i))
+    const { r } = await execute(bash, aggHappy(runs), { args: aggArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'ok/done/ok/0')
+  })
+
+  t('agg: 集約が success でも兄弟が failure なら G0 は通り、checks 段が checks-not-green で止める', async () => {
+    const routes = aggHappy(aggRuns().map((c) => (c.name === 'test / unit' ? { ...c, conclusion: 'failure' } : c)))
+    routes.prchecks = ok([{ state: 'SUCCESS' }, { state: 'FAILURE' }])
+    const { r } = await execute(bash, routes, { args: aggArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'checks-not-green/checks/checks-not-green/0')
+  })
+
+  t('agg: 兄弟が pending なら G0 は通り、checks 段が checks-not-green（一過性）で止める', async () => {
+    const routes = aggHappy(aggRuns().map((c) => (c.name === 'test / unit' ? { ...c, status: 'in_progress', conclusion: null } : c)))
+    routes.prchecks = { out: J([{ state: 'SUCCESS' }, { state: 'PENDING' }]), exit: 8 }
+    const { r } = await execute(bash, routes, { args: aggArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'checks-not-green/checks/checks-not-green/0')
+  })
+
+  t('agg: スナップショットの取得失敗は宣言ありでも client-only-fetch（err=1）', async () => {
+    const routes = aggHappy()
+    routes['graphql-snapshot'] = { out: '', exit: 1 }
+    const { r } = await execute(bash, routes, { args: aggArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'server-enforcement-missing/g0/client-only-fetch/1')
+  })
+
+  t('agg: 集約の check-run の id が数値でなければ判定不能（client-only-fetch）', async () => {
+    const { r } = await execute(bash, aggHappy(aggRuns().map((c) => (c.name === 'ci-complete' ? { ...c, id: null } : c))), { args: aggArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'server-enforcement-missing/g0/client-only-fetch/1')
+  })
+
+  for (const [name, bad] of [
+    ['JSON でない', 'x'], ['配列でない', '{}'], ['数値の要素', '[1]'], ['空文字の要素', '[""]'], ['前の空白', '[" ci"]'], ['後ろの空白', '["ci "]'],
+    ['制御文字', '["a\\nb"]'], ['256 文字', J(['a'.repeat(256)])], ['11 件', J(Array.from({ length: 11 }, (_, i) => `c${i}`))], ['オブジェクトの要素', '[{"name":"ci"}]'],
+  ]) {
+    t(`agg: --aggregate-checks の形式不正（${name}）は使い方の誤り（exit 2・封筒なし・gh を呼ばない）`, async () => {
+      const { r, stub } = await execute(bash, aggHappy(), { args: aggArgs(bad) })
+      assert.equal(r.status, 2)
+      assert.equal(r.stdout, '')
+      assert.equal(stub.calls().length, 0)
+    })
+  }
   })
 }
 

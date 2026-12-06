@@ -84,6 +84,25 @@ API 残量ゲート（Issue #1022）。REST の core と GraphQL の残量を、
 - 限界: check-run 側で確かめられるのは path までで（event が pull_request / pull_request_target / merge_group の実行だけを認め、対象リポジトリ自身が同じ path の workflow を持つときは組織規則の実行と見分けられないため除外せず止める）、sha の固定はサーバー側の ruleset が強制していることだけを根拠とする。conclusion は `success` だけを除外の対象にする（skipped・neutral の宣言 workflow は client-only として止まる）。組織 ruleset の詳細を repo 側のエンドポイントで読めない認証（admin 権限が無い等）では `bypass`・`ruleset-fetch` で辞退する。
 - 宣言は merge-gate の封筒の入力に束縛される。
 
+## `aggregateChecks`
+
+全 PR で起動する 1 本の workflow が、変更パスの判定 → `workflow_call` のテスト（`if` で絞る）→ 集約ジョブ（`if: always()`。例: `ci-complete`）で締まる構成で、`autoMerge: true` の G0 (f)（client-only の不在）を通すための宣言（Issue #1120）。必須チェックを集約ジョブだけにすると、配下のジョブの check-run は required に載らないため、宣言なしでは `server-enforcement-missing`（detail `client-only`）で止まる。
+
+- 形式: 集約チェックの名前の文字列配列（最大 10 件。例: `["ci-complete", "ai-review / ai-review-gate"]`）。各要素は required context と同じ受理条件（1〜255 文字・制御文字と前後空白は不可）。重複は畳み、順は保つ。形式不正は起動時エラーで停止する。
+- 既定: 未指定・`null`・`[]` は宣言なし。今までどおり client-only の check-run は 1 件でも辞退する。
+- 除外の条件: 宣言した名前ごとに、次の全部を満たしたときだけ、その集約と同じ check suite の GitHub Actions の check-run を client-only から除く（check-run 単位）。
+  - HEAD に同名の check-run があり、App を問わず全件が GitHub Actions（app.id 15368・slug `github-actions`）発行の completed / success。同じ suite・同じ App の中に再実行の古い attempt があれば id 最大の 1 件だけを見る（再実行で通す）。suite をまたぐ同名（push と pull_request の二重起動など）は全件が success のときだけ成立する。skipped・neutral・failure・未完了・cancelled の残存は成立させない。
+  - required status checks に同じ名前が `integration_id` 15368 で載っている（未束縛・別 App の登録では成立しない）。
+  - 成立した check suite の id が数値で、成立した suite が 1〜10 件（0 件・11 件以上なら何も除かず client-only として止まる）。
+- 除かれる範囲: 成立した suite に属する GitHub Actions の check-run。兄弟の status・conclusion は問わない（`if` で skipped になったジョブを通すため）。別 suite・別 App・suite id が取れない check-run と commit status は除かず client-only に数える。兄弟の失敗・pending は G0 を通っても、続く checks 段（`gh pr checks`）が `checks-not-green` で止める。
+- 追加の API 呼び出しは無い。G0 が既に取る GraphQL のスナップショット（check-run の id・名前・App・結論・check suite id）だけで判定し、workflow run の再照会（`actions/runs?check_suite_id=`）はしない。取得失敗・形の崩れ・成立した check-run の id や suite id が数値でないときは `client-only-fetch`（err 1）で止める。
+- 宣言は merge-gate の封筒の入力に束縛される（`--org-workflows` の欄の次に固定の位置で足す。集約だけのときは `--org-workflows` の欄が空になる）。別の宣言で検証した封筒は受理しない。
+- 残るリスク（G0 が検出できないもの。いずれも今の必須チェックにも共通する性質で、サーバーが強制しない部分は人のレビューと ai-review で扱う）:
+  - R1: 集約ジョブの `needs` に漏れがあっても検出できない。漏れたジョブの失敗はサーバー側のマージ条件にならない（クライアント側は checks 段が止めるが、同じ認証での直接マージはサーバーが止めない）。`GITHUB_TOKEN` で API から作った check-run が同じ suite に入る場合も同類として扱う。
+  - R2: PR 側で集約の定義（`needs`・判定の処理）を書き換えられる。PR が同名ジョブを持つ workflow を足して suite を成立させる場合も同じ同じ workflow に `name:` が同じジョブを複数置くと、同じ suite・同じ App の同名は id 最大の 1 件だけを見るため、id の小さい failure が隠れ得る（再実行の古い attempt と区別できない）。
+  - R3: 集約ジョブに `if: always()` が無いと、上流の失敗で skip された集約がサーバー側では合格扱いになる。G0 は `success` だけを認めるのでクライアント側では止まるが、直接マージはサーバーが止めない。
+  - R4（運用）: suite をまたぐ残存 check（concurrency で cancel された古い run の集約）があると集約は不成立になり、古い suite の兄弟も client-only に数える。checks 段が通っても G0 だけが止まるが、サーバー側も残存 check で BLOCKED になるため判定は食い違わない。復旧は [residual-check.md](./residual-check.md) の手順に従う。
+
 ## `treeFetchEpoch`
 
 ツリー取得の検査（封筒・件数・ダイジェスト）で止まった run を `resumeFromRunId` で再開するときに、取得を呼び直すための任意の整数（0〜1000・既定 0。Issue #894）。

@@ -121,6 +121,32 @@ mg_cr_names_kept() {
         and (.check_suite.id as $s | $ok | index($s) != null)) | not) | .name]'
 }
 
+# 宣言した集約チェック（--aggregate-checks）が成立した check_suite の id（重複排除・昇順の compact 配列）。$1 = rsc、$2 = check-run の平坦な配列（id・name・status・conclusion・app・check_suite.id）、$3 = 宣言（名前の配列）。
+# 名前ごとに、App を問わず同名の check-run を全部見る。同じ (check_suite.id, app.id) の中では id 最大の 1 件（最新の attempt）だけを残し、残った全件が
+# GitHub Actions（app.id 15368・slug github-actions）の completed / success で、required に同じ名前が integration_id 15368 で登録されているときだけ成立。skipped・neutral は成立させない。
+# 同名の check-run の id が数値でない、または成立した check-run の suite id が数値でなければ判定不能（非ゼロ。形の崩れも同じ）
+mg_agg_suites() {
+  jq -nc --argjson rsc "$1" --argjson runs "$2" --argjson decl "$3" '
+    if (($rsc | type) == "array" and ($runs | type) == "array" and all($runs[]; type == "object") and ($decl | type) == "array" and all($decl[]; type == "string")) then . else error("shape") end
+    | [ $decl[] as $n
+        | [$runs[] | select(.name == $n)] as $named
+        | (if all($named[]; (.id | type) == "number") then . else error("id") end)
+        | ($named | group_by([.check_suite.id, .app.id]) | map(max_by(.id))) as $latest
+        | select(($latest | length) >= 1
+            and all($latest[]; .app.id == 15368 and .app.slug == "github-actions" and .status == "completed" and .conclusion == "success")
+            and any($rsc[]; .context == $n and .integration_id == 15368))
+        | $latest[] | .check_suite.id | if type == "number" then floor else error("suite") end ]
+    | unique'
+}
+
+# 成立した集約の suite（$2 = id の配列）に属する GitHub Actions の check-run を、check-run 単位で外した配列。$1 = check-run の平坦な配列。
+# 兄弟の status・conclusion は問わない（失敗・未完了の兄弟は checks 段が止める）。別 App・別 suite・suite id が数値でない check-run は残る
+mg_agg_drop() {
+  jq -nc --argjson runs "$1" --argjson ok "$2" '
+    [$runs[] | select((.app.id == 15368 and .app.slug == "github-actions" and (.check_suite.id | type) == "number"
+        and (.check_suite.id as $s | $ok | index($s) != null)) | not)]'
+}
+
 # レビュースレッド解消の必須化（pull_request ルールのどれかが required_review_thread_resolution == true）。1 = 強制、0 = なし
 mg_thread_enforced() {
   printf '%s' "$1" | jq -er '[.[] | select(.type == "pull_request")] | any(.parameters.required_review_thread_resolution == true) | if . then 1 else 0 end'

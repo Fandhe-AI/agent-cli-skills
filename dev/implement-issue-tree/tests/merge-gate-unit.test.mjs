@@ -342,4 +342,65 @@ for (const bash of availableBashes()) {
     assert.deepEqual(res[1], { rc: 0, out: '["validate","validate","validate","lint","skip"]' })
     assert.equal(res[2].rc, 1)
   })
+
+  // ---- 集約チェック（--aggregate-checks。Issue #1120）----
+  const ag = (id, name, suite, over = {}) => ({ id, ...cr(name, suite), ...over })
+  const AGG_RSC = [{ context: 'ci-complete', integration_id: 15368 }, { context: 'gate', integration_id: 15368 }]
+
+  test(`${tag} mg_agg_suites: Actions の completed / success で required に integration_id 15368 で載る集約だけが suite を成立させる`, () => {
+    const bound = (...e) => e
+    const cases = [
+      [AGG_RSC, [ag(1, 'ci-complete', 5)], ['ci-complete'], 0, '[5]'],
+      [AGG_RSC, [ag(1, 'ci-complete', 5), ag(2, 'gate', 6)], ['ci-complete', 'gate'], 0, '[5,6]'],
+      [AGG_RSC, [ag(1, 'ci-complete', 5), ag(2, 'other', 5)], ['ci-complete'], 0, '[5]'], // 兄弟は見ない
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { conclusion: 'skipped' })], ['ci-complete'], 0, '[]'],
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { conclusion: 'neutral' })], ['ci-complete'], 0, '[]'],
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { conclusion: 'failure' })], ['ci-complete'], 0, '[]'],
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { status: 'in_progress', conclusion: null })], ['ci-complete'], 0, '[]'],
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { app: { id: 1234, slug: 'cursor' } })], ['ci-complete'], 0, '[]'], // 非 Actions
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { app: { id: 15368, slug: 'evil' } })], ['ci-complete'], 0, '[]'],
+      [AGG_RSC, [ag(1, 'ci-complete', 5), ag(2, 'ci-complete', 6)], ['ci-complete'], 0, '[5,6]'], // suite をまたぐ同名は全件 success なら成立
+      [AGG_RSC, [ag(1, 'ci-complete', 5), ag(2, 'ci-complete', 6, { conclusion: 'cancelled' })], ['ci-complete'], 0, '[]'], // 残存の cancelled は不成立
+      [AGG_RSC, [ag(1, 'ci-complete', 5), ag(2, 'ci-complete', 6, { app: { id: 9, slug: 'evil' } })], ['ci-complete'], 0, '[]'], // 同名が別 App
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { conclusion: 'failure' }), ag(2, 'ci-complete', 5)], ['ci-complete'], 0, '[5]'], // 同じ suite の再実行は最新（id 最大）だけ
+      [AGG_RSC, [ag(1, 'ci-complete', 5), ag(2, 'ci-complete', 5, { conclusion: 'failure' })], ['ci-complete'], 0, '[]'],
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { app: { id: 9, slug: 'evil' } }), ag(2, 'ci-complete', 5)], ['ci-complete'], 0, '[]'], // 同じ suite でも App が違えば畳まない
+      [AGG_RSC, [ag(1, 'ci-complete', 5)], ['absent'], 0, '[]'], // HEAD に無い
+      [AGG_RSC, [ag(1, 'ci-complete', 5)], [], 0, '[]'],
+      [bound({ context: 'ci-complete', integration_id: null }), [ag(1, 'ci-complete', 5)], ['ci-complete'], 0, '[]'], // 未束縛
+      [bound({ context: 'ci-complete', integration_id: 9 }), [ag(1, 'ci-complete', 5)], ['ci-complete'], 0, '[]'], // 別 App
+      [bound({ context: 'gate', integration_id: 15368 }), [ag(1, 'ci-complete', 5)], ['ci-complete'], 0, '[]'], // required に無い
+      [AGG_RSC, [ag(1, 'ci-complete', 'x')], ['ci-complete'], 1, ''], // suite id が非数値
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { check_suite: { id: null } })], ['ci-complete'], 1, ''],
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { id: null })], ['ci-complete'], 1, ''], // check-run の id が数値でない
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { conclusion: 'failure' }), ag(2, 'ci-complete', 5, { id: 'x' })], ['ci-complete'], 1, ''],
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { check_suite: { id: null }, conclusion: 'failure' })], ['ci-complete'], 0, '[]'], // 不成立なら suite id が null でも判定不能にしない
+      [AGG_RSC, 'x', ['ci-complete'], 1, ''],
+      [AGG_RSC, [ag(1, 'ci-complete', 5)], 'x', 1, ''],
+      [AGG_RSC, [ag(1, 'ci-complete', 5)], [1], 1, ''],
+      ['x', [ag(1, 'ci-complete', 5)], ['ci-complete'], 1, ''],
+      [AGG_RSC, ['x'], ['ci-complete'], 1, ''],
+    ]
+    const res = table(bash, cases.map(([r, runs, decl]) => ['mg_agg_suites', J(r), typeof runs === 'string' ? runs : J(runs), typeof decl === 'string' ? decl : J(decl)]))
+    cases.forEach(([, runs, , rc, out], i) => assert.deepEqual(res[i], { rc, out }, J(runs)))
+  })
+
+  test(`${tag} mg_agg_drop: 成立した suite の Actions の check-run を結論を問わず外す（別 suite・別 App・suite id が数値でないものは残る）`, () => {
+    const runs = [
+      ag(1, 'a', 5), // 外れる
+      ag(2, 'b', 5, { conclusion: 'skipped' }), // 兄弟の結論は問わない
+      ag(3, 'c', 5, { conclusion: 'failure' }),
+      ag(4, 'd', 6), // 別 suite は残る
+      ag(5, 'e', 5, { app: { id: 1234, slug: 'cursor' } }), // 同 suite でも別 App は残る
+      ag(6, 'f', 5, { app: { id: 15368, slug: 'evil' } }),
+      ag(7, 'g', null, { check_suite: { id: null } }), // suite id が null は残る
+    ]
+    const names = (o) => JSON.parse(o).map((x) => x.name)
+    const res = table(bash, [['mg_agg_drop', J(runs), '[5]'], ['mg_agg_drop', J(runs), '[]'], ['mg_agg_drop', J(runs), '[null]'], ['mg_agg_drop', 'x', '[5]']])
+    assert.equal(res[0].rc, 0)
+    assert.deepEqual(names(res[0].out), ['d', 'e', 'f', 'g'])
+    assert.equal(names(res[1].out).length, 7)
+    assert.equal(names(res[2].out).length, 7, 'null の suite は一致させない')
+    assert.equal(res[3].rc, 1)
+  })
 }

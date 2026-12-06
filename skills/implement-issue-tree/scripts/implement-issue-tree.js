@@ -583,6 +583,27 @@ const Af=hf(SV('orgWorkflows'))
 
 const Jk=Af.length?JSON.stringify(Af):''
 
+function fw(a){
+if(a==null)return[]
+if(!Array.isArray(a)){
+throw new Error('args.aggregateChecks は文字列の配列で指定すること（例: {"aggregateChecks": ["ci-complete"]}。集約ジョブを使わないなら未指定にする）')
+}
+if(a.length>10){
+throw new Error(`args.aggregateChecks の要素数が多すぎる（最大 10 件）: ${a.length}`)
+}
+const b=[]
+for(const c of a){
+if(!we(c)||c!==c.trim()|| !Uc.test(c)){
+throw new Error(`args.aggregateChecks の名前が check 名の形式（1〜255 文字、制御文字と前後空白は不可）ではない: ${String(c).slice(0, 80)}`)
+}
+if(!b.includes(c))b.push(c)
+}
+return b
+}
+const pS=fw(SV('aggregateChecks'))
+
+const $8=pS.length?JSON.stringify(pS):''
+
 const Gx=(()=>{
 const a=SV('autoMerge')
 if(a==null)return false
@@ -2809,7 +2830,7 @@ return{monitorsLeft:a,rescueUsed:b,granted:false}
 }
 
 
-function fw(a,b,c){
+function fx(a,b,c){
 if(!b||a!=='timeout'){
 return{terminate:false,qualityBlock:false,rescuePending:false,timeoutOrigin:'none'}
 }
@@ -4201,21 +4222,21 @@ return''
 
 
 const aG={
-'measure-residual-bytes.sh':'cd4ba6efa8f30ced93b3f710040a4790991b1f5ca278478eaa0ca61a95e27da2',
-'measure-free-disk.sh':'ee8616bda9e0b496b33d22af3e33b0b38657d4a701288a13d1b127532f452d95',
-'measure-rate-limit.sh':'7084ab5b3a5413a518a1904f7ace08b2d6ed9318cebe13c9c0f803a850a9841f',
-'observe-pr.sh':'5a8c78034f749c33eeabe728876c410012e58e17816d04c2d6dd86c5ca051681',
-'base-merge.sh':'73064a658ff884f9395c0823f2cce3d114ea149f8b42c5c8be5c7e6aaaaacb34',
-'pr-push.sh':'27a11a5772019bdcf6081421c4cb3587223c1da0a3d1653e1311ed6592f96577',
-'reply-resolve.sh':'44de28b93a113f42dae7a24162e12a581eac784d1ae30a37b1ee9ddfc3ad5baa',
-'state.sh':'60b00db89ee4d9981c40cfb8d9d02fedb458cf5a7a3f3572c8e23872f2be37b4',
-'merge-gate.sh':'04cb5695f5964004e247a6f755e3d037381d4041296e78470e364e1899cb3b0c',
-'worktree-remove.sh':'ee7d3d70af096cf0afab128189eb384b014e80d7f8ab140a1c5a50973a845b0e',
-'recover-prep.sh':'7cd942c8cfe5c70a13d8316cbc9493a5c01eef21d0202f1ca3020b62cbbbb92a',
-'fetch-tree.sh':'dd4253452e12e903f6bfaa6fa6f0d8256c9bd1807c3be8a5f8cc28b1b63edf6b',
-'declared-deps.sh':'c03b7080c22c2e594d9c30b96068a4a9aec626b3a26d86f6f200c96a83ae3d4d',
-'repo-scan.sh':'c57e27447d43dca4603efa45c4f940a58b3f335e536669bcdb961e3a6f0387b8',
-'human-result.sh':'2dff76ed715d1f1aaf24c40a8415eddeb53545aeeececf30c209ae42ce89142f',
+'measure-residual-bytes.sh':'a06a06a4225f13820790244a80414214a7a667066813124083c5f1117a09d61c',
+'measure-free-disk.sh':'79eac5607598bd701494fa255f24c6d387bb0a9facbaa58d2234256a6240923f',
+'measure-rate-limit.sh':'39dcc82e642b31cc562352ff70bf1383dbdc5caeff7db4cd91708b4053c66bd3',
+'observe-pr.sh':'97c8b238f7c183934b67a2cd73e8d3e01d09cc39bd7ae94de80f836d4ceeec3d',
+'base-merge.sh':'e40b365d14fe8fae0a498d8f916028c2cbf5a37dd1d086050162332f8ada1f0f',
+'pr-push.sh':'5a0c923b60652d0ecfcc7df3d4ef3c8d0096844a3db07e77cdbad8bbd5dda5fd',
+'reply-resolve.sh':'4c3ca3bb5fed2e610d118cde1a1a54784d96200f5b60d9e4ed75bc87b87f7487',
+'state.sh':'92c63c6ccfae564ee2825dd7fad978fd4fdf41b115893251410edc5ec7342291',
+'merge-gate.sh':'eabf302901a56e717d49996cfdcb6a9d5181fbde7edbdd2ba54c00c259b3a91d',
+'worktree-remove.sh':'c1b5c1a615d0bf66c04119f20dcd71bc7d10e86c7ba6741dc7a213990374edf7',
+'recover-prep.sh':'7ceb80a0daf18850a17228c5f2502e0b3348f439317737c08d31dd6afac7c693',
+'fetch-tree.sh':'52d664099a86b244732ed45c1dd7f066e732b16ceac35e33b8bcd5ee3a5b0f75',
+'declared-deps.sh':'1432375dd416383c5938c55bdd6363efbc4aa974febe382cf35bbdd017d299d6',
+'repo-scan.sh':'14eaa537ec677bf9220d4c9b2c5708a60edf46a1e956029ad252e1a0f22dc846',
+'human-result.sh':'1a9613d5b192c4e31e6d7ab170aaa32aa289c1a3aabd786071ae485192afe95b',
 }
 
 
@@ -6256,7 +6277,8 @@ return b.length?JSON.stringify(b.map((e)=>({app:e.app,contexts:e.contexts}))):''
 }
 
 function U6(a,b,c){
-return['merge-gate',String(a),$X,I$,b,c, ...(Jk!==''?[Jk]:[])].join('\n')
+const d=Jk!==''||$8!==''?[Jk, ...($8!==''?[$8]:[])]:[]
+return['merge-gate',String(a),$X,I$,b,c, ...d].join('\n')
 }
 function cx(a,b,c,d){
 if(!M1(b)||b<=0)throw new Error('mergeGateCommand: PR 番号が正の整数でない')
@@ -6268,6 +6290,7 @@ $X!==''?` --repo ${$X}`:'',
 c!==''?` --expect-sha ${c}`:'',
 d!==''?` --external ${e_(d)}`:'',
 Jk!==''?` --org-workflows ${e_(Jk)}`:'',
+$8!==''?` --aggregate-checks ${e_($8)}`:'',
 ].join('')
 return`bash '${V1 || '<skillDir>'}/scripts/run-verified.sh' ${aG['merge-gate.sh']} merge-gate.sh --nonce ${a || 'NONCE_NOT_PROVIDED'}${e}`
 }
@@ -9120,7 +9143,7 @@ G=G||O2(`PR が未マージのままクローズされている: ${l}`)
 
 F(k)
 B=O2(
-`ベースブランチのサーバー側強制（required status checks の bypass 不能性・レビュースレッド解消の必須化・合格判定対象チェック context の required 化（client-only チェックの不在）・外部チェック App の宣言 context + App ID 組束縛の required 化）を確認できないためクライアント側自動マージを停止した（G0 ゲート）。対象ブランチへ ruleset で required status checks（1 件以上・bypass actor なし。PR で実行される全チェックの context を含める。strict = base 最新化必須は並列ランを止めるため false にする）と required_review_thread_resolution を構成し、args.externalChecks で App を確定している場合は宣言した context の required check を当該 App の App ID（integration_id）束縛付きで追加してから再実行するか、autoMerge を外して人間がマージする（組織の ruleset が workflows 規則だけを掛けている場合は args.orgWorkflows に path と sha を宣言すれば検証して通す。それ以外の org 継承 ruleset のリポジトリはサーバー側 auto-merge workflow へ委譲する）: ${l}`,
+`ベースブランチのサーバー側強制（required status checks の bypass 不能性・レビュースレッド解消の必須化・合格判定対象チェック context の required 化（client-only チェックの不在）・外部チェック App の宣言 context + App ID 組束縛の required 化）を確認できないためクライアント側自動マージを停止した（G0 ゲート）。対象ブランチへ ruleset で required status checks（1 件以上・bypass actor なし。PR で実行される全チェックの context を含める。strict = base 最新化必須は並列ランを止めるため false にする）と required_review_thread_resolution を構成し、args.externalChecks で App を確定している場合は宣言した context の required check を当該 App の App ID（integration_id）束縛付きで追加してから再実行するか、autoMerge を外して人間がマージする（全 PR で起動する集約ジョブを required にしている場合は args.aggregateChecks にその名前を宣言すれば同じ check suite の check-run を除いて通す。組織の ruleset が workflows 規則だけを掛けている場合は args.orgWorkflows に path と sha を宣言すれば検証して通す。それ以外の org 継承 ruleset のリポジトリはサーバー側 auto-merge workflow へ委譲する）: ${l}`,
 )
 Cn(a,B)
 }else if(k==='classic-unsupported'){
@@ -9553,7 +9576,7 @@ const b=z
 ||`マージに到達できなかった（最終状態: ${n}）${T ? `。${T}` : ''}`
 
 
-const c=fw(n,R,V)
+const c=fx(n,R,V)
 
 R=c.rescuePending
 
