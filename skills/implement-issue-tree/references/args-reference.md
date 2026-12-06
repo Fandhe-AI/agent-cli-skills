@@ -86,22 +86,30 @@ API 残量ゲート（Issue #1022）。REST の core と GraphQL の残量を、
 
 ## `aggregateChecks`
 
-全 PR で起動する 1 本の workflow が、変更パスの判定 → `workflow_call` のテスト（`if` で絞る）→ 集約ジョブ（`if: always()`。例: `ci-complete`）で締まる構成で、`autoMerge: true` の G0 (f)（client-only の不在）を通すための宣言（Issue #1120）。必須チェックを集約ジョブだけにすると、配下のジョブの check-run は required に載らないため、宣言なしでは `server-enforcement-missing`（detail `client-only`）で止まる。
+全 PR で起動する 1 本の workflow が、変更パスの判定 → `workflow_call` のテスト（`if` で絞る）→ 集約ジョブ（`if: always()`。例: `ci-complete`）で締まる構成で、`autoMerge: true` の G0 (f)（client-only の不在）を通すための宣言（Issue #1120）。必須チェックを集約ジョブだけにすると、配下のジョブの check-run は required に載らないため、宣言なしでは `server-enforcement-missing`（detail `client-only`）で止まる。`orgWorkflows` と同じく、人が確かめた版を宣言し、G0 が実測と一致したときだけ通す。
 
-- 形式: 集約チェックの名前の文字列配列（最大 10 件。例: `["ci-complete", "ai-review / ai-review-gate"]`）。各要素は required context と同じ受理条件（1〜255 文字・制御文字と前後空白は不可）。重複は畳み、順は保つ。形式不正は起動時エラーで停止する。
+- 形式: `[{"name": "<集約チェック名>", "path": ".github/workflows/ci.yml", "sha": "<40 桁の小文字 16 進>"}]`。最大 10 件・キーは `name`・`path`・`sha` だけ。`name` は required context と同じ受理条件（1〜255 文字・制御文字と前後空白は不可）、`path` と `sha` は `orgWorkflows` と同じ形式（path は `.github/workflows/` 配下の `.yml` / `.yaml`。sha はその workflow ファイルの **git blob sha**。commit sha ではない）。完全に同じ要素の重複は畳み、同じ `name` に別の `path` か `sha` を重ねると起動時エラー。文字列だけの旧形式は受けない。形式不正は起動時エラーで停止する。
 - 既定: 未指定・`null`・`[]` は宣言なし。今までどおり client-only の check-run は 1 件でも辞退する。
-- 除外の条件: 宣言した名前ごとに、次の全部を満たしたときだけ、その集約と同じ check suite の GitHub Actions の check-run を client-only から除く（check-run 単位）。
-  - HEAD に同名の check-run があり、App を問わず全件が GitHub Actions（app.id 15368・slug `github-actions`）発行の completed / success。同じ suite・同じ App の中に再実行の古い attempt があれば id 最大の 1 件だけを見る（再実行で通す）。suite をまたぐ同名（push と pull_request の二重起動など）は全件が success のときだけ成立する。skipped・neutral・failure・未完了・cancelled の残存は成立させない。
+- 運用者が宣言の前に確かめること（G0 は workflow を解析しないので、ここが除外の根拠になる）:
+  1. 宣言する workflow ファイルを読み、集約ジョブが `needs` に**全ジョブ**（変更パスの判定・`workflow_call` を呼ぶジョブを含む）を列挙し、`if: always()` で `needs.*.result` を判定して失敗・cancelled を失敗にしていること。
+  2. その版の blob sha を取る。例: `git rev-parse origin/main:.github/workflows/ci.yml`（`git hash-object .github/workflows/ci.yml` でも同じ値）。
+  3. その sha を宣言する。workflow を変更するたびに、変更後の版を読み直して sha を更新する（PR が workflow を書き換えていると HEAD の sha が合わず、除外は効かなくなる）。
+  - 集約ジョブが `uses: ./.github/workflows/x.yml` で呼ぶ reusable workflow の中にある場合（例: `ai-review / ai-review-gate`）、宣言する `path` は run の path（呼び出し元ファイル）で、sha が固定するのも呼び出し元ファイルだけになる。`needs` と `if: always()` の判定は呼び出し先ファイルにあり、固定されない。この場合は呼び出し先も読んで確かめ、変更のレビューを別途行う。
+- 除外の条件: 宣言ごとに、次の全部を満たしたときだけ、その集約と同じ check suite の GitHub Actions の check-run を client-only から除く（check-run 単位）。どれか 1 つでも確かめられなければ除かず、client-only として止まる（fail-closed）。
+  - HEAD に同名の check-run があり、App を問わず全件が GitHub Actions（app.id 15368・slug `github-actions`）発行の completed / success。同じ suite・同じ App の中に再実行の古い attempt があれば id 最大の 1 件だけを見る（再実行で通す）。suite をまたぐ同名は全件が success のときだけ成立する。skipped・neutral・failure・未完了・cancelled の残存は成立させない。
   - required status checks に同じ名前が `integration_id` 15368 で載っている（未束縛・別 App の登録では成立しない）。
-  - 成立した check suite の id が数値で、成立した suite が 1〜10 件（0 件・11 件以上なら何も除かず client-only として止まる）。
-- 除かれる範囲: 成立した suite に属する GitHub Actions の check-run。兄弟の status・conclusion は問わない（`if` で skipped になったジョブを通すため）。別 suite・別 App・suite id が取れない check-run と commit status は除かず client-only に数える。兄弟の失敗・pending は G0 を通っても、続く checks 段（`gh pr checks`）が `checks-not-green` で止める。
-- 追加の API 呼び出しは無い。G0 が既に取る GraphQL のスナップショット（check-run の id・名前・App・結論・check suite id）だけで判定し、workflow run の再照会（`actions/runs?check_suite_id=`）はしない。取得失敗・形の崩れ・成立した check-run の id や suite id が数値でないときは `client-only-fetch`（err 1）で止める。
+  - HEAD と base ブランチ先端の `.github/workflows` 直下で、宣言した path のファイルが blob で、blob sha が宣言の sha と一致する。PR が workflow を書き換えれば HEAD 側が合わず、base 側が宣言と違えば pull_request の run が使う merge 結果も宣言と違い得るため、両側を見る。
+  - 宣言の suite すべてについて、その suite の workflow run（`actions/runs?check_suite_id=`）が 1 件で、path が宣言の path・event が `pull_request` / `pull_request_target` / `merge_group`・head_sha が HEAD。`push` など通常の event の run は認めない（push と pull_request で二重起動する構成は、push の suite があると成立しない）。run の status・conclusion は問わない。
+  - 成立した suite が 1〜10 件（0 件・11 件以上なら何も照会せず、除かず client-only として止まる）。
+- 除かれる範囲: 検証できた宣言の suite に属する GitHub Actions の check-run。兄弟の status・conclusion は問わない（`if` で skipped になったジョブを通すため）。別 suite・別 App・suite id が取れない check-run と commit status は除かず client-only に数える。兄弟の失敗・pending は G0 を通っても、続く checks 段（`gh pr checks`）が `checks-not-green` で止める。
+- API 呼び出し: 宣言のうち check-run の条件を満たしたものがあるときだけ、blob sha の GraphQL（`AggWorkflowTrees`）を 1 回、続けて blob sha が合った宣言の suite ごとに workflow run の REST を 1 回（最大 10 回）呼ぶ。宣言なしの経路は従来と同じで追加の呼び出しは無い。取得失敗・形の崩れ・errors・check-run の id や suite id が数値でないときは `client-only-fetch`（err 1）で止める。
 - 宣言は merge-gate の封筒の入力に束縛される（`--org-workflows` の欄の次に固定の位置で足す。集約だけのときは `--org-workflows` の欄が空になる）。別の宣言で検証した封筒は受理しない。
-- 残るリスク（G0 が検出できないもの。いずれも今の必須チェックにも共通する性質で、サーバーが強制しない部分は人のレビューと ai-review で扱う）:
-  - R1: 集約ジョブの `needs` に漏れがあっても検出できない。漏れたジョブの失敗はサーバー側のマージ条件にならない（クライアント側は checks 段が止めるが、同じ認証での直接マージはサーバーが止めない）。`GITHUB_TOKEN` で API から作った check-run が同じ suite に入る場合も同類として扱う。
-  - R2: PR 側で集約の定義（`needs`・判定の処理）を書き換えられる。PR が同名ジョブを持つ workflow を足して suite を成立させる場合も同じ同じ workflow に `name:` が同じジョブを複数置くと、同じ suite・同じ App の同名は id 最大の 1 件だけを見るため、id の小さい failure が隠れ得る（再実行の古い attempt と区別できない）。
-  - R3: 集約ジョブに `if: always()` が無いと、上流の失敗で skip された集約がサーバー側では合格扱いになる。G0 は `success` だけを認めるのでクライアント側では止まるが、直接マージはサーバーが止めない。
+- 残るリスク（G0 が検出できないもの。サーバーが強制しない部分は人のレビューと ai-review で扱う）:
+  - R1: 集約ジョブの `needs` に漏れがあっても検出できない。根拠は「宣言した sha の workflow を人が確かめた」ことだけで、確かめた版を誤れば漏れたジョブの失敗はサーバー側のマージ条件にならない（クライアント側は checks 段が止めるが、同じ認証での直接マージはサーバーが止めない）。集約ジョブが呼び出し先の reusable workflow にある場合は、呼び出し先ファイルの変更を sha が固定しない。`GITHUB_TOKEN` で API から作った check-run が同じ suite に入る場合も同類として扱う。
+  - R2: PR が集約の定義（`needs`・判定の処理）を書き換える経路は、HEAD の blob sha が宣言と合わなくなるため除外が効かない。PR が同名ジョブを持つ別の workflow を足しても、その suite の workflow run の path が宣言と合わず、同名の suite のどれかが検証できなければ宣言ごと除かない。同じ workflow に `name:` が同じジョブを複数置くと、同じ suite・同じ App の同名は id 最大の 1 件だけを見るため、id の小さい failure が隠れ得る（再実行の古い attempt と区別できない）。この場合は宣言した sha が変わるので、人が読み直す段階で見つける。
+  - R3: 集約ジョブに `if: always()` が無いと、上流の失敗で skip された集約がサーバー側では合格扱いになる。G0 は `success` だけを認めるのでクライアント側では止まるが、直接マージはサーバーが止めない。`if: always()` の有無は宣言の前に人が確かめる。
   - R4（運用）: suite をまたぐ残存 check（concurrency で cancel された古い run の集約）があると集約は不成立になり、古い suite の兄弟も client-only に数える。checks 段が通っても G0 だけが止まるが、サーバー側も残存 check で BLOCKED になるため判定は食い違わない。復旧は [residual-check.md](./residual-check.md) の手順に従う。
+  - R5（時点の限界）: blob sha は G0 の時点の HEAD と base の値で、run が実行された時点の workflow の版ではない。run からは使った版を読めないため、run の後に base 側の workflow が宣言の版へ変わった場合などは区別できない。
 
 ## `treeFetchEpoch`
 

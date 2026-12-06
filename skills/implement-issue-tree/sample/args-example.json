@@ -12,7 +12,7 @@
   },
   "_aggregateChecks": {
     "未指定 / []": "宣言なし。HEAD に required でない check-run があれば G0 は client-only で辞退する",
-    "[\"ci-complete\"]": "全 PR で起動する workflow の集約ジョブ（if: always()）の名前。HEAD で Actions 発行の success・required に Actions 束縛で登録されているとき、同じ check suite の check-run を client-only から除く（Issue #1120）。形式不正は起動時エラー"
+    "[{\"name\": \"ci-complete\", \"path\": \".github/workflows/ci.yml\", \"sha\": \"<workflow ファイルの git blob sha>\"}]": "全 PR で起動する workflow の集約ジョブ（if: always()）の名前と、その workflow の path・blob sha（git rev-parse origin/main:.github/workflows/ci.yml の値）。人が needs の網羅と if: always() を読んで確かめた版を宣言する。集約が Actions 発行の success で required に Actions 束縛で登録され、HEAD と base の blob sha が宣言と一致し、suite の workflow run の path が宣言と一致するときだけ、同じ check suite の check-run を client-only から除く（Issue #1120）。形式不正は起動時エラー"
   },
   "_autoMerge": {
     "未指定 / false": "自動マージは行われない（既定）。実装・push 前 Review・PR 作成・CI 監視・fix ループまでは自動で進み、PR はマージ可能状態の blocked で停止する（マージは GitHub 上で人間が行う）",

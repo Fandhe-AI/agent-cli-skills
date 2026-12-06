@@ -226,7 +226,10 @@ test('orgWorkflows: 形式不正の宣言は起動時に throw する', async ()
 })
 
 // --- 集約チェックの宣言（args.aggregateChecks。Issue #1120）---
-const AGG = ['ci-complete', 'ai-review / ai-review-gate']
+const AGG = [
+  { name: 'ci-complete', path: '.github/workflows/ci.yml', sha: 'e1'.repeat(20) },
+  { name: 'ai-review / ai-review-gate', path: '.github/workflows/ai-review.yml', sha: 'e2'.repeat(20) },
+]
 const AGG_ARG = JSON.stringify(AGG)
 // 任意の末尾欄の固定位置: --org-workflows の欄（空もあり）→ --aggregate-checks の欄。どちらも空なら欄ごと無い（独立に書いた定義）
 const tailInputOf = (pr, ow, ag) => [inputOf(pr, '', ''), ...(ow !== '' || ag !== '' ? [ow] : []), ...(ag !== '' ? [ag] : [])].join('\n')
@@ -259,7 +262,7 @@ test('aggregateChecks: 宣言ありのとき merge-gate のコマンドに --agg
   assert.ok(good.seen[0].includes(`--aggregate-checks '${AGG_ARG}'`), '宣言がコマンドに入る')
   assert.ok(!good.seen[0].includes('--org-workflows'))
   // 宣言なしで検証した封筒・別の宣言で検証した封筒は、宣言ありのランの証拠にならない
-  for (const declared of [{ ow: '', ag: '' }, { ow: '', ag: JSON.stringify(['other']) }]) {
+  for (const declared of [{ ow: '', ag: '' }, { ow: '', ag: JSON.stringify([{ ...AGG[0], sha: 'f0'.repeat(20) }, AGG[1]]) }, { ow: '', ag: JSON.stringify([AGG[1], AGG[0]]) }]) {
     const bad = await execWith({ ...ARGS, aggregateChecks: AGG }, declared)
     assert.notEqual(doneOf(bad.result).status, 'merged', JSON.stringify(declared))
   }
@@ -281,9 +284,9 @@ test('aggregateChecks: orgWorkflows との併用では、orgWorkflows の欄 →
 })
 
 test('aggregateChecks: 単一引用符を含む名前も shellSingleQuote で 1 つの引数として入る', async () => {
-  const name = "it's-ci"
-  const arg = JSON.stringify([name])
-  const run1 = await execWith({ ...ARGS, aggregateChecks: [name] }, { ow: '', ag: arg })
+  const entry = { name: "it's-ci", path: '.github/workflows/ci.yml', sha: 'e1'.repeat(20) }
+  const arg = JSON.stringify([entry])
+  const run1 = await execWith({ ...ARGS, aggregateChecks: [entry] }, { ow: '', ag: arg })
   assert.equal(doneOf(run1.result).status, 'merged', doneOf(run1.result).note)
   assert.ok(run1.seen[0].includes(`--aggregate-checks '${arg.replace(/'/g, `'\\''`)}'`), run1.seen[0])
 })
@@ -298,8 +301,22 @@ test('aggregateChecks: 未宣言（undefined・null・[]）のコマンドに --
   }
 })
 
+test('aggregateChecks: 宣言は name・path・sha の順の固定したキーで正規化され、同じ要素の重複は畳む（別の path・sha を重ねた同名は throw）', async () => {
+  const swapped = { sha: AGG[0].sha, path: AGG[0].path, name: AGG[0].name }
+  const run1 = await execWith({ ...ARGS, aggregateChecks: [swapped, AGG[0], AGG[1]] }, { ow: '', ag: AGG_ARG })
+  assert.equal(doneOf(run1.result).status, 'merged', doneOf(run1.result).note)
+  assert.ok(run1.seen[0].includes(`--aggregate-checks '${AGG_ARG}'`), 'キーの順・重複を正規化した JSON がコマンドに入る')
+  await assert.rejects(() => runScript({ args: { ...ARGS, aggregateChecks: [AGG[0], { ...AGG[0], sha: 'f0'.repeat(20) }] } }), /aggregateChecks/)
+})
+
 test('aggregateChecks: 形式不正の宣言は起動時に throw する（エージェントを 1 回も呼ばない）', async () => {
-  for (const bad of ['x', [1], [''], [' ci'], ['ci '], ['a\nb'], ['a'.repeat(256)], Array.from({ length: 11 }, (_, i) => `c${i}`), [null], [{ name: 'ci' }]]) {
+  const e = AGG[0]
+  const bads = ['x', {}, ['ci-complete'], [1], [null], [{ name: 'ci' }], [{ ...e, extra: 1 }], [{ name: e.name, path: e.path }],
+    [{ ...e, name: '' }], [{ ...e, name: ' ci' }], [{ ...e, name: 'ci ' }], [{ ...e, name: 'a\nb' }], [{ ...e, name: 'a'.repeat(256) }],
+    [{ ...e, path: 'ci.yml' }], [{ ...e, path: '.github/workflows/../x.yml' }], [{ ...e, path: '.github/workflows/ci.txt' }],
+    [{ ...e, sha: 'a'.repeat(39) }], [{ ...e, sha: 'A'.repeat(40) }], [{ ...e, sha: 'main' }],
+    Array.from({ length: 11 }, (_, i) => ({ ...e, name: `c${i}` }))]
+  for (const bad of bads) {
     await assert.rejects(() => runScript({ args: { ...ARGS, aggregateChecks: bad } }), /aggregateChecks/, JSON.stringify(bad))
   }
 })

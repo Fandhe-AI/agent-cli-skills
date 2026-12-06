@@ -347,42 +347,127 @@ for (const bash of availableBashes()) {
   const ag = (id, name, suite, over = {}) => ({ id, ...cr(name, suite), ...over })
   const AGG_RSC = [{ context: 'ci-complete', integration_id: 15368 }, { context: 'gate', integration_id: 15368 }]
 
-  test(`${tag} mg_agg_suites: Actions の completed / success で required に integration_id 15368 で載る集約だけが suite を成立させる`, () => {
+  const AGSHA = 'ab'.repeat(20)
+  const AGSHA2 = 'cd'.repeat(20)
+  const CI_PATH = '.github/workflows/ci.yml'
+  const decl = (name = 'ci-complete', path = CI_PATH, sha = AGSHA) => ({ name, path, sha })
+
+  test(`${tag} mg_agg_cands: Actions の completed / success で required に integration_id 15368 で載る集約だけが、宣言の path・sha と suite の組になる`, () => {
     const bound = (...e) => e
+    const one = (suites, d = decl()) => J([{ path: d.path, sha: d.sha, suites }])
     const cases = [
-      [AGG_RSC, [ag(1, 'ci-complete', 5)], ['ci-complete'], 0, '[5]'],
-      [AGG_RSC, [ag(1, 'ci-complete', 5), ag(2, 'gate', 6)], ['ci-complete', 'gate'], 0, '[5,6]'],
-      [AGG_RSC, [ag(1, 'ci-complete', 5), ag(2, 'other', 5)], ['ci-complete'], 0, '[5]'], // 兄弟は見ない
-      [AGG_RSC, [ag(1, 'ci-complete', 5, { conclusion: 'skipped' })], ['ci-complete'], 0, '[]'],
-      [AGG_RSC, [ag(1, 'ci-complete', 5, { conclusion: 'neutral' })], ['ci-complete'], 0, '[]'],
-      [AGG_RSC, [ag(1, 'ci-complete', 5, { conclusion: 'failure' })], ['ci-complete'], 0, '[]'],
-      [AGG_RSC, [ag(1, 'ci-complete', 5, { status: 'in_progress', conclusion: null })], ['ci-complete'], 0, '[]'],
-      [AGG_RSC, [ag(1, 'ci-complete', 5, { app: { id: 1234, slug: 'cursor' } })], ['ci-complete'], 0, '[]'], // 非 Actions
-      [AGG_RSC, [ag(1, 'ci-complete', 5, { app: { id: 15368, slug: 'evil' } })], ['ci-complete'], 0, '[]'],
-      [AGG_RSC, [ag(1, 'ci-complete', 5), ag(2, 'ci-complete', 6)], ['ci-complete'], 0, '[5,6]'], // suite をまたぐ同名は全件 success なら成立
-      [AGG_RSC, [ag(1, 'ci-complete', 5), ag(2, 'ci-complete', 6, { conclusion: 'cancelled' })], ['ci-complete'], 0, '[]'], // 残存の cancelled は不成立
-      [AGG_RSC, [ag(1, 'ci-complete', 5), ag(2, 'ci-complete', 6, { app: { id: 9, slug: 'evil' } })], ['ci-complete'], 0, '[]'], // 同名が別 App
-      [AGG_RSC, [ag(1, 'ci-complete', 5, { conclusion: 'failure' }), ag(2, 'ci-complete', 5)], ['ci-complete'], 0, '[5]'], // 同じ suite の再実行は最新（id 最大）だけ
-      [AGG_RSC, [ag(1, 'ci-complete', 5), ag(2, 'ci-complete', 5, { conclusion: 'failure' })], ['ci-complete'], 0, '[]'],
-      [AGG_RSC, [ag(1, 'ci-complete', 5, { app: { id: 9, slug: 'evil' } }), ag(2, 'ci-complete', 5)], ['ci-complete'], 0, '[]'], // 同じ suite でも App が違えば畳まない
-      [AGG_RSC, [ag(1, 'ci-complete', 5)], ['absent'], 0, '[]'], // HEAD に無い
+      [AGG_RSC, [ag(1, 'ci-complete', 5)], [decl()], 0, one([5])],
+      [AGG_RSC, [ag(1, 'ci-complete', 5), ag(2, 'gate', 6)], [decl(), decl('gate', '.github/workflows/g.yml', AGSHA2)], 0, J([{ path: '.github/workflows/ci.yml', sha: AGSHA, suites: [5] }, { path: '.github/workflows/g.yml', sha: AGSHA2, suites: [6] }])],
+      [AGG_RSC, [ag(1, 'ci-complete', 5), ag(2, 'other', 5)], [decl()], 0, one([5])], // 兄弟は見ない
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { conclusion: 'skipped' })], [decl()], 0, '[]'],
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { conclusion: 'neutral' })], [decl()], 0, '[]'],
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { conclusion: 'failure' })], [decl()], 0, '[]'],
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { status: 'in_progress', conclusion: null })], [decl()], 0, '[]'],
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { app: { id: 1234, slug: 'cursor' } })], [decl()], 0, '[]'], // 非 Actions
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { app: { id: 15368, slug: 'evil' } })], [decl()], 0, '[]'],
+      [AGG_RSC, [ag(1, 'ci-complete', 5), ag(2, 'ci-complete', 6)], [decl()], 0, one([5, 6])], // suite をまたぐ同名は全件 success なら成立
+      [AGG_RSC, [ag(1, 'ci-complete', 5), ag(2, 'ci-complete', 6, { conclusion: 'cancelled' })], [decl()], 0, '[]'], // 残存の cancelled は不成立
+      [AGG_RSC, [ag(1, 'ci-complete', 5), ag(2, 'ci-complete', 6, { app: { id: 9, slug: 'evil' } })], [decl()], 0, '[]'], // 同名が別 App
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { conclusion: 'failure' }), ag(2, 'ci-complete', 5)], [decl()], 0, one([5])], // 同じ suite の再実行は最新（id 最大）だけ
+      [AGG_RSC, [ag(1, 'ci-complete', 5), ag(2, 'ci-complete', 5, { conclusion: 'failure' })], [decl()], 0, '[]'],
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { app: { id: 9, slug: 'evil' } }), ag(2, 'ci-complete', 5)], [decl()], 0, '[]'], // 同じ suite でも App が違えば畳まない
+      [AGG_RSC, [ag(1, 'ci-complete', 5)], [decl('absent')], 0, '[]'], // HEAD に無い
       [AGG_RSC, [ag(1, 'ci-complete', 5)], [], 0, '[]'],
-      [bound({ context: 'ci-complete', integration_id: null }), [ag(1, 'ci-complete', 5)], ['ci-complete'], 0, '[]'], // 未束縛
-      [bound({ context: 'ci-complete', integration_id: 9 }), [ag(1, 'ci-complete', 5)], ['ci-complete'], 0, '[]'], // 別 App
-      [bound({ context: 'gate', integration_id: 15368 }), [ag(1, 'ci-complete', 5)], ['ci-complete'], 0, '[]'], // required に無い
-      [AGG_RSC, [ag(1, 'ci-complete', 'x')], ['ci-complete'], 1, ''], // suite id が非数値
-      [AGG_RSC, [ag(1, 'ci-complete', 5, { check_suite: { id: null } })], ['ci-complete'], 1, ''],
-      [AGG_RSC, [ag(1, 'ci-complete', 5, { id: null })], ['ci-complete'], 1, ''], // check-run の id が数値でない
-      [AGG_RSC, [ag(1, 'ci-complete', 5, { conclusion: 'failure' }), ag(2, 'ci-complete', 5, { id: 'x' })], ['ci-complete'], 1, ''],
-      [AGG_RSC, [ag(1, 'ci-complete', 5, { check_suite: { id: null }, conclusion: 'failure' })], ['ci-complete'], 0, '[]'], // 不成立なら suite id が null でも判定不能にしない
-      [AGG_RSC, 'x', ['ci-complete'], 1, ''],
+      [bound({ context: 'ci-complete', integration_id: null }), [ag(1, 'ci-complete', 5)], [decl()], 0, '[]'], // 未束縛
+      [bound({ context: 'ci-complete', integration_id: 9 }), [ag(1, 'ci-complete', 5)], [decl()], 0, '[]'], // 別 App
+      [bound({ context: 'gate', integration_id: 15368 }), [ag(1, 'ci-complete', 5)], [decl()], 0, '[]'], // required に無い
+      [AGG_RSC, [ag(1, 'ci-complete', 'x')], [decl()], 1, ''], // suite id が非数値
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { check_suite: { id: null } })], [decl()], 1, ''],
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { id: null })], [decl()], 1, ''], // check-run の id が数値でない
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { conclusion: 'failure' }), ag(2, 'ci-complete', 5, { id: 'x' })], [decl()], 1, ''],
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { check_suite: { id: null }, conclusion: 'failure' })], [decl()], 0, '[]'], // 不成立なら suite id が null でも判定不能にしない
+      [AGG_RSC, 'x', [decl()], 1, ''],
       [AGG_RSC, [ag(1, 'ci-complete', 5)], 'x', 1, ''],
-      [AGG_RSC, [ag(1, 'ci-complete', 5)], [1], 1, ''],
-      ['x', [ag(1, 'ci-complete', 5)], ['ci-complete'], 1, ''],
-      [AGG_RSC, ['x'], ['ci-complete'], 1, ''],
+      [AGG_RSC, [ag(1, 'ci-complete', 5)], ['ci-complete'], 1, ''], // 宣言が文字列（旧形式）は受けない
+      [AGG_RSC, [ag(1, 'ci-complete', 5)], [{ name: 'ci-complete', path: CI_PATH }], 1, ''], // sha が無い
+      ['x', [ag(1, 'ci-complete', 5)], [decl()], 1, ''],
+      [AGG_RSC, ['x'], [decl()], 1, ''],
     ]
-    const res = table(bash, cases.map(([r, runs, decl]) => ['mg_agg_suites', J(r), typeof runs === 'string' ? runs : J(runs), typeof decl === 'string' ? decl : J(decl)]))
+    const res = table(bash, cases.map(([r, runs, d]) => ['mg_agg_cands', J(r), typeof runs === 'string' ? runs : J(runs), typeof d === 'string' ? d : J(d)]))
     cases.forEach(([, runs, , rc, out], i) => assert.deepEqual(res[i], { rc, out }, J(runs)))
+  })
+
+  test(`${tag} mg_agg_pinned: HEAD と base の双方で、宣言の path の直下の blob の sha が宣言と一致する組だけが残る。形の崩れ・errors は判定不能`, () => {
+    const ent = (name, oid, type = 'blob') => ({ name, type, oid })
+    const resp = (head, base) => ({ data: { repository: { head, base } } })
+    const tree = (...e) => ({ entries: e })
+    const good = tree(ent('ci.yml', AGSHA), ent('other.yml', AGSHA2))
+    const c1 = [{ path: CI_PATH, sha: AGSHA, suites: [5] }]
+    const c2 = [...c1, { path: '.github/workflows/g.yml', sha: AGSHA2, suites: [6] }]
+    const cases = [
+      [c1, resp(good, good), 0, J(c1)],
+      [c2, resp(tree(ent('ci.yml', AGSHA), ent('g.yml', AGSHA2)), tree(ent('ci.yml', AGSHA), ent('g.yml', AGSHA2))), 0, J(c2)],
+      [c2, resp(good, good), 0, J(c1)], // g.yml が無い
+      [c1, resp(tree(ent('ci.yml', AGSHA2)), good), 0, '[]'], // HEAD の sha が違う（PR が書き換えた）
+      [c1, resp(good, tree(ent('ci.yml', AGSHA2))), 0, '[]'], // base の sha が違う
+      [c1, resp(null, good), 0, '[]'], // HEAD に .github/workflows が無い
+      [c1, resp(good, null), 0, '[]'],
+      [c1, resp({}, good), 0, '[]'], // tree でない（blob など）
+      [c1, resp(tree(), good), 0, '[]'],
+      [c1, resp(tree(ent('ci.yml', AGSHA, 'tree')), good), 0, '[]'], // blob でない
+      [c1, resp(tree(ent('ci.yml', AGSHA, 'commit')), good), 0, '[]'],
+      [c1, resp(tree(ent('CI.yml', AGSHA)), good), 0, '[]'], // 名前は完全一致
+      [[{ path: '.github/workflows/sub/ci.yml', sha: AGSHA, suites: [5] }], resp(tree(ent('sub', AGSHA)), tree(ent('sub', AGSHA))), 0, '[]'], // サブディレクトリは Actions が読まない
+      [c1, { errors: [{ message: 'x' }], data: { repository: { head: good, base: good } } }, 1, ''],
+      [c1, { data: { repository: null } }, 1, ''],
+      [c1, { data: { repository: { head: good } } }, 1, ''], // base の別名が無い
+      [c1, { data: null }, 1, ''],
+      [c1, resp({ entries: 'x' }, good), 1, ''],
+      [c1, resp('x', good), 1, ''],
+      [c1, 'x', 1, ''],
+      ['x', resp(good, good), 1, ''],
+    ]
+    const res = table(bash, cases.map(([c, r]) => ['mg_agg_pinned', J(c), typeof r === 'string' ? r : J(r)]))
+    cases.forEach(([, r, rc, out], i) => assert.deepEqual(res[i], { rc, out }, J(r)))
+  })
+
+  test(`${tag} mg_agg_run_row: 判定に要る項目だけの行へ畳む。形の崩れは判定不能`, () => {
+    const w = (over = {}) => ({ path: CI_PATH, event: 'pull_request', head_sha: 'h', conclusion: 'success', id: 1, ...over })
+    const cases = [
+      [{ total_count: 1, workflow_runs: [w()] }, 0, '{"n":1,"r":[{"p":".github/workflows/ci.yml","e":"pull_request","h":"h"}]}'],
+      [{ total_count: 0, workflow_runs: [] }, 0, '{"n":0,"r":[]}'],
+      [{ total_count: 'x', workflow_runs: [] }, 1, ''],
+      [{ total_count: 1 }, 1, ''],
+      [{ total_count: 1, workflow_runs: ['x'] }, 1, ''],
+      ['x', 1, ''],
+      ['[]', 1, ''],
+    ]
+    const res = table(bash, cases.map(([r]) => ['mg_agg_run_row', typeof r === 'string' ? r : J(r)]))
+    cases.forEach(([r, rc, out], i) => assert.deepEqual(res[i], { rc, out }, J(r)))
+  })
+
+  test(`${tag} mg_agg_verified: 宣言の全 suite の run が 1 件で path・event・head_sha が合うときだけ、その宣言の suite を返す（結論は問わない）`, () => {
+    const row = (over = {}) => ({ n: 1, r: [{ p: CI_PATH, e: 'pull_request', h: 'h', ...over }] })
+    const cand = (suites, path = CI_PATH, sha = AGSHA) => ({ path, sha, suites })
+    const cases = [
+      [[cand([5])], { 5: row() }, 0, '[5]'],
+      [[cand([5])], { 5: row({ e: 'pull_request_target' }) }, 0, '[5]'],
+      [[cand([5])], { 5: row({ e: 'merge_group' }) }, 0, '[5]'],
+      [[cand([5])], { 5: row({ e: 'push' }) }, 0, '[]'], // 通常の push の run は認めない
+      [[cand([5])], { 5: row({ e: 'workflow_dispatch' }) }, 0, '[]'],
+      [[cand([5])], { 5: row({ e: 'schedule' }) }, 0, '[]'],
+      [[cand([5])], { 5: row({ p: '.github/workflows/other.yml' }) }, 0, '[]'], // path が宣言と違う
+      [[cand([5])], { 5: row({ h: 'x' }) }, 0, '[]'], // head_sha が違う
+      [[cand([5])], { 5: { n: 2, r: [row().r[0], row().r[0]] } }, 0, '[]'], // run が複数
+      [[cand([5])], { 5: { n: 0, r: [] } }, 0, '[]'],
+      [[cand([5])], { 5: { n: 1, r: [] } }, 0, '[]'],
+      [[cand([5])], {}, 0, '[]'], // 照会していない suite
+      [[cand([5, 6])], { 5: row(), 6: row({ e: 'push' }) }, 0, '[]'], // 宣言の suite の 1 件でも欠ければ宣言ごと返さない
+      [[cand([5, 6])], { 5: row(), 6: row() }, 0, '[5,6]'],
+      [[cand([5]), cand([6], '.github/workflows/g.yml', AGSHA2)], { 5: row(), 6: row() }, 0, '[5]'], // suite 6 の run の path は ci.yml。g.yml の宣言には束縛できない
+      [[cand([5]), cand([6], '.github/workflows/g.yml', AGSHA2)], { 5: row(), 6: row({ p: '.github/workflows/g.yml' }) }, 0, '[5,6]'],
+      [[cand([5], CI_PATH), cand([5], '.github/workflows/g.yml', AGSHA2)], { 5: row() }, 0, '[5]'], // 同じ suite を別 path の宣言が主張しても、path が合う宣言だけが通る
+      [[], { 5: row() }, 0, '[]'],
+      ['x', {}, 1, ''],
+      [[cand([5])], 'x', 1, ''],
+    ]
+    const res = table(bash, cases.map(([c, rows]) => ['mg_agg_verified', typeof c === 'string' ? c : J(c), typeof rows === 'string' ? rows : J(rows), 'h']))
+    cases.forEach(([c, , rc, out], i) => assert.deepEqual(res[i], { rc, out }, J(c)))
   })
 
   test(`${tag} mg_agg_drop: 成立した suite の Actions の check-run を結論を問わず外す（別 suite・別 App・suite id が数値でないものは残る）`, () => {

@@ -127,7 +127,7 @@ workflow 集合の入力形式をカンマ区切り文字列から JSON 配列�
 | ruleset のソース | Repository ruleset（`ruleset_source_type == "Repository"`）。Organization 継承は検証不能で辞退。例外: `args.orgWorkflows` で path と sha を宣言した `workflows` 規則だけの組織 ruleset（active・`bypass_actors` 空・宣言と完全一致を実測）は通す（Issue #1015） |
 | bypass | 全適用 ruleset で `bypass_actors` が空配列 |
 | enforcement | `active`（`disabled` / `evaluate` は不可） |
-| required status checks | 1 件以上。**PR で必ず実行される** context のみを登録する。集約ジョブ（`if: always()`）だけを required にして配下のジョブを required にしない構成は、`args.aggregateChecks` で集約の名前を宣言する（`skills/implement-issue-tree/references/args-reference.md`） |
+| required status checks | 1 件以上。**PR で必ず実行される** context のみを登録する。集約ジョブ（`if: always()`）だけを required にして配下のジョブを required にしない構成は、`args.aggregateChecks` で集約の名前・workflow の path・blob sha を宣言する（人が `needs` と `if: always()` を確かめた版を宣言し、G0 が HEAD・base の blob sha と run の path の一致を実測したときだけ配下の check-run を除く。`skills/implement-issue-tree/references/args-reference.md`） |
 | 発行元束縛 | required check の全エントリに数値の `integration_id` |
 | レビュースレッド | `pull_request` ルールの `required_review_thread_resolution: true` |
 | 外部チェック App | `args.externalChecks` で宣言した context を、その App の `integration_id` 束縛付きで required に含める |

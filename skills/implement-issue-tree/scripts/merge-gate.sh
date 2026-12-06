@@ -13,7 +13,7 @@
 #   external --external の App ごと。cursor はレビュー 0 件か CHANGES_REQUESTED → external-review-missing。その他は check-run 全件合格（でなければ checks-not-green）、0 件なら APPROVED 1 件以上かつ他の state 0 件（でなければ external-review-missing）。取得失敗は external-review-missing
 # --org-workflows [{path, sha}]: 宣言があるときだけ、規則が workflows だけで全 workflow が宣言と完全一致・詳細が Organization・active・bypass_actors 空の Organization ruleset を許し、宣言した workflow が HEAD で発行した成功の check-run を client-only から除く（sha の固定は ruleset の強制だけが根拠）。
 #   strict_required_status_checks_policy は読まない（意図的な非要件。ruleset-policy.md）
-# --aggregate-checks [名前, …]: 宣言した集約チェックが HEAD で成立（Actions 発行・最新 attempt が success・同名は全件 success・required に integration_id 15368 で登録）したとき、同じ check_suite の Actions の check-run を client-only から除く。追加の API 呼び出しは無い（references/automerge-design.md）
+# --aggregate-checks [{name, path, sha}, …]: 宣言した集約チェックが HEAD で成立（Actions 発行・最新 attempt が success・同名は全件 success・required に integration_id 15368 で登録）し、HEAD と base の path の blob sha が sha と一致し、suite の workflow run の path・event・head_sha が合うとき、同じ check_suite の Actions の check-run を client-only から除く。確かめられなければ除かない（references/args-reference.md）
 # 出力: 1 行の封筒 {nonce, payload, sha256}（lib/signed-output.sh）。payload は整数・ASCII の固定語彙・40 桁 16 進だけ（ruleset 名・context 名・App 名・PR の題名や本文のような外部由来の文字列を含めない）。キー: mode(=merge-gate) / inputSha256 / err(取得失敗 = 1) / verdict / stage / detail / headSha /
 #   checks・notGreen・unresolved・requiredTotal・clientOnly・unbound・unissued（件数。段階に達しなければ 0）。ホストは封筒を再計算して照合し、merged: true の受理に verdict == ok と headSha の一致を要求する。inputSha256 は merge-gate・pr・repo・base・expect-sha・external（引数の文字列そのまま）を改行で連ね、--org-workflows か --aggregate-checks が空でないときだけ改行と --org-workflows の文字列（空もあり）を足し、--aggregate-checks が空でないときだけさらに改行とその文字列を足したものの SHA-256
 # 終了コード: 0 封筒を出力した（判定は payload.verdict。取得失敗は payload.err = 1）/ 2 使い方の誤り（封筒なし）/ 3 封筒を作れなかった（jq・sha256sum / shasum が無い等）
@@ -131,15 +131,22 @@ if [ -n "${org_workflows}" ]; then
   if [ "$(printf '%s' "${org_workflows}" | jq 'length')" -eq 0 ]; then org_workflows=""; else ow_json=${org_workflows}; fi
 fi
 
-# --aggregate-checks: 集約チェック（全 PR で起動する workflow の集約ジョブ）の名前の配列（0〜10 件）。名前の受理条件は --external の context と同じ。
-# ホストの parseAggregateChecks と同じ受理条件（merge-gate-aggregate-parity.test.mjs が固定する）。形式が違えば使い方の誤り。空配列は宣言なしと同じ（入力の束縛にも含めない）。
+# --aggregate-checks: [{"name": 集約チェック名, "path": ".github/workflows/….yml", "sha": 40 桁 16 進}, …]（0〜10 件・キーはこの 3 つだけ）。全 PR で起動する workflow の集約ジョブの宣言。
+# 受理条件はホストの parseAggregateChecks と同じ（name は --external の context と同じ形・path と sha は --org-workflows と同じ形。同じ name に別の path・sha を重ねた宣言は不可）。
+# sha はその workflow ファイルの git blob sha。同じ入力表での一致は merge-gate-aggregate-parity.test.mjs が固定する。形式が違えば使い方の誤り。空配列は宣言なしと同じ（入力の束縛にも含めない）。
 ag_json='[]'
 if [ -n "${aggregate_checks}" ]; then
   printf '%s' "${aggregate_checks}" | jq -e '
     type == "array" and length <= 10 and all(.[];
-      type == "string" and length >= 1 and length <= 255
-      and (test("[\\p{Cc}\u2028\u2029]") | not)
-      and (test("^[\\t\\v\\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]|[\\t\\v\\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]\\z") | not))' >/dev/null 2>&1 || usage "--aggregate-checks の形式が不正"
+      type == "object" and (keys | sort) == ["name", "path", "sha"]
+      and (.name | type) == "string" and (.name | length) >= 1 and (.name | length) <= 255
+      and (.name | test("[\\p{Cc}\u2028\u2029]") | not)
+      and (.name | test("^[\\t\\v\\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]|[\\t\\v\\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]\\z") | not)
+      and (.path | type) == "string" and (.path | length) <= 200
+      and (.path | test("\\A\\.github/workflows/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*\\.ya?ml\\z"))
+      and (.path | test("(\\A|/)\\.{1,2}(/|\\z)") | not)
+      and (.sha | type) == "string" and (.sha | test("\\A[0-9a-f]{40}\\z")))
+    and (group_by(.name) | all(.[]; (map([.path, .sha]) | unique | length) == 1))' >/dev/null 2>&1 || usage "--aggregate-checks の形式が不正"
   if [ "$(printf '%s' "${aggregate_checks}" | jq 'length')" -eq 0 ]; then aggregate_checks=""; else ag_json=${aggregate_checks}; fi
 fi
 
@@ -398,13 +405,30 @@ if [ "${ow_eff}" != '[]' ] || [ "${ag_json}" != '[]' ]; then
   # check-run は判定に要る項目だけへ射影する
   runs_flat=$(printf '%s' "${SNAP_RUNS}" | jq -c '[.[] | {id, name, status, conclusion, app: {id: .app.id, slug: .app.slug}, check_suite: {id: .check_suite.id}}]' 2>/dev/null) || stop server-enforcement-missing g0 client-only-fetch 1
 fi
-# 集約チェック: 成立した集約と同じ check_suite の Actions の check-run を除く。追加の API 呼び出しは無い。成立が 0 件・11 件以上なら何も除かない（client-only として止まる）
+# 集約チェック: 宣言と実測が一致した集約と同じ check_suite の Actions の check-run を除く（宣言なしなら何もしない）。確かめられないものは除かず、client-only として止まる。
+# 実測: (1) check-run の条件（集約が Actions の success で required に束縛）、(2) HEAD と base の宣言した path の blob sha が宣言の sha と一致、(3) その suite の workflow run の path・event・head_sha
 if [ "${ag_json}" != '[]' ]; then
-  ag_suites=$(mg_agg_suites "${rsc}" "${runs_flat}" "${ag_json}") || stop server-enforcement-missing g0 client-only-fetch 1
-  n_ag=$(printf '%s' "${ag_suites}" | jq 'length') || stop server-enforcement-missing g0 client-only-fetch 1
-  if [ "${n_ag}" -ge 1 ] && [ "${n_ag}" -le 10 ]; then
-    runs_flat=$(mg_agg_drop "${runs_flat}" "${ag_suites}") || stop server-enforcement-missing g0 client-only-fetch 1
-    cr_names=$(printf '%s' "${runs_flat}" | jq -c '[.[].name]' 2>/dev/null) || stop server-enforcement-missing g0 client-only-fetch 1
+  ag_cands=$(mg_agg_cands "${rsc}" "${runs_flat}" "${ag_json}") || stop server-enforcement-missing g0 client-only-fetch 1
+  if [ "$(printf '%s' "${ag_cands}" | jq 'length')" -ge 1 ]; then
+    # shellcheck disable=SC2016  # GraphQL の $変数は gh に渡す文字列であり、シェルで展開しない
+    AGG_TREES_QUERY='query AggWorkflowTrees($owner:String!,$name:String!,$head:String!,$base:String!){repository(owner:$owner,name:$name){head:object(expression:$head){... on Tree{entries{name type oid}}} base:object(expression:$base){... on Tree{entries{name type oid}}}}}'
+    gh_api graphql -f query="${AGG_TREES_QUERY}" -F owner="${gql_owner}" -F name="${gql_name}" -f head="${HEAD}:.github/workflows" -f base="refs/heads/${base}:.github/workflows" || stop server-enforcement-missing g0 client-only-fetch 1
+    ag_cands=$(mg_agg_pinned "${ag_cands}" "${OUT}") || stop server-enforcement-missing g0 client-only-fetch 1
+    ag_sids=$(printf '%s' "${ag_cands}" | jq -c '[.[].suites[]] | unique') || stop server-enforcement-missing g0 client-only-fetch 1
+    n_ag=$(printf '%s' "${ag_sids}" | jq 'length') || stop server-enforcement-missing g0 client-only-fetch 1
+    # 候補が多いときは照会しない（壁時計の上限を守る）。除かないので client-only として止まる
+    if [ "${n_ag}" -ge 1 ] && [ "${n_ag}" -le 10 ]; then
+      ag_rows='{}'
+      for sid in $(printf '%s' "${ag_sids}" | jq -r '.[]'); do
+        case "${sid}" in '' | *[!0-9]*) stop server-enforcement-missing g0 client-only-fetch 1 ;; esac
+        gh_api "${repo_path}/actions/runs?check_suite_id=${sid}" || stop server-enforcement-missing g0 client-only-fetch 1
+        row=$(mg_agg_run_row "${OUT}") || stop server-enforcement-missing g0 client-only-fetch 1
+        ag_rows=$(printf '%s' "${ag_rows}" | jq -c --arg k "${sid}" --argjson v "${row}" '. + {($k): $v}') || stop server-enforcement-missing g0 client-only-fetch 1
+      done
+      ag_ok=$(mg_agg_verified "${ag_cands}" "${ag_rows}" "${HEAD}") || stop server-enforcement-missing g0 client-only-fetch 1
+      runs_flat=$(mg_agg_drop "${runs_flat}" "${ag_ok}") || stop server-enforcement-missing g0 client-only-fetch 1
+      cr_names=$(printf '%s' "${runs_flat}" | jq -c '[.[].name]' 2>/dev/null) || stop server-enforcement-missing g0 client-only-fetch 1
+    fi
   fi
 fi
 # 宣言した組織の workflow が発行した成功 check-run を同様に除く（宣言なしなら何も照会しない）。候補 suite は集約で除いた後の check-run から数える

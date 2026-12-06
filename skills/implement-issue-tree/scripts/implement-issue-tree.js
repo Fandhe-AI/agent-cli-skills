@@ -586,19 +586,34 @@ const Jk=Af.length?JSON.stringify(Af):''
 function fw(a){
 if(a==null)return[]
 if(!Array.isArray(a)){
-throw new Error('args.aggregateChecks は文字列の配列で指定すること（例: {"aggregateChecks": ["ci-complete"]}。集約ジョブを使わないなら未指定にする）')
+throw new Error('args.aggregateChecks は配列で指定すること（例: {"aggregateChecks": [{"name": "ci-complete", "path": ".github/workflows/ci.yml", "sha": "<workflow の blob sha>"}]}。集約ジョブを使わないなら未指定にする）')
 }
 if(a.length>10){
 throw new Error(`args.aggregateChecks の要素数が多すぎる（最大 10 件）: ${a.length}`)
 }
 const b=[]
-for(const c of a){
-if(!we(c)||c!==c.trim()|| !Uc.test(c)){
-throw new Error(`args.aggregateChecks の名前が check 名の形式（1〜255 文字、制御文字と前後空白は不可）ではない: ${String(c).slice(0, 80)}`)
+for(const v of a){
+if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!=='name,path,sha'){
+throw new Error('args.aggregateChecks の要素は {"name": "<集約チェック名>", "path": "<.github/workflows/ 配下の workflow>", "sha": "<40 桁の小文字 16 進>"} の 3 キーだけで指定すること')
 }
-if(!b.includes(c))b.push(c)
+
+const[a,c,d]=Object.keys(v).sort().map((k)=>v[k])
+if(!we(a)||a!==a.trim()|| !Uc.test(a)){
+throw new Error(`args.aggregateChecks の name が check 名の形式（1〜255 文字、制御文字と前後空白は不可）ではない: ${String(a).slice(0, 80)}`)
 }
-return b
+if(!we(c)||c.length>200|| !VK.test(c)|| /(^|\/)\.{1,2}(\/|$)/.test(c)) {
+throw new Error(`args.aggregateChecks の path は .github/workflows/ 配下の .yml / .yaml（使える文字は英数字と . _ - だけ・. と .. の成分は不可・200 文字以内）で指定すること: ${String(c).slice(0, 80)}`)
+}
+if(!we(d)|| !iT.test(d)){
+throw new Error(`args.aggregateChecks の sha は 40 桁の小文字 16 進（workflow ファイルの git blob sha）で指定すること: ${String(d).slice(0, 50)}`)
+}
+const e=b.find((e)=>e.checkName===a)
+if(e&&(e.path!==c||e.sha!==d)){
+throw new Error(`args.aggregateChecks の name に別の path・sha が重ねて宣言されている: ${a.slice(0, 80)}`)
+}
+if(!e)b.push({checkName:a,path:c,sha:d})
+}
+return b.map((e)=>({name:e.checkName,path:e.path,sha:e.sha}))
 }
 const pS=fw(SV('aggregateChecks'))
 
@@ -4222,21 +4237,21 @@ return''
 
 
 const aG={
-'measure-residual-bytes.sh':'a06a06a4225f13820790244a80414214a7a667066813124083c5f1117a09d61c',
-'measure-free-disk.sh':'79eac5607598bd701494fa255f24c6d387bb0a9facbaa58d2234256a6240923f',
-'measure-rate-limit.sh':'39dcc82e642b31cc562352ff70bf1383dbdc5caeff7db4cd91708b4053c66bd3',
-'observe-pr.sh':'97c8b238f7c183934b67a2cd73e8d3e01d09cc39bd7ae94de80f836d4ceeec3d',
-'base-merge.sh':'e40b365d14fe8fae0a498d8f916028c2cbf5a37dd1d086050162332f8ada1f0f',
-'pr-push.sh':'5a0c923b60652d0ecfcc7df3d4ef3c8d0096844a3db07e77cdbad8bbd5dda5fd',
-'reply-resolve.sh':'4c3ca3bb5fed2e610d118cde1a1a54784d96200f5b60d9e4ed75bc87b87f7487',
-'state.sh':'92c63c6ccfae564ee2825dd7fad978fd4fdf41b115893251410edc5ec7342291',
-'merge-gate.sh':'eabf302901a56e717d49996cfdcb6a9d5181fbde7edbdd2ba54c00c259b3a91d',
-'worktree-remove.sh':'c1b5c1a615d0bf66c04119f20dcd71bc7d10e86c7ba6741dc7a213990374edf7',
-'recover-prep.sh':'7ceb80a0daf18850a17228c5f2502e0b3348f439317737c08d31dd6afac7c693',
-'fetch-tree.sh':'52d664099a86b244732ed45c1dd7f066e732b16ceac35e33b8bcd5ee3a5b0f75',
-'declared-deps.sh':'1432375dd416383c5938c55bdd6363efbc4aa974febe382cf35bbdd017d299d6',
-'repo-scan.sh':'14eaa537ec677bf9220d4c9b2c5708a60edf46a1e956029ad252e1a0f22dc846',
-'human-result.sh':'1a9613d5b192c4e31e6d7ab170aaa32aa289c1a3aabd786071ae485192afe95b',
+'measure-residual-bytes.sh':'5b53da253611ad7a5cebaccc30d528660f7d371082ab071263f08f3e978d8e5d',
+'measure-free-disk.sh':'e04119612aeb91626214ffb32f34a7ed484a8a0a1bd30bebee0ead1d3beb968d',
+'measure-rate-limit.sh':'20c194c00df72ced3e71e880fbfa84b058618c37c18b93c7fd0d3e98e07c725d',
+'observe-pr.sh':'68d421397ec1c18a7ee5e9580c5a7d929ce0beb9dedfeef218b62a135a10c480',
+'base-merge.sh':'aa4e90b528be6c11c7492feea33902e12fcb5d5b76464cd2cd9eb406d43b06ba',
+'pr-push.sh':'9f924f752f01465fc5c106ca77a696d0d142d31612236a48e59eca7305644a46',
+'reply-resolve.sh':'6fef7399b5263711be4ef0c620c9546cfbdba038ef4efc57bb0515990553b6c4',
+'state.sh':'966114e960c5eef30e61d6541b23bd3531fe46223946ec9799af5c7e6d21f43f',
+'merge-gate.sh':'2245708fba4e392376b89944ac16f7e972319dcb36fba269b66016dbc53a4e63',
+'worktree-remove.sh':'32dca5874fdcfb86fb73c757b4534fe21c257e7ad15f8483b574067b4906d83e',
+'recover-prep.sh':'ed4e041cd61608d3b45a2b1a993b2677821abfcba50828a25924e63cf315ca27',
+'fetch-tree.sh':'30ac80e4f66b535d6306195bffa2a0fe7a0afdbbcfea3cffbb24f58f00b2a1d3',
+'declared-deps.sh':'f4b5a759866be096ecbf772bb9696eff2dd8af20fef8546ed59629ecee722af6',
+'repo-scan.sh':'9b1f384bcf18a5f3342c23b8b62cdb513180ad5d9dffc6f662c1d8063a9d732e',
+'human-result.sh':'cdd673aaa1f277204b71beb3c04293d1ac44e5fc93cbf827029a02131ebd2537',
 }
 
 
@@ -9143,7 +9158,7 @@ G=G||O2(`PR が未マージのままクローズされている: ${l}`)
 
 F(k)
 B=O2(
-`ベースブランチのサーバー側強制（required status checks の bypass 不能性・レビュースレッド解消の必須化・合格判定対象チェック context の required 化（client-only チェックの不在）・外部チェック App の宣言 context + App ID 組束縛の required 化）を確認できないためクライアント側自動マージを停止した（G0 ゲート）。対象ブランチへ ruleset で required status checks（1 件以上・bypass actor なし。PR で実行される全チェックの context を含める。strict = base 最新化必須は並列ランを止めるため false にする）と required_review_thread_resolution を構成し、args.externalChecks で App を確定している場合は宣言した context の required check を当該 App の App ID（integration_id）束縛付きで追加してから再実行するか、autoMerge を外して人間がマージする（全 PR で起動する集約ジョブを required にしている場合は args.aggregateChecks にその名前を宣言すれば同じ check suite の check-run を除いて通す。組織の ruleset が workflows 規則だけを掛けている場合は args.orgWorkflows に path と sha を宣言すれば検証して通す。それ以外の org 継承 ruleset のリポジトリはサーバー側 auto-merge workflow へ委譲する）: ${l}`,
+`ベースブランチのサーバー側強制（required status checks の bypass 不能性・レビュースレッド解消の必須化・合格判定対象チェック context の required 化（client-only チェックの不在）・外部チェック App の宣言 context + App ID 組束縛の required 化）を確認できないためクライアント側自動マージを停止した（G0 ゲート）。対象ブランチへ ruleset で required status checks（1 件以上・bypass actor なし。PR で実行される全チェックの context を含める。strict = base 最新化必須は並列ランを止めるため false にする）と required_review_thread_resolution を構成し、args.externalChecks で App を確定している場合は宣言した context の required check を当該 App の App ID（integration_id）束縛付きで追加してから再実行するか、autoMerge を外して人間がマージする（全 PR で起動する集約ジョブを required にしている場合は args.aggregateChecks に名前と workflow の path・blob sha を宣言すれば、検証して同じ check suite の check-run を除いて通す。組織の ruleset が workflows 規則だけを掛けている場合は args.orgWorkflows に path と sha を宣言すれば検証して通す。それ以外の org 継承 ruleset のリポジトリはサーバー側 auto-merge workflow へ委譲する）: ${l}`,
 )
 Cn(a,B)
 }else if(k==='classic-unsupported'){

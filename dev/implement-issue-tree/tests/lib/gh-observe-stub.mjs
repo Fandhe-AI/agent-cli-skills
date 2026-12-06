@@ -14,6 +14,7 @@
 //   pulls-files   gh api … …/pulls/<n>/files?per_page=100（policy-paths: ページごとの配列）
 //   compare       gh api … repos/<repo>/compare/<from>...<head>?per_page=100（fix-overlap。--paginate --jq 付き。pulls-files と同じくページ（1 行 1 ページ）ごとに jq -c を当てる）
 //   graphql       gh api graphql …（PrObserveSnapshot 以外。threads-detail・review-history・added-files・fix-overlap）
+//   graphql-agg-trees gh api graphql の AggWorkflowTrees（merge-gate.sh の G0 が集約の workflow ファイルの blob sha を HEAD と base で読む。Issue #1120）
 //   graphql-snapshot  gh api graphql の PrObserveSnapshot（observe-pr.sh の観測 1 回分）。応答が無ければ prview・check-runs・status・statuses・reviews・graphql の旧フィクスチャから snapshot-synth.jq が合成する
 //   prchecks      gh pr checks <n> [-R repo] --json state [--jq …]（--jq は prview と同じ扱い。第 6 弾 merge-gate.sh）
 //   rulesets-<id> gh api …/rulesets/<id>（merge-gate.sh の G0 が bypass_actors と enforcement を読む）
@@ -61,6 +62,7 @@ elif [ "$1" = "api" ]; then
     case "$a" in
       graphql) key=graphql ;;
       query=*PrObserveSnapshot*) snap=1 ;;
+      query=*AggWorkflowTrees*) aggt=1 ;;
       repos/*/check-runs?per_page=1) key=check-runs-total ;;
       repos/*/check-runs) key=check-runs ;;
       repos/*/status) key=status ;;
@@ -79,6 +81,7 @@ elif [ "$1" = "api" ]; then
   done
 fi
 [ "$key" = graphql ] && [ "\${snap:-0}" = 1 ] && key=graphql-snapshot
+[ "$key" = graphql ] && [ "\${aggt:-0}" = 1 ] && key=graphql-agg-trees
 if [ -z "$key" ]; then
   echo "gh stub: 未定義の呼び出し: $*" >&2
   exit 99
