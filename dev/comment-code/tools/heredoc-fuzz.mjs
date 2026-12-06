@@ -129,6 +129,11 @@ const QCORE = [
   ["f() { echo '", "'; }"], ["[[ $x == 'a", "' ]]"], ["case $v in a) echo '", "';; esac"], ["x=(a 'b", "c')"], ["echo @(a|'b", "c')"],
   [['echo a \\', "  'x"], ["'"]], [["x='a"], ["'; y='b", "c'"]], [['x="a'], ['b"; echo \'c\'']], [["x='a"], ["' # don't"]],
   [["x='a"], ["';# don't"]], [["x='a"], ["' && echo $'b' # it's"]], [["x='a"], ["'\"b", 'c"']], [["x=\"$(echo 'a"], ["')\" # c"]],
+  // ヒアドキュメントの開始行で << より後ろの枠が残る形。`# in` は枠を閉じた後の本物の本文
+  ...['"$(echo a|b)"', '"${x:-$(echo a|b)}"', '"`echo a|b`"', '"$(echo $(echo a|b))"', '$(echo a|b)', '${x:-$(echo a|b)}', '`echo a|b`',
+    '$(echo $(echo a|b))', '<(echo a|b)', "'a|b'", '"a|b"'].map((w) => { const [a, b] = w.split('|'); return [[`cat <<EOH ${a}`, 'EOH', b], ['EOH']] }),
+  // 関数定義の中の case（状態機械は case と読まず、パターンの ) で $( を閉じ損ねる）
+  [["x=\"$(function f { case $v in a) echo 'a"], ["';; esac; }; f)\""]], [['x="$(function f { case $v in a) echo "a'], ['";; esac; }; f)"']],
 ]
 // 状態機械と openq が同じ向きに誤り得る行（bash はコメントと読む #・$' の後ろの語頭の #・$( の直後の #）と、その対照。
 const ADV = [
@@ -137,8 +142,14 @@ const ADV = [
 ]
 const ADV_MULTI = [
   ["x=$(# it's", 'echo a', ')'], ["(# it's", 'echo a)'], ['x="$(echo a;# it\'s', ')"'], ['echo a \\', "# it's"],
-  // ヒアドキュメントの開始行が引用符の内側で終わる形（bash は引用符を閉じてから本文に入る）
+  // ヒアドキュメントの開始行が枠（引用符・$( )・${ }・バッククォート・<( )）の内側で終わる形（bash は枠を閉じてから本文に入る）
   ["cat <<EOH 'a", "b'", 'body', 'EOH'], ['cat <<EOH "a', 'b"', 'body', 'EOH'], ["cat <<EOH $'a", "b'", 'EOH'], ['cat <<EOH ${x:-a', 'b}', 'EOH'],
+  ['cat <<EOH "$(echo a', 'EOH', 'b)"', 'body', 'EOH'], ['cat <<EOH "${x:-$(echo a', 'EOH', 'b)}"', 'body', 'EOH'],
+  ['cat <<EOH "`echo a', 'EOH', 'b`"', 'body', 'EOH'], ['cat <<EOH "$(echo $(echo a', 'EOH', 'b))"', 'body', 'EOH'],
+  ['cat <<EOH $(echo a', 'EOH', 'b)', "it's", 'EOH'], ['cat <<EOH "$(echo a', 'EOH', 'b)"', "it's", 'EOH'], ['cat <<EOH `echo a', 'EOH', 'b`', "it's", 'EOH'],
+  ['cat <<EOH <(echo a', 'EOH', 'b)', "it's", 'EOH'],
+  // 関数定義の中の case で $( を閉じ損ねる形
+  ["x=\"$(function f { case $v in a) echo b;; esac; } # it's", 'f)"'], ["x=$(function f { case $v in a) echo b;; esac; } # it's", 'f)'],
 ]
 const QWRAP = [['', ''], ['x="$(', ')"'], ['(', ')'], ['{', '}'], ['if :; then', 'fi'], ['x=$(', ')'], ['for i in a; do', 'done']]
 
@@ -222,7 +233,7 @@ async function main() {
   if (bashes.length === 0) die('bash が見つからない')
   const awks = []
   for (const name of o.awks) {
-    const r = spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' })
+    const r = spawnSync('sh', ['-c', 'command -v "$1"', 'sh', name], { encoding: 'utf8' })
     if (r.status !== 0) { console.error(`注意: ${name} が無いので省く`); continue }
     awks.push({ name, bin: r.stdout.trim() })
   }

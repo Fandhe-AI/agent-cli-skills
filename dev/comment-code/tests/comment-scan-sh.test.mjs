@@ -18,7 +18,7 @@ function findAwks() {
   const found = []
   const seen = new Map()
   for (const name of ['awk', 'gawk', 'mawk']) {
-    const r = spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' })
+    const r = spawnSync('sh', ['-c', 'command -v "$1"', 'sh', name], { encoding: 'utf8' })
     const bin = r.status === 0 ? r.stdout.trim() : ''
     if (!bin) { found.push({ name, bin: null }); continue }
     const real = realpathSync(bin)
@@ -137,6 +137,31 @@ const MLQ_KEEP = [
   ["ずれた後に読みが合う行（$' の行・バッククォート）", "echo $'a' # it's\nx=`echo 'a\n# in\n'`\nx=1;# it's\n"],
   ...["'", '"'].map((q) => [`ヒアドキュメントの開始行が ${q} の内側で終わる`, `cat <<EOF ${q}a\nb${q}\nbody\nEOF\ny='\n# in\n'\nx=1 # it's\n`]),
 ]
+// ヒアドキュメントの開始行で、<< より後ろに開いた枠（引用符・$( )・${ }・バッククォート・<( )）が行末に残る形。
+// bash は枠を閉じてから本文に入るが、状態機械は次の行から本文として読み、本物の本文（# in）を落とす。要目視（hint 1）にする。
+const HD_LATE = [
+  ['"$(', 'cat <<EOH "$(echo a\nEOH\nb)"\n# in\nEOH\n'],
+  ['"${x:-$(', 'cat <<EOH "${x:-$(echo a\nEOH\nb)}"\n# in\nEOH\n'],
+  ['"`', 'cat <<EOH "`echo a\nEOH\nb`"\n# in\nEOH\n'],
+  ['"$(echo $(', 'cat <<EOH "$(echo $(echo a\nEOH\nb))"\n# in\nEOH\n'],
+  ['$(', 'cat <<EOH $(echo a\nEOH\nb)\n# in\nEOH\n'],
+  ['${x:-$(', 'cat <<EOH ${x:-$(echo a\nEOH\nb)}\n# in\nEOH\n'],
+  ['`', 'cat <<EOH `echo a\nEOH\nb`\n# in\nEOH\n'],
+  ['$(echo $(', 'cat <<EOH $(echo $(echo a\nEOH\nb))\n# in\nEOH\n'],
+  ['<(', 'cat <<EOH <(echo a\nEOH\nb)\n# in\nEOH\n'],
+  ['"（引用符だけ）', 'cat <<EOH "a\nEOH\nb"\n# in\nEOH\n'],
+  ['$( を閉じてから開く', 'x=$(cat <<EOH) "a\nEOH\nb"\n# in\nEOH\n'],
+]
+// << と同じ枠の中で次の行へ進む形は、本文が次の行から始まる。今までどおり本文を残し、hint は空。
+const HD_SAME = [
+  ['x="$(cat <<EOH', 'x="$(cat <<EOH\n# in\nEOH\n)"\n'],
+  ['x=$(cat <<EOH', 'x=$(cat <<EOH\n# in\nEOH\n)\n'],
+  ['cat <<EOH; case a in', 'cat <<EOH; case a in\n# in\nEOH\na) ;; esac\n'],
+  ['cat <<EOH | (while', 'cat <<EOH | (while read x; do\n# in\nEOH\necho; done)\n'],
+]
+// $( の中の function 名前 { の中の case。状態機械はパターンの ) で外側の $( を閉じ、次の " で引用符まで閉じたと読む（openq も同じ向きに誤る）。
+// 読みは変えず（strip は main と同じ）、要目視（hint 1）にする。
+const FN_CASE = ['x="$(function f { case $v in a) echo "a\n# in\n";; esac; }; f)"\n', "x=\"$(function f { case $v in a) echo 'a\n# in\n';; esac; }; f)\"\n"]
 
 describe('sh の文脈追跡（comment-scan.awk）', () => {
   const outputs = new Map()
@@ -277,6 +302,19 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
         it('ファイル末尾で閉じない引用符は hint 1', () => assert.equal(hint("x='\n# in\n"), '1\n'))
       })
 
+      describe('ヒアドキュメントの開始行で、<< より後ろの枠が行末に残る（要目視を外さない）', () => {
+        for (const [name, input] of HD_LATE) it(`${name}: hint 1`, () => assert.equal(hint(input), '1\n'))
+        for (const input of FN_CASE) {
+          it(`function の中の case（${JSON.stringify(input.split('\n')[0])}）: hint 1`, () => assert.equal(hint(input), '1\n'))
+        }
+        for (const [name, input] of HD_SAME) {
+          it(`${name}: 本文を strip に残し、hint は空`, () => {
+            assert.ok(strip(input).split('\n').includes('# in'))
+            assert.equal(hint(input), '')
+          })
+        }
+      })
+
       describe('ラベル付きコーパス（bash の判定結果。fixtures/sh-corpus）', () => {
         const corpus = existsSync(CORPUS) ? JSON.parse(readFileSync(CORPUS, 'utf8')) : null
         it('コーパスがある', () => assert.ok(corpus && corpus.entries.length > 0))
@@ -308,7 +346,7 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
   }
 
   it('再現・固定の入力は、どの bash でも構文として正しい（関数に包んで bash -n）', () => {
-    for (const [name, input] of [...REPRO, ...PINNED, ...CONT, ...CONT_CP, ...MLQ, ...MLQ_KEEP]) {
+    for (const [name, input] of [...REPRO, ...PINNED, ...CONT, ...CONT_CP, ...MLQ, ...MLQ_KEEP, ...HD_LATE, ...HD_SAME, ...FN_CASE.map((x) => ['function の中の case', x])]) {
       for (const bash of BASHES) {
         const r = spawnSync(bash, ['-O', 'extglob', '-n', '-c', `f() {\n${input}}\n`], { encoding: 'utf8', env: baseEnv() })
         assert.equal(r.status, 0, `${bash}: ${name}: ${r.stderr}`)

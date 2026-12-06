@@ -203,13 +203,14 @@ function shdollar(line, i, t,  d, r) {
 # cont・jw・jcp（行継続）と mq（判定不能・開いたままの extglob と (( ）を更新する。判定不能の行は zlu が立つ。
 # jw は継続の種別（1 語の途中・2 $ の直後・3 空白の後）。3 のときだけ jcp（行末のコマンドの位置）を次の行頭へ持ち越す。
 function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp) {
-  n = length(line); zo = ""; zlu = 0; znc = 0; zpd = 0; zlw = ""; zch = 0; zq0 = shq(); zqp = 0
+  n = length(line); zo = ""; zlu = 0; znc = 0; zpd = 0; zlw = ""; zch = 0; zq0 = shq(); zqp = 0; zh = 0; zhm = 0
   pj = cont ? jw : 0; pcp = jcp; cont = 0; jw = 0; jcp = 0
   t = SK[SN]; zws = 1; zbw = 1; zcp = 0
   if (pj == 3) zcp = pcp
   else if (pj) { zws = 0; zbw = 0; znc = 1; if (pj == 2) zpd = 1 }
   else if (t == "T" || t == "C" || t == "G" || (t == "W" && SW[SN] == "c")) zcp = 1
   for (i = 1; i <= n; i++) {
+    if (zh && SN < zhm) zhm = SN
     c = substr(line, i, 1); t = SK[SN]; pd = zpd; zpd = 0
     if (t == "S") {
       zo = zo nl(c)
@@ -314,7 +315,7 @@ function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp) {
       zo = zo c; zws = 0; zbw = 1; zlw = ""
       if (t == "W" && SW[SN] == "s") { SW[SN] = "p"; continue }
       if (pv != "" && index("?*+@!", pv)) { shpush("E", ""); zbw = 0; zcp = 0; continue }
-      if (pv == "=" || pv == "<" || pv == ">" || zcp) { shpush("G", ""); zcp = 1; continue }
+      if (pv == "=" || pv == "<" || pv == ">" || zcp) { shpush("G", (pv == "=" || pv == "<" || pv == ">") ? "" : "s"); zcp = 1; continue }
       SP[SN]++; zcp = 0; continue
     }
     if (c == ")") {
@@ -330,6 +331,7 @@ function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp) {
       zo = zo substr(line, i, j + 1); i += j; SW[SN] = "s"; zws = 0; zbw = 1; zcp = 0; zlw = ""; continue
     }
     if (c == ";" || c == "&" || c == "|") { zo = zo c; zws = 0; zbw = 1; zlw = ""; if (!ip && t != "K") zcp = 1; continue }
+    if (c == "<" && !ip && substr(line, i, 2) == "<<" && substr(line, i, 3) != "<<<" && (i == 1 || substr(line, i - 1, 1) != "<")) { zh = 1; zhm = SN }
     if (c == "<" || c == ">") { zo = zo (ip ? nl(c) : c); zws = 0; zbw = 1; continue }
     if (!zbw) { zo = zo c; zws = 0; zcp = 0; continue }
     w = wordat(line, i); nx = substr(line, i + length(w), 1)
@@ -337,7 +339,9 @@ function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp) {
     zo = zo w; i += length(w) - 1; zws = 0; zbw = 0
     nc = 0
     if (kw) {
-      if (zcp && w == "[[") shpush("K", "")
+      # $( )・( ) の中の function は要目視（中の case を追わず、パターンの ) で枠を閉じ損ね得る）
+      if (zcp && w == "function") { for (j = 1; j <= SN; j++) if (SK[j] == "C" || SK[j] == "G") { mq = 1; break } }
+      else if (zcp && w == "[[") shpush("K", "")
       else if (zcp && w == "case") shpush("W", "i")
       else if (t == "W" && SW[SN] == "i" && w == "in") SW[SN] = "s"
       else if (t == "W" && w == "esac" && (SW[SN] == "s" || (SW[SN] == "c" && zcp))) shpop()
@@ -346,6 +350,7 @@ function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp) {
     }
     zcp = nc; zlw = w
   }
+  if (zh && SN < zhm) zhm = SN
   for (j = 1; j <= SN; j++) if (SK[j] == "E" || SK[j] == "X") { mq = 1; break }
   if (zlu) mq = 1
   return zo
@@ -381,11 +386,25 @@ function hdscan(h,  w, nx, q, t, nh) {
 # コード行の後続追跡（引用符・ヒアドキュメント・バッククォート）。継続行（V）にも同じ追跡を適用する。
 # sh は shscan() の照合用の行で探す。判定不能の行は、見つからなければ生の行でも探す（見落とすより偽の開始を許す）。
 # 引用符の内側で終わる行（openq）は要目視にする。sh だけは、状態機械の読みが openq と合う行を除く（shqok()）。
+# ヒアドキュメントを始めた行で << より後ろに開いた枠が行末に残れば、本文の始まる行が bash とずれるので要目視にする（hdlate()）。
 function trk(line,  h, oq) {
   oq = openq(line)
-  if (sh) { h = shscan(line); if (!hdscan(h) && zlu) hdscan(line); if (!shqok(line, oq) && oq) mq = 1 }
+  if (sh) {
+    h = shscan(line); if (!hdscan(h) && zlu) hdscan(line)
+    if (hd != "" && hdlate()) mq = 1
+    if (!shqok(line, oq) && oq) mq = 1
+  }
   else if (oq) mq = 1
   if (tick && ticks(line) % 2 == 1) bt = 1
+}
+# sh: ヒアドキュメントを始めた行で、<< を通ってから行末までの最も浅い位置（zhm）より上に、語の中の枠
+# （引用符・$( )・${ }・バッククォート・<( )・x=( )・extglob・算術）が残れば 1。bash はその枠を閉じてから本文に入るが、
+# 状態機械は次の行から本文として読む。case（W）・[[（K）・コマンドの位置の ( )（G の "s"）は次の行から本文になるので数えない。
+# << を見ていなければ 1。
+function hdlate(  j) {
+  if (!zh) return 1
+  for (j = zhm + 1; j <= SN; j++) if (index("QSDBPCGEX", SK[j]) && !(SK[j] == "G" && SW[j] == "s")) return 1
+  return 0
 }
 # sh: 引用符の枠を行をまたいで持ち越す読みが openq と合えば 1。合う行の中の行は V で strip に残り、変更は照合で見つかる。
 # 行頭に枠が無ければ行全体を、行頭の枠が途中で閉じればその後ろを openq で読み、行末に枠が残るかと比べる。
