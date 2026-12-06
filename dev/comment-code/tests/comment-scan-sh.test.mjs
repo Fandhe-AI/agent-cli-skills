@@ -127,30 +127,32 @@ const MLQ = [
 ]
 // 要目視（hint 1）を残す形。openq と状態機械が食い違う行・判定不能の行と、
 // bash がコメントと読む # を状態機械も openq も文字と読む形（両方が同じ向きに誤る。引用符の内外が反転し得る）。
+// 3 つ目は hint。一度合わない行があると（qbad）、以降は openq が真の行をすべて出す。
 const MLQ_KEEP = [
-  ["食い違い: $'…' の中の \\'（openq は開いたと読み、状態機械は閉じたと読む）", "echo $'it\\'s'\n"],
-  ["判定不能の行で開く（\"${y:-'…）", "x=\"${y:-'a\n# in\n'}\"\n"],
-  ["メタ文字の直後の #（;#）に ' がある", "echo a;# don't\nx='\n# in\n'\necho b;# don't\n"],
-  ["$' のある行の行末コメントに ' がある", "echo $'a' # it's\nx='\n# in\n'\necho $'b' # it's\n"],
-  ["$( の直後の # に ' がある", "x=$(# it's\necho a\n)\ny='\n# in\n'\n"],
+  ["食い違い: $'…' の中の \\'（openq は開いたと読み、状態機械は閉じたと読む）", "echo $'it\\'s'\n", '1:1\n'],
+  ["判定不能の行で開く（\"${y:-'…）", "x=\"${y:-'a\n# in\n'}\"\n", '1:1,3\n'],
+  ["メタ文字の直後の #（;#）に ' がある", "echo a;# don't\nx='\n# in\n'\necho b;# don't\n", '1:1,2,4,5\n'],
+  ["$' のある行の行末コメントに ' がある", "echo $'a' # it's\nx='\n# in\n'\necho $'b' # it's\n", '1:2,4\n'],
+  ["$( の直後の # に ' がある", "x=$(# it's\necho a\n)\ny='\n# in\n'\n", '1:1,4,6\n'],
   // 生成器の例: 1 行目でずれた後、openq に見えないバッククォートの中で閉じ、ずれたまま別の行で読みが合う。ずれた後は外さない（qbad）
-  ["ずれた後に読みが合う行（$' の行・バッククォート）", "echo $'a' # it's\nx=`echo 'a\n# in\n'`\nx=1;# it's\n"],
-  ...["'", '"'].map((q) => [`ヒアドキュメントの開始行が ${q} の内側で終わる`, `cat <<EOF ${q}a\nb${q}\nbody\nEOF\ny='\n# in\n'\nx=1 # it's\n`]),
+  ["ずれた後に読みが合う行（$' の行・バッククォート）", "echo $'a' # it's\nx=`echo 'a\n# in\n'`\nx=1;# it's\n", '1:4,5\n'],
+  ...["'", '"'].map((q) => [`ヒアドキュメントの開始行が ${q} の内側で終わる`, `cat <<EOF ${q}a\nb${q}\nbody\nEOF\ny='\n# in\n'\nx=1 # it's\n`, '1:1,5,7\n']),
 ]
 // ヒアドキュメントの開始行で、<< より後ろに開いた枠（引用符・$( )・${ }・バッククォート・<( )）が行末に残る形。
 // bash は枠を閉じてから本文に入るが、状態機械は次の行から本文として読み、本物の本文（# in）を落とす。要目視（hint 1）にする。
+// 3 つ目は hint。引用符で終わる開始行は以降の openq と合わなくなり（qbad）、閉じる 3 行目も出る。
 const HD_LATE = [
-  ['"$(', 'cat <<EOH "$(echo a\nEOH\nb)"\n# in\nEOH\n'],
-  ['"${x:-$(', 'cat <<EOH "${x:-$(echo a\nEOH\nb)}"\n# in\nEOH\n'],
-  ['"`', 'cat <<EOH "`echo a\nEOH\nb`"\n# in\nEOH\n'],
-  ['"$(echo $(', 'cat <<EOH "$(echo $(echo a\nEOH\nb))"\n# in\nEOH\n'],
-  ['$(', 'cat <<EOH $(echo a\nEOH\nb)\n# in\nEOH\n'],
-  ['${x:-$(', 'cat <<EOH ${x:-$(echo a\nEOH\nb)}\n# in\nEOH\n'],
-  ['`', 'cat <<EOH `echo a\nEOH\nb`\n# in\nEOH\n'],
-  ['$(echo $(', 'cat <<EOH $(echo $(echo a\nEOH\nb))\n# in\nEOH\n'],
-  ['<(', 'cat <<EOH <(echo a\nEOH\nb)\n# in\nEOH\n'],
-  ['"（引用符だけ）', 'cat <<EOH "a\nEOH\nb"\n# in\nEOH\n'],
-  ['$( を閉じてから開く', 'x=$(cat <<EOH) "a\nEOH\nb"\n# in\nEOH\n'],
+  ['"$(', 'cat <<EOH "$(echo a\nEOH\nb)"\n# in\nEOH\n', '1:1\n'],
+  ['"${x:-$(', 'cat <<EOH "${x:-$(echo a\nEOH\nb)}"\n# in\nEOH\n', '1:1\n'],
+  ['"`', 'cat <<EOH "`echo a\nEOH\nb`"\n# in\nEOH\n', '1:1\n'],
+  ['"$(echo $(', 'cat <<EOH "$(echo $(echo a\nEOH\nb))"\n# in\nEOH\n', '1:1\n'],
+  ['$(', 'cat <<EOH $(echo a\nEOH\nb)\n# in\nEOH\n', '1:1\n'],
+  ['${x:-$(', 'cat <<EOH ${x:-$(echo a\nEOH\nb)}\n# in\nEOH\n', '1:1\n'],
+  ['`', 'cat <<EOH `echo a\nEOH\nb`\n# in\nEOH\n', '1:1\n'],
+  ['$(echo $(', 'cat <<EOH $(echo $(echo a\nEOH\nb))\n# in\nEOH\n', '1:1\n'],
+  ['<(', 'cat <<EOH <(echo a\nEOH\nb)\n# in\nEOH\n', '1:1\n'],
+  ['"（引用符だけ）', 'cat <<EOH "a\nEOH\nb"\n# in\nEOH\n', '1:1,3\n'],
+  ['$( を閉じてから開く', 'x=$(cat <<EOH) "a\nEOH\nb"\n# in\nEOH\n', '1:1,3\n'],
 ]
 // << と同じ枠の中で次の行へ進む形は、本文が次の行から始まる。今までどおり本文を残し、hint は空。
 const HD_SAME = [
@@ -206,7 +208,7 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
         it('曖昧な (( の 2 行後でも固着しない。その行は hint 1', () => {
           const input = `(( x = 1 +\n2 ))\n# c1\n${PROBE}`
           assert.equal(strip(input), `(( x = 1 +\n2 ))\n${TAIL}`)
-          assert.equal(hint(input), '1\n')
+          assert.equal(hint(input), '1:1\n')
         })
         it('case の行末コメントは、コメントとして切る（#1101 の許容類型の精度向上）', () => {
           assert.equal(strip(`case $x in a) echo # 1 << k\n# c1\n${PROBE}`), `case $x in a) echo # 1 << k\n${TAIL}`)
@@ -214,7 +216,7 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
         it('持ち越した extglob の中の行頭 # は行ごとコメントにせず、本文を残す。hint は 1', () => {
           const input = 'echo !(a|\n#c) <<EOF\n# in\nEOF\n# c\ny\n'
           assert.equal(strip(input), 'echo !(a|\n#c) <<EOF\n# in\nEOF\ny\n')
-          assert.equal(hint(input), '1\n')
+          assert.equal(hint(input), '1:1\n')
         })
       })
 
@@ -222,10 +224,10 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
         it('実例: バッククォートの行の後の `echo @(a|` の次の行頭 # は、本文を落とさず hint 1', () => {
           const input = 'echo "`date`"\necho @(a|\n#c) <<EOF\n# in\nEOF\n# c\ny\n'
           assert.ok(strip(input).includes('\n# in\nEOF\n'))
-          assert.equal(hint(input), '1\n')
+          assert.equal(hint(input), '1:2\n')
         })
         it('対照: 前の行にバッククォートが無い同じ形も hint 1（#1101 の許容類型）', () => {
-          assert.equal(hint('echo a\necho @(a|\n#c) <<EOF\n# in\nEOF\n# c\ny\n'), '1\n')
+          assert.equal(hint('echo a\necho @(a|\n#c) <<EOF\n# in\nEOF\n# c\ny\n'), '1:2\n')
         })
       })
 
@@ -245,7 +247,7 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
           }
         })
         it('ファイル末尾で引用符が開いたままなら hint 1', () => {
-          assert.equal(hint(`x="a\n# c1\n${PROBE}`), '1\n')
+          assert.equal(hint(`x="a\n# c1\n${PROBE}`), '1:1\n')
         })
       })
 
@@ -266,16 +268,17 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
         })
         it('複数行の [[ ]] の深さ 0 の # はコメント。括弧の中の # は文字で、その行は hint 1', () => {
           assert.equal(strip('[[ a == b &&\n# c1\n  c == d ]]\n# c2\ny\n'), '[[ a == b &&\n  c == d ]]\ny\n')
-          assert.equal(hint('[[ a =~ ( #|a) ]]\n'), '1\n')
+          assert.equal(hint('[[ a =~ ( #|a) ]]\n'), '1:1\n')
         })
-        it('開いたままの枠でファイルが終わると hint 1。閉じていれば出さない', () => {
-          assert.equal(hint('x=$(\necho a\n'), '1\n')
-          assert.equal(hint('echo @(a|\n'), '1\n')
+        it('開いたままの枠でファイルが終わると hint 1（行は最も外側の枠が開いた行）。閉じていれば出さない', () => {
+          assert.equal(hint('x=$(\necho a\n'), '1:1\n')
+          assert.equal(hint('echo a\nx="$(\necho a\n'), '1:2\n')
+          assert.equal(hint('echo @(a|\n'), '1:1\n')
           assert.equal(hint('x=$(\necho a\n)\n'), '')
         })
         it('対応の無い ) の行は hint 1。その次の行からは通常どおり追う', () => {
           const input = 'echo a)\n# c1\n' + PROBE
-          assert.equal(hint(input), '1\n')
+          assert.equal(hint(input), '1:1\n')
           assert.equal(strip(input), 'echo a)\n' + TAIL)
         })
         it('偶数個の \\ の後の行末 \\ は継続ではない（次の行頭の # はコメント）', () => {
@@ -296,16 +299,16 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
         it('引用符の外のコメントは落とす', () => {
           assert.equal(strip("x='\n# in\n'\n# out\ny=1\n"), "x='\n# in\n'\ny=1\n")
         })
-        for (const [name, input] of MLQ_KEEP) {
-          it(`${name}: hint 1`, () => assert.equal(hint(input), '1\n'))
+        for (const [name, input, expHint] of MLQ_KEEP) {
+          it(`${name}: hint 1`, () => assert.equal(hint(input), expHint))
         }
-        it('ファイル末尾で閉じない引用符は hint 1', () => assert.equal(hint("x='\n# in\n"), '1\n'))
+        it('ファイル末尾で閉じない引用符は hint 1', () => assert.equal(hint("x='\n# in\n"), '1:1\n'))
       })
 
       describe('ヒアドキュメントの開始行で、<< より後ろの枠が行末に残る（要目視を外さない）', () => {
-        for (const [name, input] of HD_LATE) it(`${name}: hint 1`, () => assert.equal(hint(input), '1\n'))
+        for (const [name, input, expHint] of HD_LATE) it(`${name}: hint 1`, () => assert.equal(hint(input), expHint))
         for (const input of FN_CASE) {
-          it(`function の中の case（${JSON.stringify(input.split('\n')[0])}）: hint 1`, () => assert.equal(hint(input), '1\n'))
+          it(`function の中の case（${JSON.stringify(input.split('\n')[0])}）: hint 1`, () => assert.equal(hint(input), '1:1\n'))
         }
         for (const [name, input] of HD_SAME) {
           it(`${name}: 本文を strip に残し、hint は空`, () => {
