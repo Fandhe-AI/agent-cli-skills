@@ -619,6 +619,56 @@ const pS=fw(SV('aggregateChecks'))
 
 const $8=pS.length?JSON.stringify(pS):''
 
+
+
+const Dq= /^[\t\v\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]|[\t\v\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]$/
+const IV=(c)=>we(c)&& !Dq.test(c)&&Uc.test(c)&& !/[\u2028\u2029]/.test(c)
+
+const gZ=(a,n)=>(a.endsWith(' / *')?n.startsWith(`${a.slice(0, -4)} / `):n===a)
+function Ly(a,b){
+if(a==null)return[]
+if(!Array.isArray(a)){
+throw new Error('args.coveredChecks は配列で指定すること（例: {"coveredChecks": [{"gate": {"app": "github-actions", "context": "ai-review / ai-review-gate"}, "covers": ["ai-review / codex / *"]}]}。使わないなら未指定にする）')
+}
+if(a.length>5)throw new Error(`args.coveredChecks の要素数が多すぎる（最大 5 件）: ${a.length}`)
+const c=[]
+for(const v of a){
+const g=v&&typeof v==='object'&& !Array.isArray(v)?v.gate:undefined
+if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!=='covers,gate'
+|| !g||typeof g!=='object'||Array.isArray(g)||Object.keys(g).sort().join(',')!=='app,context'){
+throw new Error('args.coveredChecks の要素は {"gate": {"app": "<App slug>", "context": "<required の集約 gate>"}, "covers": ["<context>", "<名前空間> / <名前> / *", …]} のキーだけで指定すること')
+}
+if(!we(g.app)|| !I3.test(g.app))throw new Error(`args.coveredChecks の gate.app が GitHub App slug の形式ではない: ${String(g.app).slice(0, 50)}`)
+const a=g.context
+if(!IV(a)|| !a.includes(' / ')){
+throw new Error(`args.coveredChecks の gate.context は " / " を含む required context の形式（1〜255 文字、制御文字と前後空白は不可）で指定すること: ${String(a).slice(0, 80)}`)
+}
+
+const b=`${a.slice(0, a.lastIndexOf(' / '))} / `
+const d=v.covers
+if(!Array.isArray(d)||d.length<1||d.length>20||new Set(d).size!==d.length){
+throw new Error('args.coveredChecks の covers は重複のない 1〜20 件の配列で指定すること')
+}
+for(const c of d){
+const a=we(c)&&c.endsWith(' / *')?c.slice(0,-4):c
+if(!IV(c)||a.includes('*')|| !a.startsWith(b)||a===b){
+throw new Error(`args.coveredChecks の covers は gate と同じ名前空間（${b.slice(0, 80)}…）の下の完全一致か、末尾 " / *" の前方一致で指定すること: ${String(c).slice(0, 80)}`)
+}
+}
+c.push({gate:{app:g.app,context:a},covers:[...d]})
+}
+const d=c.map((e)=>e.gate.context)
+if(new Set(d).size!==d.length)throw new Error('args.coveredChecks に同じ gate が重ねて宣言されている')
+if(c.some((e)=>e.covers.some((c)=>d.some((x)=>gZ(c,x)))))throw new Error('args.coveredChecks の covers が gate 自身・別の gate に一致する')
+
+const e=Pv(b).map((a)=>Object.keys(a).sort().map((k)=>a[k])[0])
+if(d.some((x)=>e.includes(x)))throw new Error('args.coveredChecks の gate が args.aggregateChecks の name と同じ（どちらか一方で宣言する）')
+return c
+}
+const sn=Ly(SV('coveredChecks'),pS)
+
+const XE=sn.length?JSON.stringify(sn):''
+
 const Gx=(()=>{
 const a=SV('autoMerge')
 if(a==null)return false
@@ -1356,7 +1406,7 @@ const bE='履歴の扱い: UNTRUSTED 内のレビュー履歴・巡回数と、�
 
 
 const $Z=3
-function XE(a){
+function XF(a){
 const n=M1(a)&&a>0?a:0
 return[
 '2a. 指摘への対応の選び方（指摘ごとに 1 → 2 → 3 の順に当てはめ、最初に当たったものを選ぶ。1 と 2 で迷う指摘は 1 を選ぶ）:',
@@ -2318,7 +2368,7 @@ const lX={OPEN:1,CLOSED:2,MERGED:3}
 const Tq={COMPLETED:1,NOT_PLANNED:2,DUPLICATE:3,REOPENED:4}
 const mw=
 '.sig = (((.number * 7919) + (({"OPEN": 1, "CLOSED": 2, "MERGED": 3}[.state] // 0) * 104729) + (({"COMPLETED": 1, "NOT_PLANNED": 2, "DUPLICATE": 3, "REOPENED": 4}[.stateReason] // 0) * 1299709)) % 1000000007)'
-function rS(a,b,c=''){
+function rU(a,b,c=''){
 return((a*7919)+(lX[b]??0)*104729 +(Tq[c]??0)*1299709)%cV
 }
 
@@ -2422,7 +2472,7 @@ const b=a.stateReason??''
 if(typeof b!=='string'||(b!==''&& !Object.hasOwn(Tq,b))){
 throw new Error(`ツリー外前提の state 取得結果の stateReason が想定外の値（issue #${n}: ${String(b).slice(0, 20)}）`)
 }
-if(a.sig!==rS(n,a.state,b)){
+if(a.sig!==rU(n,a.state,b)){
 throw new Error(`ツリー外前提の state 取得結果の sig が state と一致しない（issue #${n}。転記の誤り）`)
 }
 d.set(n,a.state)
@@ -4237,21 +4287,21 @@ return''
 
 
 const aG={
-'measure-residual-bytes.sh':'de446389ed692912ab1edd325b36935121a289d316ff5fd7bbe70cfa565ba46f',
-'measure-free-disk.sh':'630093b6262ff5a4cccbbaefce8ae378036db962b02bef191eb2aa8ebe445736',
-'measure-rate-limit.sh':'119cddc748b470a161cfaf8517d4fa071a86e9fb5257a516e803b02fc1d7e991',
-'observe-pr.sh':'36f07b023c2dc1692e0b74d513c40c7308db6677848b6df2b5cd77088839fcb1',
-'base-merge.sh':'479cdd1f0d1d2ebd1644c517428db592a448fdc03bd2be8a41b551c40d99cab8',
-'pr-push.sh':'9601433fd3aadd09d566193dae7e8dd2884b7ca85af622b5b9d2e63b73516cd0',
-'reply-resolve.sh':'171efce93669f8436a08826158017a8ab974ab5108988f46f28c6fead4b803ed',
-'state.sh':'6acc21eb021c8ae304a7d3e7c1972f2484f1b8665aa582b4891964d369779700',
-'merge-gate.sh':'dd24989ce2707fc21e492061c4a947961d1c477d387e97b483660d82f93b27ed',
-'worktree-remove.sh':'541e3fe694735b9ef729d7a64645ce4ea192d4a3fbd0b7e5d5546fa6fa414262',
-'recover-prep.sh':'d02c9a506d845a889e42f6ed799817b8b3999010d56522a8bccfd3bca2763457',
-'fetch-tree.sh':'0c3171dd4a30b02a619c3379a8d3b4a86c1bb22223e0532e69e99fdb72f52530',
-'declared-deps.sh':'09388b50807cf44e431549c4eef369ea3b61b795bcf50e7170af4a6e70468680',
-'repo-scan.sh':'c238481767cd52736039d1764d1189ca3d071cccadaf311c1957494097749ca5',
-'human-result.sh':'9d4c07e5be99f95ac628c5cc4057c0541e2427226f8857c780eea04d0bc65d46',
+'measure-residual-bytes.sh':'eb06b50891c5121bf42be7c614876132474b22f3c7edf5c02377d4dc79c35fff',
+'measure-free-disk.sh':'ab723f7ca0eb1741f01844e6224166052ab666667fa8fa20ed8495f3ff236142',
+'measure-rate-limit.sh':'226c6b9e98de824fabd4cbd200ccc5672d8e8c2b2df68399d218546edfda82e9',
+'observe-pr.sh':'403312c61751cb5eb8cbe78f601606ba00f0819f54fe357a82b027b49ec05763',
+'base-merge.sh':'7292ccb8922b3671c43692a0b9631d20f041865d370c871014f2193fd1208d07',
+'pr-push.sh':'48601a6143c1fe45061f22d5a9891823f89f673093f69c45648f937fd195b347',
+'reply-resolve.sh':'f46bee25eedfc7457ed97564406064fae161d34f5d14270c547b67c363fc4679',
+'state.sh':'106ce9180faa41570428891ec6750c14b66929aa80e0749a9dbe62afd015c0ea',
+'merge-gate.sh':'3da9335153a5c58b852067bc775a0ac178ec63676bac7d8a31c938260247af84',
+'worktree-remove.sh':'91da2eac19fe1ac49127baa8c39763add9af1209dfd93b8e927494daba144efe',
+'recover-prep.sh':'f9956a42357cc7dc1f6343b81deb3d57042e02c32c48f2e5968cb1af4dc02767',
+'fetch-tree.sh':'84596e597b6d3b47cfc5cbfeb36a221e6bf7a486f8f9d4f2270b149cb756efb3',
+'declared-deps.sh':'7d12b76d759ea2eee9b4af6b7ca0fedbe552b3e5c9100ffd899a99608964cc73',
+'repo-scan.sh':'800283602b26cf80da5d095628c244aa8adfff41716fd08785e7c4e752e3d884',
+'human-result.sh':'5732c444a6eb2a0633209a0992a517db7eb655fa32ff950174eeee849242b7d5',
 }
 
 
@@ -5727,6 +5777,8 @@ if(f.mode==='added-files')a.push((f.peers??[]).join(','))
 if(f.mode==='policy-paths')a.push((f.allow??[]).join(','))
 if(f.mode==='fix-overlap')a.push(f.from)
 if(f.mode==='optin-record')a.push(String(f.optinCommands.length), ...f.optinCommands)
+
+if(f.covered!==undefined)a.push(f.covered)
 return a.join('\n')
 }
 
@@ -5745,6 +5797,9 @@ throw new Error('observeCommand: peers の形式が不正')
 if(f.allow!==undefined&&(!Array.isArray(f.allow)||de(f.allow).length!==f.allow.length))throw new Error('observeCommand: allow の形式が不正')
 if(f.from!==undefined&&xa(f.from)!==f.from)throw new Error('observeCommand: from の形式が不正')
 if(f.mode==='fix-overlap'&&f.from===undefined)throw new Error('observeCommand: fix-overlap には from が必要')
+if(f.covered!==undefined&&(f.covered!==XE||f.covered===''|| !((f.mode==='checks'&&f.until==='settled')||f.mode==='failed-checks'))){
+throw new Error('observeCommand: covered は args.coveredChecks の宣言を checks --until settled と failed-checks にだけ渡す')
+}
 if(f.optinCommands!==undefined&&(!Array.isArray(f.optinCommands)||f.optinCommands.length<1||f.optinCommands.length>lZ||new Set(f.optinCommands).size!==f.optinCommands.length|| !f.optinCommands.every((c)=>we(c)&&Qr.test(c)))){
 throw new Error('observeCommand: optinCommands の形式が不正')
 }
@@ -5763,6 +5818,7 @@ f.peers!==undefined&&f.peers.length>0?` --peers ${f.peers.join(',')}`:'',
 f.allow!==undefined&&f.allow.length>0?` --allow ${f.allow.join(',')}`:'',
 f.from!==undefined?` --from ${f.from}`:'',
 f.optinCommands!==undefined?f.optinCommands.map((c)=>` --optin-cmd ${e_(c)}`).join(''):'',
+f.covered!==undefined?` --covered ${e_(f.covered)}`:'',
 b>0?(f.mode==='pr'?' --wait':` --wait --attempt ${b}`):'',
 ].join('')
 
@@ -6110,8 +6166,10 @@ return`PR #${a} で失敗したチェック（${b.checks.join(', ')}）は、前
 return`PR #${a} で失敗したチェック（${b.checks.join(', ')}）は、このランと前のランで合わせて ${b.prs.length} 件の PR（${aJ(b.prs)}）で落ちている。base 側の失敗とみて、fix を起動せず停止した（fix の回数は使わない。このランの新規着手も控える）。`
 +`base（${I$}）の CI を直してから同じ args で再実行する。PR ごとの変更による失敗なら args.baseRedGate を false にして（指定しなくてもよい）再実行する`
 }
+
+const rS=()=>(XE!==''?{covered:XE}:{})
 const Rc=(a,b)=>
-z6(a,{mode:'failed-checks',pr:b},'failed-checks','CI の不合格のチェック',lc,(a,n,b)=>q0(a,n,b))
+z6(a,{mode:'failed-checks',pr:b, ...rS()},'failed-checks','CI の不合格のチェック',lc,(a,n,b)=>q0(a,n,b))
 
 
 
@@ -6247,7 +6305,7 @@ m
 
 `1c. state が OPEN の場合のみ判定する: mergeable が "CONFLICTING" なら、PR は base とコンフリクトしており test merge commit が作られないため pull_request トリガーの CI check-run が構造的に起動しない（待っても収束しない）。手順 3 の完了待ちへは進まず、先に手順 5 の reviewThreads 走査（件数と内容の取得）を実行して未解決スレッドがあれば unresolvedComments 配列に載せたうえで state: conflicting を返す（品質問題ではないため fix 予算を消費しない base 取り込み専用エージェントへ回る）。summary には「mergeable: CONFLICTING（実測値）。base 取り込みとコンフリクト解消が必要。コンフリクト PR は pull_request トリガー CI が起動しない」と書く。mergeable が "UNKNOWN" の場合は GitHub 側の算出待ちのため、次のコマンドで再取得する（25 秒間隔で最大 4 回観測する。再取得のたびに state と mergeable の両方を確認する。state が OPEN でなくなっていれば手順 1 の該当分岐に従う。リトライの途中で state が OPEN のまま mergeable が "CONFLICTING" に確定した場合は、それ以上リトライせず本手順冒頭の CONFLICTING 経路 — reviewThreads 走査を先に行ったうえで state: conflicting — へ回す）:\n   ${n(1)}\n   outcome が pending（上限まで、または壁時計で確定できなかった = state が空・bound が -1 を含む。state が空は OPEN でなくなったとは扱わない）なら UNKNOWN のまま通常フロー（手順 2）へ進む（UNKNOWN を CONFLICTING と扱って fix 予算を空費しない）。`,
 `2. 手順 1 で取得した HEAD sha に対するチェック総数を次のコマンドで取得する（Issue #479 / #480）。payload.total は check-run 件数（checkRuns）と commit status 件数（statuses）の合計（gh pr checks・merge-exec と同じ集計定義。commit status のみを発行する CI でも 0 件と誤判定しないため）:\n   ${l({ mode: 'checks' })}\n   err が 0 の場合のみ total を確定値として扱い checksTotal として返却に含める。err が 1（どちらか一方でも取得失敗）の場合は取得失敗として扱い、取得失敗時は checksTotal を省略し、0 を返してはならない（0 件と同一視すると、実際にはチェックが動いている PR をコンフリクト扱いへ落としてしまう）。返却の checksObservation には、--until を持たない checks コマンド（この手順と手順 3e の待機つき）の最後の標準出力を観測値のまま転記する（手順 3 の --until settled の出力は転記しない。通らなければホストは checksTotal を採用しない）。確定値が 0 件なら手順 3 へは進まず、直ちに手順 3e（有界待機 + mergeable 再判定）へ直行する（コンフリクト PR は test merge commit が作られず pull_request トリガの check-run が構造的に 0 件のままになるため、待っても収束しない）。確定値が 1 件以上の場合、および取得に失敗した場合は手順 3 へ進む（取得失敗は 0 件扱いにせず、手順 3 の件数に委ねる）。`,
-`3. CI の完了を待つ（gh pr checks --watch は使わない）。次のコマンドは HEAD sha の check-run と commit status を全件読み、payload の passed（合格）・pending（未完了）・failed（不合格。failure / cancelled / timed_out 等と未知の結論）・total の件数を返す。pending が 0 件になれば met（失敗があっても全チェックの完了を待つ）:\n   ${l({ mode: 'checks', until: 'settled' }, 1)}\n   outcome が pending の間は --attempt を 1 増やして同じコマンドを再実行する（最大 ${Je} 回 = およそ 40 分。上限はスクリプトが強制し、exhausted は待機上限で再実行しない）。以降の判断は最後の封筒の件数だけを根拠にする（「待った」だけでは合格にしない。合否の判定に gh pr checks の出力やチェック名は使わない。失敗の原因調査だけは手順 3c の gh run を使う）。3e・3g・7・返却は次の観測状態の表だけを根拠とし、判定は状態 2 → 3 → 1 の順に最初に当たる 1 つへ確定する（3 状態は排他）:`,
+`3. CI の完了を待つ（gh pr checks --watch は使わない）。次のコマンドは HEAD sha の check-run と commit status を全件読み、payload の passed（合格）・pending（未完了）・failed（不合格。failure / cancelled / timed_out 等と未知の結論）・total の件数を返す。pending が 0 件になれば met（失敗があっても全チェックの完了を待つ）${XE !== '' ? '。args.coveredChecks の宣言を渡しており、宣言した集約 gate が success のときは、それが代表する check-run をスクリプトが件数に入れない（gate が未完了・失敗なら入れる）' : ''}:\n   ${l({ mode: 'checks', until: 'settled', ...rS() }, 1)}\n   outcome が pending の間は --attempt を 1 増やして同じコマンドを再実行する（最大 ${Je} 回 = およそ 40 分。上限はスクリプトが強制し、exhausted は待機上限で再実行しない）。以降の判断は最後の封筒の件数だけを根拠にする（「待った」だけでは合格にしない。合否の判定に gh pr checks の出力やチェック名は使わない。失敗の原因調査だけは手順 3c の gh run を使う）。3e・3g・7・返却は次の観測状態の表だけを根拠とし、判定は状態 2 → 3 → 1 の順に最初に当たる 1 つへ確定する（3 状態は排他）:`,
 '   - 状態 2「確定 0 件」: 手順 2 確定値が 0（手順 3 のコマンドは実行しない）、または手順 2 取得失敗で手順 3 のコマンドが met かつ total 0 → 手順 3e。',
 '   - 状態 3「不整合・取得不能」（状態 2 に当たらない場合のみ）: 手順 3 のコマンドが取得不能（outcome が error・非 0 終了・JSON なし、または headSha が空のまま exhausted）、または手順 2 確定値が 1 件以上なのに手順 3 が met で total 0 → a・b を満たしたとみなさず、緑にも 0 件にも倒さない。30 秒間隔で最大 3 回、手順 2 の集計と手順 3 のコマンド（--attempt は直前と同じ値）を取り直して状態を判定し直し、状態 1 / 2 に戻れば該当の行き先へ合流する。3 回後も状態 3 なら '+jy+' を返す（ready・timeout・手順 3e に倒さない）。summary は件数のみ、checksTotal は手順 2 の確定値があるときだけ載せ 0 は返さない。',
 '   - 状態 1「整合」: 状態 2・3 のいずれにも当たらない場合 = 手順 3 のコマンドが met で total 1 以上、または exhausted（headSha あり = pending が残ったまま待機上限）→ a・b を件数で検証し、手順 3g（autoMerge ラン）または手順 4 へ進む。総数（checksTotal・timeout に載せる値）は手順 2 の確定値、取得失敗なら手順 3 の total。exhausted の規則（exhausted の扱いの唯一の定義。b・3e はこれを参照し、重ねて定めない）: failed が 1 件以上なら timeout ではなく c の needs-fix を優先し（失敗は待っても直らず、fix が push すれば CI は起動し直すため。summary に pending が残ったことも書く）、failed が 0 件のときだけ state: timeout とする。3e → 手順 3 の往復後の exhausted も同じ規則に従う。',
@@ -6292,7 +6350,10 @@ return b.length?JSON.stringify(b.map((e)=>({app:e.app,contexts:e.contexts}))):''
 }
 
 function U6(a,b,c){
-const d=Jk!==''||$8!==''?[Jk, ...($8!==''?[$8]:[])]:[]
+
+const d=Jk!==''||$8!==''||XE!==''
+?[Jk, ...($8!==''||XE!==''?[$8]:[]), ...(XE!==''?[XE]:[])]
+:[]
 return['merge-gate',String(a),$X,I$,b,c, ...d].join('\n')
 }
 function cx(a,b,c,d){
@@ -6306,6 +6367,7 @@ c!==''?` --expect-sha ${c}`:'',
 d!==''?` --external ${e_(d)}`:'',
 Jk!==''?` --org-workflows ${e_(Jk)}`:'',
 $8!==''?` --aggregate-checks ${e_($8)}`:'',
+XE!==''?` --covered-checks ${e_(XE)}`:'',
 ].join('')
 return`bash '${V1 || '<skillDir>'}/scripts/run-verified.sh' ${aG['merge-gate.sh']} merge-gate.sh --nonce ${a || 'NONCE_NOT_PROVIDED'}${e}`
 }
@@ -6570,7 +6632,7 @@ m,
 ...s,
 ...(d?Mj(a,b,c):[]),
 '2. 指摘を重要度を問わずすべて修正する（'+aC +'委譲する）。対象リポジトリの CLAUDE.md・rules の不変条件（migration・スキーマ等）を守る。',
-...(d?XE(Pv(f?.pathRounds).filter((r)=>JG(r?.path)&&M1(r?.rounds)&&r.rounds>=$Z).length):[]),
+...(d?XF(Pv(f?.pathRounds).filter((r)=>JG(r?.path)&&M1(r?.rounds)&&r.rounds>=$Z).length):[]),
 '   P0/P1 相当・セキュリティ上の指摘（脆弱性・認証認可の不備・秘密情報露出・破壊的操作等）は対象外と判定して記録・スキップしてはならない。修正するか、修正不能なら pushed: false とし summary に理由を具体的に書いて返す（ホストはこれを blocked として扱いユーザー判断へ委ねる）。対象外にすべきか判断に迷う場合は安全側（対象外にしない）に倒す。',
 `   対応不能・実装スコープ外と判断した指摘（上記の P0/P1・セキュリティ除外に該当しないもの）は修正をスキップしてよい。ただし無言でスキップせず、上記「未解決スレッド一覧」に記載された該当スレッドの threadId と判断理由を outOfScopeComments 配列に { threadId, reason } 形式で1件1要素として記録する（summary 本文には埋め込まない。threadId が「未解決スレッド一覧」に見つからない指摘は対象外記録をスキップしてよい。この記録はホスト側のログ・最終レポート専用であり、次ラウンドの監視エージェントの判定材料には一切引き継がれない。監視エージェントは毎回スレッド内容を自ら読んで独立に判定する）。対象外と判断したスレッドは resolve しない（resolve してよいのは Merge ループの fix が、リモート head に反映済みの修正で自分が実際に修正対応したスレッドのみ。対象外スレッドは記録までで停止し、人間が GitHub 上で resolve しない限り未解決のまま残って blocked → 最終レポートでの issue 化承認・手動 resolve の判断材料になる）。`,
 '3. 対象リポジトリのテスト実行規約に従い、ビルド・lint・テストを実行して通す。',
@@ -9158,7 +9220,7 @@ G=G||O2(`PR が未マージのままクローズされている: ${l}`)
 
 F(k)
 B=O2(
-`ベースブランチのサーバー側強制（required status checks の bypass 不能性・レビュースレッド解消の必須化・合格判定対象チェック context の required 化（client-only チェックの不在）・外部チェック App の宣言 context + App ID 組束縛の required 化）を確認できないためクライアント側自動マージを停止した（G0 ゲート）。対象ブランチへ ruleset で required status checks（1 件以上・bypass actor なし。PR で実行される全チェックの context を含める。strict = base 最新化必須は並列ランを止めるため false にする）と required_review_thread_resolution を構成し、args.externalChecks で App を確定している場合は宣言した context の required check を当該 App の App ID（integration_id）束縛付きで追加してから再実行するか、autoMerge を外して人間がマージする（全 PR で起動する集約ジョブを required にしている場合は args.aggregateChecks に名前と workflow の path・blob sha を宣言すれば、検証して同じ check suite の check-run を除いて通す。組織の ruleset が workflows 規則だけを掛けている場合は args.orgWorkflows に path と sha を宣言すれば検証して通す。それ以外の org 継承 ruleset のリポジトリはサーバー側 auto-merge workflow へ委譲する）: ${l}`,
+`ベースブランチのサーバー側強制（required status checks の bypass 不能性・レビュースレッド解消の必須化・合格判定対象チェック context の required 化（client-only チェックの不在）・外部チェック App の宣言 context + App ID 組束縛の required 化）を確認できないためクライアント側自動マージを停止した（G0 ゲート）。対象ブランチへ ruleset で required status checks（1 件以上・bypass actor なし。PR で実行される全チェックの context を含める。strict = base 最新化必須は並列ランを止めるため false にする）と required_review_thread_resolution を構成し、args.externalChecks で App を確定している場合は宣言した context の required check を当該 App の App ID（integration_id）束縛付きで追加してから再実行するか、autoMerge を外して人間がマージする（全 PR で起動する集約ジョブを required にしている場合は args.aggregateChecks に名前と workflow の path・blob sha を宣言すれば、検証して同じ check suite の check-run を除いて通す。required の集約 gate が代表する context を required にしていない場合は args.coveredChecks に gate と covers を宣言すれば、gate の成立を検証して covers に一致する check-run を除いて通す。組織の ruleset が workflows 規則だけを掛けている場合は args.orgWorkflows に path と sha を宣言すれば検証して通す。それ以外の org 継承 ruleset のリポジトリはサーバー側 auto-merge workflow へ委譲する）: ${l}`,
 )
 Cn(a,B)
 }else if(k==='classic-unsupported'){

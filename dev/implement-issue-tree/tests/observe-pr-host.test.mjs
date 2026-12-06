@@ -472,3 +472,59 @@ test('observeInputText: repo は args.repo（未指定は空）で、明示の r
     assert.ok(calls.length >= 1 && calls.every((c) => /(^| )-R Fandhe-AI\/agent-cli-skills( |$)|repos\/Fandhe-AI\/agent-cli-skills\/| -F owner=Fandhe-AI -F name=agent-cli-skills /.test(c)), `全ての gh 呼び出しが対象リポジトリに束縛される:\n${calls.join('\n')}`)
   })
 }
+
+// --- args.coveredChecks の宣言（Issue #1126）: checks --until settled と failed-checks にだけ --covered を渡し、入力の束縛に足す ---
+const COV_DECL = [{ gate: { app: 'github-actions', context: 'ai-review / ai-review-gate' }, covers: ['ai-review / codex / *', 'ai-review / local-llm / *'] }]
+const COV_ARG = JSON.stringify(COV_DECL)
+const covSlicePath = join(sliceDir, 'defs-covered.mjs')
+writeFileSync(covSlicePath, `${definitionPart}\nexport { ${SLICE_EXPORTS.join(', ')} }\n`)
+const savedArgs = globalThis.args
+globalThis.args = { ...savedArgs, coveredChecks: COV_DECL }
+const mc = await import(pathToFileURL(covSlicePath).href)
+globalThis.args = savedArgs
+await mc.ensureBoundaryNonceSeed()
+
+test('coveredChecks: 宣言なしの monitor プロンプトと入力の定義は従来どおり（--covered を出さない）', () => {
+  const p = m.monitorPrompt(item, impl, [], true, true, false, '', NONCE)
+  assert.ok(!p.includes('--covered'))
+  assert.equal(m.observeInputText({ mode: 'checks', pr: 12, until: 'settled' }), 'observe-pr\nchecks\n12\n\n\n\n\n\nsettled')
+})
+
+test('coveredChecks: 宣言ありなら手順 3 の --until settled のコマンドだけに --covered が単一引用符で入り、手順 2・3e の checks には入らない（AC9）', () => {
+  const p = mc.monitorPrompt(item, impl, [], true, true, false, '', NONCE)
+  const cmds = p.split('\n').filter((l) => l.includes('observe-pr.sh --nonce') && l.includes('--mode checks'))
+  const settled = cmds.filter((l) => l.includes('--until settled'))
+  assert.equal(settled.length, 1)
+  assert.ok(settled[0].includes(` --covered '${COV_ARG}' --wait --attempt 1`), settled[0])
+  for (const l of cmds.filter((x) => !x.includes('--until settled'))) assert.ok(!l.includes('--covered'), l)
+  assert.ok(p.includes('args.coveredChecks の宣言を渡しており'))
+  // 手順 2 の checks 封筒（applyChecksObservation が照合する）の入力は宣言の有無で変わらない
+  assert.equal(mc.observeInputText({ mode: 'checks', pr: PR }), m.observeInputText({ mode: 'checks', pr: PR }))
+})
+
+test('coveredChecks: failed-checks の観測ゲートにも宣言を渡す。宣言以外の値・他のモードへの covered は組み立てずに例外にする', () => {
+  assert.ok(/observeGate\(item, \{ mode: 'failed-checks', pr: prNumber, \.\.\.coveredObserve\(\) \}/.test(source))
+  assert.match(mc.observeCommand(NONCE, { mode: 'failed-checks', pr: 12, covered: COV_ARG }), new RegExp(` --mode failed-checks --pr 12 --covered '${COV_ARG.replace(/[[\]{}()*+?.\\^$|/]/g, '\\$&')}'$`))
+  for (const f of [{ mode: 'checks', pr: 12, covered: COV_ARG }, { mode: 'threads', pr: 12, covered: COV_ARG }, { mode: 'failed-checks', pr: 12, covered: '[]' }, { mode: 'failed-checks', pr: 12, covered: '' }]) {
+    assert.throws(() => mc.observeCommand(NONCE, f), /observeCommand/, JSON.stringify(f))
+  }
+  // 宣言なしのランでは covered を渡せない（宣言と違う値は組み立てない）
+  assert.throws(() => m.observeCommand(NONCE, { mode: 'failed-checks', pr: 12, covered: COV_ARG }), /observeCommand/)
+})
+
+test('coveredChecks: observeInputText（宣言あり）はスクリプトが実際に出す封筒の inputSha256 と一致する（settled・failed-checks）', { skip: !toolExists('jq') }, () => {
+  const rs = [{ id: 1, name: 'ai-review / ai-review-gate', status: 'completed', conclusion: 'success', app: { id: 15368, slug: 'github-actions' }, check_suite: { id: 9 } }]
+  const stub = createObserveStub({ prview: { out: JSON.stringify({ headRefOid: SHA }) }, 'check-runs': { out: JSON.stringify([{ total_count: 1, check_runs: rs }]) }, status: { out: JSON.stringify({ state: 'success', statuses: [] }) } })
+  for (const bash of availableBashes()) {
+    for (const f of [{ mode: 'checks', pr: 12, until: 'settled', covered: COV_ARG }, { mode: 'failed-checks', pr: 12, covered: COV_ARG }]) {
+      const cmd = mc.observeCommand(NONCE, f)
+      const args = ['--nonce', NONCE, '--mode', f.mode, '--pr', '12', ...(f.until ? ['--until', f.until] : []), '--covered', COV_ARG]
+      assert.ok(cmd.endsWith(` --mode ${f.mode} --pr 12${f.until ? ` --until ${f.until}` : ''} --covered '${COV_ARG}'`), cmd)
+      const r = spawnSync(bash, [OBSERVE_SH, ...args], { encoding: 'utf8', env: stub.env({}) })
+      assert.equal(r.status, 0, r.stderr)
+      const e = JSON.parse(r.stdout)
+      assert.equal(e.payload.err, 0)
+      assert.equal(e.payload.inputSha256, mc.sha256Hex(mc.observeInputText(f)))
+    }
+  }
+})

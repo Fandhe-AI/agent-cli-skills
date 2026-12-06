@@ -618,6 +618,56 @@ function parseAggregateChecks(raw) {
 const aggregateChecksInput = parseAggregateChecks(argOf('aggregateChecks'))
 // merge-gate.sh へ渡す文字列（宣言なしは空 = 引数も入力の束縛も足さず、従来とバイト一致）
 const aggregateChecksArg = aggregateChecksInput.length ? JSON.stringify(aggregateChecksInput) : ''
+// 集約 gate が代表する context の宣言 args.coveredChecks（Issue #1126）。required の集約 gate（例: ai-review / ai-review-gate）が needs で代表し、required にしない context を covers で宣言する。
+// G0 は gate が required に App ID 束縛で載り HEAD で success のときだけ、covers に一致する同じ App・同じ suite の check-run を client-only から除き、checks 段と monitor の完了待ちでも数えない。人間の宣言であり、観測や agent の申告で埋めない。
+// 契約: undefined/null/[] → []、{gate: {app, context}, covers} の配列 → キー順を揃えて正規化、形式不正 → throw。受理条件は scripts/lib/covered-checks-lib.sh の cov_valid と同じ（merge-gate-covered-parity.test.mjs が固定する）
+const COVERED_CHECK_WS = /^[\t\v\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]|[\t\v\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]$/
+const coveredCtxOk = (c) => isStr(c) && !COVERED_CHECK_WS.test(c) && EXTERNAL_CHECK_CONTEXT_RE.test(c) && !/[\u2028\u2029]/.test(c)
+// covers 1 件が名前 n に一致するか（完全一致か、末尾 " / *" の前方一致 = 「接頭辞 + " / "」で始まる名前）
+const coveredMatch = (pat, n) => (pat.endsWith(' / *') ? n.startsWith(`${pat.slice(0, -4)} / `) : n === pat)
+function parseCoveredChecks(raw, aggregateEntries) {
+  if (raw == null) return []
+  if (!Array.isArray(raw)) {
+    throw new Error('args.coveredChecks は配列で指定すること（例: {"coveredChecks": [{"gate": {"app": "github-actions", "context": "ai-review / ai-review-gate"}, "covers": ["ai-review / codex / *"]}]}。使わないなら未指定にする）')
+  }
+  if (raw.length > 5) throw new Error(`args.coveredChecks の要素数が多すぎる（最大 5 件）: ${raw.length}`)
+  const entries = []
+  for (const v of raw) {
+    const g = v && typeof v === 'object' && !Array.isArray(v) ? v.gate : undefined
+    if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).sort().join(',') !== 'covers,gate'
+      || !g || typeof g !== 'object' || Array.isArray(g) || Object.keys(g).sort().join(',') !== 'app,context') {
+      throw new Error('args.coveredChecks の要素は {"gate": {"app": "<App slug>", "context": "<required の集約 gate>"}, "covers": ["<context>", "<名前空間> / <名前> / *", …]} のキーだけで指定すること')
+    }
+    if (!isStr(g.app) || !EXTERNAL_CHECK_APP_SLUG_RE.test(g.app)) throw new Error(`args.coveredChecks の gate.app が GitHub App slug の形式ではない: ${String(g.app).slice(0, 50)}`)
+    const ctx = g.context
+    if (!coveredCtxOk(ctx) || !ctx.includes(' / ')) {
+      throw new Error(`args.coveredChecks の gate.context は " / " を含む required context の形式（1〜255 文字、制御文字と前後空白は不可）で指定すること: ${String(ctx).slice(0, 80)}`)
+    }
+    // 名前空間 = 最後の " / " より前。covers はその下（「名前空間 + " / "」で始まり、その後に 1 文字以上）だけを受ける
+    const nsHead = `${ctx.slice(0, ctx.lastIndexOf(' / '))} / `
+    const covers = v.covers
+    if (!Array.isArray(covers) || covers.length < 1 || covers.length > 20 || new Set(covers).size !== covers.length) {
+      throw new Error('args.coveredChecks の covers は重複のない 1〜20 件の配列で指定すること')
+    }
+    for (const c of covers) {
+      const head = isStr(c) && c.endsWith(' / *') ? c.slice(0, -4) : c
+      if (!coveredCtxOk(c) || head.includes('*') || !head.startsWith(nsHead) || head === nsHead) {
+        throw new Error(`args.coveredChecks の covers は gate と同じ名前空間（${nsHead.slice(0, 80)}…）の下の完全一致か、末尾 " / *" の前方一致で指定すること: ${String(c).slice(0, 80)}`)
+      }
+    }
+    entries.push({ gate: { app: g.app, context: ctx }, covers: [...covers] })
+  }
+  const gates = entries.map((e) => e.gate.context)
+  if (new Set(gates).size !== gates.length) throw new Error('args.coveredChecks に同じ gate が重ねて宣言されている')
+  if (entries.some((e) => e.covers.some((c) => gates.some((x) => coveredMatch(c, x))))) throw new Error('args.coveredChecks の covers が gate 自身・別の gate に一致する')
+  // 集約の宣言はキーの昇順（name・path・sha）の先頭が名前（ビルダーがメンバー名 name の参照を拒否するため parseAggregateChecks と同じ取り方）
+  const aggNames = arr(aggregateEntries).map((a) => Object.keys(a).sort().map((k) => a[k])[0])
+  if (gates.some((x) => aggNames.includes(x))) throw new Error('args.coveredChecks の gate が args.aggregateChecks の name と同じ（どちらか一方で宣言する）')
+  return entries
+}
+const coveredChecksInput = parseCoveredChecks(argOf('coveredChecks'), aggregateChecksInput)
+// merge-gate.sh・observe-pr.sh へ渡す文字列（宣言なしは空 = 引数も入力の束縛も足さず、従来とバイト一致）
+const coveredChecksArg = coveredChecksInput.length ? JSON.stringify(coveredChecksInput) : ''
 // 自動マージの明示 opt-in（Issue #165）。opt-in ランに限りクライアント側 squash merge を実行。 monitor 虚偽出力対処（references/automerge-design.md）: monitor 出力をマージ経路の入力に使わず merge-exec が enum/件数を自己取得、G0 でサーバー側強制を実測確認できなければ辞退（classic のみは無条件辞退）。既定は fail-closed で blocked 停止。undefined/null → false、他型 → throw。
 const autoMergeEnabled = (() => {
   const raw = argOf('autoMerge')
@@ -5727,6 +5777,8 @@ function observeInputText(f) {
   if (f.mode === 'policy-paths') lines.push((f.allow ?? []).join(','))
   if (f.mode === 'fix-overlap') lines.push(f.from)
   if (f.mode === 'optin-record') lines.push(String(f.optinCommands.length), ...f.optinCommands)
+  // args.coveredChecks の宣言は checks --until settled と failed-checks だけが持ち、あるときだけ最後の行に足す（宣言なしは従来とバイト一致）
+  if (f.covered !== undefined) lines.push(f.covered)
   return lines.join('\n')
 }
 
@@ -5745,6 +5797,9 @@ function observeArgs(nonce, f, attempt = 0) {
   if (f.allow !== undefined && (!Array.isArray(f.allow) || sanitizePolicyPaths(f.allow).length !== f.allow.length)) throw new Error('observeCommand: allow の形式が不正')
   if (f.from !== undefined && sanitizeSha(f.from) !== f.from) throw new Error('observeCommand: from の形式が不正')
   if (f.mode === 'fix-overlap' && f.from === undefined) throw new Error('observeCommand: fix-overlap には from が必要')
+  if (f.covered !== undefined && (f.covered !== coveredChecksArg || f.covered === '' || !((f.mode === 'checks' && f.until === 'settled') || f.mode === 'failed-checks'))) {
+    throw new Error('observeCommand: covered は args.coveredChecks の宣言を checks --until settled と failed-checks にだけ渡す')
+  }
   if (f.optinCommands !== undefined && (!Array.isArray(f.optinCommands) || f.optinCommands.length < 1 || f.optinCommands.length > OPTIN_TESTS_MAX || new Set(f.optinCommands).size !== f.optinCommands.length || !f.optinCommands.every((c) => isStr(c) && OPTIN_TEST_COMMAND_RE.test(c)))) {
     throw new Error('observeCommand: optinCommands の形式が不正')
   }
@@ -5763,6 +5818,7 @@ function observeArgs(nonce, f, attempt = 0) {
     f.allow !== undefined && f.allow.length > 0 ? ` --allow ${f.allow.join(',')}` : '',
     f.from !== undefined ? ` --from ${f.from}` : '',
     f.optinCommands !== undefined ? f.optinCommands.map((c) => ` --optin-cmd ${shellSingleQuote(c)}`).join('') : '',
+    f.covered !== undefined ? ` --covered ${shellSingleQuote(f.covered)}` : '',
     attempt > 0 ? (f.mode === 'pr' ? ' --wait' : ` --wait --attempt ${attempt}`) : '',
   ].join('')
   // skillDir・nonce が未指定の呼び出し（プロンプトの文面だけを検査する単体テスト）はプレースホルダを書く。実ランでは駆動部冒頭の検証（skillDir）と駆動部の nonce 生成で必ず値が入り、プレースホルダのままならスクリプトが exit 2 で拒否する（fail-closed）。
@@ -6110,8 +6166,10 @@ function baseRedBlockedReason(prNumber, red) {
   return `PR #${prNumber} で失敗したチェック（${red.checks.join(', ')}）は、このランと前のランで合わせて ${red.prs.length} 件の PR（${prRefs(red.prs)}）で落ちている。base 側の失敗とみて、fix を起動せず停止した（fix の回数は使わない。このランの新規着手も控える）。`
     + `base（${baseBranch}）の CI を直してから同じ args で再実行する。PR ごとの変更による失敗なら args.baseRedGate を false にして（指定しなくてもよい）再実行する`
 }
+// args.coveredChecks の宣言があれば渡す（gate が success なら covers に一致する check-run を不合格に数えない）
+const coveredObserve = () => (coveredChecksArg !== '' ? { covered: coveredChecksArg } : {})
 const observeFailedChecks = (item, prNumber) =>
-  observeGate(item, { mode: 'failed-checks', pr: prNumber }, 'failed-checks', 'CI の不合格のチェック', FAILED_CHECKS_PAYLOAD_SCHEMA, (raw, n, sha) => classifyFailedChecks(raw, n, sha))
+  observeGate(item, { mode: 'failed-checks', pr: prNumber, ...coveredObserve() }, 'failed-checks', 'CI の不合格のチェック', FAILED_CHECKS_PAYLOAD_SCHEMA, (raw, n, sha) => classifyFailedChecks(raw, n, sha))
 
 // --- opt-in テスト記録ゲート（Issue #495）の観測 --- observe-pr.sh --mode optin-record の封筒の分類（純粋関数）。kind は ok（verify に classifyOptinRecordGate が読む { headRefOid, counts } を入れる）/ skip（照合・取得・形の失敗。呼び出し側は観測できなかったものとして全件不合格に倒す）。
 // 封筒の入力（モード・PR・repo・宣言コマンドの個数と並び）は observeInputText が決め、ホストが引数から再計算して照合する。headSha は 40 桁 16 進、pass / nonPass はコマンドと同じ個数の 0 以上の整数でなければ受理しない。
@@ -6247,7 +6305,7 @@ function monitorPrompt(item, impl, externalApps, externalChecksConfirmed, client
     // state が OPEN の場合のみ CONFLICTING 判定へ進む。mergeable は MERGED/CLOSED では意味を持たない（Issue #435: OPEN 限定で書く）。手順 1b（resolve (b) 許可判定用の compareStatus/changedFiles 取得）より後に置く — 1c の早期 needs-fix 復帰が 1b の実行をスキップさせない順序を保つため。
     `1c. state が OPEN の場合のみ判定する: mergeable が "CONFLICTING" なら、PR は base とコンフリクトしており test merge commit が作られないため pull_request トリガーの CI check-run が構造的に起動しない（待っても収束しない）。手順 3 の完了待ちへは進まず、先に手順 5 の reviewThreads 走査（件数と内容の取得）を実行して未解決スレッドがあれば unresolvedComments 配列に載せたうえで state: conflicting を返す（品質問題ではないため fix 予算を消費しない base 取り込み専用エージェントへ回る）。summary には「mergeable: CONFLICTING（実測値）。base 取り込みとコンフリクト解消が必要。コンフリクト PR は pull_request トリガー CI が起動しない」と書く。mergeable が "UNKNOWN" の場合は GitHub 側の算出待ちのため、次のコマンドで再取得する（25 秒間隔で最大 4 回観測する。再取得のたびに state と mergeable の両方を確認する。state が OPEN でなくなっていれば手順 1 の該当分岐に従う。リトライの途中で state が OPEN のまま mergeable が "CONFLICTING" に確定した場合は、それ以上リトライせず本手順冒頭の CONFLICTING 経路 — reviewThreads 走査を先に行ったうえで state: conflicting — へ回す）:\n   ${prCmd(1)}\n   outcome が pending（上限まで、または壁時計で確定できなかった = state が空・bound が -1 を含む。state が空は OPEN でなくなったとは扱わない）なら UNKNOWN のまま通常フロー（手順 2）へ進む（UNKNOWN を CONFLICTING と扱って fix 予算を空費しない）。`,
     `2. 手順 1 で取得した HEAD sha に対するチェック総数を次のコマンドで取得する（Issue #479 / #480）。payload.total は check-run 件数（checkRuns）と commit status 件数（statuses）の合計（gh pr checks・merge-exec と同じ集計定義。commit status のみを発行する CI でも 0 件と誤判定しないため）:\n   ${obs({ mode: 'checks' })}\n   err が 0 の場合のみ total を確定値として扱い checksTotal として返却に含める。err が 1（どちらか一方でも取得失敗）の場合は取得失敗として扱い、取得失敗時は checksTotal を省略し、0 を返してはならない（0 件と同一視すると、実際にはチェックが動いている PR をコンフリクト扱いへ落としてしまう）。返却の checksObservation には、--until を持たない checks コマンド（この手順と手順 3e の待機つき）の最後の標準出力を観測値のまま転記する（手順 3 の --until settled の出力は転記しない。通らなければホストは checksTotal を採用しない）。確定値が 0 件なら手順 3 へは進まず、直ちに手順 3e（有界待機 + mergeable 再判定）へ直行する（コンフリクト PR は test merge commit が作られず pull_request トリガの check-run が構造的に 0 件のままになるため、待っても収束しない）。確定値が 1 件以上の場合、および取得に失敗した場合は手順 3 へ進む（取得失敗は 0 件扱いにせず、手順 3 の件数に委ねる）。`,
-    `3. CI の完了を待つ（gh pr checks --watch は使わない）。次のコマンドは HEAD sha の check-run と commit status を全件読み、payload の passed（合格）・pending（未完了）・failed（不合格。failure / cancelled / timed_out 等と未知の結論）・total の件数を返す。pending が 0 件になれば met（失敗があっても全チェックの完了を待つ）:\n   ${obs({ mode: 'checks', until: 'settled' }, 1)}\n   outcome が pending の間は --attempt を 1 増やして同じコマンドを再実行する（最大 ${OBSERVE_CHECKS_SETTLE_MAX_ATTEMPTS} 回 = およそ 40 分。上限はスクリプトが強制し、exhausted は待機上限で再実行しない）。以降の判断は最後の封筒の件数だけを根拠にする（「待った」だけでは合格にしない。合否の判定に gh pr checks の出力やチェック名は使わない。失敗の原因調査だけは手順 3c の gh run を使う）。3e・3g・7・返却は次の観測状態の表だけを根拠とし、判定は状態 2 → 3 → 1 の順に最初に当たる 1 つへ確定する（3 状態は排他）:`,
+    `3. CI の完了を待つ（gh pr checks --watch は使わない）。次のコマンドは HEAD sha の check-run と commit status を全件読み、payload の passed（合格）・pending（未完了）・failed（不合格。failure / cancelled / timed_out 等と未知の結論）・total の件数を返す。pending が 0 件になれば met（失敗があっても全チェックの完了を待つ）${coveredChecksArg !== '' ? '。args.coveredChecks の宣言を渡しており、宣言した集約 gate が success のときは、それが代表する check-run をスクリプトが件数に入れない（gate が未完了・失敗なら入れる）' : ''}:\n   ${obs({ mode: 'checks', until: 'settled', ...coveredObserve() }, 1)}\n   outcome が pending の間は --attempt を 1 増やして同じコマンドを再実行する（最大 ${OBSERVE_CHECKS_SETTLE_MAX_ATTEMPTS} 回 = およそ 40 分。上限はスクリプトが強制し、exhausted は待機上限で再実行しない）。以降の判断は最後の封筒の件数だけを根拠にする（「待った」だけでは合格にしない。合否の判定に gh pr checks の出力やチェック名は使わない。失敗の原因調査だけは手順 3c の gh run を使う）。3e・3g・7・返却は次の観測状態の表だけを根拠とし、判定は状態 2 → 3 → 1 の順に最初に当たる 1 つへ確定する（3 状態は排他）:`,
     '   - 状態 2「確定 0 件」: 手順 2 確定値が 0（手順 3 のコマンドは実行しない）、または手順 2 取得失敗で手順 3 のコマンドが met かつ total 0 → 手順 3e。',
     '   - 状態 3「不整合・取得不能」（状態 2 に当たらない場合のみ）: 手順 3 のコマンドが取得不能（outcome が error・非 0 終了・JSON なし、または headSha が空のまま exhausted）、または手順 2 確定値が 1 件以上なのに手順 3 が met で total 0 → a・b を満たしたとみなさず、緑にも 0 件にも倒さない。30 秒間隔で最大 3 回、手順 2 の集計と手順 3 のコマンド（--attempt は直前と同じ値）を取り直して状態を判定し直し、状態 1 / 2 に戻れば該当の行き先へ合流する。3 回後も状態 3 なら ' + BLOCK_Q + ' を返す（ready・timeout・手順 3e に倒さない）。summary は件数のみ、checksTotal は手順 2 の確定値があるときだけ載せ 0 は返さない。',
     '   - 状態 1「整合」: 状態 2・3 のいずれにも当たらない場合 = 手順 3 のコマンドが met で total 1 以上、または exhausted（headSha あり = pending が残ったまま待機上限）→ a・b を件数で検証し、手順 3g（autoMerge ラン）または手順 4 へ進む。総数（checksTotal・timeout に載せる値）は手順 2 の確定値、取得失敗なら手順 3 の total。exhausted の規則（exhausted の扱いの唯一の定義。b・3e はこれを参照し、重ねて定めない）: failed が 1 件以上なら timeout ではなく c の needs-fix を優先し（失敗は待っても直らず、fix が push すれば CI は起動し直すため。summary に pending が残ったことも書く）、failed が 0 件のときだけ state: timeout とする。3e → 手順 3 の往復後の exhausted も同じ規則に従う。',
@@ -6292,7 +6350,10 @@ function mergeGateExternalArg(entries) {
 }
 // scripts/merge-gate.sh が payload.inputSha256 に入れる入力文字列と同じ定義。expectSha はホストが確認済みの HEAD sha（無ければ空）
 function mergeGateInputText(pr, expectSha, external) {
-  const tail = orgWorkflowsArg !== '' || aggregateChecksArg !== '' ? [orgWorkflowsArg, ...(aggregateChecksArg !== '' ? [aggregateChecksArg] : [])] : []
+  // 任意の末尾欄は位置を固定する（後ろの欄があるときは前の欄を空でも置く。merge-gate.sh と同じ）
+  const tail = orgWorkflowsArg !== '' || aggregateChecksArg !== '' || coveredChecksArg !== ''
+    ? [orgWorkflowsArg, ...(aggregateChecksArg !== '' || coveredChecksArg !== '' ? [aggregateChecksArg] : []), ...(coveredChecksArg !== '' ? [coveredChecksArg] : [])]
+    : []
   return ['merge-gate', String(pr), repoArg, baseBranch, expectSha, external, ...tail].join('\n')
 }
 function mergeGateCommand(nonce, pr, expectSha, external) {
@@ -6306,6 +6367,7 @@ function mergeGateCommand(nonce, pr, expectSha, external) {
     external !== '' ? ` --external ${shellSingleQuote(external)}` : '',
     orgWorkflowsArg !== '' ? ` --org-workflows ${shellSingleQuote(orgWorkflowsArg)}` : '',
     aggregateChecksArg !== '' ? ` --aggregate-checks ${shellSingleQuote(aggregateChecksArg)}` : '',
+    coveredChecksArg !== '' ? ` --covered-checks ${shellSingleQuote(coveredChecksArg)}` : '',
   ].join('')
   return `bash '${skillDir || '<skillDir>'}/scripts/run-verified.sh' ${SCRIPT_SHA256['merge-gate.sh']} merge-gate.sh --nonce ${nonce || 'NONCE_NOT_PROVIDED'}${rest}`
 }
@@ -9158,7 +9220,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
           // G0 ゲート: サーバー側強制を実測確認できなかった。クライアント側自動マージは「実強制は branch protection」という前提の上でのみ許可するため fail-closed で blocked 終端する（構成後の再実行で monitoring 再開により継続）。
           dispatchExec(execReason)
           terminalReasonOverride = capText(
-            `ベースブランチのサーバー側強制（required status checks の bypass 不能性・レビュースレッド解消の必須化・合格判定対象チェック context の required 化（client-only チェックの不在）・外部チェック App の宣言 context + App ID 組束縛の required 化）を確認できないためクライアント側自動マージを停止した（G0 ゲート）。対象ブランチへ ruleset で required status checks（1 件以上・bypass actor なし。PR で実行される全チェックの context を含める。strict = base 最新化必須は並列ランを止めるため false にする）と required_review_thread_resolution を構成し、args.externalChecks で App を確定している場合は宣言した context の required check を当該 App の App ID（integration_id）束縛付きで追加してから再実行するか、autoMerge を外して人間がマージする（全 PR で起動する集約ジョブを required にしている場合は args.aggregateChecks に名前と workflow の path・blob sha を宣言すれば、検証して同じ check suite の check-run を除いて通す。組織の ruleset が workflows 規則だけを掛けている場合は args.orgWorkflows に path と sha を宣言すれば検証して通す。それ以外の org 継承 ruleset のリポジトリはサーバー側 auto-merge workflow へ委譲する）: ${execSummaryText}`,
+            `ベースブランチのサーバー側強制（required status checks の bypass 不能性・レビュースレッド解消の必須化・合格判定対象チェック context の required 化（client-only チェックの不在）・外部チェック App の宣言 context + App ID 組束縛の required 化）を確認できないためクライアント側自動マージを停止した（G0 ゲート）。対象ブランチへ ruleset で required status checks（1 件以上・bypass actor なし。PR で実行される全チェックの context を含める。strict = base 最新化必須は並列ランを止めるため false にする）と required_review_thread_resolution を構成し、args.externalChecks で App を確定している場合は宣言した context の required check を当該 App の App ID（integration_id）束縛付きで追加してから再実行するか、autoMerge を外して人間がマージする（全 PR で起動する集約ジョブを required にしている場合は args.aggregateChecks に名前と workflow の path・blob sha を宣言すれば、検証して同じ check suite の check-run を除いて通す。required の集約 gate が代表する context を required にしていない場合は args.coveredChecks に gate と covers を宣言すれば、gate の成立を検証して covers に一致する check-run を除いて通す。組織の ruleset が workflows 規則だけを掛けている場合は args.orgWorkflows に path と sha を宣言すれば検証して通す。それ以外の org 継承 ruleset のリポジトリはサーバー側 auto-merge workflow へ委譲する）: ${execSummaryText}`,
           )
           warnItem(item, terminalReasonOverride)
         } else if (execReason === 'classic-unsupported') {

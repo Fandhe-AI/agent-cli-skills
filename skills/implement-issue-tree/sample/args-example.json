@@ -14,6 +14,10 @@
     "未指定 / []": "宣言なし。HEAD に required でない check-run があれば G0 は client-only で辞退する",
     "[{\"name\": \"ci-complete\", \"path\": \".github/workflows/ci.yml\", \"sha\": \"<workflow ファイルの git blob sha>\"}]": "全 PR で起動する workflow の集約ジョブ（if: always()）の名前と、その workflow の path・blob sha（git rev-parse origin/main:.github/workflows/ci.yml の値）。人が needs の網羅と if: always() を読んで確かめた版を宣言する。集約が Actions 発行の success で required に Actions 束縛で登録され、HEAD と base の .github/workflows の tree oid が一致し（PR が workflow を変えていない）、blob sha が宣言と一致し、suite の workflow run の path が宣言と一致するときだけ、同じ check suite の check-run を client-only から除く（Issue #1120）。形式不正は起動時エラー"
   },
+  "_coveredChecks": {
+    "未指定 / []": "宣言なし。required でない check-run が 1 件でもあれば G0 は client-only で辞退する（従来どおり）",
+    "[{\"gate\": {\"app\": \"github-actions\", \"context\": \"ai-review / ai-review-gate\"}, \"covers\": [\"ai-review / codex / *\", \"ai-review / antigravity / *\", \"ai-review / local-llm / *\"]}]": "required の集約 gate（呼び出し先の reusable workflow の中のジョブなど）と、gate が代表する同じ名前空間の context。gate が gate.app の App ID で required に登録され、HEAD で success のときだけ、covers に一致する同じ App・同じ suite の required でない check-run を client-only と checks 段の判定から除く（Issue #1126）。monitor の CI 完了待ちと failed-checks の観測でも同じ check-run を数えない（助言的）。最大 5 件・covers は 1〜20 件。aggregateChecks の name と同じ gate・形式不正は起動時エラー"
+  },
   "_autoMerge": {
     "未指定 / false": "自動マージは行われない（既定）。実装・push 前 Review・PR 作成・CI 監視・fix ループまでは自動で進み、PR はマージ可能状態の blocked で停止する（マージは GitHub 上で人間が行う）",
     "true": "externalChecks 明示（全 App の信頼済み context 宣言込み。なしの場合は []）と組み合わせた opt-in ランに限り、merge-exec の自己取得再検証 + G0（サーバー側強制の実測）+ --match-head-commit + merge-verify の独立確認を経てクライアント側 squash merge を実行する。externalChecks 未確定・context 未宣言（slug のみの旧形式）では fail-closed でマージせず blocked 停止する。サーバー側 workflow（upstream の docs/implement-issue-tree/auto-merge-sample.yml）+ branch protection への委譲も可。監視中にサーバー側 auto-merge が PR をマージした場合は already-merged 経路で正常完了する",

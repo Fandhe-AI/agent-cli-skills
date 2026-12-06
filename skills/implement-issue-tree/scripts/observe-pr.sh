@@ -2,13 +2,15 @@
 # observe-pr.sh — PR の CI・レビュー・スレッドの観測と有界の待機を行う読み取り専用スクリプト
 # 使い方（通常は run-verified.sh 経由。ホストが nonce 入りのコマンドを組み立てる）:
 #   bash observe-pr.sh --nonce N --mode MODE --pr NUM [--repo OWNER/REPO] [--base BRANCH] [--branch BRANCH] [--issue NUM] [--slug APP] [--until review|settled|started]
-#                      [--thread-id ID] [--peers N,N,…] [--allow P,P,…] [--from SHA] [--optin-cmd CMD …] [--wait --attempt K]
+#                      [--thread-id ID] [--peers N,N,…] [--allow P,P,…] [--from SHA] [--optin-cmd CMD …] [--covered JSON] [--wait --attempt K]
 # 役割: monitor エージェントの gh / jq の観測コマンド列と分類規則を持つ。「ready にしてよいか」の判断は呼び出し側（monitor）に残る。出力は助言的判定の材料で、マージ・クローズ・push・削除の可否には使われない（マージ可否は merge-exec が再取得して判定する。references/script-trust-model.md）
 # モード（--mode）。どれも --wait を取れるのは明記したものだけ:
 #   pr          PR の state・HEAD sha・mergeable と、想定した PR かどうか（bound。--base --branch --issue が必須）。--wait は mergeable が UNKNOWN の間だけ有界に再取得する
 #   checks      HEAD sha のチェック総数 = rollup の check-run の件数（重複込み）+ commit status の件数（gh pr checks・merge-exec と同じ集計）。--wait は 1 件以上になるまで。
 #               --until settled は check-run と commit status を全件（rollup の全ページ）読み、合格・未完了・不合格に分類し（lib/observe-checks-lib.sh: check-run は success / neutral / skipped が合格・queued 系が未完了・それ以外は不合格、commit status は success が合格・pending が未完了・それ以外は不合格）、--wait は未完了が 0 件になるまで待つ。
 #               総数 0 件でも未完了は 0 なので met（total 0。0 件の扱いは呼び出し側）。待機の既定は 25 秒間隔・1 起動 4 回観測・--attempt 最大 30 回（約 40 分）
+#               --covered（args.coveredChecks の宣言。lib/covered-checks-lib.sh）があれば、gate と同名の check-run の最新 attempt が全件 gate の App（slug で照合）の success のときだけ、
+#               covers に一致する同じ App・同じ suite の check-run を分類の前に除く（件数・総数にも入れない）。gate が未完了・失敗なら除かない。required・App ID は見ない助言的な除外で、マージ可否は merge-gate.sh が検証する
 #   required    --base の ruleset の required context のうち HEAD sha 上に無いものの件数（context 名は出さない）。--wait は不足 0 になるまで
 #   reviews     --slug の App（<slug>[bot]）の HEAD sha に対するレビュー件数と、その App の check-run の状態別件数。--wait は --until の条件（review = レビュー 1 件以上 / settled = 未完了の check-run が 0 件 / started = check-run かレビューが 1 件以上）まで
 #   threads     未解決のレビュースレッド数（共通のスナップショットを全ページ走査）
@@ -27,7 +29,7 @@
 #               重要度は本文にあり非信頼データなので読まず、本文は payload に入れない。payload は整数・固定語彙・40 桁 16 進と、重なったスレッドの ID（[A-Za-z0-9_-]{1,100}・20 件まで）だけ。--wait は取らない
 #   failed-checks  HEAD sha の不合格のチェックの名前（base 側の失敗のゲート。同じ名前のチェックが同じランの 2 件以上の PR で落ちたら、ホストが base 側の失敗とみて fix を呼ばずに止める）。
 #               checks --until settled と同じく check-run と commit status を全件読み、同じ分類で不合格のものの名前（check-run の name・commit status の context）を集める（lib/observe-checks-lib.sh の checks_failed_names）。
-#               payload は headSha・failed（不合格の件数）・names（安全な文字集合〔先頭が英数字・英数字と空白 . _ : / ( ) + , = @ # [ ] - だけ・100 文字以内〕に合う名前。重複なし・昇順・20 件まで）・unsafe（names に入らなかった件数）。
+#               --covered は checks --until settled と同じ（下記）。payload は headSha・failed（不合格の件数）・names（安全な文字集合〔先頭が英数字・英数字と空白 . _ : / ( ) + , = @ # [ ] - だけ・100 文字以内〕に合う名前。重複なし・昇順・20 件まで）・unsafe（names に入らなかった件数）。
 #               チェック名は外部由来の文字列だが、形を絞ったうえでこのモードの payload にだけ入れる（ホストは名前の一致を数えるだけで、プロンプトの指示としては使わない）。--wait は取らない
 #   optin-record  マージ前の opt-in テスト記録ゲートの観測。PR 本文の記録節のマーカー行 `<!-- optin-test-record: <sha> <pass|fail|not-run> <コマンド> -->` を、PR の現在の HEAD sha に対して、--optin-cmd の宣言コマンドごとに数える（pass の件数と fail + not-run の件数）。--optin-cmd は繰り返し指定（1〜10 個・重複不可・先頭が英数字で [A-Za-z0-9 _./:=@+,-] だけ・200 文字以内。順序が payload の配列の添字）。
 #               gh pr view 1 回で body と headRefOid を取り、本文を lib/optin-record-lib.sh で正規化して固定文字列で数える（pass は行全体の一致、fail と not-run は行内の部分一致 = LC_ALL=C が削らない Unicode の空白が付いた行も数える）。payload は headSha と pass / nonPass（コマンドごとの整数の配列）だけ。取得失敗・headRefOid の形式不正・本文が文字列でも null でもない・grep の異常終了は err:1（0 件へ畳まない）。判定はホストの classifyOptinRecordGate。--wait は取らない
@@ -80,9 +82,12 @@ script_dir=$(cd "$(dirname "$0")" && pwd -P) || exit 2
 # optin_cmd_valid / optin_record_normalize / optin_record_counts（optin-record の判定。純関数）
 # shellcheck source=lib/optin-record-lib.sh
 . "${script_dir}/lib/optin-record-lib.sh" || exit 3
+# cov_valid / cov_gate_suites / cov_drop（--covered の受理条件と除外。merge-gate.sh と共有する純関数）
+# shellcheck source=lib/covered-checks-lib.sh
+. "${script_dir}/lib/covered-checks-lib.sh" || exit 3
 
 usage() {
-  echo "使い方: observe-pr.sh --nonce N --mode pr|checks|required|reviews|threads|threads-detail|review-history|push|added-files|policy-paths|fix-overlap|failed-checks|optin-record --pr NUM [--repo O/R] [--base B] [--branch B] [--issue N] [--slug S] [--until review|settled|started] [--thread-id ID] [--peers N,N,…] [--allow P,P,…] [--from SHA] [--optin-cmd CMD …] [--wait --attempt K]" >&2
+  echo "使い方: observe-pr.sh --nonce N --mode pr|checks|required|reviews|threads|threads-detail|review-history|push|added-files|policy-paths|fix-overlap|failed-checks|optin-record --pr NUM [--repo O/R] [--base B] [--branch B] [--issue N] [--slug S] [--until review|settled|started] [--thread-id ID] [--peers N,N,…] [--allow P,P,…] [--from SHA] [--optin-cmd CMD …] [--covered JSON] [--wait --attempt K]" >&2
   [ $# -eq 0 ] || echo "observe-pr: $1" >&2
   exit 2
 }
@@ -142,13 +147,15 @@ from_sha=""
 from_set=0
 optin_cmds=""
 optin_input=""
+covered=""
+covered_set=0
 optin_count=0
 wait=0
 attempt=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --wait) wait=1; shift ;;
-    --nonce | --mode | --pr | --repo | --base | --branch | --issue | --slug | --until | --thread-id | --peers | --allow | --from | --optin-cmd | --attempt)
+    --nonce | --mode | --pr | --repo | --base | --branch | --issue | --slug | --until | --thread-id | --peers | --allow | --from | --optin-cmd | --covered | --attempt)
       [ $# -ge 2 ] || usage "$1 に値が無い"
       case "$1" in
         --nonce) nonce=$2 ;;
@@ -164,6 +171,7 @@ while [ $# -gt 0 ]; do
         --peers) peers=$2; peers_set=1 ;;
         --allow) allow=$2; allow_set=1 ;;
         --from) from_sha=$2; from_set=1 ;;
+        --covered) covered=$2; covered_set=1 ;;
         --optin-cmd)
           # 値は 1 件ずつ検証し（改行・許可外の文字・長さ・重複は拒否）、改行区切りで貯める（検証済みの値は改行を含まない）
           optin_cmd_valid "$2" || usage "--optin-cmd の形式が不正"
@@ -253,6 +261,12 @@ case "${until_cond}" in
   '' | review | settled | started) ;;
   *) usage "--until が不正: ${until_cond}" ;;
 esac
+# --covered: checks --until settled と failed-checks だけが取る。受理条件は merge-gate.sh の --covered-checks と同じ（lib の cov_valid）。空配列は宣言なしと同じ（入力の束縛にも含めない）
+if [ "${covered_set}" -eq 1 ]; then
+  { [ "${mode}" = checks ] && [ "${until_cond}" = settled ]; } || [ "${mode}" = failed-checks ] || usage "--covered は checks --until settled と failed-checks だけが取る"
+  cov_valid "${covered}" '[]' || usage "--covered の形式が不正"
+  [ "$(printf '%s' "${covered}" | jq 'length')" -ne 0 ] || covered=""
+fi
 [ "${mode}" != checks ] || [ -z "${until_cond}" ] || [ "${until_cond}" = settled ] || usage "checks の --until は settled だけを取る"
 case "${mode}" in
   pr) [ -n "${base}" ] && [ -n "${branch}" ] && [ -n "${issue}" ] || usage "pr には --base --branch --issue が必要" ;;
@@ -314,6 +328,8 @@ input_text="observe-pr${nl}${mode}${nl}${pr}${nl}${repo}${nl}${base}${nl}${branc
 [ "${mode}" != fix-overlap ] || input_text="${input_text}${nl}${from_sha}"
 # optin-record だけ --optin-cmd の個数と、各コマンド（渡した順）を 1 行ずつ最後に足す（コマンドは改行を含まない検証済みの値）
 [ "${mode}" != optin-record ] || input_text="${input_text}${nl}${optin_count}${optin_input}"
+# --covered があるときだけ宣言（引数の文字列そのもの）を最後の行に足す（checks --until settled と failed-checks だけ。宣言なしは従来とバイト一致）
+[ -z "${covered}" ] || input_text="${input_text}${nl}${covered}"
 input_sha=$(printf '%s' "${input_text}" | so_sha256) || {
   echo "observe-pr: 入力のハッシュを計算できなかった（sha256sum / shasum が無い等）" >&2
   exit 3
@@ -515,6 +531,15 @@ observe_pr() {
 }
 met_pr() { [ "${O_MERGEABLE}" != UNKNOWN ] || [ "${O_STATE}" != OPEN ]; }
 
+# --covered: 宣言した gate の最新が全件 success（App は slug で照合）のときだけ、covers に一致する同じ App・同じ suite の check-run を $1 から除いた配列を出す。
+# gate の成立は重複排除前のスナップショット全件（SNAP_RUNS）で見る（古い suite の残存も数える）。形の崩れは return 1
+cov_exclude() {
+  local gates res
+  gates=$(cov_gate_suites null "${SNAP_RUNS}" "${covered}") || return 1
+  res=$(cov_drop null "$1" "${gates}") || return 1
+  printf '%s' "${res}" | jq -c '.runs'
+}
+
 O_RUNS=0; O_STATUSES=0; O_TOTAL=0
 O_PASSED=0; O_PENDING=0; O_FAILED=0
 observe_checks() {
@@ -528,6 +553,7 @@ count_settled() {
   local runs sts cls nr ns
   # 同じ check-run・同じ context の重複は最新の 1 件だけにする（件数・総数もこの数）
   runs=$(checks_latest runs "${SNAP_RUNS}") || { fail "check-runs の重複排除"; return 1; }
+  [ -z "${covered}" ] || runs=$(cov_exclude "${runs}") || { fail "gate が代表する check-run の除外"; return 1; }
   sts=$(checks_latest statuses "${SNAP_STS}") || { fail "combined status の重複排除"; return 1; }
   cls=$(checks_classify "${runs}" "${sts}") || { fail "チェックの分類"; return 1; }
   nr=$(printf '%s' "${runs}" | jq 'length') || { fail "check-run 件数"; return 1; }
@@ -547,6 +573,7 @@ observe_failed_checks() {
   local res row runs sts
   fetch_snapshot 1 0 0 || return 1
   runs=$(checks_latest runs "${SNAP_RUNS}") || { fail "check-runs の重複排除"; return 1; }
+  [ -z "${covered}" ] || runs=$(cov_exclude "${runs}") || { fail "gate が代表する check-run の除外"; return 1; }
   sts=$(checks_latest statuses "${SNAP_STS}") || { fail "combined status の重複排除"; return 1; }
   res=$(checks_failed_names "${runs}" "${sts}") || { fail "不合格の名前の分類"; return 1; }
   row=$(printf '%s' "${res}" | jq -r '"\(.failed) \(.unsafe)"') || { fail "分類結果の形式"; return 1; }

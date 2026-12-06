@@ -320,3 +320,80 @@ test('aggregateChecks: 形式不正の宣言は起動時に throw する（エ�
     await assert.rejects(() => runScript({ args: { ...ARGS, aggregateChecks: bad } }), /aggregateChecks/, JSON.stringify(bad))
   }
 })
+
+// --- 集約 gate が代表する context の宣言（args.coveredChecks。Issue #1126）---
+const COV = [{ gate: { app: 'github-actions', context: 'ai-review / ai-review-gate' }, covers: ['ai-review / codex / *', 'ai-review / local-llm / *'] }]
+const COV_ARG = JSON.stringify(COV)
+// 任意の末尾欄の固定位置: org → 集約 → covered。後ろの欄があれば前の欄を空でも置く（独立に書いた定義）
+const tail3InputOf = (pr, ow, ag, cv) => [
+  inputOf(pr, '', ''),
+  ...(ow !== '' || ag !== '' || cv !== '' ? [ow] : []),
+  ...(ag !== '' || cv !== '' ? [ag] : []),
+  ...(cv !== '' ? [cv] : []),
+].join('\n')
+async function execWithCov(args, declared) {
+  const seen = []
+  const out = await runScript({
+    args,
+    override: (label, _opts, prompt) => {
+      if (label.startsWith('pr-bind:#')) return { state: 'OPEN', headRefOid: HEAD, headRefName: 'feat/2-x', baseRefName: 'main', isCrossRepository: false, closingIssues: [2] }
+      if (label.startsWith('merge:#')) return { state: 'ready', summary: 'ok', headSha: HEAD }
+      if (label.startsWith('merge-exec:#')) {
+        seen.push(prompt)
+        const m = /--pr (\d+) --base \S+/.exec(prompt)
+        const sha = inputSha256(tail3InputOf(Number(m[1]), declared.ow, declared.ag, declared.cv))
+        return merged(prompt, makeEnvelope(nonceOf(prompt), { mode: 'merge-gate', err: 0, verdict: 'ok', stage: 'done', detail: 'ok', headSha: HEAD, inputSha256: sha, checks: 2, notGreen: 0, unresolved: 0, requiredTotal: 2, clientOnly: 0, unbound: 0, unissued: 0 }))
+      }
+      if (label.startsWith('merge-verify:#')) return verifyReply
+      return undefined
+    },
+  })
+  return { ...out, seen }
+}
+
+test('coveredChecks: 宣言ありのとき merge-gate のコマンドに --covered-checks が単一引用符で渡り、封筒の入力は org・集約の欄（空）の次に宣言を束縛する', async () => {
+  const good = await execWithCov({ ...ARGS, coveredChecks: COV }, { ow: '', ag: '', cv: COV_ARG })
+  assert.equal(doneOf(good.result).status, 'merged', doneOf(good.result).note)
+  assert.ok(good.seen[0].includes(`--covered-checks '${COV_ARG}'`), '宣言がコマンドに入る')
+  assert.ok(!good.seen[0].includes('--aggregate-checks') && !good.seen[0].includes('--org-workflows'))
+  // 宣言なし・集約の欄に置いた封筒・別の宣言の封筒は、宣言ありのランの証拠にならない
+  for (const declared of [{ ow: '', ag: '', cv: '' }, { ow: '', ag: COV_ARG, cv: '' }, { ow: COV_ARG, ag: '', cv: '' }, { ow: '', ag: '', cv: JSON.stringify([{ ...COV[0], covers: ['ai-review / codex / *'] }]) }]) {
+    const bad = await execWithCov({ ...ARGS, coveredChecks: COV }, declared)
+    assert.notEqual(doneOf(bad.result).status, 'merged', JSON.stringify(declared))
+  }
+})
+
+test('coveredChecks: org・集約と併用すると org → 集約 → covered の順に束縛される。8 通りの入力は互いに異なり、covered なしの 4 通りは従来の定義と一致する', async () => {
+  const AG1 = JSON.stringify([AGG[0]])
+  const all = await execWithCov({ ...ARGS, orgWorkflows: ORG, aggregateChecks: [AGG[0]], coveredChecks: COV }, { ow: ORG_ARG, ag: AG1, cv: COV_ARG })
+  assert.equal(doneOf(all.result).status, 'merged', doneOf(all.result).note)
+  const texts = []
+  for (const ow of ['', ORG_ARG]) for (const ag of ['', AG1]) for (const cv of ['', COV_ARG]) {
+    texts.push(tail3InputOf(PR, ow, ag, cv))
+    if (cv === '') assert.equal(tail3InputOf(PR, ow, ag, cv), tailInputOf(PR, ow, ag))
+  }
+  assert.equal(new Set(texts).size, 8)
+  const agCov = await execWithCov({ ...ARGS, aggregateChecks: [AGG[0]], coveredChecks: COV }, { ow: '', ag: AG1, cv: COV_ARG })
+  assert.equal(doneOf(agCov.result).status, 'merged', doneOf(agCov.result).note)
+})
+
+test('coveredChecks: 未宣言（undefined・null・[]）のコマンドに --covered-checks は出ず、入力は従来とバイト一致', async () => {
+  assert.ok(!mergeGateCommand(NONCE, PR, HEAD, '').includes('--covered-checks'))
+  for (const v of [undefined, null, []]) {
+    const r = await execWithCov({ ...ARGS, ...(v === undefined ? {} : { coveredChecks: v }) }, { ow: '', ag: '', cv: '' })
+    assert.equal(doneOf(r.result).status, 'merged', doneOf(r.result).note)
+    assert.ok(!r.seen[0].includes('--covered-checks'))
+  }
+})
+
+test('coveredChecks: 形式不正・aggregateChecks の name と同じ gate は起動時に throw する（エージェントを 1 回も呼ばない）', async () => {
+  const e = COV[0]
+  const bads = ['x', {}, [1], [null], [{ gate: e.gate }], [{ ...e, x: 1 }], [{ ...e, covers: [] }], [{ ...e, covers: ['*'] }], [{ ...e, covers: ['ai-review / *'] }],
+    [{ ...e, covers: ['ai-reviewX / codex / *'] }], [{ ...e, covers: ['ai-review / ai-review-gate'] }], [{ ...e, covers: ['ai-review / co*dex / *'] }],
+    [{ ...e, gate: { ...e.gate, context: 'ai-review-gate' } }], [{ ...e, gate: { ...e.gate, app: 'Bad App' } }], [e, e],
+    Array.from({ length: 6 }, (_, i) => ({ gate: { app: 'github-actions', context: `n${i} / gate` }, covers: [`n${i} / x / *`] }))]
+  for (const bad of bads) {
+    await assert.rejects(() => runScript({ args: { ...ARGS, coveredChecks: bad } }), /coveredChecks/, JSON.stringify(bad))
+  }
+  await assert.rejects(() => runScript({ args: { ...ARGS, aggregateChecks: AGG, coveredChecks: COV } }), /coveredChecks/)
+})

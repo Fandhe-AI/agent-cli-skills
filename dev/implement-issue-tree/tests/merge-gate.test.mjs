@@ -850,6 +850,187 @@ for (const bash of availableBashes()) {
       assert.equal(stub.calls().length, 0)
     })
   }
+
+  // ---- 集約 gate が代表する context の宣言（--covered-checks。Issue #1126）----
+  // 構成は ai-review-multi.yml に合わせる: required は gate（ai-review / ai-review-gate）だけで、同じ suite に codex・antigravity（gate の needs）と local-llm（gate の外・赤もありうる）が入る
+  const GATE = 'ai-review / ai-review-gate'
+  const COV_DECL = [{ gate: { app: 'github-actions', context: GATE }, covers: ['ai-review / codex / *', 'ai-review / antigravity / *', 'ai-review / local-llm / *'] }]
+  const covArg = J(COV_DECL)
+  const G_SUITE = 91
+  const COV_SIBLINGS = ['ai-review / codex / preflight', 'ai-review / codex / review', 'ai-review / antigravity / review', 'ai-review / local-llm / review', 'ai-review / local-llm / post']
+  const covRuns = () => [
+    aRun(1, 'ci', 50), aRun(20, GATE, G_SUITE), aRun(21, COV_SIBLINGS[0], G_SUITE), aRun(22, COV_SIBLINGS[1], G_SUITE), aRun(23, COV_SIBLINGS[2], G_SUITE),
+    aRun(24, COV_SIBLINGS[3], G_SUITE, { conclusion: 'failure' }), aRun(25, COV_SIBLINGS[4], G_SUITE, { status: 'in_progress', conclusion: null }), bugbot(),
+  ]
+  const covReq = (...extra) => [{ context: 'ci', integration_id: CI_APP }, { context: GATE, integration_id: CI_APP }, { context: 'Cursor Bugbot', integration_id: CURSOR_APP }, ...extra]
+  const covChecks = (over = {}) => [{ name: 'ci', state: 'SUCCESS' }, { name: GATE, state: 'SUCCESS' }, { name: 'Cursor Bugbot', state: 'SUCCESS' },
+    ...COV_SIBLINGS.map((n) => ({ name: n, state: over[n] ?? (n === COV_SIBLINGS[3] ? 'FAILURE' : n === COV_SIBLINGS[4] ? 'PENDING' : 'SUCCESS') }))]
+  function covHappy(runs = covRuns(), req = covReq()) {
+    const r = happy()
+    r.rules = ok([[rsc(...req), prRule(true)]])
+    r['check-runs'] = ok([{ check_runs: runs }])
+    r['apps-github-actions'] = ok({ id: CI_APP })
+    // gate の外の local-llm が pending なので gh pr checks は終了コード 8
+    r.prchecks = { out: J(covChecks()), exit: 8 }
+    return r
+  }
+  const covArgs = (decl = covArg, ag = null) => ['--pr', '5', '--base', 'main', '--repo', REPO, '--external', externalArg, ...(ag === null ? [] : ['--aggregate-checks', ag]), ...(decl === null ? [] : ['--covered-checks', decl])]
+  const checksCall = (stub) => stub.calls().find((c) => c.startsWith('pr checks '))
+
+  t('cov: gate が required・App ID 束縛・HEAD で success なら、codex・antigravity・local-llm（failure・pending でも）を除いて ok（AC1・AC8）', async () => {
+    const { r, stub } = await execute(bash, covHappy(), { args: covArgs() })
+    const p = payloadOf(r)
+    assert.equal(verdictOf(p), 'ok/done/ok/0')
+    assert.equal(p.clientOnly, 0)
+    // 入力の束縛: orgWorkflows・aggregateChecks の欄を空で置いてから covered の欄
+    assert.equal(p.inputSha256, inputSha256(`${inputOf({ external: externalArg })}\n\n\n${covArg}`))
+    assert.equal(stub.countOf('apps-github-actions'), 1, 'gate の App ID は slug ごとに 1 回')
+    assert.equal(p.checks, 3, '除いた名前の行は checks の件数にも入れない')
+    assert.equal(checksCall(stub), `pr checks 5 -R o/r --json name,state --jq [.[] | {name, state}]`)
+    assert.ok(!r.stdout.includes('local-llm') && !r.stderr.includes('local-llm'), 'チェック名を出さない')
+  })
+
+  t('cov: gate の外の local-llm が failure（終了コード 0）でも ok', async () => {
+    const routes = covHappy(covRuns().map((c) => (c.name === COV_SIBLINGS[4] ? { ...c, status: 'completed', conclusion: 'failure' } : c)))
+    routes.prchecks = ok(covChecks({ [COV_SIBLINGS[4]]: 'FAILURE' }))
+    const { r } = await execute(bash, routes, { args: covArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'ok/done/ok/0')
+  })
+
+  t('cov: 宣言なし・[] は gh の呼び出し列・checks 段の引数・inputSha256 が従来とバイト一致（AC6）', async () => {
+    const base = await execute(bash, happy(), { args: covArgs(null) })
+    const empty = await execute(bash, happy(), { args: covArgs('[]') })
+    const pb = payloadOf(base.r)
+    const pe = payloadOf(empty.r)
+    assert.equal(verdictOf(pe), 'ok/done/ok/0')
+    assert.equal(pe.inputSha256, inputSha256(inputOf({ external: externalArg })))
+    assert.deepEqual(pe, pb)
+    assert.deepEqual(empty.stub.calls(), base.stub.calls())
+    assert.equal(checksCall(empty.stub), 'pr checks 5 -R o/r --json state --jq [.[].state]')
+    // 同じ check-run でも宣言が無ければ client-only（App ID も引かない）
+    const none = await execute(bash, covHappy(), { args: covArgs(null) })
+    assert.equal(verdictOf(payloadOf(none.r)), CLIENT_ONLY)
+    assert.equal(none.stub.countOf('apps-github-actions'), 0)
+  })
+
+  t('cov: aggregateChecks と併用でき、入力の束縛は orgWorkflows の欄（空）→ 集約の欄 → covered の欄の順', async () => {
+    const routes = covHappy([...covRuns(), aRun(10, 'ci-complete', A_SUITE), aRun(11, 'test / unit', A_SUITE)], covReq({ context: 'ci-complete', integration_id: CI_APP }))
+    routes['graphql-agg-trees'] = treesResp()
+    routes[`suite-runs-${A_SUITE}`] = runResp(CI_PATH)
+    const { r } = await execute(bash, routes, { args: covArgs(covArg, ONE) })
+    const p = payloadOf(r)
+    assert.equal(verdictOf(p), 'ok/done/ok/0')
+    assert.equal(p.inputSha256, inputSha256(`${inputOf({ external: externalArg })}\n\n${ONE}\n${covArg}`))
+  })
+
+  // gate が成立しない（AC2・AC3）: 除外しないので covers の兄弟が client-only に残る。件数まで固定する（gate 自身が client-only に数えられる場合も区別する）
+  const N_SIB = COV_SIBLINGS.length
+  const covGateCases = [
+    ['gate が required に無い', covRuns(), [{ context: 'ci', integration_id: CI_APP }, { context: 'Cursor Bugbot', integration_id: CURSOR_APP }], N_SIB + 1],
+    ['gate の integration_id が別 App', covRuns(), covReq().map((x) => (x.context === GATE ? { ...x, integration_id: 9 } : x)), N_SIB],
+    ['gate の integration_id が null', covRuns(), covReq().map((x) => (x.context === GATE ? { ...x, integration_id: null } : x)), N_SIB],
+    ['gate が failure', covRuns().map((c) => (c.name === GATE ? { ...c, conclusion: 'failure' } : c)), covReq(), N_SIB],
+    ['gate が pending', covRuns().map((c) => (c.name === GATE ? { ...c, status: 'in_progress', conclusion: null } : c)), covReq(), N_SIB],
+    ['gate が skipped', covRuns().map((c) => (c.name === GATE ? { ...c, conclusion: 'skipped' } : c)), covReq(), N_SIB],
+    ['別 suite に cancelled の gate が残る', [...covRuns(), aRun(9, GATE, 89, { conclusion: 'cancelled' })], covReq(), N_SIB],
+    ['同名の gate が別 App からも出ている', [...covRuns(), aRun(30, GATE, 95, { app: { id: 9, slug: 'evil' } })], covReq(), N_SIB],
+    ['同じ suite の再実行で、古い attempt が success・新しい attempt が failure', [aRun(5, GATE, G_SUITE), ...covRuns().map((c) => (c.name === GATE ? { ...c, conclusion: 'failure' } : c))], covReq(), N_SIB],
+  ]
+  for (const [name, runs, req, n] of covGateCases) {
+    t(`cov: ${name}は除外せず client-only（AC2・AC3）`, async () => {
+      const { r } = await execute(bash, covHappy(runs, req), { args: covArgs() })
+      const p = payloadOf(r)
+      assert.equal(verdictOf(p), CLIENT_ONLY)
+      assert.equal(p.clientOnly, n)
+    })
+  }
+
+  t('cov: 同じ suite の再実行（古い attempt の gate が failure・新しい attempt が success）は最新だけを見て ok', async () => {
+    const { r } = await execute(bash, covHappy([aRun(5, GATE, G_SUITE, { conclusion: 'failure' }), ...covRuns()]), { args: covArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'ok/done/ok/0')
+  })
+
+  t('cov: gate の成立した suite が 11 件なら除外しない（上限 10）', async () => {
+    const runs = covRuns()
+    for (let i = 0; i < 10; i++) runs.push(aRun(100 + i, GATE, 200 + i))
+    const { r } = await execute(bash, covHappy(runs), { args: covArgs() })
+    assert.equal(verdictOf(payloadOf(r)), CLIENT_ONLY)
+  })
+
+  // covers に一致しない・宣言の外の client-only が 1 件でもあれば止まる（AC4）
+  const covLeftCases = [
+    ['別の名前空間の check-run（同じ suite）', (x) => [...x, aRun(40, 'other / x / review', G_SUITE)]],
+    ['covers に無い名前（同じ名前空間・同じ suite）', (x) => [...x, aRun(40, 'ai-review / grok / review', G_SUITE)]],
+    ['covers の名前の別 suite の check-run', (x) => [...x, aRun(40, COV_SIBLINGS[3], 99)]],
+    ['covers の名前の別 App の check-run（同じ suite）', (x) => [...x, aRun(40, COV_SIBLINGS[3], G_SUITE, { app: { id: 9, slug: 'evil' } })]],
+  ]
+  for (const [name, mutate] of covLeftCases) {
+    t(`cov: ${name}は除かず client-only（AC4）`, async () => {
+      const { r } = await execute(bash, covHappy(mutate(covRuns())), { args: covArgs() })
+      const p = payloadOf(r)
+      assert.equal(verdictOf(p), CLIENT_ONLY)
+      assert.equal(p.clientOnly, 1)
+    })
+  }
+
+  t('cov: covers に一致する commit status は除かず client-only（AC4）', async () => {
+    const routes = covHappy()
+    routes.statuses = ok([[{ context: COV_SIBLINGS[3], state: 'success' }]])
+    const { r } = await execute(bash, routes, { args: covArgs() })
+    const p = payloadOf(r)
+    assert.equal(verdictOf(p), CLIENT_ONLY)
+    assert.equal(p.clientOnly, 1)
+  })
+
+  t('cov: covers に一致する required の context は除かず、checks 段で判定する（AC7）', async () => {
+    const routes = covHappy(covRuns(), covReq({ context: COV_SIBLINGS[1], integration_id: CI_APP }))
+    routes.prchecks = { out: J(covChecks({ [COV_SIBLINGS[1]]: 'FAILURE' })), exit: 8 }
+    const { r, stub } = await execute(bash, routes, { args: covArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'checks-not-green/checks/checks-not-green/0')
+    assert.ok(checksCall(stub).includes('--json name,state'))
+  })
+
+  t('cov: 終了コード 8 で、除いた名前の外に pending があれば checks-not-green（AC8）', async () => {
+    const routes = covHappy()
+    routes.prchecks = { out: J(covChecks().map((c) => (c.name === 'ci' ? { ...c, state: 'PENDING' } : c))), exit: 8 }
+    const { r } = await execute(bash, routes, { args: covArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'checks-not-green/checks/checks-not-green/0')
+  })
+
+  t('cov: checks 段の出力の形が崩れていれば取得失敗（err=1）', async () => {
+    const routes = covHappy()
+    routes.prchecks = ok([{ state: 'SUCCESS' }])
+    const { r } = await execute(bash, routes, { args: covArgs() })
+    assert.equal(verdictOf(payloadOf(r)), 'checks-not-green/checks/checks-fetch/1')
+  })
+
+  t('cov: gate の App ID が取れなければ client-only-fetch（err=1）', async () => {
+    for (const bad of [{ out: '{"message":"Not Found"}', exit: 1 }, ok({ id: 'x' })]) {
+      const routes = covHappy()
+      routes['apps-github-actions'] = bad
+      const { r } = await execute(bash, routes, { args: covArgs() })
+      assert.equal(verdictOf(payloadOf(r)), FETCH)
+    }
+  })
+
+  t('cov: gate の check-run の id が数値でなければ判定不能（client-only-fetch）', async () => {
+    const { r } = await execute(bash, covHappy(covRuns().map((c) => (c.name === GATE ? { ...c, id: null } : c))), { args: covArgs() })
+    assert.equal(verdictOf(payloadOf(r)), FETCH)
+  })
+
+  for (const [name, bad] of [
+    ['JSON でない', 'x'], ['配列でない', '{}'], ['gate 自身を covers に含む', J([{ ...COV_DECL[0], covers: [GATE] }])],
+    ['名前空間そのものの前方一致', J([{ ...COV_DECL[0], covers: ['ai-review / *'] }])], ['* 単独', J([{ ...COV_DECL[0], covers: ['*'] }])],
+    ['別の名前空間', J([{ ...COV_DECL[0], covers: ['ci / *'] }])], ['途中の *', J([{ ...COV_DECL[0], covers: ['ai-review / co*dex / *'] }])],
+    ['同じ gate の重複', J([COV_DECL[0], COV_DECL[0]])], ['gate の余分なキー', J([{ ...COV_DECL[0], gate: { ...COV_DECL[0].gate, id: 1 } }])],
+  ]) {
+    t(`cov: --covered-checks の形式不正（${name}）は使い方の誤り（exit 2・封筒なし・gh を呼ばない。AC5）`, async () => {
+      const { r, stub } = await execute(bash, covHappy(), { args: covArgs(bad) })
+      assert.equal(r.status, 2)
+      assert.equal(r.stdout, '')
+      assert.equal(stub.calls().length, 0)
+    })
+  }
   })
 }
 

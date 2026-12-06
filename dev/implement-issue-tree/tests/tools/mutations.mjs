@@ -31,6 +31,9 @@ const STATE_SCRIPT = ['state-script.test.mjs']
 const MERGE_GATE = ['merge-gate.test.mjs', 'merge-gate-unit.test.mjs']
 const MERGE_GATE_HOST = ['merge-gate-host.test.mjs']
 const OBS_LIB = 'scripts/lib/observe-checks-lib.sh'
+const COV_LIB = 'scripts/lib/covered-checks-lib.sh'
+const COV_MG = ['merge-gate.test.mjs', 'covered-checks-unit.test.mjs', 'merge-gate-covered-parity.test.mjs']
+const COV_OBS = ['observe-pr.test.mjs', 'observe-pr-host.test.mjs']
 const SETTLED = ['observe-pr-checks-settled.test.mjs']
 const CLASSIFY = ['observe-checks-unit.test.mjs', 'observe-pr-checks-settled.test.mjs']
 const PR_PUSH = ['pr-push.test.mjs', 'pr-push-unit.test.mjs']
@@ -192,7 +195,7 @@ export const MUTATIONS = [
   { id: 'GO4b-local-workflow-path-unchecked', file: MG_LIB, from: '([$local[] | select(. == $p)] | length) == 0))', to: 'true))', tests: MERGE_GATE, note: 'リポジトリ自身の workflow と同じ path の実行を組織規則の実行として除外に使う（P0）' },
   { id: 'GO5-suite-success-unchecked', file: MG_LIB, from: '.status == "completed" and .conclusion == "success"\n            and (.path as', to: '.status == "completed"\n            and (.path as', tests: MERGE_GATE, note: 'suite の run が success かを見ない' },
   { id: 'GO6-check-run-name-wide-removal', file: MG_LIB, from: '(.check_suite.id as $s | $ok | index($s) != null)) | not) | .name]', to: '(true)) | not) | .name]', tests: MERGE_GATE, note: 'check-run 単位でなく成功した Actions の check-run を全部外す（別 suite の同名が通る）' },
-  { id: 'GO7-org-input-unbound', file: MG, from: 'if [ -n "${org_workflows}" ] || [ -n "${aggregate_checks}" ]; then input_text="${input_text}${nl}${org_workflows}"; fi\n', to: '', tests: MERGE_GATE, note: '封筒の入力に宣言を束縛しない' },
+  { id: 'GO7-org-input-unbound', file: MG, from: 'if [ -n "${org_workflows}" ] || [ -n "${aggregate_checks}" ] || [ -n "${covered_checks}" ]; then input_text="${input_text}${nl}${org_workflows}"; fi\n', to: '', tests: MERGE_GATE, note: '封筒の入力に宣言を束縛しない' },
   // ---- 集約チェックの宣言（Issue #1120）----
   { id: 'GA1-agg-success-unchecked', file: MG_LIB, from: '.status == "completed" and .conclusion == "success")\n            and any($rsc[]', to: '.status == "completed")\n            and any($rsc[]', tests: MERGE_GATE, note: '集約が success かを見ない（skipped・failure の集約で兄弟を除く）' },
   { id: 'GA2-agg-binding-context-only', file: MG_LIB, from: 'and any($rsc[]; .context == $d.name and .integration_id == 15368))', to: 'and any($rsc[]; .context == $d.name))', tests: MERGE_GATE, note: '集約の束縛を context の一致だけで見る（未束縛・別 App の集約で兄弟を除く）' },
@@ -202,8 +205,8 @@ export const MUTATIONS = [
   { id: 'GA5-agg-drop-suite-unchecked', file: MG_LIB, from: 'and (.check_suite.id as $s | $ok | index($s) != null)) | not)]\'', to: 'and true) | not)]\'', tests: MERGE_GATE, note: '成立した suite の照合を外す（Actions の check-run を全部除く）' },
   { id: 'GA6-agg-drop-app-unchecked', file: MG_LIB, from: '[$runs[] | select((.app.id == 15368 and .app.slug == "github-actions" and (.check_suite.id | type) == "number"', to: '[$runs[] | select(((.check_suite.id | type) == "number"', tests: MERGE_GATE, note: '除外の対象に別 App の check-run も含める' },
   { id: 'GA7-agg-suite-cap-removed', file: MG, from: 'if [ "${n_ag}" -ge 1 ] && [ "${n_ag}" -le 10 ]; then', to: 'if [ "${n_ag}" -ge 1 ]; then', tests: MERGE_GATE, note: '成立した suite が 11 件以上でも除外する・照会する（上限 10）' },
-  { id: 'GA8-agg-input-unbound-sh', file: MG, from: '[ -z "${aggregate_checks}" ] || input_text="${input_text}${nl}${aggregate_checks}"\n', to: '', tests: MERGE_GATE, note: 'スクリプトの封筒の入力に集約の宣言を束縛しない' },
-  { id: 'GA9-agg-input-unbound-host', file: SRC, from: "const tail = orgWorkflowsArg !== '' || aggregateChecksArg !== '' ? [orgWorkflowsArg, ...(aggregateChecksArg !== '' ? [aggregateChecksArg] : [])] : []", to: "const tail = orgWorkflowsArg !== '' ? [orgWorkflowsArg] : []", tests: MERGE_GATE_HOST, note: 'ホストの封筒の入力に集約の宣言を束縛しない（別の宣言を検証した出力が通る）' },
+  { id: 'GA8-agg-input-unbound-sh', file: MG, from: 'if [ -n "${aggregate_checks}" ] || [ -n "${covered_checks}" ]; then input_text="${input_text}${nl}${aggregate_checks}"; fi\n', to: '', tests: MERGE_GATE, note: 'スクリプトの封筒の入力に集約の宣言を束縛しない' },
+  { id: 'GA9-agg-input-unbound-host', file: SRC, from: "...(aggregateChecksArg !== '' || coveredChecksArg !== '' ? [aggregateChecksArg] : []), ", to: "", tests: MERGE_GATE_HOST, note: 'ホストの封筒の入力に集約の宣言を束縛しない（別の宣言を検証した出力が通る）' },
   { id: 'GA10-agg-arg-not-passed', file: SRC, from: "    aggregateChecksArg !== '' ? ` --aggregate-checks ${shellSingleQuote(aggregateChecksArg)}` : '',", to: "    '',", tests: MERGE_GATE_HOST, note: 'ホストが集約の宣言を merge-gate のコマンドへ渡さない' },
   { id: 'GA11-agg-run-path-unchecked', file: MG_LIB, from: '($w.r[0] | .p == $path and (.e ==', to: '($w.r[0] | (.e ==', tests: MERGE_GATE, note: 'suite の workflow run の path を宣言の path と照合しない（別の workflow の suite で除外が効く）' },
   { id: 'GA12-agg-run-path-any-declared', file: MG_LIB, from: '.p == $path and (.e ==', to: '.p as $q | ($c | any(.path == $q)) and (.e ==', tests: MERGE_GATE, note: 'run の path を、その名前の宣言ではなくどれかの宣言の path と照合する（名前と path の束縛が崩れる）' },
@@ -235,11 +238,29 @@ export const MUTATIONS = [
   { id: 'GA31-agg-tree-oid-hex-unchecked', file: MG_LIB, from: 'and ($ho | test("\\\\A[0-9a-f]{40}\\\\z"))) then', to: ') then', tests: MERGE_GATE, note: 'tree oid が 40 桁 16 進かを見ない（任意の同じ文字列を一致と扱う）' },
   { id: 'GA32-agg-tree-oid-not-queried', file: MG, from: '{head:object(expression:$head){oid ... on Tree', to: '{head:object(expression:$head){... on Tree', tests: MERGE_GATE, note: 'GraphQL の問い合わせから tree oid を落とす（応答に oid が無く、実物では (d) が常に不成立になる）' },
   { id: 'GA33-agg-tree-oid-type-unchecked', file: MG_LIB, from: '      elif ($t.oid | type) != "string" then error("shape")\n', to: '', tests: MERGE_GATE, note: 'tree oid の型違い（数値・配列）を判定不能にせず不一致扱いにする（取得失敗と区別できなくなる）' },
+  // ---- 集約 gate が代表する context の宣言（Issue #1126）----
+  { id: 'GC1-cov-gate-required-unchecked', file: COV_LIB, from: '\n            and ($rsc == null or any($rsc[]; .context == $d.gate.context and .integration_id == $g)))', to: ')', tests: COV_MG, note: 'gate が required にあるかを見ない（required でない gate で兄弟を除く）' },
+  { id: 'GC2-cov-gate-binding-context-only', file: COV_LIB, from: '.context == $d.gate.context and .integration_id == $g', to: '.context == $d.gate.context', tests: COV_MG, note: 'gate の required の束縛を context の一致だけで見る（未束縛・別 App の登録で兄弟を除く）' },
+  { id: 'GC3-cov-gate-app-unchecked', file: COV_LIB, from: '(if $g == null then .app.slug == $d.gate.app else .app.id == $g end)\n              and ', to: '', tests: [...COV_MG, ...COV_OBS], note: 'gate の発行元の App を見ない（同名の別 App の success で兄弟を除く）' },
+  { id: 'GC4-cov-gate-any-attempt', file: COV_LIB, from: 'and all($latest[]; (if $g', to: 'and any($latest[]; (if $g', tests: [...COV_MG, ...COV_OBS], note: '同名の gate のどれか 1 件の success で成立させる（別 suite の cancelled の残存・別 App の同名を隠す）' },
+  { id: 'GC4b-cov-gate-latest-widened', file: COV_LIB, from: '$named | group_by([.check_suite.id, .app.id])', to: '$named | group_by([.app.id])', tests: COV_MG, note: '最新 attempt への畳み込みを suite をまたいで行う（別 suite の残存を隠す）' },
+  { id: 'GC5-cov-gate-success-unchecked', file: COV_LIB, from: 'and .status == "completed" and .conclusion == "success")', to: 'and .status == "completed")', tests: [...COV_MG, ...COV_OBS], note: 'gate が success かを見ない（failure・skipped の gate で兄弟を除く）' },
+  { id: 'GC6-cov-drop-app-unchecked', file: COV_LIB, from: '(if ($gt.id | type) == "number" then $r.app.id == $gt.id else $r.app.slug == $gt.app end)\n              and ', to: '', tests: [...COV_MG, ...COV_OBS], note: '除外の対象に gate と別 App の check-run も含める' },
+  { id: 'GC7-cov-drop-suite-unchecked', file: COV_LIB, from: '\n              and any($gt.suites[]; . == $r.check_suite.id)', to: '', tests: [...COV_MG, ...COV_OBS], note: '成立した suite の照合を外す（別 suite の covers の名前も除く）' },
+  { id: 'GC8-cov-drop-required', file: COV_LIB, from: '\n            and ($r.name as $n | any($req[]; . == $n) | not)', to: '', tests: COV_MG, note: 'required の context も除く（required の失敗を checks 段が見ない）' },
+  { id: 'GC9-cov-suite-limit-unchecked', file: COV_LIB, from: 'select(($s | length) >= 1 and ($s | length) <= 10)', to: 'select(($s | length) >= 1)', tests: COV_MG, note: '成立した suite の上限 10 を外す' },
+  { id: 'GC10-cov-checks-filter-hides-red', file: COV_LIB, from: 'select(.name as $n | any($d[]; . == $n) | not)', to: 'select(.state == "SUCCESS")', tests: COV_MG, note: 'checks 段で除いた名前ではなく合格でない行を外す（required の失敗・pending を見逃す）' },
+  { id: 'GC11-cov-ns-unchecked', file: COV_LIB, from: 'else startswith($n + " / ") and . != $n + " / " end;', to: 'else true end;', tests: ['merge-gate-covered-parity.test.mjs', 'covered-checks-unit.test.mjs'], note: 'covers の完全一致を gate の名前空間に限らない（別の名前空間の context を宣言できる）' },
+  { id: 'GC12-cov-input-unbound-sh', file: MG, from: '[ -z "${covered_checks}" ] || input_text="${input_text}${nl}${covered_checks}"\n', to: '', tests: MERGE_GATE, note: 'スクリプトの封筒の入力に covered の宣言を束縛しない' },
+  { id: 'GC13-cov-input-unbound-host', file: SRC, from: ", ...(coveredChecksArg !== '' ? [coveredChecksArg] : [])]", to: ']', tests: MERGE_GATE_HOST, note: 'ホストの封筒の入力に covered の宣言を束縛しない（別の宣言を検証した出力が通る）' },
+  { id: 'GC14-cov-arg-not-passed', file: SRC, from: "    coveredChecksArg !== '' ? ` --covered-checks ${shellSingleQuote(coveredChecksArg)}` : '',", to: "    '',", tests: MERGE_GATE_HOST, note: 'ホストが covered の宣言を merge-gate のコマンドへ渡さない' },
+  { id: 'GC15-cov-checks-mode-always', file: MG, from: '[ "${cov_dropped}" = \'[]\' ] || ck_cov=1', to: 'ck_cov=1', tests: MERGE_GATE, note: '除いた名前が無くても checks 段を名前つきの取得にする（宣言なしの終了コード 8 が pending で止まらない）' },
+  { id: 'GC16-cov-obs-input-unbound', file: OBS, from: '[ -z "${covered}" ] || input_text="${input_text}${nl}${covered}"', to: ':', tests: COV_OBS, note: 'observe-pr の封筒の入力に covered の宣言を束縛しない' },
   { id: 'G28-prompt-ok-only-dropped', file: SRC, from: 'ok のときだけ手順 3 へ進む。ok のとき payload.headSha が本ランの HEAD sha で', to: 'ok のとき payload.headSha が本ランの HEAD sha で', tests: ['g0-gates.test.mjs'], note: '判定が ok のときだけマージへ進むという指示を外す' },
   { id: 'G29-prompt-external-dropped', file: SRC, from: "    external !== '' ? ` --external ${shellSingleQuote(external)}` : '',", to: "    '',", tests: ['g0-gates.test.mjs'], note: '外部チェックの宣言をコマンドに渡さない（宣言 App の束縛・合格を検証しない）' },
   { id: 'G30-checks-rc-all-err1', file: MG, from: 'if [ "${ck_ok}" = 0 ] && [ "${RC}" -ne 8 ]; then stop checks-not-green checks checks-fetch 1; fi', to: 'if [ "${ck_ok}" = 0 ]; then stop checks-not-green checks checks-fetch 1; fi', tests: MERGE_GATE, note: 'gh pr checks の終了コード 8（pending）も取得失敗（err 1）に倒す（一過性と取得失敗を区別しない）' },
-  { id: 'G31-checks-rc8-green-passes', file: MG, from: '[ "${ck_ok}" = 1 ] || stop checks-not-green checks checks-pending', to: ':', tests: MERGE_GATE, note: '終了コード 8 でも出力が全件 green に読めれば合格にする（pending を見逃す）' },
-  { id: 'G32-checks-nonzero-err0', file: MG, from: 'counts=$(mg_checks_counts "${OUT}") || stop checks-not-green checks checks-fetch 1', to: 'counts=$(mg_checks_counts "${OUT}") || stop checks-not-green checks checks-fetch 0', tests: MERGE_GATE, note: '出力の解析失敗を一過性（err 0）として扱う' },
+  { id: 'G31-checks-rc8-green-passes', file: MG, from: '[ "${ck_ok}" = 1 ] || [ "${ck_cov}" = 1 ] || stop checks-not-green checks checks-pending', to: ':', tests: MERGE_GATE, note: '終了コード 8 でも出力が全件 green に読めれば合格にする（pending を見逃す）' },
+  { id: 'G32-checks-nonzero-err0', file: MG, from: 'counts=$(mg_checks_counts "${ck_states}") || stop checks-not-green checks checks-fetch 1', to: 'counts=$(mg_checks_counts "${ck_states}") || stop checks-not-green checks checks-fetch 0', tests: MERGE_GATE, note: '出力の解析失敗を一過性（err 0）として扱う' },
   { id: 'G33-reqtotal-zero-passes', file: MG, from: '[ "${N_REQTOTAL}" -ge 1 ] 2>/dev/null || stop classic-unsupported g0 no-required-checks', to: ':', tests: MERGE_GATE, note: '集計後の required status checks が 0 件でも先へ進む' },
   { id: 'G34-max-out-size-unchecked', file: MG, from: 'if [ $((size + 0)) -gt "${max_out}" ]; then', to: 'if false; then', tests: MERGE_GATE, note: '出力サイズ上限の判定を外す（上限を 1 バイト超えても正しい JSON として読めれば通る）' },
   { id: 'G35-max-out-off-by-one', file: MG, from: 'if [ $((size + 0)) -gt "${max_out}" ]; then', to: 'if [ $((size + 0)) -ge "${max_out}" ]; then', tests: MERGE_GATE, note: '上限ちょうどの出力まで取得失敗にする（境界の食い違い）' },

@@ -460,3 +460,78 @@ test('スクリプトは paste・bc・GNU 専用機能に依存しない（BSD �
     assert.ok(!re.test(body), `${re} を使わない`)
   }
 })
+
+// ---- --covered（args.coveredChecks の宣言。Issue #1126）: checks --until settled と failed-checks だけが取る ----
+// gate の最新 attempt が全件 gate の App（slug で照合）の success のときだけ、covers に一致する同じ App・同じ suite の check-run を分類の前に除く。
+// gate が未完了・失敗なら除かない。宣言なしは従来どおり（入力の束縛もバイト一致）
+{
+  const GATE = 'ai-review / ai-review-gate'
+  const COV = JSON.stringify([{ gate: { app: 'github-actions', context: GATE }, covers: ['ai-review / codex / *', 'ai-review / local-llm / *'] }])
+  const GH = { id: 15368, slug: 'github-actions' }
+  const cr = (id, name, status, conclusion, suite = 91, app = GH) => ({ id, name, status, conclusion, app, check_suite: { id: suite } })
+  const covRuns = (gate = ['completed', 'success'], extra = []) => [
+    cr(1, 'ci', 'completed', 'success', 50), cr(20, GATE, ...gate), cr(21, 'ai-review / codex / review', 'completed', 'success'),
+    cr(22, 'ai-review / local-llm / review', 'completed', 'failure'), cr(23, 'ai-review / local-llm / post', 'in_progress', null), ...extra,
+  ]
+  const stubOf = (rs) => createObserveStub({ prview: { out: JSON.stringify({ headRefOid: SHA }) }, 'check-runs': { out: JSON.stringify([{ total_count: rs.length, check_runs: rs }]) }, status: { out: JSON.stringify({ state: 'success', statuses: [] }) } })
+  const SETTLED = ['--mode', 'checks', '--pr', '12', '--until', 'settled']
+  const FAILED = ['--mode', 'failed-checks', '--pr', '12']
+  const settledOf = (p) => [p.passed, p.pending, p.failed, p.total]
+
+  for (const bash of BASHES) {
+    const t = (name, fn) => test(`[${bash}] ${name}`, { skip: !jqAvailable }, fn)
+
+    t('covered: gate が success なら codex・local-llm（failure・pending）を数えず、入力の束縛は宣言を最後の行に足す（AC9）', () => {
+      const p = envelope(run(bash, stubOf(covRuns()), [...SETTLED, '--covered', COV]))
+      assert.deepEqual([p.err, p.headSha], [0, SHA])
+      assert.deepEqual(settledOf(p), [2, 0, 0, 2])
+      assert.equal(p.inputSha256, inputSha256(`${inputOf({ mode: 'checks', pr: 12, until: 'settled' })}\n${COV}`))
+      const q = envelope(run(bash, stubOf(covRuns()), [...FAILED, '--covered', COV]))
+      assert.deepEqual([q.err, q.failed, q.names], [0, 0, []])
+      assert.equal(q.inputSha256, inputSha256(`${inputOf({ mode: 'failed-checks', pr: 12 })}\n${COV}`))
+      assert.ok(!JSON.stringify(p).includes('local-llm'))
+    })
+
+    for (const [name, rs] of [
+      ['gate が未完了', covRuns(['in_progress', null])],
+      ['gate が failure', covRuns(['completed', 'failure'])],
+      ['別 suite に cancelled の gate が残る', covRuns(undefined, [cr(10, GATE, 'completed', 'cancelled', 89)])],
+      ['同名の gate が別 App', covRuns(undefined, [cr(30, GATE, 'completed', 'success', 95, { id: 9, slug: 'evil' })])],
+    ]) {
+      t(`covered: ${name}なら除かず数える（AC9）`, () => {
+        const p = envelope(run(bash, stubOf(rs), [...SETTLED, '--covered', COV]))
+        assert.equal(p.err, 0)
+        assert.ok(p.pending >= 1 && p.failed >= 1, JSON.stringify(settledOf(p)))
+        const q = envelope(run(bash, stubOf(rs), [...FAILED, '--covered', COV]))
+        assert.ok(q.names.includes('ai-review / local-llm / review'), JSON.stringify(q.names))
+      })
+    }
+
+    t('covered: 別 suite・別 App（slug）の covers の名前は除かない', () => {
+      const rs = covRuns(undefined, [cr(40, 'ai-review / local-llm / x', 'completed', 'failure', 99), cr(41, 'ai-review / codex / y', 'completed', 'failure', 91, { id: 9, slug: 'evil' })])
+      const q = envelope(run(bash, stubOf(rs), [...FAILED, '--covered', COV]))
+      assert.deepEqual(q.names, ['ai-review / codex / y', 'ai-review / local-llm / x'])
+    })
+
+    t('covered: 宣言なし・[] は従来どおり数え、入力の束縛は従来とバイト一致', () => {
+      for (const extra of [[], ['--covered', '[]']]) {
+        const p = envelope(run(bash, stubOf(covRuns()), [...SETTLED, ...extra]))
+        assert.deepEqual(settledOf(p), [3, 1, 1, 5])
+        assert.equal(p.inputSha256, inputSha256(inputOf({ mode: 'checks', pr: 12, until: 'settled' })))
+      }
+    })
+
+    t('covered: checks --until settled と failed-checks 以外のモード・形式不正は exit 2（封筒を出さない）', () => {
+      const stub = stubOf(covRuns())
+      for (const args of [
+        ['--mode', 'checks', '--pr', '12', '--covered', COV], ['--mode', 'threads', '--pr', '12', '--covered', COV],
+        ['--mode', 'reviews', '--pr', '12', '--slug', 'cursor', '--until', 'settled', '--covered', COV],
+        [...SETTLED, '--covered', 'x'], [...SETTLED, '--covered', '[{"gate":{"app":"github-actions","context":"ai-review / ai-review-gate"},"covers":["ai-review / *"]}]'],
+      ]) {
+        const r = run(bash, stub, args)
+        assert.equal(r.status, 2, args.join(' '))
+        assert.equal(r.stdout, '')
+      }
+    })
+  }
+}
