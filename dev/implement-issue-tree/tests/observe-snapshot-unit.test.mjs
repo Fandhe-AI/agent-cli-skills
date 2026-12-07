@@ -155,6 +155,17 @@ for (const bash of availableBashes()) {
     })
   })
 
+  t('snapshot_page: contexts の null の node は飛ばして読む（GitHub がこの接続で null を返すことがある）。null 以外の未知の __typename は取得失敗のまま', () => {
+    const [ok] = table(bash, [page({ contexts: { nodes: [null, ctxRun(7, 'build', 'COMPLETED', 'SUCCESS'), null, ctxStatus('ci/x', 'SUCCESS'), null] } })])
+    assert.equal(ok.rc, 0, ok.out)
+    const p = JSON.parse(ok.out)
+    assert.deepEqual([p.runs.map((r) => r.name), p.sts.map((s) => s.context)], [['build'], ['ci/x']])
+    const [onlyNull] = table(bash, [page({ contexts: { nodes: [null, null] } })])
+    assert.deepEqual([onlyNull.rc, JSON.parse(onlyNull.out).runs, JSON.parse(onlyNull.out).sts], [0, [], []])
+    const bad = table(bash, [page({ contexts: { nodes: [null, { __typename: 'Mystery' }] } }), page({ contexts: { nodes: [{}] } })])
+    bad.forEach((r) => assert.deepEqual(r, { rc: 1, out: '' }))
+  })
+
   t('snapshot_page: 次ページのカーソル（hasNextPage が真の接続だけ）を next に返す。フラグが偽の接続は読まない', () => {
     const rows = [
       page({ contexts: { nodes: [], next: 'C1' }, reviews: { nodes: [], next: 'R1' }, threads: { nodes: [], next: 'T1' } }),

@@ -191,10 +191,22 @@ test('baseRedSeeds / adoptBaseRedSeeds: status と strandedKind に関係なく�
   ], '閉じた issue（7）・pr が 0・型の崩れ・安全でない名前は読まない')
   assert.deepEqual(m.baseRedSeeds(undefined, [2]), [])
   assert.deepEqual(m.baseRedSeeds({ 2: { pr: 1, baseRedChecks: ['a', 'a', 'a'] } }, [2, 2]), [{ check: 'a', pr: 1, issue: 2 }], '重複は読まない')
-  // 名前は 20 件で打ち切る（5 件ずつ 5 つの PR）
+  // 読み戻す名前の上限は base-checks の payload の上限（BASE_ALL_NAMES_MAX）。PR ごとに 5 件ずつなので 5 つの PR（25 件）は全部読む
   const many = Object.fromEntries([1, 2, 3, 4, 5].map((i) => [i, { pr: 100 + i, baseRedChecks: Array.from({ length: 5 }, (_, j) => `c${i}-${j}`) }]))
-  assert.equal(new Set(m.baseRedSeeds(many, [1, 2, 3, 4, 5]).map((x) => x.check)).size, 20)
-  assert.equal(new Set(m.baseRedSeeds({ ...many, 6: { pr: 106, baseRedChecks: ['late'] } }, [1, 2, 3, 4, 5, 6]).map((x) => x.check)).size, 20, '21 件目の名前は読まない')
+  assert.equal(new Set(m.baseRedSeeds(many, [1, 2, 3, 4, 5]).map((x) => x.check)).size, 25, '20 件で切らない')
+  assert.equal(new Set(m.baseRedSeeds({ ...many, 6: { pr: 106, baseRedChecks: ['late'] } }, [1, 2, 3, 4, 5, 6]).map((x) => x.check)).size, 26, '21 件目以降の名前も読む')
+  // 上限（1000 件）を超えた名前は読まず、overflow（Set）に集める。重複した名前は数えず、読んだ名前と同じ名前の別 PR の記録は上限に関係なく読む
+  const N = m.BASE_ALL_NAMES_MAX / 5
+  const huge = Object.fromEntries(Array.from({ length: N + 2 }, (_, i) => [i + 1, { pr: 1000 + i, baseRedChecks: Array.from({ length: 5 }, (_, j) => `h${String(i).padStart(3, '0')}-${j}`) }]))
+  huge[N + 3] = { pr: 5000, baseRedChecks: ['h000-0', 'h000-0'] }
+  const open = Object.keys(huge).map(Number)
+  const overflow = new Set()
+  const readAll = m.baseRedSeeds(huge, open, overflow)
+  assert.equal(new Set(readAll.map((x) => x.check)).size, m.BASE_ALL_NAMES_MAX, '名前は 1000 件まで読む')
+  assert.equal(overflow.size, 10, '読まなかった名前（2 つの PR × 5 件）を数える')
+  assert.ok(readAll.some((x) => x.check === 'h000-0' && x.pr === 5000), '読んだ名前の別 PR の記録は上限に関係なく読む')
+  assert.ok(![...overflow].some((nm) => readAll.some((x) => x.check === nm)), '読んだ名前は overflow に入らない')
+  assert.deepEqual(m.baseRedSeeds(many, [1, 2, 3, 4, 5], new Set()).length, 25)
 
   const held = new Map()
   const adopted = m.adoptBaseRedSeeds(held, seeds, ['audit deps', 'lint', 'test'], [3, 1, 2], [])
@@ -266,6 +278,7 @@ test('駆動部: ゲートは対象外ゲート・fixCount の上限判定より
   assert.match(driverPart, /if \(baseRedHold && item\.kind === 'implement'\) continue/)
   assert.equal((driverPart.match(/^\s*(?:let )?baseRedHold = /gm) ?? []).length, 2, '宣言と refreshBaseRedHold だけが baseRedHold へ代入する')
   assert.match(driverPart, /if \(baseRedGateEnabled && !dryRunEnabled\) \{\n  const seeds = baseRedSeeds\(/)
+  assert.match(driverPart, /baseRedSeeds\(savedItems, [^\n]*, seedOverflow\)\n  if \(seedOverflow\.size > 0\) log\(`[^`]*\$\{BASE_ALL_NAMES_MAX\}[^`]*\$\{seedOverflow\.size\}/, '上限で読まなかった名前の件数をログに出す（黙って捨てない）')
   assert.match(driverPart, /if \(baseRedGateEnabled && lastState === 'needs-fix' && finding === m/)
 })
 

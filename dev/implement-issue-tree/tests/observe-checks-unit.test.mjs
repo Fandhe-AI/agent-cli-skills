@@ -138,6 +138,55 @@ for (const bash of availableBashes()) {
     cases.forEach(([a, b], i) => assert.deepEqual(got[i], { rc: 0, out: cases[i][2] }, JSON.stringify([a, b])))
   })
 
+  t('checks_classify / checks_latest: id が null の commit status（GraphQL の rollup 由来）は context ごとに createdAt が最大の 1 件へ畳む。createdAt が無い・空・型が違う・同時刻は畳まない', () => {
+    const g = (context, state, createdAt) => ({ id: null, context, state, ...(createdAt === undefined ? {} : { createdAt }) })
+    const T1 = '2026-01-01T00:00:00Z'
+    const T2 = '2026-01-02T00:00:00Z'
+    const cases = [
+      // 古い failure / pending は新しい success に負ける（並び順に依らない）
+      [[], [g('ci', 'failure', T1), g('ci', 'success', T2)], '1 0 0'],
+      [[], [g('ci', 'success', T2), g('ci', 'failure', T1)], '1 0 0'],
+      [[], [g('ci', 'pending', T1), g('ci', 'success', T2)], '1 0 0'],
+      // 新しい方が failure なら不合格
+      [[], [g('ci', 'success', T1), g('ci', 'failure', T2)], '0 0 1'],
+      // 別の context は別
+      [[], [g('a', 'failure', T1), g('b', 'success', T2)], '1 0 1'],
+      // 畳めない（createdAt が無い・空・文字列でない）ものは両方数える
+      [[], [g('ci', 'failure'), g('ci', 'success')], '1 0 1'],
+      [[], [g('ci', 'failure', ''), g('ci', 'success', '')], '1 0 1'],
+      [[], [g('ci', 'failure', 1), g('ci', 'success', 2)], '1 0 1'],
+      // 同時刻は先後が分からないので両方数える
+      [[], [g('ci', 'failure', T1), g('ci', 'success', T1)], '1 0 1'],
+      // 3 件で最新の 1 件
+      [[], [g('ci', 'failure', T1), g('ci', 'pending', T2), g('ci', 'success', '2026-01-03T00:00:00Z')], '1 0 0'],
+      // 数値 id の status は従来どおり id 最大の 1 件
+      [[], [{ id: 1, context: 'ci', state: 'failure' }, { id: 2, context: 'ci', state: 'success' }], '1 0 0'],
+    ]
+    const got = table(bash, cases.map(([a, b]) => [a, b]))
+    cases.forEach(([, b], i) => assert.deepEqual(got[i], { rc: 0, out: cases[i][2] }, JSON.stringify(b)))
+    const latest = spawnSync(bash, ['-c', '. "$1" || exit 9; checks_latest statuses "$2"', 'x', LIB, JSON.stringify([g('ci', 'failure', T1), g('ci', 'success', T2), g('z', 'failure')])], { encoding: 'utf8' })
+    assert.equal(latest.status, 0, latest.stderr)
+    assert.deepEqual(JSON.parse(latest.stdout), [g('ci', 'success', T2), g('z', 'failure')])
+  })
+
+  t('checks_failed_names: 名前の検査は文字列の両端に固定する。末尾の改行・途中の改行・CR を含む名前は names に入れず unsafe に数える（#1137）', () => {
+    const fn = (names) => {
+      const runs = names.map((name, i) => ({ id: i + 1, name, app: { id: 1 }, status: 'completed', conclusion: 'failure' }))
+      const r = spawnSync(bash, ['-c', '. "$1" || exit 9; checks_failed_names "$2" "[]"', 'x', LIB, JSON.stringify(runs)], { encoding: 'utf8' })
+      assert.equal(r.status, 0, r.stderr)
+      return JSON.parse(r.stdout)
+    }
+    assert.deepEqual(fn(['ok']), { failed: 1, names: ['ok'], unsafe: 0 })
+    for (const bad of ['ok\n', 'a\nb', '\nok', 'ok\r', 'a\rb', 'ok\n\n', 'ok\r\n']) {
+      assert.deepEqual(fn([bad]), { failed: 1, names: [], unsafe: 1 }, JSON.stringify(bad))
+    }
+    assert.deepEqual(fn(['ok', 'ok\n', 'fine']), { failed: 3, names: ['fine', 'ok'], unsafe: 1 })
+    // 100 文字ちょうどは通り、101 文字・末尾の改行つきの 100 文字は通らない
+    assert.deepEqual(fn(['a'.repeat(100)]), { failed: 1, names: ['a'.repeat(100)], unsafe: 0 })
+    assert.deepEqual(fn(['a'.repeat(101)]), { failed: 1, names: [], unsafe: 1 })
+    assert.deepEqual(fn(['a'.repeat(100) + '\n']), { failed: 1, names: [], unsafe: 1 })
+  })
+
   t('checks_classify: 標準入力で渡すので 1 引数 128 KiB を超える入力（150 件 × 長い output.text）でも分類できる', () => {
     const big = 'x'.repeat(10000)
     const many = Array.from({ length: 150 }, (_, i) => ({ id: i + 1, name: `job-${i}`, status: 'completed', conclusion: 'success', output: { text: big } }))

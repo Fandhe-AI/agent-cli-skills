@@ -91,6 +91,47 @@ for (const bash of availableBashes()) {
     }
   })
 
+  t('base_checks_page: contexts の null の node は飛ばして読む（ページ全体を失敗にしない）。null 以外の未知の __typename は取得失敗のまま', () => {
+    const page = (body) => spawnSync(bash, ['-c', '. "$1/observe-checks-lib.sh" && . "$1/base-checks-lib.sh" || exit 9; base_checks_page', 'x', LIB_DIR], { encoding: 'utf8', input: body })
+    const ok = page(baseChecksResponse({ oid: BASE_OID, contexts: { nodes: [null, ctxRun(1, 'lint', 'COMPLETED', 'SUCCESS', gha), null, ctxStatus('ci/x', 'FAILURE'), null], next: 'C1' } }))
+    assert.equal(ok.status, 0, ok.stderr)
+    const p = JSON.parse(ok.stdout)
+    assert.deepEqual([p.runs.map((r) => r.name), p.sts.map((x) => x.context), p.next], [['lint'], ['ci/x'], 'C1'])
+    const only = page(baseChecksResponse({ oid: BASE_OID, contexts: { nodes: [null, null] } }))
+    assert.deepEqual([only.status, JSON.parse(only.stdout).runs, JSON.parse(only.stdout).sts], [0, [], []])
+    for (const nodes of [[null, { __typename: 'Other' }], [{}], [ctxRun(1, 'a', 'COMPLETED', 'SUCCESS', gha), { __typename: 'Mystery' }, null]]) {
+      const r = page(baseChecksResponse({ oid: BASE_OID, contexts: { nodes } }))
+      assert.equal(r.status, 1, JSON.stringify(nodes))
+      assert.equal(r.stdout, '')
+    }
+  })
+
+  t('base_checks_verdict / base_checks_all: id が null の commit status は context ごとに createdAt が最大の 1 件へ畳み、古い failure / pending が新しい success に勝たない。createdAt が無い・型が違う・同時刻は畳まず fail-closed', () => {
+    const gs = (context, state, createdAt) => ({ id: null, context, state, ...(createdAt === undefined ? {} : { createdAt }) })
+    const sts = [
+      gs('old-fail-new-ok', 'failure', '2026-01-01T00:00:00Z'), gs('old-fail-new-ok', 'success', '2026-01-02T00:00:00Z'),
+      gs('old-pend-new-ok', 'pending', '2026-01-01T00:00:00Z'), gs('old-pend-new-ok', 'success', '2026-01-02T00:00:00Z'),
+      gs('old-ok-new-fail', 'success', '2026-01-01T00:00:00Z'), gs('old-ok-new-fail', 'failure', '2026-01-02T00:00:00Z'),
+      gs('reverse-order', 'success', '2026-01-02T00:00:00Z'), gs('reverse-order', 'failure', '2026-01-01T00:00:00Z'),
+      gs('tie', 'failure', '2026-01-01T00:00:00Z'), gs('tie', 'success', '2026-01-01T00:00:00Z'),
+      gs('no-created', 'failure'), gs('no-created', 'success'),
+      gs('empty-created', 'failure', ''), gs('empty-created', 'success', ''),
+      gs('bad-type', 'failure', 5), gs('bad-type', 'success', 6),
+      gs('one-bad', 'failure', '2026-01-03T00:00:00Z'), gs('one-bad', 'success'),
+    ]
+    const names = ['old-fail-new-ok', 'old-pend-new-ok', 'old-ok-new-fail', 'reverse-order', 'tie', 'no-created', 'empty-created', 'bad-type', 'one-bad']
+    const v = lib('base_checks_verdict "[]" "$1" "$2"', JSON.stringify(sts), JSON.stringify(names))
+    assert.equal(v.status, 0, v.stderr)
+    assert.deepEqual(JSON.parse(v.stdout), [1, 1, 3, 1, 3, 3, 3, 3, 3])
+    const a = lib('base_checks_all "[]" "$1"', JSON.stringify(sts))
+    assert.equal(a.status, 0, a.stderr)
+    const all = JSON.parse(a.stdout)
+    assert.deepEqual(Object.fromEntries(all.names.map((n, i) => [n, all.verdict[i]])), Object.fromEntries(names.map((n, i) => [n, [1, 1, 3, 1, 3, 3, 3, 3, 3][i]])))
+    // 数値 id の commit status（REST 形）は従来どおり id 最大の 1 件
+    const rest = lib('base_checks_verdict "[]" "$1" "$2"', JSON.stringify([{ id: 2, context: 'c', state: 'success' }, { id: 1, context: 'c', state: 'failure' }]), '["c"]')
+    assert.deepEqual(JSON.parse(rest.stdout), [1])
+  })
+
   t('base_checks_all: base にある名前すべてを昇順・重複なしで、結論は base_checks_verdict と同じ規則（不合格 > 未完了 > 合格）。形に合わない名前は unsafe に数え、total は許可外を含む', () => {
     const cr = (id, name, status, conclusion = null, app = 1) => ({ id, name, status, conclusion, app: { id: app } })
     const st = (id, context, state) => ({ id, context, state })
@@ -113,6 +154,13 @@ for (const bash of availableBashes()) {
       assert.equal(bad.status, 1, `${a} ${b}`)
       assert.equal(bad.stdout, '')
     }
+  })
+
+  t('base_checks_all: 末尾の改行・途中の改行・CR を含む名前は names に入れず unsafe に数える（#1137）。total は許可外を含む', () => {
+    const cr = (id, name) => ({ id, name, status: 'completed', conclusion: 'success', app: { id: 1 } })
+    const r = lib('base_checks_all "$1" "[]"', JSON.stringify([cr(1, 'ok'), cr(2, 'ok\n'), cr(3, 'a\nb'), cr(4, 'ok\r')]))
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(JSON.parse(r.stdout), { names: ['ok'], verdict: [1], unsafe: 3, total: 4 })
   })
 
   // ---- --mode base-checks --all-names ----
@@ -146,6 +194,35 @@ for (const bash of availableBashes()) {
     const queryPart = line.slice(line.indexOf('query='), line.indexOf(' -F owner='))
     assert.match(queryPart, /^query=query BaseChecks\(/)
     assert.ok(!queryPart.includes('release/1.0'), 'クエリ本文に値を埋め込まない')
+  })
+
+  t('base-checks: contexts に null の node が混じっても取得失敗にせず、残りの名前の結論を返す。同じ context の commit status は createdAt が最新の 1 件', () => {
+    const stub = createObserveStubPages({
+      'graphql-base-checks': {
+        out: baseChecksResponse({ oid: BASE_OID, contexts: { nodes: [
+          null, ctxRun(1, 'lint', 'COMPLETED', 'SUCCESS', gha), null,
+          ctxStatus('ci/legacy', 'FAILURE', '2026-01-01T00:00:00Z'), ctxStatus('ci/legacy', 'SUCCESS', '2026-01-02T00:00:00Z'),
+        ] } }),
+      },
+    })
+    const p = envelope(bc(stub))
+    assert.deepEqual([p.err, p.names, p.verdict, p.unsafe], [0, ['ci/legacy', 'lint'], [1, 1], 0])
+  })
+
+  t('base-checks: 同じ context の commit status が同時刻・createdAt なし・空のときは畳まず不合格を残す（snapshot_statuses_latest の段でも一方を選ばない）', () => {
+    const noCreated = (context, state) => ({ __typename: 'StatusContext', context, state })
+    const stub = createObserveStubPages({
+      'graphql-base-checks': {
+        out: baseChecksResponse({ oid: BASE_OID, contexts: { nodes: [
+          ctxStatus('tie', 'SUCCESS', '2026-01-01T00:00:00Z'), ctxStatus('tie', 'FAILURE', '2026-01-01T00:00:00Z'),
+          noCreated('missing', 'SUCCESS'), noCreated('missing', 'FAILURE'),
+          ctxStatus('empty', 'FAILURE', ''), ctxStatus('empty', 'SUCCESS', ''),
+          ctxStatus('latest', 'FAILURE', '2026-01-01T00:00:00Z'), ctxStatus('latest', 'SUCCESS', '2026-01-02T00:00:00Z'),
+        ] } }),
+      },
+    })
+    const p = envelope(bc(stub))
+    assert.deepEqual([p.err, p.names, p.verdict], [0, ['empty', 'latest', 'missing', 'tie'], [3, 1, 3, 3]])
   })
 
   t('base-checks: statusCheckRollup が null なら（oid が取れていれば）names は空。err ではない', () => {
