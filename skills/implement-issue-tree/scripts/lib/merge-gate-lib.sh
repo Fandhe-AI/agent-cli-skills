@@ -161,24 +161,35 @@ MG_WF_TREE_DEFS='
       | if ($ho != null and $ho == $bo and ($ho | test("\\A[0-9a-f]{40}\\z"))) then true else false end;
 '
 
-# $1 = mg_agg_cands の結果、$2 = GraphQL（AggWorkflowTrees）の応答。次の全部を満たす組だけの配列。
-#   (d) HEAD と base 先端の .github/workflows ディレクトリの tree oid が 40 桁 16 進で一致する（PR が .github/workflows 配下を 1 つも変えていない。reusable workflow の呼び出し先も含めて固定する）。取れない・一致しないなら全組を落とす
-#   (b)(c) HEAD と base の直下の宣言 path のファイルが blob で、blob sha が宣言の sha と一致する（(d) が成り立てば (b) と (c) は同値だが、述語ごとに検査できるよう残す）
+# $1 = mg_agg_cands の結果、$2 = GraphQL（AggWorkflowTrees）の応答、$3（任意）= 宣言をまたいで重複を除いた集約の pinPaths の配列（別名 q<i>h・q<i>b の i は配列の添字）。次の全部を満たす組だけの配列。
+#   (d) HEAD と base 先端の .github/workflows ディレクトリの tree oid が 40 桁 16 進で一致する（PR が .github/workflows 配下を 1 つも変えていない。reusable workflow の呼び出し先も含めて固定する）。取れない・一致しないなら該当の組を落とす
+#   (b)(c) HEAD と base の直下の宣言 path のファイルが blob で、blob sha が宣言の sha と一致する
+# $3 が無い・空のときは全組に (d) を求め、(d) が偽なら組を評価せず [] を返す。
+# $3 があるとき、pinPaths を持つ組は (d) の代わりに、全 pinPaths の q<i>h と q<i>b の oid が 40 桁 16 進で一致することを求める。取れない（null）・一致しない・$3 に無い・別名の欠落は落とす。pinPaths を持たない組は従来どおり (d) を求める
 # 直下のファイル（サブディレクトリの下は Actions が読まない）で type が blob のものだけを見る。ディレクトリ・ファイルが無い（null）、blob でない、oid が無い（null）ものは一致しない（空として扱う）。
-# errors・応答の形の崩れ・想定外の型（entries が配列でない・oid が文字列でない等）は非ゼロ（判定不能）
+# errors・応答の形の崩れ・想定外の型（entries が配列でない・oid が文字列でない・$3 が配列でない・組の pinPaths が空か文字列以外を含む等）は非ゼロ（判定不能）
 mg_agg_pinned() {
-  printf '%s' "$2" | jq -ce --argjson c "$1" "${MG_WF_TREE_DEFS}"'
+  printf '%s' "$2" | jq -ce --argjson c "$1" --argjson all "${3:-null}" "${MG_WF_TREE_DEFS}"'
     def oids($t; $n):
       if $t == null then []
       else [($t.entries // [])[] | select(type == "object" and .type == "blob" and .name == $n) | .oid] end;
-    if ($c | type) != "array" then error("shape") else . end
+    def pins_ok($ps; $r):
+      if ($ps | type) != "array" or ($ps | length) == 0 or any($ps[]; type != "string") then error("shape")
+      else all($ps[]; . as $p | ($all | index($p)) as $i
+        | $i != null
+          and (treeoid($r["q\($i)h"]) as $x | treeoid($r["q\($i)b"]) as $y
+            | ($x != null and $x == $y and ($x | test("\\A[0-9a-f]{40}\\z"))))) end;
+    if ($c | type) != "array" or ($all != null and ($all | type) != "array") then error("shape") else . end
     | wf_repo as $r
-    | if wf_same($r) then
+    | wf_same($r) as $ws
+    | if ($all == null and ($ws | not)) then []
+      else
         [ $c[] | . as $e | ($e.path | ltrimstr(".github/workflows/")) as $n
           | select(($n | contains("/") | not)
+              and (if ($all != null and ($e | has("pinPaths"))) then pins_ok($e.pinPaths; $r) else $ws end)
               and (oids($r.head; $n) | index($e.sha) != null)
               and (oids($r.base; $n) | index($e.sha) != null)) ]
-      else [] end'
+      end'
 }
 
 # $1 = mg_agg_pinned の結果、$2 = GraphQL（AggWorkflowTrees）の応答、$3 = 応答に足した pinPaths の配列（別名 p<i>h・p<i>b の i は配列の添字）。
