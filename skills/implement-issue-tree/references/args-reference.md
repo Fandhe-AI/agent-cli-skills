@@ -115,7 +115,7 @@ API 残量ゲート（Issue #1022）。REST の core と GraphQL の残量を、
 
 ## `coveredChecks`
 
-required の集約 gate（例: `ai-review / ai-review-gate`）だけを必須チェックにし、gate の `needs` に入るジョブ（codex・antigravity）と gate の外のジョブ（local LLM のレビューなど、赤もありうる）を同じ reusable workflow の呼び出しで並べる構成で、`autoMerge: true` の G0 (f)（client-only の不在）と checks 段を通すための宣言（Issue #1126）。宣言なしでは、required に載らない兄弟の check-run が client-only として `server-enforcement-missing`（detail `client-only`）で止まり、gate の外のジョブの失敗・pending は checks 段で止まる。`aggregateChecks` と違い宣言した版（blob sha）を固定しないので、gate がどのジョブを代表するかは人の判断だけが根拠になる。ただし PR が gate の判定の依存ファイル（`.github` 配下全体と、宣言した `pinPaths`）を変えていない（HEAD と base の oid が一致する）ときだけ除く。**gate の判定が依存するファイルは `.github` 配下に置くか `pinPaths` で宣言する。宣言の外の依存（別リポジトリの呼び出し先・`@latest` の action 等）は照合できない。**
+required の集約 gate（例: `ai-review / ai-review-gate`）だけを必須チェックにし、gate の `needs` に入るジョブ（codex・antigravity）と gate の外のジョブ（local LLM のレビューなど、赤もありうる）を同じ reusable workflow の呼び出しで並べる構成で、`autoMerge: true` の G0 (f)（client-only の不在）と checks 段を通すための宣言（Issue #1126）。宣言なしでは、required に載らない兄弟の check-run が client-only として `server-enforcement-missing`（detail `client-only`）で止まり、gate の外のジョブの失敗・pending は checks 段で止まる。`aggregateChecks` と違い宣言した版（blob sha）を固定しないので、gate がどのジョブを代表するかは人の判断だけが根拠になる。ただし PR が gate の判定の依存ファイル（`.github` 配下全体と、宣言した `pinPaths`）を変えていない（HEAD と base の oid が一致する）ときだけ除く。**gate の判定が依存するファイルは `.github` 配下に置くか `pinPaths` で宣言する（下の「宣言する repo の義務」）。宣言の外の依存は照合できない。**
 
 - 形式: `[{"gate": {"app": "<App slug>", "context": "<gate の required context>"}, "covers": ["<context>", "<名前空間> / <名前> / *"], "pinPaths": ["<任意。repo 相対のパス>"]}]`。最大 5 件・キーは `gate`・`covers`・`pinPaths`（任意）と `gate` の `app`・`context` だけ。
   - `gate.app` は GitHub App の slug（英小文字・数字・`-`、39 文字以内）。`gate.context` は required context と同じ受理条件（1〜255 文字・制御文字と前後空白は不可）で、` / ` を含む。最後の ` / ` より前を名前空間 N とする（`ai-review / ai-review-gate` なら `ai-review`）。
@@ -123,6 +123,10 @@ required の集約 gate（例: `ai-review / ai-review-gate`）だけを必須チ
   - `pinPaths` は任意で、gate の判定が `.github` の外のファイル（例 `scripts/review-gate.sh`・`tools/`）に依存するときに宣言する。1〜10 件・重複なし。各要素は repo 相対のディレクトリかファイルのパス（英数字と `.` `_` `-` の成分を `/` で区切る・255 文字以内）で、絶対パス・空・`.` と `..` の成分・末尾や連続の `/`・glob（`*` `?` `[`）・空白は受けない。宣言したときだけ正規化後の要素に置く（宣言なしの封筒の入力は従来とバイト一致）。例: `ai-review-multi.yml` の gate は `.github/workflows` 内のシェルと別リポジトリの reusable workflow だけで判定するので `pinPaths` は要らない。
   - covers が gate 自身・別の gate に一致する宣言、同じ gate の重複、`aggregateChecks` の `name` と同じ gate は受けない。
   - 形式不正は起動時エラーで停止する。未指定・`null`・`[]` は宣言なしで、従来と同じ動作（gh の呼び出し列・封筒の入力もバイト一致）。
+- 宣言する repo の義務（Issue #1138）: `coveredChecks` を宣言する repo は、gate の判定が依存するファイルを **`.github` 配下に置くか、`pinPaths` に全部宣言する**。G0 は依存の網羅性を検証できない（gate の中身を読まないため）ので、宣言の漏れは機械では止まらず、宣言した repo の責任になる。宣言の前に次を確かめる。
+  - gate のジョブが実行するスクリプト・設定・composite action の参照先を洗い出し、`.github` の外にあるものは `pinPaths` に入れる（`scripts/review-gate.sh` なら `"pinPaths": ["scripts/review-gate.sh"]`）。10 件に収まらないときは、依存を `.github/scripts` などの配下へ寄せてから宣言する。
+  - gate が別リポジトリの reusable workflow・action を可変参照（`@latest`・ブランチ名）で呼ぶ依存は宣言できない（R6）。呼び出し先の変更は呼び出し先のリポジトリのレビューで扱い、宣言する repo は残るリスクとして受け入れる。
+  - 宣言の漏れがあっても、`coveredChecks` が弱めるのはクライアント側の除外だけで、サーバーの強制は変わらない（R2 の末尾）。
 - gate が成立する条件（G0。どれか 1 つでも満たさなければ除かず、client-only として止まる）:
   - `apps/<gate.app>` で App ID G を引ける（slug ごとに 1 回。取れなければ `client-only-fetch`（err 1））。
   - required status checks に `{context: gate.context, integration_id: G}` がある（未束縛・別 App の登録では成立しない）。
@@ -139,11 +143,11 @@ required の集約 gate（例: `ai-review / ai-review-gate`）だけを必須チ
 - 宣言は merge-gate の封筒の入力に束縛される（`--org-workflows`・`--aggregate-checks` の欄の次の固定の位置。前の欄は空でも置く）。observe-pr の封筒も、宣言を渡したときだけ入力の最後の行に足す。別の宣言で検証した封筒は受理しない。
 - 残るリスク（G0 が検出できないもの）:
   - R1: gate が covers の一部しか `needs` に持たない・`if: always()` で失敗を失敗にしていなくても検出できない。根拠は「gate が covers を代表する」という人の判断だけ。
-  - R2: PR が `.github` 配下（workflow・composite action・スクリプト）か `pinPaths` のパスを書き換える経路は、oid が base と合わなくなるため除外が効かない（client-only として止まる）。照合するのはこの 2 つだけで、宣言の外の依存（`.github` の外にあって `pinPaths` に書いていないファイル・別リポジトリの reusable workflow や action〔R6〕・実行時に取得するもの）は照合できない。PR がそれらを変えて gate を常に success にしても検出できない。gate の判定が依存するファイルは `.github` 配下に置くか `pinPaths` で宣言し、それ以外の依存は人のレビューと ai-review で扱う。
+  - R2: PR が `.github` 配下（workflow・composite action・スクリプト）か `pinPaths` のパスを書き換える経路は、oid が base と合わなくなるため除外が効かない（client-only として止まる）。照合するのはこの 2 つだけで、宣言の外の依存（`.github` の外にあって `pinPaths` に書いていないファイル・別リポジトリの reusable workflow や action〔R6〕・実行時に取得するもの）は照合できない。PR がそれらを変えて gate を常に success にしても検出できない。依存を `.github` 配下に置くか `pinPaths` で宣言するのは宣言する repo の義務（上の「宣言する repo の義務」）で、それ以外の依存は人のレビューと ai-review で扱う。サーバー（ruleset）が強制するのは required の gate だけなので、同じ改変は `coveredChecks` が無くても gate を通して手動でマージできる。クライアント側でゲートする条件はサーバー側で強制される条件の範囲に収まり（G0 の不変条件）、この残るリスクで `coveredChecks` がサーバーより弱くなることはない。
   - R3: covers に一致する名前のジョブを同じ workflow（同じ App・同じ suite）に足す変更は、PR の中では R2 の oid の照合で除外が効かない。base に入った後は宣言の対象になり、その失敗はマージ条件にならない（base の workflow の変更は人のレビューで扱う）。
   - R4（運用）: suite をまたぐ gate の残存（concurrency で cancel された古い run の gate）があると gate は不成立になり、兄弟は client-only に数える。復旧は [residual-check.md](./residual-check.md) の手順に従う。
   - R5（時点の限界）: oid は G0 の時点の HEAD と base の値で、run が実行された時点の版ではない。checks 段で外す行は、`gh pr checks` の後に取り直した check-run の id で G0 の除外と対応づける。
-  - R6: gate が別リポジトリの reusable workflow（`@latest` などの動く参照）の中にある場合、gate がどのジョブを `needs` に持つかは呼び出し先の版で変わり、宣言はその版を固定しない。呼び出し先の変更は呼び出し先のリポジトリのレビューで扱う。
+  - R6: gate が別リポジトリの reusable workflow（`@latest` などの動く参照）の中にある場合、gate がどのジョブを `needs` に持つかは呼び出し先の版で変わり、宣言はその版を固定しない。呼び出し先の変更は呼び出し先のリポジトリのレビューで扱う。可変参照の呼び出し先は `pinPaths` でも宣言できないので、この依存は宣言する repo が受け入れるリスクとして残る。
   - R7（運用）: covers に一致する名前のジョブを別の workflow ファイル（別 suite）で出すと除けず、client-only として止まる（安全側）。gate と同じ呼び出しの中に置く。
   - gate の外のジョブの失敗はサーバー側のマージ条件にならず、クライアント側でも止めない（この宣言の目的）。
 
