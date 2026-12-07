@@ -533,7 +533,7 @@ for (const bash of availableBashes()) {
     assert.deepEqual(withAll, twoPlain)
   })
 
-  test(`${tag} mg_agg_pin_keys: 別名 q<i>h・q<i>b が全部あれば 0。欠落・errors・形の崩れ・N が number・非負・整数でない（負数・小数・文字列・null）は非ゼロ`, () => {
+  test(`${tag} mg_agg_pin_keys: 別名 q<i>h・q<i>b が全部あれば 0（null は「ある」扱い）。p の別名だけ・欠落・errors・形の崩れ・N が number・非負・整数でない（負数・小数・文字列・null）は非ゼロ`, () => {
     const o = { oid: '33'.repeat(20) }
     const repo = { head: null, base: null, q0h: o, q0b: o, q1h: null, q1b: null }
     const resp = (r) => ({ data: { repository: r } })
@@ -552,6 +552,10 @@ for (const bash of availableBashes()) {
       [resp(repo), 'null', 1],
       [{ errors: [{ message: 'x' }], data: { repository: repo } }, '1', 1],
       [{ data: { repository: null } }, '1', 1],
+      [resp({ q0h: o, q0b: o, q1h: o }), '2', 1], // q1b の欠落
+      [resp({ p0h: o, p0b: o }), '1', 1], // p の別名だけ
+      [resp(repo), 'a', 1],
+      ['x', '1', 1],
     ]
     const res = table(bash, cases.map(([r, n]) => ['mg_agg_pin_keys', J(r), n]))
     cases.forEach(([r, n, rc], i) => assert.equal(res[i].rc, rc, `${i}: n=${n} ${J(r)}`))
@@ -562,23 +566,6 @@ for (const bash of availableBashes()) {
     const cand = { path: CI_PATH, sha: AGSHA, suites: [5], pinPaths: pins }
     const withPins = table(bash, [['mg_agg_cands', J(AGG_RSC), J([ag(1, 'ci-complete', 5)]), J([{ ...decl(), pinPaths: pins }])]])
     assert.deepEqual(withPins[0], { rc: 0, out: J([cand]) })
-  })
-
-  test(`${tag} mg_agg_pin_keys: q の別名が全部あれば 0（null は「ある」扱い）。欠落・p の別名だけ・errors・形の崩れ・N が整数でないは非 0`, () => {
-    const o = (oid) => ({ oid })
-    const resp = (r) => ({ data: { repository: { head: {}, base: {}, ...r } } })
-    const both = { q0h: o('1'), q0b: o('1'), q1h: null, q1b: null }
-    const cases = [
-      [resp(both), 2, 0], [resp(both), 0, 0], [resp({}), 0, 0],
-      [resp({ q0h: o('1'), q0b: o('1'), q1h: o('1') }), 2, 1], // q1b の欠落
-      [resp({ p0h: o('1'), p0b: o('1') }), 1, 1], // p の別名だけ
-      [{ data: { repository: null } }, 1, 1],
-      [{ errors: [{}], data: { repository: { head: {}, base: {}, q0h: null, q0b: null } } }, 1, 1],
-      ['x', 1, 1],
-      [resp(both), 'a', 1],
-    ]
-    const res = table(bash, cases.map(([r, n]) => ['mg_agg_pin_keys', typeof r === 'string' ? r : J(r), typeof n === 'string' ? n : String(n)]))
-    cases.forEach(([r, , rc], i) => assert.equal(res[i].rc === 0 ? 0 : 1, rc, J(r)))
   })
 
   test(`${tag} mg_agg_run_row: 判定に要る項目だけの行へ畳む。形の崩れは判定不能`, () => {

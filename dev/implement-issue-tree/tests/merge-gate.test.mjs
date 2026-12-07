@@ -668,8 +668,8 @@ for (const bash of availableBashes()) {
     assert.equal(verdictOf(payloadOf(r)), CLIENT_ONLY)
     assert.equal(stub.countOf(`suite-runs-${A_SUITE}`), 0)
   })
-  t('agg: pinPaths ありでも path の blob が変わっていれば client-only（tree oid の照合を外しても path は blob sha で固定される）', async () => {
-    const changed = wfTree({ oid: TREE_OID2, entries: [wfEntry('ci.yml', 'f9'.repeat(20)), wfEntry('ai-review.yml', AI_BLOB)] })
+  t('agg: pinPaths ありでも tree oid が一致し path の blob sha だけが変わっていれば client-only（blob sha の照合）', async () => {
+    const changed = wfTree({ entries: [wfEntry('ci.yml', 'f9'.repeat(20)), wfEntry('ai-review.yml', AI_BLOB)] })
     const { r } = await execute(bash, pinRoutes(pinResp(Q1, Q1, { head: changed })), { args: aggArgs(AGG_PIN_DECL) })
     assert.equal(verdictOf(payloadOf(r)), CLIENT_ONLY)
   })
