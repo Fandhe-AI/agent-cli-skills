@@ -447,6 +447,34 @@ for (const bash of availableBashes()) {
     cases.forEach(([, r, rc, out], i) => assert.deepEqual(res[i], { rc, out }, J(r)))
   })
 
+  test(`${tag} mg_agg_cands / mg_agg_pin_paths: 宣言の pinPaths を候補へ持ち、全パスの HEAD と base の oid が一致する組だけが残る（取れない・不一致・別名の欠落は除く）`, () => {
+    const O1 = '33'.repeat(20)
+    const O2 = '44'.repeat(20)
+    const pins = ['scripts/ci-gate.sh', '.github/actions/x/action.yml']
+    const cand = { path: CI_PATH, sha: AGSHA, suites: [5], pinPaths: pins }
+    const plain = { path: '.github/workflows/g.yml', sha: AGSHA2, suites: [6] }
+    const o = (oid) => (oid === null ? null : { oid })
+    const resp = (r) => ({ data: { repository: { head: {}, base: {}, ...r } } })
+    const ok = resp({ p0h: o(O1), p0b: o(O1), p1h: o(O2), p1b: o(O2) })
+    const cases = [
+      [[cand], ok, pins, 0, J([cand])],
+      [[cand, plain], ok, pins, 0, J([cand, plain])], // pinPaths の無い組は照合しない
+      [[cand], resp({ p0h: o(O1), p0b: o(O1), p1h: o(O2), p1b: o('55'.repeat(20)) }), pins, 0, '[]'], // 不一致
+      [[cand], resp({ p0h: o(O1), p0b: o(O1), p1h: null, p1b: null }), pins, 0, '[]'], // 双方に無い
+      [[cand], resp({ p0h: o(O1), p0b: o(O1), p1h: o(O2), p1b: null }), pins, 0, '[]'], // base に無い
+      [[cand], resp({ p0h: o(O1), p0b: o(O1), p1h: o('x'), p1b: o('x') }), pins, 0, '[]'], // 40 桁 16 進でない
+      [[cand, plain], resp({ p0h: o(O1), p0b: o(O2), p1h: o(O2), p1b: o(O2) }), pins, 0, J([plain])], // 宣言ごとに落とす
+      [[cand], resp({ p0h: o(O1), p0b: o(O1) }), pins, 0, '[]'], // 別名の欠落は落とす（fail-closed）
+      [[cand], ok, ['scripts/ci-gate.sh'], 0, '[]'], // 取得した一覧に無いパス
+      [[cand], { errors: [{}], data: null }, pins, 1, ''],
+      [[cand], 'x', pins, 1, ''],
+    ]
+    const res = table(bash, cases.map(([c, r, a]) => ['mg_agg_pin_paths', J(c), typeof r === 'string' ? r : J(r), J(a)]))
+    cases.forEach(([, r, , rc, out], i) => assert.deepEqual(res[i], { rc, out }, J(r)))
+    const withPins = table(bash, [['mg_agg_cands', J(AGG_RSC), J([ag(1, 'ci-complete', 5)]), J([{ ...decl(), pinPaths: pins }])]])
+    assert.deepEqual(withPins[0], { rc: 0, out: J([cand]) })
+  })
+
   test(`${tag} mg_agg_run_row: 判定に要る項目だけの行へ畳む。形の崩れは判定不能`, () => {
     const w = (over = {}) => ({ path: CI_PATH, event: 'pull_request', head_sha: 'h', conclusion: 'success', id: 1, ...over })
     const cases = [
