@@ -3,7 +3,7 @@
 # （起票は GraphQL の createIssue を alias で並べたバッチ。REST の issue 作成へは切り替えない）
 #
 # 呼び出し元: skills/create-issue-tree/SKILL.md Step 5（入力の spec は Step 4 でエージェントがファイル作成で書く）。
-# 紐付けは GraphQL の addSubIssue を alias で並べたバッチ。node id は番号から GraphQL で引く（database id の取得は不要）。
+# 紐付けは GraphQL の addSubIssue を 1 リクエストに 1 組ずつ spec の順に送る。node id は番号から GraphQL で引く（database id の取得は不要）。
 # 役割: 題名・本文を JSON から読み、シェルで再評価せず（`$(...)` や heredoc の終端を踏ませず）、jq が組み立てた GraphQL の
 #       variables（一時ファイル）で渡す。依存は複数書け、番号やフラグはスクリプト内で完結する。
 #
@@ -63,13 +63,11 @@
 #         同じバッチにある・10 件に達するたびに区切って、1 リクエストの mutation（alias i<添字>）で作る。応答は alias ごとに記録する。
 #         紐付け: 全件を作ってから、番号 → node id と親の sub-issues を GraphQL で 25 件ずつまとめて読み、3 段を下から順に送る。
 #         段 A: sub → child、段 B: child → Phase 親、段 C: Phase 親 → ルート（新設した Phase 親が子の無いまま実装候補に
-#         ならないように）。各段は spec の順に 10 件ずつ 1 リクエストへまとめ、段をまたいで 1 リクエストに混ぜない
-#         （alias が失敗の後ろも続いても、sub の揃わない child が Phase 親へ紐付かない）。紐付け済みの組は送らず、
-#         確認できない組が 1 つでもあれば後続のリクエストも次の段も送らずに exit 3 で止まる。
-#         順序: 1 リクエスト内の alias は GraphQL 仕様の serial execution に従い spec の順に実行される前提（実物は未検証）。
-#         部分失敗で親の sub-issues が spec の順の先頭からの並びでなくなったら、自動の並べ替え（reprioritizeSubIssue）は
-#         使わず、親の番号と並びを出して exit 3 で止める（外してから再実行する）。紐付けは状態ファイルに記録しない
-#         （再実行は親の sub-issues の読み取りで判断する）。
+#         ならないように）。各段は spec の順に 1 組ずつ 1 リクエストで送り、段をまたいで混ぜない。
+#         紐付け済みの組は送らず、確認できない組が出たら後続の組も次の段も送らずに exit 3 で止まる（紐付く組は常に
+#         spec の順の先頭からの並びで、再実行は失敗した組から続ける）。親の sub-issues が spec の順の先頭からの並びでない
+#         （人の手で崩れた等）ときは、自動の並べ替え（reprioritizeSubIssue）は使わず、親の番号と並びを出して exit 3 で止める
+#         （外してから再実行する）。紐付けは状態ファイルに記録しない（再実行は親の sub-issues の読み取りで判断する）。
 #
 # 状態ファイル（JSON Lines。1 行目はヘッダ
 #   {"v":3,"root":n,"phase":"N","milestone":"<確定した milestone。無ければ空>","repo":"<host>/<owner>/<repo>"}、
@@ -94,7 +92,7 @@
 #   - 題名・本文はシェルで再評価しない（jq が GraphQL の variables として一時ファイルへ直接書き、gh へは --input で渡す。
 #     query は整数の添字と固定の文字列だけ）。node id はリポジトリ・ラベルの照合に通ったものだけを使う（実物は未検証の
 #     限界: Repository.label(name:) の大小の扱い・部分的な errors での gh の終了コードと出力・1 リクエスト内の mutation が
-#     失敗の後ろも続くこと・alias の実行順。どれも外れれば exit 3 で止まる）。milestone の node id は存在確認の REST 一覧の node_id を使う。
+#     失敗の後ろも続くこと（作成の alias の実行順を含む）。どれも外れれば exit 3 で止まる）。milestone の node id は存在確認の REST 一覧の node_id を使う。
 #   - 依存は `## 前提` 節を本文の末尾に足して行頭 `- #N` で全件書く。番号は状態ファイルに記録した検証済みの番号
 #     （depends_on のパスで引く）と depends_on_issues だけから組み立てる。本文のコードフェンス・HTML コメントが閉じていない spec と、implement-issue-tree が本文から
 #     依存として拾う表現（依存の見出し・`Depends on #N`・兄弟のタスク ID の完了後・前の工程 等）を持つ spec は拒否する。
@@ -1614,8 +1612,9 @@ create_all() {
   if [[ ${#BATCH_KEYS[@]} -gt 0 ]]; then send_batch "${BATCH_KEYS[@]}"; fi
 }
 
-# ---- 紐付け（GraphQL の addSubIssue のバッチ）----
-LINK_BATCH_MAX=10
+# ---- 紐付け（GraphQL の addSubIssue。1 リクエスト 1 組）----
+# 同じ親への組が 1 リクエストに並ぶと、途中の組の失敗の後ろの組が先に紐付き並びが崩れるので 1 組ずつ送る
+LINK_BATCH_MAX=1
 LOOKUP_MAX=25
 # 番号 → node id と、親の番号 → その sub-issues の番号（対象リポジトリのものだけ・並び順どおり）。どちらも JSON の連想配列
 NODE_IDS='{}'
@@ -1679,7 +1678,7 @@ check_link_order() {
     || die 3 "sub-issues の並びを検査できません。"
   if [[ -n "${bad}" ]]; then
     printf '%s\n' "${bad}" >&2
-    die 3 "親の sub-issues が spec の順の先頭からの並びになっていません（途中の紐付けの失敗の後で後ろの組だけが紐付いた等）。自動では並べ替えません。spec で後ろにある紐付け済みの要素を GitHub の画面で親から外してから、同じ spec と状態ファイルで再実行する。"
+    die 3 "親の sub-issues が spec の順の先頭からの並びになっていません（旧版で止まったツリー・人の手による並びの崩れ等）。自動では並べ替えません。spec で後ろにある紐付け済みの要素を GitHub の画面で親から外してから、同じ spec と状態ファイルで再実行する。"
   fi
 }
 
