@@ -678,6 +678,19 @@ describe('js 系の字句の文脈（テンプレート・正規表現・文字�
     const [input, expected] = tmpl(`const re = /${T}/; function f(){return!/${T}/.test(s)} const t = ${T}`)
     assert.equal(strip('a.ts', input), expected)
   })
+  it('空白を挟む後置 ! の後と、識別子として使った of・yield・await の後の / を除算と読む（正規表現の読みと分かれれば何も落とさない）', () => {
+    const [input, expected] = tmpl(`const x = n ! / ${T}a/b`)
+    assert.equal(strip('a.ts', input), expected)
+    for (const l of [`const of = 2; const x = of / ${T}a/b`, `const x = await / ${T}a/b`]) {
+      const i = `${l}\n// payload\n${T}; const r = /${T}/;\n`
+      assert.equal(strip('a.js', i), i, l)
+      assert.equal(awk('hint', 'a.js', i), '1:1\n', l)
+    }
+    // 対照: キーワードの of の後の正規表現も、読みが分かれるので何も落とさない
+    const [i2] = tmpl(`for (const x of /${T}/.exec(s)) t = ${T}`)
+    assert.equal(strip('a.js', i2), i2)
+    assert.equal(awk('hint', 'a.js', i2), '1:1,3\n')
+  })
   it('export default の後の / は正規表現、数値の末尾の小数点の後の / は除算', () => {
     for (const h of [`export default /${T}/; const t = ${T}`, `const a = 1./2; const b = .5/2; const t = ${T}a/b`]) {
       const [input, expected] = tmpl(h)

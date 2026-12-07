@@ -142,15 +142,17 @@ function jlex(line, i, alt,  n, c, d, k, w, t, a) {
     if (c == "\\") { i++; jl = "d"; continue }
     if (c == "<") { jl = "a"; continue }
     if (c == ">") { jl = ((i > 1 && index("=->", substr(line, i - 1, 1))) || d == "=" || d == ">") ? "r" : "a"; continue }
-    # 後置 !（TS の非 null 表明）は直前の式の終わりに付くので jl を変えない。キーワード・演算子の後と、空白の後は前置。
-    if (c == "!") { if (!(d != "=" && i > 1 && jl != "r" && (jwc(substr(line, i - 1, 1)) || index(")]", substr(line, i - 1, 1))))) jl = "r"; continue }
+    # 式の終わり（jl が d・a）の後の同じ行の ! は後置（TS の非 null 表明。空白を挟んでもよい）なので jl を変えない。
+    # 行頭の ! は前置にも読めるので a、キーワード・演算子の後と != は前置。
+    if (c == "!") { if (d == "=" || jl == "r") jl = "r"; else if (substr(line, 1, i - 1) !~ /[^[:space:]]/) jl = "a"; continue }
     if ((c == "+" || c == "-") && d == c) { i++; jl = "d"; continue }
     if (c == "." && d !~ /[0-9]/) { jdot = 1; jl = "r"; continue }
     if (!jwc(c) && c != ".") { jl = "r"; continue }
     # 数値（. 始まりと、1. のような末尾の小数点を含む）は . を語の一部として読む
     for (k = i; k < n && (jwc(t = substr(line, k + 1, 1)) || (t == "." && c ~ /[.0-9]/)); k++) ;
     a = substr(line, i, k - i + 1); i = k
-    jl = (!w && index(" return typeof instanceof in of new delete void throw case do else yield await default extends ", " " a " ")) ? "r" : "d"
+    # 予約語の後は正規表現、識別子にもなる of・yield・await の後はどちらもあり得る
+    jl = w ? "d" : index(" return typeof instanceof in new delete void throw case do else default extends ", " " a " ") ? "r" : index(" of yield await ", " " a " ") ? "a" : "d"
   }
   if (alt) return
   for (a = 1; a <= JN; a++) {
