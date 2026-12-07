@@ -4252,9 +4252,9 @@ test('(bb2) 1 件だけのバッチで応答の本文が空でも、応答を得
   }
 })
 
-test('(bb3) latest の nodes に null（削除・アクセス不可の issue）が混ざっても止まらず、null を飛ばして最新の実在の番号を floor にする', () => {
+test('(bb3) latest の nodes に null（削除・アクセス不可の issue）が混ざっても止まらず、null を飛ばして最新の実在の番号を floor にし、全部 null なら issue を作らずに止める（空なら floor 0 で進む）', () => {
   const repo = (nodes) => ({ data: { repository: { id: 'R_o_r', nameWithOwner: 'o/r', phase: { id: 'LA_0', name: 'phase:1' }, human: null, latest: { nodes } } } })
-  for (const [name, nodes] of [['先頭が null', [null, { number: 7 }]], ['null だけ', [null]], ['null が途中', [{ number: 7 }, null]]]) {
+  for (const [name, nodes] of [['先頭が null', [null, { number: 7 }]], ['null が途中', [{ number: 7 }, null]], ['4 件 null の後に実在', [null, null, null, null, { number: 7 }]], ['空（issue が無い）', []]]) {
     const ctx = setup()
     try {
       patchDb(ctx, (d) => { d.idRaw = repo(nodes) })
@@ -4262,6 +4262,28 @@ test('(bb3) latest の nodes に null（削除・アクセス不可の issue）�
       assert.equal(r.status, 0, `${name}: ${r.stderr}`)
       assert.equal(db(ctx).ops.filter((o) => o.op === 'create').length, 3, `${name}: 作成していない`)
     } finally { cleanup(ctx) }
+  }
+  // 全要素が null なら下限を決められないので、issue を作らずに専用の理由で止まり、読めるようになれば同じ状態で再実行できる
+  for (const bash of BASHES) {
+    for (const nodes of [[null], [null, null, null, null, null]]) {
+      const ctx = setup()
+      try {
+        patchDb(ctx, (d) => { d.idRaw = repo(nodes) })
+        const r = run(ctx, { spec: LEAF_SPEC(), bash })
+        assert.equal(r.status, 3, `${nodes.length} 件: ${r.stderr}`)
+        assert.equal(db(ctx).ops.filter((o) => o.op === 'create').length, 0)
+        assert.deepEqual(mutations(ctx), [])
+        assert.ok(!existsSync(INFLIGHT_OF(ctx)))
+        assert.match(r.stderr, /照合の下限を決められません/)
+        assert.match(r.stderr, /issue は作っていません/)
+        assert.ok(!/応答の形の崩れ/.test(r.stderr), r.stderr)
+        patchDb(ctx, (d) => { delete d.idRaw })
+        const again = run(ctx, { spec: LEAF_SPEC(), bash })
+        assert.equal(again.status, 0, again.stderr)
+        assert.equal(db(ctx).ops.filter((o) => o.op === 'create').length, 3)
+        noDuplicates(db(ctx))
+      } finally { cleanup(ctx) }
+    }
   }
   // null 以外の不正（番号が文字列・オブジェクトでない・件数の超過）は従来どおり exit 3 で、issue を作らない
   const bad = [['番号が文字列', [{ number: '7' }]], ['数値でもオブジェクトでもない', [7]], ['件数の超過', Array.from({ length: 6 }, (_, i) => ({ number: 10 - i }))]]

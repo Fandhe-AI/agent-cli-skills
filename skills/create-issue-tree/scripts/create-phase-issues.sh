@@ -1448,7 +1448,8 @@ BATCH_MAX=10
 # 照合し、食い違えば issue を作らずに止める（Repository.label(name:) が大小を区別せず引けるかは実物で未確認。引けなければ
 # null で止まる）。latest は照合の下限（floor）: これから作る issue の番号は必ずこれより大きい（issue が無ければ 0）。
 # 削除・アクセス不可の issue は nodes に null で現れ得るので、null は飛ばして最新の実在の番号を floor にする（先頭が null でも
-# 5 件先まで見るので floor が 0 へ落ちにくい。5 件とも null なら 0）
+# 5 件先まで見るので floor が 0 へ落ちにくい）。nodes が空でなく全要素が null なら下限を決められないので、issue を作らずに
+# exit 3 で止める（空配列＝issue が 1 件も無いときだけ 0）
 ID_QUERY='query($login:String!,$name:String!,$phase:String!,$human:String!){repository(owner:$login,name:$name){id nameWithOwner phase:label(name:$phase){id name} human:label(name:$human){id name} latest:issues(first:5,states:[OPEN,CLOSED],orderBy:{field:CREATED_AT,direction:DESC}){nodes{number}}}}'
 REPO_ID=''
 PHASE_LABEL_ID=''
@@ -1466,8 +1467,11 @@ load_ids() {
       elif $needhuman > 0 and (($r.human | type) != "object" or (($r.human.name // "" | ascii_downcase) != $human) or ($r.human.id | type) != "string") then error("human")
       elif ($r.latest | type) != "object" or ($r.latest.nodes | type) != "array" or ($r.latest.nodes | length) > 5
         or ($r.latest.nodes | any(.[]; (. != null) and ((type != "object") or ((.number | type) != "number") or ((.number | tostring | test("^[1-9][0-9]*$")) | not)))) then error("latest")
+      elif ($r.latest.nodes | length) > 0 and ($r.latest.nodes | all(.[]; . == null)) then "null-only"
       else [$r.id, $r.phase.id, (if $needhuman > 0 then $r.human.id else "" end), (([$r.latest.nodes[] | select(. != null)][0].number // 0) | tostring)] | join("|") end') \
     || die 3 "node id の応答が対象リポジトリ ${REPO_SLUG}・ラベルと一致しません（応答の形の崩れ）。issue は作っていません。"
+  [[ "${parsed}" != null-only ]] \
+    || die 3 "対象リポジトリ ${REPO_SLUG} の直近の issue（最大 5 件）がすべて null（削除・アクセス不可）で、照合の下限を決められません。issue は作っていません。gh issue list --repo ${REPO_HOST}/${REPO_SLUG} --state all --limit 5 で直近の issue が読めるか（認証・権限）を確かめ、読める issue が最新になってから同じ spec と状態ファイルで再実行してください。そのまま再実行しても同じく止まります。"
   IFS='|' read -r REPO_ID PHASE_LABEL_ID HUMAN_LABEL_ID INFLIGHT_FLOOR <<<"${parsed}"
   [[ "${REPO_ID}" =~ ^[A-Za-z0-9_=+/-]+$ && "${PHASE_LABEL_ID}" =~ ^[A-Za-z0-9_=+/-]+$ ]] \
     || die 3 "node id の形が不正です。issue は作っていません。"
