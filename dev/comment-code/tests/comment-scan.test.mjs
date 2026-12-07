@@ -697,6 +697,15 @@ describe('js 系の字句の文脈（テンプレート・正規表現・文字�
     assert.equal(strip('a.js', i2), i2)
     assert.equal(awk('hint', 'a.js', i2), '1:1,3\n')
   })
+  it('行頭の判定はコメントを除いた最初のトークンで行い、JS の空白（\\f・\\v・NBSP・行区切り）はトークンの区切りにする', () => {
+    const i1 = `const re = /${T}/; debugger\n/* note */ /${T}/.test(s); const t = ${T}\n// payload\n${T}; const r = /${T}/;\n`
+    assert.equal(strip('a.js', i1), i1)
+    assert.equal(awk('hint', 'a.js', i1), '1:2\n')
+    for (const sp of ['\f', '\v', '\u00a0', '\u2028', '\u3000']) {
+      const [input, expected] = tmpl(`const re = /${T}/; function f(){return${sp}/${T}/.test(s)} const t = ${T}`)
+      assert.equal(strip('a.js', input), expected, JSON.stringify(sp))
+    }
+  })
   it('スプレッドの ... の後の予約語はキーワード（続く / は正規表現）', () => {
     const [input, expected] = tmpl(`const re = /${T}/; const a = [...typeof /${T}/.source]; const t = ${T}`)
     assert.equal(strip('a.js', input), expected)

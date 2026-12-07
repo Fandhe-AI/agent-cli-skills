@@ -99,19 +99,20 @@ function ticks(line) { return cnt(line, "`") }
 # JK はテンプレートの枠（t 本文・e ${ の式・b 式の中の {）、jc は /* */ の中、jl は直前のトークンから見た次の /
 # （r 正規表現・d 除算・a どちらもあり得る〔) } < >〕）。a の / は除算と読み、正規表現の読みを jfork() で行末まで走らせて比べる。
 # alt は別読みの走行（分岐しない）。主の走行は行末で別読みと比べ、枠が分かれれば jbad、jl だけが分かれれば a にする。
-function jlex(line, i, alt,  n, c, d, k, w, t, a, p) {
+function jlex(line, i, alt,  n, c, d, k, w, t, a, p, b) {
   n = length(line)
   for (; i <= n; i++) {
     c = substr(line, i, 1)
     if (jc) { if (c == "*" && substr(line, i + 1, 1) == "/") { jc = 0; i++ }; continue }
     t = substr(JK, length(JK))
     if (t == "t") {
+      jbol = 0
       if (c == "\\") i++
       else if (c == "`") { JK = substr(JK, 1, length(JK) - 1); jl = "d" }
       else if (c == "$" && substr(line, i + 1, 1) == "{") { JK = JK "e"; i++; jl = "r" }
       continue
     }
-    if (c == " " || c == "\t" || c == "\r") continue
+    if (c == " " || c == "\t" || c == "\r" || c == "\f" || c == "\v") continue
     d = substr(line, i + 1, 1)
     if (c == "/" && d == "/") {
       if (!alt && jx && substr(line, 1, i - 1) ~ /[^[:space:]]/ && index(substr(line, i + 2), "`")) jfork(line, i + 2, "d")
@@ -124,6 +125,8 @@ function jlex(line, i, alt,  n, c, d, k, w, t, a, p) {
       if (JK == "") jo = FNR
       jc = 1; i++; continue
     }
+    # b はこのトークンが行の最初の意味のあるトークンか（空白とコメントは数えない）
+    b = jbol; jbol = 0
     w = jdot; jdot = 0
     if (c == "`") { if (JK == "") jo = FNR; JK = JK "t"; continue }
     if (c == "\"" || c == "'") {
@@ -134,7 +137,7 @@ function jlex(line, i, alt,  n, c, d, k, w, t, a, p) {
     }
     if (c == "/") {
       # 行頭の / は、前の行が文として終わっていれば（自動セミコロン挿入）正規表現にもなる
-      if (jl == "d" && substr(line, 1, i - 1) !~ /[^[:space:]]/) jl = "a"
+      if (jl == "d" && b) jl = "a"
       k = (jl == "d") ? 0 : jre(line, i)
       if (k && jl == "a") { if (!alt) jfork(line, k + 1, "d"); k = 0 }
       if (k) { i = k; jl = "d" } else jl = "r"
@@ -152,7 +155,7 @@ function jlex(line, i, alt,  n, c, d, k, w, t, a, p) {
     if (c == ">") { jl = ((i > 1 && index("=->", substr(line, i - 1, 1))) || d == "=" || d == ">") ? "r" : "a"; continue }
     # 式の終わり（jl が d・a）の後の同じ行の ! は後置（TS の非 null 表明。空白を挟んでもよい）なので jl を変えない。
     # 行頭の ! は前置にも読めるので a、キーワード・演算子の後と != は前置。
-    if (c == "!") { if (d == "=" || jl == "r") jl = "r"; else if (substr(line, 1, i - 1) !~ /[^[:space:]]/) jl = "a"; continue }
+    if (c == "!") { if (d == "=" || jl == "r") jl = "r"; else if (b) jl = "a"; continue }
     if ((c == "+" || c == "-") && d == c) { i++; jl = "d"; continue }
     # プロパティ参照の . の後の語はキーワードでも識別子。スプレッドの ... は除く
     if (c == "." && d !~ /[0-9]/) { jdot = (d != "." && (i == 1 || substr(line, i - 1, 1) != ".")); jl = "r"; continue }
@@ -170,13 +173,15 @@ function jlex(line, i, alt,  n, c, d, k, w, t, a, p) {
   }
 }
 # 識別子・数値の 1 文字か（記号と空白以外。非 ASCII のバイトも含める）。
-function jwc(c) { return c != "" && !index(" \t\r`'\"/\\{}()[];,.:?!=+-*%&|^~<>@", c) }
+function jwc(c) { return c != "" && !index(" \t\r\f\v`'\"/\\{}()[];,.:?!=+-*%&|^~<>@", c) }
+# 非 ASCII の空白（NBSP・BOM・U+2000〜200A・行区切り・U+202F・U+205F・全角空白）を半角空白にした行（字句解析用）。
+function jsp(line) { gsub(/\302\240|\357\273\277|\342\200[\200-\212\250\251\257]|\342\201\237|\343\200\200/, " ", line); return line }
 # 別読みを i 文字目から行末まで走らせ、終わりの枠と jl を JA・JL に残す。状態は戻す。1 行 32 回を超えたら jbad。
-function jfork(line, i, l,  sk, sc, sl, so, sq, sd) {
+function jfork(line, i, l,  sk, sc, sl, so, sq, sd, sb) {
   if (++JN > 32) { jbad = 1; mqat(FNR); return }
-  sk = JK; sc = jc; sl = jl; so = jo; sq = jqf; sd = jdot
+  sk = JK; sc = jc; sl = jl; so = jo; sq = jqf; sd = jdot; sb = jbol
   jl = l; jdot = 0; jlex(line, i, 1); JA[JN] = JK "|" jc; JL[JN] = jl
-  JK = sk; jc = sc; jl = sl; jo = so; jqf = sq; jdot = sd
+  JK = sk; jc = sc; jl = sl; jo = so; jqf = sq; jdot = sd; jbol = sb
 }
 # i 文字目の引用符を閉じる位置。同じ行で閉じなければ 0（js の文字列は行をまたがない。行末 \ の継続も追わない）。
 function jstr(line, i, q,  n, c) {
@@ -539,7 +544,7 @@ function classify(line,  w, m, lead, t, nh, nx, q, c0) {
   # js 系: 行頭の文脈で振り分け（テンプレートの中なら V）、行全体を字句解析に通す。閉じない引用符は openq と同じく要目視。
   if (js) {
     bt = (JK != ""); c0 = jc; jqf = 0; JN = 0
-    if (!(FNR == 1 && line ~ /^#!/)) jlex(line, 1, 0)
+    if (!(FNR == 1 && line ~ /^#!/)) { jbol = 1; jlex(jsp(line), 1, 0) }
     if (jqf) mqat(FNR)
     if (c0 && !bt && blk == "" && index(line, "*/")) { code(line); return }
   }
