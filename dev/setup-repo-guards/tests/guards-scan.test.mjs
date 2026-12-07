@@ -111,23 +111,33 @@ for (const bash of BASHES) {
   })
 
   describe(`guards-scan.sh rate (${bash})`, () => {
-    const future = Math.floor(Date.now() / 1000) + 600
+    // run の前後で秒を取る。スクリプトの date +%s は両者の間なので、待ち秒数は 600 - 経過秒 以上 600 以下。
+    function withReset(args, opts) {
+      const t0 = Math.floor(Date.now() / 1000)
+      const r = run(args, opts(t0 + 600))
+      const t1 = Math.floor(Date.now() / 1000)
+      return { r, lo: Math.max(30, 600 - (t1 - t0)), hi: 600 }
+    }
     it('core: 残量が閾値以上なら 0（rate_limit だけを読む）', () => {
-      const r = run(['rate', 'core', '600'], { bash, rate: JSON.stringify({ resources: { core: { remaining: 4000, reset: future } } }) })
+      const reset = Math.floor(Date.now() / 1000) + 600
+      const r = run(['rate', 'core', '600'], { bash, rate: JSON.stringify({ resources: { core: { remaining: 4000, reset } } }) })
       assert.equal(r.stdout.trim(), '0')
       assert.deepEqual(r.calls, ['api rate_limit'])
     })
     it('core: 閾値未満ならリセットまでの秒数（下限 30）', () => {
-      const r = run(['rate', 'core', '600'], { bash, rate: JSON.stringify({ resources: { core: { remaining: 10, reset: future } } }) })
+      const { r, lo, hi } = withReset(['rate', 'core', '600'], (reset) => ({ bash, rate: JSON.stringify({ resources: { core: { remaining: 10, reset } } }) }))
       const n = Number(r.stdout.trim())
-      assert.ok(n >= 590 && n <= 600, r.stdout)
+      assert.ok(n >= lo && n <= hi, `${r.stdout} (${lo}..${hi})`)
       const r2 = run(['rate', 'core', '600'], { bash, rate: JSON.stringify({ resources: { core: { remaining: 10, reset: 1 } } }) })
       assert.equal(r2.stdout.trim(), '30')
     })
     it('graphql: 残量を問い合わせで読む', () => {
-      const resetAt = new Date(future * 1000).toISOString().replace(/\.\d+Z$/, 'Z')
-      const r = run(['rate', 'graphql', '600'], { bash, gql: [JSON.stringify({ data: { rateLimit: { remaining: 100, resetAt } } })] })
-      assert.ok(Number(r.stdout.trim()) >= 590, r.stdout)
+      const { r, lo, hi } = withReset(['rate', 'graphql', '600'], (reset) => {
+        const resetAt = new Date(reset * 1000).toISOString().replace(/\.\d+Z$/, 'Z')
+        return { bash, gql: [JSON.stringify({ data: { rateLimit: { remaining: 100, resetAt } } })] }
+      })
+      const n = Number(r.stdout.trim())
+      assert.ok(n >= lo && n <= hi, `${r.stdout} (${lo}..${hi})`)
     })
     it('読み取り失敗・数字でない値は unknown', () => {
       assert.equal(run(['rate', 'core', '1'], { bash, rate: '' }).stdout.trim(), 'unknown')
