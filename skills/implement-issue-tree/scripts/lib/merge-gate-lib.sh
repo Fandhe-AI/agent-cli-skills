@@ -268,7 +268,7 @@ mg_external_verdict() {
     def n(x): [$rv[] | select(. == x)] | length;
     if ($cr | length) >= 1 then
       (if ([$cr[] | select(. != "success" and . != "neutral" and . != "skipped")] | length) > 0 then "not-green"
-       elif n("CHANGES_REQUESTED") >= 1 then "missing" else "ok" end)
+        elif n("CHANGES_REQUESTED") >= 1 then "missing" else "ok" end)
     else
       (if n("APPROVED") >= 1 and n("CHANGES_REQUESTED") == 0 and n("COMMENTED") == 0 and n("PENDING") == 0 then "ok" else "missing" end)
     end'
