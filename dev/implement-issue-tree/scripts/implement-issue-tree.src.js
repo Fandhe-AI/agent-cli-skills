@@ -582,7 +582,11 @@ function parseOrgWorkflows(raw) {
 const orgWorkflowsInput = parseOrgWorkflows(argOf('orgWorkflows'))
 // merge-gate.sh へ渡す文字列（宣言なしは空 = 引数も入力の束縛も足さず、従来とバイト一致）
 const orgWorkflowsArg = orgWorkflowsInput.length ? JSON.stringify(orgWorkflowsInput) : ''
-// 集約チェックの宣言 args.aggregateChecks。全 PR で起動する workflow の集約ジョブ（例: ci-complete）を {name, path, sha} で宣言する。sha はその workflow ファイルの git blob sha で、人が読んで「集約が needs に全ジョブを列挙し if: always() で needs.*.result を判定する」と確かめた版。G0 は、集約の成立・HEAD と base の .github/workflows の tree oid が一致（PR が workflow を 1 つも変えていない）・その path の blob sha が sha と一致・suite の workflow run の path が一致を実測したときに限り、同じ check_suite の Actions の check-run を client-only から除く。人間の宣言であり、観測や agent の申告で埋めない。契約: undefined/null/[] → []（宣言なし）、{name, path, sha} の配列 → 完全に同じ要素は畳み順を保つ、形式不正（配列でない・11 件以上・キー違い・name が required context の形でない・path / sha が orgWorkflows と同じ形でない・同じ name に別の path・sha）→ throw。scripts/merge-gate.sh の --aggregate-checks と同じ受理条件（merge-gate-aggregate-parity.test.mjs が固定する）。
+// pinPaths 1 件の形: repo 相対のパス（英数字と . _ - の成分を / で区切る・255 文字以内・. と .. の成分なし）。絶対パス・空・glob・空白は受けない。
+// 行終端（\n・\r・U+2028・U+2029）は文字クラスの外だが、jq の \z と揃えることを明示するため先に拒む
+const COVERED_PIN_RE = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/
+const coveredPinOk = (p) => isStr(p) && !/[\n\r\u2028\u2029]/.test(p) && p.length <= 255 && COVERED_PIN_RE.test(p) && p.split('/').every((s) => s !== '.' && s !== '..')
+// 集約チェックの宣言 args.aggregateChecks。全 PR で起動する workflow の集約ジョブ（例: ci-complete）を {name, path, sha, pinPaths?} で宣言する。sha はその workflow ファイルの git blob sha で、人が読んで「集約が needs に全ジョブを列挙し if: always() で needs.*.result を判定する」と確かめた版。G0 は、集約の成立・HEAD と base の .github/workflows の tree oid が一致（PR が workflow を 1 つも変えていない）・その path の blob sha が sha と一致・suite の workflow run の path が一致を実測したときに限り、同じ check_suite の Actions の check-run を client-only から除く。人間の宣言であり、観測や agent の申告で埋めない。契約: undefined/null/[] → []（宣言なし）、{name, path, sha, pinPaths?} の配列（pinPaths は coveredChecks と同じ形の 1〜10 件。G0 は .github/workflows 全体の oid に加え、宣言された全 pinPaths の HEAD と base の oid の一致も照合する）→ 完全に同じ要素は畳み順を保つ、形式不正（配列でない・11 件以上・キー違い・name が required context の形でない・path / sha が orgWorkflows と同じ形でない・pinPaths の形が不正・同じ name に別の path・sha・pinPaths）→ throw。scripts/merge-gate.sh の --aggregate-checks と同じ受理条件（merge-gate-aggregate-parity.test.mjs が固定する）。
 function parseAggregateChecks(raw) {
   if (raw == null) return []
   if (!Array.isArray(raw)) {
@@ -593,11 +597,15 @@ function parseAggregateChecks(raw) {
   }
   const entries = []
   for (const v of raw) {
-    if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).sort().join(',') !== 'name,path,sha') {
-      throw new Error('args.aggregateChecks の要素は {"name": "<集約チェック名>", "path": "<.github/workflows/ 配下の workflow>", "sha": "<40 桁の小文字 16 進>"} の 3 キーだけで指定すること')
+    const vk = v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v).sort().join(',') : ''
+    if (vk !== 'name,path,sha' && vk !== 'name,path,pinPaths,sha') {
+      throw new Error('args.aggregateChecks の要素は {"name": "<集約チェック名>", "path": "<.github/workflows/ 配下の workflow>", "sha": "<40 桁の小文字 16 進>"} の 3 キーと任意の pinPaths だけで指定すること')
     }
-    // ビルダー（alpha-verify）はメンバー名 name の参照を関数名の観測として拒否するため、キーの昇順（name・path・sha）で値を取る
-    const [checkName, path, sha] = Object.keys(v).sort().map((k) => v[k])
+    // ビルダー（alpha-verify）はメンバー名 name の参照を拒否するため、name はキー昇順の先頭の値で取る
+    const checkName = Object.keys(v).sort().map((k) => v[k])[0]
+    const { path, sha } = v
+    const hasPins = vk === 'name,path,pinPaths,sha'
+    const pins = v.pinPaths
     if (!isStr(checkName) || checkName !== checkName.trim() || !EXTERNAL_CHECK_CONTEXT_RE.test(checkName)) {
       throw new Error(`args.aggregateChecks の name が check 名の形式（1〜255 文字、制御文字と前後空白は不可）ではない: ${String(checkName).slice(0, 80)}`)
     }
@@ -607,13 +615,17 @@ function parseAggregateChecks(raw) {
     if (!isStr(sha) || !ORG_WORKFLOW_SHA_RE.test(sha)) {
       throw new Error(`args.aggregateChecks の sha は 40 桁の小文字 16 進（workflow ファイルの git blob sha）で指定すること: ${String(sha).slice(0, 50)}`)
     }
-    const same = entries.find((e) => e.checkName === checkName)
-    if (same && (same.path !== path || same.sha !== sha)) {
-      throw new Error(`args.aggregateChecks の name に別の path・sha が重ねて宣言されている: ${checkName.slice(0, 80)}`)
+    if (hasPins && (!Array.isArray(pins) || pins.length < 1 || pins.length > 10 || new Set(pins).size !== pins.length || !pins.every(coveredPinOk))) {
+      throw new Error('args.aggregateChecks の pinPaths は重複のない 1〜10 件の repo 相対のパス（英数字と . _ - の成分を / で区切る。絶対パス・.. ・glob・空白は不可）で指定すること')
     }
-    if (!same) entries.push({ checkName, path, sha })
+    const pinKey = hasPins ? JSON.stringify(pins) : ''
+    const same = entries.find((e) => e.checkName === checkName)
+    if (same && (same.path !== path || same.sha !== sha || same.pinKey !== pinKey)) {
+      throw new Error(`args.aggregateChecks の name に別の path・sha・pinPaths が重ねて宣言されている: ${checkName.slice(0, 80)}`)
+    }
+    if (!same) entries.push({ checkName, path, sha, pins: hasPins ? [...pins] : null, pinKey })
   }
-  return entries.map((e) => ({ name: e.checkName, path: e.path, sha: e.sha }))
+  return entries.map((e) => ({ name: e.checkName, path: e.path, sha: e.sha, ...(e.pins ? { pinPaths: [...e.pins] } : {}) }))
 }
 const aggregateChecksInput = parseAggregateChecks(argOf('aggregateChecks'))
 // merge-gate.sh へ渡す文字列（宣言なしは空 = 引数も入力の束縛も足さず、従来とバイト一致）
@@ -625,10 +637,6 @@ const COVERED_CHECK_WS = /^[\t\v\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u
 const coveredCtxOk = (c) => isStr(c) && !COVERED_CHECK_WS.test(c) && EXTERNAL_CHECK_CONTEXT_RE.test(c) && !/[\u2028\u2029]/.test(c)
 // covers 1 件が名前 n に一致するか（完全一致か、末尾 " / *" の前方一致 = 「接頭辞 + " / "」で始まる名前）
 const coveredMatch = (pat, n) => (pat.endsWith(' / *') ? n.startsWith(`${pat.slice(0, -4)} / `) : n === pat)
-// pinPaths 1 件の形: repo 相対のパス（英数字と . _ - の成分を / で区切る・255 文字以内・. と .. の成分なし）。絶対パス・空・glob・空白は受けない。
-// 行終端（\n・\r・U+2028・U+2029）は文字クラスの外だが、jq の \z と揃えることを明示するため先に拒む
-const COVERED_PIN_RE = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/
-const coveredPinOk = (p) => isStr(p) && !/[\n\r\u2028\u2029]/.test(p) && p.length <= 255 && COVERED_PIN_RE.test(p) && p.split('/').every((s) => s !== '.' && s !== '..')
 function parseCoveredChecks(raw, aggregateEntries) {
   if (raw == null) return []
   if (!Array.isArray(raw)) {

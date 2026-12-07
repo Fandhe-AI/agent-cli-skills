@@ -631,6 +631,25 @@ for (const bash of availableBashes()) {
     }
   })
 
+  const AGG_PIN_DECL = J([{ ...AGG_DECL[0], pinPaths: ['scripts/ci-gate.sh'] }])
+  const pinResp = (hOid, bOid) => ok({ data: { repository: { head: wfTree(), base: wfTree(), gh: { oid: 'a1'.repeat(20) }, gb: { oid: 'a1'.repeat(20) }, p0h: hOid === null ? null : { oid: hOid }, p0b: bOid === null ? null : { oid: bOid } } } })
+  for (const [name, h, b, want] of [
+    ['oid が HEAD と base で一致', 'b1'.repeat(20), 'b1'.repeat(20), 'ok/done/ok/0'],
+    ['oid が不一致', 'b1'.repeat(20), 'b2'.repeat(20), CLIENT_ONLY],
+    ['HEAD で取れない（null）', null, 'b1'.repeat(20), CLIENT_ONLY],
+    ['base で取れない（null）', 'b1'.repeat(20), null, CLIENT_ONLY],
+  ]) {
+    t(`agg: pinPaths ありの宣言は全パスの oid が HEAD と base で一致するときだけ除く（${name}）`, async () => {
+      const routes = aggHappy(aggRuns().filter((c) => c.name !== 'ai-review / ai-review-gate' && c.name !== 'ai-review / codex / review'))
+      routes.rules = aggRules({ context: 'ci-complete', integration_id: CI_APP }, { context: 'Example Review', integration_id: EXAMPLE_APP })
+      routes['graphql-agg-trees'] = pinResp(h, b)
+      const { r, stub } = await execute(bash, routes, { args: aggArgs(AGG_PIN_DECL) })
+      assert.equal(verdictOf(payloadOf(r)), want)
+      assert.equal(stub.countOf('graphql-agg-trees'), 1)
+      assert.ok(stub.calls().find((c) => c.includes('AggWorkflowTrees')).includes(`p0h=${HEAD}:scripts/ci-gate.sh`))
+    })
+  }
+
   t('agg: 宣言なし（--aggregate-checks なし）は同じ check-run で client-only。追加の API 呼び出しは 0 回', async () => {
     const { r, stub } = await execute(bash, aggHappy(), { args: aggArgs(null) })
     assert.equal(verdictOf(payloadOf(r)), CLIENT_ONLY)

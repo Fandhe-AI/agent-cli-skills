@@ -583,6 +583,10 @@ const Af=hf(SV('orgWorkflows'))
 
 const Jk=Af.length?JSON.stringify(Af):''
 
+
+const Dd= /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/
+const v3=(p)=>we(p)&& !/[\n\r\u2028\u2029]/.test(p) && p.length <= 255 && Dd.test(p) && p.split('/').every((s) => s !== '.' && s !== '..')
+
 function fw(a){
 if(a==null)return[]
 if(!Array.isArray(a)){
@@ -593,27 +597,35 @@ throw new Error(`args.aggregateChecks の要素数が多すぎる（最大 10 �
 }
 const b=[]
 for(const v of a){
-if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!=='name,path,sha'){
-throw new Error('args.aggregateChecks の要素は {"name": "<集約チェック名>", "path": "<.github/workflows/ 配下の workflow>", "sha": "<40 桁の小文字 16 進>"} の 3 キーだけで指定すること')
+const a=v&&typeof v==='object'&& !Array.isArray(v)?Object.keys(v).sort().join(','):''
+if(a!=='name,path,sha'&&a!=='name,path,pinPaths,sha'){
+throw new Error('args.aggregateChecks の要素は {"name": "<集約チェック名>", "path": "<.github/workflows/ 配下の workflow>", "sha": "<40 桁の小文字 16 進>"} の 3 キーと任意の pinPaths だけで指定すること')
 }
 
-const[a,c,d]=Object.keys(v).sort().map((k)=>v[k])
-if(!we(a)||a!==a.trim()|| !Uc.test(a)){
-throw new Error(`args.aggregateChecks の name が check 名の形式（1〜255 文字、制御文字と前後空白は不可）ではない: ${String(a).slice(0, 80)}`)
+const c=Object.keys(v).sort().map((k)=>v[k])[0]
+const{path:d,sha:e}=v
+const f=a==='name,path,pinPaths,sha'
+const g=v.pinPaths
+if(!we(c)||c!==c.trim()|| !Uc.test(c)){
+throw new Error(`args.aggregateChecks の name が check 名の形式（1〜255 文字、制御文字と前後空白は不可）ではない: ${String(c).slice(0, 80)}`)
 }
-if(!we(c)||c.length>200|| !VK.test(c)|| /(^|\/)\.{1,2}(\/|$)/.test(c)) {
-throw new Error(`args.aggregateChecks の path は .github/workflows/ 配下の .yml / .yaml（使える文字は英数字と . _ - だけ・. と .. の成分は不可・200 文字以内）で指定すること: ${String(c).slice(0, 80)}`)
+if(!we(d)||d.length>200|| !VK.test(d)|| /(^|\/)\.{1,2}(\/|$)/.test(d)) {
+throw new Error(`args.aggregateChecks の path は .github/workflows/ 配下の .yml / .yaml（使える文字は英数字と . _ - だけ・. と .. の成分は不可・200 文字以内）で指定すること: ${String(d).slice(0, 80)}`)
 }
-if(!we(d)|| !iT.test(d)){
-throw new Error(`args.aggregateChecks の sha は 40 桁の小文字 16 進（workflow ファイルの git blob sha）で指定すること: ${String(d).slice(0, 50)}`)
+if(!we(e)|| !iT.test(e)){
+throw new Error(`args.aggregateChecks の sha は 40 桁の小文字 16 進（workflow ファイルの git blob sha）で指定すること: ${String(e).slice(0, 50)}`)
 }
-const e=b.find((e)=>e.checkName===a)
-if(e&&(e.path!==c||e.sha!==d)){
-throw new Error(`args.aggregateChecks の name に別の path・sha が重ねて宣言されている: ${a.slice(0, 80)}`)
+if(f&&(!Array.isArray(g)||g.length<1||g.length>10||new Set(g).size!==g.length|| !g.every(v3))){
+throw new Error('args.aggregateChecks の pinPaths は重複のない 1〜10 件の repo 相対のパス（英数字と . _ - の成分を / で区切る。絶対パス・.. ・glob・空白は不可）で指定すること')
 }
-if(!e)b.push({checkName:a,path:c,sha:d})
+const h=f?JSON.stringify(g):''
+const i=b.find((e)=>e.checkName===c)
+if(i&&(i.path!==d||i.sha!==e||i.pinKey!==h)){
+throw new Error(`args.aggregateChecks の name に別の path・sha・pinPaths が重ねて宣言されている: ${c.slice(0, 80)}`)
 }
-return b.map((e)=>({name:e.checkName,path:e.path,sha:e.sha}))
+if(!i)b.push({checkName:c,path:d,sha:e,pins:f?[...g]:null,pinKey:h})
+}
+return b.map((e)=>({name:e.checkName,path:e.path,sha:e.sha, ...(e.pins?{pinPaths:[...e.pins]}:{})}))
 }
 const pS=fw(SV('aggregateChecks'))
 
@@ -625,10 +637,6 @@ const Dq= /^[\t\v\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufef
 const IV=(c)=>we(c)&& !Dq.test(c)&&Uc.test(c)&& !/[\u2028\u2029]/.test(c)
 
 const gZ=(a,n)=>(a.endsWith(' / *')?n.startsWith(`${a.slice(0, -4)} / `):n===a)
-
-
-const Dd= /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/
-const v3=(p)=>we(p)&& !/[\n\r\u2028\u2029]/.test(p) && p.length <= 255 && Dd.test(p) && p.split('/').every((s) => s !== '.' && s !== '..')
 function Ly(a,b){
 if(a==null)return[]
 if(!Array.isArray(a)){
@@ -4296,21 +4304,21 @@ return''
 
 
 const aG={
-'measure-residual-bytes.sh':'5d058925bb3862b8d57fa7f4f6b1565cd6dae4bde6c241dd821455d4ef238792',
-'measure-free-disk.sh':'af45af7c1bfed62410251d7047296d2f37416ce20d1be8d028e9f8981167ab36',
-'measure-rate-limit.sh':'912ad3b3b0e914f873e7484916158a437e85426d15b2df64cf27dab654f8f3b2',
-'observe-pr.sh':'13c880a1d305fb0a5f790435ec9e3749431b7592a0133a2aa8b11257b0710e08',
-'base-merge.sh':'1f991f34ed99fe538da87fa35a2b6475c61946a0cb442386e6ac472fba1802fa',
-'pr-push.sh':'a768adf25208ac8779af0e55f90fb93e9e73c780cd3cf049b9785e2fff6f0dd0',
-'reply-resolve.sh':'59034e6906c7c462a86a610f910d974fd24e1f1b66b25592890347678e71108f',
-'state.sh':'2d7076941f9feb4c71d188112061ff1e18f95bbbff50148a613f6ad750b09407',
-'merge-gate.sh':'f59f7fb939557753c40458d4bc3a31b04be2e41bdb8cf30512e7cf823110e726',
-'worktree-remove.sh':'4f3913aa23863a8dca93dc19299a6798bdb42ac76508bf3d2ac96d9dbbe904ee',
-'recover-prep.sh':'39d99d4a6717e42ef1c911c3a2eafa67c2ea63956d97a272977d3ca02b1df154',
-'fetch-tree.sh':'86d1abe29fe591bebb421023f9b5239878ed97e777748a51af90d0a27c52e6d1',
-'declared-deps.sh':'c9f973e7c862651d15734ab9bd22463db3fe9f4896c795e5b52b94c86f037a38',
-'repo-scan.sh':'9615ff8d8b4b189eb1904907b44cbfaab210ca2c78fa92dc01b5141d2c1077a3',
-'human-result.sh':'42ff82be59d51e9c4893a5a2b49a8f1a98a3854ee89b35353185b70cd1c3333b',
+'measure-residual-bytes.sh':'4f928bf43c46960b7c9f203ebefa9283cc7cb0e115f509d28de125667b834da9',
+'measure-free-disk.sh':'a7c1a913c738df102a142dda02d3d9b610fa4716f69bc510aafde75716802cc8',
+'measure-rate-limit.sh':'7ce619adf99519abe4fe8752bc12747d7c6994d1a7347f5f32d9332851df7213',
+'observe-pr.sh':'d64839b15d4c80e14f9b067eb30e71ed2d5df6784f4ca87d8df45e188d765890',
+'base-merge.sh':'06c7a0741f51dcd2fee43beb0481cd50f14dd941a6b4a0661b39b3a731cb02d7',
+'pr-push.sh':'0b5cd54bca77152ad052719dd764c186209287da7286a0548aa3205348e7a8db',
+'reply-resolve.sh':'ed8a92b2eebc19f7ab633e7c4a3f22b37d3e2c3d8cbbfd6ffa0464e2bf6c0d12',
+'state.sh':'4d1cba2b19cf1346a0cf2175836afb0beea8ed19e7abaa97fe08ad9aac290207',
+'merge-gate.sh':'bb589e73ba445b760cff6fed1145aab6225d7315b10afc73d66b2aff42b6055e',
+'worktree-remove.sh':'5c94ed572816ec43f690f4fd0eeae9f61d033e267b0cba34c7d0dc3ab787370b',
+'recover-prep.sh':'4f17c67667a0d699116ae5f033f770c245a93c73c431d6bd7248accd89bc5535',
+'fetch-tree.sh':'bc0656e6a6a9cf4f5dd164c2e5061872a94fae79291a965eb8741e00097d8a99',
+'declared-deps.sh':'c1b86ada47a11dc2b92daab8e370afe42ad979d87108aaf249e2d34376c100d4',
+'repo-scan.sh':'f5a331fd812bdebade422e76789f38cc4b29f87dd465305975462e7c56f7872e',
+'human-result.sh':'08b127d3404d64b65c98c213301f209f373e9494c456829a47b4723a28e0cdad',
 }
 
 

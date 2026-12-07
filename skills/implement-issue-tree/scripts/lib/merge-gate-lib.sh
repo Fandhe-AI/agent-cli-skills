@@ -138,7 +138,8 @@ mg_agg_cands() {
         | select(($latest | length) >= 1
             and all($latest[]; .app.id == 15368 and .app.slug == "github-actions" and .status == "completed" and .conclusion == "success")
             and any($rsc[]; .context == $d.name and .integration_id == 15368))
-        | {path: $d.path, sha: $d.sha, suites: ([$latest[] | .check_suite.id | if type == "number" then floor else error("suite") end] | unique)} ]
+        | {path: $d.path, sha: $d.sha, suites: ([$latest[] | .check_suite.id | if type == "number" then floor else error("suite") end] | unique)}
+          + (if ($d | has("pinPaths")) then {pinPaths: $d.pinPaths} else {} end) ]
     | unique'
 }
 
@@ -178,6 +179,19 @@ mg_agg_pinned() {
               and (oids($r.head; $n) | index($e.sha) != null)
               and (oids($r.base; $n) | index($e.sha) != null)) ]
       else [] end'
+}
+
+# $1 = mg_agg_pinned の結果、$2 = GraphQL（AggWorkflowTrees）の応答、$3 = 応答に足した pinPaths の配列（別名 p<i>h・p<i>b の i は配列の添字）。
+# 宣言が pinPaths を持つ組は、その全パスの HEAD と base の oid が 40 桁 16 進で一致するときだけ残す。取れない（null）・一致しない・$3 に無い・別名の欠落は落とす（fail-closed）。
+# pinPaths の無い組はそのまま残す。errors・形の崩れは非ゼロ（判定不能）
+mg_agg_pin_paths() {
+  printf '%s' "$2" | jq -ce --argjson c "$1" --argjson all "$3" "${MG_WF_TREE_DEFS}"'
+    def same($a; $b): treeoid($a) as $x | treeoid($b) as $y | ($x != null and $x == $y and ($x | test("\\A[0-9a-f]{40}\\z")));
+    if ($c | type) != "array" or ($all | type) != "array" then error("shape") else . end
+    | wf_repo as $r
+    | [ $c[] | select(((.pinPaths // []) as $ps
+        | all($ps[]; . as $p | ($all | index($p)) as $i
+            | $i != null and ($r | has("p\($i)h") and has("p\($i)b")) and same($r["p\($i)h"]; $r["p\($i)b"])))) ]'
 }
 
 # $1 = GraphQL（AggWorkflowTrees）の応答、$2 = pinPaths の件数 N。--covered-checks の除外の前提（gate の判定が依存するファイルを PR が変えていない）を見る。

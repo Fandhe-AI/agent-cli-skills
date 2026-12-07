@@ -101,6 +101,29 @@ const TABLE = [
   ['path の末尾に \\n', [e({ path: `${P}\n` })], false],
   ['path の末尾に U+2029', [e({ path: `${P}\u2029` })], false],
   ['sha が数値', [e({ sha: 1 })], false],
+  ['pinPaths 1 件', [e({ pinPaths: ['scripts/check.sh'] })], true],
+  ['pinPaths 10 件', [e({ pinPaths: Array.from({ length: 10 }, (_, i) => `scripts/s${i}.sh`) })], true],
+  ['pinPaths が .github/workflows の外の composite action', [e({ pinPaths: ['.github/actions/x/action.yml'] })], true],
+  ['pinPaths が 255 文字', [e({ pinPaths: ['a'.repeat(255)] })], true],
+  ['pinPaths が 256 文字', [e({ pinPaths: ['a'.repeat(256)] })], false],
+  ['pinPaths が空配列', [e({ pinPaths: [] })], false],
+  ['pinPaths が null', [e({ pinPaths: null })], false],
+  ['pinPaths が配列でない', [e({ pinPaths: 'a' })], false],
+  ['pinPaths に ..', [e({ pinPaths: ['a/../b'] })], false],
+  ['pinPaths に .', [e({ pinPaths: ['a/./b'] })], false],
+  ['pinPaths が絶対パス', [e({ pinPaths: ['/etc/x'] })], false],
+  ['pinPaths が glob', [e({ pinPaths: ['scripts/*.sh'] })], false],
+  ['pinPaths に空白', [e({ pinPaths: ['a b'] })], false],
+  ['pinPaths が空文字', [e({ pinPaths: [''] })], false],
+  ['pinPaths が重複', [e({ pinPaths: ['a', 'a'] })], false],
+  ['pinPaths が 11 件', [e({ pinPaths: Array.from({ length: 11 }, (_, i) => `s${i}`) })], false],
+  ['pinPaths の要素が数値', [e({ pinPaths: [1] })], false],
+  ['pins まで完全に同じ要素の重複（畳む）', [e({ pinPaths: ['a'] }), e({ pinPaths: ['a'] })], true],
+  ['同じ name に別の pinPaths', [e({ pinPaths: ['a'] }), e({ pinPaths: ['b'] })], false],
+  ['同じ name で pinPaths あり・なし', [e({ pinPaths: ['a'] }), e()], false],
+  ['同じ name で pinPaths の順序違い', [e({ pinPaths: ['a', 'b'] }), e({ pinPaths: ['b', 'a'] })], false],
+  ['別 name で別 pins', [e({ pinPaths: ['a'] }), e({ name: 'o', pinPaths: ['b'] })], true],
+  ['pinPaths 以外の余分なキー', [e({ pinPaths: ['a'], x: 1 })], false],
   ['配列でない（文字列）', 'ci', false],
   ['配列でない（オブジェクト）', e(), false],
 ]
@@ -125,6 +148,8 @@ test('ホストの正規化: 未指定・null・[] は宣言なし、重複は�
   assert.deepEqual(parseAggregateChecks([e({ name: 'b' }), e({ name: 'a' }), e({ name: 'b' }), e({ name: 'c' }), e({ name: 'a' })]), [e({ name: 'b' }), e({ name: 'a' }), e({ name: 'c' })])
   // キーの順は name・path・sha に揃える（封筒の入力の束縛を JSON の書き方に依存させない）
   assert.equal(JSON.stringify(parseAggregateChecks([{ sha: SHA, path: P, name: 'x' }])), JSON.stringify([{ name: 'x', path: P, sha: SHA }]))
+  // pinPaths は宣言したときだけ置き、キー順は name・path・sha・pinPaths・配列の順序は宣言のまま
+  assert.equal(JSON.stringify(parseAggregateChecks([{ pinPaths: ['b', 'a'], sha: SHA, path: P, name: 'x' }])), JSON.stringify([{ name: 'x', path: P, sha: SHA, pinPaths: ['b', 'a'] }]))
 })
 
 if (!toolExists('jq')) {

@@ -231,6 +231,8 @@ const AGG = [
   { name: 'ai-review / ai-review-gate', path: '.github/workflows/ai-review.yml', sha: 'e2'.repeat(20) },
 ]
 const AGG_ARG = JSON.stringify(AGG)
+const AGG_PIN = [{ name: 'ci-complete', path: '.github/workflows/ci.yml', sha: 'e1'.repeat(20), pinPaths: ['scripts/ci-gate.sh', '.github/actions/x/action.yml'] }]
+const AGG_PIN_ARG = JSON.stringify(AGG_PIN)
 // 任意の末尾欄の固定位置: --org-workflows の欄（空もあり）→ --aggregate-checks の欄。どちらも空なら欄ごと無い（独立に書いた定義）
 const tailInputOf = (pr, ow, ag) => [inputOf(pr, '', ''), ...(ow !== '' || ag !== '' ? [ow] : []), ...(ag !== '' ? [ag] : [])].join('\n')
 
@@ -307,6 +309,39 @@ test('aggregateChecks: 宣言は name・path・sha の順の固定したキー�
   assert.equal(doneOf(run1.result).status, 'merged', doneOf(run1.result).note)
   assert.ok(run1.seen[0].includes(`--aggregate-checks '${AGG_ARG}'`), 'キーの順・重複を正規化した JSON がコマンドに入る')
   await assert.rejects(() => runScript({ args: { ...ARGS, aggregateChecks: [AGG[0], { ...AGG[0], sha: 'f0'.repeat(20) }] } }), /aggregateChecks/)
+})
+
+test('aggregateChecks: pinPaths ありの宣言は正規化してコマンドへ渡り、封筒の入力に束縛される', async () => {
+  const good = await execWith({ ...ARGS, aggregateChecks: AGG_PIN }, { ow: '', ag: AGG_PIN_ARG })
+  assert.equal(doneOf(good.result).status, 'merged', doneOf(good.result).note)
+  assert.ok(good.seen[0].includes(`--aggregate-checks '${AGG_PIN_ARG}'`), '宣言がコマンドに入る')
+  const e = AGG_PIN[0]
+  const unsorted = { pinPaths: e.pinPaths, sha: e.sha, path: e.path, name: e.name }
+  const norm = await execWith({ ...ARGS, aggregateChecks: [unsorted] }, { ow: '', ag: AGG_PIN_ARG })
+  assert.equal(doneOf(norm.result).status, 'merged', doneOf(norm.result).note)
+  assert.ok(norm.seen[0].includes(`--aggregate-checks '${AGG_PIN_ARG}'`), 'キー順を name・path・sha・pinPaths に揃える')
+  const declaredBad = [
+    { ow: '', ag: JSON.stringify([{ name: e.name, path: e.path, sha: e.sha }]) },
+    { ow: '', ag: JSON.stringify([{ ...e, pinPaths: ['scripts/other.sh'] }]) },
+    { ow: '', ag: JSON.stringify([{ ...e, pinPaths: [...e.pinPaths].reverse() }]) },
+    { ow: '', ag: '' },
+  ]
+  for (const declared of declaredBad) {
+    const bad = await execWith({ ...ARGS, aggregateChecks: AGG_PIN }, declared)
+    assert.notEqual(doneOf(bad.result).status, 'merged', JSON.stringify(declared))
+  }
+})
+
+test('aggregateChecks: pinPaths の形式不正・同名に別の pinPaths は起動時に throw し、gate の衝突検査は pinPaths ありでも name を拾う', async () => {
+  const e = AGG_PIN[0]
+  const bads = [[{ ...e, pinPaths: [] }], [{ ...e, pinPaths: null }], [{ ...e, pinPaths: ['../x'] }], [{ ...e, pinPaths: ['/abs'] }],
+    [{ ...e, pinPaths: ['a/*'] }], [{ ...e, pinPaths: ['a', 'a'] }], [{ ...e, pinPaths: Array.from({ length: 11 }, (_, i) => `s${i}`) }],
+    [e, { ...e, pinPaths: ['other'] }], [e, { name: e.name, path: e.path, sha: e.sha }]]
+  for (const bad of bads) {
+    await assert.rejects(() => runScript({ args: { ...ARGS, aggregateChecks: bad } }), /aggregateChecks/, JSON.stringify(bad))
+  }
+  const cov = [{ gate: { app: 'github-actions', context: e.name }, covers: [`${e.name} / x`] }]
+  await assert.rejects(() => runScript({ args: { ...ARGS, aggregateChecks: AGG_PIN, coveredChecks: cov } }), /coveredChecks/)
 })
 
 test('aggregateChecks: 形式不正の宣言は起動時に throw する（エージェントを 1 回も呼ばない）', async () => {
