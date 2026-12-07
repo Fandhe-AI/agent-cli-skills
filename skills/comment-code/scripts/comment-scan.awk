@@ -6,7 +6,7 @@
 # - mode=del  : 標準入力の unified diff（-U0）の削除行から、保護語（PROT）・セキュリティ語（SEC）の件数と、
 #               SEC の行の "ファイル:行: 検出語" を出す（本文は出さない。未知の形式の認証情報を漏らさないため）
 # 方針: 迷う行はコードとして残す（strip に残れば、変更が照合で見つかる）。
-# 残す行: ディレクティブ・doc 内のコードフェンスと doctest・ライセンス／生成物の表記がある塊・ヒアドキュメントとテンプレートの本文・`/* x */ foo();` のような閉じの後にコードがある行・
+# 残す行: ディレクティブ・doc 内のコードフェンスと doctest・ライセンス／生成物の表記がある塊・ヒアドキュメントとテンプレートの本文・`/* x */ foo();` のような閉じの後にコードがある行・行の途中で開いた `/*` が閉じるまでの行（js 系以外）・
 # js 系で文脈を決めきれないファイルの全行・Go の `// +build` と `//go:build` の直後の空行・`import "C"` の直前のコメント（cgo preamble。CGO）。
 # 追わないもの: Ruby・PHP のヒアドキュメント、Java・Kotlin 等の複数行文字列、言語の全文字列形式（trim-verify.sh が要目視にする）。sh・bash の文脈追跡の規則は references/sh-scan.md。
 # パターンは ERE で、小文字化した行に当てる（小文字で書く）。ここが保護語の唯一の定義。rustfmt と coding は指示の形（rustfmt::・rustfmt-・rustfmt_skip・行頭が `#` のコメントの PEP 263 宣言）だけ。
@@ -263,6 +263,7 @@ function tail(line, d,  n, p, r) {
 }
 # コード行が引用符の内側で終わるか（複数行の文字列の疑い）。バッククォートは bt が追うので数えない。Rust は ' が寿命なので除く。
 function openq(line,  i, n, c, d, s, p) {
+  oc = 0
   if (py && line ~ /("""|''')/) return 0
   n = length(line); s = ""
   for (i = 1; i <= n; i++) {
@@ -273,7 +274,7 @@ function openq(line,  i, n, c, d, s, p) {
       else if (slash && c == "/" && d == "/") return 0
       else if (slash && c == "/" && d == "*") {
         p = index(substr(line, i + 2), "*/")
-        if (!p) return 0
+        if (!p) { oc = 1; return 0 }
         i = i + p + 2
       }
       else if (c == "\"" || c == "`" || (c == "\047" && ext != "rs")) s = c
@@ -524,6 +525,7 @@ function trk(line,  h, oq) {
     if (!shqok(line, oq) && oq) mqat(FNR)
   }
   else if (oq && !js) mqat(FNR)
+  if (slash && !js && oc) blk = "k"
   if (tick && ticks(line) % 2 == 1) bt = 1
 }
 # sh: ヒアドキュメントを始めた行で、<< を通ってから行末までの最も浅い位置（zhm）より上に、語の中の枠
@@ -577,7 +579,13 @@ function classify(line,  w, m, lead, t, nh, nx, q, c0) {
   }
   if (cont) { add("V", line); trk(line); return }
   if (sh && shv()) { add("V", line); trk(line); return }
-  if (bt) { add("V", line); if (tick && ticks(line) % 2 == 1) bt = 0; return }
+  if (bt) { add("V", line); if (tick && ticks(line) % 2 == 1) { bt = 0; trk(substr(line, index(line, "`") + 1)) }; return }
+  # 行の途中で開いた /* の中。閉じるまでコードとして残す
+  if (blk == "k") {
+    code(line)
+    if (index(line, "*/")) { blk = ""; trk(after(line)) }
+    return
+  }
   if (blk == "c") {
     if (!index(line, "*/")) { addc(line, dblk); return }
     blk = ""
@@ -596,9 +604,9 @@ function classify(line,  w, m, lead, t, nh, nx, q, c0) {
   if (hash && line ~ /^[[:space:]]*#/ && line !~ /^[[:space:]]*#\[/) { addc(line, 0); return }
   if (slash && line ~ /^[[:space:]]*\/\//) { addc(line, docline(line)); return }
   if (slash && line ~ /^[[:space:]]*\/\*/) {
-    dblk = docline(line)
-    if (!index(line, "*/")) { addc(line, dblk); blk = "c"; return }
-    if (after(line) ~ /^[[:space:]]*(\/\/.*)?$/) { addc(line, dblk); brk[N] = 1 } else { code(line); trk(after(line)) }
+    dblk = docline(line); w = substr(line, index(line, "/*") + 2)
+    if (!index(w, "*/")) { addc(line, dblk); blk = "c"; return }
+    if (after(w) ~ /^[[:space:]]*(\/\/.*)?$/) { addc(line, dblk); brk[N] = 1 } else { code(line); trk(after(w)) }
     return
   }
   if (py && line ~ /("""|''')/) {
