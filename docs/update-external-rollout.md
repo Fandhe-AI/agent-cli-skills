@@ -148,7 +148,7 @@ jobs:
   - テンプレート既定は組織変数追従 `${{ vars.SKILLS_AUTO_MERGE || 'false' }}`（2026-08-30
     オーナー判断で Fandhe-AI 全リポを統一）。`private-repo-10` / `private-repo-03` /
     `private-repo-04` は同日 ruleset `main-protection`（`active`・`bypass_actors` 0・
-    required check `Cursor Bugbot` を integration_id 束縛）を適用したうえでこの既定へ切り替えた
+    外部 App の required check を integration_id 束縛）を適用したうえでこの既定へ切り替えた
     （`docs/skills-auto-merge-fleet-audit.md` 9 節）。
   - `private-repo-01` は #342 導入時から組織変数追従。同リポは ruleset `main-protection` が
     `active`・`bypass_actors` 0・required checks 4 件であり、**同期 PR #58 が実際に `BLOCKED` で
@@ -378,7 +378,7 @@ run [32088779994](https://github.com/Fandhe-AI/agent-cli-skills/actions/runs/320
 | リスク | 影響 | 対処 |
 |---|---|---|
 | 同期 PR が下流の lint（`private-repo-01` の editorconfig / lychee、`private-repo-03` の markdownlint）で赤になる | 同期 PR がマージできない | 受入条件は「PR が作成されること」。事象を記録し後続イシューを起票する |
-| `private-repo-01` で `Cursor Bugbot` が起動しない | 導入 PR が恒久的にマージ不能 | ruleset を緩めず、状況をイシューへ記録して停止・エスカレーションする |
+| `private-repo-01` で外部 App の required check が起動しない | 導入 PR が恒久的にマージ不能 | ruleset を緩めず、状況をイシューへ記録して停止・エスカレーションする |
 | 低活動 3 リポで schedule が自動無効化される | 同期が止まる | 軸 5 が検知 → `docs/update-external-schedule.md` の復旧手順。導入直後は猶予判定で偽陽性なし |
 | `private-repo-04` の submodule ジョブ失敗 | 日次 run が赤 → 将来 SCHEDULE-FAILING | **解消済み（対処不要）**。同リポは `enable-submodule: false` を明示して導入したため submodule ジョブは常に `skipped` になり、失敗経路自体が無い（実測: 初回 run・`target=all` run とも `Update submodule references = skipped`）。将来 `enable-submodule` を有効化する別イシューを立てる際に、このリスクを再評価する |
 | 導入直後に `PIN-STALE` として再登場 | レポート件数は `SYNC-CI-ABSENT` 単独では減らない | 判定ゲートは `SYNC-CI-ABSENT == 0` のみ。**解消済み**: 参照を `@latest` へ統一したため pin の鮮度という概念自体が無くなった（2026-08-18） |

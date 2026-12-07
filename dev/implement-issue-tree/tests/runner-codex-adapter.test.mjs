@@ -658,10 +658,10 @@ test('HIGH-2: req.worktreeGitdir がメインの .git/worktrees/ の直下でな
   assert.equal(t.calls().length, 0, 'codex を起動しない')
 })
 
-// PR #851 の Bugbot（指摘 3 と同じ形）: agent-host の verifyWorktreeGitdir は realpath の gitdir を渡すが、worktreeGit は
+// PR #851 のレビュー指摘（指摘 3 と同じ形）: agent-host の verifyWorktreeGitdir は realpath の gitdir を渡すが、worktreeGit は
 // 解決していない join(mainRoot, '.git', 'worktrees') と比べていた。mainRoot の途中に symlink があると正しい gitdir を denied にした。
 // realpath 同士で比べ、commonDir も realpath にする。.git/worktrees 自体が外を指す symlink なら従来どおり denied
-test('worktreeGit（PR #851 の Bugbot）: mainRoot の途中に symlink があっても realpath の gitdir を受け、.git/worktrees 自体の symlink は拒む', () => {
+test('worktreeGit（PR #851 のレビュー指摘）: mainRoot の途中に symlink があっても realpath の gitdir を受け、.git/worktrees 自体の symlink は拒む', () => {
   const base = realpathSync(trackTmp(mkdtempSync(join(tmpdir(), 'iit-codex-wtg-'))))
   const real = join(base, 'real')
   const link = join(base, 'link')

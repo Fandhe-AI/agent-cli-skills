@@ -790,11 +790,11 @@ test('recoverGit（PR #851 の P1）: recover:#N にだけ、プロンプトの 
   assert.deepEqual(h2.calls[0].recoverGit, { commonDir: join(mr2, '.git'), worktree: null, gitdir: null })
 })
 
-// PR #851 の Bugbot: mainRoot の途中に symlink がある（macOS の /tmp → /private/tmp 等）と、.claude/worktrees の realpath が
+// PR #851 のレビュー指摘: mainRoot の途中に symlink がある（macOS の /tmp → /private/tmp 等）と、.claude/worktrees の realpath が
 // 解決していない join(mainRoot, …) と一致せず、実体が直下にある worktree でも WIP コミットの書き込みを足さなかった。
 // run.mjs は mainRoot を realpath にしてから渡すのでランナーの経路では起きないが、関数の単体でも realpath 同士で比べる。
 // アダプタの検証（checkRecoverGit）も同じ基準で受け、.claude/worktrees 自体が symlink なら従来どおり base の取得だけにする
-test('recoverGit（PR #851 の Bugbot）: mainRoot の途中に symlink があっても、実体が .claude/worktrees の直下の worktree は足し、アダプタの検証も通る', () => {
+test('recoverGit（PR #851 のレビュー指摘）: mainRoot の途中に symlink があっても、実体が .claude/worktrees の直下の worktree は足し、アダプタの検証も通る', () => {
   const real = join(root, `rec-real-${Math.random().toString(16).slice(2)}`)
   const link = join(root, `rec-link-${Math.random().toString(16).slice(2)}`)
   const wtReal = join(real, '.claude', 'worktrees', 'old-1')

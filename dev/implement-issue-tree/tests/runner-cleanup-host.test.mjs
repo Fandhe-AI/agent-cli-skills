@@ -485,7 +485,7 @@ test('Phase 4 実行仕様の掃除（state:cleanup:#N の remove）と最終ス
   assert.equal(during.worktree, 'retained-locked')
 })
 
-test('保険の時間切れ（watchdog）の後も、adapter.run が決着するまでは使用中の worktree として lock を外さない（下流の Bugbot 指摘 H01）', async () => {
+test('保険の時間切れ（watchdog）の後も、adapter.run が決着するまでは使用中の worktree として lock を外さない（下流のレビュー指摘 H01）', async () => {
   const s = setup({ issue: 2, name: 'pre-existing' })
   // 時間切れのタイマーは差し替えて手で発火させる（実時間で待たない）
   const fires = []
@@ -517,7 +517,7 @@ test('保険の時間切れ（watchdog）の後も、adapter.run が決着する
 })
 const SWEEP_SCHEMA = { type: 'object', required: ['removed'], properties: { removed: { type: 'array', items: { type: 'string' } } } }
 
-// ---- 2 段の共有予算はキューの待ちを数えない（PR #881 の Bugbot・codex の指摘） ----
+// ---- 2 段の共有予算はキューの待ちを数えない（PR #881 の codex とレビューの指摘） ----
 
 // spawnScript を偽にして timeoutMs を記録する。偽の時計（Date だけ）は remove の実行中に advanceInRemove だけ進める
 function budgetHost(s, { advanceInRemove = 0, clock }) {
@@ -564,7 +564,7 @@ test('掃除の予算: createWorktree 等のキューで長く待たされても
   }
 })
 
-test('掃除の予算: remove の後の relockOwn がキューで長く待たされても、state.sh には「予算 − remove の実行時間」が渡る（下流の Bugbot 指摘・#882 の 2 巡目）', async () => {
+test('掃除の予算: remove の後の relockOwn がキューで長く待たされても、state.sh には「予算 − remove の実行時間」が渡る（下流のレビュー指摘・#882 の 2 巡目）', async () => {
   const s = setup({ issue: 2, name: 'pre-existing' })
   const mod = makeFakeAdapterModule({ reply: () => ({ ok: true }) })
   const clock = mock.timers

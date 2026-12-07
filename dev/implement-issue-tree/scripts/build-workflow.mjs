@@ -208,7 +208,7 @@ export const SQUEEZE_REFUSAL_RULES = [
   { name: 'sign-digit', refuses: (prev, next) => (prev === '+' || prev === '-') && /[0-9]/.test(next) },
   // 直後が `.` なら詰めない。`1 .toString()` → `1.toString()` は構文エラー（トークン列が変わる）。
   // `return .5` → `return.5` や `? .5` → `?.5` はトークン列が変わらない（または別規則が守る）が、
-  // 下流の Bugbot が誤検出したため見た目も残す側に倒す
+  // 下流のレビューが誤検出したため見た目も残す側に倒す
   { name: 'before-dot', refuses: (prev, next) => next === '.' },
   // 記号どうしは片方が ( ) [ ] { } , ; のときだけ詰める（`<!--`・`-->`・`++`・`--`・`=>`・`**`・`??` 等の
   // 合成を防ぐ）
@@ -319,7 +319,7 @@ export function stripComments(src, { squeezeSpaces = false, shouldSqueeze = shou
   // 符号を挟むと sigWord が指数部の桁（`1e` + `+` + `10`）で分断され、符号後の桁だけの
   // 「10」が独立した完結済み整数リテラルと誤認される。結果、直後の `.` が末尾ドット数値と
   // 誤同一視され、続く `.in` がプロパティ名でなくキーワードとして扱われて regex 誤判定に
-  // つながる（Issue #455 Bugbot 指摘）。このフラグで符号を挟んでも sigWord の地続きを保つ
+  // つながる（Issue #455 レビュー指摘）。このフラグで符号を挟んでも sigWord の地続きを保つ
   let rawPrevContinuesSigWord = false
   // rawPrev のさらに 1 つ前の生文字（空白含む）。`wordPrevRaw`（単語開始直前の 1 文字）が
   // サロゲートペアの下位ハーフである場合に、上位ハーフと組み合わせて 1 コードポイントへ
@@ -330,7 +330,7 @@ export function stripComments(src, { squeezeSpaces = false, shouldSqueeze = shou
   let sigCh2 = '' // sigCh の 1 つ前の非空白文字。後置 `++` / `--` の検出に使う（PR #452 P2）
   let sigWord = '' // 直近の単語（識別子・数値・キーワード）。空白を挟んでも保持する
   // sigWord の直前の非空白文字。`.` なら sigWord はプロパティ名であり、キーワードと同名でも
-  // 識別子として扱う（`obj.in / 2` を regex と誤読しないため — Bugbot 指摘）
+  // 識別子として扱う（`obj.in / 2` を regex と誤読しないため — レビュー指摘）
   let wordPrev = ''
   // sigWord の 1 つ前の単語（sigWord が始まった時点で、まだ句読点に遮られていなかった直前の sigWord）。
   // `for await (` の `await` の前が `for` であることの判定に使う
@@ -351,7 +351,7 @@ export function stripComments(src, { squeezeSpaces = false, shouldSqueeze = shou
   // wordPrevRaw のさらに 1 つ前の生文字。サロゲートペア復元用（rawPrev2 と同じ理由）
   let wordPrevRaw2 = ''
   // 単語開始時点の dotAfterDigit。wordPrev が `.` でもこれが true なら末尾ドット数値直後の
-  // キーワード（`1. in /re/`）でありプロパティ名ではない — キーワード判定を維持する（Bugbot 指摘）
+  // キーワード（`1. in /re/`）でありプロパティ名ではない — キーワード判定を維持する（レビュー指摘）
   let wordDotAfterDigit = false
   // 'code'（{} 深度つき）と 'template' のネストを管理する。template 内の `${` で code を
   // push し、その code の深度が閉じたら template へ復帰する
@@ -477,7 +477,7 @@ export function stripComments(src, { squeezeSpaces = false, shouldSqueeze = shou
       if (!(out === '' || out.endsWith('\n'))) out += ' '
       // 置換空白を rawPrev に反映する。古い rawPrev のままだと `x/*c*/in` の `in` が直前の
       // 単語へ連結（`xin`）され keyword 判定が壊れ、後続の regex を除算と誤読して regex 内の
-      // `//` `/*` をコメントとして削り得る（Bugbot 指摘）
+      // `//` `/*` をコメントとして削り得る（レビュー指摘）
       rawPrev2 = rawPrev
       rawPrev = ' '
       rawPrevIsIdentEscape = false
@@ -590,18 +590,18 @@ export function stripComments(src, { squeezeSpaces = false, shouldSqueeze = shou
     // regex 内部の `//` をコメントと誤認しないための分岐。
     // `}` はブロック文直後の regex（`if (a) {} /re/`）と曖昧だが除算側へ倒す: regex 側へ
     // 誤読すると閉じ `/` 探索が行内の文字列開始を飲み込み、非コメントを書き換え得る
-    // （PR #452 Bugbot）。除算と読んだ regex の中身は、バッククォート・`//` `/*` を含まなければ素通しで
+    // （PR #452 のレビュー指摘）。除算と読んだ regex の中身は、バッククォート・`//` `/*` を含まなければ素通しで
     // 出力は変わらない（含むとテンプレートの開閉の反転・コードの消失になり、トークン照合が止める）
     if (c === '/') {
       const postfixIncDec =
         (sigCh === '+' && sigCh2 === '+') || (sigCh === '-' && sigCh2 === '-')
       // 末尾ドット数値（`1. / 2`）: `.` が sigWord を空にし除算先行子にも無いため regex と
       // 誤読され、行内の後続 `/`（`//` コメントの 1 文字目や文字列中の `/`）を閉じ `/` と
-      // 誤認する（Bugbot 指摘）。数字直後の `.` に限り除算側へ倒す（`...` spread は regex のまま）
+      // 誤認する（レビュー指摘）。数字直後の `.` に限り除算側へ倒す（`...` spread は regex のまま）
       const trailingDotNumber = sigCh === '.' && /[0-9]/.test(sigCh2)
       // `.` 直後のキーワード同名プロパティ（`obj.in / 2`・`x.return / y`）は識別子なので
-      // 除算側へ倒す（Bugbot 指摘）。キーワード本体（`return /re/`・`in /re/`）は regex のまま
-      // 末尾ドット数値直後のキーワード（`1. in /re/`）はプロパティ名ではない（Bugbot 指摘）。
+      // 除算側へ倒す（レビュー指摘）。キーワード本体（`return /re/`・`in /re/`）は regex のまま
+      // 末尾ドット数値直後のキーワード（`1. in /re/`）はプロパティ名ではない（レビュー指摘）。
       // 数値へのプロパティアクセス `1 .in / 2` は字句隣接でないためプロパティ名として除算側
       const keywordProperty = isPropertyName()
       // `of` は for の括弧の直下でだけキーワード（`for (x of /re/.exec(s))`）。それ以外は識別子
@@ -665,7 +665,7 @@ export function stripComments(src, { squeezeSpaces = false, shouldSqueeze = shou
       // rawPrevIsIdentEscape: 直前が Unicode コードポイントエスケープの末尾（`\u{1D400}1` の
       // `1` 等）で地続きの識別子文字である場合も継続として扱う（Issue #455 codex P1）。
       // rawPrevContinuesSigWord: 直前が数値リテラルの指数部符号（`1e+10` の `+`）で、その
-      // 手前の sigWord が指数部途中（`1e`）だった場合も地続きとして扱う（Issue #455 Bugbot）
+      // 手前の sigWord が指数部途中（`1e`）だった場合も地続きとして扱う（Issue #455 のレビュー指摘）
       // isLowSurrogate(c): 非 BMP 識別子文字の 2 単位目は 1 単位目と同じ単語（isWordUnitAt が組を確認済み）
       if (isLowSurrogate(c) || isIdentifierContinuationRaw(rawPrev, rawPrev2) || rawPrevIsIdentEscape || rawPrevContinuesSigWord) {
         sigWord += c
@@ -705,12 +705,12 @@ export function stripComments(src, { squeezeSpaces = false, shouldSqueeze = shou
       // 終わっており、かつ字句隣接（rawPrev が e/E そのもの）の場合のみ、指数部の続きとして
       // sigWord を温存する（リセットしない）。これにより符号後の桁が sigWord へ地続きで
       // 連結され（`1e` + `10` = `1e10`）、純粋な数字列パターンに一致しなくなるため、符号後の
-      // 桁だけを独立した完結済み整数リテラルと誤認しない（Issue #455 Bugbot 指摘）
+      // 桁だけを独立した完結済み整数リテラルと誤認しない（Issue #455 レビュー指摘）
       // 末尾ドット仮数（`1.e+10`）: `.` が sigWord を空にするため `e` は単独語として始まり、
       // 上の「数字列 [小数部] e/E」パターンに一致しない。`e`/`E` 単独語が末尾ドット数値の `.`
       // に字句隣接して始まっている（wordDotAfterDigit かつ wordPrevRaw が `.`）場合も指数部
       // として温存する。取りこぼすと符号後の `10` が完結済み整数と誤認され、続く `.in /` が
-      // キーワード + regex と誤判定される（消費リポ同期 PR の Bugbot 指摘・2026-08-29）
+      // キーワード + regex と誤判定される（消費リポ同期 PR のレビュー指摘・2026-08-29）
       const isExponentSign =
         (c === '+' || c === '-') &&
         /[eE]/.test(rawPrev) &&
@@ -1009,7 +1009,7 @@ export function parseArgs(argv) {
 
 // CLI 実行部（import 時は実行しない）。argv[1] は realpath で比較する — import.meta.url は
 // symlink 解決済みのため、symlink 経由（downstream の `.claude/skills/...` → `.agents/skills/...`）
-// で起動すると素の argv[1] とは一致せず、無言で何もせず exit 0 してしまう（Bugbot 指摘）
+// で起動すると素の argv[1] とは一致せず、無言で何もせず exit 0 してしまう（レビュー指摘）
 const invokedAs = (() => {
   try {
     return realpathSync(process.argv[1] ?? '')

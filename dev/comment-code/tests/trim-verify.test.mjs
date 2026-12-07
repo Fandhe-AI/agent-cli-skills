@@ -33,7 +33,7 @@ function scriptsWithHint(out) {
 for (const bash of BASHES) {
   describe(`[${bash}] trim-verify.sh`, () => {
     it('正常系: 経緯行だけの削除は OK（終了コード 0）', () => {
-      const r = verify(bash, { 'src/a.js': '// 以前は x だった（Bugbot 指摘）\nfunction a() {\n  return 1\n}\n' }, (root) =>
+      const r = verify(bash, { 'src/a.js': '// 以前は x だった（レビュー指摘）\nfunction a() {\n  return 1\n}\n' }, (root) =>
         write(root, 'src/a.js', 'function a() {\n  return 1\n}\n'))
       assert.equal(r.status, 0, r.stdout + r.stderr)
       assert.match(last(r), /^検証 OK/)

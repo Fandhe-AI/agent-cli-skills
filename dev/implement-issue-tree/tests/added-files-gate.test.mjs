@@ -96,7 +96,7 @@ test('Plan と Implement のプロンプトに連番ファイル・置き場フ�
   assert.match(addedFileNamingPolicy(), /open PR の追加ファイル/)
   assert.match(addedFileNamingPolicy(), /別名で新設せず/)
   assert.match(addedFileNamingPolicy(), /gh pr list --state open --json number/, 'args.repo が無ければ -R を付けない')
-  // args.repo があれば gh を -R で束縛する（Bugbot: gh -R follows args.repo）
+  // args.repo があれば gh を -R で束縛する（レビュー指摘: gh -R follows args.repo）
   const pinned = addedFileNamingPolicy('o/r')
   assert.match(pinned, /gh pr list -R o\/r --state open/)
   assert.match(pinned, /gh pr view <番号> -R o\/r --json files/)

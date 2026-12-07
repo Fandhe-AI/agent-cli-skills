@@ -376,11 +376,11 @@ wrapper を組織変数追従（`skills-auto-merge: ${{ vars.SKILLS_AUTO_MERGE |
 2 節で「`'false'` 明示済み」としていた 4 リポのうち `private-repo-03` / `private-repo-10` /
 `private-repo-04` へ、同日 `setup-repo-guards` Step 4 相当を適用した（Step 1〜3 の
 codex-review / AGENTS.md / ci-complete は未導入。3 リポとも CI workflow を持たず、
-常時報告されるチェックは Cursor Bugbot のみ）。
+常時報告されるチェックは外部 App の 1 件のみ）。
 
 - マージ設定: squash のみ・auto-merge 許可・ブランチ自動削除・squash タイトル/本文 = PR
 - ruleset `main-protection`: active / bypass_actors 0 / strict false / deletion・non_fast_forward /
-  `required_review_thread_resolution: true` / required check `Cursor Bugbot`（integration_id 1210556）
+  `required_review_thread_resolution: true` / 外部 App の required check 1 件（integration_id 1210556）
 - secret scanning + push protection（200）/ Dependabot alerts + automated security fixes（204）
 
 3 軸スイープ結果（3 リポ同一）:
@@ -398,7 +398,7 @@ classic BP: HTTP 404
 - `agent-cli-skills#460`: codex rerun 中に `mergeStateStatus=BLOCKED`・pending check 1 件で停止し、
   完了後も required check `codex-review / codex` の FAILURE により BLOCKED を維持した
 - `private-repo-03#117` / `private-repo-10#55` / `private-repo-04#17`: ruleset 適用直後の push で
-  `BLOCKED`（Cursor Bugbot pending）→ 完了後にのみ auto-merge が完走した
+  `BLOCKED`（外部 App のチェックが pending）→ 完了後にのみ auto-merge が完走した
 
 以上により、判定基準の 3 条件は agent-cli-skills と上記 3 リポで満たされている。残る 20 リポ
 （`VARS_FOLLOW` のうち未実測分）については「構造 green・PR レベル未実測」のまま組織変数追従で

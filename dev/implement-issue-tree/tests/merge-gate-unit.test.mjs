@@ -122,11 +122,11 @@ for (const bash of availableBashes()) {
   })
 
   test(`${tag} mg_external_bound_count: App ID と context の組の完全一致だけを数える（片方だけの一致は 0）`, () => {
-    const set = J([{ context: 'Bugbot', integration_id: 100 }, { context: 'other', integration_id: 100 }, { context: 'Bugbot', integration_id: 200 }, { context: 'free', integration_id: null }])
+    const set = J([{ context: 'Review', integration_id: 100 }, { context: 'other', integration_id: 100 }, { context: 'Review', integration_id: 200 }, { context: 'free', integration_id: null }])
     const cases = [
-      [100, 'Bugbot', '1'],
-      [200, 'Bugbot', '1'],
-      [300, 'Bugbot', '0'], // context だけ一致（App ID が別）
+      [100, 'Review', '1'],
+      [200, 'Review', '1'],
+      [300, 'Review', '0'], // context だけ一致（App ID が別）
       [100, 'missing', '0'], // App ID だけ一致（別 context）
       [100, 'free', '0'],
     ]

@@ -149,7 +149,7 @@ test('ケース10: DELETE 後の POST が "only have one parent" → 補償復�
   // DELETE は成功しているため旧親からは外れている。エラーメッセージの文字列だけでは
   // 「第三者に取られた」のか「一時的な障害」なのか判別できないため、実測（再取得 GET）で
   // 確定させる。実測で第三者が別の親（#9）を設定済みなら、承認外の親子関係を壊さないため
-  // 補償 POST を撃たずに書き込みなしで停止する（PR #314 Bugbot Medium の懸念を「無変更と
+  // 補償 POST を撃たずに書き込みなしで停止する（PR #314 Medium のレビュー指摘の懸念を「無変更と
   // 誤認させない」から一歩進め、実測ベースで安全側に倒す）
   const r = run(['--issue', '17', '--old-parent', '5', '--new-parent', '7'], {
     parentBefore: '5',
@@ -259,7 +259,7 @@ test('ケース28: DELETE 後の POST 失敗 → 実測で孤児 → 補償 POST
   assert.match(posts[1], /issues\/5\/sub_issues/, '2 回目の POST の宛先パスが旧親 #5 であること')
 })
 
-test('ケース28b: DELETE 後の POST 失敗 → 実測では孤児に見えるが安定確認で旧親配下に戻っていた（過渡状態）→ 補償 POST を撃たずに exit 8 reason=recovery-state-unknown（Cursor Bugbot Medium 指摘「Orphan restore skips stability check」の回帰。単発の孤児観測だけを信頼して復旧 POST という書き込みを行わないこと）', () => {
+test('ケース28b: DELETE 後の POST 失敗 → 実測では孤児に見えるが安定確認で旧親配下に戻っていた（過渡状態）→ 補償 POST を撃たずに exit 8 reason=recovery-state-unknown（Medium のレビュー指摘「Orphan restore skips stability check」の回帰。単発の孤児観測だけを信頼して復旧 POST という書き込みを行わないこと）', () => {
   const r = run(['--issue', '54', '--old-parent', '5', '--new-parent', '7'], {
     parentBefore: '5',
     parentAfter: '', // 復旧のための再取得 GET は孤児に見える（DELETE 反映直後の過渡状態）
@@ -274,7 +274,7 @@ test('ケース28b: DELETE 後の POST 失敗 → 実測では孤児に見える
   assert.doesNotMatch(r.stdout, /result=restored/, '安定確認前に result=restored を出力しないこと')
 })
 
-test('ケース28c: DELETE 後の POST 失敗 → 実測では孤児に見えるが安定確認では実は本来の新親 #7 に付いていた（元の POST の偽陰性）→ 補償 POST を撃たずに exit 0 reassigned（Cursor Bugbot Medium 指摘「Orphan restore skips stability check」の回帰。孤児観測の安定確認にも新親偽陰性検知を適用する）', () => {
+test('ケース28c: DELETE 後の POST 失敗 → 実測では孤児に見えるが安定確認では実は本来の新親 #7 に付いていた（元の POST の偽陰性）→ 補償 POST を撃たずに exit 0 reassigned（Medium のレビュー指摘「Orphan restore skips stability check」の回帰。孤児観測の安定確認にも新親偽陰性検知を適用する）', () => {
   const r = run(['--issue', '55', '--old-parent', '5', '--new-parent', '7'], {
     parentBefore: '5',
     parentAfter: '', // 復旧のための再取得 GET は孤児に見える

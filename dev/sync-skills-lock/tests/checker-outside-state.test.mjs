@@ -1,4 +1,4 @@
-// checker-outside-state.test.mjs — Bugbot Medium 指摘（類型10）の回帰テスト。
+// checker-outside-state.test.mjs — Medium のレビュー指摘（類型10）の回帰テスト。
 //
 // LOCAL_PATCH_GUARD（消費側が scripts/check-skill-local-patches.sh を持つ場合）の
 // outside_state() は、契約範囲（skills-lock.json / 当該スキル / durable patch）外の
@@ -147,7 +147,7 @@ function runScript({ repoDir, binDir, checkerHash }) {
 
 test('ケース1: outside_state() の 1 回目の呼び出し（Step 4 の PRE_OUTSIDE 取得）が' +
   '失敗すると、範囲外書き込みの検出ができないため npx を実行せず fail-closed で' +
-  '停止する（Bugbot Medium 指摘: 従来は素の代入文の暗黙の errexit 伝播に依存しており、' +
+  '停止する（Medium のレビュー指摘: 従来は素の代入文の暗黙の errexit 伝播に依存しており、' +
   '明示的な失敗検出ではなかった）', () => {
   const ctx = setupRepo({ failAtCall: 1 })
   try {

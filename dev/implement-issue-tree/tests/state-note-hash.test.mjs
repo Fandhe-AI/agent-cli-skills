@@ -37,7 +37,7 @@ const { sha256Hex, canonicalJson, verifyLoadedItems, projectStateItem, capStateT
 const LONG_NOTE =
   '2 巡目の fix で codex P1（#123 の状態ファイル照合）に対応し、`state.sh verify` のハッシュと「純 JS の再計算」が一致することを確認した。' +
   '対象外としたスレッド: PRRT_kwDOAbc123（命名の整理は別 issue 〔#456〕へ）、PRRT_kwDOAbc124（※ 既存仕様どおり）。' +
-  'CI は全 green（lint・unit・e2e の 3 件）、Bugbot のレビューも到着済み。squash merge は merge-exec が自己取得した mergeable=MERGEABLE を確認してから実行し、' +
+  'CI は全 green（lint・unit・e2e の 3 件）、外部のレビューも到着済み。squash merge は merge-exec が自己取得した mergeable=MERGEABLE を確認してから実行し、' +
   'マージ後の base 先頭が PR の head と一致することも観測した。\\n は改行ではなく文字列の「\\n」。"引用符" と \'単引用符\' と <角括弧> & アンパサンド、' +
   '全角記号（～、・、！、？、＠、＃、％）と絵文字 🚀 と結合文字（が）を含む。' +
   '後続の issue #789 は前提 #123 の完了を待って着手する。以上の経緯を踏まえ、残件はない。次の巡回で再確認する。' +

@@ -1,6 +1,6 @@
 // implement-issue-tree の「fix エージェントによるレビュースレッド resolve」の前提条件を
 // 「同一ラウンド内の push 成功」から「修正がリモート head に反映済み」へ是正する回帰テスト
-// （PR #424 で導入した resolve 機構への cursor(Bugbot) 指摘 2 件）。
+// （PR #424 で導入した resolve 機構へのレビュー指摘 2 件）。
 //
 // 対象バグ1（Medium・Fandhe-AI/ideas PR #281 reviewThread PRRT_kwDOR4fG9M6a_73F）:
 // 旧手順 5 は「手順 4 の push が成功した場合のみ」resolve を許可し「push しなかった場合は

@@ -356,7 +356,7 @@ test('Recover discard: Recover が解決した branch が本イシューの命�
   assert.ok(labels(calls).includes('plan:#2'), '新規 Plan へ進む')
 })
 
-test('Recover discard: 解決した branch の文字種が不正（空白・.. ・; など）なときは照合できないので discard を呼ばず、例外にもせず保全（failed）する。規約外でも文字種が妥当な名前だけが --expect-branch に渡る（Bugbot 指摘 Q）', async () => {
+test('Recover discard: 解決した branch の文字種が不正（空白・.. ・; など）なときは照合できないので discard を呼ばず、例外にもせず保全（failed）する。規約外でも文字種が妥当な名前だけが --expect-branch に渡る（レビュー指摘 Q）', async () => {
   for (const branch of ['bad name', 'feat/2-x;rm', 'feat/../2-x', '-feat/2-x', 'feat/2-x`id`']) {
     const { calls, result } = await recoverRun({ decision: 'discard', wipCommitted: true, cleanup: { ok: true, retained: false }, branch })
     assert.equal(calls.filter((x) => x.opts.label === 'state:cleanup:#2').length, 0, `${branch}: 掃除を呼ばない`)
@@ -451,9 +451,9 @@ test('不在確認 absent: check-absent の 1 コマンドを 1 回だけ呼び�
   assert.ok(calls.some((c) => c.opts.label.startsWith('state:update:#2') && /"status":"planning"/.test(c.prompt) && /"worktree":""/.test(c.prompt) && /"branch":""/.test(c.prompt) && /"pr":0/.test(c.prompt)))
 })
 
-// U（Bugbot 指摘・防御）: prunable（登録だけ残る旧パス）は、planning へ進む前にその登録だけを discard の 1 回で片づける。check-absent 自体は読み取り専用のまま。
+// U（レビュー指摘・防御）: prunable（登録だけ残る旧パス）は、planning へ進む前にその登録だけを discard の 1 回で片づける。check-absent 自体は読み取り専用のまま。
 // 旧パスを superseded 掃除へ渡さない方針（#637）は崩さない（--force なし・--branch なし = ブランチ ref は残す・--head / --expect-branch なし）。
-// X（Bugbot 指摘・TOCTOU）: 確認と削除は別プロセスなので、確認のあとにパスへ worktree が作り直されても消さないよう --require-missing を必ず付ける
+// X（レビュー指摘・TOCTOU）: 確認と削除は別プロセスなので、確認のあとにパスへ worktree が作り直されても消さないよう --require-missing を必ず付ける
 // （スクリプトが同じプロセスで実体の有無を読み、あれば retained-present で保持する）
 test('不在確認 prunable: check-absent は読み取り専用のまま。planning へ進む前に旧パスを discard の掃除で 1 回だけ片づける（--branch なし・superseded なし）', async () => {
   const { calls, logs } = await absentRun({ absent: { ok: true, retained: false, worktree: 'prunable' } })
@@ -612,7 +612,7 @@ test('--expect-branch: discard + expectBranch のときだけ付き、--branch �
   assert.deepEqual(cleanupCalls(c.calls, 41), [])
 })
 
-// ---- 実体がまだ無いときだけ消す（--require-missing。Bugbot 指摘 X）----
+// ---- 実体がまだ無いときだけ消す（--require-missing。レビュー指摘 X）----
 
 test('--require-missing: discard + requireMissing のときだけ付き、--branch / --expect-branch / --head とは併用しない。superseded・他の呼び出しでは付かない。外れた指定は掃除を起動せず失敗にする', async () => {
   const run = async (o, patch = { status: 'planning' }) => {

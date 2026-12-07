@@ -1,4 +1,4 @@
-// Review ループの fix が commitFailed で終端するときの worktree の扱い（Issue #731・PR #733 の Bugbot 指摘）の回帰テスト。
+// Review ループの fix が commitFailed で終端するときの worktree の扱い（Issue #731・PR #733 のレビュー指摘）の回帰テスト。
 //  1. 旧 worktree の破棄は --expect-branch つき（on-branch だけ消す）。前回 fix の detached な worktree は唯一のコミットを持ち得るので消させない。
 //  2. Recover が引き取る新しい detached fix worktree は使い捨て（fix-terminal）として記録・案内しない。
 import { test } from 'node:test'
@@ -56,7 +56,7 @@ test('commitFailed 終端 (b): 旧 worktree が保持されたら旧パスとブ
   for (const n of ['/repo/wt/f2a', 'feat/2-x']) assert.ok(note.includes(n), `note に ${n} がない`)
 })
 
-test('commitFailed 終端 (c): 書込み失敗かつ旧 worktree 保持は両方を併記し、書き換えて再実行とは案内しない（PR #747 Bugbot）', async () => {
+test('commitFailed 終端 (c): 書込み失敗かつ旧 worktree 保持は両方を併記し、書き換えて再実行とは案内しない（PR #747 のレビュー指摘）', async () => {
   const { logs, result } = await run((label, _o, prompt) =>
     label === 'state:update:#2' && prompt.includes('/repo/wt/f2b') ? { ok: false } : undefined)
   assert.ok(warnLine(logs, '状態の書込みに失敗', '旧 worktree がブランチを保持', '確認つき経路で旧を片づけてから', '/repo/wt/f2a', 'feat/2-x'), '警告に両方の文言がない')

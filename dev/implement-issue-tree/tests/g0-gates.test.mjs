@@ -116,8 +116,8 @@ test('parseExternalChecks: [] は「外部チェックなし」の人間によ�
 })
 
 test('parseExternalChecks: app + context（単数）を contexts 配列へ正規化する', () => {
-  assert.deepEqual(parseExternalChecks([{ app: 'cursor', context: 'Cursor Bugbot' }]), [
-    { app: 'cursor', contexts: ['Cursor Bugbot'] },
+  assert.deepEqual(parseExternalChecks([{ app: 'cursor', context: 'Cursor Review' }]), [
+    { app: 'cursor', contexts: ['Cursor Review'] },
   ])
 })
 
@@ -130,10 +130,10 @@ test('parseExternalChecks: app + contexts（複数）は重複排除して保持
 test('parseExternalChecks: 同一 slug の分割宣言は contexts を統合する', () => {
   assert.deepEqual(
     parseExternalChecks([
-      { app: 'cursor', context: 'Cursor Bugbot' },
-      { app: 'cursor', contexts: ['Cursor Bugbot', 'other-check'] },
+      { app: 'cursor', context: 'Cursor Review' },
+      { app: 'cursor', contexts: ['Cursor Review', 'other-check'] },
     ]),
-    [{ app: 'cursor', contexts: ['Cursor Bugbot', 'other-check'] }],
+    [{ app: 'cursor', contexts: ['Cursor Review', 'other-check'] }],
   )
 })
 
@@ -192,12 +192,12 @@ test('mergeExecutePrompt: 回復専用経路（allowMerge=false）はマージ�
 // 第 6 弾（#603）: G0・チェック・未解決スレッド・mergeable・外部チェックの検証はプロンプトの gh / jq ではなくスクリプトが行う。
 // 判定の中身（bypass_actors・integration_id・client-only など）は merge-gate-unit.test.mjs / merge-gate.test.mjs が検査する。
 test('mergeExecutePrompt: 新規マージ経路（allowMerge=true）は検証スクリプトの起動とマージのコマンド形を含み、gh api / jq の検証手順を含まない', () => {
-  const entries = [{ app: 'cursor', contexts: ['Cursor Bugbot'] }]
+  const entries = [{ app: 'cursor', contexts: ['Cursor Review'] }]
   const prompt = mergeExecutePrompt(item, impl, true, entries, '', 'noncex1')
   // 手順 3 のコマンド形（--match-head-commit による TOCTOU 防止付き squash merge）。
   assert.ok(prompt.includes(MERGE_COMMAND))
   // 手順 2 のスクリプト起動（run-verified.sh 経由・nonce・PR・base・外部チェックの宣言）。
-  assert.match(prompt, /bash '[^']+\/scripts\/run-verified\.sh' \S+ merge-gate\.sh --nonce noncex1 --pr 123 --base \S+ --external '\[\{"app":"cursor","contexts":\["Cursor Bugbot"\]\}\]'/)
+  assert.match(prompt, /bash '[^']+\/scripts\/run-verified\.sh' \S+ merge-gate\.sh --nonce noncex1 --pr 123 --base \S+ --external '\[\{"app":"cursor","contexts":\["Cursor Review"\]\}\]'/)
   // ok 以外は verdict をそのまま reason にして辞退し、ok のときだけ payload.headSha でマージへ進む。
   assert.ok(prompt.includes('payload.verdict が ok 以外ならマージせず'))
   assert.ok(prompt.includes('ok のときだけ手順 3 へ進む'))
@@ -234,7 +234,7 @@ test('G0 は strict 適用を要件にしない（並列ランを止めるため
 
 test('mergeExecutePrompt: 複数 App 宣言は --external の JSON 1 つにそのまま束縛され、context の引用符も壊れない', () => {
   const entries = [
-    { app: 'cursor', contexts: ['Cursor Bugbot'] },
+    { app: 'cursor', contexts: ['Cursor Review'] },
     { app: 'sonarqubecloud', contexts: ['SonarQubeCloud Code Analysis', "it's a 'quote' check"] },
     { app: 'my-check-app', contexts: ['my check'] },
   ]
@@ -411,7 +411,7 @@ test('implementPrompt / recoverImplementPrompt: detach の前に追跡ファイ�
   }
 })
 
-// Bugbot（PR #436 追補）: pr-create は base 取り込みコミットを detached HEAD から push しローカル
+// レビュー指摘（PR #436 追補）: pr-create は base 取り込みコミットを detached HEAD から push しローカル
 // refs/heads を更新しないため、PR 作成失敗後の Recover → 回復 Implement が古いローカル tip を掴むと
 // 次の pr-create が remote-ahead / diverged で再失敗しループする。checkout 後の ff 追従を固定する。
 test('recoverImplementPrompt: 手順 2 で checkout 後にリモート tip へ ff-only 追従する', () => {
@@ -528,7 +528,7 @@ test('fixPrompt: pushAfterFix=false（Review ループ）は resolveReviewThread
 
 test('monitorPrompt / mergeExecutePrompt / mergeVerifyPrompt は resolve 実行指示を含まない（実行主体は fix のみ）', () => {
   const monitor = monitorPrompt(item, impl, [], true, true)
-  const execAllow = mergeExecutePrompt(item, impl, true, [{ app: 'cursor', contexts: ['Cursor Bugbot'] }])
+  const execAllow = mergeExecutePrompt(item, impl, true, [{ app: 'cursor', contexts: ['Cursor Review'] }])
   const execRecover = mergeExecutePrompt(item, impl, false, [])
   const verify = mergeVerifyPrompt(item, impl)
   for (const [name, prompt] of [

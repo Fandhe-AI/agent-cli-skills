@@ -197,7 +197,7 @@ test('measureResidualWorktreeBytesDetailed: count が対象パス数と不一致
   assert.match(body, /count が対象パス数と不一致/)
 })
 
-// 旧: PR #501 の Bugbot 指摘（tf が空のとき no-op で失敗シグナルが渡らない）の回帰テストは、tf を持つ
+// 旧: PR #501 のレビュー指摘（tf が空のとき no-op で失敗シグナルが渡らない）の回帰テストは、tf を持つ
 // シェルがプロンプトから消えたため不要になった。「入力が不正なら失敗を明示する」契約は、スクリプトを
 // 実行する measure-scripts.test.mjs（許可文字集合外のパス・相対パスが err に数えられる）で固定する。
 
@@ -242,7 +242,7 @@ test('diffMainWorktreeUntracked: baseline / end のいずれかが未観測な�
   assert.deepEqual(diffMainWorktreeUntracked(observedEnd, { observed: false }, ''), { observed: false, added: [], baselineCount: 0 })
 })
 
-// PR #501 の Bugbot 指摘（Scan flags nested isolation worktrees）の回帰。ラン中に本スキル自身が
+// PR #501 のレビュー指摘（Scan flags nested isolation worktrees）の回帰。ラン中に本スキル自身が
 // メイン worktree 配下へ作る isolation worktree（`.claude/worktrees/<runId>-N`）は、git status が
 // ネストした別リポジトリ境界として単一の未追跡ディレクトリで報告するため、除外しなければ
 // 「残置ジャンク」と誤認される。

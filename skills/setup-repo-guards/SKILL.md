@@ -512,7 +512,7 @@ Step 4-a / 4-b スイープを実行し、崩れていたら 4.4 で戻す。新
 - 必須チェック選定の注意（重要な落とし穴）:
   - 直近 PR の check runs で「**常に報告される**」チェックのみ選ぶ。workflow レベル paths フィルタで
     実行されないことがあるチェックは入れない（マージが永久ブロックされる）。ジョブレベル条件の skipped は可
-  - **autoMerge を使わない場合**: SonarCloud 等の外部アプリは必須にしない（Cursor Bugbot は 2026-12-07 に契約終了し、required に入れない）。
+  - **autoMerge を使わない場合**: SonarCloud 等の外部アプリは必須にしない。
   - **`autoMerge: true`（implement-issue-tree）を使う場合**: 上記の除外は適用しない。
     `implement-issue-tree` の autoMerge G0 は「PR HEAD 上の check-run / commit status のうち
     required_status_checks に含まれない context が 0 件であること」を合格条件にする

@@ -76,7 +76,7 @@ test('projectFreeDiskReserveBytes: reservedUnits と extraReserveUnits の合計
 
 test('projectFreeDiskReserveBytes: PR #468 P0 指摘の具体例（実行中タスクの未消費予約 3 件＋候補自身の最大増分 6 件を合算）', () => {
   // clampPerWorktreeByteReserve 通過後の値ではなく raw 値（実測ベースの生の 1 worktree サイズ
-  // 見積り）をそのまま掛けることを固定する（Bugbot High 指摘: クランプ後の値は容量上限に対する
+  // 見積り）をそのまま掛けることを固定する（High のレビュー指摘: クランプ後の値は容量上限に対する
   // 予算配分でしかなく、実際の 1 worktree サイズより小さくなり得るため物理的な枯渇判定には使えない）。
   const rawPerWorktreeByteReserve = 8 * 1024 * 1024 * 1024 // 実測ベースの 1 worktree あたり ~8 GiB
   const reservedUnits = 3 // 実行中タスクの未消費予約
@@ -167,7 +167,7 @@ test('projectFreeDiskReserveBytes の呼び出しのうち、実測時点の判�
   }
 })
 
-// --- 一時的な計測ギャップのみを理由とした恒久 latch の防止（Issue #477 Bugbot Medium 指摘）---
+// --- 一時的な計測ギャップのみを理由とした恒久 latch の防止（Issue #477 Medium のレビュー指摘）---
 // unmeasuredLedgerIncrement（df 実測〜判定までの間に積み増された未測定分）は次の
 // remeasureFreeDiskNow で解消する一時的な計測ギャップであり、これだけを理由に
 // newStartSuppressed を latch（恒久停止）すると、一時的なキャッシュミスで以降の新規着手が

@@ -209,7 +209,7 @@ test('読む対象を決められない（args の parent が無い・プロン�
   assert.equal(other.calls.length, 0)
 })
 
-// 状態ファイルが無いときの置き場の symlink（下流の Bugbot 指摘 H04）。absent は初期化をモデルの段へ回し、置き場を書き込み可で
+// 状態ファイルが無いときの置き場の symlink（下流のレビュー指摘 H04）。absent は初期化をモデルの段へ回し、置き場を書き込み可で
 // 渡す経路なので、ファイルがあるときの置き場の検査と同じく bad に倒す。リンク先には状態ファイルを置かない（ファイルがある
 // ときの検査とは別の経路を確かめる）
 const NOFILE_OUT = join(root, 'outside-nofile')

@@ -1141,7 +1141,7 @@ export function registerWorktreeRemoveTests(bash) {
     const r2 = run(repo, ['remove', '--mode', 'discard', '--branch', z.branch, '--base', 'main'])
     assert.ok(repo.worktrees().includes(z.path), JSON.stringify(r2.result))
   })
-  // ---- 同期 PR の Bugbot 指摘 AL: ブランチを掴む実体の無い登録の後始末が、並行して登録が消えた（not-registered）ときの扱い ----
+  // ---- 同期 PR のレビュー指摘 AL: ブランチを掴む実体の無い登録の後始末が、並行して登録が消えた（not-registered）ときの扱い ----
   // 呼び出しの順は、1: 一覧（ブランチを持つ登録を探す）→ 2: remove_one の中の一覧 → 3: （not-registered のときだけ）読み直し。
   // 2 回目の直前に実際に登録を prune して『後始末の時点で登録が既に無い』を作り、3 回目の一覧を差し替えて読み直しの分岐を検査する
   const raceGit = (repo, name, third, afterPrune = '') => {
@@ -1196,7 +1196,7 @@ export function registerWorktreeRemoveTests(bash) {
     assert.deepEqual([r.result.ok, r.result.branch, r.result.holder], [false, 'keep', 'retained-locked'], JSON.stringify(r.result))
     assert.ok(repo.branches().includes(l.branch))
   })
-  // ---- 同期 PR の Bugbot 指摘 AO: 後始末で、確認と削除の間に holder のパスへ登録の無い実体が現れた（TOCTOU）ときはブランチを残す ----
+  // ---- 同期 PR のレビュー指摘 AO: 後始末で、確認と削除の間に holder のパスへ登録の無い実体が現れた（TOCTOU）ときはブランチを残す ----
   test(`${tag} AO: 後始末の remove_one の時点で holder のパスに登録の無い実体が現れていたら、holder は retained-unregistered・ブランチは keep・実体は残る`, () => {
     const repo = makeRepo()
     const h = deadBranchHolder(repo, 'aoreal')
@@ -1215,8 +1215,8 @@ export function registerWorktreeRemoveTests(bash) {
     assert.ok(repo.branches().includes(h.branch), 'ブランチは消えない')
     assert.ok(existsSync(join(h.path, 'work.txt')), '実体は消えない')
   })
-  // ---- 同期 PR の Bugbot 指摘 J〜M・P ----
-  // ---- 同期 PR の Bugbot 指摘 AP: 後始末の remove_one を実体の有無に結びつける（確認と削除の間に登録済みの worktree が作り直された TOCTOU）----
+  // ---- 同期 PR のレビュー指摘 J〜M・P ----
+  // ---- 同期 PR のレビュー指摘 AP: 後始末の remove_one を実体の有無に結びつける（確認と削除の間に登録済みの worktree が作り直された TOCTOU）----
   test(`${tag} AP: 後始末の remove_one の時点で holder のパスに登録済みの（clean な）worktree が作り直されていたら、holder は retained-present・ブランチは keep・実体は消えない`, () => {
     const repo = makeRepo()
     const h = deadBranchHolder(repo, 'apreal')
@@ -1238,7 +1238,7 @@ export function registerWorktreeRemoveTests(bash) {
     assert.ok(repo.worktrees().includes(h.path), '登録は残る')
     assert.ok(repo.git(repo.main, 'worktree', 'list', '--porcelain').includes('locked'), 'lock は残る')
   })
-  // ---- 同期 PR の Bugbot 指摘 AR→AW: 結びつけ（--require-missing・--branch の後始末）の経路では unlock を一切しない（順序の入れ替えではなく構造で窓を閉じる）----
+  // ---- 同期 PR のレビュー指摘 AR→AW: 結びつけ（--require-missing・--branch の後始末）の経路では unlock を一切しない（順序の入れ替えではなく構造で窓を閉じる）----
   test(`${tag} AW: 後始末の経路で git worktree unlock は一度も呼ばれない（呼び出しの前半で読んだ lock に基づく unlock が、作り直された worktree の lock を外す窓が無い）`, () => {
     const repo = makeRepo()
     const h = deadBranchHolder(repo, 'arrace')
@@ -1269,7 +1269,7 @@ export function registerWorktreeRemoveTests(bash) {
     assert.deepEqual([r.result.worktree, r.result.unlocked], ['removed', true], JSON.stringify(r.result))
   })
 
-  // ---- 同期 PR の Bugbot 指摘 AS: 有無を観測できない登録（親を検索できない）があるとき、全体の prune は登録を落とすのでスキップする ----
+  // ---- 同期 PR のレビュー指摘 AS: 有無を観測できない登録（親を検索できない）があるとき、全体の prune は登録を落とすのでスキップする ----
   test(`${tag} AS: 親を検索できず有無を観測できない登録があるとき、remove --path の prune はスキップ（pruneSkipped）。権限を戻せば登録が残っている`, { skip: typeof process.getuid === 'function' && process.getuid() === 0 }, () => {
     const repo = makeRepo()
     const holder = join(repo.root, 'holder-as')
@@ -1309,7 +1309,7 @@ export function registerWorktreeRemoveTests(bash) {
     assert.ok(repo.worktrees().includes(wt), '観測できない登録は prune で落とさない')
   })
 
-  // ---- 同期 PR の Bugbot 指摘 AT: detached かつ有無を観測できない登録は、risk と unobservable の両方に当たっても 1 件と数える ----
+  // ---- 同期 PR のレビュー指摘 AT: detached かつ有無を観測できない登録は、risk と unobservable の両方に当たっても 1 件と数える ----
   test(`${tag} AT: detached で有無を観測できない登録 1 件のとき pruneSkipped は 1（remove・sweep とも。二重に数えない）`, { skip: typeof process.getuid === 'function' && process.getuid() === 0 }, () => {
     const repo = makeRepo()
     const holder = join(repo.root, 'holder-at')
@@ -1442,7 +1442,7 @@ export function registerWorktreeRemoveTests(bash) {
     assert.equal(sup(repo, stray).result.worktree, 'not-registered')
   })
 
-  // #649（Bugbot 指摘 AQ）: --path と --branch を与えた discard でも、登録の無い実体のパスはブランチを消さない根拠にする。
+  // #649（レビュー指摘 AQ）: --path と --branch を与えた discard でも、登録の無い実体のパスはブランチを消さない根拠にする。
   // 登録だけが失われた実体（.git ファイルは残り管理ディレクトリが無い）を作る: 退避 → prune → 戻す
   const orphanDir = (repo, name) => {
     const a = repo.addWorktree(name)
@@ -1564,7 +1564,7 @@ export function registerWorktreeRemoveTests(bash) {
     assert.ok(!repo.worktrees().includes(bystander.path), '消えたときは全体の prune が走り、実体の無いブランチ上の登録も片づく')
   })
 
-  // U（Bugbot 指摘）: Recover の prunable（登録だけ残る旧パス）の片づけは、--branch なしの discard の 1 回。ブランチ ref は残し、
+  // U（レビュー指摘）: Recover の prunable（登録だけ残る旧パス）の片づけは、--branch なしの discard の 1 回。ブランチ ref は残し、
   // 実体の無いブランチ上の登録だけを消す。detached・HEAD 0000…・lock ありの登録は保持する（ホストはどの結果でも planning へ進める）
   test(`${tag} U: --branch なしの discard で、実体の無いブランチ上の登録だけが消え、ブランチ ref は残る。detached・lock ありの登録は保持される`, () => {
     const repo = makeRepo()
@@ -1583,7 +1583,7 @@ export function registerWorktreeRemoveTests(bash) {
     assert.ok(repo.worktrees().includes(locked.path))
   })
 
-  // T（Bugbot 指摘）: sweep は何も消せなかった（候補の削除が失敗）ときも全体の prune を呼ばない。remove 側（K）と揃える。
+  // T（レビュー指摘）: sweep は何も消せなかった（候補の削除が失敗）ときも全体の prune を呼ばない。remove 側（K）と揃える。
   // 失敗した git worktree remove は prune で片づく半端な登録を残さない（実測: 削除に失敗しても登録は git 自身が先に消すか、残っても gitdir が実在するので prune の対象外）ため、
   // 失敗を理由に prune すると、候補と無関係な実体の無い登録だけが巻き添えで消える
   test(`${tag} sweep: 候補の削除が失敗しただけ（removed が空）なら全体の prune を呼ばない。実体の無い別の登録に触れない`, () => {
@@ -1713,7 +1713,7 @@ export function registerWorktreeRemoveTests(bash) {
     assert.deepEqual(sweep(repo, [], {}).result, { ok: true, mode: 'sweep', removed: [], retained: 0, skipped: 0, failed: 0, reason: '' })
   })
 
-  // ---- --require-missing（Bugbot 指摘 X）: check-absent が prunable と言ったあとにパスへ worktree が作り直されても消さない ----
+  // ---- --require-missing（レビュー指摘 X）: check-absent が prunable と言ったあとにパスへ worktree が作り直されても消さない ----
   const req = (repo, path) => run(repo, ['remove', '--mode', 'discard', '--path', path, '--require-missing'])
   test(`${tag} X: --require-missing は実体の無い登録（lock なし・ブランチ上）だけを消す。ブランチの ref は残る`, () => {
     const repo = makeRepo()

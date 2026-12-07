@@ -11,7 +11,7 @@
 // revert_in_scope が無条件に `git checkout -- <契約パス>` を実行すると、その
 // git checkout はいま index のみ復元済みの内容（PRE_SYNC_TREE）を worktree へ
 // 書き戻してしまい、restore_contract_scope が守ろうとした一意な内容を上書きする
-// （Bugbot 指摘: Index restore enables later overwrite）。
+// （レビュー指摘: Index restore enables later overwrite）。
 //
 // このテストは npx 自体が契約範囲内（skills-lock.json）を書き換えたうえで失敗する
 // ケースを再現し、revert_in_scope 到達後も worktree の一意な内容が残ることを検証する。
@@ -130,7 +130,7 @@ function runScript({ repoDir, binDir, checkerHash }) {
 }
 
 test('npx 失敗パス(revert_in_scope 到達)でも、退避(mv)失敗時は worktree の' +
-  'skills-lock.json が上書きされず一意な内容が残る（Bugbot 指摘の回帰: ' +
+  'skills-lock.json が上書きされず一意な内容が残る（レビュー指摘の回帰: ' +
   'restore_contract_scope の index 復元を revert_in_scope の git checkout が' +
   '上書きしないこと）', () => {
   const ctx = setupRepo()

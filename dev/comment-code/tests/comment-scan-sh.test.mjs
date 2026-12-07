@@ -1,6 +1,6 @@
 // comment-scan-sh.test.mjs — sh・bash の文脈追跡（comment-scan.awk の shscan。規則は references/sh-scan.md）の回帰テスト（#1118）。
 // 契約: 追跡不能を後続の行へ持ち越さず（固着しない）、本物のヒアドキュメントの本文を strip で落として hint も空にする形（fail-open）を作らない。
-// 再現（Bugbot の 7 件と、局所化・#1101 類型）の期待は、状態機械への置き換えの前後で変えていない。
+// 再現（レビュー指摘の 7 件と、局所化・#1101 類型）の期待は、状態機械への置き換えの前後で変えていない。
 // 判定は awk の実装ごと（PATH の awk・gawk・mawk のうち見つかったもの）に流し、実装間で出力が一致することも見る。
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -64,7 +64,7 @@ const REPRO = [
   ['7: for の算術の << を終端語にしない', `{ for ((i=0;i<1<<EOF;i++)); do :; done; }\n# c1\n${PROBE}`, `{ for ((i=0;i<1<<EOF;i++)); do :; done; }\n${TAIL}`, ''],
 ]
 
-// 以前の Bugbot 指摘（#1100・#1112）と #1101 の許容類型のうち、状態機械への置き換え前から正しかった形。変えない。
+// 以前のレビュー指摘（#1100・#1112）と #1101 の許容類型のうち、状態機械への置き換え前から正しかった形。変えない。
 // hint が null の行は strip だけを固定する（hint 1 は中に case の語がある $( ) の閉じの保守側の規則による）。
 const PINNED = [
   ['#1100: $((…)) を含む for の算術', `for ((i=0; i<$((1<<n)); i++)); do :; done\n# c1\n${PROBE}`, `for ((i=0; i<$((1<<n)); i++)); do :; done\n${TAIL}`, ''],
@@ -95,7 +95,7 @@ const REAL = [
 ]
 
 // 空白の後の行継続（引数の途中）。次の行頭の語はコマンドの位置ではないので、case・[[ 等も引数で、<<EOF は本物の開始。本文は残り、hint は空。
-// bash では `echo foo \<改行>case <<EOF` は `echo foo case <<EOF` と同じ（#1118・Bugbot）。
+// bash では `echo foo \<改行>case <<EOF` は `echo foo case <<EOF` と同じ（#1118・レビュー指摘）。
 const CONT = [
   ['空白の後の継続 + case', 'echo foo \\\ncase <<EOF\n# in\nEOF\n'],
   ['TAB の後の継続 + case', 'echo foo\t\\\ncase <<EOF\n# in\nEOF\n'],
@@ -212,7 +212,7 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
         }
       })
 
-      describe('空白の後の行継続は、次の行頭をコマンドの位置にしない（#1118・Bugbot）', () => {
+      describe('空白の後の行継続は、次の行頭をコマンドの位置にしない（#1118・レビュー指摘）', () => {
         for (const [name, input] of CONT) {
           it(name, () => {
             assert.match(strip(`${input}# c\ny\n`), /\n# in\nEOF\n/)

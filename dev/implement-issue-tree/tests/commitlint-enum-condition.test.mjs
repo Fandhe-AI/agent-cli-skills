@@ -80,7 +80,7 @@ test('commitlintCheckInstruction: always で標準 type が 1 つも許可され
 })
 
 test('basePrepareInstruction: base ブランチ名由来の scope にも never の禁止値除外を適用し、該当すれば fail-closed', () => {
-  // Bugbot Medium（PR #438 5 巡目）: 禁止値除外が直前コミットの scope にしか無く、ブランチ名由来
+  // Medium のレビュー指摘（PR #438 5 巡目）: 禁止値除外が直前コミットの scope にしか無く、ブランチ名由来
   // （main 等）は正規表現検証のみで禁止値がそのまま使われ得た。commitlintCheckInstruction と揃える。
   const idx = merge.indexOf('base ブランチ名の英数字以外を - に置換した文字列を使う（これも never の禁止値に該当すれば使わず')
   assert.ok(idx >= 0, 'ブランチ名由来 scope への禁止値除外がない')
@@ -113,7 +113,7 @@ test('commitlintCheckInstruction: type は CC 標準 type から always / never 
 })
 
 test('commitlintCheckInstruction: fail-closed 返却はホストが検出する既存形式（implement / recover は branch 空文字、fix は commitFailed: true）に結び付く', () => {
-  // Bugbot Medium（PR #438 3 巡目）: ホストは summary の理由を読まない。Implement の成否は
+  // Medium のレビュー指摘（PR #438 3 巡目）: ホストは summary の理由を読まない。Implement の成否は
   // impl.branch の有無、fix の成否は typeof pushed === 'boolean' のみで判定するため、
   // 「その経路の失敗返却形式に従う」だけでは失敗として検出されず続行してしまう。
   const text = commitlintCheckInstruction
@@ -190,7 +190,7 @@ test('commitlintCheckInstruction: scope-empty を tuple 解釈し、scope 必須
 })
 
 test('host: commitFailed 終端は routingError と同じく fix worktree を台帳（recordEphemeralWorktree）へ記録してから終端する', () => {
-  // Bugbot（articles#52）: commitFailed abort 経路が recordEphemeralWorktree を呼ばずに抜けると
+  // レビュー指摘（articles#52）: commitFailed abort 経路が recordEphemeralWorktree を呼ばずに抜けると
   // 残留 worktree が台帳に載らず、fail-closed ディスクゲートの in-run 残留予測が過小になる。
   // kind は routingError と同じ fix-terminal（両者は排他的な即終端のため 1 イシュー最大 1 件）。
   assert.equal(EPHEMERAL_KIND_MAX['fix-terminal'], 1, 'EPHEMERAL_KIND_MAX に fix-terminal が宣言されていない')

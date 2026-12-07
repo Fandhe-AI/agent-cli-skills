@@ -18,14 +18,14 @@
 // それ以外の非 success conclusion は `bad` として通常の CI 失敗経路へ倒す。出力語彙は
 // `dup=<D> bad=<B> pend=<P>` の 3 値へ拡張した。
 //
-// 再修正（Issue #338 PR #354 の codex-review / Bugbot 指摘）: 上記の「success 以外を bad」
+// 再修正（Issue #338 PR #354 の codex-review 指摘）: 上記の「success 以外を bad」
 // 分類は `neutral`・`skipped` という、GitHub の required status checks 判定では合格・
 // 非ブロック扱いになる 2 つの conclusion まで bad に含めてしまい、success+neutral や
 // skipped+skipped の健全な重複を「通常の CI 失敗」と誤診断していた。正常集合を
 // `success` / `neutral` / `skipped` の 3 conclusion に拡張し、それ以外（cancelled /
 // failure / timed_out / action_required / startup_failure / stale 等）のみを bad とする。
 //
-// 再修正（Issue #338 PR #354 の Bugbot 指摘）: awk の `command -v` 存在チェックが
+// 再修正（Issue #338 PR #354 のレビュー指摘）: awk の `command -v` 存在チェックが
 // `gh api` fetch の**後**（結果を変数へ代入する行の下）に置かれており、awk 不在でも
 // fetch 自体は実行されてしまっていた。「前提が満たされない場合は実行しない」という
 // 契約に反し、(B) の `jq` ゲート（fetch 前に command -v で確認）とも不整合で、
@@ -127,7 +127,7 @@ test('群A: 前提条件節が awk の command -v 確認と不在時の扱いを
   assert.match(skillMd, /未導入の場合はそのコマンドを実行せず `UNDETERMINED`（判定不能）として扱う/)
 })
 
-test('群A: (A) の awk 存在チェックは gh api fetch より先に実行される（Issue #338 PR #354 Bugbot 指摘: awk gate runs after fetch）', () => {
+test('群A: (A) の awk 存在チェックは gh api fetch より先に実行される（Issue #338 PR #354 レビュー指摘: awk gate runs after fetch）', () => {
   const startMarker = '# (A) エージェントが実行してよい形'
   const startIdx = residualMd.indexOf(startMarker)
   assert.ok(startIdx >= 0, '(A) セクションが見つからない')
@@ -259,7 +259,7 @@ test('群C: 同一重複名に bad な結論と pending が両方含まれる場
   assert.equal(runAwk(rows), 'dup=1 bad=1 pend=1')
 })
 
-test('群C: success + neutral の重複は bad に数えない（Issue #338 P1 の codex-review / Bugbot 指摘シナリオ）', () => {
+test('群C: success + neutral の重複は bad に数えない（Issue #338 P1 の codex-review 指摘シナリオ）', () => {
   const rows = [
     'codex-review\tsuccess',
     'codex-review\tneutral',
@@ -268,7 +268,7 @@ test('群C: success + neutral の重複は bad に数えない（Issue #338 P1 �
   assert.equal(runAwk(rows), 'dup=1 bad=0 pend=0')
 })
 
-test('群C: skipped + skipped の重複は bad に数えない（Issue #338 P1 の codex-review / Bugbot 指摘シナリオ）', () => {
+test('群C: skipped + skipped の重複は bad に数えない（Issue #338 P1 の codex-review 指摘シナリオ）', () => {
   const rows = [
     'ci/optional\tskipped',
     'ci/optional\tskipped',
@@ -340,7 +340,7 @@ function runSnippet({ mode = 'success', withAwk = true, errexit = false } = {}) 
   // 呼び出し痕跡はリダイレクトで残す。`touch` のような外部コマンドを使うと、withAwk=false で
   // PATH を一時ディレクトリのみに絞ったケースで `touch` 自体が解決できず痕跡が書かれない。
   // その状態では「awk 不在なら gh を呼ばない」という否定アサーションが、実際に gh が
-  // 呼ばれていても通ってしまう（PR #354 Bugbot Medium）。`>` は sh の構文であり PATH に依存しない。
+  // 呼ばれていても通ってしまう（PR #354 Medium のレビュー指摘）。`>` は sh の構文であり PATH に依存しない。
   writeFileSync(gh, `#!/bin/sh\n: > ${JSON.stringify(calledMarker)}\n${bodies[mode]}\n`)
   chmodSync(gh, 0o755)
 

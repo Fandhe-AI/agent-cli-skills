@@ -93,14 +93,14 @@ const keysOf = (hashes) => sha256Hex(canonicalJson(Object.keys(hashes).sort()))
 const SAMPLE_JQ_FULL_HASHES = {
   42: 'c343d27a932798c0bb87a2c0d22c7427423b8a824d004e9ebfc53cfaf92668ae',
   43: 'bdb65d91dd3b17fd64c574c0a0843f84b84d5237607f80b1652be74a1a538fdc',
-  44: '3ade2ae5dbeedcc16c6cf2619797ee85b97e49c2e48dee69a6e4395818d6dcbb',
+  44: '79b81e9c02aa3e7bbb98c30684d876779d233b34b482178ea647c47f70b37389',
   45: '9aba53f4b220229b479b32bde109a0cd1e422c06b26db2e78c19eeb600dbdee9',
 }
 // 照合に使うハッシュ（state.sh verify と同じ射影: note を除く）。jq 1.7.1 で `jq -jcS --arg k "$k" '.items[$k] | del(.note)' sample/state-example.json | sha256sum` を実行した値（Issue #878）。
 const SAMPLE_JQ_HASHES = {
   42: 'dc0354e7d48a1beb7e7065e2175e30bcc1be1b67a85c729b8cc129aced5dd0e7',
   43: '18b58d2c4aeb80c6231a98a156c2c6b5ec4fb3f2268b5ed5d1c857a6e86612c5',
-  44: 'd5aef5527ffb0d1e93eb52d4ed87852010b717b90ea6d78df2d998d9b6e4be7d',
+  44: '13ea70283a97a6e5d5866937de88044a75831aa3303f9ce45bf9aed8d6eaacb8',
   45: 'd8a73af005e5cfa10e6f141e197fcaba8a14d685ed5d0aafb2cedfaa08573bf9',
 }
 const sampleItems = JSON.parse(readFileSync(SAMPLE_STATE_PATH, 'utf8')).items
@@ -664,7 +664,7 @@ test('駆動部: 再開時の状態同期と pr-create 後の monitoring 遷移�
   assert.match(driverPart, /const monitoringPatch = \{ status: 'monitoring', pr: impl\.prNumber, unverifiedPr: 0,/)
 })
 
-// probePrereqCompletion の prHints 構築区間を切り出して実行する（Bugbot High）。
+// probePrereqCompletion の prHints 構築区間を切り出して実行する（High のレビュー指摘）。
 function buildPrHints({ targets, results, savedItems, unverifiedIssues }) {
   const fnStart = driverPart.indexOf('async function probePrereqCompletion(targets) {')
   const from = driverPart.indexOf('  const prHints = {}', fnStart)
@@ -674,7 +674,7 @@ function buildPrHints({ targets, results, savedItems, unverifiedIssues }) {
   return fn(targets, results, savedItems, unverifiedIssues, new Map(), isValidBranchName, branchMatchesIssue)
 }
 
-test('probePrereqCompletion: state-unverified の issue の保存済み pr は prHints に渡さず、MERGED でも done にしない（Bugbot High）', () => {
+test('probePrereqCompletion: state-unverified の issue の保存済み pr は prHints に渡さず、MERGED でも done にしない（High のレビュー指摘）', () => {
   const savedItems = { 365: { status: 'blocked', pr: 1366, branch: 'feat/365-bar' }, 366: { status: 'failed', pr: 1400, branch: 'feat/366-baz' } }
   const { prHints: unverified, branchHints } = buildPrHints({ targets: [365, 366], results: [], savedItems, unverifiedIssues: new Set([365]) })
   assert.deepEqual(unverified, { 366: 1400 })
@@ -720,7 +720,7 @@ test('駆動部: 新規 PR は pr-create 直後・Merge ループ投入前に PR
   const check = driverPart.indexOf('const newPrBindIssue = await checkPrBinding(item, impl.prNumber, impl.branch)')
   const known = driverPart.indexOf('knownPrByIssue.set(item.number, impl.prNumber)', created)
   const loop = driverPart.indexOf('runMergeLoop(item, impl', created)
-  // 照合より先に未照合の番号を unverifiedPr として保存する（照合中のクラッシュで番号を失わない。Bugbot）
+  // 照合より先に未照合の番号を unverifiedPr として保存する（照合中のクラッシュで番号を失わない。レビュー指摘）
   assert.ok(created > 0 && save > created && check > save && check < known && known < loop, 'pr-create 後の保存・PR 照合の位置が不正')
   const branch = driverPart.slice(check, known)
   assert.match(branch, /status: 'blocked'/)
@@ -782,7 +782,7 @@ test('駆動部: 未検証の PR 記録を「作成済み」と報告しない�
 })
 
 // ---------------------------------------------------------------------------
-// Bugbot 指摘への回帰テスト
+// レビュー指摘への回帰テスト
 // ---------------------------------------------------------------------------
 
 test('isValidStateVerifyResult: 必須フィールド・型・ハッシュ形式をすべて検証する', () => {
@@ -858,7 +858,7 @@ async function runNewPrBindFailure(writeResults, bind = 'PR not found') {
   return { ret, ...ctx }
 }
 
-test('pr-create 後: 照合より先に unverifiedPr を保存し、照合が通れば Merge ループへ進む（Bugbot）', async () => {
+test('pr-create 後: 照合より先に unverifiedPr を保存し、照合が通れば Merge ループへ進む（レビュー指摘）', async () => {
   const r = await runNewPrBindFailure([true], '')
   assert.equal(r.ret, 'proceed')
   assert.deepEqual(r.writes, [{ status: 'blocked', pr: 0, unverifiedPr: 1380, branch: 'feat/365-bar' }])
@@ -966,7 +966,7 @@ test('loadState: keysCount と hashes の件数が一致しなければ停止す
   await assert.rejects(() => loadState(), /成立しなかったため停止した/)
 })
 
-test('駆動部: monitor の PR 照合不成立（blockedReason: unbound）は状態を書き換えず state-unverified の blocked で終える（Bugbot High）', () => {
+test('駆動部: monitor の PR 照合不成立（blockedReason: unbound）は状態を書き換えず state-unverified の blocked で終える（High のレビュー指摘）', () => {
   assert.match(source, /enum: \['quality', 'unrecoverable', 'unbound'\]/)
   const idx = driverPart.indexOf("if (lastBlockedReason === 'unbound') {")
   assert.ok(idx > driverPart.indexOf('lastBlockedReason = normalizeBlockedReason(m?.blockedReason)'))
@@ -977,7 +977,7 @@ test('駆動部: monitor の PR 照合不成立（blockedReason: unbound）は�
   assert.doesNotMatch(body, /updateState|failMergeTerminal/, '状態ファイルを書き換えてはならない（failed 終端・pr クリアをしない）')
 })
 
-// monitor プロンプト内の blockedReason の契約（Bugbot Medium。fandhe-container#1387 で検出）。
+// monitor プロンプト内の blockedReason の契約（Medium のレビュー指摘。fandhe-container#1387 で検出）。
 // 手順 1 と MERGE_SCHEMA は "unbound" を受け付けるのに、手順 7 と「返却:」が "quality" /
 // "unrecoverable" だけを挙げていると、monitor はそちらに従って unbound を返さず、ホスト側の
 // unbound 経路（状態を書き換えない state-unverified の blocked）が動かない。
@@ -1014,7 +1014,7 @@ test('ホストは monitor の blockedReason: "unbound" を enum 外扱いにせ
 })
 
 // ---------------------------------------------------------------------------
-// MERGE_VERIFY_SCHEMA: PR 照合（prBindingProblem）に使う取得値は必須項目（Bugbot 指摘への対応）。
+// MERGE_VERIFY_SCHEMA: PR 照合（prBindingProblem）に使う取得値は必須項目（レビュー指摘への対応）。
 // 任意項目のままだと、構造化出力が省いた正当な PR が fail-closed の照合不成立になる。
 // ---------------------------------------------------------------------------
 const BINDING_FIELDS = ['headRefName', 'baseRefName', 'isCrossRepository', 'closingIssues']

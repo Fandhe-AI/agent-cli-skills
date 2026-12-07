@@ -192,7 +192,7 @@ test('フォールバックで得たパスは削除経路（sweepEligiblePaths �
 // （全件測定 kib が成功していれば、追加測定の失敗を無視して成功扱いになっていた）。PR #468 で
 // implementKib===null 分岐を kib===null 分岐と同じ fail-closed 形（failed: true にし
 // newStartSuppressed を latch して早期 return する）に倒す修正が入ったが、Issue #475 4 巡目
-// Bugbot Medium 指摘で「全件測定（kib）自体は成功しているのに failed: true を返すと、既に
+// Medium のレビュー指摘で「全件測定（kib）自体は成功しているのに failed: true を返すと、既に
 // 容量上限を超過している総量があっても verify-close を止める全 kind latch へ到達しない」
 // cap latch 省略が判明し、failed は false のまま reserveStale: true（予約更新のみ失敗）で
 // 表す形へ是正した（cap latch は全件測定直後に先出しで確定済み。exceeded は
@@ -230,7 +230,7 @@ test('remeasureResidualBytesNow: implement worktree のみの追加測定が nul
   // ため廃止済み）。戻り値で「今回停止した / 既に停止済み」を出し分ける形を固定する。
   assert.match(nullBranchBody, /if\s*\(\s*!latchNewStartSuppressed\(\{/)
   // この latch は implement 限定（rawPerWorktreeByteReserve は空き容量ゲート専用で、全件測定は
-  // 成功しているため verify-close を止める理由が無い。Bugbot Medium「Reserve update failures
+  // 成功しているため verify-close を止める理由が無い。Medium のレビュー指摘「Reserve update failures
   // stop verify-close」）。fail-closed の強さ（failed: true + 早期 return）は維持する。
   assert.match(nullBranchBody, /implementOnly: true/)
   assert.match(nullBranchBody, /return lastByteRemeasureOutcome/)
