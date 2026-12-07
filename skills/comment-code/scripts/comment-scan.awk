@@ -322,7 +322,7 @@ function shdollar(line, i, t,  d, r) {
 # 1 行を走査して照合用の行を返す。行末コメントを切り、ヒアドキュメントを始めない区間の < を . にする。
 # cont・jw・jcp（行継続）と mq（判定不能・開いたままの extglob と (( ）を更新する。判定不能の行は zlu が立つ。
 # jw は継続の種別（1 語の途中・2 $ の直後・3 空白か演算子の後）。3 のときだけ jcp（行末のコマンドの位置）を次の行頭へ持ち越す。
-# zop は直前の文字が語を区切る演算子（[[ ]] の外の ; & |・;;・G と C を積んだ (）だったか。bash はその直後の # をコメントと読む。
+# zop は直前の文字が語を区切る演算子（[[ ]] と case のパターン部の外の ; & |・;;・G と C を積んだ (）だったか。bash はその直後の # をコメントと読む。
 # zhc は bash がコメントと読み得る # を文字として読んだ後（zch）に << を見たか。その開始は trk() が要目視にする。
 function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp, po, pw, cw) {
   n = length(line); zo = ""; zlu = 0; znc = 0; zpd = 0; zlw = ""; zch = 0; zq0 = shq(); zqp = 0; zh = 0; zhm = 0; zop = 0; zhc = 0
@@ -456,8 +456,8 @@ function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp, po,
       j = (substr(line, i, 3) == ";;&") ? 2 : 1
       zo = zo substr(line, i, j + 1); i += j; SW[SN] = "s"; zws = 0; zbw = 1; zcp = 0; zlw = ""; zop = 1; continue
     }
-    # [[ ]] の中の | は =~ の正規表現の一部になり得るので、直後の # をコメントと決めない
-    if (c == ";" || c == "&" || c == "|") { zo = zo c; zws = 0; zbw = 1; zlw = ""; if (!ip && t != "K") zcp = 1; if (t != "K") zop = 1; continue }
+    # [[ ]] の中の | は =~ の正規表現の一部になり得るので、直後の # をコメントと決めない。case のパターン部も同じく文字として読む
+    if (c == ";" || c == "&" || c == "|") { zo = zo c; zws = 0; zbw = 1; zlw = ""; if (!ip && t != "K") { zcp = 1; zop = 1 }; continue }
     if (c == "<" && !ip && substr(line, i, 2) == "<<" && substr(line, i, 3) != "<<<" && (i == 1 || substr(line, i - 1, 1) != "<")) { zh = 1; zhm = SN; if (zch) zhc = 1 }
     if (c == "<" || c == ">") { zo = zo (ip ? nl(c) : c); zws = 0; zbw = 1; continue }
     if (!zbw) { zo = zo c; zws = 0; zcp = 0; continue }

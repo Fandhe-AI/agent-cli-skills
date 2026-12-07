@@ -319,6 +319,11 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
             assert.equal(hint(input), expHint)
           })
         }
+        it('case のパターン部の |# は文字として読み、後ろの開始を採って hint 1（bash では構文エラーになる形）', () => {
+          const input = 'case $v in a|#b) cat <<EOF\n# in\nEOF\n;; esac\n'
+          assert.ok(strip(`${input}# c\ny\n`).includes('\n# in\n'))
+          assert.equal(hint(input), '1:1\n')
+        })
         it('限界: [[ ]] の中で文字として読んだ # の後ろの偽の開始が本物の開始を隠す形は、本文を落とすが hint 1', () => {
           assert.equal(hint('[[ -n a &&# c <<X\n-n b ]] && cat <<EOF\nX\n# in\nEOF\n'), '1:1\n')
         })
