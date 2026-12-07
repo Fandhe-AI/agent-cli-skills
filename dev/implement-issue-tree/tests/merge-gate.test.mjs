@@ -632,23 +632,74 @@ for (const bash of availableBashes()) {
   })
 
   const AGG_PIN_DECL = J([{ ...AGG_DECL[0], pinPaths: ['scripts/ci-gate.sh'] }])
-  const pinResp = (hOid, bOid) => ok({ data: { repository: { head: wfTree(), base: wfTree(), gh: { oid: 'a1'.repeat(20) }, gb: { oid: 'a1'.repeat(20) }, p0h: hOid === null ? null : { oid: hOid }, p0b: bOid === null ? null : { oid: bOid } } } })
+  const PIN_RUNS = () => aggRuns().filter((c) => c.name !== 'ai-review / ai-review-gate' && c.name !== 'ai-review / codex / review')
+  const o = (oid) => (oid === null ? null : { oid })
+  const pinResp = (hOid, bOid, { head = wfTree(), base = wfTree(), extra = {}, drop = [] } = {}) => {
+    const repo = { head, base, q0h: o(hOid), q0b: o(bOid), ...extra }
+    for (const k of drop) delete repo[k]
+    return ok({ data: { repository: repo } })
+  }
+  const OTHER_TREE = wfTree({ oid: TREE_OID2, entries: [wfEntry('ci.yml', CI_BLOB), wfEntry('ai-review.yml', AI_BLOB), wfEntry('other.yml', 'f1'.repeat(20))] })
+  const pinRoutes = (resp) => {
+    const routes = aggHappy(PIN_RUNS())
+    routes.rules = aggRules({ context: 'ci-complete', integration_id: CI_APP }, { context: 'Example Review', integration_id: EXAMPLE_APP })
+    routes['graphql-agg-trees'] = resp
+    return routes
+  }
+  const Q1 = 'b1'.repeat(20)
   for (const [name, h, b, want] of [
-    ['oid が HEAD と base で一致', 'b1'.repeat(20), 'b1'.repeat(20), 'ok/done/ok/0'],
-    ['oid が不一致', 'b1'.repeat(20), 'b2'.repeat(20), CLIENT_ONLY],
-    ['HEAD で取れない（null）', null, 'b1'.repeat(20), CLIENT_ONLY],
-    ['base で取れない（null）', 'b1'.repeat(20), null, CLIENT_ONLY],
+    ['oid が HEAD と base で一致', Q1, Q1, 'ok/done/ok/0'],
+    ['oid が不一致', Q1, 'b2'.repeat(20), CLIENT_ONLY],
+    ['HEAD で取れない（null）', null, Q1, CLIENT_ONLY],
+    ['base で取れない（null）', Q1, null, CLIENT_ONLY],
   ]) {
     t(`agg: pinPaths ありの宣言は全パスの oid が HEAD と base で一致するときだけ除く（${name}）`, async () => {
-      const routes = aggHappy(aggRuns().filter((c) => c.name !== 'ai-review / ai-review-gate' && c.name !== 'ai-review / codex / review'))
-      routes.rules = aggRules({ context: 'ci-complete', integration_id: CI_APP }, { context: 'Example Review', integration_id: EXAMPLE_APP })
-      routes['graphql-agg-trees'] = pinResp(h, b)
-      const { r, stub } = await execute(bash, routes, { args: aggArgs(AGG_PIN_DECL) })
+      const { r, stub } = await execute(bash, pinRoutes(pinResp(h, b)), { args: aggArgs(AGG_PIN_DECL) })
       assert.equal(verdictOf(payloadOf(r)), want)
       assert.equal(stub.countOf('graphql-agg-trees'), 1)
-      assert.ok(stub.calls().find((c) => c.includes('AggWorkflowTrees')).includes(`p0h=${HEAD}:scripts/ci-gate.sh`))
+      const c = stub.calls().find((x) => x.includes('AggWorkflowTrees'))
+      assert.ok(c.includes(`q0h=${HEAD}:scripts/ci-gate.sh`) && c.includes('q0b=refs/heads/main:scripts/ci-gate.sh'), c)
+      assert.ok(c.includes('$q0b:String!') && c.includes('q0b:object(expression:$q0b){oid}'), c)
+      assert.ok(!c.includes('gh=') && !c.includes('$gh') && !c.includes('p0h'), '集約の pinPaths は q の別名だけで読む')
     })
   }
+  t('agg: pinPaths ありでも .github/workflows の tree oid が違えば（宣言外の workflow だけが変わった）pinPaths の oid が一致しても client-only（tree oid は必須のまま）', async () => {
+    const { r, stub } = await execute(bash, pinRoutes(pinResp(Q1, Q1, { head: OTHER_TREE })), { args: aggArgs(AGG_PIN_DECL) })
+    assert.equal(verdictOf(payloadOf(r)), CLIENT_ONLY)
+    assert.equal(stub.countOf(`suite-runs-${A_SUITE}`), 0)
+  })
+  t('agg: pinPaths ありでも tree oid が一致し path の blob sha だけが変わっていれば client-only（blob sha の照合）', async () => {
+    const changed = wfTree({ entries: [wfEntry('ci.yml', 'f9'.repeat(20)), wfEntry('ai-review.yml', AI_BLOB)] })
+    const { r } = await execute(bash, pinRoutes(pinResp(Q1, Q1, { head: changed })), { args: aggArgs(AGG_PIN_DECL) })
+    assert.equal(verdictOf(payloadOf(r)), CLIENT_ONLY)
+  })
+  for (const [name, resp] of [
+    ['q の別名が応答に無い', pinResp(Q1, Q1, { drop: ['q0b'] })],
+    ['errors を含む', ok({ errors: [{ message: 'x' }], data: { repository: { head: wfTree(), base: wfTree(), q0h: o(Q1), q0b: o(Q1) } } })],
+    ['oid が文字列でない', pinResp(5, Q1)],
+  ]) {
+    t(`agg: pinPaths の応答の形が崩れていれば判定不能（${name}）`, async () => {
+      const { r } = await execute(bash, pinRoutes(resp), { args: aggArgs(AGG_PIN_DECL) })
+      assert.equal(verdictOf(payloadOf(r)), FETCH)
+    })
+  }
+  t('agg: pinPaths ありと無しの宣言が混在するとき、tree oid が一致していれば無しの宣言は従来どおり除かれ、ありの宣言は pinPaths の oid が合うときだけ除かれる', async () => {
+    const mixed = J([{ ...AGG_DECL[0], pinPaths: ['scripts/ci-gate.sh'] }, AGG_DECL[1]])
+    const routes = aggHappy()
+    routes['graphql-agg-trees'] = pinResp(Q1, 'b2'.repeat(20))
+    const { r, stub } = await execute(bash, routes, { args: aggArgs(mixed) })
+    const p = payloadOf(r)
+    assert.equal(verdictOf(p), CLIENT_ONLY)
+    assert.equal(stub.countOf(`suite-runs-${A_SUITE}`), 0)
+    assert.equal(stub.countOf(`suite-runs-${R_SUITE}`), 1)
+  })
+  t('agg: pinPaths なしの集約だけの照会は従来と逐語で同じ（別名を足さない）', async () => {
+    const { stub } = await execute(bash, aggHappy(), { args: aggArgs() })
+    const c = stub.calls().find((x) => x.includes('AggWorkflowTrees'))
+    const q = 'query AggWorkflowTrees($owner:String!,$name:String!,$head:String!,$base:String!){repository(owner:$owner,name:$name){head:object(expression:$head){oid ... on Tree{entries{name type oid}}} base:object(expression:$base){oid ... on Tree{entries{name type oid}}}}}'
+    assert.ok(c.includes(q), c)
+    assert.ok(!/ [pq]\d|\$[pq]\d| gh=| gb=/.test(c), c)
+  })
 
   t('agg: 宣言なし（--aggregate-checks なし）は同じ check-run で client-only。追加の API 呼び出しは 0 回', async () => {
     const { r, stub } = await execute(bash, aggHappy(), { args: aggArgs(null) })
@@ -1031,6 +1082,40 @@ for (const bash of availableBashes()) {
       assert.equal(p.clientOnly, N_SIB)
     })
   }
+  const agPinDecl = (paths) => J([{ ...AGG_DECL[0], pinPaths: paths }])
+  t('cov: 集約の pinPaths は q の別名で同じ 1 回の照会に足し、gate 側の別名と問い合わせは変えない（同じパスは p と q の両方に載る）', async () => {
+    const base = covHappy()
+    base['graphql-agg-trees'] = pinTrees()
+    const only = await execute(bash, base, { args: covArgs(J(PIN_DECL)) })
+    const routes = covHappy()
+    routes['graphql-agg-trees'] = pinTrees({ q0h: { oid: PIN_OID }, q0b: { oid: PIN_OID } })
+    const { r, stub } = await execute(bash, routes, { args: covArgs(J(PIN_DECL), agPinDecl(['scripts'])) })
+    assert.equal(verdictOf(payloadOf(r)), 'ok/done/ok/0')
+    assert.equal(stub.countOf('graphql-agg-trees'), 1)
+    const c = treesCall(stub)
+    assert.ok(c.includes(`p0h=${HEAD}:scripts `) && c.includes(`q0h=${HEAD}:scripts`), c)
+    const stripped = c.replace(' q0h:object(expression:$q0h){oid} q0b:object(expression:$q0b){oid}', '').replace(',$q0h:String!,$q0b:String!', '').replace(/ -f q0h=\S+ -f q0b=\S+/, '').replace(/ q0h=\S+ q0b=\S+/, '')
+    assert.equal(stripped, treesCall(only.stub))
+  })
+  t('cov: pinPaths なしの集約を併用しても gate の照会は gate だけのときと逐語で同じ', async () => {
+    const a = covHappy()
+    a['graphql-agg-trees'] = pinTrees()
+    const x = await execute(bash, a, { args: covArgs(J(PIN_DECL)) })
+    const b = covHappy()
+    b['graphql-agg-trees'] = pinTrees()
+    const y = await execute(bash, b, { args: covArgs(J(PIN_DECL), J([AGG_DECL[0]])) })
+    assert.equal(treesCall(y.stub), treesCall(x.stub))
+  })
+  t('cov: 集約の q だけが不一致でも gate の除外は従来どおり効く。.github の oid が違えば gate は除かない', async () => {
+    const routes = covHappy()
+    routes['graphql-agg-trees'] = pinTrees({ q0h: { oid: PIN_OID }, q0b: { oid: 'f3'.repeat(20) } })
+    const a = await execute(bash, routes, { args: covArgs(J(PIN_DECL), agPinDecl(['scripts'])) })
+    assert.equal(verdictOf(payloadOf(a.r)), 'ok/done/ok/0')
+    const r2 = covHappy()
+    r2['graphql-agg-trees'] = covTrees({ gh: { oid: GH_OID }, gb: { oid: GH_OID2 }, pins: { p0h: { oid: PIN_OID }, p0b: { oid: PIN_OID }, p1h: { oid: PIN_OID }, p1b: { oid: PIN_OID }, q0h: { oid: PIN_OID }, q0b: { oid: PIN_OID } } })
+    const b = await execute(bash, r2, { args: covArgs(J(PIN_DECL), agPinDecl(['scripts'])) })
+    assert.equal(verdictOf(payloadOf(b.r)), CLIENT_ONLY)
+  })
   t('cov: pinPaths のパスの別名が応答に無ければ client-only-fetch（err=1）', async () => {
     const routes = covHappy()
     routes['graphql-agg-trees'] = covTrees({ pins: { p0h: { oid: PIN_OID }, p0b: { oid: PIN_OID }, p1h: { oid: PIN_OID } } })
