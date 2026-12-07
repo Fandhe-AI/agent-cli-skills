@@ -2034,9 +2034,9 @@ test('(api-count)子 20 件・sub なしの起票と検証の gh 呼び出し回
     const n = { graphql: 0, rest: 0, other: 0 }
     for (const a of calls) n[kind(a)]++
     // 内訳: repo view 1・ルート 2（GET と sub_issues）・label create 1・ID の query 1・createIssue 3（21 件を 10 件ずつ）・
-    // node id の読み取り 1・addSubIssue 3（child → Phase 親 を 10 件ずつ 2、Phase 親 → ルート 1）
-    assert.deepEqual(n, { graphql: 8, rest: 2, other: 2 }, `起票の gh 呼び出しの内訳: ${JSON.stringify(n)}`)
-    assert.ok(calls.length <= 15, `起票の gh 呼び出しが多い: ${calls.length}`)
+    // node id の読み取り 1・addSubIssue 21（1 組ずつ。child → Phase 親 20、Phase 親 → ルート 1）
+    assert.deepEqual(n, { graphql: 26, rest: 2, other: 2 }, `起票の gh 呼び出しの内訳: ${JSON.stringify(n)}`)
+    assert.ok(calls.length <= 30, `起票の gh 呼び出しが多い: ${calls.length}`)
     assert.equal(calls.filter((a) => a[0] === 'issue' && a[1] === 'create').length, 0)
     const v = runVerify(ctx, { SPEC_FILE: ctx.spec, STATE_FILE: ctx.state })
     assert.equal(v.status, 0, v.stderr + v.stdout)
@@ -3334,7 +3334,7 @@ test('(t6) tree-lib.sh を置かない複製は exit 2・gh 0 回（読み込み
   } finally { cleanup(ctx); rmSync(mdir, { recursive: true, force: true }) }
 })
 
-// ---- #1058: 紐付けは GraphQL の addSubIssue のバッチ ----
+// ---- 紐付けは GraphQL の addSubIssue を 1 リクエスト 1 組で送る ----
 // 偽 gh は alias を要求の順に 1 件ずつ処理し、送った組を db.linkGql にリクエストごとに記録する。REST の POST は失敗させる
 
 const num = (d, title) => byTitle(d, title).number
@@ -3343,7 +3343,7 @@ const linkCalls = (ctx) => ghCalls(ctx).filter((a) => a[0] === 'api' && a.includ
 const SUBS3_SPEC = () => ({ phase: { ...PHASE }, children: [node('feat: 親', { subs: [node('feat: s0'), node('feat: s1'), node('feat: s2')] })] })
 
 for (const bash of BASHES) {
-  test(`(lk1) 子 3 件・sub 2 件で、紐付けの HTTP リクエスト数は組の数（6）より少なく、REST の POST と作成後の issue GET を使わない [${bash}]`, () => {
+  test(`(lk1) 子 3 件・sub 2 件で、紐付けのリクエスト数は読み取り 1 回 + 組の数（6）で、REST の POST と作成後の issue GET を使わない [${bash}]`, () => {
     const ctx = setup()
     try {
       const spec = { phase: { ...PHASE }, children: [node('feat: 親 A', { subs: [node('feat: a1'), node('feat: a2')] }), node('feat: B'), node('feat: C')] }
@@ -3351,14 +3351,14 @@ for (const bash of BASHES) {
       assert.equal(r.status, 0, r.stderr)
       const d = db(ctx)
       assert.equal(linkedPairs(d), 6)
-      assert.ok(linkCalls(ctx) < 6, `紐付けに関わるリクエスト数 ${linkCalls(ctx)}`)
-      assert.equal(linkCalls(ctx), 1 + d.linkGql.length, '読み取り 1 回 + 段ごとの mutation')
+      assert.equal(linkCalls(ctx), 1 + 6, '読み取り 1 回 + 組ごとの mutation')
+      assert.ok(d.linkGql.every((g) => g.length === 1), '1 リクエストに 2 組以上を送った')
       assert.ok(!ghCalls(ctx).some((a) => a.some((x) => /issues\/(5\d\d)(\/sub_issues.*)?$/.test(String(x)))), '作成した issue の REST の GET・POST を使った')
     } finally { cleanup(ctx) }
   })
 }
 
-test('(lk2) 並び順: 新設した Phase 親・各 child の sub・再利用した Phase 親の既存の子の後ろ・10 件ごとの分割で spec の順が保たれる', () => {
+test('(lk2) 並び順: 新設した Phase 親・各 child の sub・再利用した Phase 親の既存の子の後ろ・1 組ずつの送信でも spec の順が保たれる', () => {
   let ctx = setup()
   try {
     const spec = { phase: { ...PHASE }, children: [node('feat: 親 A', { subs: [node('feat: a1'), node('feat: a2'), node('feat: a3')] }), node('feat: B'), node('feat: 親 C', { subs: [node('feat: c1'), node('feat: c2')] })] }
@@ -3378,13 +3378,14 @@ test('(lk2) 並び順: 新設した Phase 親・各 child の sub・再利用し
     const d = db(ctx)
     assert.deepEqual(d.links[1002], [1100, num(d, 'feat: A'), num(d, 'feat: B')])
   } finally { cleanup(ctx) }
-  // 10 件（LINK_BATCH_MAX）ごとに分割しても順が保たれる
+  // 1 組ずつ送っても順が保たれる
   ctx = setup()
   try {
     const many = { phase: { ...PHASE }, children: Array.from({ length: 12 }, (_, i) => node(`feat: 葉 ${i}`)) }
     assert.equal(run(ctx, { spec: many }).status, 0)
     const d = db(ctx)
-    assert.deepEqual(d.linkGql.map((g) => g.length), [10, 2, 1])
+    assert.ok(d.linkGql.every((g) => g.length === 1) && d.linkGql.length === 13, '全リクエストが 1 組')
+    assert.deepEqual(d.linkGql.slice(0, 12).map((g) => g[0].child), many.children.map((c) => num(d, c.title)), '送る順が spec の順')
     assert.deepEqual(d.links[num(d, PHASE.title)], many.children.map((c) => num(d, c.title)))
   } finally { cleanup(ctx) }
 })
@@ -3411,14 +3412,15 @@ test('(lk3) 段 A・B・C のどこで止めても、再実行は紐付け済み
   }
 })
 
-test('(lk4) 1 リクエストに段をまたぐ組を混ぜず、sub の紐付けが失敗したら child → Phase 親は送らない', () => {
+test('(lk4) 段をまたぐ組を混ぜず（1 リクエスト 1 組で段 A → B → C の順）、sub の紐付けが失敗したら child → Phase 親は送らない', () => {
   let ctx = setup()
   try {
     assert.equal(run(ctx, { spec: SUBS_SPEC() }).status, 0)
     const d = db(ctx)
     const phase = num(d, PHASE.title)
     const a = num(d, 'feat: 親 A')
-    assert.deepEqual(d.linkGql.map((g) => [...new Set(g.map((p) => p.parent))]), [[a], [phase], [ROOT]], '段ごとに別のリクエスト')
+    assert.ok(d.linkGql.every((g) => g.length === 1))
+    assert.deepEqual(d.linkGql.map((g) => g[0].parent), [a, a, phase, phase, ROOT], '段 A の全組 → 段 B → 段 C の順')
     for (const g of d.linkGql) assert.ok(!(g.some((p) => p.parent === a) && g.some((p) => p.child === a)), '親 A の sub と親 A の紐付けが同居した')
   } finally { cleanup(ctx) }
   ctx = setup(newDb({ fail: { link: [2] } }))
@@ -3430,30 +3432,51 @@ test('(lk4) 1 リクエストに段をまたぐ組を混ぜず、sub の紐付�
   } finally { cleanup(ctx) }
 })
 
-test('(lk5) 順序のずれ: 途中の組だけ失敗して後ろが紐付くと、並べ替えず案内つきで exit 3。外してから再実行すると spec の順になる', () => {
-  const ctx = setup(newDb({ fail: { link: [2] } }))
+test('(lk5) 並びの崩れた親（旧版で止まった・人の手）は、並べ替えず案内つきで exit 3。外してから再実行すると spec の順になる', () => {
+  const ctx = setup(newDb({}))
   try {
-    const first = run(ctx, { spec: SUBS3_SPEC() })
-    assert.equal(first.status, 3, first.stderr)
-    const d1 = db(ctx)
-    const parent = num(d1, 'feat: 親')
-    const s = ['feat: s0', 'feat: s1', 'feat: s2'].map((t) => num(d1, t))
-    assert.deepEqual(d1.links[parent], [s[0], s[2]], '前提: s1 だけ紐付いていない')
-    assert.match(first.stderr, new RegExp(`#${parent} の sub-issues の並びが spec の順と違う`))
-    assert.match(first.stderr, /GitHub の画面で親から外してから/)
-    assert.ok(!d1.linkGql.flat().some((p) => p.child === parent), 'child を Phase 親へ紐付けた')
-    // そのまま再実行しても何も書かずに止まる
-    patchDb(ctx, (d) => { d.fail = {} })
-    const sent = d1.linkGql.length
+    // 作成だけ済ませて止める（紐付けの 1 件目を失敗させる）
+    patchDb(ctx, (d) => { d.fail = { link: [1] } })
+    assert.equal(run(ctx, { spec: SUBS3_SPEC() }).status, 3)
+    const d0 = db(ctx)
+    const parent = num(d0, 'feat: 親')
+    const s = ['feat: s0', 'feat: s1', 'feat: s2'].map((t) => num(d0, t))
+    // s0 が抜けて s2 だけ紐付いた並び（途中の組だけ失敗して後ろが先に紐付いた旧版の状態）にする
+    patchDb(ctx, (d) => { d.fail = {}; d.links[parent] = [s[1], s[2]] })
+    const sent = db(ctx).linkGql.length
     const again = run(ctx)
     assert.equal(again.status, 3, again.stderr)
-    assert.equal(db(ctx).linkGql.length, sent, '再実行が紐付けを送った')
-    // 利用者が s2 を外してから再実行する
-    patchDb(ctx, (d) => { d.links[parent] = d.links[parent].filter((c) => c !== s[2]) })
+    assert.match(again.stderr, new RegExp(`#${parent} の sub-issues の並びが spec の順と違う`))
+    assert.match(again.stderr, /GitHub の画面で親から外してから/)
+    assert.equal(db(ctx).linkGql.length, sent, '紐付けを送った')
+    // 利用者が s1・s2 を外してから再実行する
+    patchDb(ctx, (d) => { d.links[parent] = [] })
     const fixed = run(ctx)
     assert.equal(fixed.status, 0, fixed.stderr)
     assert.deepEqual(db(ctx).links[parent], s)
   } finally { cleanup(ctx) }
+})
+
+test('(lk10) 途中の 1 組だけ一時失敗しても、後ろの組を送らず、手作業なしの再実行で spec の順に紐付く', () => {
+  // 通し番号: 1 s0>親, 2 s1>親, 3 s2>親（段 A）, 4 親>phase（段 B）, 5 phase>root（段 C）
+  for (const k of [1, 2, 3, 4, 5]) {
+    const ctx = setup(newDb({ fail: { link: [k] } }))
+    try {
+      const first = run(ctx, { spec: SUBS3_SPEC() })
+      assert.equal(first.status, 3, `${k}: ${first.stderr}`)
+      const d1 = db(ctx)
+      assert.equal(d1.linkGql.flat().length, k, `${k}: 失敗した組より後ろを送った`)
+      const linkedFirst = new Set(d1.ops.filter((o) => o.op === 'link').map((o) => `${o.parent}>${o.child}`))
+      const second = run(ctx)
+      assert.equal(second.status, 0, `${k}: ${second.stderr}`)
+      const d = db(ctx)
+      for (const p of d.linkGql.slice(d1.linkGql.length).flat()) assert.ok(!linkedFirst.has(`${p.parent}>${p.child}`), `${k}: 紐付け済みの組を送り直した`)
+      const links = d.ops.filter((o) => o.op === 'link').map((o) => `${o.parent}>${o.child}`)
+      assert.equal(links.length, 5)
+      assert.equal(new Set(links).size, 5, `${k}: 二重に紐付けた`)
+      assert.deepEqual(d.links[num(d, 'feat: 親')], ['feat: s0', 'feat: s1', 'feat: s2'].map((t) => num(d, t)), `${k}: spec の順でない`)
+    } finally { cleanup(ctx) }
+  }
 })
 
 test('(lk6) node id の読み取りの応答の崩れ・取得失敗は、紐付けを 1 件も送らず exit 3', () => {
@@ -4136,7 +4159,7 @@ for (const bash of BASHES) {
   })
 }
 
-test('(wi2) 12 件の作成は 10 件と 2 件のバッチに分かれ、待ちも 10 秒と 2 秒になる。紐付けも件数に比例する', () => {
+test('(wi2) 12 件の作成は 10 件と 2 件のバッチに分かれ、待ちも 10 秒と 2 秒になる。紐付けの待ちも組の数に比例する', () => {
   const ctx = setup()
   try {
     withTrace(ctx)
