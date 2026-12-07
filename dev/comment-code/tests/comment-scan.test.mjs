@@ -413,7 +413,7 @@ describe('scan: 目安超えの塊', () => {
 
 describe('words: 経緯語', () => {
   const words = (input) => awk('words', 'a.js', input)
-  for (const w of ['以前は', 'Bugbot 指摘', '第3巡', 'previously used', 'formerly', 'used to be', 'originally', 'review feedback', 'round 3', '2026-10-03', 'codex P1 指摘']) {
+  for (const w of ['以前は', 'レビュー指摘', '第3巡', 'previously used', 'formerly', 'used to be', 'originally', 'review feedback', 'round 3', '2026-10-03', 'codex P1 指摘']) {
     it(`コメント内の「${w}」を数える`, () => assert.equal(words(`x()\n// ${w}\n`), '1\ta.js\n'))
   }
   it('コード行・語の無いコメント・保護された行は数えない', () => {
