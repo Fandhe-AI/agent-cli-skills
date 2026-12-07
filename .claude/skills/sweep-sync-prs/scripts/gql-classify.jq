@@ -177,8 +177,6 @@ def pr_summary:
       checksTotal: ($ctx | length),
       onHead: $onHead,
       unresolvedThreads: ([$p.reviewThreads.nodes[]? | select(.isResolved == false)] | length),
-      bugbot: (([$ctx[] | select(.__typename == "CheckRun" and .name == "Cursor Bugbot")] | first) as $bb
-        | {present: ($bb != null), status: ($bb.status // null), conclusion: ($bb.conclusion // null), onHead: $onHead}),
       truncated: ((($p.reviewThreads.pageInfo.hasNextPage) == true) or (($c.statusCheckRollup.contexts.pageInfo.hasNextPage) == true))
     };
 
