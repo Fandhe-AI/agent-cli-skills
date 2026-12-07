@@ -436,6 +436,31 @@ describe('words: 経緯語', () => {
   }
 })
 
+describe('words: 単独の codex はプロダクト名として数えない', () => {
+  const POS = ['codex の指摘で直した', 'codex P1 指摘', 'codex-review P1 指摘 PR #391', 'PR #851 の codex P0', 'Issue #348 codex-review High 対応', 'codex に指摘された', 'PR #851 の codex レビュー']
+  const NEG = ['codex exec を 1 プロセスで起動する', 'Codex の PreToolUse hook のアダプタ', '偽 codex を PATH に置く', 'init-codex の agent-guard.sh と同じ', '未指定なら ~/.codex を使う', 'codex-cli 0.169.0 の hook 入力', 'codex を含むコマンドの auth.json', '.codex/hooks.json を読む']
+  const impls = findAwks().filter((i) => i.bin)
+  const run = (bin, name, input) => {
+    const r = spawnSync(bin, ['-v', 'mode=words', '-v', `name=${name}`, '-f', AWK], { input, encoding: 'utf8', env: baseEnv({ LC_ALL: 'C' }) })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout
+  }
+  for (const w of POS) it(`経緯の「${w}」を数える`, () => assert.equal(awk('words', 'a.js', `x()\n// ${w}\n`), '1\ta.js\n'))
+  for (const w of NEG) it(`プロダクト名の「${w}」は数えない`, () => assert.equal(awk('words', 'a.js', `x()\n// ${w}\n`), ''))
+  it('混在は経緯の行だけ数える', () => assert.equal(awk('words', 'a.js', 'x()\n// codex exec を起動する\n// codex P1 指摘\n'), '1\ta.js\n'))
+  it('sh の # コメントでも同じ', () => {
+    assert.equal(awk('words', 'a.sh', 'x\n# codex P1 指摘\n'), '1\ta.sh\n')
+    assert.equal(awk('words', 'a.sh', 'x\n# codex exec を起動する\n'), '')
+  })
+  it('見つかった全 awk 実装で期待と一致する', () => {
+    assert.ok(impls.length >= 1)
+    for (const i of impls) {
+      for (const w of POS) assert.equal(run(i.bin, 'a.js', `x()\n// ${w}\n`), '1\ta.js\n', `${i.name}: ${w}`)
+      for (const w of NEG) assert.equal(run(i.bin, 'a.js', `x()\n// ${w}\n`), '', `${i.name}: ${w}`)
+    }
+  })
+})
+
 describe('words: ラウンド番号は出現の位置で判定する（#1047）', () => {
   const words = (input) => awk('words', 'a.js', input)
   // 直後の片仮名が続けばアップ・ダウンは別の語の頭なので、ラウンド番号として数える。
