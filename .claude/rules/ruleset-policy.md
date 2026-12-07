@@ -127,7 +127,7 @@ workflow 集合の入力形式をカンマ区切り文字列から JSON 配列�
 | ruleset のソース | Repository ruleset（`ruleset_source_type == "Repository"`）。Organization 継承は検証不能で辞退。例外: `args.orgWorkflows` で path と sha を宣言した `workflows` 規則だけの組織 ruleset（active・`bypass_actors` 空・宣言と完全一致を実測）は通す（Issue #1015） |
 | bypass | 全適用 ruleset で `bypass_actors` が空配列 |
 | enforcement | `active`（`disabled` / `evaluate` は不可） |
-| required status checks | 1 件以上。**PR で必ず実行される** context のみを登録する。集約ジョブ（`if: always()`）だけを required にして配下のジョブを required にしない構成は、`args.aggregateChecks` で集約の名前・workflow の path・blob sha を宣言する（人が `needs` と `if: always()` を確かめた版を宣言し、G0 が HEAD・base の blob sha と run の path の一致を実測したときだけ配下の check-run を除く。`skills/implement-issue-tree/references/args-reference.md`） |
+| required status checks | 1 件以上。**PR で必ず実行される** context のみを登録する。集約ジョブ（`if: always()`）だけを required にして配下のジョブを required にしない構成は、`args.aggregateChecks` で集約の名前・workflow の path・blob sha を宣言する（人が `needs` と `if: always()` を確かめた版を宣言し、G0 が HEAD・base の blob sha と run の path の一致を実測したときだけ配下の check-run を除く。`skills/implement-issue-tree/references/args-reference.md`）。gate が代表するジョブと gate の外のジョブ（ai-review の provider 別チェックなど）は `args.coveredChecks` で宣言する（下の「ai-review の provider 別チェックと coveredChecks」） |
 | 発行元束縛 | required check の全エントリに数値の `integration_id` |
 | レビュースレッド | `pull_request` ルールの `required_review_thread_resolution: true` |
 | 外部チェック App | `args.externalChecks` で宣言した context を、その App の `integration_id` 束縛付きで required に含める |
@@ -136,6 +136,34 @@ workflow 集合の入力形式をカンマ区切り文字列から JSON 配列�
 workflow のジョブは、変更内容によっては起動しない。required に登録すると「Expected」のまま
 永久に埋まらず、その PR は恒久的にマージ不能になる。required 候補は「直近の merged PR
 すべてで実行されている context」に限る。
+
+### ai-review の provider 別チェックと coveredChecks
+
+本リポジトリの ai-review は `Fandhe-AI/actions` の `ai-review-multi.yml`（`@latest`）を呼ぶ。codex と
+antigravity が provider 専用の self-hosted ランナーでレビューし、集約ジョブ `ai-review / ai-review-gate`
+が両方の成功を `needs` で集約する。local LLM（`ai-review / local-llm / *`）は gate の外の参考レビューで、
+結果はマージ条件にしない。self-hosted の例外（review ジョブに閉じる）の適用条件は
+[Fandhe-AI/actions `ai-review/docs/runner-exception.md`](https://github.com/Fandhe-AI/actions/blob/main/ai-review/docs/runner-exception.md)
+を正とし、ここには書き写さない。
+
+- **必須にするのは `ai-review / ai-review-gate`（`integration_id` 15368）の 1 本だけ**（オーナー決定
+  2026-12-06・12-07）。provider 別の `ai-review / codex|antigravity|local-llm / *` は required に入れない。
+  provider の追加・削除は呼び出し先の変更だけで起き、列挙すると追随のたびに ruleset の PUT が要るため。
+  provider 別を足して G0 を通す運用には戻さない。
+- 「PR HEAD の全 context を required に載せる」（autoMerge G0）の例外は、この provider 別チェックだけである。
+  autoMerge で実行するときは `args.coveredChecks` で gate が代表するチェックとして宣言し、G0 の client-only
+  と checks 段の判定から外す（Fandhe-AI/agent-cli-skills#1126）。宣言（JSON はこのまま。`externalChecks` は
+  ruleset の `integration_id` が 15368 以外の context で、現在は Cursor Bugbot〔1210556〕のみ）:
+  `"externalChecks": [{"app": "cursor", "context": "Cursor Bugbot"}]` と
+  `"coveredChecks": [{"gate": {"app": "github-actions", "context": "ai-review / ai-review-gate"}, "covers": ["ai-review / codex / *", "ai-review / antigravity / *", "ai-review / local-llm / *"]}]`
+- 除外が効く条件: gate が required に App ID 束縛で載り、HEAD で success し、PR が `.github` を変えて
+  いないとき。どれかを満たさなければ従来どおり辞退する（fail-closed）。宣言の無い実行と、`coveredChecks`
+  を持たない版の implement-issue-tree でも止まる（スキルは `update-external.yml` の「エージェントスキルを
+  最新に更新」PR で入る）。
+- 除外の根拠は人の判断: gate が `needs` で代表するのは codex・antigravity で、local LLM は gate の外のため
+  マージ条件にしない。gate の `needs` の中身は呼び出し先（`ai-review-multi.yml@latest`）の版で変わり、G0 は
+  検出できない（残るリスクは `args-reference.md` の `coveredChecks` の R1・R2・R6）。その変更は
+  `Fandhe-AI/actions` 側のレビューと `multi-gate.test.mjs` で扱う。
 
 ## 一括更新後の検証（3 軸 + classic BP）
 
