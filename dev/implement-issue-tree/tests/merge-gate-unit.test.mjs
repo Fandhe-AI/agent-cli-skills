@@ -447,6 +447,92 @@ for (const bash of availableBashes()) {
     cases.forEach(([, r, rc, out], i) => assert.deepEqual(res[i], { rc, out }, J(r)))
   })
 
+  test(`${tag} mg_agg_pinned（第 3 引数あり）: pinPaths を持つ組は tree oid ではなく path の blob と全 pinPaths の oid（q<i>h・q<i>b）で残し、無い組は従来どおり。第 3 引数が無い・空なら従来と同じ`, () => {
+    const ent = (name, oid, type = 'blob') => ({ name, type, oid })
+    const T1 = '11'.repeat(20)
+    const T2 = '22'.repeat(20)
+    const O1 = '33'.repeat(20)
+    const O2 = '44'.repeat(20)
+    const tree = (oid, ...e) => ({ oid, entries: e })
+    const files = [ent('ci.yml', AGSHA), ent('g.yml', AGSHA2)]
+    const same = tree(T1, ...files)
+    const diff = tree(T2, ...files)
+    const o = (oid) => (oid === null ? null : { oid })
+    const pins = ['scripts/ci-gate.sh', '.github/actions/x/action.yml']
+    const pinCand = { path: CI_PATH, sha: AGSHA, suites: [5], pinPaths: pins }
+    const pinCand2 = { ...pinCand, path: '.github/workflows/g.yml', sha: AGSHA2 }
+    const plain = { path: '.github/workflows/g.yml', sha: AGSHA2, suites: [6] }
+    const okQ = { q0h: o(O1), q0b: o(O1), q1h: o(O2), q1b: o(O2) }
+    const resp = (head, base, q = okQ) => ({ data: { repository: { head, base, ...q } } })
+    const A = J(pins)
+    const cases = [
+      // 残る
+      [[pinCand], resp(diff, same), A, 0, J([pinCand])], // tree 不一致でも blob と pins が一致すれば残る
+      [[pinCand], resp(same, same), A, 0, J([pinCand])],
+      [[pinCand, plain], resp(diff, same), A, 0, J([pinCand])], // 混在・tree 不一致: plain は落ちる
+      [[pinCand, plain], resp(same, same, { ...okQ, q1b: o(O1) }), A, 0, J([plain])], // 混在・tree 一致・pin 不一致
+      [[pinCand, plain], resp(same, same), A, 0, J([pinCand, plain])],
+      [[pinCand, pinCand2], resp(diff, same), A, 0, J([pinCand, pinCand2])], // 同じ pins を共有する 2 組
+      // 落ちる
+      [[pinCand], resp(diff, same, { ...okQ, q1b: o(O1) }), A, 0, '[]'],
+      [[pinCand], resp(diff, same, { ...okQ, q1b: o(null) }), A, 0, '[]'],
+      [[pinCand], resp(diff, same, { ...okQ, q1h: o(null), q1b: o(null) }), A, 0, '[]'], // null 同士は一致にしない
+      [[pinCand], resp(diff, same, { ...okQ, q1h: o('x'), q1b: o('x') }), A, 0, '[]'],
+      [[pinCand], resp(diff, same, { ...okQ, q1h: o('AB'.repeat(20)), q1b: o('AB'.repeat(20)) }), A, 0, '[]'],
+      [[pinCand], resp(diff, same, { ...okQ, q1h: o('ab'.repeat(21)), q1b: o('ab'.repeat(21)) }), A, 0, '[]'],
+      [[pinCand], resp(diff, same, { q0h: o(O1), q0b: o(O1), q1h: o(O2) }), A, 0, '[]'], // q1b の別名が欠落
+      [[pinCand], resp(diff, same, { p0h: o(O1), p0b: o(O1), p1h: o(O2), p1b: o(O2) }), A, 0, '[]'], // cov の p 別名しか無い
+      [[pinCand], resp(diff, same), J([pins[0]]), 0, '[]'], // 要素の pin が第 3 引数に無い
+      [[pinCand], resp(diff, same, { ...okQ, qnullh: o(O2), qnullb: o(O2) }), J([pins[0]]), 0, '[]'], // 一覧に無い pin は添字 null の別名で通さない
+      [[pinCand], resp(diff, tree(T1, ent('ci.yml', AGSHA2))), A, 0, '[]'], // base の blob の sha 違い
+      [[pinCand], resp(tree(T2, ent('ci.yml', AGSHA2)), same), A, 0, '[]'], // HEAD の blob の sha 違い
+      [[pinCand], resp(tree(T2, ent('x.yml', AGSHA)), same), A, 0, '[]'], // path が entries に無い
+      [[pinCand], resp(tree(T2, ent('ci.yml', AGSHA, 'tree')), same), A, 0, '[]'],
+      [[{ ...pinCand, path: '.github/workflows/sub/ci.yml' }], resp(tree(T2, ent('sub', AGSHA)), tree(T1, ent('sub', AGSHA))), A, 0, '[]'],
+      [[pinCand], resp(null, null), A, 0, '[]'], // .github/workflows が無い
+      // 判定不能
+      [[pinCand], { errors: [{ message: 'x' }], data: { repository: { head: same, base: same, ...okQ } } }, A, 1, ''],
+      [[pinCand], { data: { repository: null } }, A, 1, ''],
+      [[pinCand], { data: { repository: { head: same, ...okQ } } }, A, 1, ''], // base の別名が無い
+      [[pinCand], resp('x', same), A, 1, ''],
+      [[pinCand], resp({ entries: 'x' }, same), A, 1, ''],
+      [[pinCand], resp({ oid: 5, entries: files }, same), A, 1, ''], // 全組が pinPaths ありでも head の形の崩れは判定不能
+      [[pinCand], resp(diff, same, { ...okQ, q0h: o(5) }), A, 1, ''],
+      [[pinCand], resp(diff, same, { ...okQ, q0h: 'x' }), A, 1, ''],
+      [[pinCand], resp(diff, same), '{}', 1, ''],
+      [[pinCand], resp(diff, same), '"x"', 1, ''],
+      ['x', resp(same, same), A, 1, ''],
+      [[{ ...pinCand, pinPaths: [] }], resp(same, same), A, 1, ''],
+      [[{ ...pinCand, pinPaths: 'x' }], resp(same, same), A, 1, ''],
+      [[{ ...pinCand, pinPaths: [1] }], resp(same, same), A, 1, ''],
+    ]
+    const rows = cases.map(([c, r, a]) => ['mg_agg_pinned', J(c), typeof r === 'string' ? r : J(r), a])
+    const res = table(bash, rows)
+    cases.forEach(([, r, , rc, out], i) => assert.deepEqual(res[i], { rc, out }, `${i}: ${J(r)}`))
+
+    // 第 3 引数が無い・空文字、および pinPaths の無い組だけ（非空の第 3 引数）は、2 引数と同じ出力
+    const legacy = [
+      [[pinCand], resp(diff, same)], // 2 引数では pinPaths の組も tree 不一致で落ちる
+      [[pinCand], resp(same, same)],
+      [[pinCand, plain], resp(same, same)],
+      [[plain], resp(diff, same)],
+      [[plain], resp(same, same)],
+      [[plain], resp(null, same)],
+      [[plain], resp('x', same)],
+      [[plain], { errors: [{ message: 'x' }] }],
+      ['x', resp(same, same)],
+    ]
+    const two = table(bash, legacy.map(([c, r]) => ['mg_agg_pinned', J(c), J(r)]))
+    assert.equal(two[0].out, '[]')
+    assert.equal(two[1].out, J([pinCand]))
+    const empty = table(bash, legacy.map(([c, r]) => ['mg_agg_pinned', J(c), J(r), '']))
+    assert.deepEqual(empty, two)
+    const plainOnly = legacy.filter(([c]) => !Array.isArray(c) || !c.some((x) => x.pinPaths))
+    const withAll = table(bash, plainOnly.map(([c, r]) => ['mg_agg_pinned', J(c), J(r), A]))
+    const twoPlain = table(bash, plainOnly.map(([c, r]) => ['mg_agg_pinned', J(c), J(r)]))
+    assert.deepEqual(withAll, twoPlain)
+  })
+
   test(`${tag} mg_agg_cands / mg_agg_pin_paths: 宣言の pinPaths を候補へ持ち、全パスの HEAD と base の oid が一致する組だけが残る（取れない・不一致・別名の欠落は除く）`, () => {
     const O1 = '33'.repeat(20)
     const O2 = '44'.repeat(20)
