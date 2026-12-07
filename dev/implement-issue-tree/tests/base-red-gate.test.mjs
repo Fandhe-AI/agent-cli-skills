@@ -10,6 +10,7 @@
 //     解除のログは base の sha と名前だけで PR 番号を書かない（指摘 4）。状態ファイルの記録（baseRedChecks）は status・strandedKind に関係なく読み、ラン開始時に base で不合格のものだけ控えに入れる（制限 1）。
 //     控えている間はマージ成功・CI の通過・実行中が 0 になる直前に base を再観測し、成功なら同じランで新規着手を再開する。再観測の回数は上限で有界（制限 2）。
 //     1 回の再観測は base の観測 1 回で控えている名前を全部判定する（件数の上限もチャンク分割もない。codex の指摘: 40 件の上限が解除漏れを生んだ）
+//   - 再観測の応答を待つ間に足された名前は、その応答では解かない（発行前の名前だけを突き合わせる。次の再観測が判定する。Issue #1156）
 //   - 結合: baseRedGate は既定 false の opt-in で、未指定・false なら観測も控えも保存済みの読み戻しもしない。マージ判定（merge-exec・merge-gate）には何も渡さない
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -598,6 +599,42 @@ test('結合 L2b: 合図が並行して 2 つ出ても、再観測は 1 回だ�
   assert.equal(signal.length >= 1, true)
   assert.equal(rechecks.length, 2, `signal の 1 回（2 つの合図が共有）+ drain の 1 回（${JSON.stringify(rechecks)}）`)
   assert.ok(!logs.some((l) => /控えを解除する/.test(l)))
+})
+
+test('releaseBaseRed: 発行前の控えの名前だけを突き合わせる。応答を待つ間に足した名前は、応答が成功を示しても解かない（Issue #1156）', () => {
+  const held = new Map([['audit deps', new Set([1002])]])
+  const names = [...held.keys()].sort()
+  held.set('lint', new Set([1004]))
+  const r = { verdictOf: new Map([['audit deps', 1], ['lint', 1]]) }
+  assert.deepEqual(m.releaseBaseRed(held, names, m.baseVerdictsFor(r, names)), ['audit deps'])
+  assert.ok(held.has('lint') && !held.has('audit deps'))
+})
+
+test('結合 R5（Issue #1156）: 再観測の応答を待つ間に別の PR が足した控えは、その応答では解かず、後の再観測（drain）で base の成功を観測して解く', async () => {
+  const base = newBase({ 'audit deps': 3, lint: 3 })
+  const { result, rechecks, logs } = await runTree({
+    parallel: 3, leaves: [2, 3, 4], base,
+    names: (n) => (n === 4 ? ['lint'] : ['audit deps']),
+    monitor: async (n, k) => {
+      if (n === 2) return k === 1 ? failingMonitor() : quit
+      if (n === 3) { for (let i = 0; i < 6; i += 1) await settle(); return ready }
+      if (k === 1) { for (let i = 0; i < 14; i += 1) await settle(); return failingMonitor({ failedChecks: ['lint'] }) }
+      return quit
+    },
+    // 1 回目の再観測の応答を待つ間に #4 の失敗が lint を足す。応答の直前に base が両方とも合格になる
+    recheck: async (count, b) => {
+      if (count !== 1) return
+      for (let i = 0; i < 60; i += 1) await settle()
+      b.verdicts = { 'audit deps': 1, lint: 1 }
+    },
+  })
+  assert.ok(rechecks.length >= 2, JSON.stringify(rechecks))
+  const releases = logs.filter((l) => /控えを解除する/.test(l))
+  assert.equal(releases.length, 2, JSON.stringify(releases))
+  assert.ok(releases[0].includes('audit deps') && !releases[0].includes('lint'), releases[0])
+  assert.ok(releases[1].includes('lint'), releases[1])
+  assert.deepEqual([...result.baseRed.released].sort(), ['audit deps', 'lint'])
+  assert.equal(result.baseRed.active, false)
 })
 
 test('結合 G1: baseRedGate が未指定または false なら、観測・開始時の確認・再観測のどれもしない。boolean 以外はエラー', async () => {

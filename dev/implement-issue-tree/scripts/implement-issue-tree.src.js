@@ -7844,6 +7844,7 @@ function recheckBaseRed(source, issue, pr) {
   if (!baseRedRecheckAllowed(source, baseRedRecheckUsed, baseRedDrainDone)) return Promise.resolve(false)
   if (source === 'drain') baseRedDrainDone = true
   else baseRedRecheckUsed += 1
+  // 突き合わせるのは発行前の控えの名前だけ。待つ間に足された名前は次の再観測が判定する（根拠は automerge-design.md の「解除と再観測」）
   const names = [...baseRedHeld.keys()].sort()
   // 合図の PR がなければ（drain）、控えている PR のうち最小の番号とその issue
   const anchorPr = pr ?? Math.min(...baseRedHold.prs)
