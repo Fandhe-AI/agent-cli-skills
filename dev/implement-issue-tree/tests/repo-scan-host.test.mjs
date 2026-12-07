@@ -21,10 +21,10 @@ const NONCE = 'n0nce'
 // --- observedExternalApps（純粋関数） ---
 
 const REPO = 'o/r'
-const good = (over = {}, nonce = NONCE) => makeEnvelope(nonce, { apps: ['codecov', 'cursor'], dropped: 0, errs: 0, inputSha256: repoScanInputSha256('external-checks', REPO), prs: 3, ...over })
+const good = (over = {}, nonce = NONCE) => makeEnvelope(nonce, { apps: ['codecov', 'example-app'], dropped: 0, errs: 0, inputSha256: repoScanInputSha256('external-checks', REPO), prs: 3, ...over })
 
 test('observedExternalApps: 正しい封筒は apps と errs を返す（空の apps も可）', () => {
-  assert.deepEqual(D.observedExternalApps(good(), NONCE, REPO), { apps: ['codecov', 'cursor'], errs: 0 })
+  assert.deepEqual(D.observedExternalApps(good(), NONCE, REPO), { apps: ['codecov', 'example-app'], errs: 0 })
   assert.deepEqual(D.observedExternalApps(good({ apps: [], errs: 2, prs: 0 }), NONCE, REPO), { apps: [], errs: 2 })
 })
 
@@ -33,24 +33,24 @@ test('observedExternalApps: 封筒の欠落・nonce・sha256・入力の束縛�
   const bad = [
     ['null', null],
     ['文字列', 'x'],
-    ['平らな旧形式', { apps: ['cursor'] }],
+    ['平らな旧形式', { apps: ['example-app'] }],
     ['sha256 なし', { nonce: env.nonce, payload: env.payload }],
     ['nonce 違い', good({}, 'other')],
     ['sha256 違い', { ...env, sha256: '0'.repeat(64) }],
-    ['payload の書き換え（sha256 が合わない）', { ...env, payload: { ...env.payload, apps: ['cursor'] } }],
+    ['payload の書き換え（sha256 が合わない）', { ...env, payload: { ...env.payload, apps: ['example-app'] } }],
     ['別の repo の入力', good({ inputSha256: repoScanInputSha256('external-checks', 'Fandhe-AI/x') })],
     ['別のモードの入力', good({ inputSha256: repoScanInputSha256('skip-labels', REPO) })],
     ['repo を空にした入力（カレントのリポジトリを走査した旧形）', good({ inputSha256: repoScanInputSha256('external-checks', '') })],
-    ['slug に大文字', good({ apps: ['Cursor'] })],
+    ['slug に大文字', good({ apps: ['Example'] })],
     ['slug に空白', good({ apps: ['a b'] })],
     ['slug にシェルの特殊文字', good({ apps: ['a;b'] })],
     ['slug が 65 文字', good({ apps: ['a'.repeat(65)] })],
     ['slug がハイフン始まり', good({ apps: ['-a'] })],
     ['slug が文字列でない', good({ apps: [1] })],
-    ['昇順でない', good({ apps: ['cursor', 'codecov'] })],
-    ['重複', good({ apps: ['cursor', 'cursor'] })],
+    ['昇順でない', good({ apps: ['example-app', 'codecov'] })],
+    ['重複', good({ apps: ['example-app', 'example-app'] })],
     ['101 件', good({ apps: Array.from({ length: 101 }, (_, k) => `a${String(k).padStart(3, '0')}`) })],
-    ['apps が配列でない', good({ apps: 'cursor' })],
+    ['apps が配列でない', good({ apps: 'example-app' })],
     ['errs が負', good({ errs: -1 })],
     ['errs が整数でない', good({ errs: 1.5 })],
     ['errs が無い', (() => { const p = { ...good().payload }; delete p.errs; return makeEnvelope(NONCE, p) })()],
@@ -85,28 +85,28 @@ test('repoScanInputSha256 / repoScanCommand: ホストの定義がスクリプ�
 test('detect:external-checks: 封筒が通れば observed として返却値に載る', async () => {
   const { result, calls, logs } = await runScript({
     args: ARGS(),
-    override: (label, _opts, prompt) => (label === 'detect:external-checks' ? externalChecksReply(prompt, { apps: ['cursor'], prs: 3 }) : undefined),
+    override: (label, _opts, prompt) => (label === 'detect:external-checks' ? externalChecksReply(prompt, { apps: ['example-app'], prs: 3 }) : undefined),
   })
-  assert.deepEqual(result.externalChecksObserved, ['cursor'])
+  assert.deepEqual(result.externalChecksObserved, ['example-app'])
   assert.equal(result.externalChecksConfirmed, false, '観測は参考値で、構成の確定にはならない')
   assert.equal(calls.filter((c) => c.opts.label === 'detect:external-checks').length, 1, '再試行しない（旧版と同じ 1 回）')
   assert.ok(!logs.some((m) => m.includes('観測を採用しない')))
 })
 
 // Issue #806: 観測が判断に載るのは未確定時の停止理由だけ。明示時と dryRun では起動しない（観測で App が見つかる応答を置いても呼ばれないことで確かめる）
-const cursorObserved = (label, _opts, prompt) => (label === 'detect:external-checks' ? externalChecksReply(prompt, { apps: ['cursor'] }) : undefined)
+const exampleAppObserved = (label, _opts, prompt) => (label === 'detect:external-checks' ? externalChecksReply(prompt, { apps: ['example-app'] }) : undefined)
 const detectCalls = (calls) => calls.filter((c) => c.opts.label === 'detect:external-checks').length
 
 test('detect:external-checks: 未指定なら起動し、停止理由の文言に観測した apps が入る', async () => {
-  const { calls, logs } = await runScript({ args: ARGS(), override: cursorObserved })
+  const { calls, logs } = await runScript({ args: ARGS(), override: exampleAppObserved })
   assert.equal(detectCalls(calls), 1)
-  assert.ok(logs.some((m) => m.includes('明示されていないため自動マージを停止した') && m.includes('観測結果は参考値: cursor。')), '停止理由に apps')
+  assert.ok(logs.some((m) => m.includes('明示されていないため自動マージを停止した') && m.includes('観測結果は参考値: example-app。')), '停止理由に apps')
 })
 
 test('detect:external-checks: externalChecks を明示（[] を含む）したランでは起動しない。返却値・ログは未観測の形', async () => {
-  for (const externalChecks of [[], [{ app: 'cursor', context: 'Cursor Review' }], ['codecov']]) {
+  for (const externalChecks of [[], [{ app: 'example-app', context: 'Example Review' }], ['codecov']]) {
     const name = JSON.stringify(externalChecks)
-    const { result, calls, logs } = await runScript({ args: ARGS({ externalChecks }), override: cursorObserved })
+    const { result, calls, logs } = await runScript({ args: ARGS({ externalChecks }), override: exampleAppObserved })
     assert.equal(detectCalls(calls), 0, name)
     assert.deepEqual(result.externalChecksObserved, [], name)
     assert.equal(result.externalChecksConfirmed, true, name)
@@ -119,7 +119,7 @@ test('detect:external-checks: externalChecks を明示（[] を含む）した�
 test('detect:external-checks: dryRun では起動せず、見積りの返却は観測の有無で変わらない', async () => {
   for (const extra of [{}, { externalChecks: [] }]) {
     const name = JSON.stringify(extra)
-    const { result, calls, logs } = await runScript({ args: ARGS({ dryRun: true, ...extra }), override: cursorObserved })
+    const { result, calls, logs } = await runScript({ args: ARGS({ dryRun: true, ...extra }), override: exampleAppObserved })
     assert.equal(result.dryRun, true, name)
     assert.equal(detectCalls(calls), 0, name)
     assert.ok(!Object.keys(result).some((k) => k.startsWith('externalChecks')), `${name}: 見積りの返却に観測を載せない`)
@@ -129,7 +129,7 @@ test('detect:external-checks: dryRun では起動せず、見積りの返却は�
 
 test('detect:external-checks: 封筒が通らなければ apps: [] で続行し、警告を出す（再試行も throw もしない）', async () => {
   for (const [name, mk] of [
-    ['旧形式の平らな応答', () => ({ apps: ['cursor'] })],
+    ['旧形式の平らな応答', () => ({ apps: ['example-app'] })],
     ['null', () => null],
     ['nonce 違い', (prompt) => makeEnvelope('stale', externalChecksReply(prompt).payload)],
     ['入力の束縛が違う（別の repo）', (prompt) => externalChecksReply(prompt, { inputSha256: repoScanInputSha256('external-checks', 'Fandhe-AI/other') })],
@@ -145,9 +145,9 @@ test('detect:external-checks: 封筒が通らなければ apps: [] で続行し�
 test('detect:external-checks: gh の失敗があった封筒は取れた分で続行し、失敗の件数を警告する', async () => {
   const { result, logs } = await runScript({
     args: ARGS(),
-    override: (label, _opts, prompt) => (label === 'detect:external-checks' ? externalChecksReply(prompt, { apps: ['cursor'], errs: 2 }) : undefined),
+    override: (label, _opts, prompt) => (label === 'detect:external-checks' ? externalChecksReply(prompt, { apps: ['example-app'], errs: 2 }) : undefined),
   })
-  assert.deepEqual(result.externalChecksObserved, ['cursor'])
+  assert.deepEqual(result.externalChecksObserved, ['example-app'])
   assert.ok(logs.some((m) => m.includes('gh の失敗が 2 件')))
 })
 
@@ -178,7 +178,7 @@ test('args.repo 未指定: 観測・対象外ラベルの起動行の --repo と
     leaves: [2, 3],
     override: (label, _opts, prompt) => {
       if (label === 'plan:issue-tree') return treeReplyWithRepo(prompt, [2, 3], treeRepo)
-      if (label === 'detect:external-checks') return externalChecksReply(prompt, { apps: ['cursor'] })
+      if (label === 'detect:external-checks') return externalChecksReply(prompt, { apps: ['example-app'] })
       if (label === 'plan:skip-labels') return skipLabelsReply(prompt, { entries: [{ i: 1, numbers: [3] }] })
       return undefined
     },
@@ -191,7 +191,7 @@ test('args.repo 未指定: 観測・対象外ラベルの起動行の --repo と
     assert.match(c.prompt, / --repo Fandhe-AI\/tree-repo( |$)/m)
   }
   // 応答は起動行の repo で作った封筒なので、ホストの期待値（scanRepo から計算）と一致して採用される
-  assert.deepEqual(result.externalChecksObserved, ['cursor'])
+  assert.deepEqual(result.externalChecksObserved, ['example-app'])
   assert.deepEqual(result.skippedLabels.matched, [3])
   // args.repo の束縛先（base-merge・merge-gate・fetch-tree の --repo）にはツリーの repo を入れない
   const others = calls.filter((c) => !scans.includes(c))
@@ -206,7 +206,7 @@ test('args.repo 未指定: 別の repo（空の repo を含む）で作った封
       override: (label, _opts, prompt) => {
         if (label !== 'detect:external-checks' && !label.startsWith('plan:skip-labels')) return undefined
         const c = parseRepoScanCommand(prompt)
-        if (label === 'detect:external-checks') return makeEnvelope(c.nonce, { apps: ['cursor'], dropped: 0, errs: 0, inputSha256: repoScanInputSha256('external-checks', bad), prs: 3 })
+        if (label === 'detect:external-checks') return makeEnvelope(c.nonce, { apps: ['example-app'], dropped: 0, errs: 0, inputSha256: repoScanInputSha256('external-checks', bad), prs: 3 })
         if (label.startsWith('plan:skip-labels')) return makeEnvelope(c.nonce, { absent: [], entries: [{ i: 1, numbers: [] }], failed: [], inputSha256: skipLabelsInputSha256(bad, c.numbers, c.labels) })
         return undefined
       },
@@ -254,12 +254,12 @@ function runRealScan(bash, stub, prompt) {
 
 for (const bash of availableBashes()) {
   test(`[${bash}] 実スクリプト結合: 外部チェック観測（check-runs の App）がホストの照合を通って observed になる`, { skip: !toolExists('jq') && 'jq が無い' }, async () => {
-    const stub = makeGhRepoScanStub({ prs: [{ headRefOid: 'a'.repeat(40) }], checkRuns: { ['a'.repeat(40)]: checkRuns(['cursor', 'github-actions', 'codecov']) } })
+    const stub = makeGhRepoScanStub({ prs: [{ headRefOid: 'a'.repeat(40) }], checkRuns: { ['a'.repeat(40)]: checkRuns(['example-app', 'github-actions', 'codecov']) } })
     const { result, logs } = await runScript({
       args: ARGS(),
       override: (label, _opts, prompt) => (label === 'detect:external-checks' ? runRealScan(bash, stub, prompt) : undefined),
     })
-    assert.deepEqual(result.externalChecksObserved, ['codecov', 'cursor'])
+    assert.deepEqual(result.externalChecksObserved, ['codecov', 'example-app'])
     assert.ok(!logs.some((m) => m.includes('観測を採用しない')))
   })
 

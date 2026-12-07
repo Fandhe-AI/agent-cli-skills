@@ -116,8 +116,8 @@ test('parseExternalChecks: [] は「外部チェックなし」の人間によ�
 })
 
 test('parseExternalChecks: app + context（単数）を contexts 配列へ正規化する', () => {
-  assert.deepEqual(parseExternalChecks([{ app: 'cursor', context: 'Cursor Review' }]), [
-    { app: 'cursor', contexts: ['Cursor Review'] },
+  assert.deepEqual(parseExternalChecks([{ app: 'example-app', context: 'Example Review' }]), [
+    { app: 'example-app', contexts: ['Example Review'] },
   ])
 })
 
@@ -130,35 +130,35 @@ test('parseExternalChecks: app + contexts（複数）は重複排除して保持
 test('parseExternalChecks: 同一 slug の分割宣言は contexts を統合する', () => {
   assert.deepEqual(
     parseExternalChecks([
-      { app: 'cursor', context: 'Cursor Review' },
-      { app: 'cursor', contexts: ['Cursor Review', 'other-check'] },
+      { app: 'example-app', context: 'Example Review' },
+      { app: 'example-app', contexts: ['Example Review', 'other-check'] },
     ]),
-    [{ app: 'cursor', contexts: ['Cursor Review', 'other-check'] }],
+    [{ app: 'example-app', contexts: ['Example Review', 'other-check'] }],
   )
 })
 
 test('parseExternalChecks: 旧形式（slug のみ）は contexts: [] の fail-closed 入力として受理する', () => {
   // contexts: [] は externalChecksContextsConfirmed を満たさず、クライアント側自動マージを開かない。
-  assert.deepEqual(parseExternalChecks(['cursor']), [{ app: 'cursor', contexts: [] }])
+  assert.deepEqual(parseExternalChecks(['example-app']), [{ app: 'example-app', contexts: [] }])
 })
 
 test('parseExternalChecks: 形式不正はフォールバックせず throw する（fail-closed）', () => {
   // 非配列
-  assert.throws(() => parseExternalChecks('cursor'), /配列で指定/)
+  assert.throws(() => parseExternalChecks('example-app'), /配列で指定/)
   // 不正 slug（大文字・記号・39 文字超）
-  assert.throws(() => parseExternalChecks([{ app: 'Cursor!', context: 'x' }]), /App slug/)
+  assert.throws(() => parseExternalChecks([{ app: 'Example!', context: 'x' }]), /App slug/)
   assert.throws(() => parseExternalChecks([{ app: 'a'.repeat(40), context: 'x' }]), /App slug/)
   // context / contexts の同時指定（どちらを正とするか判別できない）
   assert.throws(
-    () => parseExternalChecks([{ app: 'cursor', context: 'a', contexts: ['b'] }]),
+    () => parseExternalChecks([{ app: 'example-app', context: 'a', contexts: ['b'] }]),
     /同時指定しない/,
   )
   // context の形式不正（制御文字・前後空白・空文字）
-  assert.throws(() => parseExternalChecks([{ app: 'cursor', context: 'a\nb' }]), /context/)
-  assert.throws(() => parseExternalChecks([{ app: 'cursor', context: ' padded ' }]), /context/)
-  assert.throws(() => parseExternalChecks([{ app: 'cursor', context: '' }]), /context/)
+  assert.throws(() => parseExternalChecks([{ app: 'example-app', context: 'a\nb' }]), /context/)
+  assert.throws(() => parseExternalChecks([{ app: 'example-app', context: ' padded ' }]), /context/)
+  assert.throws(() => parseExternalChecks([{ app: 'example-app', context: '' }]), /context/)
   // contexts が文字列配列でない
-  assert.throws(() => parseExternalChecks([{ app: 'cursor', contexts: 'a' }]), /文字列配列/)
+  assert.throws(() => parseExternalChecks([{ app: 'example-app', contexts: 'a' }]), /文字列配列/)
   // 要素の型不正
   assert.throws(() => parseExternalChecks([42]), /旧形式の slug 文字列/)
   // 要素数上限（fail-closed の DoS ガード）
@@ -171,11 +171,11 @@ test('parseExternalChecks: 形式不正はフォールバックせず throw す�
 
 test('mergeExecutePrompt: allowMerge=true かつ contexts 空の宣言が混入したら throw する（多層防御ガード）', () => {
   assert.throws(
-    () => mergeExecutePrompt(item, impl, true, [{ app: 'cursor', contexts: [] }]),
+    () => mergeExecutePrompt(item, impl, true, [{ app: 'example-app', contexts: [] }]),
     /externalChecksContextsConfirmed/,
   )
   // 回復専用経路（allowMerge=false）は新規マージを出力しないため、同じ入力でも throw しない。
-  assert.doesNotThrow(() => mergeExecutePrompt(item, impl, false, [{ app: 'cursor', contexts: [] }]))
+  assert.doesNotThrow(() => mergeExecutePrompt(item, impl, false, [{ app: 'example-app', contexts: [] }]))
 })
 
 test('mergeExecutePrompt: 回復専用経路（allowMerge=false）はマージ実行コマンド形も検証スクリプトの起動も含まない', () => {
@@ -192,12 +192,12 @@ test('mergeExecutePrompt: 回復専用経路（allowMerge=false）はマージ�
 // 第 6 弾（#603）: G0・チェック・未解決スレッド・mergeable・外部チェックの検証はプロンプトの gh / jq ではなくスクリプトが行う。
 // 判定の中身（bypass_actors・integration_id・client-only など）は merge-gate-unit.test.mjs / merge-gate.test.mjs が検査する。
 test('mergeExecutePrompt: 新規マージ経路（allowMerge=true）は検証スクリプトの起動とマージのコマンド形を含み、gh api / jq の検証手順を含まない', () => {
-  const entries = [{ app: 'cursor', contexts: ['Cursor Review'] }]
+  const entries = [{ app: 'example-app', contexts: ['Example Review'] }]
   const prompt = mergeExecutePrompt(item, impl, true, entries, '', 'noncex1')
   // 手順 3 のコマンド形（--match-head-commit による TOCTOU 防止付き squash merge）。
   assert.ok(prompt.includes(MERGE_COMMAND))
   // 手順 2 のスクリプト起動（run-verified.sh 経由・nonce・PR・base・外部チェックの宣言）。
-  assert.match(prompt, /bash '[^']+\/scripts\/run-verified\.sh' \S+ merge-gate\.sh --nonce noncex1 --pr 123 --base \S+ --external '\[\{"app":"cursor","contexts":\["Cursor Review"\]\}\]'/)
+  assert.match(prompt, /bash '[^']+\/scripts\/run-verified\.sh' \S+ merge-gate\.sh --nonce noncex1 --pr 123 --base \S+ --external '\[\{"app":"example-app","contexts":\["Example Review"\]\}\]'/)
   // ok 以外は verdict をそのまま reason にして辞退し、ok のときだけ payload.headSha でマージへ進む。
   assert.ok(prompt.includes('payload.verdict が ok 以外ならマージせず'))
   assert.ok(prompt.includes('ok のときだけ手順 3 へ進む'))
@@ -234,7 +234,7 @@ test('G0 は strict 適用を要件にしない（並列ランを止めるため
 
 test('mergeExecutePrompt: 複数 App 宣言は --external の JSON 1 つにそのまま束縛され、context の引用符も壊れない', () => {
   const entries = [
-    { app: 'cursor', contexts: ['Cursor Review'] },
+    { app: 'example-app', contexts: ['Example Review'] },
     { app: 'sonarqubecloud', contexts: ['SonarQubeCloud Code Analysis', "it's a 'quote' check"] },
     { app: 'my-check-app', contexts: ['my check'] },
   ]
@@ -528,7 +528,7 @@ test('fixPrompt: pushAfterFix=false（Review ループ）は resolveReviewThread
 
 test('monitorPrompt / mergeExecutePrompt / mergeVerifyPrompt は resolve 実行指示を含まない（実行主体は fix のみ）', () => {
   const monitor = monitorPrompt(item, impl, [], true, true)
-  const execAllow = mergeExecutePrompt(item, impl, true, [{ app: 'cursor', contexts: ['Cursor Review'] }])
+  const execAllow = mergeExecutePrompt(item, impl, true, [{ app: 'example-app', contexts: ['Example Review'] }])
   const execRecover = mergeExecutePrompt(item, impl, false, [])
   const verify = mergeVerifyPrompt(item, impl)
   for (const [name, prompt] of [

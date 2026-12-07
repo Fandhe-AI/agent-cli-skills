@@ -563,7 +563,7 @@ test('mergePrNumberOf（MEDIUM-8）: src の実物の mergeExecutePrompt（allow
   const sliced = join(dir, 'defs.mjs')
   writeFileSync(sliced, `${src.slice(0, src.lastIndexOf('\n', at))}\nexport { mergeExecutePrompt }\n`)
   const { mergeExecutePrompt } = await import(pathToFileURL(sliced).href)
-  const entries = [{ app: 'cursor', contexts: ['Cursor Review'] }]
+  const entries = [{ app: 'example-app', contexts: ['Example Review'] }]
   for (const [pr, issue] of [[123, 42], [7, 7], [1, 999]]) {
     assert.equal(mergePrNumberOf(mergeExecutePrompt({ number: issue }, { prNumber: pr }, true, entries, 'a'.repeat(40), 'n1')), pr, `PR ${pr}`)
     assert.equal(mergePrNumberOf(mergeExecutePrompt({ number: issue }, { prNumber: pr }, false, [])), null, `PR ${pr}（回復専用）`)

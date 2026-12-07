@@ -194,7 +194,7 @@ const ALLOW = [
   // 全体走査でも -a の無い承認でない review は止めない
   'gh pr review 5 -b "see $(git rev-parse HEAD)" -c',
   // 既存の許可（スレッドの対応報告・催促コメント）
-  'gh pr comment 5 --body "@cursor review"',
+  'gh pr comment 5 --body "@example-app review"',
 ]
 
 for (const bash of BASHES) {

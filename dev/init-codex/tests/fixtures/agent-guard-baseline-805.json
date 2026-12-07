@@ -2471,7 +2471,7 @@
       "deny merge-guard",
       "deny merge-guard"
     ],
-    "gh pr comment 5 --body \"@cursor review\"": [
+    "gh pr comment 5 --body \"@example-app review\"": [
       "allow",
       "allow",
       "allow"

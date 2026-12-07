@@ -111,10 +111,10 @@ for (const bash of availableBashes()) {
   })
 
   t('snapshot_page: 列挙値を小文字にし、app は databaseId と slug を REST 形の app へ写す', () => {
-    const [r] = table(bash, [page({ contexts: { nodes: [ctxRun(7, 'build', 'COMPLETED', 'SUCCESS', { databaseId: 1210556, slug: 'cursor' }), ctxStatus('ci/x', 'SUCCESS')] } })])
+    const [r] = table(bash, [page({ contexts: { nodes: [ctxRun(7, 'build', 'COMPLETED', 'SUCCESS', { databaseId: 4242, slug: 'example-app' }), ctxStatus('ci/x', 'SUCCESS')] } })])
     assert.equal(r.rc, 0, r.out)
     const p = JSON.parse(r.out)
-    assert.deepEqual(p.runs, [{ id: 7, name: 'build', status: 'completed', conclusion: 'success', app: { id: 1210556, slug: 'cursor' }, check_suite: { id: null } }])
+    assert.deepEqual(p.runs, [{ id: 7, name: 'build', status: 'completed', conclusion: 'success', app: { id: 4242, slug: 'example-app' }, check_suite: { id: null } }])
     assert.deepEqual(p.sts.map((s) => [s.id, s.context, s.state]), [[null, 'ci/x', 'success']])
     assert.deepEqual({ s: p.state, h: p.head, m: p.mergeable, b: p.bound }, { s: 'OPEN', h: HEAD, m: 'MERGEABLE', b: 1 })
   })
@@ -178,24 +178,24 @@ for (const bash of availableBashes()) {
 
   t('snapshot_reviews_counts: Bot の login が slug か slug[bot] で HEAD のレビューだけを状態別に数える（User の同名・別 commit・別 App は数えない）', () => {
     const nodes = [
-      reviewNode('cursor', 'Bot', 'COMMENTED'),
-      reviewNode('cursor[bot]', 'Bot', 'APPROVED'),
-      reviewNode('cursor', 'Bot', 'CHANGES_REQUESTED'),
-      reviewNode('cursor', 'Bot', 'DISMISSED'),
-      reviewNode('cursor', 'Bot', 'PENDING'),
-      reviewNode('cursor', 'User', 'APPROVED'), // 同名の人間は数えない
-      reviewNode('cursor', 'Bot', 'APPROVED', 'b2'.repeat(20)), // 古い commit
+      reviewNode('example-app', 'Bot', 'COMMENTED'),
+      reviewNode('example-app[bot]', 'Bot', 'APPROVED'),
+      reviewNode('example-app', 'Bot', 'CHANGES_REQUESTED'),
+      reviewNode('example-app', 'Bot', 'DISMISSED'),
+      reviewNode('example-app', 'Bot', 'PENDING'),
+      reviewNode('example-app', 'User', 'APPROVED'), // 同名の人間は数えない
+      reviewNode('example-app', 'Bot', 'APPROVED', 'b2'.repeat(20)), // 古い commit
       reviewNode('github-actions', 'Bot', 'APPROVED'), // 別の App
-      reviewNode('cursor-extra', 'Bot', 'APPROVED'), // 前方一致は数えない
+      reviewNode('example-app-extra', 'Bot', 'APPROVED'), // 前方一致は数えない
     ]
     const [pg] = table(bash, [page({ reviews: { nodes } })])
     assert.equal(pg.rc, 0, pg.out)
     const reviews = JSON.parse(pg.out).reviews
     const rows = [
-      ['snapshot_reviews_counts', ['cursor', HEAD], reviews],
+      ['snapshot_reviews_counts', ['example-app', HEAD], reviews],
       ['snapshot_reviews_counts', ['nobody', HEAD], reviews],
-      ['snapshot_reviews_counts', ['cursor', HEAD], []],
-      ['snapshot_reviews_counts', ['cursor', HEAD], '{"x":1}'],
+      ['snapshot_reviews_counts', ['example-app', HEAD], []],
+      ['snapshot_reviews_counts', ['example-app', HEAD], '{"x":1}'],
     ]
     const [a, b, c, d] = table(bash, rows)
     assert.deepEqual([a.rc, a.out], [0, '4 1 1 1 1 1'], '総数は DISMISSED を除く。APPROVED 1・CHANGES_REQUESTED 1・COMMENTED 1・PENDING 1・DISMISSED 1')
@@ -205,9 +205,9 @@ for (const bash of availableBashes()) {
   })
 
   t('snapshot_reviews_counts: author が null（削除されたユーザー）でも落ちず数えない', () => {
-    const [pg] = table(bash, [page({ reviews: { nodes: [{ author: null, state: 'COMMENTED', commit: { oid: HEAD } }, { author: { __typename: 'Bot', login: 'cursor' }, state: 'COMMENTED', commit: null }] } })])
+    const [pg] = table(bash, [page({ reviews: { nodes: [{ author: null, state: 'COMMENTED', commit: { oid: HEAD } }, { author: { __typename: 'Bot', login: 'example-app' }, state: 'COMMENTED', commit: null }] } })])
     assert.equal(pg.rc, 0, pg.out)
-    const [r] = table(bash, [['snapshot_reviews_counts', ['cursor', HEAD], JSON.parse(pg.out).reviews]])
+    const [r] = table(bash, [['snapshot_reviews_counts', ['example-app', HEAD], JSON.parse(pg.out).reviews]])
     assert.equal(r.out, '0 0 0 0 0 0')
   })
 
@@ -221,22 +221,22 @@ for (const bash of availableBashes()) {
 
   t('snapshot_review_states: Bot の login が slug か slug[bot] で HEAD のレビューの state を、DISMISSED も含めて生のまま配列で返す（User の同名・別 commit・別 App は除く。配列でなければ return 1）', () => {
     const nodes = [
-      reviewNode('cursor', 'Bot', 'COMMENTED'),
-      reviewNode('cursor[bot]', 'Bot', 'APPROVED'),
-      reviewNode('cursor', 'Bot', 'DISMISSED'),
-      reviewNode('cursor', 'User', 'CHANGES_REQUESTED'),
-      reviewNode('cursor', 'Bot', 'CHANGES_REQUESTED', 'b2'.repeat(20)),
-      reviewNode('cursor-extra', 'Bot', 'CHANGES_REQUESTED'),
+      reviewNode('example-app', 'Bot', 'COMMENTED'),
+      reviewNode('example-app[bot]', 'Bot', 'APPROVED'),
+      reviewNode('example-app', 'Bot', 'DISMISSED'),
+      reviewNode('example-app', 'User', 'CHANGES_REQUESTED'),
+      reviewNode('example-app', 'Bot', 'CHANGES_REQUESTED', 'b2'.repeat(20)),
+      reviewNode('example-app-extra', 'Bot', 'CHANGES_REQUESTED'),
       reviewNode('github-actions', 'Bot', 'APPROVED'),
     ]
     const [pg] = table(bash, [page({ reviews: { nodes } })])
     assert.equal(pg.rc, 0, pg.out)
     const reviews = JSON.parse(pg.out).reviews
     const [a, b, c, d] = table(bash, [
-      ['snapshot_review_states', ['cursor', HEAD], reviews],
+      ['snapshot_review_states', ['example-app', HEAD], reviews],
       ['snapshot_review_states', ['nobody', HEAD], reviews],
-      ['snapshot_review_states', ['cursor', HEAD], []],
-      ['snapshot_review_states', ['cursor', HEAD], '{"x":1}'],
+      ['snapshot_review_states', ['example-app', HEAD], []],
+      ['snapshot_review_states', ['example-app', HEAD], '{"x":1}'],
     ])
     assert.deepEqual([a.rc, JSON.parse(a.out)], [0, ['COMMENTED', 'APPROVED', 'DISMISSED']])
     assert.deepEqual([b.rc, b.out], [0, '[]'])
@@ -246,15 +246,15 @@ for (const bash of availableBashes()) {
 
   t('snapshot_app_runs_counts: app.slug が一致する check-run だけを (conclusion // status) で 合計・合格・未完了・不合格 に数える（重複は畳まない）', () => {
     const [pg] = table(bash, [page({ contexts: { nodes: [
-      ctxRun(1, 'a', 'COMPLETED', 'SUCCESS', { databaseId: 1, slug: 'cursor' }),
-      ctxRun(2, 'a', 'COMPLETED', 'CANCELLED', { databaseId: 1, slug: 'cursor' }),
-      ctxRun(3, 'b', 'IN_PROGRESS', null, { databaseId: 1, slug: 'cursor' }),
+      ctxRun(1, 'a', 'COMPLETED', 'SUCCESS', { databaseId: 1, slug: 'example-app' }),
+      ctxRun(2, 'a', 'COMPLETED', 'CANCELLED', { databaseId: 1, slug: 'example-app' }),
+      ctxRun(3, 'b', 'IN_PROGRESS', null, { databaseId: 1, slug: 'example-app' }),
       ctxRun(4, 'c', 'COMPLETED', 'NEUTRAL', { databaseId: 2, slug: 'other' }),
       ctxRun(5, 'd', 'COMPLETED', 'SUCCESS', null),
     ] }, reviews: { nodes: [] }, threads: { nodes: [] } })])
     assert.equal(pg.rc, 0, pg.out)
     const runs = JSON.parse(pg.out).runs
-    const [a, b, c] = table(bash, [['snapshot_app_runs_counts', ['cursor'], runs], ['snapshot_app_runs_counts', ['none'], runs], ['snapshot_app_runs_counts', ['cursor'], '"x"']])
+    const [a, b, c] = table(bash, [['snapshot_app_runs_counts', ['example-app'], runs], ['snapshot_app_runs_counts', ['none'], runs], ['snapshot_app_runs_counts', ['example-app'], '"x"']])
     assert.deepEqual([a.rc, a.out], [0, '3 1 1 1'])
     assert.deepEqual([b.rc, b.out], [0, '0 0 0 0'])
     assert.equal(c.rc, 1)
