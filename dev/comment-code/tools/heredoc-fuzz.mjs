@@ -143,7 +143,7 @@ const QCORE = [
   // 関数定義の中の case（状態機械は case と読まず、パターンの ) で $( を閉じ損ねる）
   [["x=\"$(function f { case $v in a) echo 'a"], ["';; esac; }; f)\""]], [['x="$(function f { case $v in a) echo "a'], ['";; esac; }; f)"']],
 ]
-// 状態機械と openq が同じ向きに誤り得る行（bash はコメントと読む #・$' の後ろの語頭の #・$( の直後の #）と、その対照。
+// openq が誤り得る行（bash はコメントと読む ;# 等の #・$( の直後の #・$' の後ろの語頭の #。$' の行は状態機械も同じ向きに誤る）と、その対照。
 const ADV = [
   "echo a;# don't", "echo a&# it's", "x=1;# it's", "echo $'a' # it's", "echo $'a\\'b' # it's", 'echo "a" #it\'s', "echo a#b'c'",
   "echo ${x#*'a'}", "echo \\# it's'", "(echo a)# it's", "echo it's'", "echo \"it's\" # don't", "echo $'it\\'s'", "echo 'a'\\''b'",

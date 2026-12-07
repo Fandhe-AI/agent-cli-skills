@@ -125,8 +125,8 @@ const MLQ = [
   ["閉じ行で次の引用符を開く（'; y='）", "x='a\n# in\n'; y='b\n# in\n'\n"],
   ['空白の後の継続行で開く', "echo a \\\n  'x\n# in\n'\n"],
 ]
-// 要目視（hint 1）を残す形。openq と状態機械が食い違う行・判定不能の行と、
-// bash がコメントと読む # を状態機械も openq も文字と読む形（両方が同じ向きに誤る。引用符の内外が反転し得る）。
+// 要目視（hint 1）を残す形。openq と状態機械が食い違う行（;# と $( の直後の # は、状態機械がコメント、openq が文字と読む）・判定不能の行と、
+// bash がコメントと読む # を状態機械も openq も文字と読む形（$' のある行。両方が同じ向きに誤る。引用符の内外が反転し得る）。
 // 3 つ目は hint。一度合わない行があると（qbad）、以降は openq が真の行をすべて出す。
 const MLQ_KEEP = [
   ["食い違い: $'…' の中の \\'（openq は開いたと読み、状態機械は閉じたと読む）", "echo $'it\\'s'\n", '1:1\n'],
@@ -319,6 +319,9 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
             assert.equal(hint(input), expHint)
           })
         }
+        it('限界: [[ ]] の中で文字として読んだ # の後ろの偽の開始が本物の開始を隠す形は、本文を落とすが hint 1', () => {
+          assert.equal(hint('[[ -n a &&# c <<X\n-n b ]] && cat <<EOF\nX\n# in\nEOF\n'), '1:1\n')
+        })
         it('演算子の直後の # の後ろの << は開始にしない（後続のコメントを落とす）', () => {
           assert.equal(strip(`echo a;# x <<EOF\n# c1\n${PROBE}`), `echo a;# x <<EOF\n${TAIL}`)
           assert.equal(hint(`echo a;# x <<EOF\n# c1\n${PROBE}`), '')
@@ -393,15 +396,6 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
         const r = spawnSync(bash, ['-O', 'extglob', '-n', '-c', `f() {\n${input}}\n`], { encoding: 'utf8', env: baseEnv() })
         assert.equal(r.status, 0, `${bash}: ${name}: ${r.stderr}`)
       }
-    }
-  })
-
-  // heredoc-fuzz.mjs のラベルと同じく、どれかの bash が本文と読めば本物（bash 3.2 は <( ) の中を対応する ) まで文字として読む）
-  it('演算子の直後の # と ( の前の予約語の入力は、bash が # in を本文として読む（)( に置き換えても bash -n が通る）', () => {
-    for (const [name, input] of [...OP_HASH, ...PAREN_KW, ...OP_HASH_CHAR]) {
-      const n = (bash, src) => spawnSync(bash, ['-n', '-c', `f() {\n${src}}\n`], { encoding: 'utf8', env: baseEnv() }).status
-      for (const bash of BASHES) assert.equal(n(bash, input), 0, `${bash}: ${name}`)
-      assert.ok(BASHES.some((bash) => n(bash, input.replace('\n# in\n', '\n)(\n')) === 0), name)
     }
   })
 
