@@ -2,11 +2,13 @@
 # - mode=scan : 目安超えの塊と、Issue 番号が 2 つ以上ある塊を出す
 # - mode=words: 経緯語を含むコメント行の件数をファイル別に出す（"件数 TAB パス"）
 # - mode=strip: コメントと空行を除いたコードを出す（変更前後の照合用）
-# - mode=hint: 要目視にする疑いの理由を出す（1:行,… 引用符・追えないヒアドキュメント。行は入力の物理行で 20 まで、残りは ;件数 / pct Ruby の % リテラル / bs C 系の行末 \ の //）
+# - mode=hint: 要目視にする疑いの理由を出す（1:行,… 引用符・追えないヒアドキュメント・js 系の閉じない文脈と決められない /。行は入力の物理行で 20 まで、残りは ;件数 /
+#               pct Ruby の % リテラル / bs C 系の行末 \ の //）
 # - mode=del  : 標準入力の unified diff（-U0）の削除行から、保護語（PROT）・セキュリティ語（SEC）の件数と、
 #               SEC の行の "ファイル:行: 検出語" を出す（本文は出さない。未知の形式の認証情報を漏らさないため）
 # 方針: 迷う行はコードとして残す（strip に残れば、変更が照合で見つかる）。
 # 残す行: ディレクティブ・doc 内のコードフェンスと doctest・ライセンス／生成物の表記がある塊・ヒアドキュメントとテンプレートの本文・`/* x */ foo();` のような閉じの後にコードがある行・
+# js 系で文脈が閉じないままファイル末尾に達したか、/ を決められないファイルの全行・
 # Go の `// +build` と `//go:build` の直後の空行・`import "C"` の直前のコメント（cgo preamble。CGO）。
 # 追わないもの: Ruby・PHP のヒアドキュメント、Java・Kotlin 等の複数行文字列、言語の全文字列形式（trim-verify.sh が要目視にする）。sh・bash の文脈追跡の規則は references/sh-scan.md。
 # パターンは ERE で、小文字化した行に当てる（小文字で書く）。ここが保護語の唯一の定義。rustfmt と coding は指示の形（rustfmt::・rustfmt-・rustfmt_skip・行頭が `#` のコメントの PEP 263 宣言）だけ。
@@ -45,13 +47,15 @@ function init(  k, part) {
   N = 0; mq = 0; dblk = 0; blk = ""; sd = ""; hd = ""; bt = 0; fence = 0; dt = 0; seen = 0; lastcode = ""
   split("", cg); docok = 0; docdone = 0; pend = 0; depth = 0; cont = 0; jw = 0; jcp = 0; pc = 0; bs = 0; prev = ""; qbad = 0
   split("", SK); split("", SP); split("", SW); split("", SC); split("", SL); split("", ML); SN = 0; SK[0] = "T"; SP[0] = 0; SW[0] = ""; SC[0] = 0
+  JK = ""; jc = 0; jl = "r"; jo = 0; jbad = 0; jdot = 0
   fn = (name != "") ? name : FILENAME
   sub(/^\.\//, "", fn)
   k = split(fn, part, "."); ext = tolower(part[k])
   py = (ext == "py"); sh = (ext ~ /^(sh|bash)$/)
   hash = (ext ~ /^(py|rb|sh|bash|php|jq)$/)
   slash = (ext !~ /^(py|rb|sh|bash|jq)$/)
-  tick = (ext ~ /^(js|jsx|ts|tsx|mjs|cjs|go)$/)
+  js = (ext ~ /^(js|jsx|ts|tsx|mjs|cjs)$/); jx = (ext ~ /^(jsx|tsx)$/)
+  tick = (ext == "go")
   cfam = (ext ~ /^(c|cpp|h|hpp)$/)
 }
 # 保護語を含むか。`...` で囲んだ言及は地の文として外す（閉じていない `  は外さない）。
@@ -91,8 +95,100 @@ function rtail(s) {
 # 1 文字（UTF-8 の 3 バイト）が片仮名か。ァ〜ヺ・ー・ヽヾ。中黒（・）は語の区切りなので含めない。先頭 2 バイトだけでは を・ん と区別できない。
 function kana(c) { return c ~ /^\343(\202[\241-\277]|\203[\200-\272\274-\276])$/ }
 function cnt(str, d,  t) { t = str; return gsub(d, "", t) }
-# バッククォートの数。js 系は \` をエスケープとして除く（Go の raw string にエスケープは無い）。
-function ticks(line,  t) { t = line; if (ext != "go") gsub(/\\./, "", t); return cnt(t, "`") }
+# バッククォートの数（Go の raw string の内外）。
+function ticks(line) { return cnt(line, "`") }
+# js 系の字句の文脈を行をまたいで追う。規則は references/trim-mode.md の「js 系の文脈追跡」。
+# JK はテンプレートの枠（t 本文・e ${ の式・b 式の中の {）、jc は /* */ の中、jl は直前のトークンから見た次の /
+# （r 正規表現・d 除算・a どちらもあり得る）。a の / は除算と読み、正規表現の読みを jfork() で行末まで走らせて比べる。
+# alt は別読みの走行（分岐しない）。主の走行は行末で別読みと比べ、枠が分かれれば jbad、jl だけが分かれれば a にする。
+function jlex(line, i, alt,  n, c, d, k, w, t, a) {
+  n = length(line)
+  for (; i <= n; i++) {
+    c = substr(line, i, 1)
+    if (jc) { if (c == "*" && substr(line, i + 1, 1) == "/") { jc = 0; i++ }; continue }
+    t = substr(JK, length(JK))
+    if (t == "t") {
+      if (c == "\\") i++
+      else if (c == "`") { JK = substr(JK, 1, length(JK) - 1); jl = "d" }
+      else if (c == "$" && substr(line, i + 1, 1) == "{") { JK = JK "e"; i++; jl = "r" }
+      continue
+    }
+    if (c == " " || c == "\t" || c == "\r") continue
+    d = substr(line, i + 1, 1)
+    if (c == "/" && d == "/") {
+      if (!alt && jx && substr(line, 1, i - 1) ~ /[^[:space:]]/ && index(substr(line, i + 2), "`")) jfork(line, i + 2, "d")
+      break
+    }
+    if (c == "/" && d == "*") { if (JK == "") jo = FNR; jc = 1; i++; continue }
+    w = jdot; jdot = 0
+    if (c == "`") { if (JK == "") jo = FNR; JK = JK "t"; continue }
+    if (c == "\"" || c == "'") {
+      k = jstr(line, i, c)
+      if (!k) { jqf = 1; jl = "d"; continue }
+      if (!alt && jx && index(substr(line, i + 1, k - i - 1), "`")) jfork(line, i + 1, "d")
+      i = k; jl = "d"; continue
+    }
+    if (c == "/") {
+      k = (jl == "d") ? 0 : jre(line, i)
+      if (k && jl == "a") { if (!alt) jfork(line, k + 1, "d"); k = 0 }
+      if (k) { i = k; jl = "d" } else jl = "r"
+      continue
+    }
+    if (c == "{") { if (JK != "") JK = JK "b"; jl = "r"; continue }
+    if (c == "}") {
+      if (t == "b" || t == "e") JK = substr(JK, 1, length(JK) - 1)
+      jl = "a"; continue
+    }
+    if (c == ")") { jl = "a"; continue }
+    if (c == "]") { jl = "d"; continue }
+    if (c == "\\") { i++; jl = "d"; continue }
+    if (c == "<") { jl = "d"; continue }
+    if (c == ">") { jl = ((i > 1 && index("=->", substr(line, i - 1, 1))) || d == "=" || d == ">") ? "r" : "a"; continue }
+    if (c == "!") { jl = (d != "=" && i > 1 && (jwc(substr(line, i - 1, 1)) || index(")]", substr(line, i - 1, 1)))) ? "d" : "r"; continue }
+    if ((c == "+" || c == "-") && d == c) { i++; jl = "d"; continue }
+    if (c == ".") { jdot = 1; jl = "r"; continue }
+    if (!jwc(c)) { jl = "r"; continue }
+    for (k = i; k < n && jwc(substr(line, k + 1, 1)); k++) ;
+    a = substr(line, i, k - i + 1); i = k
+    jl = (!w && index(" return typeof instanceof in of new delete void throw case do else yield await ", " " a " ")) ? "r" : "d"
+  }
+  if (alt) return
+  for (a = 1; a <= JN; a++) {
+    if (JA[a] != (JK "|" jc)) { jbad = 1; mqat(FNR) }
+    else if (JL[a] != jl) jl = "a"
+  }
+}
+# 識別子・数値の 1 文字か（記号と空白以外。非 ASCII のバイトも含める）。
+function jwc(c) { return c != "" && !index(" \t\r`'\"/\\{}()[];,.:?!=+-*%&|^~<>@", c) }
+# 別読みを i 文字目から行末まで走らせ、終わりの枠と jl を JA・JL に残す。状態は戻す。1 行 32 回を超えたら jbad。
+function jfork(line, i, l,  sk, sc, sl, so, sq, sd) {
+  if (++JN > 32) { jbad = 1; mqat(FNR); return }
+  sk = JK; sc = jc; sl = jl; so = jo; sq = jqf; sd = jdot
+  jl = l; jdot = 0; jlex(line, i, 1); JA[JN] = JK "|" jc; JL[JN] = jl
+  JK = sk; jc = sc; jl = sl; jo = so; jqf = sq; jdot = sd
+}
+# i 文字目の引用符を閉じる位置。同じ行で閉じなければ 0（js の文字列は行をまたがない。行末 \ の継続も追わない）。
+function jstr(line, i, q,  n, c) {
+  n = length(line)
+  for (i++; i <= n; i++) { c = substr(line, i, 1); if (c == "\\") i++; else if (c == q) return i }
+  return 0
+}
+# i 文字目の / から始まる正規表現の終わり（フラグを含む）。同じ行で閉じないか、正規表現として書けない形
+# （先頭が + ?、文字クラスの外の ( ) の対が合わない）なら 0（除算と読む）。
+function jre(line, i,  n, c, k, p) {
+  n = length(line); k = 0; p = 0; c = substr(line, i + 1, 1)
+  if (c == "+" || c == "?") return 0
+  for (i++; i <= n; i++) {
+    c = substr(line, i, 1)
+    if (c == "\\") i++
+    else if (k) { if (c == "]") k = 0 }
+    else if (c == "[") k = 1
+    else if (c == "(") p++
+    else if (c == ")") { if (--p < 0) return 0 }
+    else if (c == "/") { if (p) return 0; while (jwc(substr(line, i + 1, 1))) i++; return i }
+  }
+  return 0
+}
 function add(c, line) { N++; txt[N] = line; cls[N] = c; brk[N] = 0 }
 function body(s) { sub(/^[[:space:]]*(\/\/[\/!]?|\/\*[*!]?|\*|#|"""|''')[[:space:]]?/, "", s); return s }
 # 通常のコード行（B = 空行、C = コード）。フェンスと doctest の状態はここで切る。
@@ -394,7 +490,7 @@ function trk(line,  h, oq) {
     if (hd != "" && hdlate()) mqat(FNR)
     if (!shqok(line, oq) && oq) mqat(FNR)
   }
-  else if (oq) mqat(FNR)
+  else if (oq && !js) mqat(FNR)
   if (tick && ticks(line) % 2 == 1) bt = 1
 }
 # sh: ヒアドキュメントを始めた行で、<< を通ってから行末までの最も浅い位置（zhm）より上に、語の中の枠
@@ -427,8 +523,15 @@ function pct(line,  r, o, e, p) {
   }
   return 0
 }
-function classify(line,  w, m, lead, t, nh, nx, q) {
+function classify(line,  w, m, lead, t, nh, nx, q, c0) {
   pv = prev; prev = line
+  # js 系: 行頭の文脈で振り分け（テンプレートの中なら V）、行全体を字句解析に通す。閉じない引用符は openq と同じく要目視。
+  if (js) {
+    bt = (JK != ""); c0 = jc; jqf = 0; JN = 0
+    if (!(FNR == 1 && line ~ /^#!/)) jlex(line, 1, 0)
+    if (jqf) mqat(FNR)
+    if (c0 && !bt && blk == "" && index(line, "*/")) { code(line); return }
+  }
   if (cfam && line ~ /\\$/ && index(line, "//")) bs = 1
   if (ext == "rb" && line !~ /^[[:space:]]*#/ && pct(line)) pc = 1
   if (hd != "") {
@@ -439,7 +542,7 @@ function classify(line,  w, m, lead, t, nh, nx, q) {
   }
   if (cont) { add("V", line); trk(line); return }
   if (sh && shv()) { add("V", line); trk(line); return }
-  if (bt) { add("V", line); if (ticks(line) % 2 == 1) bt = 0; return }
+  if (bt) { add("V", line); if (tick && ticks(line) % 2 == 1) bt = 0; return }
   if (blk == "c") {
     if (!index(line, "*/")) { addc(line, dblk); return }
     blk = ""
@@ -488,7 +591,10 @@ function mqlines(  i, c, s) {
 # 1 ファイル分を出力する。コメントの塊（M と P の連続）ごとに、保護するかを決める。
 function fin(  i, j, k, first, hp, gen, rp, cp, prot, n, lim, kind, ids, hc, t) {
   if (sh && SN > 0) mqat(SL[1])
+  if (js && (JK != "" || jc)) { mqat(jo); jbad = 1 }
   if (mode == "hint") { if (mq) print mqlines(); if (pc) print "pct"; if (bs) print "bs"; return }
+  # js 系で文脈が閉じない・/ を決められないファイルは、照合で何も落とさず、生成物と同じく候補にも出さない。
+  if (mode == "strip" && jbad) { for (i = 1; i <= N; i++) print txt[i]; return }
   first = N + 1
   for (i = 1; i <= N; i++) {
     if (cls[i] == "C" && txt[i] ~ /^(#!|<\?php)/) continue
@@ -496,6 +602,7 @@ function fin(  i, j, k, first, hp, gen, rp, cp, prot, n, lim, kind, ids, hc, t) 
     if (cls[i] == "C" || cls[i] == "V") { first = i; break }
   }
   for (i = 1; i <= N && i <= 30; i++) if (iscomment(cls[i]) && tolower(txt[i]) ~ GEN) gen = 1
+  if (jbad) gen = 1
   for (i = 1; i < first; i++) if (iscomment(cls[i]) && tolower(txt[i]) ~ RUNPROT) hp = 1
   if (ext == "go") for (i = 1; i <= N; i++) if (cls[i] == "C" && tolower(txt[i]) ~ CGO) for (k = i - 1; k >= 1 && iscomment(cls[k]); k--) cg[k] = 1
   for (i = 1; i <= N; ) {

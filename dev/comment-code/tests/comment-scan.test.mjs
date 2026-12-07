@@ -596,3 +596,95 @@ describe('下流の同期で見つかった取りこぼし', () => {
     assert.equal(awk('hint', 'a.js', '/* x */ var s = "a\\\n// b"\n'), '1:1\n')
   })
 })
+
+describe('js 系の字句の文脈（テンプレート・正規表現・文字列・コメントを行をまたいで追う。#1134）', () => {
+  const T = '`'
+  // 本文の // in はテンプレートの中なので残し、閉じた後の // c はコメントとして落とす
+  const tmpl = (head) => [`${head}\n// in\n${T}\n// c\ny\n`, `${head}\n// in\n${T}\ny\n`]
+  it('正規表現・引用符・コメントの中のバッククォートでテンプレートを開かない', () => {
+    for (const l of [`const re = /${T}/`, `const r = /[/${T}]/g`, `const s = '${T}'`, `const s = "a${T}"`, `f() // ${T}x`, `f() /* ${T} */`]) {
+      assert.equal(strip('a.js', `${l}\n// c\ny\n`), `${l}\ny\n`, l)
+    }
+  })
+  it('反例: 前置 ! の後の正規表現（行頭・演算子の後）', () => {
+    for (const h of [`if (!/${T}/.test(s)) t = ${T}a`, `const ok = x && !/${T}/.test(s); const t = ${T}a`, `!/${T}/.test(s) && f(${T}a`]) {
+      const [input, expected] = tmpl(h)
+      assert.equal(strip('a.js', input), expected, h)
+    }
+  })
+  it('反例: 行頭の除算（前の行の式の続き）と TS の後置 ! の後の除算はテンプレートを開く', () => {
+    let [input, expected] = tmpl(`const x = n\n  / ${T}a/b`)
+    assert.equal(strip('a.js', input), expected)
+    ;[input, expected] = tmpl(`const x = n! / ${T}a/b`)
+    assert.equal(strip('a.ts', input), expected)
+    ;[input, expected] = tmpl(`const x = a[0]! / ${T}a/b`)
+    assert.equal(strip('a.ts', input), expected)
+  })
+  it('反例: 正規表現の終わりの /、同じ行の複数の正規表現と除算、正規表現とコメントの中のバッククォート', () => {
+    for (const h of [
+      `function f() { return /a?/; } const s = ${T}a/b`,
+      `const a = /${T}/; const q = n / 2; const b = /${T}/; const s = ${T}`,
+      `const r = /${T}/; /* ${T} */ const s = ${T}`,
+      `x = y +\n  / ${T}a`,
+    ]) {
+      const [input, expected] = tmpl(h)
+      assert.equal(strip('a.js', input), expected, h)
+    }
+  })
+  it('${ } の入れ子（中のテンプレート・波括弧・行をまたぐ式）を追う', () => {
+    for (const h of [`const s = ${T}a \${f(${T}b${T})} \${ {k: 1}.k }`, `const s = ${T}a \${\n  x\n}`, `const s = ${T}\${${T}\${a}${T}}`]) {
+      const [input, expected] = tmpl(h)
+      assert.equal(strip('a.js', input), expected, h)
+    }
+  })
+  it('行の途中で開いた /* */ の中から閉じた後に始まるテンプレートを落とさない', () => {
+    assert.equal(strip('a.js', `f() /* a\n// b */ const s = ${T}\n// in\n${T}\n// c\ny\n`), `f() /* a\n// b */ const s = ${T}\n// in\n${T}\ny\n`)
+  })
+  it('テンプレート・/* */ が開いたままファイル末尾に達したら、何も落とさず開いた行を hint に出す', () => {
+    for (const [input, line] of [[`// a\nconst s = ${T}\n// in\n`, 2], ['// a\nf() /* b\n// c\n', 2], ['x\n/*\n * a\n', 2], [`// a\nconst s = ${T}\${\n// in\n`, 2]]) {
+      assert.equal(strip('a.js', input), input, input)
+      assert.equal(awk('hint', 'a.js', input), `1:${line}\n`, input)
+    }
+    // 候補（scan・words）にも出さない
+    const long = `const s = ${T}\n${Array.from({ length: 5 }, (_, i) => `// 以前は ${i}`).join('\n')}\n`
+    assert.equal(awk('scan', 'a.js', `x\n${Array.from({ length: 5 }, (_, i) => `// 以前は ${i}`).join('\n')}\n${long}`), '')
+    assert.equal(awk('words', 'a.js', `x\n// 以前は a\n${long}`), '')
+    assert.match(awk('words', 'a.js', 'x\n// 以前は a\ny\n'), /^1\t/)
+  })
+  it(') と } の後の / は除算と読み、正規表現と読んだときと行末の文脈が分かれれば、何も落とさず hint に出す', () => {
+    // 除算と読むと 4・5 行目のバッククォートが開いたままファイル末尾に達するので、その行も出る
+    for (const [input, lines] of [[`// a\nif (x) /${T}/.test(s); const t = ${T}\n// in\n${T}\n// c\ny\n`, '2,4'], [`// a\n}\n/${T}/.test(s); const t = ${T}\n// in\n${T}\n`, '3,5']]) {
+      assert.equal(strip('a.js', input), input, input)
+      assert.equal(awk('hint', 'a.js', input), `1:${lines}\n`, input)
+    }
+  })
+  it('読みが行末の jl だけで分かれたら、次の行頭の / も両方で読む（正規表現の後の行頭の除算）', () => {
+    const input = `if (x) /a/\n/ ${T}b/c\n// in\n${T}\n`
+    assert.equal(strip('a.js', input), input)
+    assert.equal(awk('hint', 'a.js', input), '1:2\n')
+  })
+  it('正規表現として書けない形（先頭が + ?・( ) の対が合わない）は除算と読む', () => {
+    const l = "const s = Math.round((a - b) / 1000), t = 'x/y/*.js'"
+    assert.equal(strip('a.js', `${l}\n// c\ny\n`), `${l}\ny\n`)
+    assert.equal(awk('hint', 'a.js', `${l}\n`), '')
+  })
+  it('JSX: 閉じタグの </ は正規表現にせず、テキストの引用符の対・// がテンプレートの開きを飲み得る行は何も落とさない', () => {
+    assert.equal(strip('a.jsx', `const e = <p>a</p><Code c={${T}/x\n// in\n${T}} />\n// c\ny\n`), `const e = <p>a</p><Code c={${T}/x\n// in\n${T}} />\ny\n`)
+    for (const input of [`const e = <p>Don't</p><Code c={${T}it's\n// in\n${T}} />\n`, `const e = <a>http://x</a><B c={${T}a\n// in\n${T}} />\n`]) {
+      assert.equal(strip('a.tsx', input), input, input)
+      assert.equal(awk('hint', 'a.tsx', input), '1:1,3\n', input)
+    }
+  })
+  it('対照: 読みが分かれない ) の後の / は何もしない', () => {
+    assert.equal(strip('a.js', 'const m = (a + b) / 2 // half\nconst n = f(x) / g(y) / 2\n// c\ny\n'), 'const m = (a + b) / 2 // half\nconst n = f(x) / g(y) / 2\ny\n')
+    assert.equal(awk('hint', 'a.js', 'const m = (a + b) / 2 // half\n'), '')
+  })
+  it('引用符: 正規表現の中の引用符は hint に出さず、閉じない引用符（JSX のテキスト等）は従来どおり出す', () => {
+    assert.equal(awk('hint', 'a.js', `const r = /'/\nconst q = /"[^"]*/g\n`), '')
+    assert.equal(awk('hint', 'a.jsx', "const e = <p>Don't</p>\n// c\ny\n"), '1:1\n')
+    assert.equal(strip('a.jsx', "const e = <p>Don't</p>\n// c\ny\n"), "const e = <p>Don't</p>\ny\n")
+  })
+  it('対照: Go は従来どおりバッククォートの数で raw string を追う', () => {
+    assert.equal(strip('a.go', 'var s = `a/b\n// raw\n`\n// c\nx\n'), 'var s = `a/b\n// raw\n`\nx\n')
+  })
+})
