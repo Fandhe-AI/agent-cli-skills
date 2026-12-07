@@ -127,16 +127,16 @@ const stubRoutes = () => ({
   'check-runs-total': { out: '{"total_count":2,"check_runs":[]}' },
   status: { out: '{"statuses":[{"context":"s"}]}' },
   rules: { out: rulesJson },
-  'check-runs': { out: '[{"check_runs":[{"name":"ci","app":{"slug":"cursor"},"status":"completed","conclusion":"success"}]}]' },
+  'check-runs': { out: '[{"check_runs":[{"name":"ci","app":{"slug":"example-app"},"status":"completed","conclusion":"success"}]}]' },
   statuses: { out: '[[]]' },
-  reviews: { out: '[[{"user":{"login":"cursor[bot]"},"commit_id":"' + SHA + '","state":"COMMENTED"}]]' },
+  reviews: { out: '[[{"user":{"login":"example-app[bot]"},"commit_id":"' + SHA + '","state":"COMMENTED"}]]' },
   graphql: { out: threadsJson },
 })
 const MODES = [
   [{ mode: 'pr', pr: 12, base: 'main', branch: 'fix/2-x', issue: 2 }, ['--mode', 'pr', '--pr', '12', '--base', 'main', '--branch', 'fix/2-x', '--issue', '2']],
   [{ mode: 'checks', pr: 12 }, ['--mode', 'checks', '--pr', '12']],
   [{ mode: 'required', pr: 12, base: 'release/1.0' }, ['--mode', 'required', '--pr', '12', '--base', 'release/1.0']],
-  [{ mode: 'reviews', pr: 12, slug: 'cursor', until: 'review' }, ['--mode', 'reviews', '--pr', '12', '--slug', 'cursor', '--until', 'review']],
+  [{ mode: 'reviews', pr: 12, slug: 'example-app', until: 'review' }, ['--mode', 'reviews', '--pr', '12', '--slug', 'example-app', '--until', 'review']],
   [{ mode: 'threads', pr: 12 }, ['--mode', 'threads', '--pr', '12']],
   [{ mode: 'checks', pr: 12, repo: 'o/r' }, ['--mode', 'checks', '--pr', '12', '--repo', 'o/r']],
 ]
@@ -177,7 +177,7 @@ test('observeCommand: run-verified.sh 経由・ハッシュ埋め込み・nonce�
   assert.equal(nonceOf(c), NONCE)
   assert.match(m.observeCommand(NONCE, { mode: 'checks', pr: 12 }, 3), / --mode checks --pr 12 --wait --attempt 3$/)
   assert.match(m.observeCommand(NONCE, { mode: 'pr', pr: 12, base: 'main', branch: 'b', issue: 1 }, 1), / --wait$/, 'pr の待機は回数を持たない')
-  assert.match(m.observeCommand(NONCE, { mode: 'reviews', pr: 12, slug: 'cursor', until: 'settled' }, 1), / --slug cursor --until settled --wait --attempt 1$/)
+  assert.match(m.observeCommand(NONCE, { mode: 'reviews', pr: 12, slug: 'example-app', until: 'settled' }, 1), / --slug example-app --until settled --wait --attempt 1$/)
 })
 
 test('observeCommand: シェルに再評価され得る base / branch / slug、不正な PR 番号は組み立てずに例外にする', () => {
@@ -185,7 +185,7 @@ test('observeCommand: シェルに再評価され得る base / branch / slug、�
     { mode: 'checks', pr: 0 }, { mode: 'checks', pr: '12; id' }, { mode: 'checks', pr: 1.5 },
     { mode: 'required', pr: 1, base: 'main; id' }, { mode: 'required', pr: 1, base: '$(id)' }, { mode: 'required', pr: 1, base: 'a b' }, { mode: 'required', pr: 1, base: '../x' },
     { mode: 'pr', pr: 1, base: 'main', branch: 'x`id`', issue: 1 },
-    { mode: 'reviews', pr: 1, slug: 'Cursor' }, { mode: 'reviews', pr: 1, slug: 'a"b' },
+    { mode: 'reviews', pr: 1, slug: 'Example' }, { mode: 'reviews', pr: 1, slug: 'a"b' },
   ]) {
     assert.throws(() => m.observeCommand(NONCE, f), /observeCommand/, JSON.stringify(f))
   }
@@ -195,7 +195,7 @@ test('observeInputText は scripts/observe-pr.sh の input_text の定義と同�
   const sh = readFileSync(OBSERVE_SH, 'utf8')
   assert.ok(sh.includes('input_text="observe-pr${nl}${mode}${nl}${pr}${nl}${repo}${nl}${base}${nl}${branch}${nl}${issue}${nl}${slug}${nl}${until_cond}"'))
   assert.equal(m.observeInputText({ mode: 'pr', pr: 12, base: 'main', branch: 'b', issue: 7 }), 'observe-pr\npr\n12\n\nmain\nb\n7\n\n')
-  assert.equal(m.observeInputText({ mode: 'reviews', pr: 12, slug: 'cursor', until: 'review' }), 'observe-pr\nreviews\n12\n\n\n\n\ncursor\nreview')
+  assert.equal(m.observeInputText({ mode: 'reviews', pr: 12, slug: 'example-app', until: 'review' }), 'observe-pr\nreviews\n12\n\n\n\n\nexample-app\nreview')
 })
 
 // --- 再試行の nonce ---
@@ -223,7 +223,7 @@ const impl = { prNumber: PR, branch: 'fix/2-x' }
 const commandsOf = (p) => p.split('\n').filter((l) => l.includes('observe-pr.sh --nonce'))
 
 test('monitorPrompt: 観測は observe-pr.sh のコマンドだけで、待機なしのコマンドは NONCE・待機つきは NONCE + w を持ち、gh api / jq の組み立てを文章で持たない', () => {
-  for (const apps of [[], ['cursor'], ['cursor', 'codex'], ['codex']]) {
+  for (const apps of [[], ['example-app'], ['example-app', 'codex'], ['codex']]) {
     const p = m.monitorPrompt(item, impl, apps, true, true, false, '', NONCE)
     const cmds = commandsOf(p)
     assert.ok(cmds.length >= 6, `観測コマンドがある: ${cmds.length}`)
@@ -235,7 +235,7 @@ test('monitorPrompt: 観測は observe-pr.sh のコマンドだけで、待機�
 })
 
 test('monitorPrompt: 待機は pending のたびに --attempt を 1 増やして同じコマンドを再実行する形で、回数の上限は OBSERVE_MAX_ATTEMPTS', () => {
-  const p = m.monitorPrompt(item, impl, ['cursor'], true, true, false, '', NONCE)
+  const p = m.monitorPrompt(item, impl, ['example-app'], true, true, false, '', NONCE)
   assert.equal(m.OBSERVE_MAX_ATTEMPTS, 7)
   assert.ok(p.includes('--attempt を 1 増やして同じコマンドをもう一度実行する'))
   assert.ok(p.includes(`最大 ${m.OBSERVE_MAX_ATTEMPTS} 回`))

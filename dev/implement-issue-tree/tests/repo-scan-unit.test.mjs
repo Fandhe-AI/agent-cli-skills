@@ -41,14 +41,14 @@ const long = (c, n) => c.repeat(n)
 // [名前, 関数, 引数 1, 2, 3, 期待 rc, 期待出力]
 const CASES = [
   // slug
-  ['slug: 小文字英数字とハイフン', 'rs_valid_slug', 'cursor', '', '', 0, ''],
+  ['slug: 小文字英数字とハイフン', 'rs_valid_slug', 'example-app', '', '', 0, ''],
   ['slug: 数字始まりも可', 'rs_valid_slug', '9x', '', '', 0, ''],
   ['slug: ハイフンを含む', 'rs_valid_slug', 'my-app-2', '', '', 0, ''],
   ['slug: 64 文字は可', 'rs_valid_slug', long('a', 64), '', '', 0, ''],
   ['slug: 65 文字は不可', 'rs_valid_slug', long('a', 65), '', '', 1, ''],
   ['slug: 空は不可', 'rs_valid_slug', '', '', '', 1, ''],
   ['slug: ハイフン始まりは不可（オプションと取り違えない）', 'rs_valid_slug', '-x', '', '', 1, ''],
-  ['slug: 大文字は不可', 'rs_valid_slug', 'Cursor', '', '', 1, ''],
+  ['slug: 大文字は不可', 'rs_valid_slug', 'Example', '', '', 1, ''],
   ['slug: 下線は不可', 'rs_valid_slug', 'a_b', '', '', 1, ''],
   ['slug: 空白は不可', 'rs_valid_slug', 'a b', '', '', 1, ''],
   ['slug: シェルの特殊文字は不可', 'rs_valid_slug', 'a;b', '', '', 1, ''],
@@ -93,7 +93,7 @@ const CASES = [
   ['整列: 0 や先頭 0 は失敗', 'rs_sorted_numbers', '4\\n0', '', '', 1, ''],
   ['整列: エラー本文（JSON）は失敗', 'rs_sorted_numbers', '{"message":"Not Found"}', '', '', 1, ''],
   // slug の収集
-  ['収集: 昇順・重複なし', 'collect_apps', 'cursor\\ncodecov\\ncursor\\n9x', '', '', 0, '9x~codecov~cursor|0'],
+  ['収集: 昇順・重複なし', 'collect_apps', 'example-app\\ncodecov\\nexample-app\\n9x', '', '', 0, '9x~codecov~example-app|0'],
   ['収集: 形式不正は捨てて数える（空行は数えない）', 'collect_apps', 'ok\\n\\nBad\\na b\\nx;y\\n-z', '', '', 0, 'ok|4'],
   ['収集: 空', 'collect_apps', '', '', '', 0, '|0'],
   ['収集: 文字列 null は slug の形式なので残る（null の check-run は jq が落とす）', 'collect_apps', 'null', '', '', 0, 'null|0'],
@@ -196,7 +196,7 @@ done
 set -u
 . "$1" || exit 9
 . "$2" || exit 9
-for s in Cursor Ａ é a_b ok; do rs_valid_slug "$s" && printf 'T' || printf 'F'; done
+for s in Example Ａ é a_b ok; do rs_valid_slug "$s" && printf 'T' || printf 'F'; done
 `
     // lib は呼び出し元のスクリプトが LC_ALL=C を設定する前提（ここでも C にして流す）。環境のロケールが違ってもスクリプト経由なら C になることは
     // repo-scan.test.mjs の「LC_ALL を変えても同じ出力」が確かめる

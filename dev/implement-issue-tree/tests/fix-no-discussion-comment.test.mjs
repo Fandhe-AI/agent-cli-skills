@@ -66,21 +66,21 @@ test('MONITOR_NO_REBUTTAL_POLICY: P0/P1 の対応案を修正案に限り反論�
   assert.match(p, /反論・返信で済ませる案は書かない/)
 })
 
-test('monitorPrompt: 外部チェックなし・外部 App あり双方で固定文を含み、cursor を宣言しても催促の手順を出さない', () => {
+test('monitorPrompt: 外部チェックなし・外部 App あり双方で固定文を含み、example-app を宣言しても催促の手順を出さない', () => {
   const none = m.monitorPrompt(item, impl, [], true, false)
   assert.ok(none.includes(m.MONITOR_NO_REBUTTAL_POLICY))
   const sonar = m.monitorPrompt(item, impl, ['sonarcloud'], true, false)
   assert.ok(sonar.includes(m.MONITOR_NO_REBUTTAL_POLICY))
-  assert.ok(!sonar.includes('@cursor review'))
+  assert.ok(!/@[a-z0-9-]+ review/.test(sonar))
   // 固定文は既存の権限境界行の直後にある
   const boundaryAt = sonar.indexOf('権限境界: 本エージェントはマージ・クローズの実行権限を持たない')
   assert.ok(boundaryAt >= 0 && sonar.indexOf(m.MONITOR_NO_REBUTTAL_POLICY) > boundaryAt)
-  // cursor も他の App と同じ起動確認の経路で、レビュー到着の待機・@cursor review の催促は出さない
-  const cursor = m.monitorPrompt(item, impl, ['cursor'], true, false)
-  assert.ok(cursor.includes(m.MONITOR_NO_REBUTTAL_POLICY))
-  assert.ok(!cursor.includes('@cursor review'))
-  assert.ok(!cursor.includes('--until review'))
-  assert.ok(cursor.includes('4x. 外部チェック（cursor）が HEAD sha に対して実際に起動していること'))
+  // example-app も他の App と同じ起動確認の経路で、レビュー到着の待機・レビュー起動のコメントでの催促は出さない
+  const exampleApp = m.monitorPrompt(item, impl, ['example-app'], true, false)
+  assert.ok(exampleApp.includes(m.MONITOR_NO_REBUTTAL_POLICY))
+  assert.ok(!/@[a-z0-9-]+ review/.test(exampleApp))
+  assert.ok(!exampleApp.includes('--until review'))
+  assert.ok(exampleApp.includes('4x. 外部チェック（example-app）が HEAD sha に対して実際に起動していること'))
 })
 
 test('fixPrompt(push): 返信・resolve は reply-resolve.sh の 1 コマンドだけで、自由な返信コマンドを指示しない（Issue #759）', () => {

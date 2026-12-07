@@ -54,12 +54,12 @@ for (const bash of availableBashes()) {
     const rv = (login, typename, state, oid = HEAD) => ({ author: { __typename: typename, login }, state, commit: { oid } })
     const stub = createObserveStub({
       'graphql-snapshot': [
-        snap({ contexts: { nodes: [ctxRun(1, 'a', 'COMPLETED', 'SUCCESS', { databaseId: 9, slug: 'cursor' })], next: 'C1' }, reviews: { nodes: [rv('cursor', 'Bot', 'COMMENTED')], next: 'R1' } }),
-        snap({ contexts: { nodes: [ctxRun(2, 'b', 'IN_PROGRESS', null, { databaseId: 9, slug: 'cursor' })] }, reviews: { nodes: [rv('cursor[bot]', 'Bot', 'APPROVED'), rv('cursor', 'User', 'APPROVED')], next: 'R2' } }),
-        snap({ contexts: { nodes: [] }, reviews: { nodes: [rv('cursor', 'Bot', 'DISMISSED')] } }),
+        snap({ contexts: { nodes: [ctxRun(1, 'a', 'COMPLETED', 'SUCCESS', { databaseId: 9, slug: 'example-app' })], next: 'C1' }, reviews: { nodes: [rv('example-app', 'Bot', 'COMMENTED')], next: 'R1' } }),
+        snap({ contexts: { nodes: [ctxRun(2, 'b', 'IN_PROGRESS', null, { databaseId: 9, slug: 'example-app' })] }, reviews: { nodes: [rv('example-app[bot]', 'Bot', 'APPROVED'), rv('example-app', 'User', 'APPROVED')], next: 'R2' } }),
+        snap({ contexts: { nodes: [] }, reviews: { nodes: [rv('example-app', 'Bot', 'DISMISSED')] } }),
       ],
     })
-    const p = payload(exec(bash, stub, ['--mode', 'reviews', '--pr', '12', '--slug', 'cursor']))
+    const p = payload(exec(bash, stub, ['--mode', 'reviews', '--pr', '12', '--slug', 'example-app']))
     assert.deepEqual(
       { e: p.err, rv: p.reviews, ap: p.approved, co: p.commented, di: p.dismissed, cr: p.checkRuns, ok: p.checkRunsPassed, run: p.checkRunsRunning },
       { e: 0, rv: 2, ap: 1, co: 1, di: 1, cr: 2, ok: 1, run: 1 },

@@ -2990,7 +2990,7 @@ function selectPrereqProbeTargets(work, depsMap, done, failedSet, running) {
   return [...targets].sort((a, b) => a - b)
 }
 
-// プローブ結果 1 件を遷移種別へ分類する。PR MERGED を Issue CLOSED より優先し、それ以外は遷移なし（fail-closed）。'merged' はホスト既知 PR 番号（knownPr）と entry.pr の一致必須（Issue #442 codex。knownPr 未確定は遷移させない）。MERGED 照合不成立でも CLOSED へフォールスルーする（cursor: 早期 return は前提を永久ブロックする）。 PR 番号の一致だけでは、knownPr が誤っているとき別 issue の MERGED PR を前提完了として受理して
+// プローブ結果 1 件を遷移種別へ分類する。PR MERGED を Issue CLOSED より優先し、それ以外は遷移なし（fail-closed）。'merged' はホスト既知 PR 番号（knownPr）と entry.pr の一致必須（Issue #442 codex。knownPr 未確定は遷移させない）。MERGED 照合不成立でも CLOSED へフォールスルーする（レビュー指摘: 早期 return は前提を永久ブロックする）。 PR 番号の一致だけでは、knownPr が誤っているとき別 issue の MERGED PR を前提完了として受理して
 // しまう（Issue #533）。そのため prBindingProblem（merge-verify・monitoring 再開と同じ結び付け照合: 実在・同一リポジトリ・base・headRefName 完全一致・closingIssues）も課す。knownBranch はホストが決めた期待ブランチ（エージェント返却値ではない）。n は前提 issue 番号。照合不成立は 'merged' にせず CLOSED 判定へ落とす（fail-closed）。
 function classifyPrereqTransition(entry, knownPr, knownBranch, n) {
   if (entry && typeof entry === 'object') {
@@ -3011,7 +3011,7 @@ function classifyPrereqTransition(entry, knownPr, knownBranch, n) {
   return null
 }
 
-// プローブ結果を failedSet → done へ適用する（Issue #442 の中核）。ホスト側二重検証: targets 内の番号のみ受理・issue は整数。重複 entry は先勝ち。prHints はホスト既知 PR 番号（'merged' 照合は classifyPrereqTransition 側で必須）。pr は kind === 'merged' のみ transition へ含め、 'closed' は常に pr キーなし（cursor: 未検証 PR 番号での既知値上書き防止）。branchHints は
+// プローブ結果を failedSet → done へ適用する（Issue #442 の中核）。ホスト側二重検証: targets 内の番号のみ受理・issue は整数。重複 entry は先勝ち。prHints はホスト既知 PR 番号（'merged' 照合は classifyPrereqTransition 側で必須）。pr は kind === 'merged' のみ transition へ含め、 'closed' は常に pr キーなし（レビュー指摘: 未検証 PR 番号での既知値上書き防止）。branchHints は
 // ホスト決定の期待ブランチ（未指定なら 'merged' は成立しない fail-closed。Issue #533）。
 function applyPrereqTransitions(probe, targets, done, failedSet, prHints, branchHints) {
   const results = Array.isArray(probe?.results) ? probe.results : []
