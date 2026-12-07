@@ -5,29 +5,14 @@
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { SCRIPTS, REPO, BASHES, baseEnv, cleanup } from './lib/harness.mjs'
+import { SCRIPTS, REPO, BASHES, baseEnv, cleanup, findAwks } from './lib/harness.mjs'
 
 after(cleanup)
 const AWK = join(SCRIPTS, 'comment-scan.awk')
 const CORPUS = join(REPO, 'dev', 'comment-code', 'tests', 'fixtures', 'sh-corpus', 'corpus.json')
 
-// 見つかった awk 実装。同じ実体は 1 つにまとめる（ubuntu の awk は mawk へのリンク）。
-function findAwks() {
-  const found = []
-  const seen = new Map()
-  for (const name of ['awk', 'gawk', 'mawk']) {
-    const r = spawnSync('sh', ['-c', 'command -v "$1"', 'sh', name], { encoding: 'utf8' })
-    const bin = r.status === 0 ? r.stdout.trim() : ''
-    if (!bin) { found.push({ name, bin: null }); continue }
-    const real = realpathSync(bin)
-    if (seen.has(real)) { found.push({ name, bin: null, same: seen.get(real) }); continue }
-    seen.set(real, name)
-    found.push({ name, bin })
-  }
-  return found
-}
 const IMPLS = findAwks()
 
 function awkOf(bin) {

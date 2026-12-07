@@ -5,7 +5,7 @@ import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
-import { SCRIPTS, cleanup } from './lib/harness.mjs'
+import { SCRIPTS, baseEnv, cleanup, findAwks } from './lib/harness.mjs'
 
 after(cleanup)
 const AWK = join(SCRIPTS, 'comment-scan.awk')
@@ -768,4 +768,33 @@ describe('js 系の字句の文脈（テンプレート・正規表現・文字�
   it('対照: Go は従来どおりバッククォートの数で raw string を追う', () => {
     assert.equal(strip('a.go', 'var s = `a/b\n// raw\n`\n// c\nx\n'), 'var s = `a/b\n// raw\n`\nx\n')
   })
+})
+
+describe('strip: 行の途中で開いたブロックコメント（js 系以外）', () => {
+  const OPEN = 'int i; /* open\n/* a */\nint b = 1;\n'
+  const impls = findAwks().filter((i) => i.bin)
+  const run = (bin, name, input) => {
+    const r = spawnSync(bin, ['-v', 'mode=strip', '-v', `name=${name}`, '-f', AWK], { input, encoding: 'utf8', env: baseEnv({ LC_ALL: 'C' }) })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout
+  }
+  // [名前, ファイル, 元, 削除後, 期待（true: strip が違う＝NG になる）]
+  const cases = [
+    ['再現入力（c）', 'x.c', OPEN, 'int i; /* open\nint b = 1;\n', true],
+    ['再現入力（go）', 'x.go', OPEN, 'int i; /* open\nint b = 1;\n', true],
+    ['再現入力（java）', 'x.java', OPEN, 'int i; /* open\nint b = 1;\n', true],
+    ['2 行目が // a */ の変種', 'x.c', 'int i; /* open\n// a */\nint b = 1;\n', 'int i; /* open\nint b = 1;\n', true],
+    ['行頭の /*/ は開いたまま', 'x.c', '/*/\nint a;\n/* x */\nint b;\n', '/*/\nint a;\n/* x */\n', true],
+    ['Go の raw string を閉じた行の後ろで開く', 'x.go', 's := `a\nb` /* open\n/* a */\nint b = 1\n', 's := `a\nb` /* open\nint b = 1\n', true],
+    ['閉じたブロックの後の /* b */ 行の削除は合格', 'x.c', 'int i; /* a */\n/* b */\nint b = 1;\n', 'int i; /* a */\nint b = 1;\n', false],
+    ['閉じた複数行ブロックの丸ごとの削除は合格', 'x.c', '/*\n a\n*/\nint b = 1;\n', 'int b = 1;\n', false],
+    ['文字列中の "/*" の後の /* q */ 行の削除は合格', 'x.c', 'p("/*");\n/* q */\nint b;\n', 'p("/*");\nint b;\n', false],
+  ]
+  for (const [name, file, before, afterText, differs] of cases) {
+    it(name, () => {
+      const outs = impls.map((i) => ({ n: i.name, b: run(i.bin, file, before), a: run(i.bin, file, afterText) }))
+      for (const o of outs) assert.equal(o.b !== o.a, differs, `${o.n}: ${JSON.stringify(o)}`)
+      for (const o of outs) assert.deepEqual(o, { ...outs[0], n: o.n }, '実装間で出力が一致する')
+    })
+  }
 })

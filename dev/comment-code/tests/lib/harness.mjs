@@ -123,3 +123,19 @@ export function pathWith(cmds) {
   }
   return d
 }
+
+// 見つかった awk 実装。同じ実体は 1 つにまとめる（ubuntu の awk は mawk へのリンク）。
+export function findAwks() {
+  const found = []
+  const seen = new Map()
+  for (const name of ['awk', 'gawk', 'mawk']) {
+    const r = spawnSync('sh', ['-c', 'command -v "$1"', 'sh', name], { encoding: 'utf8' })
+    const bin = r.status === 0 ? r.stdout.trim() : ''
+    if (!bin) { found.push({ name, bin: null }); continue }
+    const real = realpathSync(bin)
+    if (seen.has(real)) { found.push({ name, bin: null, same: seen.get(real) }); continue }
+    seen.set(real, name)
+    found.push({ name, bin })
+  }
+  return found
+}

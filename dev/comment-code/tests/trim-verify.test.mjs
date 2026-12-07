@@ -40,6 +40,20 @@ for (const bash of BASHES) {
       assert.match(r.stdout, /OK: src\/a\.js/)
     })
 
+    for (const ext of ['c', 'go', 'java']) {
+      it(`行の途中で開いたブロックコメントの中の /* */ 行を消すと NG（${ext}）`, () => {
+        const f = `src/x.${ext}`
+        const r = verify(bash, { [f]: 'int i; /* open\n/* a */\nint b = 1;\n' }, (root) => write(root, f, 'int i; /* open\nint b = 1;\n'))
+        assert.equal(r.status, 1, r.stdout + r.stderr)
+        assert.match(r.stdout, /コード行に差分がある/)
+      })
+    }
+
+    it('閉じたブロックコメントだけの削除は OK（c）', () => {
+      const r = verify(bash, { 'src/x.c': 'int i; /* a */\n/* b */\nint b = 1;\n' }, (root) => write(root, 'src/x.c', 'int i; /* a */\nint b = 1;\n'))
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+    })
+
     it('正常系: コメントの書き直し（行数の増減）も OK', () => {
       const r = verify(bash, { 'src/a.py': '# a\n# b\ndef f():\n    # old\n    return 1\n' }, (root) =>
         write(root, 'src/a.py', '# new\ndef f():\n    return 1\n'))
