@@ -192,17 +192,12 @@ mg_agg_pinned() {
       end'
 }
 
-# $1 = mg_agg_pinned の結果、$2 = GraphQL（AggWorkflowTrees）の応答、$3 = 応答に足した pinPaths の配列（別名 p<i>h・p<i>b の i は配列の添字）。
-# 宣言が pinPaths を持つ組は、その全パスの HEAD と base の oid が 40 桁 16 進で一致するときだけ残す。取れない（null）・一致しない・$3 に無い・別名の欠落は落とす（fail-closed）。
-# pinPaths の無い組はそのまま残す。errors・形の崩れは非ゼロ（判定不能）
-mg_agg_pin_paths() {
-  printf '%s' "$2" | jq -ce --argjson c "$1" --argjson all "$3" "${MG_WF_TREE_DEFS}"'
-    def same($a; $b): treeoid($a) as $x | treeoid($b) as $y | ($x != null and $x == $y and ($x | test("\\A[0-9a-f]{40}\\z")));
-    if ($c | type) != "array" or ($all | type) != "array" then error("shape") else . end
-    | wf_repo as $r
-    | [ $c[] | select(((.pinPaths // []) as $ps
-        | all($ps[]; . as $p | ($all | index($p)) as $i
-            | $i != null and ($r | has("p\($i)h") and has("p\($i)b")) and same($r["p\($i)h"]; $r["p\($i)b"])))) ]'
+# $1 = GraphQL（AggWorkflowTrees）の応答、$2 = 集約の pinPaths の件数 N。別名 q<i>h・q<i>b（i = 0..N-1）が全部あれば 0（値が null のパス欠落は「ある」扱い。mg_agg_pinned が落とす）。
+# 別名の欠落・errors・形の崩れ・N が整数でないときは非ゼロ（判定不能）
+mg_agg_pin_keys() {
+  printf '%s' "$1" | jq -e --argjson n "$2" "${MG_WF_TREE_DEFS}"'
+    wf_repo as $r
+    | all(range(0; $n); . as $i | ($r | has("q\($i)h") and has("q\($i)b")))' >/dev/null 2>&1
 }
 
 # $1 = GraphQL（AggWorkflowTrees）の応答、$2 = pinPaths の件数 N。--covered-checks の除外の前提（gate の判定が依存するファイルを PR が変えていない）を見る。
