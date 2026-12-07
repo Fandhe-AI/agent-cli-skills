@@ -49,6 +49,7 @@
 //   create: [k]          k 件目の作成（通し番号。バッチの alias 単位）を作らずに errors にする。後ろの alias は続けて処理する
 //   createFrom: k        k 件目以降の作成をすべて errors にする（k 件目の手前までが記録された状態を作る。バッチをまたいでも効く）
 //   createNoUrl: [k]     k 件目の作成は作るが issue: null を返す
+//   createNullNoCreate: [k]  k 件目の作成は作らずに、alias を null・errors なしで返す（部分的なタイムアウトの形）
 //   graphqlLost: [r]     r 回目の作成リクエストは全件を作ったうえで、何も出さずに exit 1（応答の喪失）
 //   graphqlLostAfter: {r, k}   r 回目の作成リクエストは先頭 k 件だけ作ったうえで、何も出さずに exit 1
 //   badGatewayAfter: {r, k}    r 回目の作成リクエストは先頭 k 件だけ作ったうえで、JSON の本文つきの 502 を返す（data なし）
@@ -471,6 +472,7 @@ function graphql(rest, method) {
     db.count.create++
     const k = db.count.create
     if (has(db.fail.create, k) || (db.fail.createFrom !== undefined && k >= db.fail.createFrom)) { data[alias] = null; errors.push({ path: [alias], message: `injected create failure #${k}` }); continue }
+    if (has(db.fail.createNullNoCreate, k)) { data[alias] = null; continue }
     if (v.repositoryId !== repoId()) fail(`repositoryId が違う: ${v.repositoryId}`)
     if (typeof v.title !== 'string' || typeof v.body !== 'string') fail('title・body が文字列でない')
     const allowed = ['repositoryId', 'title', 'body', 'labelIds', 'milestoneId']
