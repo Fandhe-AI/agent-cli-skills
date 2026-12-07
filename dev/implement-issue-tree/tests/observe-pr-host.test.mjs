@@ -395,8 +395,8 @@ test('monitorPrompt 手順 5: 切り詰められたスレッド本文は --threa
 
 // --- 待機つき観測が error / inconclusive のときの扱い（PR #612 2 回目のレビュー）---
 
-test('monitorPrompt: 待機を持つ全手順（3e・3g・4x・4b・4c）が error の扱い（1 回再実行 → なお error なら blocked / quality）を持ち、共通の読み方にも書く', () => {
-  const p = m.monitorPrompt(item, impl, ['cursor', 'codex'], true, true, false, '', NONCE)
+test('monitorPrompt: 待機を持つ全手順（3e・3g・4x）が error の扱い（1 回再実行 → なお error なら blocked / quality）を持ち、共通の読み方にも書く', () => {
+  const p = m.monitorPrompt(item, impl, ['sonarcloud', 'codex'], true, true, false, '', NONCE)
   const guide = p.slice(p.indexOf('観測コマンド:'), p.indexOf('\n手順:'))
   assert.ok(guide.includes('outcome が error の場合は 1 回だけ同じコマンドを再実行し'), '共通の読み方に error の扱いがある')
   assert.ok(guide.includes('child setpgid') && guide.includes('無視してよい'), '標準エラーのノイズは無視してよい')
@@ -404,8 +404,6 @@ test('monitorPrompt: 待機を持つ全手順（3e・3g・4x・4b・4c）が err
   const sections = {
     '3e': p.slice(p.indexOf('   e. チェック総数が 0 件'), p.indexOf('   f. ')),
     '3g': p.slice(p.indexOf('3g.'), p.indexOf('\n4. ')),
-    '4b': p.slice(p.indexOf('   b. checkRunsRunning'), p.indexOf('   c. HEAD sha に対する cursor')),
-    '4c': p.slice(p.indexOf('   c. HEAD sha に対する cursor'), p.indexOf('   d. HEAD sha に対する cursor')),
     '4x': p.slice(p.indexOf('4x.'), p.indexOf('\n5. ')),
   }
   for (const [name, sec] of Object.entries(sections)) {
