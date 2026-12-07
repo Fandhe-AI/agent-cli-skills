@@ -583,6 +583,10 @@ const Af=hf(SV('orgWorkflows'))
 
 const Jk=Af.length?JSON.stringify(Af):''
 
+
+const Dd= /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/
+const v3=(p)=>we(p)&& !/[\n\r\u2028\u2029]/.test(p) && p.length <= 255 && Dd.test(p) && p.split('/').every((s) => s !== '.' && s !== '..')
+
 function fw(a){
 if(a==null)return[]
 if(!Array.isArray(a)){
@@ -593,27 +597,35 @@ throw new Error(`args.aggregateChecks の要素数が多すぎる（最大 10 �
 }
 const b=[]
 for(const v of a){
-if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!=='name,path,sha'){
-throw new Error('args.aggregateChecks の要素は {"name": "<集約チェック名>", "path": "<.github/workflows/ 配下の workflow>", "sha": "<40 桁の小文字 16 進>"} の 3 キーだけで指定すること')
+const a=v&&typeof v==='object'&& !Array.isArray(v)?Object.keys(v).sort().join(','):''
+if(a!=='name,path,sha'&&a!=='name,path,pinPaths,sha'){
+throw new Error('args.aggregateChecks の要素は {"name": "<集約チェック名>", "path": "<.github/workflows/ 配下の workflow>", "sha": "<40 桁の小文字 16 進>"} の 3 キーと任意の pinPaths だけで指定すること')
 }
 
-const[a,c,d]=Object.keys(v).sort().map((k)=>v[k])
-if(!we(a)||a!==a.trim()|| !Uc.test(a)){
-throw new Error(`args.aggregateChecks の name が check 名の形式（1〜255 文字、制御文字と前後空白は不可）ではない: ${String(a).slice(0, 80)}`)
+const c=Object.keys(v).sort().map((k)=>v[k])[0]
+const{path:d,sha:e}=v
+const f=a==='name,path,pinPaths,sha'
+const g=v.pinPaths
+if(!we(c)||c!==c.trim()|| !Uc.test(c)){
+throw new Error(`args.aggregateChecks の name が check 名の形式（1〜255 文字、制御文字と前後空白は不可）ではない: ${String(c).slice(0, 80)}`)
 }
-if(!we(c)||c.length>200|| !VK.test(c)|| /(^|\/)\.{1,2}(\/|$)/.test(c)) {
-throw new Error(`args.aggregateChecks の path は .github/workflows/ 配下の .yml / .yaml（使える文字は英数字と . _ - だけ・. と .. の成分は不可・200 文字以内）で指定すること: ${String(c).slice(0, 80)}`)
+if(!we(d)||d.length>200|| !VK.test(d)|| /(^|\/)\.{1,2}(\/|$)/.test(d)) {
+throw new Error(`args.aggregateChecks の path は .github/workflows/ 配下の .yml / .yaml（使える文字は英数字と . _ - だけ・. と .. の成分は不可・200 文字以内）で指定すること: ${String(d).slice(0, 80)}`)
 }
-if(!we(d)|| !iT.test(d)){
-throw new Error(`args.aggregateChecks の sha は 40 桁の小文字 16 進（workflow ファイルの git blob sha）で指定すること: ${String(d).slice(0, 50)}`)
+if(!we(e)|| !iT.test(e)){
+throw new Error(`args.aggregateChecks の sha は 40 桁の小文字 16 進（workflow ファイルの git blob sha）で指定すること: ${String(e).slice(0, 50)}`)
 }
-const e=b.find((e)=>e.checkName===a)
-if(e&&(e.path!==c||e.sha!==d)){
-throw new Error(`args.aggregateChecks の name に別の path・sha が重ねて宣言されている: ${a.slice(0, 80)}`)
+if(f&&(!Array.isArray(g)||g.length<1||g.length>10||new Set(g).size!==g.length|| !g.every(v3))){
+throw new Error('args.aggregateChecks の pinPaths は重複のない 1〜10 件の repo 相対のパス（英数字と . _ - の成分を / で区切る。絶対パス・.. ・glob・空白は不可）で指定すること')
 }
-if(!e)b.push({checkName:a,path:c,sha:d})
+const h=f?JSON.stringify(g):''
+const i=b.find((e)=>e.checkName===c)
+if(i&&(i.path!==d||i.sha!==e||i.pinKey!==h)){
+throw new Error(`args.aggregateChecks の name に別の path・sha・pinPaths が重ねて宣言されている: ${c.slice(0, 80)}`)
 }
-return b.map((e)=>({name:e.checkName,path:e.path,sha:e.sha}))
+if(!i)b.push({checkName:c,path:d,sha:e,pins:f?[...g]:null,pinKey:h})
+}
+return b.map((e)=>({name:e.checkName,path:e.path,sha:e.sha, ...(e.pins?{pinPaths:[...e.pins]}:{})}))
 }
 const pS=fw(SV('aggregateChecks'))
 
@@ -625,10 +637,6 @@ const Dq= /^[\t\v\f \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufef
 const IV=(c)=>we(c)&& !Dq.test(c)&&Uc.test(c)&& !/[\u2028\u2029]/.test(c)
 
 const gZ=(a,n)=>(a.endsWith(' / *')?n.startsWith(`${a.slice(0, -4)} / `):n===a)
-
-
-const Dd= /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/
-const v3=(p)=>we(p)&& !/[\n\r\u2028\u2029]/.test(p) && p.length <= 255 && Dd.test(p) && p.split('/').every((s) => s !== '.' && s !== '..')
 function Ly(a,b){
 if(a==null)return[]
 if(!Array.isArray(a)){
@@ -4304,7 +4312,7 @@ const aG={
 'pr-push.sh':'a768adf25208ac8779af0e55f90fb93e9e73c780cd3cf049b9785e2fff6f0dd0',
 'reply-resolve.sh':'59034e6906c7c462a86a610f910d974fd24e1f1b66b25592890347678e71108f',
 'state.sh':'2d7076941f9feb4c71d188112061ff1e18f95bbbff50148a613f6ad750b09407',
-'merge-gate.sh':'f59f7fb939557753c40458d4bc3a31b04be2e41bdb8cf30512e7cf823110e726',
+'merge-gate.sh':'4e431d12d053e43fb1cc9cd9309613f33e73a7a159a3ac992fffcfa739f7a250',
 'worktree-remove.sh':'4f3913aa23863a8dca93dc19299a6798bdb42ac76508bf3d2ac96d9dbbe904ee',
 'recover-prep.sh':'39d99d4a6717e42ef1c911c3a2eafa67c2ea63956d97a272977d3ca02b1df154',
 'fetch-tree.sh':'86d1abe29fe591bebb421023f9b5239878ed97e777748a51af90d0a27c52e6d1',
