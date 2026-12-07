@@ -99,7 +99,7 @@ function ticks(line) { return cnt(line, "`") }
 # JK はテンプレートの枠（t 本文・e ${ の式・b 式の中の {）、jc は /* */ の中、jl は直前のトークンから見た次の /
 # （r 正規表現・d 除算・a どちらもあり得る〔) } < >〕）。a の / は除算と読み、正規表現の読みを jfork() で行末まで走らせて比べる。
 # alt は別読みの走行（分岐しない）。主の走行は行末で別読みと比べ、枠が分かれれば jbad、jl だけが分かれれば a にする。
-function jlex(line, i, alt,  n, c, d, k, w, t, a) {
+function jlex(line, i, alt,  n, c, d, k, w, t, a, p) {
   n = length(line)
   for (; i <= n; i++) {
     c = substr(line, i, 1)
@@ -117,7 +117,13 @@ function jlex(line, i, alt,  n, c, d, k, w, t, a) {
       if (!alt && jx && substr(line, 1, i - 1) ~ /[^[:space:]]/ && index(substr(line, i + 2), "`")) jfork(line, i + 2, "d")
       break
     }
-    if (c == "/" && d == "*") { if (JK == "") jo = FNR; jc = 1; i++; continue }
+    if (c == "/" && d == "*") {
+      # .jsx・.tsx で語に続き同じ行で閉じない /*（JSX のテキストの src/*.ts 等）は、テキストと読む別読みと比べる
+      p = (i > 1) ? substr(line, i - 1, 1) : ""
+      if (!alt && jx && (jwc(p) || p == "." || p == "*") && !index(substr(line, i + 2), "*/")) jfork(line, i + 1, "d")
+      if (JK == "") jo = FNR
+      jc = 1; i++; continue
+    }
     w = jdot; jdot = 0
     if (c == "`") { if (JK == "") jo = FNR; JK = JK "t"; continue }
     if (c == "\"" || c == "'") {
@@ -127,6 +133,8 @@ function jlex(line, i, alt,  n, c, d, k, w, t, a) {
       i = k; jl = "d"; continue
     }
     if (c == "/") {
+      # 行頭の / は、前の行が文として終わっていれば（自動セミコロン挿入）正規表現にもなる
+      if (jl == "d" && substr(line, 1, i - 1) !~ /[^[:space:]]/) jl = "a"
       k = (jl == "d") ? 0 : jre(line, i)
       if (k && jl == "a") { if (!alt) jfork(line, k + 1, "d"); k = 0 }
       if (k) { i = k; jl = "d" } else jl = "r"
@@ -146,7 +154,8 @@ function jlex(line, i, alt,  n, c, d, k, w, t, a) {
     # 行頭の ! は前置にも読めるので a、キーワード・演算子の後と != は前置。
     if (c == "!") { if (d == "=" || jl == "r") jl = "r"; else if (substr(line, 1, i - 1) !~ /[^[:space:]]/) jl = "a"; continue }
     if ((c == "+" || c == "-") && d == c) { i++; jl = "d"; continue }
-    if (c == "." && d !~ /[0-9]/) { jdot = 1; jl = "r"; continue }
+    # プロパティ参照の . の後の語はキーワードでも識別子。スプレッドの ... は除く
+    if (c == "." && d !~ /[0-9]/) { jdot = (d != "." && (i == 1 || substr(line, i - 1, 1) != ".")); jl = "r"; continue }
     if (!jwc(c) && c != ".") { jl = "r"; continue }
     # 数値（. 始まりと、1. のような末尾の小数点を含む）は . を語の一部として読む
     for (k = i; k < n && (jwc(t = substr(line, k + 1, 1)) || (t == "." && c ~ /[.0-9]/)); k++) ;

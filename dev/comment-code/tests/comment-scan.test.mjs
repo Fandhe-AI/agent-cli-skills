@@ -612,10 +612,16 @@ describe('js 系の字句の文脈（テンプレート・正規表現・文字�
       assert.equal(strip('a.js', input), expected, h)
     }
   })
-  it('反例: 行頭の除算（前の行の式の続き）と TS の後置 ! の後の除算はテンプレートを開く', () => {
-    let [input, expected] = tmpl(`const x = n\n  / ${T}a/b`)
-    assert.equal(strip('a.js', input), expected)
-    ;[input, expected] = tmpl(`const x = n! / ${T}a/b`)
+  it('反例: 行頭の / は前の行の式の続き（除算）と自動セミコロン挿入の後の正規表現の両方で読み、分かれれば何も落とさない', () => {
+    for (const input of [`const x = n\n  / ${T}a/b\n// in\n${T}\n// c\ny\n`, `const re = /${T}/; debugger\n/${T}/.test(s); const t = ${T}\n// payload\n${T}; const r = /${T}/;\n`]) {
+      assert.equal(strip('a.js', input), input, input)
+      assert.equal(awk('hint', 'a.js', input), '1:2\n', input)
+    }
+    // 対照: 分かれない行頭の除算は何もしない
+    assert.equal(strip('a.js', 'const x = a\n  / b\n// c\ny\n'), 'const x = a\n  / b\ny\n')
+  })
+  it('反例: TS の後置 ! の後の除算はテンプレートを開く', () => {
+    let [input, expected] = tmpl(`const x = n! / ${T}a/b`)
     assert.equal(strip('a.ts', input), expected)
     ;[input, expected] = tmpl(`const x = a[0]! / ${T}a/b`)
     assert.equal(strip('a.ts', input), expected)
@@ -690,6 +696,16 @@ describe('js 系の字句の文脈（テンプレート・正規表現・文字�
     const [i2] = tmpl(`for (const x of /${T}/.exec(s)) t = ${T}`)
     assert.equal(strip('a.js', i2), i2)
     assert.equal(awk('hint', 'a.js', i2), '1:1,3\n')
+  })
+  it('スプレッドの ... の後の予約語はキーワード（続く / は正規表現）', () => {
+    const [input, expected] = tmpl(`const re = /${T}/; const a = [...typeof /${T}/.source]; const t = ${T}`)
+    assert.equal(strip('a.js', input), expected)
+  })
+  it('JSX: テキストの src/*.ts のような /* は、コメントと読んだときと分かれれば何も落とさない（{/* */} は従来どおり）', () => {
+    const input = `const a = <code>src/*.ts</code>\nconst t = ${T}\n// payload\n${T}\n/** doc */\nexport default a\n`
+    assert.equal(strip('a.tsx', input), input)
+    assert.equal(awk('hint', 'a.tsx', input), '1:1\n')
+    assert.equal(strip('a.tsx', 'const a = <div>{/* a\n b */}</div>\n// c\ny\n'), 'const a = <div>{/* a\n b */}</div>\ny\n')
   })
   it('export default の後の / は正規表現、数値の末尾の小数点の後の / は除算', () => {
     for (const h of [`export default /${T}/; const t = ${T}`, `const a = 1./2; const b = .5/2; const t = ${T}a/b`]) {
