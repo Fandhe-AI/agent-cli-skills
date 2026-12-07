@@ -9,7 +9,7 @@
 #          required でない client-only の check-run / status・取得失敗 → server-enforcement-missing / integration_id が数値でない → issuer-unbound / 束縛した App の check-run が HEAD に未発行の required → checks-not-green（一過性）
 #   checks gh pr checks が 1 件以上あり全件 SUCCESS / NEUTRAL / SKIPPED でなければ checks-not-green（終了コード 8 = pending は一過性で err 0。それ以外の非 0・時間切れ・解析失敗は取得失敗 err 1）。
 #          --covered-checks で G0 が check-run を除いたときだけ name も取り、除いた名前の行を数えない（終了コード 8 も、残りが全件合格なら止めない）
-#   threads 未解決スレッド（GraphQL 全ページ）→ unresolved-threads、取得失敗は head-moved。mergeable: CONFLICTING → not-mergeable（UNKNOWN は止めない）
+#   threads 未解決スレッド（GraphQL 全ページ）→ unresolved-threads、取得失敗・ノードが object でない／isResolved が boolean でない応答は head-moved。mergeable: CONFLICTING → not-mergeable（UNKNOWN は止めない）
 #          取得元: rules / rulesets / apps / workflows / runs / trees は REST（毎回取り直す。gh の --cache は使わない）。check-runs・statuses・reviews は observe-pr.sh と同じ GraphQL のスナップショット（g0 で 1 回、external で 1 回）。スナップショットの head が view の HEAD と違えば head-moved（g0 / external の head-changed）
 #   external --external の App ごと。check-run 全件合格（でなければ checks-not-green）、0 件なら APPROVED 1 件以上かつ他の state 0 件（でなければ external-review-missing）。check-run が合格でも、その App の bot が HEAD に CHANGES_REQUESTED を付けていれば external-review-missing。取得失敗は external-review-missing
 # --org-workflows [{path, sha}]: 宣言があるときだけ、規則が workflows だけで全 workflow が宣言と完全一致・詳細が Organization・active・bypass_actors 空の Organization ruleset を許し、宣言した workflow が HEAD で発行した成功の check-run を client-only から除く（sha の固定は ruleset の強制だけが根拠）。
@@ -612,7 +612,7 @@ while :; do
   else
     gh_api graphql -f query="${THREADS_QUERY}" -F owner="${gql_owner}" -F name="${gql_name}" -F number="${pr}" -F cursor="${cursor}" || stop head-moved threads threads-fetch 1
   fi
-  page=$(printf '%s' "${OUT}" | jq -ec '.data.repository.pullRequest.reviewThreads | select((.nodes | type) == "array" and (.pageInfo.hasNextPage | type) == "boolean")' 2>/dev/null) || stop head-moved threads threads-fetch 1
+  page=$(printf '%s' "${OUT}" | jq -ec '.data.repository.pullRequest.reviewThreads | select((.nodes | type) == "array" and all(.nodes[]; type == "object" and (.isResolved | type) == "boolean") and (.pageInfo.hasNextPage | type) == "boolean")' 2>/dev/null) || stop head-moved threads threads-fetch 1
   n=$(printf '%s' "${page}" | jq -r '[.nodes[] | select(.isResolved == false)] | length') || stop head-moved threads threads-fetch 1
   case "${n}" in '' | *[!0-9]*) stop head-moved threads threads-fetch 1 ;; esac
   N_UNRESOLVED=$((N_UNRESOLVED + n))
