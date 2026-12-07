@@ -720,6 +720,12 @@ describe('js 系の字句の文脈（テンプレート・正規表現・文字�
       const [input, expected] = tmpl(h)
       assert.equal(strip('a.js', input), expected, h)
     }
+    // ) の後の ++ は前置・後置のどちらにも読めるので、読みが分かれれば何も落とさない
+    for (const op of ['++', '--']) {
+      const i = `const re = /${T}/; if (x) ${op}/${T}/.lastIndex; const t = ${T}\n// payload\n${T}; const r = /${T}/;\n`
+      assert.equal(strip('a.js', i), i, op)
+      assert.equal(awk('hint', 'a.js', i), '1:1\n', op)
+    }
   })
   it('スプレッドの ... の後の予約語はキーワード（続く / は正規表現）', () => {
     const [input, expected] = tmpl(`const re = /${T}/; const a = [...typeof /${T}/.source]; const t = ${T}`)
