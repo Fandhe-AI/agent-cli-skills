@@ -79,6 +79,11 @@ const SINGLE = [
   () => `echo "$(cat ${SLOT})" 'x'`, () => `echo \${x:-<(cat ${SLOT})}`, () => `echo "\${x:-<(cat ${SLOT})}"`,
   () => `[[ a =~ ( #|a) ]] && cat ${SLOT}`, () => `[[ $x == @(#|a) ]] && cat ${SLOT}`, () => `cat ${SLOT}`,
   () => `case $v in a) echo @( #b) ${SLOT}`,
+  // 演算子の直後の #（[[ ]] の外はコメント、=~ の中・語の途中・エスケープの後は文字）と、( が直後に続く予約語
+  (w) => `echo ${w()};# ${w()} ${SLOT}`, (w) => `echo ${w()} |# ${SLOT}`, (w) => `: ${w()} &# ${SLOT}`, (w) => `echo a\\;#${w()} ${SLOT}`,
+  () => `(echo a)#c ${SLOT}`, () => `[[ $x =~ a|#b ]] && cat ${SLOT}`, () => `time -p [[ $x =~ a|#b ]] && cat ${SLOT}`,
+  (w) => `case $v in(a) echo ${w()} ${SLOT};; esac`, (w) => `if !(echo ${w()} ${SLOT}); then :; fi`, (w) => `[[(${w()} == a) ]] && echo ${SLOT}`,
+  (w) => `if(echo ${w()} ${SLOT}) then :; fi`, (w) => `while(echo ${w()} ${SLOT}) do break; done`,
 ]
 const FOR_WRAP = [['', ''], ['(', ')'], ['{ ', '; }'], ['if :; then ', '; fi'], ['while :; do ', '; break; done'], ['! ', ''], [': && ', ''], ['x=$(', ')'], ['x=1;', '']]
 const FOR_CORE = [
@@ -94,6 +99,9 @@ const MULTI = [
   () => ['(', 'echo a', `) && echo @( #b) ${SLOT}`], () => [`x=$(cat ${SLOT}`, ')'], () => [`x="$(cat ${SLOT}`, ')"'], () => [`x="$( (cat ${SLOT}`, ') )"'],
   () => [`echo "\${x:-"a # b"}" ${SLOT}`], () => ['echo "a`echo b`" ' + SLOT], () => [`echo a\\\\ ${SLOT}`], () => [`echo a\\ ${SLOT}`], () => ['echo a\\\\ \\', `# c ${SLOT}`],
   () => [`x="a`, `# c ${SLOT} d"`], () => ["x='a", `# c ${SLOT} d'`], () => [`echo "$(echo a)" ${SLOT}`, 'echo "$(echo a)" ${x}'],
+  // 行をまたぐ形: 演算子・( の直後の #（[[ ]] の中を含む）、;\ の次の行頭の #、複数行の !(
+  () => [`x=$(#c ${SLOT}`, ')'], () => [`(#c ${SLOT}`, ')'], () => [`a=(#c ${SLOT}`, '1)'], () => ['x=1;\\', `# c ${SLOT}`],
+  () => [`case $v in a) :;;# ${SLOT}`, 'esac'], () => ['if !(', `echo a ${SLOT}`, '); then :; fi'], () => [`[[ -n $x &&# c ${SLOT}`, '-n a ]]'],
   // 空白の後の継続: 次の行頭の語は引数（case・[[ をコマンドの位置と読まない）
   () => ['echo foo \\', `case ${SLOT}`], () => ['echo foo \\', `  [[ ${SLOT}`], () => ['echo a \\', 'b \\', `for ${SLOT}`], () => ['x=$(echo foo \\', `case ${SLOT}`, ')'],
 ]
@@ -135,7 +143,7 @@ const QCORE = [
   // 関数定義の中の case（状態機械は case と読まず、パターンの ) で $( を閉じ損ねる）
   [["x=\"$(function f { case $v in a) echo 'a"], ["';; esac; }; f)\""]], [['x="$(function f { case $v in a) echo "a'], ['";; esac; }; f)"']],
 ]
-// 状態機械と openq が同じ向きに誤り得る行（bash はコメントと読む #・$' の後ろの語頭の #・$( の直後の #）と、その対照。
+// openq が誤り得る行（bash はコメントと読む ;# 等の #・$( の直後の #・$' の後ろの語頭の #。$' の行は状態機械も同じ向きに誤る）と、その対照。
 const ADV = [
   "echo a;# don't", "echo a&# it's", "x=1;# it's", "echo $'a' # it's", "echo $'a\\'b' # it's", 'echo "a" #it\'s', "echo a#b'c'",
   "echo ${x#*'a'}", "echo \\# it's'", "(echo a)# it's", "echo it's'", "echo \"it's\" # don't", "echo $'it\\'s'", "echo 'a'\\''b'",

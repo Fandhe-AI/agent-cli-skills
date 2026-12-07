@@ -313,7 +313,7 @@ function shdollar(line, i, t,  d, r) {
       if (r > 0) { zo = zo "$()"; zws = 0; zbw = 0; zcp = 0; zlw = ""; return r }
       if (r < 0) { shpush("X", ""); zo = zo "$(("; zlu = 1; zws = 0; zbw = 0; zcp = 0; zlw = ""; return i + 2 }
     }
-    shpush("C", ""); zo = zo "$("; zws = 0; zbw = 1; zcp = 1; zlw = ""; return i + 1
+    shpush("C", ""); zo = zo "$("; zws = 0; zbw = 1; zcp = 1; zlw = ""; zop = 1; return i + 1
   }
   if (d == "{") { shpush("P", ""); zo = zo "${"; zws = 0; zbw = 0; zcp = 0; zlw = ""; return i + 1 }
   if (d == "'" && t != "Q") { shpush("D", ""); zo = zo "$'"; znc = 1; zws = 0; zbw = 0; zcp = 0; zlw = ""; return i + 1 }
@@ -321,9 +321,11 @@ function shdollar(line, i, t,  d, r) {
 }
 # 1 行を走査して照合用の行を返す。行末コメントを切り、ヒアドキュメントを始めない区間の < を . にする。
 # cont・jw・jcp（行継続）と mq（判定不能・開いたままの extglob と (( ）を更新する。判定不能の行は zlu が立つ。
-# jw は継続の種別（1 語の途中・2 $ の直後・3 空白の後）。3 のときだけ jcp（行末のコマンドの位置）を次の行頭へ持ち越す。
-function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp) {
-  n = length(line); zo = ""; zlu = 0; znc = 0; zpd = 0; zlw = ""; zch = 0; zq0 = shq(); zqp = 0; zh = 0; zhm = 0
+# jw は継続の種別（1 語の途中・2 $ の直後・3 空白か演算子の後）。3 のときだけ jcp（行末のコマンドの位置）を次の行頭へ持ち越す。
+# zop は直前の文字が語を区切る演算子（[[ ]] と case のパターン部の外の ; & |・;;・G と C を積んだ (）だったか。bash はその直後の # をコメントと読む。
+# zhc は bash がコメントと読み得る # を文字として読んだ後（zch）に << を見たか。その開始は trk() が要目視にする。
+function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp, po, pw, cw) {
+  n = length(line); zo = ""; zlu = 0; znc = 0; zpd = 0; zlw = ""; zch = 0; zq0 = shq(); zqp = 0; zh = 0; zhm = 0; zop = 0; zhc = 0
   pj = cont ? jw : 0; pcp = jcp; cont = 0; jw = 0; jcp = 0
   t = SK[SN]; zws = 1; zbw = 1; zcp = 0
   if (pj == 3) zcp = pcp
@@ -331,7 +333,7 @@ function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp) {
   else if (t == "T" || t == "C" || t == "G" || (t == "W" && SW[SN] == "c")) zcp = 1
   for (i = 1; i <= n; i++) {
     if (zh && SN < zhm) zhm = SN
-    c = substr(line, i, 1); t = SK[SN]; pd = zpd; zpd = 0
+    c = substr(line, i, 1); t = SK[SN]; pd = zpd; zpd = 0; po = zop; zop = 0
     if (t == "S") {
       zo = zo nl(c)
       if (c == "'") { qpop(i); zws = 0; zbw = 0; zcp = 0; zlw = "" }
@@ -371,7 +373,7 @@ function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp) {
         zo = zo c; continue
       }
       if (c == "`") { shpush("B", ""); zo = zo c; continue }
-      if ((c == "<" || c == ">") && substr(line, i + 1, 1) == "(") { shpush("G", ""); zo = zo c "("; i++; zws = 0; zbw = 1; zcp = 1; zlw = ""; continue }
+      if ((c == "<" || c == ">") && substr(line, i + 1, 1) == "(") { shpush("G", ""); zo = zo c "("; i++; zws = 0; zbw = 1; zcp = 1; zlw = ""; zop = 1; continue }
       zo = zo nl(c); continue
     }
     if (t == "X") {
@@ -406,13 +408,15 @@ function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp) {
     if (t == "W" && SW[SN] == "s" && c != " " && c != "\t" && c != "(" && c != "#" && !(c == "e" && wordat(line, i) == "esac")) SW[SN] = "p"
     if (c == "\\") {
       nx = substr(line, i + 1, 1); zo = zo c nx
-      if (i == n) { cont = 1; jw = pd ? 2 : (zws ? 3 : 1); jcp = zcp }
+      if (i == n) { cont = 1; jw = pd ? 2 : ((zws || po) ? 3 : 1); jcp = zcp }
       i++; zws = 0; zbw = 0; zcp = 0; zlw = ""; continue
     }
     if (c == " " || c == "\t") { zo = zo c; zws = 1; zbw = 1; continue }
-    # bash がコメントと読み得る #（;# 等のメタ文字の直後・$' の後ろの語頭）を文字として読んだ行は zch を立てる。
-    if (c == "#" && ((zws && znc) || (!zws && i > 1 && index(";&|()<>", substr(line, i - 1, 1))))) zch = 1
-    if (c == "#" && zws && !znc) {
+    # 語頭（空白・演算子の直後）の # はコメント。bash がコメントと読み得る #（[[ ]] と case のパターン部の中の |# や )# 等のメタ文字の直後・
+    # $' の後ろの語頭）を文字として読んだ行は zch を立てる。
+    cw = zws || po
+    if (c == "#" && ((cw && znc) || (!cw && i > 1 && index(";&|()<>", substr(line, i - 1, 1))))) zch = 1
+    if (c == "#" && cw && !znc) {
       if (SP[SN] == 0) break
       zlu = 1; znc = 1
     }
@@ -431,11 +435,13 @@ function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp) {
         if (r > 0) { zo = zo "()"; i = r; zws = 0; zbw = 0; zcp = 0; zlw = ""; continue }
         if (r < 0) { shpush("X", ""); zo = zo "(("; i++; zlu = 1; zws = 0; zbw = 0; zcp = 0; zlw = ""; continue }
       }
-      pv = (i > 1) ? substr(line, i - 1, 1) : ""
+      pv = (i > 1) ? substr(line, i - 1, 1) : ""; pw = zlw
       zo = zo c; zws = 0; zbw = 1; zlw = ""
       if (t == "W" && SW[SN] == "s") { SW[SN] = "p"; continue }
+      # コマンドの位置の予約語 ! の直後の ( は、extglob が無効ならサブシェル、有効なら extglob の語。開始を探せる G で読み、要目視にする
+      if (pv == "!" && pw == "!" && zcp) { shpush("G", "s"); mqat(FNR); zop = 1; continue }
       if (pv != "" && index("?*+@!", pv)) { shpush("E", ""); zbw = 0; zcp = 0; continue }
-      if (pv == "=" || pv == "<" || pv == ">" || zcp) { shpush("G", (pv == "=" || pv == "<" || pv == ">") ? "" : "s"); zcp = 1; continue }
+      if (pv == "=" || pv == "<" || pv == ">" || zcp) { shpush("G", (pv == "=" || pv == "<" || pv == ">") ? "" : "s"); zcp = 1; zop = 1; continue }
       SP[SN]++; zcp = 0; continue
     }
     if (c == ")") {
@@ -448,14 +454,15 @@ function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp) {
     }
     if (c == ";" && t == "W" && SW[SN] == "c" && (substr(line, i + 1, 1) == ";" || substr(line, i + 1, 1) == "&")) {
       j = (substr(line, i, 3) == ";;&") ? 2 : 1
-      zo = zo substr(line, i, j + 1); i += j; SW[SN] = "s"; zws = 0; zbw = 1; zcp = 0; zlw = ""; continue
+      zo = zo substr(line, i, j + 1); i += j; SW[SN] = "s"; zws = 0; zbw = 1; zcp = 0; zlw = ""; zop = 1; continue
     }
-    if (c == ";" || c == "&" || c == "|") { zo = zo c; zws = 0; zbw = 1; zlw = ""; if (!ip && t != "K") zcp = 1; continue }
-    if (c == "<" && !ip && substr(line, i, 2) == "<<" && substr(line, i, 3) != "<<<" && (i == 1 || substr(line, i - 1, 1) != "<")) { zh = 1; zhm = SN }
+    # [[ ]] の中の | は =~ の正規表現の一部になり得るので、直後の # をコメントと決めない。case のパターン部も同じく文字として読む
+    if (c == ";" || c == "&" || c == "|") { zo = zo c; zws = 0; zbw = 1; zlw = ""; if (!ip && t != "K") { zcp = 1; zop = 1 }; continue }
+    if (c == "<" && !ip && substr(line, i, 2) == "<<" && substr(line, i, 3) != "<<<" && (i == 1 || substr(line, i - 1, 1) != "<")) { zh = 1; zhm = SN; if (zch) zhc = 1 }
     if (c == "<" || c == ">") { zo = zo (ip ? nl(c) : c); zws = 0; zbw = 1; continue }
     if (!zbw) { zo = zo c; zws = 0; zcp = 0; continue }
     w = wordat(line, i); nx = substr(line, i + length(w), 1)
-    kw = (nx == "" || index(" \t;&|)<>", nx) > 0)
+    kw = (nx == "" || index(" \t;&|()<>", nx) > 0)
     zo = zo w; i += length(w) - 1; zws = 0; zbw = 0
     nc = 0
     if (kw) {
@@ -466,7 +473,9 @@ function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp) {
       else if (t == "W" && SW[SN] == "i" && w == "in") SW[SN] = "s"
       else if (t == "W" && w == "esac" && (SW[SN] == "s" || (SW[SN] == "c" && zcp))) shpop()
       else if (t == "K" && SP[SN] == 0 && w == "]]") shpop()
-      else if (zcp && index(" if then do else elif while until ! { time ", " " w " ")) nc = 1
+      else if (zcp && index(" if then do else elif while until ! { time coproc ", " " w " ")) nc = 1
+      # time の後の -p と --（bash 5）はコマンドの位置を保つ。続く [[ を K として読むため、語を time として持ち越す
+      else if (zcp && zlw == "time" && (w == "-p" || w == "--")) { nc = 1; w = "time" }
     }
     zcp = nc; zlw = w
   }
@@ -511,7 +520,7 @@ function trk(line,  h, oq) {
   oq = openq(line)
   if (sh) {
     h = shscan(line); if (!hdscan(h) && zlu) hdscan(line)
-    if (hd != "" && hdlate()) mqat(FNR)
+    if (hd != "" && (hdlate() || zhc)) mqat(FNR)
     if (!shqok(line, oq) && oq) mqat(FNR)
   }
   else if (oq && !js) mqat(FNR)
