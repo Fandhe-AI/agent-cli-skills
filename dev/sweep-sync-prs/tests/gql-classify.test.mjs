@@ -251,27 +251,30 @@ const pr = (o = {}, ctx = []) => ({
 });
 const run = (name, status, conclusion) => ({ __typename: "CheckRun", name, status, conclusion });
 
-test("pr_summary: 失敗・pending・Bugbot・スレッド・auto-merge", () => {
-  const s = one(`${q(pr({}, [run("ci", "COMPLETED", "FAILURE"), run("lint", "IN_PROGRESS", null), run("Cursor Bugbot", "COMPLETED", "SUCCESS"),
+test("pr_summary: 失敗・pending・スレッド・auto-merge", () => {
+  const s = one(`${q(pr({}, [run("ci", "COMPLETED", "FAILURE"), run("lint", "IN_PROGRESS", null), run("review", "COMPLETED", "SUCCESS"),
     { __typename: "StatusContext", context: "legacy", state: "PENDING" }, run("ok", "COMPLETED", "SUCCESS")]))} | pr_summary`);
   assert.deepEqual(s.failing, ["ci"]);
   assert.deepEqual(s.pending, ["lint", "legacy"]);
   assert.equal(s.unresolvedThreads, 1);
   assert.equal(s.autoMerge, true);
-  assert.deepEqual(s.bugbot, { present: true, status: "COMPLETED", conclusion: "SUCCESS", onHead: true });
+  assert.equal(s.checksTotal, 5);
+  assert.equal(s.onHead, true);
   assert.equal(s.truncated, false);
 });
 
-test("pr_summary: auto-merge なし・Bugbot なし", () => {
+test("pr_summary: auto-merge なし", () => {
   const s = one(`${q(pr({ autoMergeRequest: null }, []))} | pr_summary`);
   assert.equal(s.autoMerge, false);
-  assert.equal(s.bugbot.present, false);
+  assert.deepEqual(s.failing, []);
 });
 
-test("pr_summary: 最新コミットが HEAD でなければ Bugbot は HEAD に対する結果なし", () => {
-  const p = pr({ headRefOid: "h2" }, [run("Cursor Bugbot", "COMPLETED", "SUCCESS")]);
+test("pr_summary: 最新コミットが HEAD でなければ HEAD に対するチェック結果なし", () => {
+  const p = pr({ headRefOid: "h2" }, [run("ci", "COMPLETED", "FAILURE")]);
   const s = one(`${q(p)} | pr_summary`);
-  assert.deepEqual(s.bugbot, { present: false, status: null, conclusion: null, onHead: false });
+  assert.equal(s.onHead, false);
+  assert.equal(s.checksTotal, 0);
+  assert.deepEqual(s.failing, []);
 });
 
 test("pr_summary: hasNextPage は truncated", () => {

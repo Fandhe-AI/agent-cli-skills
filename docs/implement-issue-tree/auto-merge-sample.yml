@@ -186,18 +186,20 @@ name: auto-merge
 # same-repo の Actions workflow（github-actions App）が作成して偽装できるため、
 # context 名と App ID の組を required status checks の App 束縛
 # （classic は `.checks[].app_id`、ruleset は `integration_id`）と完全一致で検証する。
-# 既定例の 1210556 は Cursor Bugbot（cursor App）の App ID。自リポジトリでの実 ID は
-# 対象 App の check が付いた任意のコミットに対して次で確認できる:
+# 書き方の例: "SonarCloud Code Analysis:<App ID>"（<check 名>:<App ID> の形。<App ID> は
+# 数値に置き換える）。複数は "<check 名>:<App ID>,<check 名>:<App ID>"。自リポジトリでの
+# 実 ID は対象 App の check が付いた任意のコミットに対して次で確認できる:
 #   gh api "repos/<owner>/<repo>/commits/<sha>/check-runs" \
 #     --jq '.check_runs[] | {name, app_slug: .app.slug, app_id: .app.id}'
 # 列挙した組がすべて App 束縛付きで required status checks に存在しない限り arm しない
 # （fail-closed）。app_id / integration_id が null・欠落のエントリ（App 束縛のない
 # legacy `contexts` を含む）は充足根拠として受理しない。
-# 外部チェックを使わないリポジトリは空文字にできるが、その場合 G6 は検証対象なしとなり、
-# 外部レビュー（Cursor 等）の到着はサーバー側マージ条件で一切担保されない点に注意すること
-# （externalChecks 相当の担保を required checks で行わない運用の明示的な選択となる）。
+# 既定は空文字（外部チェックなし）。この場合 G6 は検証対象なしとなる。
+# 空文字のままでは、外部レビュー（SonarCloud 等）の到着はサーバー側マージ条件で一切
+# 担保されない点に注意すること（externalChecks 相当の担保を required checks で行わない
+# 運用の明示的な選択となる）。外部 App を要求するなら上の形で書く。
 env:
-  REQUIRED_EXTERNAL_CHECKS: "Cursor Bugbot:1210556"
+  REQUIRED_EXTERNAL_CHECKS: ""
 
 # schedule + workflow_dispatch のみ（cron スイープ方式）。pull_request /
 # pull_request_target は追加しないこと（冒頭「トリガー設計」参照。PR イベントで secrets

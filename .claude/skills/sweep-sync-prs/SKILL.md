@@ -140,7 +140,7 @@ GQL="${SKILL_DIR}/scripts/gql-scan.sh"
    # 先頭に上の SKILL_DIR の 5 行を置く。$scan は 2 の出力
    jq -r 'select(.status == "ok") | .repo as $r | (.prs[], .subPrs[]) | "\($r)\t\(.number)"' "$scan" | bash "$GQL" prs
    ```
-   主なフィールドは、`mergeStateStatus`・`autoMerge`（autoMergeRequest の有無）・`failing`・`pending`（チェック名）・`unresolvedThreads`（未解決のレビュースレッド数）・`bugbot`（旧 `Cursor Bugbot` の check-run の `present`・`status`・`conclusion`・`onHead`）・`truncated`。チェックは最新コミットが `headRefOid` と一致するときだけ読む。`bugbot` は 2026-12-07 に Bugbot が契約終了したため、判定には使わない（スクリプトの出力の形は変えず残している。以後の PR には付かず、`present` は false になる）。`mergeStateStatus` が `UNKNOWN` のときは GitHub が計算中なので、少し待って `prs` を取り直す（`CLEAN` と扱わない）。`status` が `unknown` の行と `truncated` が true の行（スレッド・チェックが 100 件に到達）は、報告に載せて完了判定（CLEAN・未解決 0）に使わない。
+   主なフィールドは、`mergeStateStatus`・`autoMerge`（autoMergeRequest の有無）・`failing`・`pending`（チェック名）・`unresolvedThreads`（未解決のレビュースレッド数）・`truncated`。チェックは最新コミットが `headRefOid` と一致するときだけ読む。`mergeStateStatus` が `UNKNOWN` のときは GitHub が計算中なので、少し待って `prs` を取り直す（`CLEAN` と扱わない）。`status` が `unknown` の行と `truncated` が true の行（スレッド・チェックが 100 件に到達）は、報告に載せて完了判定（CLEAN・未解決 0）に使わない。
 
 ### Step 2: 詰まりの類型を判定する
 
