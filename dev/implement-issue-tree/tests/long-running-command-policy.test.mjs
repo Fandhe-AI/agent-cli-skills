@@ -81,7 +81,7 @@ test('B: retrySuffix 指定時は 2 回目のみプロンプトへ付加され�
 test('B: monitor 再試行は観測専用 suffix 付きで書き込みを禁止する', () => {
   assert.ok(driverPart.includes('MONITOR_RETRY_OBSERVE_ONLY, (p) => p.split('))
   assert.ok(m.MONITOR_RETRY_OBSERVE_ONLY.includes('gh run rerun'))
-  assert.ok(m.MONITOR_RETRY_OBSERVE_ONLY.includes('@cursor review'))
+  assert.ok(m.MONITOR_RETRY_OBSERVE_ONLY.includes('gh pr comment'))
 })
 
 test('B: 1 回目例外・2 回目成功なら成功値', async () => {

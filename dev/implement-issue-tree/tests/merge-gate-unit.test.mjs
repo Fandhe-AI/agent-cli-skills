@@ -194,30 +194,30 @@ for (const bash of availableBashes()) {
     cases.forEach(([v, rc, out], i) => assert.deepEqual(res[i], { rc, out }, J(v)))
   })
 
-  test(`${tag} mg_external_verdict: cursor はレビュー到着 + CHANGES_REQUESTED なし、その他は check-run 合格（0 件ならレビュー APPROVED のみ）`, () => {
+  test(`${tag} mg_external_verdict: check-run が全件合格かつ CHANGES_REQUESTED 0 件なら ok、0 件ならレビュー APPROVED のみ（どの App も同じ規則）`, () => {
     const cases = [
-      // [kind, check-run の結論, レビュー state, 期待]
-      ['cursor', [], ['COMMENTED'], 'ok'],
-      ['cursor', [], ['COMMENTED', 'APPROVED'], 'ok'],
-      ['cursor', [], [], 'missing'],
-      ['cursor', [], ['COMMENTED', 'CHANGES_REQUESTED'], 'missing'],
-      ['cursor', [], ['DISMISSED'], 'ok'], // 総数に DISMISSED を含む（旧プロンプトと同じ。否定的 state が無ければ合格）
-      ['other', ['success', 'neutral', 'skipped'], [], 'ok'],
-      ['other', ['success', 'failure'], ['APPROVED'], 'not-green'], // APPROVED が併存しても check-run の不合格が勝つ
-      ['other', ['success', 'in_progress'], [], 'not-green'],
-      ['other', ['queued'], [], 'not-green'],
-      ['other', [], ['APPROVED'], 'ok'],
-      ['other', [], ['APPROVED', 'APPROVED'], 'ok'],
-      ['other', [], ['APPROVED', 'CHANGES_REQUESTED'], 'missing'],
-      ['other', [], ['APPROVED', 'COMMENTED'], 'missing'],
-      ['other', [], ['APPROVED', 'PENDING'], 'missing'],
-      ['other', [], ['APPROVED', 'DISMISSED'], 'ok'],
-      ['other', [], [], 'missing'],
-      ['other', [], ['COMMENTED'], 'missing'],
+      // [check-run の結論, レビュー state, 期待]
+      [['success', 'neutral', 'skipped'], [], 'ok'],
+      [['success', 'failure'], ['APPROVED'], 'not-green'], // APPROVED が併存しても check-run の不合格が勝つ
+      [['success', 'in_progress'], [], 'not-green'],
+      [['queued'], [], 'not-green'],
+      [['success'], ['COMMENTED'], 'ok'], // check-run が合格なら、レビューが COMMENTED だけでも通る
+      [['success'], ['CHANGES_REQUESTED'], 'missing'], // check-run が合格でも、HEAD への CHANGES_REQUESTED があれば止める
+      [['success', 'neutral'], ['APPROVED', 'CHANGES_REQUESTED'], 'missing'],
+      [['success'], ['APPROVED', 'DISMISSED'], 'ok'],
+      [['failure'], ['CHANGES_REQUESTED'], 'not-green'], // check-run の不合格が先に判定される
+      [[], ['APPROVED'], 'ok'],
+      [[], ['APPROVED', 'APPROVED'], 'ok'],
+      [[], ['APPROVED', 'CHANGES_REQUESTED'], 'missing'],
+      [[], ['APPROVED', 'COMMENTED'], 'missing'],
+      [[], ['APPROVED', 'PENDING'], 'missing'],
+      [[], ['APPROVED', 'DISMISSED'], 'ok'],
+      [[], [], 'missing'],
+      [[], ['COMMENTED'], 'missing'], // レビューが COMMENTED だけでは check-run 0 件の代替にならない
     ]
-    const res = table(bash, cases.map(([k, cr, rv]) => ['mg_external_verdict', k, J(cr), J(rv)]))
-    cases.forEach(([k, cr, rv, out], i) => assert.deepEqual(res[i], { rc: 0, out }, `${k} ${J(cr)} ${J(rv)}`))
-    assert.equal(table(bash, [['mg_external_verdict', 'other', 'x', '[]']])[0].rc !== 0, true)
+    const res = table(bash, cases.map(([cr, rv]) => ['mg_external_verdict', J(cr), J(rv)]))
+    cases.forEach(([cr, rv, out], i) => assert.deepEqual(res[i], { rc: 0, out }, `${J(cr)} ${J(rv)}`))
+    assert.equal(table(bash, [['mg_external_verdict', 'x', '[]']])[0].rc !== 0, true)
   })
 
   // ---- 組織の workflows 規則の宣言（Issue #1015）----

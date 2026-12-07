@@ -38,7 +38,7 @@ const prRule = (v = true) => ({ type: 'pull_request', ruleset_id: 11, ruleset_so
 const run = (name, app, conclusion = 'success') => ({ name, app: { id: app, slug: app === CURSOR_APP ? 'cursor' : 'github-actions' }, conclusion })
 const threadsPage = (nodes, hasNextPage = false, endCursor = null) => ({ data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage, endCursor } } } } } })
 
-// 全段階を合格する構成（外部チェックは cursor 1 件）。ケースごとに必要な経路だけを書き換える
+// 全段階を合格する構成（外部チェックは cursor 1 件。cursor も他の App と同じく check-run の合格だけで通る）。ケースごとに必要な経路だけを書き換える
 function happy() {
   return {
     prview: ok({ state: 'OPEN', headRefOid: HEAD, mergeable: 'MERGEABLE', baseRefName: 'main', isDraft: false }),
@@ -49,7 +49,6 @@ function happy() {
     statuses: ok([[]]),
     prchecks: ok([{ state: 'SUCCESS' }, { state: 'NEUTRAL' }]),
     graphql: ok(threadsPage([{ isResolved: true }])),
-    reviews: ok([[{ user: { login: 'cursor[bot]' }, commit_id: HEAD, state: 'COMMENTED' }]]),
   }
 }
 
@@ -120,10 +119,10 @@ for (const bash of availableBashes()) {
     assert.ok(!/--cache/.test(src.replace(/^\s*#.*$/gm, '')), 'merge-gate.sh のコードに --cache を書かない')
     const n = stub.calls().filter((c) => c.includes('PrObserveSnapshot'))
     assert.ok(n[0].includes('withChecks=true') && n[0].includes('withReviews=false'), n[0])
-    assert.ok(n[1].includes('withChecks=false') && n[1].includes('withReviews=true'), 'cursor だけなら external は reviews だけ取る')
+    assert.ok(n[1].includes('withChecks=true') && n[1].includes('withReviews=true'), 'external は cursor だけでも check-runs と reviews の両方を取る')
   })
 
-  const cursorReview = [bot('cursor')]
+  const cursorReview = [bot('cursor', 'APPROVED')]
   const snapCases = [
     ['g0: スナップショットの head が view の HEAD と違えば head-moved（g0・head-changed）', () => withSnap(snap({ head: 'b'.repeat(40), runs: gRuns })), 'head-moved/g0/head-changed/0', ['prchecks']],
     ['external: スナップショットの head が view の HEAD と違えば head-moved（external・head-changed）', () => withSnap(snap({ runs: gRuns }), snap({ head: 'b'.repeat(40), reviews: cursorReview })), 'head-moved/external/head-changed/0'],
@@ -135,9 +134,11 @@ for (const bash of availableBashes()) {
     ['g0: 100 件を超える contexts の 2 ページ目にある required に無い check-run も client-only として数える', () => withSnap(snap({ runs: gRuns, next: 'c1' }), snap({ runs: [ctxRun(3, 'extra', 'COMPLETED', 'SUCCESS', { databaseId: 7, slug: 'x' })] })), 'server-enforcement-missing/g0/client-only/0', ['prchecks']],
     ['g0: 2 ページ目の StatusContext（required に無い）も client-only として数える', () => withSnap(snap({ runs: gRuns, next: 'c1' }), snap({ sts: [ctxStatus('legacy-ci', 'SUCCESS')] })), 'server-enforcement-missing/g0/client-only/0'],
     ['g0: checkSuite.app が null の check-run は発行元を確認できず unissued（fail-closed。合格に倒さない）', () => withSnap(snap({ runs: [ctxRun(1, 'ci', 'COMPLETED', 'SUCCESS', null), gRuns[1]] })), 'checks-not-green/g0/unissued/0', ['prchecks']],
-    ['external: 作者が User の同名（login が cursor）のレビューは数えない', () => withSnap(snap({ runs: gRuns }), snap({ reviews: [bot('cursor', 'COMMENTED', HEAD, 'User')] })), 'external-review-missing/external/external-review/0'],
-    ['external: 別 HEAD へのレビューは数えない', () => withSnap(snap({ runs: gRuns }), snap({ reviews: [bot('cursor', 'COMMENTED', 'b'.repeat(40))] })), 'external-review-missing/external/external-review/0'],
-    ['external: DISMISSED のレビューは生の state のまま渡す（cursor は CHANGES_REQUESTED だけでなく他 state との併存も判定する）', () => withSnap(snap({ runs: gRuns }), snap({ reviews: [bot('cursor'), bot('cursor', 'CHANGES_REQUESTED')] })), 'external-review-missing/external/external-review/0'],
+    ['external: check-run が 0 件のとき、作者が User の同名（login が cursor）の APPROVED は数えない', () => withSnap(snap({ runs: gRuns }), snap({ reviews: [bot('cursor', 'APPROVED', HEAD, 'User')] })), 'external-review-missing/external/external-review/0'],
+    ['external: check-run が 0 件のとき、別 HEAD への APPROVED は数えない', () => withSnap(snap({ runs: gRuns }), snap({ reviews: [bot('cursor', 'APPROVED', 'b'.repeat(40))] })), 'external-review-missing/external/external-review/0'],
+    ['external: check-run が 0 件のとき、APPROVED に CHANGES_REQUESTED が併存すれば合格にしない（state は生のまま判定に渡す）', () => withSnap(snap({ runs: gRuns }), snap({ reviews: [bot('cursor', 'APPROVED'), bot('cursor', 'CHANGES_REQUESTED')] })), 'external-review-missing/external/external-review/0'],
+    ['external: check-run が全件合格でも、同じ App の bot が HEAD に CHANGES_REQUESTED を付けていれば external-review-missing', () => withSnap(snap({ runs: gRuns }), snap({ runs: gRuns, reviews: [bot('cursor', 'CHANGES_REQUESTED')] })), 'external-review-missing/external/external-review/0'],
+    ['external: check-run が全件合格なら、別 HEAD への CHANGES_REQUESTED だけでは止めない', () => withSnap(snap({ runs: gRuns }), snap({ runs: gRuns, reviews: [bot('cursor', 'CHANGES_REQUESTED', 'b'.repeat(40))] })), 'ok/done/ok/0'],
     ['external: スナップショットの取得失敗は external-review-missing（err=1）', () => { const r = happy(); r['graphql-snapshot'] = [ok(snap({ runs: gRuns })), { out: '', exit: 1 }]; return r }, 'external-review-missing/external/external-fetch/1'],
     ['external: errors を含む応答は取得失敗', () => withSnap(snap({ runs: gRuns }), snap({ reviews: cursorReview, errors: [{ message: 'x' }] })), 'external-review-missing/external/external-fetch/1'],
   ]
@@ -150,8 +151,8 @@ for (const bash of availableBashes()) {
     })
   }
 
-  t('スナップショット経由でも合格できる: 2 ページ目にも required の check-run があり、Bot のレビューが HEAD にある', async () => {
-    const { r } = await execute(bash, withSnap(snap({ runs: [gRuns[0]], next: 'c1' }), snap({ runs: [gRuns[1]] }), snap({ reviews: cursorReview })))
+  t('スナップショット経由でも合格できる: 2 ページ目にも required の check-run があり、external は cursor の check-run の合格で通る', async () => {
+    const { r } = await execute(bash, withSnap(snap({ runs: [gRuns[0]], next: 'c1' }), snap({ runs: [gRuns[1]] }), snap({ runs: gRuns, reviews: [] })))
     assert.equal(verdictOf(payloadOf(r)), 'ok/done/ok/0')
   })
 
@@ -237,9 +238,9 @@ for (const bash of availableBashes()) {
     ['threads: 2 ページ目の取得失敗は合格にしない', (r) => { r.graphql = [ok(threadsPage([{ isResolved: true }], true, 'c1')), { out: '', exit: 1 }] }, 'head-moved/threads/threads-fetch/1'],
     ['mergeable: CONFLICTING は not-mergeable', (r) => { r.prview = ok({ state: 'OPEN', headRefOid: HEAD, mergeable: 'CONFLICTING', baseRefName: 'main', isDraft: false }) }, 'not-mergeable/mergeable/conflicting/0', ['reviews']],
     ['order: 未解決スレッドと CONFLICTING が両方あれば unresolved-threads が先', (r) => { r.prview = ok({ state: 'OPEN', headRefOid: HEAD, mergeable: 'CONFLICTING', baseRefName: 'main', isDraft: false }); r.graphql = ok(threadsPage([{ isResolved: false }])) }, 'unresolved-threads/threads/unresolved/0'],
-    ['external: cursor のレビューが 0 件なら external-review-missing', (r) => { r.reviews = ok([[]]) }, 'external-review-missing/external/external-review/0'],
-    ['external: cursor の別 HEAD へのレビューは数えない', (r) => { r.reviews = ok([[{ user: { login: 'cursor[bot]' }, commit_id: 'b'.repeat(40), state: 'COMMENTED' }]]) }, 'external-review-missing/external/external-review/0'],
-    ['external: cursor に CHANGES_REQUESTED があれば external-review-missing', (r) => { r.reviews = ok([[{ user: { login: 'cursor[bot]' }, commit_id: HEAD, state: 'COMMENTED' }, { user: { login: 'cursor[bot]' }, commit_id: HEAD, state: 'CHANGES_REQUESTED' }]]) }, 'external-review-missing/external/external-review/0'],
+    ['external: cursor も他の App と同じく check-run が不合格なら checks-not-green（レビューは見ない）', (r) => { r['check-runs'] = ok([{ check_runs: [run('ci', CI_APP), run('Cursor Bugbot', CURSOR_APP, 'failure')] }]) }, 'checks-not-green/external/external-checks/0'],
+    ['external: cursor の check-run が 0 件なら COMMENTED のレビューだけでは通らない（APPROVED が要る）', (r) => { r['check-runs'] = ok([{ check_runs: [run('ci', CI_APP), { name: 'Cursor Bugbot', app: { id: CURSOR_APP, slug: 'other' }, conclusion: 'success' }] }]); r.reviews = ok([[{ user: { login: 'cursor[bot]' }, commit_id: HEAD, state: 'COMMENTED' }]]) }, 'external-review-missing/external/external-review/0'],
+    ['external: cursor の check-run が 0 件で APPROVED に CHANGES_REQUESTED が併存すれば external-review-missing', (r) => { r['check-runs'] = ok([{ check_runs: [run('ci', CI_APP), { name: 'Cursor Bugbot', app: { id: CURSOR_APP, slug: 'other' }, conclusion: 'success' }] }]); r.reviews = ok([[{ user: { login: 'cursor[bot]' }, commit_id: HEAD, state: 'APPROVED' }, { user: { login: 'cursor[bot]' }, commit_id: HEAD, state: 'CHANGES_REQUESTED' }]]) }, 'external-review-missing/external/external-review/0'],
     ['external: レビューの取得失敗は external-review-missing（err=1）', (r) => { r.reviews = { out: '[]', exit: 1 } }, 'external-review-missing/external/external-fetch/1'],
   ]
   for (const [name, mutate, expected, notCalled = [], withExternal = true] of cases) {
@@ -254,7 +255,15 @@ for (const bash of availableBashes()) {
     })
   }
 
-  t('external: cursor 以外の App は check-run が不合格なら APPROVED レビューが併存しても checks-not-green、check-run 0 件なら APPROVED のみで合格', async () => {
+  t('external: cursor はレビューが 0 件でも check-run が合格なら通る（レビューの到着は待たない。他の App と同じ経路）', async () => {
+    const r = happy()
+    r.reviews = ok([[]])
+    const { r: res, stub } = await execute(bash, r)
+    assert.equal(verdictOf(payloadOf(res)), 'ok/done/ok/0')
+    assert.equal(stub.countOf('reviews'), 0, 'REST の reviews は呼ばない')
+  })
+
+  t('external: 他の App（sonar）は check-run が不合格なら APPROVED レビューが併存しても checks-not-green、check-run 0 件なら APPROVED のみで合格', async () => {
     const external = [{ app: 'sonar', contexts: ['Sonar Gate'] }]
     const base = () => {
       const r = happy()
@@ -286,7 +295,6 @@ for (const bash of availableBashes()) {
       r.rules = ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Cursor Bugbot', integration_id: CURSOR_APP }, { context: 'Sonar Gate', integration_id: sonarIntegration }), prRule(true)]])
       r['apps-sonar'] = ok({ id: 77 })
       r['check-runs'] = ok([{ check_runs: [run('ci', CI_APP), run('Cursor Bugbot', CURSOR_APP), { name: 'Sonar Gate', app: { id: sonarIntegration, slug: 'sonar' }, conclusion: 'success' }] }])
-      r.reviews = ok([[{ user: { login: 'cursor[bot]' }, commit_id: HEAD, state: 'COMMENTED' }]])
       return r
     }
     const good = await execute(bash, two(77), { args })
