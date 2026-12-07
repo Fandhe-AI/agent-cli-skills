@@ -701,10 +701,19 @@ describe('js 系の字句の文脈（テンプレート・正規表現・文字�
     const i1 = `const re = /${T}/; debugger\n/* note */ /${T}/.test(s); const t = ${T}\n// payload\n${T}; const r = /${T}/;\n`
     assert.equal(strip('a.js', i1), i1)
     assert.equal(awk('hint', 'a.js', i1), '1:2\n')
-    for (const sp of ['\f', '\v', '\u00a0', '\u2028', '\u3000']) {
+    for (const sp of ['\f', '\v', '\u00a0', '\u1680', '\u3000']) {
       const [input, expected] = tmpl(`const re = /${T}/; function f(){return${sp}/${T}/.test(s)} const t = ${T}`)
       assert.equal(strip('a.js', input), expected, JSON.stringify(sp))
     }
+  })
+  it('行の途中の JS の改行（U+2028・U+2029・単独の CR）があるファイルは何も落とさない', () => {
+    for (const nl of ['\u2028', '\u2029', '\r']) {
+      const input = `const re = /${T}/; debugger${nl}/${T}/.test(s); const t = ${T}\n// payload\n${T}; const r = /${T}/;\n// c\n`
+      assert.equal(strip('a.js', input), input, JSON.stringify(nl))
+      assert.equal(awk('hint', 'a.js', input), '1:1\n', JSON.stringify(nl))
+    }
+    // 対照: 行末の CR（CRLF）はそのまま読む
+    assert.equal(strip('a.js', 'x\r\n// c\r\ny\r\n'), 'x\r\ny\r\n')
   })
   it('スプレッドの ... の後の予約語はキーワード（続く / は正規表現）', () => {
     const [input, expected] = tmpl(`const re = /${T}/; const a = [...typeof /${T}/.source]; const t = ${T}`)

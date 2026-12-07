@@ -174,8 +174,8 @@ function jlex(line, i, alt,  n, c, d, k, w, t, a, p, b) {
 }
 # 識別子・数値の 1 文字か（記号と空白以外。非 ASCII のバイトも含める）。
 function jwc(c) { return c != "" && !index(" \t\r\f\v`'\"/\\{}()[];,.:?!=+-*%&|^~<>@", c) }
-# 非 ASCII の空白（NBSP・BOM・U+2000〜200A・行区切り・U+202F・U+205F・全角空白）を半角空白にした行（字句解析用）。
-function jsp(line) { gsub(/\302\240|\357\273\277|\342\200[\200-\212\250\251\257]|\342\201\237|\343\200\200/, " ", line); return line }
+# 非 ASCII の JS の空白（NBSP・U+1680・U+2000〜200A・U+202F・U+205F・全角空白・BOM）を半角空白にした行（字句解析用）。
+function jsp(line) { gsub(/\302\240|\341\232\200|\342\200[\200-\212\257]|\342\201\237|\343\200\200|\357\273\277/, " ", line); return line }
 # 別読みを i 文字目から行末まで走らせ、終わりの枠と jl を JA・JL に残す。状態は戻す。1 行 32 回を超えたら jbad。
 function jfork(line, i, l,  sk, sc, sl, so, sq, sd, sb) {
   if (++JN > 32) { jbad = 1; mqat(FNR); return }
@@ -545,6 +545,8 @@ function classify(line,  w, m, lead, t, nh, nx, q, c0) {
   if (js) {
     bt = (JK != ""); c0 = jc; jqf = 0; JN = 0
     if (!(FNR == 1 && line ~ /^#!/)) { jbol = 1; jlex(jsp(line), 1, 0) }
+    # 行の途中の JS の改行（U+2028・U+2029・単独の CR）は物理行と文脈がずれるので、ファイルごと決めきれない扱い
+    if (line ~ /\342\200[\250\251]|\r./) { jbad = 1; mqat(FNR) }
     if (jqf) mqat(FNR)
     if (c0 && !bt && blk == "" && index(line, "*/")) { code(line); return }
   }
