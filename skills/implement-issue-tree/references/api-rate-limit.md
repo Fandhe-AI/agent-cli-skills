@@ -107,8 +107,8 @@ GraphQL の `errors`・`pullRequest` の欠落・最新コミットの oid が `
 
 `merge-gate.sh` は、`commits/<HEAD>/check-runs`・`commits/<HEAD>/statuses`・`pulls/<n>/reviews` の REST を、observe-pr.sh と同じ `PrObserveSnapshot`（`lib/observe-snapshot-lib.sh`）に置き換えた。ruleset（`rules/branches`・`rulesets/<id>`）・`apps/<slug>`・`actions/workflows`・`actions/runs`・`git/trees` は REST のまま。`gh pr view`・`gh pr checks`・スレッドの GraphQL は元から GraphQL なので触らない（`gh pr checks` は件数 `checks` の源）。判定語・段階・payload のキーは変えない。
 
-- g0 の client-only の位置で 1 回（`withChecks`）。external の段階に入るところで、外部 App が 1 件以上あるときだけ 1 回（`withReviews`。cursor 以外の App があれば `withChecks` も）取り、App ごとのループで使い回す。100 件を超える接続だけ追いページ（上限 50 ページ）。
-- スナップショットの `head` が view の HEAD と違えば `head-moved`（g0 は `g0/head-changed`、external は `external/head-changed`）で止める。REST は `commits/<HEAD>` で HEAD に固定していたので、その固定を保つための検査。
+- g0 の client-only の位置で 1 回（`withChecks`）。external の段階に入るところで、外部 App が 1 件以上あるときだけ 1 回（`withReviews`。cursor 以外の App があれば `withChecks` も）取り、App ごとのループで使い回す。`args.coveredChecks` の宣言で checks 段から外す名前があるときだけ、`gh pr checks` の後に 1 回（`withChecks`）取り直す（Issue #1126）。100 件を超える接続だけ追いページ（上限 50 ページ）。
+- スナップショットの `head` が view の HEAD と違えば `head-moved`（g0 は `g0/head-changed`、checks 段の取り直しは `checks/head-changed`、external は `external/head-changed`）で止める。REST は `commits/<HEAD>` で HEAD に固定していたので、その固定を保つための検査。
 - 既知の差: `checkSuite.app` が null の check-run は発行元を確認できず、`unissued`（`checks-not-green`）か external の not-green / missing に倒れる（合格には倒れない）。実行の途中で head が動いたとき、旧経路は古い HEAD のデータで先へ進み後段の `--match-head-commit` で落ちたが、新経路はゲートの中で止まる（どちらも辞退。早く止まるだけ）。
 
 | 1 回のゲート（k = 適用 ruleset 数・n = 宣言した外部 App 数・m = そのうち cursor 以外） | 変更前 | 変更後 |

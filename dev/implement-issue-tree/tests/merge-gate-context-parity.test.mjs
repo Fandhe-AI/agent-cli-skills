@@ -58,6 +58,10 @@ const TABLE = [
   ['内部の U+2029', 'a b', false],
   ['内部のタブ', 'a\tb', false],
   ['内部の改行', 'a\nb', false],
+  ['末尾の \\n', 'a\n', false],
+  ['末尾の \\r\\n', 'a\r\n', false],
+  ['末尾の \\r', 'a\r', false],
+  ['末尾の U+2029', 'a\u2029', false],
   ['内部の CR', 'a\rb', false],
   ['内部の NUL 相当（U+0001）', 'a\u0001b', false],
   ['DEL', 'a\u007fb', false],
@@ -65,6 +69,12 @@ const TABLE = [
   ['ゼロ幅スペース（空白類ではない）は両端でも可', '​a​', true],
   ['U+180E（現行の空白類ではない）は末尾でも可', 'a᠎', true],
   ['内部の NBSP は可', 'a b', true],
+  // jq の文字クラスの中の \\v を文字 v と読む実装（Oniguruma）への回帰。先頭・末尾の v・t・f と、実際の垂直タブ
+  ['先頭が v', 'vercel', true],
+  ['末尾が v', 'ci / dev', true],
+  ['先頭が t・末尾が f', 'test / pdf', true],
+  ['末尾の垂直タブ（U+000B）', 'a\u000b', false],
+  ['先頭のフォームフィード（U+000C）', '\u000ca', false],
 ]
 
 const hostAccepts = (c) => {
