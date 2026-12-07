@@ -4296,21 +4296,21 @@ return''
 
 
 const aG={
-'measure-residual-bytes.sh':'55c7fbb25e6d72d86362625bffb924138ebec1d785bfa58ebf6a18f3c4f62e83',
-'measure-free-disk.sh':'7e993c63d666b3a36b931243948642d8022488b6e52a615b39b8cbe8f62f6a44',
-'measure-rate-limit.sh':'806be3750d0286305ca81317753ac0f72ef8e8eab3e57f363922f328d3fee6c0',
-'observe-pr.sh':'87860c7a781234b8ab7ffecca2cef7dca622216264c227c591ed71a8c3098a4d',
-'base-merge.sh':'c1a01332e05a20855e694850e0177bd48f94d55ff95958465d13e41a07f52926',
-'pr-push.sh':'bef291a76f3eb2fdd1da547f9e457a13c4d3856dd750f6d0a17778731063e2fc',
-'reply-resolve.sh':'d5c1c4556859c55fda875185247408250eee6fec61e602daf5677fcd0334d09d',
-'state.sh':'73f03f9d1d8ffd28d6213e35827970c17bc5af6d9c623f38263ca4751ab36ab6',
-'merge-gate.sh':'21724213ad7334337e351c2fe3b932afadb2827b5fcaa50fbd4d15cf2688a6a0',
-'worktree-remove.sh':'2f3bed2ed4cbde6e56080e7fab49e5ecc0c6920fa7e47fe3a315cc59f5a5c896',
-'recover-prep.sh':'a72472f50c27f000b3622755be646c89eb4e741147643b4f372bec5dab0005c1',
-'fetch-tree.sh':'6f24e0d4908fb1a533392f7992da33d7509815c9b2e0dbde00c6b1b57ed9e14c',
-'declared-deps.sh':'b6ab984bb0109e0c87cf097b18428c91ad341787f381dd59be5d439cafd9bb73',
-'repo-scan.sh':'d0cb75da784ef9b41e2221f2f2cdfceeb106794817a28f92558aa99a6a76c79b',
-'human-result.sh':'b9f66f719bcc4aa84b414320143052a2493a3a25739c8036093dd9c6fb48e87c',
+'measure-residual-bytes.sh':'e9492b53857bd94867ef0e6004edfb3a9dde60a1e139e6f04df34ea03a0bc0e2',
+'measure-free-disk.sh':'10accb57cac9c84455c4722de3abd439dd1e0ad4a972ab736446882f63599403',
+'measure-rate-limit.sh':'907a68f52725b2579534c39fd2b8b6d4b44dfb45d0020ff3881c3ce7e62ff773',
+'observe-pr.sh':'3e39c4fa1a3808f2b3907069d93df23ef7413a1549814c87a1fef569cd3894ff',
+'base-merge.sh':'a43fde5d8558cfd19a8cebccc58b591bac4bdbd780cce0e3c35e28600fdc2269',
+'pr-push.sh':'1531b4da1b84e2b837444ba8e0fcfc97a1c3c6f2a3a8051486a6da65c5bf1ec0',
+'reply-resolve.sh':'2f30d32611422abec520da6e4af70af7e91fa722090e52149d220a56f7e989f5',
+'state.sh':'1a4f634cd5b398469f635d7df50b20ff57b0f91c426087e6204b12125fc14a41',
+'merge-gate.sh':'8a0aaeed8f3ec97c306abcc9e9d9cedf9c9c537ba41d42487b0368db0fd18b23',
+'worktree-remove.sh':'1c1e5980e35b68c1ed8c0e2bdcc02ecb8ff3a6cd914cc98f070a0904c29c23b6',
+'recover-prep.sh':'fffa197db767477e502d77e115c9512fa68382fd9185a3a4ced1fe3ceb0f5260',
+'fetch-tree.sh':'73f65310961e983162e3956ec311a024961cfbbe9460cf2193b37a6c27f9de22',
+'declared-deps.sh':'0d0bb7846605d25adc66c4080425ba30e5a23059f925aa46887baca9fae6cb80',
+'repo-scan.sh':'0abc9fbb2f995dc46b35aba22ee673e9a7d4e4b2d014d6cd952c20539b3d1267',
+'human-result.sh':'a7669c597378a7179c6ad47766cc61163510c9eae5d6193594011d4c25f81396',
 }
 
 
@@ -6190,20 +6190,24 @@ return d
 }
 
 
-function YY(a,b){
-const c=[]
-const d=new Set()
+function YY(a,b,c){
+const d=[]
+const e=new Set()
 for(const n of Pv(b)){
 const r=a?.[String(n)]
 if(!r|| !M1(r.pr)||r.pr<=0|| !Array.isArray(r.baseRedChecks))continue
 for(const a of r.baseRedChecks.slice(0,5)){
-if(!we(a)|| !Oe.test(a)||(!d.has(a)&&d.size>=ko))continue
-if(c.some((x)=>x.check===a&&x.pr===r.pr))continue
-d.add(a)
-c.push({check:a,pr:r.pr,issue:n})
+if(!we(a)|| !Oe.test(a))continue
+if(!e.has(a)&&e.size>=xd){
+c?.add(a)
+continue
+}
+if(d.some((x)=>x.check===a&&x.pr===r.pr))continue
+e.add(a)
+d.push({check:a,pr:r.pr,issue:n})
 }
 }
-return c
+return d
 }
 
 function lG(a,b,c,d,e){
@@ -7890,8 +7894,10 @@ iU=null
 return iU
 }
 
+const vm=new Set()
 if(j5&& !ML){
-const a=YY(os,Pc.nodes.filter((x)=>x.state==='open').map((x)=>x.number))
+const a=YY(os,Pc.nodes.filter((x)=>x.state==='open').map((x)=>x.number),vm)
+if(vm.size>0)log(`⚠️ 前のランの base 側の失敗の記録の名前が上限（${xd} 件）を超えたため、${vm.size} 件は読まず、控えへ引き継がない`)
 if(a.length>0){
 const b=[...new Set(a.map((x)=>x.check))].sort()
 const c=a.reduce((a,c)=>(c.pr<a.pr?c:a))

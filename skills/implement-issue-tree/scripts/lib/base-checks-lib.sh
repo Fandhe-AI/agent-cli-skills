@@ -18,6 +18,7 @@ BASE_CHECKS_QUERY='query BaseChecks($owner:String!,$name:String!,$qn:String!,$cc
 #   標準入力: gh api graphql（BASE_CHECKS_QUERY）の応答 1 ページ。
 #   標準出力: 1 行の JSON {oid, runs, sts, next}。next は次ページの after カーソル（無ければ null）。
 #   検証に失敗したら何も出力せず return 1（errors・ref が null・target が Commit でない・oid の形式・接続の形・知らない __typename・カーソルの形）。
+#   nodes の null の要素は GitHub がこの接続で返すことがあるので読み飛ばす（null 以外の未知の __typename は取得失敗のまま）。
 base_checks_page() {
   jq -ce '
     def low: if type == "string" then ascii_downcase else . end;
@@ -26,13 +27,14 @@ base_checks_page() {
     | if (($t | type) == "object" and $t.__typename == "Commit" and ($t.oid | type) == "string" and ($t.oid | test("^[0-9a-f]{40}$"))) then . else error("shape") end
     | ($t.statusCheckRollup | if . == null then {nodes: [], pageInfo: {hasNextPage: false}} else .contexts end) as $ctx
     | if (($ctx | type) == "object" and ($ctx.nodes | type) == "array" and ($ctx.pageInfo.hasNextPage | type) == "boolean") then . else error("shape") end
-    | if ([$ctx.nodes[] | select(.__typename != "CheckRun" and .__typename != "StatusContext")] | length) > 0 then error("typename") else . end
+    | ($ctx.nodes | map(select(. != null))) as $nodes
+    | if ([$nodes[] | select(.__typename != "CheckRun" and .__typename != "StatusContext")] | length) > 0 then error("typename") else . end
     | {oid: $t.oid,
-      runs: [$ctx.nodes[] | select(.__typename == "CheckRun")
+      runs: [$nodes[] | select(.__typename == "CheckRun")
               | {id: .databaseId, name: .name, status: (.status | low), conclusion: (.conclusion | low),
                 app: {id: (.checkSuite.app.databaseId? // null), slug: (.checkSuite.app.slug? // null)},
                 check_suite: {id: (.checkSuite.databaseId? // null)}}],
-      sts: [$ctx.nodes[] | select(.__typename == "StatusContext") | {id: null, context: .context, state: (.state | low), createdAt: (.createdAt // "")} | select(.state != "expected")],
+      sts: [$nodes[] | select(.__typename == "StatusContext") | {id: null, context: .context, state: (.state | low), createdAt: (.createdAt // "")} | select(.state != "expected")],
       next: (if $ctx.pageInfo.hasNextPage == true then ($ctx.pageInfo.endCursor | if type == "string" and length > 0 then . else error("cursor") end) else null end)}' 2>/dev/null || return 1
 }
 

@@ -6188,16 +6188,20 @@ function releaseBaseRed(held, names, verdict) {
   for (const nm of released) held.delete(nm)
   return released
 }
-// 前のランで base 側の失敗とみて止めた PR の記録（baseRedChecks）を読む（純粋関数）。open の issue で pr が正の整数・baseRedChecks が配列の記録だけ、名前は安全な形のものだけ、重複なし・名前は 20 件まで（読み戻す控えとログの大きさを有界にする。base の観測は名前を渡さないので件数に依らず 1 回）。status と strandedKind は見ない（再開の同期で strandedKind が '' に戻っても、中断後に読める）。
+// 前のランで base 側の失敗とみて止めた PR の記録（baseRedChecks）を読む（純粋関数）。open の issue で pr が正の整数・baseRedChecks が配列の記録だけ、名前は安全な形のものだけ、重複なし・名前は BASE_ALL_NAMES_MAX 件まで（base-checks の payload の上限と同じ。読み戻す控えとログの大きさを有界にする。base の観測は名前を渡さないので件数に依らず 1 回）。上限で読まなかった名前は overflow（Set。省略可）に足し、呼び出し側が件数をログに出す。status と strandedKind は見ない（再開の同期で strandedKind が '' に戻っても、中断後に読める）。
 // 返すのは再観測の合図だけで、読んだ名前が base で不合格でない限り止めない。{check, pr, issue} の配列（check = チェック名）
-function baseRedSeeds(saved, openIssues) {
+function baseRedSeeds(saved, openIssues, overflow) {
   const out = []
   const names = new Set()
   for (const n of arr(openIssues)) {
     const r = saved?.[String(n)]
     if (!r || !isInt(r.pr) || r.pr <= 0 || !Array.isArray(r.baseRedChecks)) continue
     for (const nm of r.baseRedChecks.slice(0, 5)) {
-      if (!isStr(nm) || !FAILED_CHECK_NAME_RE.test(nm) || (!names.has(nm) && names.size >= BASE_RED_NAMES_MAX)) continue
+      if (!isStr(nm) || !FAILED_CHECK_NAME_RE.test(nm)) continue
+      if (!names.has(nm) && names.size >= BASE_ALL_NAMES_MAX) {
+        overflow?.add(nm)
+        continue
+      }
       if (out.some((x) => x.check === nm && x.pr === r.pr)) continue
       names.add(nm)
       out.push({ check: nm, pr: r.pr, issue: n })
@@ -7890,8 +7894,10 @@ function recheckBaseRed(source, issue, pr) {
   return baseRedRecheckPromise
 }
 // ラン開始時: 前のランの記録（baseRedChecks）の名前を 1 回だけ base で観測し、base でも不合格のものだけ控えに入れる。観測できなければ入れない。この観測は再観測の上限（BASE_RED_RECHECK_MAX）に数える
+const seedOverflow = new Set()
 if (baseRedGateEnabled && !dryRunEnabled) {
-  const seeds = baseRedSeeds(savedItems, tree.nodes.filter((x) => x.state === 'open').map((x) => x.number))
+  const seeds = baseRedSeeds(savedItems, tree.nodes.filter((x) => x.state === 'open').map((x) => x.number), seedOverflow)
+  if (seedOverflow.size > 0) log(`⚠️ 前のランの base 側の失敗の記録の名前が上限（${BASE_ALL_NAMES_MAX} 件）を超えたため、${seedOverflow.size} 件は読まず、控えへ引き継がない`)
   if (seeds.length > 0) {
     const names = [...new Set(seeds.map((x) => x.check))].sort()
     const anchor = seeds.reduce((a, c) => (c.pr < a.pr ? c : a))
@@ -8867,7 +8873,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
   }
   // 現在追跡中の worktree パス。Merge ループ開始時点の最新値を呼び出し元から受け取り、以降は最後の fix の worktreePath を常に最新に保つ。merged 時・fix 時の削除対象として使用する
   let currentWorktreePath = initialWorktreePath ?? impl.worktreePath ?? ''
-  // 監視は timeout 再試行を含め 7 回まで。fix は最大 6 回で、push 後は必ず 1 回以上の再監視を確保する（push した fix が再監視されないままループ終了しないように）
+  // 監視の通常予算は timeout 再試行を含め max(7, maxFixes + 1) 回。fix は最大 maxFixes 回で、push 後は必ず 1 回以上の再監視を確保する（push した fix が再監視されないままループ終了しないように）
   let monitorsLeft = Math.max(7, maxFixes + 1)
   // Issue #479: 直前の push（pr-create / Merge ループの fix）の CI 起動確認が
   // mergeableAfterPush: 'CONFLICTING' を報告したときに立つ一発限りの分岐ヒント。次ラウンドの monitor を起動せず conflicting 分岐（base 取り込み）へ直行させる。コンフリクト PR は pull_request トリガの check-run が構造的に 0 件になり、monitor を回しても待つだけで収束しないため。値はエージェントの自己申告でありマージ判定には一切使わない（信頼境界: 誤申告の最悪ケースは baseMergeCount を 1 消費するだけで maxBaseMerges により有界。
