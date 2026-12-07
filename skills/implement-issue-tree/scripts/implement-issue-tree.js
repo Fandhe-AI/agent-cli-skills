@@ -2743,7 +2743,7 @@ blockedReason:{
 type:'string',
 enum:['quality','unrecoverable','unbound'],
 description:
-'state: blocked のとき必須。quality: 再監視・再実行で解消し得るブロック（未解決レビューコメント・外部レビュー未到着・外部チェック構成の未確定等） / unrecoverable: 同じ PR を再監視しても回復し得ないブロック（PR が未マージのまま CLOSED 等） / unbound: 手順 1 の PR 照合不成立',
+'state: blocked のとき必須。quality: 再監視・再実行で解消し得るブロック（未解決レビューコメント・外部チェックの未起動・外部チェック構成の未確定等） / unrecoverable: 同じ PR を再監視しても回復し得ないブロック（PR が未マージのまま CLOSED 等） / unbound: 手順 1 の PR 照合不成立',
 },
 
 headSha:{
@@ -4296,21 +4296,21 @@ return''
 
 
 const aG={
-'measure-residual-bytes.sh':'2510f925a2392739444865967af092d08641e5c9a3f0521e0c1450b6fd01d0b3',
-'measure-free-disk.sh':'51033bcf862fc6bb13515f028ecb7a7a7069845438b5759502a01c3ff270970f',
-'measure-rate-limit.sh':'5ff45beccc2329f9a1ddc0f578975a91780d8c3e390a2c522d350d13fcd00c23',
-'observe-pr.sh':'c644f562b6f04d62be048747065ebe193854f3ee0515c4b86551d8a7910b1f71',
-'base-merge.sh':'8fb1ee1211a1de5cf38a4791530cd87393e3b4812a4ccd977ea3e9fac8547cd4',
-'pr-push.sh':'4a6d42d90e6a10a49c76859dd8d0611577ce5b9719858a888e8c15044a574191',
-'reply-resolve.sh':'37093cc7ffe2bf40169a54abd9d294f2dbd79c64404c374e34c06af6a8b4be56',
-'state.sh':'4097057a71bb23953206bc360702fccefef307038c55d781540e24cd842690d8',
-'merge-gate.sh':'a9a125c36737fa8a30113e2e164d7eda1779fb51a001659508a1384c89489ac1',
-'worktree-remove.sh':'4e4353ef640e5c8cde196b7f0a2b1fd8a6bfac292676ba10e518f1127d12913f',
-'recover-prep.sh':'fc56426a57ba5e0bd59df4e25dd8cac569684ba3fe06f0f60f2cecb40b1f9943',
-'fetch-tree.sh':'093effc6ea4ec8f62e23a790862ca7ac23bc6f7dc344b83a5c26be276cc54bb6',
-'declared-deps.sh':'2d62850f65e57c183a6f0d046b3281754e26e476316d4af5c78074aa2e36ed75',
-'repo-scan.sh':'e1ebd949bc356c45b6206fbf312c552639272515b0c0022ed964c2e9440a75b4',
-'human-result.sh':'3ca92edfd16dba852708c2c6872aa06d5dbd565726ac542ad886bf8eafcd0a69',
+'measure-residual-bytes.sh':'5d058925bb3862b8d57fa7f4f6b1565cd6dae4bde6c241dd821455d4ef238792',
+'measure-free-disk.sh':'af45af7c1bfed62410251d7047296d2f37416ce20d1be8d028e9f8981167ab36',
+'measure-rate-limit.sh':'912ad3b3b0e914f873e7484916158a437e85426d15b2df64cf27dab654f8f3b2',
+'observe-pr.sh':'13c880a1d305fb0a5f790435ec9e3749431b7592a0133a2aa8b11257b0710e08',
+'base-merge.sh':'1f991f34ed99fe538da87fa35a2b6475c61946a0cb442386e6ac472fba1802fa',
+'pr-push.sh':'a768adf25208ac8779af0e55f90fb93e9e73c780cd3cf049b9785e2fff6f0dd0',
+'reply-resolve.sh':'59034e6906c7c462a86a610f910d974fd24e1f1b66b25592890347678e71108f',
+'state.sh':'2d7076941f9feb4c71d188112061ff1e18f95bbbff50148a613f6ad750b09407',
+'merge-gate.sh':'a509024876d26f994a1bff1980714559b73dbd9f48b0ccb1fe4b3e5d7153dc49',
+'worktree-remove.sh':'4f3913aa23863a8dca93dc19299a6798bdb42ac76508bf3d2ac96d9dbbe904ee',
+'recover-prep.sh':'39d99d4a6717e42ef1c911c3a2eafa67c2ea63956d97a272977d3ca02b1df154',
+'fetch-tree.sh':'86d1abe29fe591bebb421023f9b5239878ed97e777748a51af90d0a27c52e6d1',
+'declared-deps.sh':'c9f973e7c862651d15734ab9bd22463db3fe9f4896c795e5b52b94c86f037a38',
+'repo-scan.sh':'9615ff8d8b4b189eb1904907b44cbfaab210ca2c78fa92dc01b5141d2c1077a3',
+'human-result.sh':'42ff82be59d51e9c4893a5a2b49a8f1a98a3854ee89b35353185b70cd1c3333b',
 }
 
 

@@ -467,7 +467,7 @@ payload に入れるのは整数・固定語彙（verdict / stage / detail）・
 | checks | `checks-not-green`（総数 0・合格以外あり・終了コード 8 = pending あり〔一過性 = `err 0`。出力が解析できれば解析結果で、全件 green に読めても止める〕。8 以外の非 0 終了・時間切れ・解析失敗は取得失敗 = `err 1`） | 手順 3 |
 | threads | `unresolved-threads` / `head-moved`（取得失敗） | 手順 4 |
 | mergeable | `not-mergeable`（CONFLICTING のみ。UNKNOWN は止めない） | 手順 4 |
-| external | `external-review-missing` / `checks-not-green`（check-run が不合格） | 手順 4b |
+| external | `external-review-missing` / `checks-not-green`（check-run が不合格） | 手順 4x |
 
 移行時の手順との差は、各 ruleset の `enforcement` が `active` であることの検査を足した 1 点だけ（`evaluate` / `disabled` を通さない側にだけ厳しい。`ruleset-policy.md` の「strict 以外の必須構成」表の enforcement 行に対応）。
 

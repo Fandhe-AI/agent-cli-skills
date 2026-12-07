@@ -240,7 +240,7 @@ test('monitorPrompt: 待機は pending のたびに --attempt を 1 増やして
   assert.ok(p.includes('--attempt を 1 増やして同じコマンドをもう一度実行する'))
   assert.ok(p.includes(`最大 ${m.OBSERVE_MAX_ATTEMPTS} 回`))
   const waits = commandsOf(p).filter((c) => c.includes('--wait'))
-  assert.ok(waits.length >= 4, '3e・3g・4b・4c の待機がある')
+  assert.ok(waits.length >= 4, '3e・3g・4x の待機がある')
   for (const c of waits) assert.match(c, /--wait( --attempt 1)?$/)
   assert.ok(!/sleep \d{3,}/.test(p), '長い foreground sleep を指示しない')
   assert.ok(!/(^|[\s;])(until|while) [^\n]*; do/m.test(p), '自作の待機ループ（until / while … do）を指示しない')

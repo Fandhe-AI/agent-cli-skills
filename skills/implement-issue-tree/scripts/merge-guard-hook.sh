@@ -571,5 +571,5 @@ if contains_subsequence "$all_nf" gh extension \
   deny "subagent からの gh extension は禁止（拡張経由のマージ迂回を防ぐ）"
 fi
 
-# マージ系以外のコマンド（gh pr comment による催促・読み取り系等）は許可
+# マージ系以外のコマンド（gh pr comment・読み取り系等）は許可
 allow_exit

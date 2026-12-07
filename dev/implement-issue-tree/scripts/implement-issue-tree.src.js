@@ -2743,7 +2743,7 @@ const MERGE_SCHEMA = obj(['state', 'summary'], {
       type: 'string',
       enum: ['quality', 'unrecoverable', 'unbound'],
       description:
-        'state: blocked のとき必須。quality: 再監視・再実行で解消し得るブロック（未解決レビューコメント・外部レビュー未到着・外部チェック構成の未確定等） / unrecoverable: 同じ PR を再監視しても回復し得ないブロック（PR が未マージのまま CLOSED 等） / unbound: 手順 1 の PR 照合不成立',
+        'state: blocked のとき必須。quality: 再監視・再実行で解消し得るブロック（未解決レビューコメント・外部チェックの未起動・外部チェック構成の未確定等） / unrecoverable: 同じ PR を再監視しても回復し得ないブロック（PR が未マージのまま CLOSED 等） / unbound: 手順 1 の PR 照合不成立',
     },
     // この値はマージ経路には使われない（merge-exec が HEAD sha を自己取得する）。診断用の観測記録のみ。
     headSha: {
@@ -3456,7 +3456,7 @@ const STATE_RETURN_DIRECTIVE =
 //
 // 契約: 例外を投げない。STATE_AGENT_MODEL_CHAIN の全モデルで isValid を満たせなければ { result: null, outputMissing: true } を返す。プロンプト文字列は全試行で同一（バイト一致）にし、patch を組み直さない（呼び出し側の冪等性の前提。同一手順の再適用は安全という設計に依拠する）。 monitor 用の 1 回再試行（Issue #531）。fix には使わない（書き込みを伴い、1 回目が push 済みの可能性があるため再実行すると
 // pushed:false の no-op を返し、ホストが push と thread resolve を把握できなくなる）。契約は agent() と同一（結果を返す・例外は throw・null は null）。1 回目が null か例外なら同一プロンプト・同一 opts（label のみ :retry）で 1 回だけ再実行し、2 回目の結果を最終結果とする。最大 2 回で有界。 monitor は読み取り専用ではない（gh run rerun --failed・gh pr comment を実行し得る）ため、
-// 1 回目が副作用の後に未返却となった可能性がある。再試行は同一プロンプトに MONITOR_RETRY_OBSERVE_ONLY を付けた観測専用にし、flaky 再実行 1 回・催促 1 回の上限を同一ラウンドで超えないようにする。
+// 1 回目が副作用の後に未返却となった可能性がある。再試行は同一プロンプトに MONITOR_RETRY_OBSERVE_ONLY を付けた観測専用にし、flaky 再実行 1 回の上限を同一ラウンドで超えないようにする。
 const MONITOR_RETRY_OBSERVE_ONLY =
   '\n\n【再試行・観測専用】この呼び出しは直前の同一監視が StructuredOutput を返さず終了したための再試行である。直前の呼び出しが副作用（gh run rerun / gh pr comment / gh pr edit / スレッド resolve 等）を実行済みか確認できないため、ここでは書き込みを一切実行しない（gh run rerun・gh pr comment・gh api の POST/PATCH/PUT/DELETE・graphql mutation を禁止）。読み取りのみで状態を判定し、flaky CI の再実行や gh pr comment の投稿が必要になる場合でも実行せず、' + BLOCK_Q + ' と理由を返して終了する。'
 
@@ -5765,7 +5765,7 @@ function implementPrompt(item, plan) {
   ].join('\n')
 }
 
-// --- monitor の観測スクリプト（scripts/observe-pr.sh。Issue #603 第 2 弾）--- monitor が毎回プロンプトの文章から組み立てていた gh / jq の観測（PR の state・チェック総数・required context の不足・外部 App のレビュー到着・未解決スレッド数）と有界の待機を、スキル同梱のスクリプトへ移した。monitor は「コマンドを実行し、1 行 JSON 封筒の payload（整数と固定語彙）を読む」だけにする。封筒の値は助言的判定の材料にすぎず、マージ・
+// --- monitor の観測スクリプト（scripts/observe-pr.sh。Issue #603 第 2 弾）--- monitor が毎回プロンプトの文章から組み立てていた gh / jq の観測（PR の state・チェック総数・required context の不足・外部 App の起動・未解決スレッド数）と有界の待機を、スキル同梱のスクリプトへ移した。monitor は「コマンドを実行し、1 行 JSON 封筒の payload（整数と固定語彙）を読む」だけにする。封筒の値は助言的判定の材料にすぎず、マージ・
 // クローズ・push・削除の可否には使わない（マージ可否は merge-exec が自分で再取得して判定する）。ホストが封筒を照合して採用するのはチェック総数の 1 点だけ（applyChecksObservation）。例外: 後段の署名済み観測ゲートのうち optin-record（observeOptinRecord）の封筒は、opt-in テスト記録ゲートの合否の材料になる（classifyOptinRecordGate。封筒の sha256 に鍵は無く nonce もプロンプトにあるので、1 回の照合で検出できるのは転記の誤り・別の入力・別の呼び出しの流用までで、観測エージェント自身の捏造は検出できない。そのため合格は別のエージェント・別の nonce の 2 回目との一致を要求し〔pairOptinRecordObservations。Issue #804〕、単独のエージェントの捏造を不一致で検出する。両方が同じ値を捏造した場合は、post-push fix の実測との AND〔combineOptinRecordGate。fix をしていなければ働かない〕・merge-exec の再検証・サーバー側の強制が受け止める範囲を超えない）。信頼モデルは references/script-trust-model.md。待機の回数はスクリプトが --attempt で強制し（上限 OBSERVE_MAX_ATTEMPTS。scripts/observe-pr.sh の既定と同じ値）、
 // ホストが再起動しない: 1 回の起動は壁時計 90 秒 + 数秒以内（遅い・ハングする gh を含めてスクリプトが保証）に収まるため、エージェントが pending のたびに同じコマンドを再実行する。ホストが 1 回ごとにエージェントを呼び直すと agentCallLimit を最大 7 回/待機消費する。
 const OBSERVE_MAX_ATTEMPTS = 7
@@ -6282,7 +6282,7 @@ const observeOptinRecord = async (item, impl, commands) => {
   return a.kind !== 'ok' || !classifyOptinRecordGate(commands, a.verify).ok ? a : pairOptinRecordObservations(a, await o('reverify', 'sonnet'))
 }
 
-// outcome が error（取得失敗）のときの共通の扱い。待機を持つ手順（3e・3g・4x・4b・4c）で揃える。結論が出ていないので先へ進まない。
+// outcome が error（取得失敗）のときの共通の扱い。待機を持つ手順（3e・3g・4x）で揃える。結論が出ていないので先へ進まない。
 const OBSERVE_ERROR_RULE = 'outcome が error の場合は 1 回だけ同じコマンドを再実行し、なお error なら取得不能として扱い（0 件・不足 0・レビューなしとみなさない）、手順に指定が無ければ ' + BLOCK_Q + ' を返す。'
 
 // monitor プロンプトの観測コマンド共通の読み方。コマンドの引数・nonce の書き換え、gh / jq を組み立て直した代替観測、取得失敗の 0 件扱いを禁じる。待機の回数はスクリプトが --attempt で強制する。
