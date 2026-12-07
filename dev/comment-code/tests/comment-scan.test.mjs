@@ -823,3 +823,37 @@ describe('strip: 行の途中で開いたブロックコメント（js 系以外
     })
   }
 })
+
+describe('rtdoc と del: 実行時に読まれる doc の印・指示コメントの保護語（awk 実装ごと）', () => {
+  const impls = findAwks().filter((i) => i.bin)
+  const run = (bin, mode, name, input) => {
+    const r = spawnSync(bin, ['-v', `mode=${mode}`, '-v', `name=${name}`, '-f', AWK], { input, encoding: 'utf8', env: baseEnv({ LC_ALL: 'C' }) })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout
+  }
+  const rt = [
+    ['py: typer の docstring を出す', 'a.py', 'import typer\ndef f():\n    """d"""\n    return 1\n# c\n', '    """d"""\n'],
+    ['py: __doc__ の参照', 'a.py', '"""Usage"""\nx = __doc__\n', '"""Usage"""\n'],
+    ['py: 印がなければ空', 'a.py', 'def f():\n    """d"""\n    return 1\n', ''],
+    ['py: コメントの中の __doc__ は印ではない', 'a.py', '# __doc__\ndef f():\n    """d"""\n    return 1\n', ''],
+    ['rs: clap の /// を出す', 'a.rs', 'use clap::Parser;\nstruct A {\n    /// 入力\n    // 通常\n    i: u8,\n}\n', '    /// 入力\n'],
+    ['rs: 印がなければ空', 'a.rs', '/// 説明\nfn f() {}\n', ''],
+  ]
+  for (const [name, file, input, want] of rt) {
+    it(`rtdoc: ${name}`, () => {
+      for (const i of impls) assert.equal(run(i.bin, 'rtdoc', file, input), want, i.name)
+    })
+  }
+  const dels = ['// swiftlint:disable x', '// clang-format off', '# yapf: disable', '/* c8 ignore next */', '// tslint:disable', '// deno-lint-ignore x',
+    '/* global foo */', '// CHECKSTYLE:OFF', '// ktlint-disable', '# pytype: disable=x', '// Deprecated: use Y.']
+  for (const line of dels) {
+    it(`del: ${line} は保護語`, () => {
+      const diff = `diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,1 @@\n-${line}\n x\n`
+      for (const i of impls) assert.equal(run(i.bin, 'del', 'x', diff).split('\n')[0], 'PROT=1 SEC=0', i.name)
+    })
+  }
+  it('del: 散文の global・deprecated・clang-format は保護語ではない', () => {
+    const diff = 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,4 +1,1 @@\n-// global な状態を持たない\n-// deprecated な API を避ける\n-// clang-format の設定に合わせる\n x\n'
+    for (const i of impls) assert.equal(run(i.bin, 'del', 'x', diff).split('\n')[0], 'PROT=0 SEC=0', i.name)
+  })
+})
