@@ -44,7 +44,7 @@ resolve・`--auto` の武装・手動マージ・`gh pr close` は、いずれ�
      -f query='mutation($t:ID!,$b:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$t,body:$b}){comment{id}}}' \
      -f t="$thread_id" -f b="$body"
    ```
-3. resolve は承認一覧に載せる。根拠として実測のコマンドと結果を添える。同じ PR に実在バグのスレッドが残っていないこと、ai-review の gate が現在の HEAD に対して完了していることも確かめる。承認を得たものだけ resolve する。
+3. resolve は承認一覧に載せる。根拠として実測のコマンドと結果を添える。同じ PR に実在バグのスレッドが残っていないこと、現在の HEAD に対するチェックが完了していることも確かめる。承認を得たものだけ resolve する。
    ```bash
    gh api graphql \
      -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' \
@@ -55,7 +55,7 @@ resolve・`--auto` の武装・手動マージ・`gh pr close` は、いずれ�
    - → 判断基準: 指摘が jq・shell の挙動なら、実フィルタでの再現結果を引用できるときだけ誤検出と判定する。resolve には承認を取る。
    - 事例: 2026-12-04、上流修正（#1048）を再配布したら、team-hub #1894 の PROT スレッドを Bugbot が自分で resolve し、auto-merge まで進んだ。
      - → 判断基準: 再配布後は新 HEAD に対するレビューの完了を待ち、自己 resolve されたものは承認一覧に載せない。
-     - 注記: Bugbot は 2026-12-07 に契約が終了した。以後のレビューは ai-review の gate が出すので、この事例の「Bugbot」は gate に読み替えて待つ。
+     - 注記: Bugbot は 2026-12-07 に契約が終了した。以後のレビューは ai-review が出すので、この事例の「Bugbot」は HEAD に対するチェック（gate があるリポでは gate）に読み替えて待つ。
    - 事例: 同日、再配布後の HEAD に、別の行への新しいスレッドが付いた（agent-specialist-skills #446 の ishist）。
      - → 判断基準: 再配布のたびにスレッドを取り直し、新しいスレッドは新しい巡として数える。
 

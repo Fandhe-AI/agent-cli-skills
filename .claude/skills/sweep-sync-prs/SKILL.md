@@ -169,16 +169,16 @@ Cursor Bugbot は 2026-12-07 に契約が終了し、全リポの ruleset の re
 
 `references/triage.md` の類型ごとの手順を実行する。次の規則は本節が正典で、triage.md は本節を参照する。
 
-承認なしで進めてよい操作: 棚卸し、誤検出の実測検証、上流修正 PR の作成（上流のマージは通常の CI と ai-review の gate に従う）、dispatch(保護ゲート通過後。下記)、返信コメントの投稿（resolve を伴わないもの）、rerun、`gh pr update-branch`、`gh pr merge --disable-auto`（武装の解除）。`resolveReviewThread`・`gh pr merge --auto`・`gh pr merge --squash`・`gh pr close`・issue の起票はここに含まれず、Step 4 の承認ゲートを通す。
+承認なしで進めてよい操作: 棚卸し、誤検出の実測検証、上流修正 PR の作成（上流のマージは通常の CI と ai-review のレビューに従う）、dispatch(保護ゲート通過後。下記)、返信コメントの投稿（resolve を伴わないもの）、rerun、`gh pr update-branch`、`gh pr merge --disable-auto`（武装の解除）。`resolveReviewThread`・`gh pr merge --auto`・`gh pr merge --squash`・`gh pr close`・issue の起票はここに含まれず、Step 4 の承認ゲートを通す。
 
 **上流修正の順序。** 実在するバグの指摘は上流（agent-cli-skills）を直す。PR 側で直しても再同期の force-push で消える。順序は次のとおり。
 
 1. サブエージェントが worktree で修正 PR を作る。
-2. CI 全 green（ai-review の gate を含む）と、未解決スレッド 0 件を確認してから、上流の修正 PR をマージする。
+2. CI 全 green と、未解決スレッド 0 件を確認してから、上流の修正 PR をマージする。
 3. 5 分待つ（raw キャッシュが古いまま配られるのを避ける）。
 4. 止まっているリポにだけ dispatch する（経路 (i)。下記）。
 5. 同期 run が PR ブランチを更新したのを確かめる。待機の周回は `cond_get`（`references/api-budget.md` 9）で `repos/Fandhe-AI/$r/pulls/$n` の `.head.sha` を見る。
-6. 新しい HEAD に対する ai-review の gate の完了を待つ（周回は `cond_get` で `repos/Fandhe-AI/$r/commits/$sha/check-runs?check_name=<gate のチェック名>`。名前は URL エンコードする）。
+6. 新しい HEAD に対するチェックの完了を待つ（Step 1 の 5 の `prs` を取り直し、`pending` が 0 件になるまで。周回の間隔は `references/api-budget.md` の残量ゲートに従う）。gate の名前はリポで違い、gate が無いリポもあるので、特定の check 名では待たない。
 7. 残ったスレッドは、修正が新しい HEAD に入っていることを確かめてから Step 4 の承認一覧に載せる。**同期ブランチが更新されたことだけを根拠に resolve しない。**
 
 **保護ゲート(サーバー側保護の確認・ここが唯一の定義)。** main が自分で、対象リポの既定ブランチについて次を確認する。サブエージェントの申告値は使わない。Step 3 の dispatch と Step 4 のマージ系操作の両方がこのゲートを参照する。既定ブランチは `defaultBranchRef` から解決し、`main` に決め打ちしない。
@@ -273,7 +273,7 @@ protect_gate() {
 Step 4 の承認と前提を満たしたうえで、次をすべて満たすときだけマージする。push のたびに HEAD sha を取り直して判定する。
 
 - チェックがすべて完了し、failing・pending が 0 件であること。
-- 未解決スレッドが 0 件であること（レビューは ai-review の codex・antigravity の gate が出す。gate は必須チェックなので、完了は 1 つ目の条件に含まれる）。
+- 未解決スレッドが 0 件であること（レビューは ai-review の codex・antigravity が出す。gate があるリポでは、その完了は 1 つ目の条件に含まれる）。
 - mergeStateStatus が CLEAN であること。
 
 マージは次の形で行う(`--admin` は付けない)。`approved_sha` は承認一覧に載せた HEAD sha(main が自分で取得したもの)で、マージコマンドでも固定する。承認後に HEAD が動いていれば、コマンドは不一致で失敗する。
@@ -320,7 +320,7 @@ gh pr merge <n> -R "Fandhe-AI/$r" --squash --match-head-commit "${approved_sha}"
 - [ ] 対象 PR 全件で `gh pr view` が MERGED を返すことを確認した
 - [ ] open の同期 PR と submodule 更新 PR が 0 件（残るものは理由つきで報告）であることを、打ち切り・取得失敗なしの取得結果で確認した
 - [ ] 対象リポの同期 run の最新結論に success 以外が無いことを、workflow の存在・有効状態を再確認したうえで確認した
-- [ ] マージした PR ごとに、HEAD sha に対する全チェック（ai-review の gate を含む）の完了とスレッド 0 件を確認した
+- [ ] マージした PR ごとに、HEAD sha に対する全チェックの完了とスレッド 0 件を確認した
 - [ ] サブエージェントが報告した PR・マージは `gh pr view` で実在を確認した
 - [ ] resolve・武装・マージ・close・issue 起票の各操作に、同じセッションでのオーナー承認があった(承認のない項目は実行せず報告に載せた)
 - [ ] 判定不能（rate limit を含む）を、不通過・run なし・0 件・success に数えていない

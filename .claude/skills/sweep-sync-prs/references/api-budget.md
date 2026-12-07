@@ -180,7 +180,7 @@ cond_get() {
 | --- | --- | --- | --- |
 | Step 1 の 3 / Step 7 の 3（workflow 一覧と最新 run） | 3（`actions/workflows` 1 + `gh run list` 2。一覧が複数ページなら加算） | 0 | `rate_wait_secs` |
 | Step 3 の dispatch の一括実行 | 3（`rules/branches` 1 + dispatch 1 + 重複確認 1） | 1（`gh repo view`） | `rate_wait_secs`・`protect_gate`・`rl_kind` |
-| 待機ループ（PR ブランチの更新・ai-review の gate の完了） | 1 周 1（`cond_get`。304 も 1 として見積もる。7 の実測） | 0 | `cond_get` |
+| 待機ループ（PR ブランチの更新・チェックの完了） | 1 周 1（`cond_get`。304 も 1 として見積もる。7 の実測） | 0 | `cond_get` |
 | ログ取得（`gh run view --log-failed`） | 未測定（数回と見込む。`GH_DEBUG=api` で測るまでは 5 として見積もる） | 0 | `rate_wait_secs` |
 
 再試行の手順:
