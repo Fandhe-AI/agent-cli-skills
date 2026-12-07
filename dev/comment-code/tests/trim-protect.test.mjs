@@ -24,6 +24,9 @@ const PROTECTED = [
   ['js', '// biome-ignore lint: x'], ['js', '/* @preserve */'], ['py', '# pyright: ignore'], ['go', '//go:generate stringer'], ['c', '#pragma once'],
   ['rs', '// rustfmt-max_width: 80'], ['rs', '//@ rustfmt-edition: 2018'], ['py', '# vim: set fileencoding=utf-8 :'], ['py', '# encoding: utf-8'],
   ['rb', '# encoding: utf-8'],
+  ['swift', '// swiftlint:disable line_length'], ['c', '// clang-format off'], ['py', '# yapf: disable'], ['js', '/* c8 ignore next */'],
+  ['ts', '// tslint:disable-next-line'], ['ts', '// deno-lint-ignore no-explicit-any'], ['js', '/* global foo */'], ['java', '// CHECKSTYLE:OFF'],
+  ['kt', '// ktlint-disable'], ['py', '# pytype: disable=attribute-error'], ['go', '// Deprecated: use Y.'],
 ]
 
 for (const bash of BASHES) {
@@ -36,6 +39,14 @@ for (const bash of BASHES) {
         write(root, f, 'x\n')
         const r = runScript(bash, root, env, 'trim-verify.sh', ['src'])
         assert.equal(r.status, 1, r.stdout + r.stderr)
+      })
+    }
+    for (const line of ['// global な状態を持たない', '// deprecated な API を避ける', '// clang-format の設定に合わせる']) {
+      it(`対照: 散文の ${line} は OK`, () => {
+        const { root, env } = makeRepo({ 'src/a.js': `${line}\nx\n` })
+        write(root, 'src/a.js', 'x\n')
+        const r = runScript(bash, root, env, 'trim-verify.sh', ['src'])
+        assert.equal(r.status, 0, r.stdout + r.stderr)
       })
     }
     it('対照: `-` や `+` を含む経緯の行（-*- や +build ではない）は OK', () => {
