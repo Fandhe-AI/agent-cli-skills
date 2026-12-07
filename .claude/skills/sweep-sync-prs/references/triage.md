@@ -6,17 +6,13 @@ resolve・`--auto` の武装・手動マージ・`gh pr close` は、いずれ�
 
 **submodule 更新 PR（`subPrs`）は、どの類型の症状でも先に「submodule 更新 PR」節の事前確認を通す。** 他の類型の手順（武装・`gh pr update-branch`・手動マージ・bypass でのマージなど）は gitlink を比べないため、「PR が新しい」と判定されたものだけが進める。重複・後退・判定不能のものは進めない。
 
-## Bugbot 未起動
+## Bugbot 未起動・対象外(契約終了・使わない)
 
-- 見分け方: required の `Cursor Bugbot` がチェック一覧に無く Expected のまま。
-- 対処(承認不要): PR コメントとして `@cursor review` を投稿する(オーナー指示・2026-11-02)。
-  ```bash
-  gh pr comment <n> -R "Fandhe-AI/$r" --body "@cursor review"
-  ```
-- オーナーが既に投稿済みなら重ねない。
-- 30 分ほど反応が無ければ、代替として `bugbot run` を PR コメントとして投稿する。
-  - 事例: 2026-08-17 に `@cursor review` が効かず `bugbot run` で起動した。
-  - → 判断基準: 先に `@cursor review` を試し、30 分反応が無いときだけ `bugbot run` に切り替える。
+- Cursor Bugbot は 2026-12-07 に契約が終了した。全リポの ruleset の required から外してあり、以後の PR には Bugbot の check もレビューも付かない。
+- required のチェックが Expected のまま固まるときは「古い base・required check の固着」を見る。差分が大きい PR のレビュー対象外（`TOO_LARGE_TO_REVIEW`）の類型も、Bugbot 由来のため起きない。
+- 過去の事例（実績として残す）:
+  - 2026-08-17 に `@cursor review` が効かず `bugbot run` で起動した。
+  - 2026-11-02 から、未起動の Bugbot には PR コメントの `@cursor review` を投稿していた（承認不要の操作）。
 
 ## 手動 run 待ち
 
@@ -38,7 +34,7 @@ resolve・`--auto` の武装・手動マージ・`gh pr close` は、いずれ�
 - 事例: 2026-11-02 の fandhe-frontend。同期 run の PR 作成ステップが GraphQL の一時エラーで失敗し、PR はできたが auto-merge の有効化が飛んだ。この日は承認ゲートを通さずに武装したが、現行の手順は上のとおりゲートつきである。
   - → 判断基準: PR があって autoMergeRequest が null なら、原因確認 → 前提確認 → 承認、の順を省略しない。
 
-## 未解決スレッド(Bugbot / codex)
+## 未解決スレッド(ai-review の codex ほか)
 
 1. main が指摘を実測で検証する(承認不要)。jq や shell の挙動なら、実際のフィルタで再現を試す。
 2. 誤検出なら、実測結果を引用した返信を付ける。返信だけなら承認は不要。本文は必ず変数で渡す(クエリ文字列へ埋め込まない)。`$thread_id` は `reviewThreads` の `id`。
@@ -48,7 +44,7 @@ resolve・`--auto` の武装・手動マージ・`gh pr close` は、いずれ�
      -f query='mutation($t:ID!,$b:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$t,body:$b}){comment{id}}}' \
      -f t="$thread_id" -f b="$body"
    ```
-3. resolve は承認一覧に載せる。根拠として実測のコマンドと結果を添える。同じ PR に実在バグのスレッドが残っていないこと、Bugbot が現在の HEAD に対して完了していることも確かめる。承認を得たものだけ resolve する。
+3. resolve は承認一覧に載せる。根拠として実測のコマンドと結果を添える。同じ PR に実在バグのスレッドが残っていないこと、ai-review の gate が現在の HEAD に対して完了していることも確かめる。承認を得たものだけ resolve する。
    ```bash
    gh api graphql \
      -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' \
@@ -58,7 +54,8 @@ resolve・`--auto` の武装・手動マージ・`gh pr close` は、いずれ�
    - 事例: 2026-11-02 に skipLabels の「空出力で fail-closed」という High 指摘を、`printf '%s\n' "" | jq -s` が `[]`・rc=0 になると示して resolve し、3 件がマージされた。この日は承認ゲートを通さずに resolve したが、現行の手順は上のとおりゲートつきである。
    - → 判断基準: 指摘が jq・shell の挙動なら、実フィルタでの再現結果を引用できるときだけ誤検出と判定する。resolve には承認を取る。
    - 事例: 2026-12-04、上流修正（#1048）を再配布したら、team-hub #1894 の PROT スレッドを Bugbot が自分で resolve し、auto-merge まで進んだ。
-     - → 判断基準: 再配布後は Bugbot の新 HEAD に対する完了を待ち、自己 resolve されたものは承認一覧に載せない。
+     - → 判断基準: 再配布後は新 HEAD に対するレビューの完了を待ち、自己 resolve されたものは承認一覧に載せない。
+     - 注記: Bugbot は 2026-12-07 に契約が終了した。以後のレビューは ai-review の gate が出すので、この事例の「Bugbot」は gate に読み替えて待つ。
    - 事例: 同日、再配布後の HEAD に、別の行への新しいスレッドが付いた（agent-specialist-skills #446 の ishist）。
      - → 判断基準: 再配布のたびにスレッドを取り直し、新しいスレッドは新しい巡として数える。
 
@@ -117,17 +114,11 @@ resolve・`--auto` の武装・手動マージ・`gh pr close` は、いずれ�
   3. 取り込み元の PR は、残す側のマージ後に「取り込み済み」と理由を書いて閉じる。コメントと close は、`SKILL.md` Step 4 の承認一覧に載せる。
 - → 判断基準: 相手待ちで両方が止まったら、片方を待たず 1 本にまとめる。
 
-## Bugbot 対象外(TOO_LARGE_TO_REVIEW)
-
-- submodule 更新 PR は、先に「submodule 更新 PR」節の事前確認で「PR が新しい」と判定されたものだけが対象。
-- 差分 4 万行超。`@cursor review` でも変わらない。
-- オーナーの明示承認を得て bypass を一時的に付与し、マージ後すぐ戻す(`SKILL.md` 注意事項)。マージ自体も Step 4 の承認一覧に載せる。
-
 ## 発火漏れ(resolve 後に auto-merge が動かない)
 
 submodule 更新 PR は、先に「submodule 更新 PR」節の事前確認で「PR が新しい」と判定されたものだけが対象。重複・後退のものを手動マージしない。
 
-マージ判定(`SKILL.md` Step 5)の 4 条件を確かめ、Step 4 の前提を満たしたうえで、手動マージを承認一覧に載せる。承認を得たものだけ実行する。
+マージ判定(`SKILL.md` Step 5)の条件を確かめ、Step 4 の前提を満たしたうえで、手動マージを承認一覧に載せる。承認を得たものだけ実行する。
 
 ```bash
 gh pr merge <n> -R "Fandhe-AI/$r" --squash --match-head-commit "${approved_sha}"
@@ -187,7 +178,7 @@ gh pr merge <n> -R "Fandhe-AI/$r" --squash --match-head-commit "${approved_sha}"
      ```
      `ahead` なら既定ブランチが新しい。`behind` なら PR が新しい。`identical` は同じ sha として扱う。それ以外（`diverged`・404・権限なし・取得失敗）は判定不能で、マージも close もしない。
   6. 複数の submodule は、すべて同じなら重複。1 つでも判定不能なら全体が判定不能。「同じ」と「PR が新しい」の混在はマージの対象、「同じ」と「既定ブランチが新しい」の混在は close の対象。「PR が新しい」と「既定ブランチが新しい」が混ざるときは、PR の base が古いだけのことがあるので、`gh pr update-branch` で取り込んで比べ直し、それでも混ざるならマージも close もせず報告する。
-- PR が新しいとき: 同期 PR と同じ手順で進める。保護ゲート → Step 4 の承認 → Step 5 の 4 条件（全チェック完了・Bugbot が HEAD に対して完了・未解決スレッド 0・CLEAN）→ `--match-head-commit "${approved_sha}"` でマージ。auto-merge が武装済みで条件を満たすのに発火しないときは、上の「発火漏れ」の手順をそのまま使う。条件を満たさないときは、Bugbot 未起動・CI 失敗・古い base・auto-merge 欠落の各類型の手順を使う。未解決スレッドに実在のバグがあるときは、上流修正の対象にならないので、オーナー判断待ちとして報告する。
+- PR が新しいとき: 同期 PR と同じ手順で進める。保護ゲート → Step 4 の承認 → Step 5 の条件（全チェック完了・未解決スレッド 0・CLEAN）→ `--match-head-commit "${approved_sha}"` でマージ。auto-merge が武装済みで条件を満たすのに発火しないときは、上の「発火漏れ」の手順をそのまま使う。条件を満たさないときは、CI 失敗・古い base・auto-merge 欠落の各類型の手順を使う。未解決スレッドに実在のバグがあるときは、上流修正の対象にならないので、オーナー判断待ちとして報告する。
 - close した後の作り直しは翌日の schedule を待つ。dispatch はしない。
 - 事前確認の 2〜6 のどこかで判定不能なら、報告に載せるだけにする（承認一覧には載せない）。
 - 事例: 2026-12-05 の ideas#889 は auto-merge が武装済みで全チェックが pass のまま約 10 時間マージされず、発火漏れとして手動マージした。remote-control#2148 は既定ブランチがすでに同じ sha を指していて差分がなく、close した。
