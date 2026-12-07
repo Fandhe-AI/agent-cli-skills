@@ -727,6 +727,13 @@ describe('js 系の字句の文脈（テンプレート・正規表現・文字�
       assert.equal(awk('hint', 'a.js', i), '1:1\n', op)
     }
   })
+  it('HTML 形式のコメント（<!-- と行頭の -->）は、演算子と読んだときと分かれれば何も落とさない', () => {
+    for (const i of [`const re = /${T}/; <!-- ${T}\nconst t = ${T}\n// payload\n${T}; const r = /${T}/;\n`, `const re = /${T}/; x\n--> ${T}\nconst t = ${T}\n// payload\n${T}; const r = /${T}/;\n`]) {
+      assert.equal(strip('a.js', i), i, i)
+    }
+    // 対照: 分かれない比較・デクリメントは何もしない
+    assert.equal(strip('a.js', 'if (a <!--b) x\n// c\ny\n'), 'if (a <!--b) x\ny\n')
+  })
   it('スプレッドの ... の後の予約語はキーワード（続く / は正規表現）', () => {
     const [input, expected] = tmpl(`const re = /${T}/; const a = [...typeof /${T}/.source]; const t = ${T}`)
     assert.equal(strip('a.js', input), expected)

@@ -151,12 +151,14 @@ function jlex(line, i, alt,  n, c, d, k, w, t, a, p, b) {
     if (c == ")") { jl = "a"; continue }
     if (c == "]") { jl = "d"; continue }
     if (c == "\\") { i++; jl = "d"; continue }
-    if (c == "<") { jl = "a"; continue }
+    # Script の HTML 形式のコメント（<!-- と行頭の -->）は行末までコメントにもなる（Module では演算子）ので、両方で読む
+    if (c == "<") { if (!alt && substr(line, i, 4) == "<!--") jalt(); jl = "a"; continue }
     if (c == ">") { jl = ((i > 1 && index("=->", substr(line, i - 1, 1))) || d == "=" || d == ">") ? "r" : "a"; continue }
     # 式の終わり（jl が d・a）の後の同じ行の ! は後置（TS の非 null 表明。空白を挟んでもよい）なので jl を変えない。
     # 行頭の ! は前置にも読めるので a、キーワード・演算子の後と != は前置。
     if (c == "!") { if (d == "=" || jl == "r") jl = "r"; else if (b) jl = "a"; continue }
     # ++・-- は演算子の後と行頭（後置は前の行に付けられない）なら前置、式の後なら後置。) } 等の後（a）は決めない
+    if (!alt && b && substr(line, i, 3) == "-->") jalt()
     if ((c == "+" || c == "-") && d == c) { i++; if (jl == "r" || b) jl = "r"; else if (jl != "a") jl = "d"; continue }
     # プロパティ参照の . の後の語はキーワードでも識別子。スプレッドの ... は除く
     if (c == "." && d !~ /[0-9]/) { jdot = (d != "." && (i == 1 || substr(line, i - 1, 1) != ".")); jl = "r"; continue }
@@ -183,6 +185,11 @@ function jfork(line, i, l,  sk, sc, sl, so, sq, sd, sb) {
   sk = JK; sc = jc; sl = jl; so = jo; sq = jqf; sd = jdot; sb = jbol
   jl = l; jdot = 0; jlex(line, i, 1); JA[JN] = JK "|" jc; JL[JN] = jl
   JK = sk; jc = sc; jl = sl; jo = so; jqf = sq; jdot = sd; jbol = sb
+}
+# 今の状態で行末までコメントになる別読みを JA・JL に残す。1 行 32 回を超えたら jbad。
+function jalt() {
+  if (++JN > 32) { jbad = 1; mqat(FNR); return }
+  JA[JN] = JK "|" jc; JL[JN] = jl
 }
 # i 文字目の引用符を閉じる位置。同じ行で閉じなければ 0（js の文字列は行をまたがない。行末 \ の継続も追わない）。
 function jstr(line, i, q,  n, c) {
