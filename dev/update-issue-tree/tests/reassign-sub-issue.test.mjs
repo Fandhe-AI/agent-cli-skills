@@ -303,7 +303,7 @@ test('ケース29: DELETE 後の POST 失敗 → 実測で孤児 → 補償 POST
   assert.equal(posts.length, 2, '補償 POST も試みられていること')
 })
 
-test('ケース29b: DELETE 後の POST 失敗 → 実測で孤児（安定確認も成立）→ 補償 POST も失敗 → 失敗後の実状態再取得 GET も失敗 → exit 8 reason=recovery-state-unknown（孤児か否か未測定のまま reason=compensation-post-failed を出さない。cursor[bot] Medium 指摘 PR #391）', () => {
+test('ケース29b: DELETE 後の POST 失敗 → 実測で孤児（安定確認も成立）→ 補償 POST も失敗 → 失敗後の実状態再取得 GET も失敗 → exit 8 reason=recovery-state-unknown（孤児か否か未測定のまま reason=compensation-post-failed を出さない。レビュー指摘（Medium） PR #391）', () => {
   // parentAfter2 は未指定（既定で parentAfter を継続 = ''）: 補償 POST 前の孤児観測の
   // 安定確認 GET（3 回目）は 2 回連続で親なしが観測できて成立し、補償 POST まで進む。
   // 失敗させたいのは補償 POST 失敗後の実状態再取得（4 回目）のため fourthGetFail を使う
@@ -426,7 +426,7 @@ test('ケース33: DELETE 後の POST 失敗 → 復旧の再取得では旧親�
   assert.equal(c.filter((l) => l.includes('--method POST')).length, 1, '補償 POST は撃たれていないこと（1 回目の POST のみ。復旧成立と誤認して即終端していないことの裏返し）')
 })
 
-test('ケース34: DELETE 後の POST 失敗 → 実測で孤児 → 補償 POST も失敗 → 失敗後の再取得で実は第三者が別の親を設定済み → exit 8 reason=compensation-post-failed-third-party-parent（cursor[bot] Medium 指摘 PR #391）', () => {
+test('ケース34: DELETE 後の POST 失敗 → 実測で孤児 → 補償 POST も失敗 → 失敗後の再取得で実は第三者が別の親を設定済み → exit 8 reason=compensation-post-failed-third-party-parent（レビュー指摘（Medium） PR #391）', () => {
   const r = run(['--issue', '41', '--old-parent', '5', '--new-parent', '7'], {
     parentBefore: '5',
     parentAfter: '', // 復旧のための再取得 GET は孤児を返す
@@ -464,7 +464,7 @@ test('ケース35: DELETE 後の POST 失敗 → 実測で孤児 → 補償 POST
   assert.match(r.stderr, /other\/repo/)
 })
 
-test('ケース36: DELETE 後の POST 失敗 → 実測で孤児 → 補償 POST がエラー応答（実は成立していた偽陰性）→ 失敗後の再取得で旧親配下に復旧済みと判明 → exit 10 restored（cursor[bot] Medium 指摘 PR #391。third-party-parent への誤ラベルの回帰）', () => {
+test('ケース36: DELETE 後の POST 失敗 → 実測で孤児 → 補償 POST がエラー応答（実は成立していた偽陰性）→ 失敗後の再取得で旧親配下に復旧済みと判明 → exit 10 restored（レビュー指摘（Medium） PR #391。third-party-parent への誤ラベルの回帰）', () => {
   const r = run(['--issue', '43', '--old-parent', '5', '--new-parent', '7'], {
     parentBefore: '5',
     parentAfter: '', // 復旧のための再取得 GET は孤児を返す
@@ -500,7 +500,7 @@ test('ケース36b: DELETE 後の POST 失敗 → 実測で孤児 → 補償 POS
   assert.doesNotMatch(r.stdout, /result=restored/, '再確認で不安定と判明した場合は result=restored を出力しないこと')
 })
 
-test('ケース39: DELETE 後の POST 失敗 → 実測で孤児 → 補償 POST も失敗 → 失敗後の再取得で実は本来の新親 #7 に既に付いていた（元の POST の偽陰性）→ 反映遅延の再確認でも安定 → exit 0 reassigned（cursor[bot] Medium 指摘 PR #391「New parent misread as failure」の回帰。third-party-parent へ誤ラベルしない）', () => {
+test('ケース39: DELETE 後の POST 失敗 → 実測で孤児 → 補償 POST も失敗 → 失敗後の再取得で実は本来の新親 #7 に既に付いていた（元の POST の偽陰性）→ 反映遅延の再確認でも安定 → exit 0 reassigned（レビュー指摘（Medium） PR #391「New parent misread as failure」の回帰。third-party-parent へ誤ラベルしない）', () => {
   const r = run(['--issue', '50', '--old-parent', '5', '--new-parent', '7'], {
     parentBefore: '5',
     parentAfter: '', // 復旧のための再取得 GET は孤児を返す
@@ -518,7 +518,7 @@ test('ケース39: DELETE 後の POST 失敗 → 実測で孤児 → 補償 POST
   assert.doesNotMatch(r.stderr, /reason=compensation-post-failed-third-party-parent/)
 })
 
-test('ケース40: DELETE 後の POST 失敗 → 実測で旧親配下に見える → 反映遅延の再確認では実は本来の新親 #7 に付いていた（元の POST の偽陰性が再確認で初めて見える）→ exit 0 reassigned（cursor[bot] Medium 指摘 PR #391「New parent misread as failure」の回帰）', () => {
+test('ケース40: DELETE 後の POST 失敗 → 実測で旧親配下に見える → 反映遅延の再確認では実は本来の新親 #7 に付いていた（元の POST の偽陰性が再確認で初めて見える）→ exit 0 reassigned（レビュー指摘（Medium） PR #391「New parent misread as failure」の回帰）', () => {
   const r = run(['--issue', '51', '--old-parent', '5', '--new-parent', '7'], {
     parentBefore: '5',
     parentAfter: '5', // 復旧のための再取得 GET は旧親 #5 配下に見える → 反映遅延の再確認へ進む
@@ -532,7 +532,7 @@ test('ケース40: DELETE 後の POST 失敗 → 実測で旧親配下に見え�
   assert.equal(c.filter((l) => l.includes('--method POST')).length, 1, '補償 POST は撃たれていないこと（旧親配下に見えた分岐は補償 POST 前に確定する）')
 })
 
-test('ケース41: DELETE 後の POST 失敗 → 実測で孤児 → 補償 POST 成功 → 事後確認では旧親ではなく本来の新親 #7 に付いていた → exit 0 reassigned（cursor[bot] Medium 指摘 PR #391「New parent misread as failure」の回帰。rv_parent の third-party 誤ラベルを避ける）', () => {
+test('ケース41: DELETE 後の POST 失敗 → 実測で孤児 → 補償 POST 成功 → 事後確認では旧親ではなく本来の新親 #7 に付いていた → exit 0 reassigned（レビュー指摘（Medium） PR #391「New parent misread as failure」の回帰。rv_parent の third-party 誤ラベルを避ける）', () => {
   // Issue #489 P2: parentAfter2 に新親を設定すると、補償 POST 前の孤児観測の安定確認
   // （3 回目 GET）が新親を観測して orc_rc=2 の偽陰性経路で確定してしまい、補償 POST
   // （2 回目の POST）に到達しないまま exit 0 になる。意図した「補償 POST 成功後の
@@ -570,7 +570,7 @@ test('ケース41b: DELETE 後の POST 失敗 → 実測で孤児 → 補償 POS
   assert.match(r.stderr, /reason=recovery-state-unknown/)
 })
 
-test('ケース42: DELETE 後の POST 失敗 → 実測で孤児 → 補償 POST も失敗 → 失敗後の再取得では旧親 #5 配下に見えるが、反映遅延の再確認では実は本来の新親 #7 に付いていた → exit 0 reassigned（cursor[bot] Medium 指摘 PR #391「New parent misread as failure」の回帰。偽陰性確認の再確認自体で新親が判明する経路）', () => {
+test('ケース42: DELETE 後の POST 失敗 → 実測で孤児 → 補償 POST も失敗 → 失敗後の再取得では旧親 #5 配下に見えるが、反映遅延の再確認では実は本来の新親 #7 に付いていた → exit 0 reassigned（レビュー指摘（Medium） PR #391「New parent misread as failure」の回帰。偽陰性確認の再確認自体で新親が判明する経路）', () => {
   const r = run(['--issue', '53', '--old-parent', '5', '--new-parent', '7'], {
     parentBefore: '5',
     parentAfter: '', // 復旧のための再取得 GET は孤児を返す
@@ -588,7 +588,7 @@ test('ケース42: DELETE 後の POST 失敗 → 実測で孤児 → 補償 POST
   assert.doesNotMatch(r.stderr, /reason=compensation-post-failed-third-party-parent/)
 })
 
-test('ケース37: DELETE 後の POST 失敗 → 補償 POST 成功後の確認 GET で「別リポジトリ」の第三者親が実測される → exit 8 reason=recovery-state-unknown、「実測 parent=なし」と誤報しない（cursor[bot] Medium 指摘 PR #391。compensation-verify の same-repo 判定を親の存在判定から分離する回帰）', () => {
+test('ケース37: DELETE 後の POST 失敗 → 補償 POST 成功後の確認 GET で「別リポジトリ」の第三者親が実測される → exit 8 reason=recovery-state-unknown、「実測 parent=なし」と誤報しない（レビュー指摘（Medium） PR #391。compensation-verify の same-repo 判定を親の存在判定から分離する回帰）', () => {
   const r = run(['--issue', '44', '--old-parent', '5', '--new-parent', '7'], {
     parentBefore: '5',
     parentAfter: '', // 復旧のための再取得は孤児 → 補償 POST を撃つ
@@ -605,7 +605,7 @@ test('ケース37: DELETE 後の POST 失敗 → 補償 POST 成功後の確認 
   assert.doesNotMatch(r.stderr, /parent=なし/, 'cross-repo の実測親を「parent=なし」（孤児）と誤報しないこと')
 })
 
-test('ケース38: DELETE 後の POST 失敗 → 復旧の再取得では旧親配下に見えるが、反映遅延の再確認では「別リポジトリ」の第三者親が実測される → exit 8 reason=recovery-state-unknown、「実測 parent=なし」と誤報しない（cursor[bot] Medium 指摘 PR #391。delayed-recheck の same-repo 判定を親の存在判定から分離する回帰）', () => {
+test('ケース38: DELETE 後の POST 失敗 → 復旧の再取得では旧親配下に見えるが、反映遅延の再確認では「別リポジトリ」の第三者親が実測される → exit 8 reason=recovery-state-unknown、「実測 parent=なし」と誤報しない（レビュー指摘（Medium） PR #391。delayed-recheck の same-repo 判定を親の存在判定から分離する回帰）', () => {
   const r = run(['--issue', '45', '--old-parent', '5', '--new-parent', '7'], {
     parentBefore: '5',
     parentAfter: '5', // 復旧のための再取得は旧親配下に見える → 反映遅延の再確認へ進む

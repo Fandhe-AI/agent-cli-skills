@@ -552,7 +552,7 @@ test('駆動部: probePrereqCompletion の failures 除去は blocked 以外で 
   )
 })
 
-// PR #444 codex(github-actions[bot]) P1 / cursor[bot] Medium の回帰:
+// PR #444 codex(github-actions[bot]) P1 / レビュー指摘（Medium）の回帰:
 // A失敗→B成功(consecutiveFailuresが0へリセット)→C失敗、の後で A の外部完了を検知すると、
 // removedFailure（A）が現在の連続失敗 streak（C 分のみ）に属するかを見ずに一律デクリメントし、
 // C の分まで 1→0 に削れてしまい、その後 D・E が失敗しても「3 連続失敗」の halt が発火しなく

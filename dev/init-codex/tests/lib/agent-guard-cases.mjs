@@ -859,7 +859,7 @@ export const MG_ALLOW = [
   'gh api -X GET repos/o/r/',
   `gh api graphql -f query='query{repository(owner:"o",name:"r"){rulesets(first:10){nodes{name}}}}'`,
   `gh api graphql -F owner='{owner}' -F name='{repo}' -F n=4 -f query='query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issue(number:$n){number parent{number}}}}'`,
-  'gh pr comment 5 --body "@cursor review"',
+  'gh pr comment 5 --body "@example-app review"',
   'gh pr view 5 --json state',
   'gh pr review 5 --comment --body ok',
   'gh pr review 5 -c -b ok',

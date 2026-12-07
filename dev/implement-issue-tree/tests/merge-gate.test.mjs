@@ -25,9 +25,9 @@ const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '
 const NONCE = 'k3x9a0b1c2d4e5f6g7h8i9j0k1l2'
 const HEAD = 'a1'.repeat(20)
 const REPO = 'o/r'
-const CURSOR_APP = 1234
+const EXAMPLE_APP = 1234
 const CI_APP = 15368
-const EXTERNAL = [{ app: 'cursor', contexts: ['Cursor Review'] }]
+const EXTERNAL = [{ app: 'example-app', contexts: ['Example Review'] }]
 const SECRET = 'SECRET-CONTEXT-NAME'
 const jqAvailable = toolExists('jq')
 
@@ -35,17 +35,17 @@ const J = JSON.stringify
 const ok = (x) => ({ out: typeof x === 'string' ? x : J(x) })
 const rsc = (...e) => ({ type: 'required_status_checks', ruleset_id: 11, ruleset_source_type: 'Repository', parameters: { required_status_checks: e } })
 const prRule = (v = true) => ({ type: 'pull_request', ruleset_id: 11, ruleset_source_type: 'Repository', parameters: { required_review_thread_resolution: v } })
-const run = (name, app, conclusion = 'success') => ({ name, app: { id: app, slug: app === CURSOR_APP ? 'cursor' : 'github-actions' }, conclusion })
+const run = (name, app, conclusion = 'success') => ({ name, app: { id: app, slug: app === EXAMPLE_APP ? 'example-app' : 'github-actions' }, conclusion })
 const threadsPage = (nodes, hasNextPage = false, endCursor = null) => ({ data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage, endCursor } } } } } })
 
-// 全段階を合格する構成（外部チェックは cursor 1 件。cursor も他の App と同じく check-run の合格だけで通る）。ケースごとに必要な経路だけを書き換える
+// 全段階を合格する構成（外部チェックは example-app 1 件。example-app も他の App と同じく check-run の合格だけで通る）。ケースごとに必要な経路だけを書き換える
 function happy() {
   return {
     prview: ok({ state: 'OPEN', headRefOid: HEAD, mergeable: 'MERGEABLE', baseRefName: 'main', isDraft: false }),
-    rules: ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Cursor Review', integration_id: CURSOR_APP }), prRule(true)]]),
+    rules: ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Example Review', integration_id: EXAMPLE_APP }), prRule(true)]]),
     'rulesets-11': ok({ enforcement: 'active', bypass_actors: [] }),
-    'apps-cursor': ok({ id: CURSOR_APP }),
-    'check-runs': ok([{ check_runs: [run('ci', CI_APP), run('Cursor Review', CURSOR_APP)] }]),
+    'apps-example-app': ok({ id: EXAMPLE_APP }),
+    'check-runs': ok([{ check_runs: [run('ci', CI_APP), run('Example Review', EXAMPLE_APP)] }]),
     statuses: ok([[]]),
     prchecks: ok([{ state: 'SUCCESS' }, { state: 'NEUTRAL' }]),
     graphql: ok(threadsPage([{ isResolved: true }])),
@@ -92,7 +92,7 @@ for (const bash of availableBashes()) {
     const p = payloadOf(r)
     assert.equal(verdictOf(p), 'ok/done/ok/0')
     assert.equal(p.inputSha256, inputSha256(inputOf({})))
-    assert.equal(stub.countOf('apps-cursor'), 0)
+    assert.equal(stub.countOf('apps-example-app'), 0)
     assert.equal(stub.countOf('reviews'), 0)
     assert.equal(stub.countOf('graphql-snapshot'), 1, '外部チェックなしなら、スナップショットは g0 の 1 回だけ')
   })
@@ -102,7 +102,7 @@ for (const bash of availableBashes()) {
     head, commitOid, errors, contexts: { nodes: [...runs, ...sts], next }, ...(reviews ? { reviews: { nodes: reviews } } : {}),
   })
   const bot = (login, state = 'COMMENTED', oid = HEAD, type = 'Bot') => ({ author: { __typename: type, login }, state, commit: { oid } })
-  const gRuns = [ctxRun(1, 'ci', 'COMPLETED', 'SUCCESS', { databaseId: CI_APP, slug: 'github-actions' }), ctxRun(2, 'Cursor Review', 'COMPLETED', 'SUCCESS', { databaseId: CURSOR_APP, slug: 'cursor' })]
+  const gRuns = [ctxRun(1, 'ci', 'COMPLETED', 'SUCCESS', { databaseId: CI_APP, slug: 'github-actions' }), ctxRun(2, 'Example Review', 'COMPLETED', 'SUCCESS', { databaseId: EXAMPLE_APP, slug: 'example-app' })]
   const withSnap = (...pages) => {
     const r = happy()
     r['graphql-snapshot'] = pages.map((x) => ok(x))
@@ -119,13 +119,13 @@ for (const bash of availableBashes()) {
     assert.ok(!/--cache/.test(src.replace(/^\s*#.*$/gm, '')), 'merge-gate.sh のコードに --cache を書かない')
     const n = stub.calls().filter((c) => c.includes('PrObserveSnapshot'))
     assert.ok(n[0].includes('withChecks=true') && n[0].includes('withReviews=false'), n[0])
-    assert.ok(n[1].includes('withChecks=true') && n[1].includes('withReviews=true'), 'external は cursor だけでも check-runs と reviews の両方を取る')
+    assert.ok(n[1].includes('withChecks=true') && n[1].includes('withReviews=true'), 'external は example-app だけでも check-runs と reviews の両方を取る')
   })
 
-  const cursorReview = [bot('cursor', 'APPROVED')]
+  const exampleAppReview = [bot('example-app', 'APPROVED')]
   const snapCases = [
     ['g0: スナップショットの head が view の HEAD と違えば head-moved（g0・head-changed）', () => withSnap(snap({ head: 'b'.repeat(40), runs: gRuns })), 'head-moved/g0/head-changed/0', ['prchecks']],
-    ['external: スナップショットの head が view の HEAD と違えば head-moved（external・head-changed）', () => withSnap(snap({ runs: gRuns }), snap({ head: 'b'.repeat(40), reviews: cursorReview })), 'head-moved/external/head-changed/0'],
+    ['external: スナップショットの head が view の HEAD と違えば head-moved（external・head-changed）', () => withSnap(snap({ runs: gRuns }), snap({ head: 'b'.repeat(40), reviews: exampleAppReview })), 'head-moved/external/head-changed/0'],
     ['g0: errors を含む応答は取得失敗（client-only-fetch・err=1）', () => withSnap(snap({ runs: gRuns, errors: [{ message: 'x' }] })), 'server-enforcement-missing/g0/client-only-fetch/1'],
     ['g0: 最新コミットの oid が headRefOid と違う応答は取得失敗', () => withSnap(snap({ runs: gRuns, commitOid: 'c'.repeat(40) })), 'server-enforcement-missing/g0/client-only-fetch/1'],
     ['g0: 2 ページ目の取得失敗は合格にしない', () => { const r = withSnap(snap({ runs: gRuns, next: 'c1' })); r['graphql-snapshot'] = [ok(snap({ runs: gRuns, next: 'c1' })), { out: '', exit: 1 }]; return r }, 'server-enforcement-missing/g0/client-only-fetch/1'],
@@ -134,13 +134,13 @@ for (const bash of availableBashes()) {
     ['g0: 100 件を超える contexts の 2 ページ目にある required に無い check-run も client-only として数える', () => withSnap(snap({ runs: gRuns, next: 'c1' }), snap({ runs: [ctxRun(3, 'extra', 'COMPLETED', 'SUCCESS', { databaseId: 7, slug: 'x' })] })), 'server-enforcement-missing/g0/client-only/0', ['prchecks']],
     ['g0: 2 ページ目の StatusContext（required に無い）も client-only として数える', () => withSnap(snap({ runs: gRuns, next: 'c1' }), snap({ sts: [ctxStatus('legacy-ci', 'SUCCESS')] })), 'server-enforcement-missing/g0/client-only/0'],
     ['g0: checkSuite.app が null の check-run は発行元を確認できず unissued（fail-closed。合格に倒さない）', () => withSnap(snap({ runs: [ctxRun(1, 'ci', 'COMPLETED', 'SUCCESS', null), gRuns[1]] })), 'checks-not-green/g0/unissued/0', ['prchecks']],
-    ['external: check-run が 0 件のとき、作者が User の同名（login が cursor）の APPROVED は数えない', () => withSnap(snap({ runs: gRuns }), snap({ reviews: [bot('cursor', 'APPROVED', HEAD, 'User')] })), 'external-review-missing/external/external-review/0'],
-    ['external: check-run が 0 件のとき、別 HEAD への APPROVED は数えない', () => withSnap(snap({ runs: gRuns }), snap({ reviews: [bot('cursor', 'APPROVED', 'b'.repeat(40))] })), 'external-review-missing/external/external-review/0'],
-    ['external: check-run が 0 件のとき、APPROVED に CHANGES_REQUESTED が併存すれば合格にしない（state は生のまま判定に渡す）', () => withSnap(snap({ runs: gRuns }), snap({ reviews: [bot('cursor', 'APPROVED'), bot('cursor', 'CHANGES_REQUESTED')] })), 'external-review-missing/external/external-review/0'],
-    ['external: check-run が全件合格でも、同じ App の bot が HEAD に CHANGES_REQUESTED を付けていれば external-review-missing', () => withSnap(snap({ runs: gRuns }), snap({ runs: gRuns, reviews: [bot('cursor', 'CHANGES_REQUESTED')] })), 'external-review-missing/external/external-review/0'],
-    ['external: check-run が全件合格なら、別 HEAD への CHANGES_REQUESTED だけでは止めない', () => withSnap(snap({ runs: gRuns }), snap({ runs: gRuns, reviews: [bot('cursor', 'CHANGES_REQUESTED', 'b'.repeat(40))] })), 'ok/done/ok/0'],
+    ['external: check-run が 0 件のとき、作者が User の同名（login が example-app）の APPROVED は数えない', () => withSnap(snap({ runs: gRuns }), snap({ reviews: [bot('example-app', 'APPROVED', HEAD, 'User')] })), 'external-review-missing/external/external-review/0'],
+    ['external: check-run が 0 件のとき、別 HEAD への APPROVED は数えない', () => withSnap(snap({ runs: gRuns }), snap({ reviews: [bot('example-app', 'APPROVED', 'b'.repeat(40))] })), 'external-review-missing/external/external-review/0'],
+    ['external: check-run が 0 件のとき、APPROVED に CHANGES_REQUESTED が併存すれば合格にしない（state は生のまま判定に渡す）', () => withSnap(snap({ runs: gRuns }), snap({ reviews: [bot('example-app', 'APPROVED'), bot('example-app', 'CHANGES_REQUESTED')] })), 'external-review-missing/external/external-review/0'],
+    ['external: check-run が全件合格でも、同じ App の bot が HEAD に CHANGES_REQUESTED を付けていれば external-review-missing', () => withSnap(snap({ runs: gRuns }), snap({ runs: gRuns, reviews: [bot('example-app', 'CHANGES_REQUESTED')] })), 'external-review-missing/external/external-review/0'],
+    ['external: check-run が全件合格なら、別 HEAD への CHANGES_REQUESTED だけでは止めない', () => withSnap(snap({ runs: gRuns }), snap({ runs: gRuns, reviews: [bot('example-app', 'CHANGES_REQUESTED', 'b'.repeat(40))] })), 'ok/done/ok/0'],
     ['external: スナップショットの取得失敗は external-review-missing（err=1）', () => { const r = happy(); r['graphql-snapshot'] = [ok(snap({ runs: gRuns })), { out: '', exit: 1 }]; return r }, 'external-review-missing/external/external-fetch/1'],
-    ['external: errors を含む応答は取得失敗', () => withSnap(snap({ runs: gRuns }), snap({ reviews: cursorReview, errors: [{ message: 'x' }] })), 'external-review-missing/external/external-fetch/1'],
+    ['external: errors を含む応答は取得失敗', () => withSnap(snap({ runs: gRuns }), snap({ reviews: exampleAppReview, errors: [{ message: 'x' }] })), 'external-review-missing/external/external-fetch/1'],
   ]
   for (const [name, build, expected, notCalled = []] of snapCases) {
     t(name, async () => {
@@ -151,7 +151,7 @@ for (const bash of availableBashes()) {
     })
   }
 
-  t('スナップショット経由でも合格できる: 2 ページ目にも required の check-run があり、external は cursor の check-run の合格で通る', async () => {
+  t('スナップショット経由でも合格できる: 2 ページ目にも required の check-run があり、external は example-app の check-run の合格で通る', async () => {
     const { r } = await execute(bash, withSnap(snap({ runs: [gRuns[0]], next: 'c1' }), snap({ runs: [gRuns[1]] }), snap({ runs: gRuns, reviews: [] })))
     assert.equal(verdictOf(payloadOf(r)), 'ok/done/ok/0')
   })
@@ -162,7 +162,7 @@ for (const bash of availableBashes()) {
     const calls = stub.calls()
     assert.ok(calls.length >= 8, calls.join('\n'))
     for (const c of calls) {
-      assert.ok(/ -R o\/r |repos\/o\/r\/|^api apps\/cursor $|-F owner=o -F name=r /.test(`${c} `), `リポジトリを明示していない gh 呼び出し: ${c}`)
+      assert.ok(/ -R o\/r |repos\/o\/r\/|^api apps\/example-app $|-F owner=o -F name=r /.test(`${c} `), `リポジトリを明示していない gh 呼び出し: ${c}`)
       assert.ok(!/(^| )(-X|--method|--input|merge|close|approve|--field|--raw-field)( |$)/.test(c), `書き込み・マージ系の呼び出し: ${c}`)
     }
     const noRepo = await execute(bash, happy(), { args: ['--pr', '5', '--base', 'main'], external: false })
@@ -172,8 +172,8 @@ for (const bash of availableBashes()) {
 
   t('payload に ruleset 名・context 名・App 名などの外部由来の文字列は入らない（値は整数と固定語彙・40 桁 16 進だけ）', async () => {
     const routes = happy()
-    routes.rules = ok([[rsc({ context: SECRET, integration_id: CI_APP }, { context: 'Cursor Review', integration_id: CURSOR_APP }), prRule(true)]])
-    routes['check-runs'] = ok([{ check_runs: [run(SECRET, CI_APP), run('Cursor Review', CURSOR_APP), run('client-only-' + SECRET, 9)] }])
+    routes.rules = ok([[rsc({ context: SECRET, integration_id: CI_APP }, { context: 'Example Review', integration_id: EXAMPLE_APP }), prRule(true)]])
+    routes['check-runs'] = ok([{ check_runs: [run(SECRET, CI_APP), run('Example Review', EXAMPLE_APP), run('client-only-' + SECRET, 9)] }])
     const { r } = await execute(bash, routes)
     assert.ok(!r.stdout.includes(SECRET), '外部由来の文字列が標準出力に出ている')
     const p = payloadOf(r)
@@ -194,7 +194,7 @@ for (const bash of availableBashes()) {
     ['view: draft は wrong-target', (r) => { r.prview = ok({ state: 'OPEN', headRefOid: HEAD, mergeable: 'MERGEABLE', baseRefName: 'main', isDraft: true }) }, 'wrong-target/view/draft/0'],
     ['view: isDraft が欠落していても draft として止める（fail-closed）', (r) => { r.prview = ok({ state: 'OPEN', headRefOid: HEAD, mergeable: 'MERGEABLE', baseRefName: 'main' }) }, 'wrong-target/view/draft/0'],
     ['g0: rules/branches の取得失敗は classic-unsupported（err=1）', (r) => { r.rules = { out: '{"message":"Not Found"}', exit: 1 } }, 'classic-unsupported/g0/rules-fetch/1'],
-    ['g0: ページ途中の失敗（先頭ページは完全な構成でも exit 非 0）は合格にしない', (r) => { r.rules = { out: J([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Cursor Review', integration_id: CURSOR_APP }), prRule(true)]]), exit: 1 } }, 'classic-unsupported/g0/rules-fetch/1'],
+    ['g0: ページ途中の失敗（先頭ページは完全な構成でも exit 非 0）は合格にしない', (r) => { r.rules = { out: J([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Example Review', integration_id: EXAMPLE_APP }), prRule(true)]]), exit: 1 } }, 'classic-unsupported/g0/rules-fetch/1'],
     ['g0: 本文が配列でない（HTTP エラー本文が exit 0 で出た）は判定不能', (r) => { r.rules = ok('{"message":"Not Found","status":"404"}') }, 'classic-unsupported/g0/rules-fetch/1'],
     ['g0: required status checks が 0 件（classic のみ）は classic-unsupported', (r) => { r.rules = ok([[prRule(true)]]) }, 'classic-unsupported/g0/no-required-checks/0'],
     ['g0: ルールが 0 件（保護なし）は classic-unsupported', (r) => { r.rules = ok([[]]) }, 'classic-unsupported/g0/no-required-checks/0'],
@@ -205,18 +205,18 @@ for (const bash of availableBashes()) {
     ['g0: bypass_actors が null（取得できていない）は server-enforcement-missing', (r) => { r['rulesets-11'] = ok({ enforcement: 'active', bypass_actors: null }) }, 'server-enforcement-missing/g0/bypass/0'],
     ['g0: enforcement が active でない ruleset（evaluate）は server-enforcement-missing', (r) => { r['rulesets-11'] = ok({ enforcement: 'evaluate', bypass_actors: [] }) }, 'server-enforcement-missing/g0/bypass/0'],
     ['g0: enforcement が disabled の ruleset は server-enforcement-missing', (r) => { r['rulesets-11'] = ok({ enforcement: 'disabled', bypass_actors: [] }) }, 'server-enforcement-missing/g0/bypass/0'],
-    ['g0: レビュースレッド解消が強制されていなければ server-enforcement-missing', (r) => { r.rules = ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Cursor Review', integration_id: CURSOR_APP }), prRule(false)]]) }, 'server-enforcement-missing/g0/thread-resolution/0', ['graphql']],
-    ['g0: 外部チェックの宣言 context が required に無ければ server-enforcement-missing', (r) => { r.rules = ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Other', integration_id: CURSOR_APP }), prRule(true)]]) }, 'server-enforcement-missing/g0/external-binding/0'],
-    ['g0: 外部チェックの context は一致しても integration_id が別 App なら server-enforcement-missing', (r) => { r.rules = ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Cursor Review', integration_id: 999 }), prRule(true)]]) }, 'server-enforcement-missing/g0/external-binding/0'],
-    ['g0: App ID が取れなければ server-enforcement-missing（err=1）', (r) => { r['apps-cursor'] = { out: '{"message":"Not Found"}', exit: 1 } }, 'server-enforcement-missing/g0/external-binding/1'],
-    ['g0: App ID が数値でなければ server-enforcement-missing（err=1）', (r) => { r['apps-cursor'] = ok({ id: 'abc' }) }, 'server-enforcement-missing/g0/external-binding/1'],
-    ['g0: required に無い check-run（client-only）があれば server-enforcement-missing', (r) => { r['check-runs'] = ok([{ check_runs: [run('ci', CI_APP), run('Cursor Review', CURSOR_APP), run('extra', 7)] }]) }, 'server-enforcement-missing/g0/client-only/0', ['prchecks']],
+    ['g0: レビュースレッド解消が強制されていなければ server-enforcement-missing', (r) => { r.rules = ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Example Review', integration_id: EXAMPLE_APP }), prRule(false)]]) }, 'server-enforcement-missing/g0/thread-resolution/0', ['graphql']],
+    ['g0: 外部チェックの宣言 context が required に無ければ server-enforcement-missing', (r) => { r.rules = ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Other', integration_id: EXAMPLE_APP }), prRule(true)]]) }, 'server-enforcement-missing/g0/external-binding/0'],
+    ['g0: 外部チェックの context は一致しても integration_id が別 App なら server-enforcement-missing', (r) => { r.rules = ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Example Review', integration_id: 999 }), prRule(true)]]) }, 'server-enforcement-missing/g0/external-binding/0'],
+    ['g0: App ID が取れなければ server-enforcement-missing（err=1）', (r) => { r['apps-example-app'] = { out: '{"message":"Not Found"}', exit: 1 } }, 'server-enforcement-missing/g0/external-binding/1'],
+    ['g0: App ID が数値でなければ server-enforcement-missing（err=1）', (r) => { r['apps-example-app'] = ok({ id: 'abc' }) }, 'server-enforcement-missing/g0/external-binding/1'],
+    ['g0: required に無い check-run（client-only）があれば server-enforcement-missing', (r) => { r['check-runs'] = ok([{ check_runs: [run('ci', CI_APP), run('Example Review', EXAMPLE_APP), run('extra', 7)] }]) }, 'server-enforcement-missing/g0/client-only/0', ['prchecks']],
     ['g0: required に無い commit status の context があれば server-enforcement-missing', (r) => { r.statuses = ok([[{ context: 'legacy-ci', state: 'success' }]]) }, 'server-enforcement-missing/g0/client-only/0'],
     ['g0: check-runs の取得失敗は server-enforcement-missing（err=1）', (r) => { r['check-runs'] = { out: J([{ check_runs: [run('ci', CI_APP)] }]), exit: 1 } }, 'server-enforcement-missing/g0/client-only-fetch/1'],
     ['g0: statuses の取得失敗は server-enforcement-missing（err=1）', (r) => { r.statuses = { out: '[]', exit: 1 } }, 'server-enforcement-missing/g0/client-only-fetch/1'],
-    ['g0: integration_id が null の required check は issuer-unbound', (r) => { r.rules = ok([[rsc({ context: 'ci', integration_id: null }, { context: 'Cursor Review', integration_id: CURSOR_APP }), prRule(true)]]) }, 'issuer-unbound/g0/unbound/0'],
+    ['g0: integration_id が null の required check は issuer-unbound', (r) => { r.rules = ok([[rsc({ context: 'ci', integration_id: null }, { context: 'Example Review', integration_id: EXAMPLE_APP }), prRule(true)]]) }, 'issuer-unbound/g0/unbound/0'],
     ['g0: 同名の commit status では発行元束縛を満たさない（未束縛の required は issuer-unbound）', (r) => { r.rules = ok([[rsc({ context: 'ci', integration_id: null }), prRule(true)]]); r.statuses = ok([[{ context: 'ci', state: 'success' }]]); r['check-runs'] = ok([{ check_runs: [] }]) }, 'issuer-unbound/g0/unbound/0', ['prchecks'], false],
-    ['g0: 束縛済み App の check-run が未発行（別 App が同名で発行）は一過性の checks-not-green', (r) => { r['check-runs'] = ok([{ check_runs: [run('ci', 99), run('Cursor Review', CURSOR_APP)] }]) }, 'checks-not-green/g0/unissued/0', ['prchecks']],
+    ['g0: 束縛済み App の check-run が未発行（別 App が同名で発行）は一過性の checks-not-green', (r) => { r['check-runs'] = ok([{ check_runs: [run('ci', 99), run('Example Review', EXAMPLE_APP)] }]) }, 'checks-not-green/g0/unissued/0', ['prchecks']],
     ['checks: 終了コード 8（pending あり）で出力も PENDING なら、解析結果の checks-not-green（一過性 = err 0）', (r) => { r.prchecks = { out: J([{ state: 'SUCCESS' }, { state: 'PENDING' }]), exit: 8 } }, 'checks-not-green/checks/checks-not-green/0'],
     ['checks: 終了コード 8 は出力が全件 green に読めても合格にしない（checks-pending・err 0）', (r) => { r.prchecks = { out: J([{ state: 'SUCCESS' }]), exit: 8 } }, 'checks-not-green/checks/checks-pending/0'],
     ['checks: 終了コード 8 でも出力が解析できなければ取得失敗（err 1）', (r) => { r.prchecks = { out: J({ state: 'SUCCESS' }), exit: 8 } }, 'checks-not-green/checks/checks-fetch/1'],
@@ -238,9 +238,9 @@ for (const bash of availableBashes()) {
     ['threads: 2 ページ目の取得失敗は合格にしない', (r) => { r.graphql = [ok(threadsPage([{ isResolved: true }], true, 'c1')), { out: '', exit: 1 }] }, 'head-moved/threads/threads-fetch/1'],
     ['mergeable: CONFLICTING は not-mergeable', (r) => { r.prview = ok({ state: 'OPEN', headRefOid: HEAD, mergeable: 'CONFLICTING', baseRefName: 'main', isDraft: false }) }, 'not-mergeable/mergeable/conflicting/0', ['reviews']],
     ['order: 未解決スレッドと CONFLICTING が両方あれば unresolved-threads が先', (r) => { r.prview = ok({ state: 'OPEN', headRefOid: HEAD, mergeable: 'CONFLICTING', baseRefName: 'main', isDraft: false }); r.graphql = ok(threadsPage([{ isResolved: false }])) }, 'unresolved-threads/threads/unresolved/0'],
-    ['external: cursor も他の App と同じく check-run が不合格なら checks-not-green（レビューは見ない）', (r) => { r['check-runs'] = ok([{ check_runs: [run('ci', CI_APP), run('Cursor Review', CURSOR_APP, 'failure')] }]) }, 'checks-not-green/external/external-checks/0'],
-    ['external: cursor の check-run が 0 件なら COMMENTED のレビューだけでは通らない（APPROVED が要る）', (r) => { r['check-runs'] = ok([{ check_runs: [run('ci', CI_APP), { name: 'Cursor Review', app: { id: CURSOR_APP, slug: 'other' }, conclusion: 'success' }] }]); r.reviews = ok([[{ user: { login: 'cursor[bot]' }, commit_id: HEAD, state: 'COMMENTED' }]]) }, 'external-review-missing/external/external-review/0'],
-    ['external: cursor の check-run が 0 件で APPROVED に CHANGES_REQUESTED が併存すれば external-review-missing', (r) => { r['check-runs'] = ok([{ check_runs: [run('ci', CI_APP), { name: 'Cursor Review', app: { id: CURSOR_APP, slug: 'other' }, conclusion: 'success' }] }]); r.reviews = ok([[{ user: { login: 'cursor[bot]' }, commit_id: HEAD, state: 'APPROVED' }, { user: { login: 'cursor[bot]' }, commit_id: HEAD, state: 'CHANGES_REQUESTED' }]]) }, 'external-review-missing/external/external-review/0'],
+    ['external: example-app も他の App と同じく check-run が不合格なら checks-not-green（レビューは見ない）', (r) => { r['check-runs'] = ok([{ check_runs: [run('ci', CI_APP), run('Example Review', EXAMPLE_APP, 'failure')] }]) }, 'checks-not-green/external/external-checks/0'],
+    ['external: example-app の check-run が 0 件なら COMMENTED のレビューだけでは通らない（APPROVED が要る）', (r) => { r['check-runs'] = ok([{ check_runs: [run('ci', CI_APP), { name: 'Example Review', app: { id: EXAMPLE_APP, slug: 'other' }, conclusion: 'success' }] }]); r.reviews = ok([[{ user: { login: 'example-app[bot]' }, commit_id: HEAD, state: 'COMMENTED' }]]) }, 'external-review-missing/external/external-review/0'],
+    ['external: example-app の check-run が 0 件で APPROVED に CHANGES_REQUESTED が併存すれば external-review-missing', (r) => { r['check-runs'] = ok([{ check_runs: [run('ci', CI_APP), { name: 'Example Review', app: { id: EXAMPLE_APP, slug: 'other' }, conclusion: 'success' }] }]); r.reviews = ok([[{ user: { login: 'example-app[bot]' }, commit_id: HEAD, state: 'APPROVED' }, { user: { login: 'example-app[bot]' }, commit_id: HEAD, state: 'CHANGES_REQUESTED' }]]) }, 'external-review-missing/external/external-review/0'],
     ['external: レビューの取得失敗は external-review-missing（err=1）', (r) => { r.reviews = { out: '[]', exit: 1 } }, 'external-review-missing/external/external-fetch/1'],
   ]
   for (const [name, mutate, expected, notCalled = [], withExternal = true] of cases) {
@@ -255,7 +255,7 @@ for (const bash of availableBashes()) {
     })
   }
 
-  t('external: cursor はレビューが 0 件でも check-run が合格なら通る（レビューの到着は待たない。他の App と同じ経路）', async () => {
+  t('external: example-app はレビューが 0 件でも check-run が合格なら通る（レビューの到着は待たない。他の App と同じ経路）', async () => {
     const r = happy()
     r.reviews = ok([[]])
     const { r: res, stub } = await execute(bash, r)
@@ -288,21 +288,21 @@ for (const bash of availableBashes()) {
   })
 
   t('複数 App の宣言: App ごとに apps/<slug> を引き直して照合する（先行 App の ID を後続 App の context に流用しない。下流 Medium のレビュー指摘の回帰）', async () => {
-    const external = [{ app: 'cursor', contexts: ['Cursor Review'] }, { app: 'sonar', contexts: ['Sonar Gate'] }]
+    const external = [{ app: 'example-app', contexts: ['Example Review'] }, { app: 'sonar', contexts: ['Sonar Gate'] }]
     const args = ['--pr', '5', '--base', 'main', '--repo', REPO, '--external', J(external)]
     const two = (sonarIntegration) => {
       const r = happy()
-      r.rules = ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Cursor Review', integration_id: CURSOR_APP }, { context: 'Sonar Gate', integration_id: sonarIntegration }), prRule(true)]])
+      r.rules = ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Example Review', integration_id: EXAMPLE_APP }, { context: 'Sonar Gate', integration_id: sonarIntegration }), prRule(true)]])
       r['apps-sonar'] = ok({ id: 77 })
-      r['check-runs'] = ok([{ check_runs: [run('ci', CI_APP), run('Cursor Review', CURSOR_APP), { name: 'Sonar Gate', app: { id: sonarIntegration, slug: 'sonar' }, conclusion: 'success' }] }])
+      r['check-runs'] = ok([{ check_runs: [run('ci', CI_APP), run('Example Review', EXAMPLE_APP), { name: 'Sonar Gate', app: { id: sonarIntegration, slug: 'sonar' }, conclusion: 'success' }] }])
       return r
     }
     const good = await execute(bash, two(77), { args })
     assert.equal(verdictOf(payloadOf(good.r)), 'ok/done/ok/0')
-    assert.equal(good.stub.countOf('apps-cursor'), 1)
+    assert.equal(good.stub.countOf('apps-example-app'), 1)
     assert.equal(good.stub.countOf('apps-sonar'), 1)
-    // Sonar Gate の required が先行 App（cursor）の ID に束縛されているだけでは、sonar の組としては不合格
-    const mixed = await execute(bash, two(CURSOR_APP), { args })
+    // Sonar Gate の required が先行 App（example-app）の ID に束縛されているだけでは、sonar の組としては不合格
+    const mixed = await execute(bash, two(EXAMPLE_APP), { args })
     assert.equal(verdictOf(payloadOf(mixed.r)), 'server-enforcement-missing/g0/external-binding/0')
   })
 
@@ -320,7 +320,7 @@ for (const bash of availableBashes()) {
   t('出力サイズ上限を超える gh の出力は取得失敗（ページ不完全を合格に倒さない）', async () => {
     const routes = happy()
     const pad = Array.from({ length: 40 }, (_, i) => ({ ...prRule(true), padding: `x${i}`.repeat(10) }))
-    routes.rules = ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Cursor Review', integration_id: CURSOR_APP }), ...pad]])
+    routes.rules = ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Example Review', integration_id: EXAMPLE_APP }), ...pad]])
     const { r } = await execute(bash, routes, { env: { MERGE_GATE_MAX_OUT_BYTES: '1000' } })
     assert.equal(verdictOf(payloadOf(r)), 'classic-unsupported/g0/rules-fetch/1')
   })
@@ -353,9 +353,9 @@ for (const bash of availableBashes()) {
       ['repo の形式', ['--pr', '5', '--base', 'main', '--repo', 'o/r;x'], null],
       ['expect-sha の桁数', ['--pr', '5', '--base', 'main', '--expect-sha', 'abc'], null],
       ['expect-sha の大文字', ['--pr', '5', '--base', 'main', '--expect-sha', 'A'.repeat(40)], null],
-      ['external が JSON でない', ['--pr', '5', '--base', 'main', '--external', 'cursor'], null],
-      ['external の contexts が空', ['--pr', '5', '--base', 'main', '--external', J([{ app: 'cursor', contexts: [] }])], null],
-      ['external の slug の形式', ['--pr', '5', '--base', 'main', '--external', J([{ app: 'Cursor;x', contexts: ['a'] }])], null],
+      ['external が JSON でない', ['--pr', '5', '--base', 'main', '--external', 'example-app'], null],
+      ['external の contexts が空', ['--pr', '5', '--base', 'main', '--external', J([{ app: 'example-app', contexts: [] }])], null],
+      ['external の slug の形式', ['--pr', '5', '--base', 'main', '--external', J([{ app: 'Example;x', contexts: ['a'] }])], null],
       ['未知の引数', ['--pr', '5', '--base', 'main', '--force'], null],
       ['値の欠落', ['--pr'], null],
     ]
@@ -370,7 +370,7 @@ for (const bash of availableBashes()) {
   })
 
   t('シェルに再評価されない: context・base・repo に特殊文字を含めても外部コマンドは実行されない', async () => {
-    const evil = [{ app: 'cursor', contexts: ["a'; touch /tmp/should-not-exist-merge-gate #", '$(touch /tmp/should-not-exist-merge-gate)'] }]
+    const evil = [{ app: 'example-app', contexts: ["a'; touch /tmp/should-not-exist-merge-gate #", '$(touch /tmp/should-not-exist-merge-gate)'] }]
     const { r } = await execute(bash, happy(), { args: ['--pr', '5', '--base', 'main', '--repo', REPO, '--external', J(evil)] })
     const p = payloadOf(r)
     assert.equal(p.verdict, 'server-enforcement-missing')
@@ -388,8 +388,8 @@ for (const bash of availableBashes()) {
   const orgDetail = (over = {}) => ({ source_type: 'Organization', enforcement: 'active', bypass_actors: [], rules: [{ type: 'workflows', parameters: { workflows: [{ path: WF_PATH, sha: WF_SHA, repository_id: 7 }] } }], ...over })
   const actionsRun = (name, suite, over = {}) => ({ name, app: { id: CI_APP, slug: 'github-actions' }, status: 'completed', conclusion: 'success', check_suite: { id: suite }, ...over })
   const suiteRuns = (over = {}) => ok({ total_count: 1, workflow_runs: [{ path: WF_PATH, event: 'pull_request', head_sha: HEAD, status: 'completed', conclusion: 'success', ...over }] })
-  const baseRules = (...extra) => ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Cursor Review', integration_id: CURSOR_APP }), prRule(true), ...extra]])
-  const crs = (...extra) => ok([{ check_runs: [run('ci', CI_APP), run('Cursor Review', CURSOR_APP), ...extra] }])
+  const baseRules = (...extra) => ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Example Review', integration_id: EXAMPLE_APP }), prRule(true), ...extra]])
+  const crs = (...extra) => ok([{ check_runs: [run('ci', CI_APP), run('Example Review', EXAMPLE_APP), ...extra] }])
   // HEAD の .github/workflows 直下を、非再帰のツリーを 3 段（ルート → .github → workflows）で下りて得る構成。大規模リポでもルートの 1 階層しか取らない
   const GH_TREE = 'b1'.repeat(20)
   const WF_TREE = 'b2'.repeat(20)
@@ -419,7 +419,7 @@ for (const bash of availableBashes()) {
     assert.equal(p.inputSha256, inputSha256(`${inputOf({ external: externalArg })}\n${orgArg}`))
     assert.equal(stub.countOf('suite-runs-77'), 1)
     for (const c of stub.calls()) {
-      assert.ok(/ -R o\/r |repos\/o\/r\/|^api apps\/cursor $|-F owner=o -F name=r /.test(`${c} `), c)
+      assert.ok(/ -R o\/r |repos\/o\/r\/|^api apps\/example-app $|-F owner=o -F name=r /.test(`${c} `), c)
       assert.ok(!/(^| )(-X|--method|--input|merge|close|approve|--field|--raw-field)( |$)/.test(c), c)
     }
   })
@@ -576,12 +576,12 @@ for (const bash of availableBashes()) {
   const A_SUITE = 90
   const R_SUITE = 91
   const aRun = (id, name, suite, over = {}) => ({ id, name, app: { id: CI_APP, slug: 'github-actions' }, status: 'completed', conclusion: 'success', check_suite: { id: suite }, ...over })
-  const extRun = () => aRun(6, 'Cursor Review', 92, { app: { id: CURSOR_APP, slug: 'cursor' } })
+  const extRun = () => aRun(6, 'Example Review', 92, { app: { id: EXAMPLE_APP, slug: 'example-app' } })
   const aggRuns = () => [
     aRun(10, 'ci-complete', A_SUITE), aRun(11, 'test / unit', A_SUITE), aRun(12, 'test / e2e', A_SUITE, { conclusion: 'skipped' }),
     aRun(20, 'ai-review / ai-review-gate', R_SUITE), aRun(21, 'ai-review / codex / review', R_SUITE), extRun(),
   ]
-  const aggRules = (...e) => ok([[rsc(...(e.length ? e : [{ context: 'ci-complete', integration_id: CI_APP }, { context: 'ai-review / ai-review-gate', integration_id: CI_APP }, { context: 'Cursor Review', integration_id: CURSOR_APP }])), prRule(true)]])
+  const aggRules = (...e) => ok([[rsc(...(e.length ? e : [{ context: 'ci-complete', integration_id: CI_APP }, { context: 'ai-review / ai-review-gate', integration_id: CI_APP }, { context: 'Example Review', integration_id: EXAMPLE_APP }])), prRule(true)]])
   const wfEntry = (name, oid, type = 'blob') => ({ name, type, oid })
   // oid は .github/workflows ディレクトリの tree oid。blob の差だけを見る行は同じ oid のまま entries だけを変える（述語ごとの検査。実物の git では entries が違えば oid も違う）
   const TREE_OID = 'c1'.repeat(20)
@@ -620,7 +620,7 @@ for (const bash of availableBashes()) {
     // tree oid は別の問い合わせにせず、同じ GraphQL の 1 回で読む（API 呼び出しを増やさない）
     assert.ok(tc.includes('head:object(expression:$head){oid ') && tc.includes('base:object(expression:$base){oid '), tc)
     for (const c of stub.calls()) {
-      assert.ok(/ -R o\/r |repos\/o\/r\/|^api apps\/cursor $|-F owner=o -F name=r /.test(`${c} `), c)
+      assert.ok(/ -R o\/r |repos\/o\/r\/|^api apps\/example-app $|-F owner=o -F name=r /.test(`${c} `), c)
       assert.ok(!/(^| )(-X|--method|--input|merge|close|approve|--field|--raw-field)( |$)/.test(c), c)
     }
   })
@@ -672,7 +672,7 @@ for (const bash of availableBashes()) {
 
   t('agg: orgWorkflows と併用でき、入力の束縛は orgWorkflows の欄の次に集約の欄が入る', async () => {
     const r = orgHappy()
-    r.rules = ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Cursor Review', integration_id: CURSOR_APP }, { context: 'ci-complete', integration_id: CI_APP }), prRule(true), orgRule()]])
+    r.rules = ok([[rsc({ context: 'ci', integration_id: CI_APP }, { context: 'Example Review', integration_id: EXAMPLE_APP }, { context: 'ci-complete', integration_id: CI_APP }), prRule(true), orgRule()]])
     r['check-runs'] = ok([{ check_runs: [aRun(1, 'ci', 50), aRun(10, 'ci-complete', A_SUITE), aRun(11, 'test / unit', A_SUITE), { ...extRun() }, aRun(40, 'validate', 77)] }])
     r['graphql-agg-trees'] = treesResp()
     r[`suite-runs-${A_SUITE}`] = runResp(CI_PATH)
@@ -707,9 +707,9 @@ for (const bash of availableBashes()) {
   }
 
   const aggRuleCases = [
-    ['集約が required に無い', () => aggRules({ context: 'ai-review / ai-review-gate', integration_id: CI_APP }, { context: 'Cursor Review', integration_id: CURSOR_APP })],
-    ['集約の integration_id が null（未束縛。issuer-unbound より前に client-only で止まる）', () => aggRules({ context: 'ci-complete', integration_id: null }, { context: 'ai-review / ai-review-gate', integration_id: CI_APP }, { context: 'Cursor Review', integration_id: CURSOR_APP })],
-    ['集約の integration_id が別 App', () => aggRules({ context: 'ci-complete', integration_id: 9 }, { context: 'ai-review / ai-review-gate', integration_id: CI_APP }, { context: 'Cursor Review', integration_id: CURSOR_APP })],
+    ['集約が required に無い', () => aggRules({ context: 'ai-review / ai-review-gate', integration_id: CI_APP }, { context: 'Example Review', integration_id: EXAMPLE_APP })],
+    ['集約の integration_id が null（未束縛。issuer-unbound より前に client-only で止まる）', () => aggRules({ context: 'ci-complete', integration_id: null }, { context: 'ai-review / ai-review-gate', integration_id: CI_APP }, { context: 'Example Review', integration_id: EXAMPLE_APP })],
+    ['集約の integration_id が別 App', () => aggRules({ context: 'ci-complete', integration_id: 9 }, { context: 'ai-review / ai-review-gate', integration_id: CI_APP }, { context: 'Example Review', integration_id: EXAMPLE_APP })],
   ]
   for (const [name, rules] of aggRuleCases) {
     t(`agg: ${name}は除外せず client-only`, async () => {
@@ -870,8 +870,8 @@ for (const bash of availableBashes()) {
     aRun(1, 'ci', 50), aRun(20, GATE, G_SUITE), aRun(21, COV_SIBLINGS[0], G_SUITE), aRun(22, COV_SIBLINGS[1], G_SUITE), aRun(23, COV_SIBLINGS[2], G_SUITE),
     aRun(24, COV_SIBLINGS[3], G_SUITE, { conclusion: 'failure' }), aRun(25, COV_SIBLINGS[4], G_SUITE, { status: 'in_progress', conclusion: null }), extRun(),
   ]
-  const covReq = (...extra) => [{ context: 'ci', integration_id: CI_APP }, { context: GATE, integration_id: CI_APP }, { context: 'Cursor Review', integration_id: CURSOR_APP }, ...extra]
-  const covChecks = (over = {}) => [{ name: 'ci', state: 'SUCCESS' }, { name: GATE, state: 'SUCCESS' }, { name: 'Cursor Review', state: 'SUCCESS' },
+  const covReq = (...extra) => [{ context: 'ci', integration_id: CI_APP }, { context: GATE, integration_id: CI_APP }, { context: 'Example Review', integration_id: EXAMPLE_APP }, ...extra]
+  const covChecks = (over = {}) => [{ name: 'ci', state: 'SUCCESS' }, { name: GATE, state: 'SUCCESS' }, { name: 'Example Review', state: 'SUCCESS' },
     ...COV_SIBLINGS.map((n) => ({ name: n, state: over[n] ?? (n === COV_SIBLINGS[3] ? 'FAILURE' : n === COV_SIBLINGS[4] ? 'PENDING' : 'SUCCESS') }))]
   function covHappy(runs = covRuns(), req = covReq()) {
     const r = happy()
@@ -1097,7 +1097,7 @@ for (const bash of availableBashes()) {
   // gate が成立しない（AC2・AC3）: 除外しないので covers の兄弟が client-only に残る。件数まで固定する（gate 自身が client-only に数えられる場合も区別する）
   const N_SIB = COV_SIBLINGS.length
   const covGateCases = [
-    ['gate が required に無い', covRuns(), [{ context: 'ci', integration_id: CI_APP }, { context: 'Cursor Review', integration_id: CURSOR_APP }], N_SIB + 1],
+    ['gate が required に無い', covRuns(), [{ context: 'ci', integration_id: CI_APP }, { context: 'Example Review', integration_id: EXAMPLE_APP }], N_SIB + 1],
     ['gate の integration_id が別 App', covRuns(), covReq().map((x) => (x.context === GATE ? { ...x, integration_id: 9 } : x)), N_SIB],
     ['gate の integration_id が null', covRuns(), covReq().map((x) => (x.context === GATE ? { ...x, integration_id: null } : x)), N_SIB],
     ['gate が failure', covRuns().map((c) => (c.name === GATE ? { ...c, conclusion: 'failure' } : c)), covReq(), N_SIB],

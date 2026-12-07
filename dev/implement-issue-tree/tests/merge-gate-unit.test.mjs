@@ -285,7 +285,7 @@ for (const bash of availableBashes()) {
       [[cr('validate', 5)], 0, '[5]'],
       [[cr('validate', 5), cr('other', 5), cr('x', 9)], 0, '[5,9]'], // 重複排除
       [[cr('ci', 5)], 0, '[]'], // required の名前は候補外
-      [[cr('v', 5, { app: { id: 1234, slug: 'cursor' } })], 0, '[]'],
+      [[cr('v', 5, { app: { id: 1234, slug: 'example-app' } })], 0, '[]'],
       [[cr('v', 5, { app: { id: 15368, slug: 'evil' } })], 0, '[]'],
       [[cr('v', 5, { status: 'in_progress' })], 0, '[]'],
       [[cr('v', 5, { conclusion: 'failure' })], 0, '[]'],
@@ -333,7 +333,7 @@ for (const bash of availableBashes()) {
     const runs = [
       cr('validate', 5), // 外れる
       cr('validate', 6), // 同名・別 suite（未検証）は残る
-      cr('validate', 5, { app: { id: 1234, slug: 'cursor' } }), // 同 suite でも別 App は残る
+      cr('validate', 5, { app: { id: 1234, slug: 'example-app' } }), // 同 suite でも別 App は残る
       cr('lint', 5, { conclusion: 'failure' }), // 失敗は残る
       cr('skip', 5, { conclusion: 'skipped' }), // skipped は残る
     ]
@@ -363,7 +363,7 @@ for (const bash of availableBashes()) {
       [AGG_RSC, [ag(1, 'ci-complete', 5, { conclusion: 'neutral' })], [decl()], 0, '[]'],
       [AGG_RSC, [ag(1, 'ci-complete', 5, { conclusion: 'failure' })], [decl()], 0, '[]'],
       [AGG_RSC, [ag(1, 'ci-complete', 5, { status: 'in_progress', conclusion: null })], [decl()], 0, '[]'],
-      [AGG_RSC, [ag(1, 'ci-complete', 5, { app: { id: 1234, slug: 'cursor' } })], [decl()], 0, '[]'], // 非 Actions
+      [AGG_RSC, [ag(1, 'ci-complete', 5, { app: { id: 1234, slug: 'example-app' } })], [decl()], 0, '[]'], // 非 Actions
       [AGG_RSC, [ag(1, 'ci-complete', 5, { app: { id: 15368, slug: 'evil' } })], [decl()], 0, '[]'],
       [AGG_RSC, [ag(1, 'ci-complete', 5), ag(2, 'ci-complete', 6)], [decl()], 0, one([5, 6])], // suite をまたぐ同名は全件 success なら成立
       [AGG_RSC, [ag(1, 'ci-complete', 5), ag(2, 'ci-complete', 6, { conclusion: 'cancelled' })], [decl()], 0, '[]'], // 残存の cancelled は不成立
@@ -497,7 +497,7 @@ for (const bash of availableBashes()) {
       ag(2, 'b', 5, { conclusion: 'skipped' }), // 兄弟の結論は問わない
       ag(3, 'c', 5, { conclusion: 'failure' }),
       ag(4, 'd', 6), // 別 suite は残る
-      ag(5, 'e', 5, { app: { id: 1234, slug: 'cursor' } }), // 同 suite でも別 App は残る
+      ag(5, 'e', 5, { app: { id: 1234, slug: 'example-app' } }), // 同 suite でも別 App は残る
       ag(6, 'f', 5, { app: { id: 15368, slug: 'evil' } }),
       ag(7, 'g', null, { check_suite: { id: null } }), // suite id が null は残る
     ]

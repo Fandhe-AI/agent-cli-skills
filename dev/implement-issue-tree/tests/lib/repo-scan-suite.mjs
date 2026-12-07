@@ -79,11 +79,11 @@ export function registerRepoScanTests(bash) {
   T('external-checks: GitHub Actions 以外の App の slug を昇順・重複なしで返し、封筒はホストの照合を通る', () => {
     const stub = makeGhRepoScanStub({
       prs: [{ headRefOid: A }, { headRefOid: B }, { headRefOid: C }],
-      checkRuns: { [A]: checkRuns(['cursor', 'github-actions', 'codecov']), [B]: checkRuns(['cursor']), [C]: checkRuns([]) },
+      checkRuns: { [A]: checkRuns(['example-app', 'github-actions', 'codecov']), [B]: checkRuns(['example-app']), [C]: checkRuns([]) },
     })
     const r = ext(stub)
     const e = envelopeOf(r)
-    assert.deepEqual(e.payload, { apps: ['codecov', 'cursor'], dropped: 0, errs: 0, inputSha256: repoScanInputSha256('external-checks', REPO), prs: 3 })
+    assert.deepEqual(e.payload, { apps: ['codecov', 'example-app'], dropped: 0, errs: 0, inputSha256: repoScanInputSha256('external-checks', REPO), prs: 3 })
     // 実スクリプトの標準出力をホストの verifySignedOutput に通す（正準形のずれはスタブ製の封筒では見つからない）
     const signed = H.verifySignedOutput(e, NONCE, H.repoScanInputSha256('external-checks', REPO))
     assert.equal(signed.ok, true, JSON.stringify(signed))
@@ -102,7 +102,7 @@ export function registerRepoScanTests(bash) {
   })
 
   T('external-checks: --repo は pr list の -R と check-runs のパスと入力の束縛に入る', () => {
-    const stub = makeGhRepoScanStub({ prs: [{ headRefOid: A }], checkRuns: { [A]: checkRuns(['cursor']) } })
+    const stub = makeGhRepoScanStub({ prs: [{ headRefOid: A }], checkRuns: { [A]: checkRuns(['example-app']) } })
     const e = envelopeOf(ext(stub, ['--repo', 'Fandhe-AI/target']))
     assert.equal(e.payload.inputSha256, repoScanInputSha256('external-checks', 'Fandhe-AI/target'))
     assert.notEqual(e.payload.inputSha256, repoScanInputSha256('external-checks', REPO))
@@ -115,11 +115,11 @@ export function registerRepoScanTests(bash) {
   T('external-checks: slug の形式（小文字英数字とハイフン）でない値・app が null の check-run は apps に入れない（形式不正は dropped に数える）', () => {
     const stub = makeGhRepoScanStub({
       prs: [{ headRefOid: A }],
-      checkRuns: { [A]: checkRuns(['cursor', null, 'Bad_Slug', 'a b', '-lead', 'x;rm -rf /', '$(id)', 'UPPER', 'ok-1']) },
+      checkRuns: { [A]: checkRuns(['example-app', null, 'Bad_Slug', 'a b', '-lead', 'x;rm -rf /', '$(id)', 'UPPER', 'ok-1']) },
     })
     const r = ext(stub)
     const e = envelopeOf(r)
-    assert.deepEqual(e.payload.apps, ['cursor', 'ok-1'])
+    assert.deepEqual(e.payload.apps, ['example-app', 'ok-1'])
     assert.equal(e.payload.dropped, 6, 'null は jq が落とすので数えない。形式不正の 6 件')
     assert.ok(!r.stdout.includes('rm -rf') && !r.stdout.includes('$(id)') && !r.stderr.includes('rm -rf'), '外部由来の文字列が出力に漏れた')
   })
@@ -158,10 +158,10 @@ export function registerRepoScanTests(bash) {
   T('external-checks: 一部の PR の check-runs の取得失敗は errs に数え、取れた分だけを返す', () => {
     const stub = makeGhRepoScanStub({
       prs: [{ headRefOid: A }, { headRefOid: B }, { headRefOid: C }],
-      checkRuns: { [A]: checkRuns(['cursor']), [B]: { exit: 1 }, [C]: checkRuns(['codecov']) },
+      checkRuns: { [A]: checkRuns(['example-app']), [B]: { exit: 1 }, [C]: checkRuns(['codecov']) },
     })
     const e = envelopeOf(ext(stub))
-    assert.deepEqual([e.payload.apps, e.payload.prs, e.payload.errs], [['codecov', 'cursor'], 3, 1])
+    assert.deepEqual([e.payload.apps, e.payload.prs, e.payload.errs], [['codecov', 'example-app'], 3, 1])
   })
 
   T('external-checks: sha でない行は errs に数えて check-runs を呼ばない・4 件目以降は見ない', () => {
@@ -178,7 +178,7 @@ export function registerRepoScanTests(bash) {
   T('external-checks: 旧コマンド（凍結）と同じ入力で同じ apps になる', () => {
     const data = {
       prs: [{ headRefOid: A }, { headRefOid: B }, { headRefOid: C }],
-      checkRuns: { [A]: checkRuns(['cursor', 'github-actions', 'codecov', 'vercel']), [B]: checkRuns(['cursor', 'github-actions']), [C]: checkRuns([]) },
+      checkRuns: { [A]: checkRuns(['example-app', 'github-actions', 'codecov', 'vercel']), [B]: checkRuns(['example-app', 'github-actions']), [C]: checkRuns([]) },
     }
     const oldStub = makeGhRepoScanStub(data)
     const old = spawnSync(bash, ['-c', OLD_EXTERNAL], { env: oldStub.env(), encoding: 'utf8' })
@@ -188,20 +188,20 @@ export function registerRepoScanTests(bash) {
   })
 
   T('external-checks: 意図した差: check-runs の取得に失敗した PR の HTTP エラー本文（gh は標準出力へ出す）を、旧コマンドは apps に混ぜ、新スクリプトは混ぜない', () => {
-    const data = { prs: [{ headRefOid: A }, { headRefOid: B }], checkRuns: { [A]: checkRuns(['cursor']), [B]: { exit: 1 } } }
+    const data = { prs: [{ headRefOid: A }, { headRefOid: B }], checkRuns: { [A]: checkRuns(['example-app']), [B]: { exit: 1 } } }
     const oldStub = makeGhRepoScanStub(data)
     const old = spawnSync(bash, ['-c', OLD_EXTERNAL], { env: oldStub.env(), encoding: 'utf8' })
     assert.ok(old.stdout.includes('"message"'), '旧コマンドはエラー本文を出力に含める（終了コードで判定していない）')
     const e = envelopeOf(ext(makeGhRepoScanStub(data)))
-    assert.deepEqual([e.payload.apps, e.payload.errs, e.payload.dropped], [['cursor'], 1, 0])
+    assert.deepEqual([e.payload.apps, e.payload.errs, e.payload.dropped], [['example-app'], 1, 0])
   })
 
   T('external-checks: 意図した差: app が null の check-run を、旧コマンドは文字列 null として出し、新スクリプトは落とす', () => {
-    const data = { prs: [{ headRefOid: A }], checkRuns: { [A]: checkRuns(['cursor', null]) } }
+    const data = { prs: [{ headRefOid: A }], checkRuns: { [A]: checkRuns(['example-app', null]) } }
     const oldStub = makeGhRepoScanStub(data)
     const old = spawnSync(bash, ['-c', OLD_EXTERNAL], { env: oldStub.env(), encoding: 'utf8' })
-    assert.deepEqual(old.stdout.split('\n').filter((l) => l !== '').sort(), ['cursor', 'null'])
-    assert.deepEqual(envelopeOf(ext(makeGhRepoScanStub(data))).payload.apps, ['cursor'])
+    assert.deepEqual(old.stdout.split('\n').filter((l) => l !== '').sort(), ['example-app', 'null'])
+    assert.deepEqual(envelopeOf(ext(makeGhRepoScanStub(data))).payload.apps, ['example-app'])
   })
 
   T('external-checks: check-runs は per_page=100 で取るので、31 件目以降にしか無い外部 App も拾う（旧コマンドは既定の 30 件で取りこぼした）', () => {
@@ -247,7 +247,7 @@ export function registerRepoScanTests(bash) {
   })
 
   T('external-checks: 件数行が整数でない応答（check_runs が配列でない等）は errs に数える', () => {
-    for (const resp of [{ raw: 'x\ncursor\n', exit: 0 }, { total_count: 1, check_runs: null }]) {
+    for (const resp of [{ raw: 'x\nexample-app\n', exit: 0 }, { total_count: 1, check_runs: null }]) {
       const stub = makeGhRepoScanStub({ prs: [{ headRefOid: A }], checkRuns: { [A]: resp } })
       const e = envelopeOf(ext(stub))
       assert.deepEqual([e.payload.apps, e.payload.errs], [[], 1], JSON.stringify(resp))
@@ -277,7 +277,7 @@ export function registerRepoScanTests(bash) {
 
   T('external-checks: slug の整列（sort）が失敗しても、入力があるのに空の結果で成功しても、apps を空の成功にせず errs に数える', () => {
     for (const action of [FAIL_STATUS, EMPTY_SUCCESS]) {
-      const stub = makeGhRepoScanStub({ prs: [{ headRefOid: A }], checkRuns: { [A]: checkRuns(['cursor', 'codecov']) } })
+      const stub = makeGhRepoScanStub({ prs: [{ headRefOid: A }], checkRuns: { [A]: checkRuns(['example-app', 'codecov']) } })
       installFake(stub, 'sort', '-u', action)
       const r = ext(stub)
       const e = envelopeOf(r)
@@ -611,9 +611,9 @@ export function registerRepoScanTests(bash) {
   })
 
   T('run-verified.sh 経由（SHA-256 照合つき）で起動でき、スクリプトのハッシュが違えば起動しない', () => {
-    const stub = makeGhRepoScanStub({ prs: [{ headRefOid: A }], checkRuns: { [A]: checkRuns(['cursor']) } })
+    const stub = makeGhRepoScanStub({ prs: [{ headRefOid: A }], checkRuns: { [A]: checkRuns(['example-app']) } })
     const ok = run(bash, stub, ['--mode', 'external-checks', '--nonce', NONCE, '--repo', REPO], { launcher: true })
-    assert.deepEqual(envelopeOf(ok).payload.apps, ['cursor'])
+    assert.deepEqual(envelopeOf(ok).payload.apps, ['example-app'])
     const bad = spawnSync(bash, [RUN_VERIFIED, '0'.repeat(64), 'repo-scan.sh', '--mode', 'external-checks', '--nonce', NONCE], { env: stub.env(), encoding: 'utf8' })
     assert.equal(bad.status, 3)
     assert.equal(bad.stdout, '')

@@ -147,10 +147,10 @@ for (const bash of BASHES) {
   t('reviews: レビューと check-run が 2 ページ目にあっても数える（1 ページ目だけを見ない）', () => {
     const stub = createObserveStub({
       prview: { out: prJson() },
-      reviews: { out: lines([review('someone', SHA, 'APPROVED')], [review('cursor[bot]', SHA, 'COMMENTED')]) },
-      'check-runs': { out: lines({ check_runs: [{ app: { slug: 'other' }, status: 'completed', conclusion: 'failure' }] }, { check_runs: [{ app: { slug: 'cursor' }, status: 'completed', conclusion: 'success' }, { app: { slug: 'cursor' }, status: 'in_progress', conclusion: null }] }) },
+      reviews: { out: lines([review('someone', SHA, 'APPROVED')], [review('example-app[bot]', SHA, 'COMMENTED')]) },
+      'check-runs': { out: lines({ check_runs: [{ app: { slug: 'other' }, status: 'completed', conclusion: 'failure' }] }, { check_runs: [{ app: { slug: 'example-app' }, status: 'completed', conclusion: 'success' }, { app: { slug: 'example-app' }, status: 'in_progress', conclusion: null }] }) },
     })
-    const p = payloadOf(run(bash, stub, ['--mode', 'reviews', '--pr', '12', '--slug', 'cursor']))
+    const p = payloadOf(run(bash, stub, ['--mode', 'reviews', '--pr', '12', '--slug', 'example-app']))
     assert.deepEqual({ rv: p.reviews, co: p.commented, ct: p.checkRuns, cp: p.checkRunsPassed, cr: p.checkRunsRunning, cf: p.checkRunsFailed }, { rv: 1, co: 1, ct: 2, cp: 1, cr: 1, cf: 0 })
     assert.ok(stub.calls().every((c) => !c.includes('--slurp')))
   })
@@ -158,19 +158,19 @@ for (const bash of BASHES) {
   t('reviews: DISMISSED は reviews（到着件数）に含めない（dismissed に別掲）。DISMISSED だけなら到着していない', () => {
     const stub = createObserveStub({
       prview: { out: prJson() },
-      reviews: { out: lines([review('cursor[bot]', SHA, 'DISMISSED'), review('cursor[bot]', SHA, 'COMMENTED')]) },
+      reviews: { out: lines([review('example-app[bot]', SHA, 'DISMISSED'), review('example-app[bot]', SHA, 'COMMENTED')]) },
       'check-runs': { out: lines({ check_runs: [] }) },
     })
-    const p = payloadOf(run(bash, stub, ['--mode', 'reviews', '--pr', '12', '--slug', 'cursor']))
+    const p = payloadOf(run(bash, stub, ['--mode', 'reviews', '--pr', '12', '--slug', 'example-app']))
     assert.deepEqual({ rv: p.reviews, co: p.commented, di: p.dismissed }, { rv: 1, co: 1, di: 1 })
-    const only = createObserveStub({ prview: { out: prJson() }, reviews: { out: lines([review('cursor[bot]', SHA, 'DISMISSED')]) }, 'check-runs': { out: lines({ check_runs: [] }) } })
-    const q = payloadOf(run(bash, only, ['--mode', 'reviews', '--pr', '12', '--slug', 'cursor', '--wait', '--until', 'review', '--attempt', '1']))
+    const only = createObserveStub({ prview: { out: prJson() }, reviews: { out: lines([review('example-app[bot]', SHA, 'DISMISSED')]) }, 'check-runs': { out: lines({ check_runs: [] }) } })
+    const q = payloadOf(run(bash, only, ['--mode', 'reviews', '--pr', '12', '--slug', 'example-app', '--wait', '--until', 'review', '--attempt', '1']))
     assert.deepEqual({ rv: q.reviews, di: q.dismissed, o: q.outcome }, { rv: 0, di: 1, o: 'pending' })
   })
 
   // --- threads-detail ---
 
-  const th = (id, body, resolved = false) => ({ id, isResolved: resolved, path: 'a.js', comments: { nodes: [{ body, url: `https://github.com/o/r/pull/12#discussion_r${id}`, author: { login: 'cursor' } }] } })
+  const th = (id, body, resolved = false) => ({ id, isResolved: resolved, path: 'a.js', comments: { nodes: [{ body, url: `https://github.com/o/r/pull/12#discussion_r${id}`, author: { login: 'example-app' } }] } })
   const gql = (nodes) => JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } } })
   const dataLines = (stdout) => stdout.split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l))
 
@@ -245,7 +245,7 @@ const UNMET = (mode = 'reviews') => createObserveStub({
   'check-runs-total': { out: '{"total_count":0,"check_runs":[]}' },
   status: { out: '{"statuses":[]}' },
   rules: { out: lines(reqRule2('a', 'b')) },
-  ...(mode === 'checks' ? {} : { 'check-runs': { out: lines({ check_runs: [{ name: 'a', app: { slug: 'cursor' }, status: 'in_progress', conclusion: null }] }) } }),
+  ...(mode === 'checks' ? {} : { 'check-runs': { out: lines({ check_runs: [{ name: 'a', app: { slug: 'example-app' }, status: 'in_progress', conclusion: null }] }) } }),
   statuses: { out: lines([]) },
   reviews: { out: lines([]) },
 })
@@ -253,7 +253,7 @@ function reqRule2(...ctx) { return [{ type: 'required_status_checks', parameters
 const MODES = {
   checks: ['--mode', 'checks', '--wait', '--attempt', '1'],
   required: ['--mode', 'required', '--base', 'main', '--wait', '--attempt', '1'],
-  reviews: ['--mode', 'reviews', '--slug', 'cursor', '--until', 'review', '--wait', '--attempt', '1'],
+  reviews: ['--mode', 'reviews', '--slug', 'example-app', '--until', 'review', '--wait', '--attempt', '1'],
 }
 
 // 余裕（3 秒）の検査は、観測時間が整数秒で測られる境界（実測 3.0〜3.3 秒の観測が 3 秒と 4 秒のどちらに測られるか）に依存する。
@@ -342,7 +342,7 @@ for (const bash of BASHES) {
 
 }
 
-const th2 = (id, body, resolved = false) => ({ id, isResolved: resolved, path: 'a.js', comments: { nodes: [{ body, url: 'https://github.com/o/r/pull/12#d', author: { login: 'cursor' } }] } })
+const th2 = (id, body, resolved = false) => ({ id, isResolved: resolved, path: 'a.js', comments: { nodes: [{ body, url: 'https://github.com/o/r/pull/12#d', author: { login: 'example-app' } }] } })
 const gql2 = (nodes) => JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } } })
 const dataLines2 = (stdout) => stdout.split('\n').filter((l) => l.startsWith('{'))
 function t2(bash, name, fn) {

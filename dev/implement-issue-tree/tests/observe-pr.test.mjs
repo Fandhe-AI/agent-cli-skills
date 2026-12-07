@@ -323,10 +323,10 @@ for (const bash of BASHES) {
   t('reviews: <slug>[bot] の HEAD sha に対するレビューだけを状態別に数え、他の App・他の commit は数えない', () => {
     const stub = createObserveStub({
       prview: { out: prJson() },
-      reviews: { out: JSON.stringify([[review('cursor[bot]', SHA, 'COMMENTED'), review('cursor[bot]', 'b'.repeat(40), 'APPROVED'), review('codex[bot]', SHA, 'APPROVED')], [review('cursor[bot]', SHA, 'CHANGES_REQUESTED'), review('cursor[bot]', SHA, 'DISMISSED'), review('someone', SHA, 'APPROVED')]]) },
-      'check-runs': { out: runs([['cursor', 'success'], ['cursor', 'neutral'], ['cursor', 'skipped'], ['cursor', 'failure'], ['cursor', 'cancelled'], ['cursor', 'in_progress'], ['cursor', 'queued'], ['other', 'failure']]) },
+      reviews: { out: JSON.stringify([[review('example-app[bot]', SHA, 'COMMENTED'), review('example-app[bot]', 'b'.repeat(40), 'APPROVED'), review('codex[bot]', SHA, 'APPROVED')], [review('example-app[bot]', SHA, 'CHANGES_REQUESTED'), review('example-app[bot]', SHA, 'DISMISSED'), review('someone', SHA, 'APPROVED')]]) },
+      'check-runs': { out: runs([['example-app', 'success'], ['example-app', 'neutral'], ['example-app', 'skipped'], ['example-app', 'failure'], ['example-app', 'cancelled'], ['example-app', 'in_progress'], ['example-app', 'queued'], ['other', 'failure']]) },
     })
-    const p = envelope(run(bash, stub, ['--mode', 'reviews', '--pr', '12', '--slug', 'cursor']))
+    const p = envelope(run(bash, stub, ['--mode', 'reviews', '--pr', '12', '--slug', 'example-app']))
     assert.deepEqual(
       { rv: p.reviews, ap: p.approved, ch: p.changesRequested, co: p.commented, pe: p.pendingReviews, di: p.dismissed, ct: p.checkRuns, cp: p.checkRunsPassed, cr: p.checkRunsRunning, cf: p.checkRunsFailed },
       { rv: 2, ap: 0, ch: 1, co: 1, pe: 0, di: 1, ct: 7, cp: 3, cr: 2, cf: 2 },
@@ -335,32 +335,32 @@ for (const bash of BASHES) {
 
   t('reviews --wait --until review: レビュー到着で met、無い間は pending。--until settled / started も条件どおり', () => {
     const none = { out: '[[]]' }
-    const arrived = { out: JSON.stringify([[review('cursor[bot]', SHA, 'COMMENTED')]]) }
+    const arrived = { out: JSON.stringify([[review('example-app[bot]', SHA, 'COMMENTED')]]) }
     const base = { prview: { out: prJson() }, 'check-runs': { out: runs([]) } }
     const a = createObserveStub({ ...base, reviews: [none, arrived] })
-    const pa = envelope(run(bash, a, ['--mode', 'reviews', '--pr', '12', '--slug', 'cursor', '--wait', '--until', 'review', '--attempt', '1']))
+    const pa = envelope(run(bash, a, ['--mode', 'reviews', '--pr', '12', '--slug', 'example-app', '--wait', '--until', 'review', '--attempt', '1']))
     assert.deepEqual({ o: pa.outcome, rv: pa.reviews }, { o: 'met', rv: 1 })
     const b = createObserveStub({ ...base, reviews: none })
-    assert.equal(envelope(run(bash, b, ['--mode', 'reviews', '--pr', '12', '--slug', 'cursor', '--wait', '--until', 'review', '--attempt', '1'])).outcome, 'pending')
-    const running = createObserveStub({ prview: { out: prJson() }, reviews: none, 'check-runs': [{ out: runs([['cursor', 'in_progress']]) }, { out: runs([['cursor', 'success']]) }] })
-    const ps = envelope(run(bash, running, ['--mode', 'reviews', '--pr', '12', '--slug', 'cursor', '--wait', '--until', 'settled', '--attempt', '1']))
+    assert.equal(envelope(run(bash, b, ['--mode', 'reviews', '--pr', '12', '--slug', 'example-app', '--wait', '--until', 'review', '--attempt', '1'])).outcome, 'pending')
+    const running = createObserveStub({ prview: { out: prJson() }, reviews: none, 'check-runs': [{ out: runs([['example-app', 'in_progress']]) }, { out: runs([['example-app', 'success']]) }] })
+    const ps = envelope(run(bash, running, ['--mode', 'reviews', '--pr', '12', '--slug', 'example-app', '--wait', '--until', 'settled', '--attempt', '1']))
     assert.deepEqual({ o: ps.outcome, cr: ps.checkRunsRunning }, { o: 'met', cr: 0 })
-    const started = createObserveStub({ prview: { out: prJson() }, reviews: none, 'check-runs': { out: runs([['cursor', 'queued']]) } })
-    assert.equal(envelope(run(bash, started, ['--mode', 'reviews', '--pr', '12', '--slug', 'cursor', '--wait', '--until', 'started', '--attempt', '1'])).outcome, 'met')
+    const started = createObserveStub({ prview: { out: prJson() }, reviews: none, 'check-runs': { out: runs([['example-app', 'queued']]) } })
+    assert.equal(envelope(run(bash, started, ['--mode', 'reviews', '--pr', '12', '--slug', 'example-app', '--wait', '--until', 'started', '--attempt', '1'])).outcome, 'met')
     const notStarted = createObserveStub({ prview: { out: prJson() }, reviews: none, 'check-runs': { out: runs([['other', 'queued']]) } })
-    assert.equal(envelope(run(bash, notStarted, ['--mode', 'reviews', '--pr', '12', '--slug', 'cursor', '--wait', '--until', 'started', '--attempt', '7'])).outcome, 'exhausted')
+    assert.equal(envelope(run(bash, notStarted, ['--mode', 'reviews', '--pr', '12', '--slug', 'example-app', '--wait', '--until', 'started', '--attempt', '7'])).outcome, 'exhausted')
   })
 
   t('reviews: 取得失敗は err=1（レビュー 0 件に倒さない）', () => {
     for (const key of ['reviews', 'check-runs']) {
       const stub = createObserveStub({ prview: { out: prJson() }, reviews: { out: '[[]]' }, 'check-runs': { out: runs([]) }, [key]: ERR_BODY })
-      const p = envelope(run(bash, stub, ['--mode', 'reviews', '--pr', '12', '--slug', 'cursor']))
+      const p = envelope(run(bash, stub, ['--mode', 'reviews', '--pr', '12', '--slug', 'example-app']))
       assert.deepEqual({ e: p.err, rv: p.reviews, o: p.outcome }, { e: 1, rv: 0, o: 'error' }, key)
     }
   })
 
   const threadsPage = (nodes, next) => JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage: next !== undefined, endCursor: next ?? null } } } } } })
-  const th = (id, isResolved, body = 'b') => ({ id, isResolved, path: 'a.js', comments: { nodes: [{ body, url: `https://github.com/o/r/pull/12#discussion_r${id}`, author: { login: 'cursor' } }] } })
+  const th = (id, isResolved, body = 'b') => ({ id, isResolved, path: 'a.js', comments: { nodes: [{ body, url: `https://github.com/o/r/pull/12#discussion_r${id}`, author: { login: 'example-app' } }] } })
 
   t('threads: ページをまたいで未解決スレッド数を合算する（2 ページ目は cursor 付きで取得する）', () => {
     const stub = createObserveStub({ graphql: [{ out: threadsPage([th('T1', false), th('T2', true)], 'CUR1') }, { out: threadsPage([th('T3', false), th('T4', false)]) }] })
@@ -420,8 +420,8 @@ for (const bash of BASHES) {
       ['--mode', 'checks', '--pr', '0'], ['--mode', 'checks', '--pr', '12;id'], ['--mode', 'checks', '--pr', '$(id)'],
       ['--mode', 'checks', '--pr', '12', '--repo', 'a/b/c'], ['--mode', 'checks', '--pr', '12', '--repo', '-x/y'], ['--mode', 'checks', '--pr', '12', '--repo', 'o/r;id'],
       ['--mode', 'required', '--pr', '12', '--base', '../x'], ['--mode', 'required', '--pr', '12', '--base', 'a b'], ['--mode', 'required', '--pr', '12'],
-      ['--mode', 'reviews', '--pr', '12', '--slug', 'Cursor'], ['--mode', 'reviews', '--pr', '12', '--slug', 'a"b'], ['--mode', 'reviews', '--pr', '12'],
-      ['--mode', 'reviews', '--pr', '12', '--slug', 'cursor', '--wait', '--attempt', '1'],
+      ['--mode', 'reviews', '--pr', '12', '--slug', 'Example'], ['--mode', 'reviews', '--pr', '12', '--slug', 'a"b'], ['--mode', 'reviews', '--pr', '12'],
+      ['--mode', 'reviews', '--pr', '12', '--slug', 'example-app', '--wait', '--attempt', '1'],
       ['--mode', 'pr', '--pr', '12', '--base', 'main'], ['--mode', 'bogus', '--pr', '12'], ['--mode', 'threads', '--pr', '12', '--wait', '--attempt', '1'],
       ['--mode', 'checks', '--pr', '12', '--nope'], ['--mode', 'checks', '--pr'], ['--mode', 'checks', '--pr', '12', '--until', 'forever'],
     ]
@@ -440,16 +440,16 @@ for (const bash of BASHES) {
   t('payload は整数と固定語彙・40 桁 16 進だけ（外部由来の文字列を含まない）で、nonce が変われば sha256 も変わる', () => {
     const stub = createObserveStub({
       prview: { out: prJson() },
-      reviews: { out: JSON.stringify([[review('cursor[bot]', SHA, 'COMMENTED')]]) },
-      'check-runs': { out: runs([['cursor', 'success']]) },
+      reviews: { out: JSON.stringify([[review('example-app[bot]', SHA, 'COMMENTED')]]) },
+      'check-runs': { out: runs([['example-app', 'success']]) },
     })
-    const r = run(bash, stub, ['--mode', 'reviews', '--pr', '12', '--slug', 'cursor'])
+    const r = run(bash, stub, ['--mode', 'reviews', '--pr', '12', '--slug', 'example-app'])
     const p = envelope(r)
     for (const [k, v] of Object.entries(p)) {
       if (typeof v === 'string') assert.match(v, /^[A-Za-z0-9_-]*$/, `${k} は ASCII の固定語彙・16 進のみ`)
       else assert.ok(Number.isInteger(v), k)
     }
-    const r2 = spawnSync(bash, [SCRIPT, '--nonce', 'other1', '--mode', 'reviews', '--pr', '12', '--slug', 'cursor'], { encoding: 'utf8', env: stub.env(FAST) })
+    const r2 = spawnSync(bash, [SCRIPT, '--nonce', 'other1', '--mode', 'reviews', '--pr', '12', '--slug', 'example-app'], { encoding: 'utf8', env: stub.env(FAST) })
     assert.notEqual(JSON.parse(r2.stdout).sha256, JSON.parse(r.stdout).sha256)
   })
 }
@@ -541,7 +541,7 @@ test('スクリプトは paste・bc・GNU 専用機能に依存しない（BSD �
       const stub = stubOf(covRuns())
       for (const args of [
         ['--mode', 'checks', '--pr', '12', '--covered', COV], ['--mode', 'threads', '--pr', '12', '--covered', COV],
-        ['--mode', 'reviews', '--pr', '12', '--slug', 'cursor', '--until', 'settled', '--covered', COV],
+        ['--mode', 'reviews', '--pr', '12', '--slug', 'example-app', '--until', 'settled', '--covered', COV],
         [...SETTLED, '--covered', 'x'], [...SETTLED, '--covered', '[{"gate":{"app":"github-actions","context":"ai-review / ai-review-gate"},"covers":["ai-review / *"]}]'],
       ]) {
         const r = run(bash, stub, args)

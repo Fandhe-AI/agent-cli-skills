@@ -20,7 +20,7 @@ const HEAD = 'a'.repeat(40)
 const OTHER = 'b'.repeat(40)
 const PR = 1002
 const NONCE = 'n0nce1x2'
-const EXT = [{ app: 'cursor', contexts: ['Cursor Review'] }]
+const EXT = [{ app: 'example-app', contexts: ['Example Review'] }]
 
 // 独立に計算した入力（ホストの mergeGateInputText とは別の実装で、定義が壊れたときに期待値ごと壊れないようにする）
 const inputOf = (pr, expect, external) => ['merge-gate', String(pr), repoArg, baseBranch, expect, external].join('\n')
@@ -54,7 +54,7 @@ test('verifyMergeGate: 別の入力（別 PR・外部チェック宣言の違い
   const ext = mergeGateExternalArg(EXT)
   // 宣言なしで検証した封筒を、宣言ありの呼び出しの証拠にはできない
   assert.equal(check(makeEnvelope(NONCE, payloadOf({}, '')), { ext }).reason, 'input')
-  assert.equal(check(makeEnvelope(NONCE, payloadOf({}, ext)), { ext: mergeGateExternalArg([{ app: 'cursor', contexts: ['Other'] }]) }).reason, 'input')
+  assert.equal(check(makeEnvelope(NONCE, payloadOf({}, ext)), { ext: mergeGateExternalArg([{ app: 'example-app', contexts: ['Other'] }]) }).reason, 'input')
   assert.equal(check(makeEnvelope(NONCE, payloadOf({}, '', OTHER)), { expect: HEAD }).reason, 'input')
 })
 

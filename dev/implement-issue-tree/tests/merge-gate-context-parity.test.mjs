@@ -45,7 +45,7 @@ const TABLE = [
   ['256 文字', rep('a', 256), false],
   ['255 コードポイントの絵文字（UTF-16 では 510）', rep('😀', 255), true],
   ['256 コードポイントの絵文字', rep('😀', 256), false],
-  ['内部の空白は可', 'Cursor Review', true],
+  ['内部の空白は可', 'Example Review', true],
   ['記号・日本語は可', 'ci/テスト (unit) [node@24]', true],
   ['先頭の半角空白', ' a', false],
   ['末尾の半角空白', 'a ', false],
@@ -79,7 +79,7 @@ const TABLE = [
 
 const hostAccepts = (c) => {
   try {
-    parseExternalChecks([{ app: 'cursor', contexts: [c] }])
+    parseExternalChecks([{ app: 'example-app', contexts: [c] }])
     return true
   } catch {
     return false
@@ -104,7 +104,7 @@ if (!toolExists('jq')) {
         TABLE.map(async ([name, c, expected]) => {
           const r = await spawnAsync(
             bash,
-            [SCRIPT, '--nonce', 'n1', '--pr', '5', '--base', 'main', '--repo', 'o/r', '--external', JSON.stringify([{ app: 'cursor', contexts: [c] }])],
+            [SCRIPT, '--nonce', 'n1', '--pr', '5', '--base', 'main', '--repo', 'o/r', '--external', JSON.stringify([{ app: 'example-app', contexts: [c] }])],
             { env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH}` } },
           )
           return { name, expected, status: r.status, stderr: r.stderr }
@@ -120,7 +120,7 @@ if (!toolExists('jq')) {
 test('255 文字は受理・256 文字は拒否（スクリプト・境界の単独確認）', async (t) => {
   if (!toolExists('jq')) return t.skip('jq なし')
   const run = (c) =>
-    spawnAsync('bash', [SCRIPT, '--nonce', 'n1', '--pr', '5', '--base', 'main', '--external', JSON.stringify([{ app: 'cursor', contexts: [c] }])], {
+    spawnAsync('bash', [SCRIPT, '--nonce', 'n1', '--pr', '5', '--base', 'main', '--external', JSON.stringify([{ app: 'example-app', contexts: [c] }])], {
       env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH}` },
     })
   assert.notEqual((await run(rep('a', 255))).status, 2)

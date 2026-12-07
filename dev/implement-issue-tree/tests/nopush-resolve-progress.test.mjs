@@ -1,6 +1,6 @@
 // implement-issue-tree の merge-loop における「push なしラウンドの resolve 進捗の無視」の
-// 回帰テスト（PR #426 マージ後の downstream 再同期で Fandhe-AI/ideas#281 に付いた cursor
-// Medium 指摘「Push-none resolve progress ignored」・reviewThread PRRT_kwDOR4fG9M6bAa__）。
+// 回帰テスト（PR #426 マージ後の downstream 再同期で Fandhe-AI/ideas#281 に付いた
+// レビュー指摘（Medium）「Push-none resolve progress ignored」・reviewThread PRRT_kwDOR4fG9M6bAa__）。
 //
 // 対象バグ: noPushRounds は f.pushed のみを見て pushed: false の fix をすべて「進捗なし」と
 // 数え、2 連続で quality-blocked 終端する。しかし #426 で push なしラウンドでもリモート head
