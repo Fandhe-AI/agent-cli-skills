@@ -165,6 +165,31 @@ const HD_SAME = [
 // 読みは変えず（strip は main と同じ）、要目視（hint 1）にする。
 const FN_CASE = ['x="$(function f { case $v in a) echo "a\n# in\n";; esac; }; f)"\n', "x=\"$(function f { case $v in a) echo 'a\n# in\n';; esac; }; f)\"\n"]
 
+// 演算子の直後の #（bash はコメントと読む）と、( が直後に続く予約語。どの形も bash は `# in` をヒアドキュメントの本文として読む。
+// 期待は本文を strip に残すこと。hint は空か、bash の解釈が分かれる形だけ 1（3 つ目）。
+const OP_HASH = [
+  [';#', 'x=1;# c <<X\ncat <<EOF\nX\n# in\nEOF\n', ''],
+  ['|#', 'x=1 |# c <<X\ncat <<EOF\nX\n# in\nEOF\n', ''],
+  ['&#', 'x=1 &# c <<X\nwait; cat <<EOF\nX\n# in\nEOF\n', ''],
+  [';;#', 'case a in a) :;;# c <<X\nesac\ncat <<EOF\nX\n# in\nEOF\n', ''],
+  ['<(#', 'cat <(#c <<X\ncat <<EOF\nX\n# in\nEOF\n)\n', ''],
+  ['"$(#', 'echo "$(#c <<X\ncat <<EOF\nX\n# in\nEOF\n)"\n', ''],
+  ['=(#', 'a=(#c <<X\n1)\ncat <<EOF\nX\n# in\nEOF\n', ''],
+  [';\\ の次の行頭の #', 'x=1;\\\n# c <<X\ncat <<EOF\nX\n# in\nEOF\n', ''],
+]
+const PAREN_KW = [
+  ['in(', 'case a in(a) cat <<EOF\n# in\nEOF\n;; esac\ncase b in b) :;; esac\n', ''],
+  ['[[(', '[[(a == a) || case == x ]] && cat <<EOF\n# in\nEOF\n', ''],
+  ['if(', 'if(cat <<EOF\n# in\nEOF\n) then :; fi\n', ''],
+  ['!(（extglob が有効なら語になるので要目視）', 'if !(cat <<EOF); then :; fi\n# in\nEOF\n', '1:1\n'],
+]
+// 文字として読む #（[[ ]] の =~ の中・語の途中・エスケープの後）。後ろの << を開始として採り、本文を残して要目視にする。
+const OP_HASH_CHAR = [
+  ['[[ ]] の =~ の |#', '[[ ab =~ a|#b ]] && cat <<EOF\n# in\nEOF\n', '1:1\n'],
+  ['$( ) の閉じの直後の #', 'cat $(:)#x - <<EOF\n# in\nEOF\n', '1:1\n'],
+  ['エスケープした ; の直後の #', 'cat - a\\;#x <<EOF\n# in\nEOF\n', '1:1\n'],
+]
+
 describe('sh の文脈追跡（comment-scan.awk）', () => {
   const outputs = new Map()
   for (const impl of IMPLS) {
@@ -286,6 +311,20 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
         })
       })
 
+      describe('演算子の直後の # と、( が直後に続く予約語（本文を落とさない）', () => {
+        for (const [name, input, expHint] of [...OP_HASH, ...PAREN_KW, ...OP_HASH_CHAR]) {
+          it(name, () => {
+            const out = strip(`${input}# c\ny\n`)
+            assert.ok(out.includes('\n# in\n') && out.endsWith('\ny\n') && !out.includes('\n# c\n'), out)
+            assert.equal(hint(input), expHint)
+          })
+        }
+        it('演算子の直後の # の後ろの << は開始にしない（後続のコメントを落とす）', () => {
+          assert.equal(strip(`echo a;# x <<EOF\n# c1\n${PROBE}`), `echo a;# x <<EOF\n${TAIL}`)
+          assert.equal(hint(`echo a;# x <<EOF\n# c1\n${PROBE}`), '')
+        })
+      })
+
       describe('複数行の引用符（#1121。枠を持ち越せる行は要目視にしない）', () => {
         for (const [name, input] of MLQ) {
           it(`${name}: 中の行を strip に残し、hint は空`, () => {
@@ -349,7 +388,7 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
   }
 
   it('再現・固定の入力は、どの bash でも構文として正しい（関数に包んで bash -n）', () => {
-    for (const [name, input] of [...REPRO, ...PINNED, ...CONT, ...CONT_CP, ...MLQ, ...MLQ_KEEP, ...HD_LATE, ...HD_SAME, ...FN_CASE.map((x) => ['function の中の case', x])]) {
+    for (const [name, input] of [...REPRO, ...PINNED, ...CONT, ...CONT_CP, ...MLQ, ...MLQ_KEEP, ...HD_LATE, ...HD_SAME, ...OP_HASH, ...PAREN_KW, ...OP_HASH_CHAR, ...FN_CASE.map((x) => ['function の中の case', x])]) {
       for (const bash of BASHES) {
         const r = spawnSync(bash, ['-O', 'extglob', '-n', '-c', `f() {\n${input}}\n`], { encoding: 'utf8', env: baseEnv() })
         assert.equal(r.status, 0, `${bash}: ${name}: ${r.stderr}`)
@@ -357,10 +396,19 @@ describe('sh の文脈追跡（comment-scan.awk）', () => {
     }
   })
 
+  // heredoc-fuzz.mjs のラベルと同じく、どれかの bash が本文と読めば本物（bash 3.2 は <( ) の中を対応する ) まで文字として読む）
+  it('演算子の直後の # と ( の前の予約語の入力は、bash が # in を本文として読む（)( に置き換えても bash -n が通る）', () => {
+    for (const [name, input] of [...OP_HASH, ...PAREN_KW, ...OP_HASH_CHAR]) {
+      const n = (bash, src) => spawnSync(bash, ['-n', '-c', `f() {\n${src}}\n`], { encoding: 'utf8', env: baseEnv() }).status
+      for (const bash of BASHES) assert.equal(n(bash, input), 0, `${bash}: ${name}`)
+      assert.ok(BASHES.some((bash) => n(bash, input.replace('\n# in\n', '\n)(\n')) === 0), name)
+    }
+  })
+
   it('実装間で出力が一致する（再現・固定の入力の strip・hint）', () => {
     const impls = IMPLS.filter((i) => i.bin)
     if (impls.length < 2) return
-    const inputs = [...REPRO, ...PINNED, ...CONT, ...CONT_CP].map((c) => c[1]).concat(REAL)
+    const inputs = [...REPRO, ...PINNED, ...CONT, ...CONT_CP, ...OP_HASH, ...PAREN_KW, ...OP_HASH_CHAR].map((c) => c[1]).concat(REAL)
     const [base, ...rest] = impls.map((i) => awkOf(i.bin))
     for (const input of inputs) {
       const want = JSON.stringify([base('strip', SH, input), base('hint', SH, input)])
