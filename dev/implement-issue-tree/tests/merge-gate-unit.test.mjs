@@ -194,7 +194,7 @@ for (const bash of availableBashes()) {
     cases.forEach(([v, rc, out], i) => assert.deepEqual(res[i], { rc, out }, J(v)))
   })
 
-  test(`${tag} mg_external_verdict: check-run が全件合格なら ok、0 件ならレビュー APPROVED のみ（どの App も同じ規則）`, () => {
+  test(`${tag} mg_external_verdict: check-run が全件合格かつ CHANGES_REQUESTED 0 件なら ok、0 件ならレビュー APPROVED のみ（どの App も同じ規則）`, () => {
     const cases = [
       // [check-run の結論, レビュー state, 期待]
       [['success', 'neutral', 'skipped'], [], 'ok'],
@@ -202,6 +202,10 @@ for (const bash of availableBashes()) {
       [['success', 'in_progress'], [], 'not-green'],
       [['queued'], [], 'not-green'],
       [['success'], ['COMMENTED'], 'ok'], // check-run が合格なら、レビューが COMMENTED だけでも通る
+      [['success'], ['CHANGES_REQUESTED'], 'missing'], // check-run が合格でも、HEAD への CHANGES_REQUESTED があれば止める
+      [['success', 'neutral'], ['APPROVED', 'CHANGES_REQUESTED'], 'missing'],
+      [['success'], ['APPROVED', 'DISMISSED'], 'ok'],
+      [['failure'], ['CHANGES_REQUESTED'], 'not-green'], // check-run の不合格が先に判定される
       [[], ['APPROVED'], 'ok'],
       [[], ['APPROVED', 'APPROVED'], 'ok'],
       [[], ['APPROVED', 'CHANGES_REQUESTED'], 'missing'],

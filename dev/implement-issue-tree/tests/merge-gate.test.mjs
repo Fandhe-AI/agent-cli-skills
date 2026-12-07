@@ -137,6 +137,8 @@ for (const bash of availableBashes()) {
     ['external: check-run が 0 件のとき、作者が User の同名（login が cursor）の APPROVED は数えない', () => withSnap(snap({ runs: gRuns }), snap({ reviews: [bot('cursor', 'APPROVED', HEAD, 'User')] })), 'external-review-missing/external/external-review/0'],
     ['external: check-run が 0 件のとき、別 HEAD への APPROVED は数えない', () => withSnap(snap({ runs: gRuns }), snap({ reviews: [bot('cursor', 'APPROVED', 'b'.repeat(40))] })), 'external-review-missing/external/external-review/0'],
     ['external: check-run が 0 件のとき、APPROVED に CHANGES_REQUESTED が併存すれば合格にしない（state は生のまま判定に渡す）', () => withSnap(snap({ runs: gRuns }), snap({ reviews: [bot('cursor', 'APPROVED'), bot('cursor', 'CHANGES_REQUESTED')] })), 'external-review-missing/external/external-review/0'],
+    ['external: check-run が全件合格でも、同じ App の bot が HEAD に CHANGES_REQUESTED を付けていれば external-review-missing', () => withSnap(snap({ runs: gRuns }), snap({ runs: gRuns, reviews: [bot('cursor', 'CHANGES_REQUESTED')] })), 'external-review-missing/external/external-review/0'],
+    ['external: check-run が全件合格なら、別 HEAD への CHANGES_REQUESTED だけでは止めない', () => withSnap(snap({ runs: gRuns }), snap({ runs: gRuns, reviews: [bot('cursor', 'CHANGES_REQUESTED', 'b'.repeat(40))] })), 'ok/done/ok/0'],
     ['external: スナップショットの取得失敗は external-review-missing（err=1）', () => { const r = happy(); r['graphql-snapshot'] = [ok(snap({ runs: gRuns })), { out: '', exit: 1 }]; return r }, 'external-review-missing/external/external-fetch/1'],
     ['external: errors を含む応答は取得失敗', () => withSnap(snap({ runs: gRuns }), snap({ reviews: cursorReview, errors: [{ message: 'x' }] })), 'external-review-missing/external/external-fetch/1'],
   ]
