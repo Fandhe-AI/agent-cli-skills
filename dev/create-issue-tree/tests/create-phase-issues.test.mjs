@@ -600,7 +600,7 @@ test('(h) 紐付けが失敗を返しても、読み直して紐付いていれ�
   } finally { cleanup(ctx) }
 })
 
-test('(i) 番号を取り出せなかった issue は孤児としてルートから辿れない位置にだけ残る（再実行で作り直す）', () => {
+test('(i) 番号を取り出せなかった issue は、再実行が照合して記録し、二重に作らない', () => {
   const ctx = setup(newDb({ fail: { createNoUrl: [2] } }))
   try {
     const first = run(ctx, { spec: LEAF_SPEC() })
@@ -611,9 +611,8 @@ test('(i) 番号を取り出せなかった issue は孤児としてルートか
     assert.equal(second.status, 0, second.stderr)
     const d = db(ctx)
     const as = Object.values(d.issues).filter((i) => i.title === 'feat: A')
-    assert.equal(as.length, 2, '既知の限界: 番号の無い作成は再実行で作り直す')
-    const reach = reachable(d)
-    assert.equal(as.filter((i) => reach.has(i.number)).length, 1, '孤児はルートから辿れない')
+    assert.equal(as.length, 1, '照合して記録し、二重に作らない')
+    assert.ok(reachable(d).has(as[0].number), 'ルートから辿れる')
   } finally { cleanup(ctx) }
 })
 
@@ -3581,6 +3580,65 @@ for (const bash of BASHES) {
   })
 }
 
+for (const bash of BASHES) {
+  test(`(rc13) alias が null で errors の無い要素（作成済み）は、何も足さずの再実行が照合して記録し、二重に作らない [${bash}]`, () => {
+    const ctx = setup(newDb({ fail: { createNoUrl: [3] } }))
+    try {
+      const first = run(ctx, { spec: LEAF_SPEC(), bash })
+      assert.equal(first.status, 3, first.stderr)
+      assert.match(first.stderr, /照合する/)
+      assert.deepEqual(JSON.parse(readFileSync(INFLIGHT_OF(ctx), 'utf8')).keys, ['c1'])
+      assert.equal(recordLines(first.stderr).find((l) => l.key === 'c1').number, 0)
+      patchDb(ctx, (d) => { d.fail = {} })
+      const again = run(ctx, { bash })
+      assert.equal(again.status, 0, again.stderr)
+      const d = db(ctx)
+      assert.equal(mutations(ctx).length, 1, '再実行が作成のリクエストを出した（二重起票）')
+      assert.equal(d.count.scan, 1)
+      noDuplicates(d)
+      assert.equal(issueTitles(d).filter((t) => t === 'feat: B').length, 1)
+      assert.equal(reachable(d).size, 3)
+      assert.ok(!existsSync(INFLIGHT_OF(ctx)))
+      assert.deepEqual(again.leftovers, [])
+      assert.ok(!existsSync(`${ctx.state}.lock`))
+    } finally { cleanup(ctx) }
+  })
+
+  test(`(rc14) alias が null で errors の無い要素（未作成）は、再実行が照合して見つからなければ送る [${bash}]`, () => {
+    const ctx = setup(newDb({ fail: { createNullNoCreate: [3] } }))
+    try {
+      const first = run(ctx, { spec: LEAF_SPEC(), bash })
+      assert.equal(first.status, 3, first.stderr)
+      assert.deepEqual(JSON.parse(readFileSync(INFLIGHT_OF(ctx), 'utf8')).keys, ['c1'])
+      patchDb(ctx, (d) => { d.fail = {} })
+      const again = run(ctx, { bash })
+      assert.equal(again.status, 0, again.stderr)
+      const d = db(ctx)
+      assert.deepEqual(mutations(ctx).map((m) => m.count), [3, 1])
+      assert.equal(d.count.scan, 1)
+      noDuplicates(d)
+      assert.equal(reachable(d).size, 3)
+    } finally { cleanup(ctx) }
+  })
+}
+
+test('(rc15) 変異の対照: alias が null の要素を送信中の記録に残さないと二重に作る', () => {
+  const src = readFileSync(SCRIPT, 'utf8')
+  const keep = '      *)\n        bad=1\n        keep="${keep} ${key}"\n'
+  assert.equal(src.split(keep).length, 2, '変異の対象が 1 回だけ見つからない')
+  const mdir = mkdtempSync(join(tmpdir(), 'cpi-mut-'))
+  const ctx = setup(newDb({ fail: { createNoUrl: [3] } }))
+  try {
+    const mutant = withLib(mdir)
+    writeFileSync(mutant, src.replace(keep, '      *)\n        bad=1\n'))
+    assert.equal(run(ctx, { spec: LEAF_SPEC(), script: mutant }).status, 3)
+    patchDb(ctx, (d) => { d.fail = {} })
+    assert.equal(run(ctx, { script: mutant }).status, 0)
+    const t = issueTitles(db(ctx))
+    assert.notEqual(t.length, new Set(t).size, '変異なのに二重に作られていない')
+  } finally { cleanup(ctx); rmSync(mdir, { recursive: true, force: true }) }
+})
+
 test('(rc3) 変異の対照: 再実行の照合を外すと二重に作る（照合が二重起票を防いでいる）', () => {
   const src = readFileSync(SCRIPT, 'utf8')
   const call = '    if reconcile_keys ${RECON_KEYS}; then\n'
@@ -3730,7 +3788,7 @@ test('(rc5) 送信中の記録の不正は gh を呼ばずに exit 1（シンボ
   } finally { cleanup(ctx) }
 })
 
-test('(rc6) 既存の契約: 手で全件を記録した再実行は照合の走査を呼ばず、errors と issue:null の要素は記録に残さない', () => {
+test('(rc6) 既存の契約: 手で全件を記録した再実行は照合の走査を呼ばず、alias の errors の要素は記録に残さず、alias が null の要素は記録に残す', () => {
   let ctx = setup(newDb({ fail: { graphqlLost: [1] } }))
   try {
     const first = run(ctx, { spec: LEAF_SPEC() })
@@ -3742,13 +3800,16 @@ test('(rc6) 既存の契約: 手で全件を記録した再実行は照合の走
     assert.equal(db(ctx).count.scan, undefined, '走査を呼んだ')
     assert.ok(!existsSync(INFLIGHT_OF(ctx)))
   } finally { cleanup(ctx) }
-  for (const fail of [{ create: [2] }, { createNoUrl: [2] }]) {
-    ctx = setup(newDb({ fail }))
-    try {
-      assert.equal(run(ctx, { spec: LEAF_SPEC() }).status, 3)
-      assert.ok(!existsSync(INFLIGHT_OF(ctx)), `${JSON.stringify(fail)}: 送信中の記録を残した（errors・issue:null は照合しない）`)
-    } finally { cleanup(ctx) }
-  }
+  ctx = setup(newDb({ fail: { create: [2] } }))
+  try {
+    assert.equal(run(ctx, { spec: LEAF_SPEC() }).status, 3)
+    assert.ok(!existsSync(INFLIGHT_OF(ctx)), 'alias の errors は照合しない')
+  } finally { cleanup(ctx) }
+  ctx = setup(newDb({ fail: { createNoUrl: [2] } }))
+  try {
+    assert.equal(run(ctx, { spec: LEAF_SPEC() }).status, 3)
+    assert.deepEqual(JSON.parse(readFileSync(INFLIGHT_OF(ctx), 'utf8')).keys, ['c0'], 'issue:null の要素は照合に回す')
+  } finally { cleanup(ctx) }
 })
 
 for (const bash of BASHES) {

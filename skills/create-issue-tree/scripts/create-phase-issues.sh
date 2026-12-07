@@ -160,16 +160,16 @@
 # ときは、番号のある要素をすぐ記録し、記録できなかった要素の分だけ出す）:
 #   - 番号が分かる追記の失敗: 作った issue の番号入りの行を（残りの要素の分も）出す。書けない原因を直し、状態ファイルの
 #     末尾の書きかけの行（最後の改行より後ろ）を消してからその行を足し、再実行する。
-#   - 番号が分からない失敗（alias の errors・応答の喪失・番号の抽出の失敗。応答の喪失は何も足さずの再実行でも照合される）: "number":0 の行を出す。実物を確かめ、作られていれば 0 を
+#   - 番号が分からない失敗（alias の errors・応答の喪失・番号の抽出の失敗。errors 以外は何も足さずの再実行でも照合される）: "number":0 の行を出す。実物を確かめ、作られていれば 0 を
 #     その番号に置き換えて足し、作られていなければ何も足さずに再実行する（0 のまま足すと解析できない行として止まる。
 #     別の要素の番号・無関係な issue の番号を書くと、再実行が上の照合で止まる）。
 # 応答の喪失と rate limit: バッチを送る直前に、送るキーを <状態ファイル>.inflight（JSON 1 個。状態ファイルの形式は変えない）へ
-#   書く。応答を得られなかった（lost）・rate limit を受けた・番号は分かったが追記できなかった要素のキーだけを残し、全件を
+#   書く。応答を得られなかった（lost）・alias が null で errors が無い（unknown）・rate limit を受けた・番号は分かったが追記できなかった要素のキーだけを残し、全件を
 #   記録したら消す。再実行は送り直す前に、送ってから 30 秒の猶予を置いて、記録の floor（送る前に読んだ最新の issue 番号。全件を記録したバッチの最大の番号まで進める）より
 #   新しい issue を新しい順に 50 件ずつ最大 10 ページ走査し、本文 1 行目の起票マーカーと題名が一致する issue を探す。候補 0 件は
 #   未作成として送る・1 件は作成済みとして記録する・それ以外（複数・別のキーで記録済み・走査が上限・取得の失敗・応答の崩れ）は
-#   送らずに exit 3 で止まる（記録は残す）。照合の対象は応答の無いバッチと rate limit の要素だけで、alias の errors と
-#   issue:null は照合しない（再実行で作り直す。下の限界）。rate limit（429、403 の retry-after・x-ratelimit-remaining: 0・
+#   送らずに exit 3 で止まる（記録は残す）。照合の対象は応答の無いバッチ・alias が null で errors が無い要素・rate limit の要素で、alias の errors
+#   は照合しない（再実行で作り直す。下の限界）。rate limit（429、403 の retry-after・x-ratelimit-remaining: 0・
 #   message、alias の type RATE_LIMITED）は retry-after → reset → 60 秒から倍々の秒数を、1 バッチ 5 回・合計 900 秒まで中断できる
 #   sleep で待ち、照合してから未作成の要素だけを送り直す。超えるなら待たずに exit 3。
 #   .inflight は送った要素ごとの spec（elems）も持つ。照合で 1 件だけ見つかった候補は、elems と今の spec が同じで、状態ファイルの
@@ -181,7 +181,7 @@
 #   出していれば alias ごとに番号を取り出して状態ファイルへ記録し、記録したことを stderr に書いて終える（記録できなければ
 #   番号入りの行を出す）。gh も止められて応答が無ければ、バッチの全要素について上と同じ "number":0 の行と案内を出し、
 #   .inflight を残す（再実行が照合する）。rate limit の待ちの最中なら、待っている要素の行を出して終える。
-# 既知の限界: alias の errors・issue:null の要素を記録せずに再実行すると、同じ要素をもう一度作り、先に作られた issue はどこにも紐付かないまま残る
+# 既知の限界: alias の errors の要素を記録せずに再実行すると、同じ要素をもう一度作り、先に作られた issue はどこにも紐付かないまま残る
 #   （ルートから辿れないので implement-issue-tree の対象にはならない。見つけたら閉じる）。issue の作成が成功してから
 #   追記するまでの間にプロセスが trap を通らずに落ちた場合（SIGKILL 等）は stderr の行が出ないが、.inflight が残れば再実行が照合する。
 #   SIGKILL 等で trap が動かずに終わるとロックが残る（次の実行が exit 1 で知らせるので、実行中でないことを確かめて消す）。
@@ -808,7 +808,7 @@ def rlreq: (.body | fromjson? // null) as $b
 
 # バッチの応答（OUT_FILE）を alias ごとに解釈し、CUR_KEYS の並びに 1 行ずつ出す:
 #   ok <番号> / rl（rate limit。alias の type RATE_LIMITED は path の無いものを番号の無い全 alias に適用）/ err <文言> /
-#   unknown（data はあるが issue も errors も無い）/ lost（data のオブジェクトが無い・JSON でない・行数が合わない = 応答を得られていない）
+#   unknown（data はあるが issue も errors も無い。settle_batch は lost と同じく照合へ回す）/ lost（data のオブジェクトが無い・JSON でない・行数が合わない = 応答を得られていない）
 # 終了コードでは捨てない（部分的な errors でも gh は data を出したまま非ゼロで終わる想定。実物は未検証）
 batch_results() {
   local cnt="$1" res i
@@ -883,7 +883,7 @@ wait_for_grace() {
 
 # 送信したバッチ（CUR_KEYS）の応答を alias ごとに状態ファイルへ記録する（番号のある要素はすぐ記録し、無い要素は報告だけ）。
 # 全件を記録できたら 0。rate limit の要素は SETTLE_RL_KEYS に集め（報告せず、待って照合する）、それ以外の未確定があれば SETTLE_BAD=1。
-# lost・rate limit・追記に失敗した要素は ${INFLIGHT} に残し（無ければ消す）、再実行が照合する。errors と issue:null は残さない。
+# lost・unknown（alias が null で errors が無い）・rate limit・追記に失敗した要素は ${INFLIGHT} に残し（無ければ消す）、再実行が照合する。alias の errors は残さない。
 # $1 は報告の接頭辞。die は使わない（on_signal からも呼ぶので終了コードを置き換えない）
 settle_batch() {
   local why="$1" cnt i key res kind rest line append_ok=1 bad=0 res_line keep=''
@@ -926,14 +926,10 @@ settle_batch() {
         printf 'GitHub の応答（%s）: %s\n' "${key}" "${rest}" >&2
         report_unknown_number "${key}" "${why}${key} の issue 作成が失敗しました（GitHub の応答の errors）。失敗の応答でも作られていることがある。"
         ;;
-      lost)
+      *)
         bad=1
         keep="${keep} ${key}"
         report_unknown_number "${key}" "${why}${key} の issue 番号を作成の応答から取り出せません。作られたかは分からない。" lost
-        ;;
-      *)
-        bad=1
-        report_unknown_number "${key}" "${why}${key} の issue 番号を作成の応答から取り出せません。作られたかは分からない。"
         ;;
     esac
   done
@@ -1083,7 +1079,7 @@ reconcile_keys() {
         report_unknown_number "${k}" "照合: ${k} の候補 #${a} を作成済みと記録できません（${adopt_why}）。送らずに止めます。候補が実際に ${k} の issue なら、実物を spec に合わせる（開き直す・ラベル・前提を戻す）か spec を送信時のものに戻してから再実行する。"
       elif [[ "${taken}" == 0 && -n "${line}" ]] && printf '%s\n' "${line}" >>"${STATE}"; then
         STATE_EXISTS=1
-        echo "照合: ${k} → #${a}（応答を得られなかったバッチで作成済みと確認し、記録した）"
+        echo "照合: ${k} → #${a}（前回の送信で作成済みと確認し、記録した）"
       else
         unknown=1
         report_unknown_number "${k}" "照合: ${k} の候補 #${a} を記録できません（別の要素に記録済みの番号・状態ファイルへ追記できない等）。送らずに止めます。"
