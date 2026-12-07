@@ -715,6 +715,12 @@ describe('js 系の字句の文脈（テンプレート・正規表現・文字�
     // 対照: 行末の CR（CRLF）はそのまま読む
     assert.equal(strip('a.js', 'x\r\n// c\r\ny\r\n'), 'x\r\ny\r\n')
   })
+  it('前置の ++・--（演算子の後と行頭）の後の / は正規表現、後置の後は除算', () => {
+    for (const h of [`const re = /${T}/; ++/${T}/.lastIndex; const t = ${T}`, `const re = /${T}/; x\n--/${T}/.lastIndex; const t = ${T}`, `const x = i++ / ${T}a/b`]) {
+      const [input, expected] = tmpl(h)
+      assert.equal(strip('a.js', input), expected, h)
+    }
+  })
   it('スプレッドの ... の後の予約語はキーワード（続く / は正規表現）', () => {
     const [input, expected] = tmpl(`const re = /${T}/; const a = [...typeof /${T}/.source]; const t = ${T}`)
     assert.equal(strip('a.js', input), expected)
