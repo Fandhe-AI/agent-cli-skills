@@ -162,10 +162,9 @@ MG_WF_TREE_DEFS='
 '
 
 # $1 = mg_agg_cands の結果、$2 = GraphQL（AggWorkflowTrees）の応答、$3（任意）= 宣言をまたいで重複を除いた集約の pinPaths の配列（別名 q<i>h・q<i>b の i は配列の添字）。次の全部を満たす組だけの配列。
-#   (d) HEAD と base 先端の .github/workflows ディレクトリの tree oid が 40 桁 16 進で一致する（PR が .github/workflows 配下を 1 つも変えていない。reusable workflow の呼び出し先も含めて固定する）。取れない・一致しないなら該当の組を落とす
+#   (d) HEAD と base 先端の .github/workflows ディレクトリの tree oid が 40 桁 16 進で一致する（PR が .github/workflows 配下を 1 つも変えていない。reusable workflow の呼び出し先も含めて固定する）。取れない・一致しないなら組を評価せず [] を返す。pinPaths の有無にかかわらず必須
 #   (b)(c) HEAD と base の直下の宣言 path のファイルが blob で、blob sha が宣言の sha と一致する
-# $3 が無い・空のときは全組に (d) を求め、(d) が偽なら組を評価せず [] を返す。
-# $3 があるとき、pinPaths を持つ組は (d) の代わりに、全 pinPaths の q<i>h と q<i>b の oid が 40 桁 16 進で一致することを求める。取れない（null）・一致しない・$3 に無い・別名の欠落は落とす。pinPaths を持たない組は従来どおり (d) を求める
+# $3 があるとき、pinPaths を持つ組は (d) に加えて、全 pinPaths の q<i>h と q<i>b の oid が 40 桁 16 進で一致することを求める（締める方向だけ。(d) の代わりにはしない）。取れない（null）・一致しない・$3 に無い・別名の欠落は落とす
 # 直下のファイル（サブディレクトリの下は Actions が読まない）で type が blob のものだけを見る。ディレクトリ・ファイルが無い（null）、blob でない、oid が無い（null）ものは一致しない（空として扱う）。
 # errors・応答の形の崩れ・想定外の型（entries が配列でない・oid が文字列でない・$3 が配列でない・組の pinPaths が空か文字列以外を含む等）は非ゼロ（判定不能）
 mg_agg_pinned() {
@@ -182,21 +181,22 @@ mg_agg_pinned() {
     if ($c | type) != "array" or ($all != null and ($all | type) != "array") then error("shape") else . end
     | wf_repo as $r
     | wf_same($r) as $ws
-    | if ($all == null and ($ws | not)) then []
+    | if ($ws | not) then []
       else
         [ $c[] | . as $e | ($e.path | ltrimstr(".github/workflows/")) as $n
           | select(($n | contains("/") | not)
-              and (if ($all != null and ($e | has("pinPaths"))) then pins_ok($e.pinPaths; $r) else $ws end)
+              and (if ($all != null and ($e | has("pinPaths"))) then pins_ok($e.pinPaths; $r) else true end)
               and (oids($r.head; $n) | index($e.sha) != null)
               and (oids($r.base; $n) | index($e.sha) != null)) ]
       end'
 }
 
 # $1 = GraphQL（AggWorkflowTrees）の応答、$2 = 集約の pinPaths の件数 N。別名 q<i>h・q<i>b（i = 0..N-1）が全部あれば 0（値が null のパス欠落は「ある」扱い。mg_agg_pinned が落とす）。
-# 別名の欠落・errors・形の崩れ・N が整数でないときは非ゼロ（判定不能）
+# 別名の欠落・errors・形の崩れ・N が number・非負・整数でないとき（負数・小数を含む）は非ゼロ（判定不能）
 mg_agg_pin_keys() {
   printf '%s' "$1" | jq -e --argjson n "$2" "${MG_WF_TREE_DEFS}"'
-    wf_repo as $r
+    if ($n | type) == "number" and $n >= 0 and $n == ($n | floor) then . else error("n") end
+    | wf_repo as $r
     | all(range(0; $n); . as $i | ($r | has("q\($i)h") and has("q\($i)b")))' >/dev/null 2>&1
 }
 

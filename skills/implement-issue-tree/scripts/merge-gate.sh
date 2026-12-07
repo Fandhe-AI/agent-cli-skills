@@ -14,7 +14,7 @@
 #   external --external の App ごと。check-run 全件合格（でなければ checks-not-green）、0 件なら APPROVED 1 件以上かつ他の state 0 件（でなければ external-review-missing）。check-run が合格でも、その App の bot が HEAD に CHANGES_REQUESTED を付けていれば external-review-missing。取得失敗は external-review-missing
 # --org-workflows [{path, sha}]: 宣言があるときだけ、規則が workflows だけで全 workflow が宣言と完全一致・詳細が Organization・active・bypass_actors 空の Organization ruleset を許し、宣言した workflow が HEAD で発行した成功の check-run を client-only から除く（sha の固定は ruleset の強制だけが根拠）。
 #   strict_required_status_checks_policy は読まない（意図的な非要件。ruleset-policy.md）
-# --aggregate-checks [{name, path, sha, pinPaths?}, …]: 宣言した集約チェックが HEAD で成立（Actions 発行・最新 attempt が success・同名は全件 success・required に integration_id 15368 で登録）し、HEAD と base の .github/workflows の tree oid が一致（PR が workflow を変えていない。pinPaths ありの宣言はこれを求めない）して path の blob sha が sha と一致し、suite の workflow run の path・event・head_sha が合うとき、同じ check_suite の Actions の check-run を client-only から除く。確かめられなければ除かない（references/args-reference.md）。任意の pinPaths（coveredChecks と同じ形・lib の cov_pin_ok）は封筒の入力に束縛し、tree oid の代わりにその宣言の全パスの HEAD と base の oid（別名 q<i>）が一致することを求め、一致しない（取れない場合を含む）ときはその宣言で除かない
+# --aggregate-checks [{name, path, sha, pinPaths?}, …]: 宣言した集約チェックが HEAD で成立（Actions 発行・最新 attempt が success・同名は全件 success・required に integration_id 15368 で登録）し、HEAD と base の .github/workflows の tree oid が一致（PR が workflow を変えていない。pinPaths の有無にかかわらず必須）して path の blob sha が sha と一致し、suite の workflow run の path・event・head_sha が合うとき、同じ check_suite の Actions の check-run を client-only から除く。確かめられなければ除かない（references/args-reference.md）。任意の pinPaths（coveredChecks と同じ形・lib の cov_pin_ok）は封筒の入力に束縛し、それに加えてその宣言の全パスの HEAD と base の oid（別名 q<i>）が一致することを求め、一致しない（取れない場合を含む）ときはその宣言で除かない
 # --covered-checks [{gate: {app, context}, covers: [...], pinPaths?: [...]}, …]: 宣言した gate が HEAD で成立（App ID が gh api apps/<slug> で取れ、required に {context, integration_id} で登録、
 #   同名の check-run の最新 attempt が全件その App の success、成立した suite が 1〜10 件、.github と pinPaths の oid が base と一致）したとき、covers に一致する同じ App・同じ suite・required に無い check-run を
 #   client-only から除き、checks 段でもその名前を数えない。確かめられなければ除かない（lib/covered-checks-lib.sh。references/args-reference.md）
@@ -478,7 +478,7 @@ fetch_wf_trees() {
   wf_trees=${OUT}
 }
 # 集約チェック: 宣言と実測が一致した集約と同じ check_suite の Actions の check-run を除く（宣言なしなら何もしない）。確かめられないものは除かず、client-only として止まる。
-# 実測: (1) check-run の条件（集約が Actions の success で required に束縛）、(2) HEAD と base の .github/workflows の tree oid が一致し、宣言した path の blob sha が宣言の sha と一致（pinPaths ありの宣言は tree oid の代わりに全 pinPaths の oid〔別名 q<i>〕の一致を見る）、(3) その suite の workflow run の path・event・head_sha
+# 実測: (1) check-run の条件（集約が Actions の success で required に束縛）、(2) HEAD と base の .github/workflows の tree oid が一致し、宣言した path の blob sha が宣言の sha と一致（pinPaths ありの宣言は tree oid に加えて全 pinPaths の oid〔別名 q<i>〕の一致も見る）、(3) その suite の workflow run の path・event・head_sha
 if [ "${ag_json}" != '[]' ]; then
   ag_cands=$(mg_agg_cands "${rsc}" "${runs_flat}" "${ag_json}") || stop server-enforcement-missing g0 client-only-fetch 1
   if [ "$(printf '%s' "${ag_cands}" | jq 'length')" -ge 1 ]; then

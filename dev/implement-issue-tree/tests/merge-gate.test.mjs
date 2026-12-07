@@ -663,12 +663,10 @@ for (const bash of availableBashes()) {
       assert.ok(!c.includes('gh=') && !c.includes('$gh') && !c.includes('p0h'), '集約の pinPaths は q の別名だけで読む')
     })
   }
-  t('agg: pinPaths ありの宣言は tree oid が違っても（宣言外の workflow だけが変わった）path の blob と q の oid が一致すれば除いて ok', async () => {
+  t('agg: pinPaths ありでも .github/workflows の tree oid が違えば（宣言外の workflow だけが変わった）pinPaths の oid が一致しても client-only（tree oid は必須のまま）', async () => {
     const { r, stub } = await execute(bash, pinRoutes(pinResp(Q1, Q1, { head: OTHER_TREE })), { args: aggArgs(AGG_PIN_DECL) })
-    const p = payloadOf(r)
-    assert.equal(verdictOf(p), 'ok/done/ok/0')
-    assert.equal(p.clientOnly, 0)
-    assert.equal(stub.countOf(`suite-runs-${A_SUITE}`), 1)
+    assert.equal(verdictOf(payloadOf(r)), CLIENT_ONLY)
+    assert.equal(stub.countOf(`suite-runs-${A_SUITE}`), 0)
   })
   t('agg: pinPaths ありでも path の blob が変わっていれば client-only（tree oid の照合を外しても path は blob sha で固定される）', async () => {
     const changed = wfTree({ oid: TREE_OID2, entries: [wfEntry('ci.yml', 'f9'.repeat(20)), wfEntry('ai-review.yml', AI_BLOB)] })
@@ -685,16 +683,15 @@ for (const bash of availableBashes()) {
       assert.equal(verdictOf(payloadOf(r)), FETCH)
     })
   }
-  t('agg: pinPaths ありと無しの宣言が混在するとき、無しの宣言は tree oid を求め続ける（ありの suite だけが除かれる）', async () => {
+  t('agg: pinPaths ありと無しの宣言が混在するとき、tree oid が一致していれば無しの宣言は従来どおり除かれ、ありの宣言は pinPaths の oid が合うときだけ除かれる', async () => {
     const mixed = J([{ ...AGG_DECL[0], pinPaths: ['scripts/ci-gate.sh'] }, AGG_DECL[1]])
     const routes = aggHappy()
-    routes['graphql-agg-trees'] = pinResp(Q1, Q1, { head: OTHER_TREE })
+    routes['graphql-agg-trees'] = pinResp(Q1, 'b2'.repeat(20))
     const { r, stub } = await execute(bash, routes, { args: aggArgs(mixed) })
     const p = payloadOf(r)
     assert.equal(verdictOf(p), CLIENT_ONLY)
-    assert.equal(p.clientOnly, 1)
-    assert.equal(stub.countOf(`suite-runs-${A_SUITE}`), 1)
-    assert.equal(stub.countOf(`suite-runs-${R_SUITE}`), 0)
+    assert.equal(stub.countOf(`suite-runs-${A_SUITE}`), 0)
+    assert.equal(stub.countOf(`suite-runs-${R_SUITE}`), 1)
   })
   t('agg: pinPaths なしの集約だけの照会は従来と逐語で同じ（別名を足さない）', async () => {
     const { stub } = await execute(bash, aggHappy(), { args: aggArgs() })
