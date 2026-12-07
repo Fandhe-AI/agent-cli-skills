@@ -288,9 +288,10 @@ describe('hint: 複数行の引用符・追えないヒアドキュメント', (
     assert.equal(strip('a.sh', 'x="a\n# old\nb"\n'), 'x="a\n# old\nb"\n')
   })
   it('rb・php・js の引用符をまたぐ文字列', () => {
-    assert.equal(awk('hint', 'a.rb', "x = 'a\n# old\nb'\n"), '1\n')
-    assert.equal(awk('hint', 'a.php', "$x = 'a\n# old\nb';\n"), '1\n')
-    assert.equal(awk('hint', 'a.js', "const x = 'a\\\n// old\\\nb'\n"), '1\n')
+    // 開く行と閉じる行（1 行だけを見るので、閉じる行も引用符が開くと読む）
+    assert.equal(awk('hint', 'a.rb', "x = 'a\n# old\nb'\n"), '1:1,3\n')
+    assert.equal(awk('hint', 'a.php', "$x = 'a\n# old\nb';\n"), '1:1,3\n')
+    assert.equal(awk('hint', 'a.js', "const x = 'a\\\n// old\\\nb'\n"), '1:1,3\n')
   })
   it('対照: 他言語でも、閉じた引用符・コメント内の引用符・Rust の寿命・バッククォートは出さない', () => {
     assert.equal(awk('hint', 'a.js', "const a = 'x' // don't\nconst b = `it's`\n/* it's */ f()\n"), '')
@@ -299,7 +300,7 @@ describe('hint: 複数行の引用符・追えないヒアドキュメント', (
     assert.equal(awk('hint', 'a.py', 'x = """a\n# b\n"""\n'), '')
   })
   it('sh: 追えないヒアドキュメント（数字始まりの終端語・1 行に << が 2 つ・終端語の後の文字）は 1', () => {
-    for (const l of ['cat <<1\n1\n', 'cat <<A <<B\nA\nB\n', "cat <<'END FILE'\nEND FILE\n", 'cat <<EOF-1\nEOF-1\n']) assert.equal(awk('hint', 'a.sh', l), '1\n', l)
+    for (const l of ['cat <<1\n1\n', 'cat <<A <<B\nA\nB\n', "cat <<'END FILE'\nEND FILE\n", 'cat <<EOF-1\nEOF-1\n']) assert.equal(awk('hint', 'a.sh', l), '1:1\n', l)
   })
   it('sh の対照: 通常のヒアドキュメント・<<<・算術シフトは出さない', () => {
     for (const l of ["cat <<EOF\nit's\nEOF\n", "cat <<-'E'\n\tx\n\tE\n", 'x <<< y\n', 'n=$((1 << 2))\n', 'cat <<EOF >out\nEOF\n']) assert.equal(awk('hint', 'a.sh', l), '', l)
@@ -308,16 +309,37 @@ describe('hint: 複数行の引用符・追えないヒアドキュメント', (
     for (const l of ['x=1 # 1<<18\n', 'x=1 # 1 << k\n', 'echo $((1 << BASH_REMATCH[1]))\n', '(( x = 1 << n ))\n', 'x="$((1 << n))"\n', 'let "x=1<<n"\n', "echo 'a << b'\n", 'echo ${a[1<<n]}\n', 'for ((i = 0; i < 1 << n; i++)); do :; done\n']) assert.equal(awk('hint', 'a.sh', l), '', l)
   })
   it('sh: extglob（@( 等）や (( が開いたまま終わる行は 1（次の行の # がコメントとは限らない）', () => {
-    for (const l of ['echo @(a|\n#c) <<EOF\n# in\nEOF\n', 'echo !(a|\nb)\n', '((\nx = 1 << n\n))\n']) assert.equal(awk('hint', 'a.sh', l), '1\n', l)
+    // 2 行目の `<< n` は (( の中で終端語と読む（開始行は hdlate() の対象）
+    for (const [l, h] of [['echo @(a|\n#c) <<EOF\n# in\nEOF\n', '1:1\n'], ['echo !(a|\nb)\n', '1:1\n'], ['((\nx = 1 << n\n))\n', '1:1,2\n']]) assert.equal(awk('hint', 'a.sh', l), h, l)
     assert.equal(awk('hint', 'a.sh', '(\n  echo a # c\n)\nx=(\n  a # c\n)\n'), '')
   })
   it('sh: 中に case のある $( ) が閉じる行は 1（a) を閉じと取り違えると引用符の内外が逆になる）。case が $( ) の外なら出さない', () => {
-    assert.equal(awk('hint', 'a.sh', 'x="$(case $v in a) echo "1\nmore" <<EOF "y"\n# in\nEOF\n;; esac)"\n'), '1\n')
-    assert.equal(awk('hint', 'a.sh', 'x=$(case $v in (a) echo;; esac)\n'), '1\n')
+    // 1 は case のある $( ) の開く行、2・5 は openq と読みが合わない行
+    assert.equal(awk('hint', 'a.sh', 'x="$(case $v in a) echo "1\nmore" <<EOF "y"\n# in\nEOF\n;; esac)"\n'), '1:1,2,5\n')
+    assert.equal(awk('hint', 'a.sh', 'x=$(case $v in (a) echo;; esac)\n'), '1:1\n')
     assert.equal(awk('hint', 'a.sh', 'x=$(echo b); case $v in (a) :;; esac # 1 << A\n'), '')
   })
   it('対照: 閉じた引用符・コメント内の引用符・${#x}・エスケープは出さない', () => {
     assert.equal(hint('echo "it\'s" # don\'t\nn=${#x}\n# a\'b\necho it\\\'s\ncat <<\'EOF\'\nit\'s\nEOF\n'), '')
+  })
+})
+
+describe('hint: 要目視の行番号（入力の物理行。昇順・重複なし・上限 20）', () => {
+  const hint = (input) => awk('hint', 'a.sh', input)
+  const nums = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i).join(',')
+  it('1 行で複数の箇所が要目視にしても、その行は 1 回だけ出す', () => {
+    assert.equal(hint('cat <<1 <<2\n'), '1:1\n')
+  })
+  it('20 行までは全部出し、超えた分は ;件数 で数だけ出す', () => {
+    assert.equal(hint('cat <<1\n'.repeat(20)), `1:${nums(1, 20)}\n`)
+    assert.equal(hint('cat <<1\n'.repeat(21)), `1:${nums(1, 20)};1\n`)
+    assert.equal(hint('cat <<1\n'.repeat(25)), `1:${nums(1, 20)};5\n`)
+  })
+  it('ファイル末尾で開いたままの枠は開いた行を出し、それより後の行と混ざっても昇順にする', () => {
+    assert.equal(hint('echo a\nx=$(\ncat <<1\n'), '1:2,3\n')
+  })
+  it('rb: 1:行 と pct は別の行に出す', () => {
+    assert.equal(awk('hint', 'a.rb', "x = %q{\n# a\n}\ny = 'b\n# c\nd'\n"), '1:4,6\npct\n')
   })
 })
 
@@ -571,6 +593,6 @@ describe('下流の同期で見つかった取りこぼし', () => {
     assert.equal(strip('a.js', '/* a\n b */ var s = `a\n// b\n`\n// c\ny\n'), ' b */ var s = `a\n// b\n`\ny\n')
   })
   it('js: ブロックコメントの閉じの後に始まる引用符の文字列は hint に出す', () => {
-    assert.equal(awk('hint', 'a.js', '/* x */ var s = "a\\\n// b"\n'), '1\n')
+    assert.equal(awk('hint', 'a.js', '/* x */ var s = "a\\\n// b"\n'), '1:1\n')
   })
 })

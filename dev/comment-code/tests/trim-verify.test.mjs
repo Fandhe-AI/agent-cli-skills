@@ -3,7 +3,8 @@
 // 各シナリオを /bin/bash（3.2）と PATH の bash の両方で流す。
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, cpSync, unlinkSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, cpSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BASHES, SCRIPTS, cleanup, fakeGitFailing, fakeGitRejectingPathspecMagic, git, makeRepo, pathWith, runScript, tmp, write } from './lib/harness.mjs'
 
@@ -16,6 +17,18 @@ function verify(bash, files, edit, args = ['src'], opts = {}) {
   return runScript(bash, root, { ...env, ...(opts.env ?? {}) }, 'trim-verify.sh', args, opts.scripts)
 }
 const last = (r) => r.stdout.trim().split('\n').pop()
+const HAS_RUBY = spawnSync('ruby', ['-e', ''], { stdio: 'ignore' }).status === 0
+// comment-scan.awk の mode=hint の出力だけを out に差し替えた scripts の写し。strip は実物のままなので自己テストは通る。
+function scriptsWithHint(out) {
+  const dir = tmp('cc-scripts-')
+  cpSync(SCRIPTS, dir, { recursive: true })
+  const f = join(dir, 'comment-scan.awk')
+  const src = readFileSync(f, 'utf8')
+  const patched = src.replace(/^function fin\([^)]*\) \{$/m, (m) => `${m}\n  if (mode == "hint") { printf "%s\\n", ${JSON.stringify(out)}; return }`)
+  assert.notEqual(patched, src, 'fin() の差し替えに失敗')
+  writeFileSync(f, patched)
+  return dir
+}
 
 for (const bash of BASHES) {
   describe(`[${bash}] trim-verify.sh`, () => {
@@ -110,15 +123,20 @@ for (const bash of BASHES) {
       assert.equal(r.status, 1, r.stdout)
     })
 
-    for (const [lang, file, base] of [
-      ['rb', 'src/a.rb', "x = 'a\n# old\nb'\nputs x\n"],
-      ['php', 'src/a.php', "<?php\n$x = 'a\n# old\nb';\n"],
-      ['js', 'src/a.js', "const x = 'a\\\n// old\\\nb'\n"],
+    // 4 つ目は BASE の行（引用符が開く行と閉じる行）。php は 1 行目が <?php なので 1 行ずれる。
+    for (const [lang, file, base, lines] of [
+      ['rb', 'src/a.rb', "x = 'a\n# old\nb'\nputs x\n", '1,3'],
+      ['php', 'src/a.php', "<?php\n$x = 'a\n# old\nb';\n", '2,4'],
+      ['js', 'src/a.js', "const x = 'a\\\n// old\\\nb'\n", '1,3'],
     ]) {
       it(`${lang}: 引用符をまたぐ文字列の中の行の変更は OK 単独にならない（要目視 3）`, () => {
+        // 構文検査器が無いと文面の確認まで届かないので、行番号は awk の hint でも確かめる
+        const h = spawnSync('awk', ['-v', 'mode=hint', '-v', `name=x.${lang}`, '-f', join(SCRIPTS, 'comment-scan.awk')], { input: base, encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } })
+        assert.equal(h.stdout, `1:${lines}\n`, h.stderr)
         const r = verify(bash, { [file]: base }, (root) => write(root, file, base.replace('old', 'new')))
         assert.equal(r.status, 3, r.stdout)
         assert.match(r.stdout, /複数行文字列・ヒアドキュメントの疑い|構文検査を未実行/)
+        if (/複数行文字列/.test(r.stdout)) assert.ok(r.stdout.includes(`複数行文字列・ヒアドキュメントの疑い（BASE の行: ${lines}）。`), r.stdout)
         assert.doesNotMatch(last(r), /^検証 OK/)
       })
     }
@@ -130,7 +148,7 @@ for (const bash of BASHES) {
       it(`sh: 追えないヒアドキュメント（${name}）は要目視 3`, () => {
         const r = verify(bash, { 'src/a.sh': base }, (root) => write(root, 'src/a.sh', base.replace('old', 'new')))
         assert.equal(r.status, 3, r.stdout)
-        assert.match(r.stdout, /複数行文字列・ヒアドキュメントの疑い/)
+        assert.match(r.stdout, /複数行文字列・ヒアドキュメントの疑い（BASE の行: 1）。/)
       })
     }
 
@@ -395,9 +413,33 @@ for (const bash of BASHES) {
     it('sh: openq と状態機械が食い違う行のあるファイルのコメント削除は OK 単独にならない（要目視 3）', () => {
       const r = verify(bash, { 'src/a.sh': "# 経緯\necho $'it\\'s'\n" }, (root) => write(root, 'src/a.sh', "echo $'it\\'s'\n"))
       assert.equal(r.status, 3, r.stdout)
-      assert.match(r.stdout, /複数行文字列・ヒアドキュメントの疑い/)
+      // 行番号は BASE の行（作業ツリーでは 1 行目）
+      assert.match(r.stdout, /複数行文字列・ヒアドキュメントの疑い（BASE の行: 2）。/)
       assert.doesNotMatch(last(r), /^検証 OK/)
     })
+
+    it('rb: 1:行 と pct が並ぶ hint でも、文面に BASE の行番号と % リテラルの疑いの両方を出す', { skip: !HAS_RUBY && 'ruby が無い' }, () => {
+      const base = "# 経緯\nx = %q{\n# a\n}\ny = 'b\n# c\nd'\n"
+      const r = verify(bash, { 'src/a.rb': base }, (root) => write(root, 'src/a.rb', base.replace('# 経緯\n', '')))
+      assert.equal(r.status, 3, r.stdout)
+      assert.match(r.stdout, /Ruby の % リテラルの疑い/)
+      assert.match(r.stdout, /複数行文字列・ヒアドキュメントの疑い（BASE の行: 5,7）。/)
+    })
+
+    it('hint の行番号が 20 を超えた分は件数で出す', () => {
+      const r = verify(bash, { 'src/a.js': '// c\nx()\n' }, (root) => write(root, 'src/a.js', 'x()\n'), ['src'], { scripts: scriptsWithHint('1:3,8;28') })
+      assert.equal(r.status, 3, r.stdout)
+      assert.match(r.stdout, /複数行文字列・ヒアドキュメントの疑い（BASE の行: 3,8 ほか 28 行）。/)
+    })
+
+    for (const out of ['1', '1:x', '1:3;', '1:', '1:3,,8']) {
+      it(`旧形式・壊れた形の hint（${out}）も要目視 3 で、文面は行番号なし`, () => {
+        const r = verify(bash, { 'src/a.js': '// c\nx()\n' }, (root) => write(root, 'src/a.js', 'x()\n'), ['src'], { scripts: scriptsWithHint(out) })
+        assert.equal(r.status, 3, r.stdout)
+        assert.match(r.stdout, /要目視: src\/a\.js（複数行文字列・ヒアドキュメントの疑い。コメント風の行の変更を差分で確かめる。）/)
+        assert.doesNotMatch(r.stdout, /BASE の行/)
+      })
+    }
 
     it('sh の対照: 引用符が行内で閉じるファイルのコメント削除は OK', () => {
       const r = verify(bash, { 'src/a.sh': "# 経緯 don't\necho \"it's\" # c\n" }, (root) => write(root, 'src/a.sh', "echo \"it's\" # c\n"))
