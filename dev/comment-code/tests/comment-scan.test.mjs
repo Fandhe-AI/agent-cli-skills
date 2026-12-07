@@ -668,8 +668,23 @@ describe('js 系の字句の文脈（テンプレート・正規表現・文字�
     assert.equal(strip('a.js', `${l}\n// c\ny\n`), `${l}\ny\n`)
     assert.equal(awk('hint', 'a.js', `${l}\n`), '')
   })
-  it('JSX: 閉じタグの </ は正規表現にせず、テキストの引用符の対・// がテンプレートの開きを飲み得る行は何も落とさない', () => {
-    assert.equal(strip('a.jsx', `const e = <p>a</p><Code c={${T}/x\n// in\n${T}} />\n// c\ny\n`), `const e = <p>a</p><Code c={${T}/x\n// in\n${T}} />\ny\n`)
+  it('< の後の / は比較の後の正規表現と JSX の閉じタグのどちらにも読み、分かれれば何も落とさない', () => {
+    for (const input of [`const re = /${T}/; const ok = x < /${T}/.test(s); const t = ${T}\n// payload\n${T}; const r = /${T}/;\n`, `const e = <p>a</p><Code c={${T}/x\n// in\n${T}} />\n// c\ny\n`]) {
+      assert.equal(strip('a.jsx', input), input, input)
+      assert.equal(awk('hint', 'a.jsx', input), '1:1\n', input)
+    }
+  })
+  it('キーワードの直後の ! は前置（後に続く / は正規表現）', () => {
+    const [input, expected] = tmpl(`const re = /${T}/; function f(){return!/${T}/.test(s)} const t = ${T}`)
+    assert.equal(strip('a.ts', input), expected)
+  })
+  it('export default の後の / は正規表現、数値の末尾の小数点の後の / は除算', () => {
+    for (const h of [`export default /${T}/; const t = ${T}`, `const a = 1./2; const b = .5/2; const t = ${T}a/b`]) {
+      const [input, expected] = tmpl(h)
+      assert.equal(strip('a.js', input), expected, h)
+    }
+  })
+  it('JSX: テキストの引用符の対・// がテンプレートの開きを飲み得る行は何も落とさない', () => {
     for (const input of [`const e = <p>Don't</p><Code c={${T}it's\n// in\n${T}} />\n`, `const e = <a>http://x</a><B c={${T}a\n// in\n${T}} />\n`]) {
       assert.equal(strip('a.tsx', input), input, input)
       assert.equal(awk('hint', 'a.tsx', input), '1:1,3\n', input)

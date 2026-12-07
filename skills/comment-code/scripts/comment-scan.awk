@@ -2,14 +2,12 @@
 # - mode=scan : 目安超えの塊と、Issue 番号が 2 つ以上ある塊を出す
 # - mode=words: 経緯語を含むコメント行の件数をファイル別に出す（"件数 TAB パス"）
 # - mode=strip: コメントと空行を除いたコードを出す（変更前後の照合用）
-# - mode=hint: 要目視にする疑いの理由を出す（1:行,… 引用符・追えないヒアドキュメント・js 系の閉じない文脈と決められない /。行は入力の物理行で 20 まで、残りは ;件数 /
-#               pct Ruby の % リテラル / bs C 系の行末 \ の //）
+# - mode=hint: 要目視にする疑いの理由を出す（1:行,… 引用符・ヒアドキュメント・js 系の文脈。行は入力の物理行で 20 まで、残りは ;件数 / pct Ruby の % リテラル / bs C 系の行末 \ の //）
 # - mode=del  : 標準入力の unified diff（-U0）の削除行から、保護語（PROT）・セキュリティ語（SEC）の件数と、
 #               SEC の行の "ファイル:行: 検出語" を出す（本文は出さない。未知の形式の認証情報を漏らさないため）
 # 方針: 迷う行はコードとして残す（strip に残れば、変更が照合で見つかる）。
 # 残す行: ディレクティブ・doc 内のコードフェンスと doctest・ライセンス／生成物の表記がある塊・ヒアドキュメントとテンプレートの本文・`/* x */ foo();` のような閉じの後にコードがある行・
-# js 系で文脈が閉じないままファイル末尾に達したか、/ を決められないファイルの全行・
-# Go の `// +build` と `//go:build` の直後の空行・`import "C"` の直前のコメント（cgo preamble。CGO）。
+# js 系で文脈を決めきれないファイルの全行・Go の `// +build` と `//go:build` の直後の空行・`import "C"` の直前のコメント（cgo preamble。CGO）。
 # 追わないもの: Ruby・PHP のヒアドキュメント、Java・Kotlin 等の複数行文字列、言語の全文字列形式（trim-verify.sh が要目視にする）。sh・bash の文脈追跡の規則は references/sh-scan.md。
 # パターンは ERE で、小文字化した行に当てる（小文字で書く）。ここが保護語の唯一の定義。rustfmt と coding は指示の形（rustfmt::・rustfmt-・rustfmt_skip・行頭が `#` のコメントの PEP 263 宣言）だけ。
 # 照合は isprot() が行う。doc コメント（///・//!・/** */ とその * 継続行・docstring。`////`・`/***`・`/**/` は doc ではない）の行だけは、バッククォートで囲んだ言及（`// nolint` 等）を外して判定する。
@@ -99,7 +97,7 @@ function cnt(str, d,  t) { t = str; return gsub(d, "", t) }
 function ticks(line) { return cnt(line, "`") }
 # js 系の字句の文脈を行をまたいで追う。規則は references/trim-mode.md の「js 系の文脈追跡」。
 # JK はテンプレートの枠（t 本文・e ${ の式・b 式の中の {）、jc は /* */ の中、jl は直前のトークンから見た次の /
-# （r 正規表現・d 除算・a どちらもあり得る）。a の / は除算と読み、正規表現の読みを jfork() で行末まで走らせて比べる。
+# （r 正規表現・d 除算・a どちらもあり得る〔) } < >〕）。a の / は除算と読み、正規表現の読みを jfork() で行末まで走らせて比べる。
 # alt は別読みの走行（分岐しない）。主の走行は行末で別読みと比べ、枠が分かれれば jbad、jl だけが分かれれば a にする。
 function jlex(line, i, alt,  n, c, d, k, w, t, a) {
   n = length(line)
@@ -142,15 +140,17 @@ function jlex(line, i, alt,  n, c, d, k, w, t, a) {
     if (c == ")") { jl = "a"; continue }
     if (c == "]") { jl = "d"; continue }
     if (c == "\\") { i++; jl = "d"; continue }
-    if (c == "<") { jl = "d"; continue }
+    if (c == "<") { jl = "a"; continue }
     if (c == ">") { jl = ((i > 1 && index("=->", substr(line, i - 1, 1))) || d == "=" || d == ">") ? "r" : "a"; continue }
-    if (c == "!") { jl = (d != "=" && i > 1 && (jwc(substr(line, i - 1, 1)) || index(")]", substr(line, i - 1, 1)))) ? "d" : "r"; continue }
+    # 後置 !（TS の非 null 表明）は直前の式の終わりに付くので jl を変えない。キーワード・演算子の後と、空白の後は前置。
+    if (c == "!") { if (!(d != "=" && i > 1 && jl != "r" && (jwc(substr(line, i - 1, 1)) || index(")]", substr(line, i - 1, 1))))) jl = "r"; continue }
     if ((c == "+" || c == "-") && d == c) { i++; jl = "d"; continue }
-    if (c == ".") { jdot = 1; jl = "r"; continue }
-    if (!jwc(c)) { jl = "r"; continue }
-    for (k = i; k < n && jwc(substr(line, k + 1, 1)); k++) ;
+    if (c == "." && d !~ /[0-9]/) { jdot = 1; jl = "r"; continue }
+    if (!jwc(c) && c != ".") { jl = "r"; continue }
+    # 数値（. 始まりと、1. のような末尾の小数点を含む）は . を語の一部として読む
+    for (k = i; k < n && (jwc(t = substr(line, k + 1, 1)) || (t == "." && c ~ /[.0-9]/)); k++) ;
     a = substr(line, i, k - i + 1); i = k
-    jl = (!w && index(" return typeof instanceof in of new delete void throw case do else yield await ", " " a " ")) ? "r" : "d"
+    jl = (!w && index(" return typeof instanceof in of new delete void throw case do else yield await default extends ", " " a " ")) ? "r" : "d"
   }
   if (alt) return
   for (a = 1; a <= JN; a++) {
