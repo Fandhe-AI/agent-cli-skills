@@ -4,9 +4,9 @@
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { BASHES, SCRIPTS, cleanup, fakeGitFailing, fakeGitRejectingPathspecMagic, git, makeRepo, pathWith, runScript, tmp, write } from './lib/harness.mjs'
+import { BASHES, SCRIPTS, cleanup, fakeGitFailing, findAwks, fakeGitRejectingPathspecMagic, git, makeRepo, pathWith, runScript, tmp, write } from './lib/harness.mjs'
 
 after(cleanup)
 
@@ -652,3 +652,53 @@ for (const bash of BASHES) {
     })
   })
 }
+
+// 実行時に読まれる doc（__doc__・typer・click・clap の印があるファイルの doc の変更は要目視）。awk 実装ごとに終了コードが揃うこと。
+const RT_CASES = [
+  ['argparse の __doc__ を使うモジュール docstring の削除', 'src/a.py',
+    '"""Usage: tool"""\nimport argparse\np = argparse.ArgumentParser(description=__doc__)\n',
+    'import argparse\np = argparse.ArgumentParser(description=__doc__)\n', 3],
+  ['typer のコマンド関数の docstring の削除', 'src/a.py',
+    'import typer\napp = typer.Typer()\n@app.command()\ndef run():\n    """入力を処理する"""\n    return 1\n',
+    'import typer\napp = typer.Typer()\n@app.command()\ndef run():\n    return 1\n', 3],
+  ['typer の docstring の圧縮', 'src/a.py',
+    'import typer\n@app.command()\ndef run():\n    """入力を処理する\n\n    詳細な説明。\n    """\n    return 1\n',
+    'import typer\n@app.command()\ndef run():\n    """入力を処理する"""\n    return 1\n', 3],
+  ['clap derive の /// の削除', 'src/a.rs',
+    'use clap::Parser;\n#[derive(Parser)]\nstruct A {\n    /// 入力ファイル\n    input: String,\n}\n',
+    'use clap::Parser;\n#[derive(Parser)]\nstruct A {\n    input: String,\n}\n', 3],
+  ['対照: 印のない py の docstring の削除', 'src/a.py', 'def f():\n    """説明"""\n    return 1\n', 'def f():\n    return 1\n', 0],
+  ['対照: 印のない rs の /// の削除', 'src/a.rs', '/// 説明\nfn f() {}\n', 'fn f() {}\n', 0],
+  ['対照: 印のある py の # コメントだけの削除', 'src/a.py', 'import typer\n# 補足の説明\nx = 1\n', 'import typer\nx = 1\n', 0],
+  ['対照: __doc__ がコメントの中にしか無い py', 'src/a.py', '# __doc__ を使わない\ndef f():\n    """説明"""\n    return 1\n', '# __doc__ を使わない\ndef f():\n    return 1\n', 0],
+  ['構文 NG が優先される（typer のファイルで docstring だけの本体を消す）', 'src/a.py',
+    'import typer\ndef f():\n    """説明"""\n', 'import typer\ndef f():\n', 1],
+]
+
+for (const bash of BASHES) {
+  describe(`[${bash}] 実行時に読まれる doc`, () => {
+    for (const [name, file, before, changed, status] of RT_CASES) {
+      it(name, () => {
+        const r = verify(bash, { [file]: before }, (root) => write(root, file, changed))
+        assert.equal(r.status, status, r.stdout + r.stderr)
+        if (status === 3) assert.match(r.stdout, /実行時に読まれる doc/)
+      })
+    }
+  })
+}
+
+describe('実行時に読まれる doc: awk 実装ごとに結果が揃う', () => {
+  for (const impl of findAwks().filter((i) => i.bin)) {
+    it(`${impl.name}`, () => {
+      const dir = tmp('cc-awkpath-')
+      symlinkSync(impl.bin, join(dir, 'awk'))
+      const bash = BASHES[BASHES.length - 1]
+      for (const [name, file, before, changed, status] of RT_CASES) {
+        const { root, env } = makeRepo({ [file]: before })
+        write(root, file, changed)
+        const r = runScript(bash, root, { ...env, PATH: `${dir}:${env.PATH}` }, 'trim-verify.sh', ['src'])
+        assert.equal(r.status, status, `${impl.name}: ${name}\n${r.stdout}${r.stderr}`)
+      }
+    })
+  }
+})
