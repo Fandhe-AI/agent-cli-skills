@@ -412,7 +412,7 @@ function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp, po,
       i++; zws = 0; zbw = 0; zcp = 0; zlw = ""; continue
     }
     if (c == " " || c == "\t") { zo = zo c; zws = 1; zbw = 1; continue }
-    # 語頭（空白・演算子の直後）の # はコメント。bash がコメントと読み得る #（[[ ]] の中の ;# や )# 等のメタ文字の直後・
+    # 語頭（空白・演算子の直後）の # はコメント。bash がコメントと読み得る #（[[ ]] と case のパターン部の中の |# や )# 等のメタ文字の直後・
     # $' の後ろの語頭）を文字として読んだ行は zch を立てる。
     cw = zws || po
     if (c == "#" && ((cw && znc) || (!cw && i > 1 && index(";&|()<>", substr(line, i - 1, 1))))) zch = 1
@@ -473,7 +473,9 @@ function shscan(line,  n, i, c, t, j, r, w, nx, pv, pj, pd, kw, ip, nc, pcp, po,
       else if (t == "W" && SW[SN] == "i" && w == "in") SW[SN] = "s"
       else if (t == "W" && w == "esac" && (SW[SN] == "s" || (SW[SN] == "c" && zcp))) shpop()
       else if (t == "K" && SP[SN] == 0 && w == "]]") shpop()
-      else if (zcp && index(" if then do else elif while until ! { time ", " " w " ")) nc = 1
+      else if (zcp && index(" if then do else elif while until ! { time coproc ", " " w " ")) nc = 1
+      # time の後の -p と --（bash 5）はコマンドの位置を保つ。続く [[ を K として読むため、語を time として持ち越す
+      else if (zcp && zlw == "time" && (w == "-p" || w == "--")) { nc = 1; w = "time" }
     }
     zcp = nc; zlw = w
   }

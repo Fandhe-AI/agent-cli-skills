@@ -188,6 +188,7 @@ const OP_HASH_CHAR = [
   ['[[ ]] の =~ の |#', '[[ ab =~ a|#b ]] && cat <<EOF\n# in\nEOF\n', '1:1\n'],
   ['$( ) の閉じの直後の #', 'cat $(:)#x - <<EOF\n# in\nEOF\n', '1:1\n'],
   ['エスケープした ; の直後の #', 'cat - a\\;#x <<EOF\n# in\nEOF\n', '1:1\n'],
+  ...['time -p', 'time --', 'time -p --', 'coproc'].map((k) => [`${k} [[ ]] の =~ の |#`, `${k} [[ ab =~ a|#b ]] && cat <<EOF\n# in\nEOF\n`, '1:1\n']),
 ]
 
 describe('sh の文脈追跡（comment-scan.awk）', () => {

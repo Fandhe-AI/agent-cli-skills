@@ -81,7 +81,7 @@ const SINGLE = [
   () => `case $v in a) echo @( #b) ${SLOT}`,
   // 演算子の直後の #（[[ ]] の外はコメント、=~ の中・語の途中・エスケープの後は文字）と、( が直後に続く予約語
   (w) => `echo ${w()};# ${w()} ${SLOT}`, (w) => `echo ${w()} |# ${SLOT}`, (w) => `: ${w()} &# ${SLOT}`, (w) => `echo a\\;#${w()} ${SLOT}`,
-  () => `(echo a)#c ${SLOT}`, () => `[[ $x =~ a|#b ]] && cat ${SLOT}`,
+  () => `(echo a)#c ${SLOT}`, () => `[[ $x =~ a|#b ]] && cat ${SLOT}`, () => `time -p [[ $x =~ a|#b ]] && cat ${SLOT}`,
   (w) => `case $v in(a) echo ${w()} ${SLOT};; esac`, (w) => `if !(echo ${w()} ${SLOT}); then :; fi`, (w) => `[[(${w()} == a) ]] && echo ${SLOT}`,
   (w) => `if(echo ${w()} ${SLOT}) then :; fi`, (w) => `while(echo ${w()} ${SLOT}) do break; done`,
 ]
