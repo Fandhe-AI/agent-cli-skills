@@ -1393,7 +1393,7 @@ def scan(
     # 倒す（STALE として報告すると乖離を捏造する側に倒れる）。ただし 404 は
     # 「タグそのものが存在しない」という確定的な観測であり、全下流の `@latest`
     # 参照が解決不能になっている状態のため、UNKNOWN ではなく finding として報告する
-    # （PR #389 Bugbot Medium。旧 pin 比較経路でも 404 は finding だった）。
+    # （PR #389 Medium のレビュー指摘。旧 pin 比較経路でも 404 は finding だった）。
     # SHA 固定 wrapper の適合判定（judge_ref）に使う。解決できなければ None のまま
     # にして適合へ倒さない。
     latest_sha: str | None = None
@@ -1410,7 +1410,7 @@ def scan(
         # annotated tag の場合、ref が返す SHA はタグオブジェクトの SHA であり
         # コミット SHA ではない。そのまま main と比較すると恒久的に STALE を誤報
         # するため、git/tags/{sha} で 1 段 peel してコミット SHA へ解決する
-        # （PR #389 Bugbot Medium。move-latest-tag.yml は lightweight tag しか
+        # （PR #389 Medium のレビュー指摘。move-latest-tag.yml は lightweight tag しか
         # 作らないが、手動で annotated tag に置き換えられた場合の誤報を防ぐ）。
         if tag_type == "tag" and _SHA40_RE.match(tag_sha):
             peel_status, peel_body = gh_get_with_status(

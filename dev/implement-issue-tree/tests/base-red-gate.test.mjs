@@ -639,7 +639,7 @@ test('結合: 先に落ちた PR が直った後で、別の PR が同じ名前�
   assert.equal(result.baseRed, null)
 })
 
-// 21 件以上の控え（Bugbot の指摘: 先頭 20 件しか問い合わせなかった。codex の指摘: 1 回 40 件の上限で、3 PR × 20 件の控えの残り 20 件が解けなかった）。
+// 21 件以上の控え（レビューの指摘: 先頭 20 件しか問い合わせなかった。codex の指摘: 1 回 40 件の上限で、3 PR × 20 件の控えの残り 20 件が解けなかった）。
 // 1 PR の封筒は 20 件までなので、互いに素な名前を複数の PR に返させる。再観測は base の観測 1 回で控えの全部を判定する
 const cname = (i) => `c${String(i).padStart(2, '0')}`
 const range = (from, to) => Array.from({ length: to - from }, (_, i) => cname(from + i))

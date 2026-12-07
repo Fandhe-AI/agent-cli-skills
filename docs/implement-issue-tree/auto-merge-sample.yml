@@ -52,7 +52,7 @@
 #         required_review_thread_resolution で判定し、無効・取得不能なら arm しない）
 #     G6. 下記 REQUIRED_EXTERNAL_CHECKS に列挙した外部レビュー App の「check context 名 +
 #         App ID」の組が、**すべて required status checks に App 束縛付きで含まれる**こと
-#         （PR #207 codex ラウンド4 P1 / ラウンド5 P1 + Bugbot Medium 対応。context 名の
+#         （PR #207 codex ラウンド4 P1 / ラウンド5 P1 対応。context 名の
 #         存在だけでは、同名 check を別 App や same-repo の Actions workflow が作成して
 #         偽装できるため、classic は `.checks[].app_id`、ruleset は `integration_id` との
 #         組を完全一致で検証する。App 束縛のない legacy `contexts` エントリや app_id /
@@ -64,14 +64,14 @@
 #         ため、G1〜G3 が true でも人間承認なしの即時マージが成立し得る。ruleset 詳細の
 #         取得・解析に失敗した場合も arm しない）。
 #         ruleset 詳細の取得先は、実効ルール（GET /rules/branches/{branch}）各要素の
-#         ruleset_source_type でルーティングする（消費リポ Bugbot High 対応）:
+#         ruleset_source_type でルーティングする（消費リポ High のレビュー指摘対応）:
 #         Repository → GET /repos/{owner}/{repo}/rulesets/{id}、
 #         Organization → GET /orgs/{org}/rulesets/{id}。org 継承 ruleset の ID を
 #         repo 側エンドポイントで引くと 404 になるため、repo 側のみの実装では
 #         org ruleset 適用ブランチが恒久的に検証不能（= 一切 arm されない）だった。
 #         未知のソース種別は列挙不完全として arm しない（fail-closed）。
 #         ruleset 詳細の bypass_actors は Administration: read 権限がないと応答に
-#         含まれず、workflow の GITHUB_TOKEN では取得できない（PR #207 Bugbot High 対応。
+#         含まれず、workflow の GITHUB_TOKEN では取得できない（PR #207 High のレビュー指摘対応。
 #         GITHUB_TOKEN のままでは推奨構成の ruleset 保護下で G4 が常に検証不能となり
 #         一切 arm されない）。そのため G4 の詳細取得**のみ**、Administration: read を
 #         持つ専用 token `secrets.AUTOMERGE_RULESET_TOKEN` で行う（下記「前提」3 参照）。
@@ -81,7 +81,7 @@
 #         token を要求するのは ruleset 由来の実効ルールが 1 件以上あるときのみ:
 #         ベースブランチに適用される ruleset が 0 件（classic branch protection のみで
 #         G1〜G3 充足）の場合、G4 は検証対象なしとして token 不要で通過する
-#         （PR #207 Bugbot Medium 対応）。ただし実効ルール API の取得自体に失敗した場合は
+#         （PR #207 Medium のレビュー指摘対応）。ただし実効ルール API の取得自体に失敗した場合は
 #         「0 件」と区別して arm しない。ruleset が 1 件以上あるのに secret 未構成（空）の
 #         場合も G4 を検証不能とみなし arm しない（いずれも fail-closed）
 #     G7. classic branch protection を認可入力に採用する場合、enforce_admins が有効で、
@@ -92,7 +92,7 @@
 #           非 author 承認なしの即時マージが成立し得る。実 API 仕様
 #           （GET /repos/{owner}/{repo}/branches/{branch}/protection）では、未設定の表現が
 #           「キー自体が応答に含まれない」または「キーはあるが値が null」の 2 形態を取る
-#           （消費リポ Bugbot High 対応: restrictions は未設定時に `"restrictions": null` を
+#           （消費リポ High のレビュー指摘対応: restrictions は未設定時に `"restrictions": null` を
 #           返すのが正常応答であり、null を unsafe 扱いすると classic-only リポで classic が
 #           常に {} へ落ち、G1〜G6 が恒久 fail する）。そのため
 #           「キー欠落または null = 未設定（安全・通過）」「object 型 = 中の
@@ -160,7 +160,7 @@
 #   - PR 由来の値は実行契機に関与しない（schedule / workflow_dispatch のみ。イベント payload に
 #     PR は存在しない）。判定に使う PR 情報はすべて run 内で gh の JSON 出力から jq で取り出し、
 #     シェルへ渡すのは PR 番号（整数検証済み）・ブランチ名（正規表現一致確認済み）・
-#     base ブランチ名（gh api パスへは jq の @uri で URL エンコードして展開。Bugbot Medium
+#     base ブランチ名（gh api パスへは jq の @uri で URL エンコードして展開。Medium のレビュー指摘
 #     対応: release/1.0 等の `/` 入りブランチ名を生のままパスへ埋め込むと 404 になり、
 #     fail-closed により本来 arm 可能な PR が永遠に arm されない）のみ。PR タイトル・本文・
 #     コメント等の未信頼テキストはシェルコマンドとして一切展開せず、`gh pr view --json body
@@ -172,7 +172,7 @@
 #
 # permissions は arm に必要な最小構成（pull-requests: write は auto-merge の有効化、
 # contents: write はマージ実行権限として enablePullRequestAutoMerge / マージコミット作成に
-# 必要 — PR #208 Bugbot High 対応: contents を read に落とすと arm が常に権限エラーで
+# 必要 — PR #208 High のレビュー指摘対応: contents を read に落とすと arm が常に権限エラーで
 # 失敗し、スイープは per-PR skip として green 終了するため auto-merge が黙って一切
 # 成立しなくなる。checkout・push は行わないため、これ以上は要求しない）。
 # AUTOMERGE_RULESET_TOKEN には write 権限を一切要求しない
@@ -264,7 +264,7 @@ jobs:
           # --- 対象 PR の列挙（--paginate で全ページ列挙 + author 完全一致 + draft 除外）---
           # gh pr list --limit N は固定上限を超えた分が恒久的に漏れる（PR #208 codex P2）ため、
           # REST API を --paginate で全件列挙し、author（user.login）の完全一致で選別する。
-          # gh api の --slurp は --jq と併用できない（PR #208 Bugbot High 対応。併用すると
+          # gh api の --slurp は --jq と併用できない（PR #208 High のレビュー指摘対応。併用すると
           # コマンド自体がエラーになり列挙が常に失敗 = 全 PR が黙って fail-closed skip に
           # なる）ため、取得（gh api --slurp）と整形（jq）を分離する。
           # 列挙・整形いずれの失敗もスイープ全体を fail-closed skip（何も arm しない）。
@@ -316,7 +316,7 @@ jobs:
               continue
             fi
             # base ブランチ名は gh api の URL パスへ入れるため @uri で URL エンコードする
-            # （Bugbot Medium 対応: release/1.0 等の `/` 入りブランチ名を生のまま展開すると
+            # （Medium のレビュー指摘対応: release/1.0 等の `/` 入りブランチ名を生のまま展開すると
             # 404 → fail-closed で永遠に arm されない）。
             base_enc=$(jq -rn --arg s "$BASE_REF" '$s | @uri')
             # --- 認可ゲート: base ブランチの branch protection / ruleset を実測検証 ---
@@ -346,7 +346,7 @@ jobs:
             #   enforce_admins が有効でも PR レビュー要件を明示的に迂回できる
             # - restrictions: 登録 actor に直接 push 経路を与える構成を安全側で除外
             # 実 API 仕様では未設定の表現が「キー欠落」と「キーありで値 null」の 2 形態
-            # （restrictions は未設定時に null を返すのが正常応答 — 消費リポ Bugbot High
+            # （restrictions は未設定時に null を返すのが正常応答 — 消費リポ High のレビュー指摘
             # 対応。null を unsafe 扱いすると classic-only リポで G1〜G6 が恒久 fail）。
             # キー欠落・null = 未設定として通過。object 型は users/teams/apps がすべて
             # 配列型かつ空の場合のみ通過し、非 object・非配列・要素ありは不採用
@@ -474,7 +474,7 @@ jobs:
             # 0 件という不整合がなく、実効ルール API の取得自体が成功していること）を検証
             # する。ID 欠落・非数値・未知ソース種別・件数不整合・取得失敗・解析失敗はすべて
             # arm しない側へ倒す（fail-closed）。
-            # ソース種別のルーティング（消費リポ Bugbot High 対応）: 実効ルール
+            # ソース種別のルーティング（消費リポ High のレビュー指摘対応）: 実効ルール
             # （GET /rules/branches/{branch}）の各要素は `ruleset_source_type`
             # （Repository / Organization）を持ち、org 継承 ruleset の ID を
             # repos/{owner}/{repo}/rulesets/{id} で引くと 404 になる（org レベル ruleset は
@@ -504,7 +504,7 @@ jobs:
             g4_ok=true
             if [ "$rules_total" -eq 0 ]; then
               # ruleset 0 件（classic branch protection のみで G1〜G3 充足）なら G4 は
-              # 検証対象なし = 空充足。RULESET_TOKEN を要求しない（PR #207 Bugbot Medium
+              # 検証対象なし = 空充足。RULESET_TOKEN を要求しない（PR #207 Medium のレビュー指摘
               # 対応。列挙の完全性検証を通過済みなので「取得失敗による見かけの 0 件」は
               # ここに来ない）。
               echo "G4 PR #${PR_NUMBER}: no rulesets apply to base '${BASE_REF}'" \

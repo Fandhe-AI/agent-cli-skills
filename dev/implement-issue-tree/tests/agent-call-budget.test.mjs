@@ -416,7 +416,7 @@ test('結合: 未完了ノードが多く limit が下限に近いときも、�
 })
 
 // ---------------------------------------------------------------------------
-// Bugbot 指摘の是正（Issue #592 の followup）
+// レビュー指摘の是正（Issue #592 の followup）
 // ---------------------------------------------------------------------------
 
 // agentCallLimit を掃引して、予算ゲートが実際に効いた（新規着手停止のログが出た）ランだけを検査対象にする。
@@ -436,7 +436,7 @@ const EXTRA_WORKTREES = [
 ]
 const MANY = Array.from({ length: 1000 }, (_, i) => 2 + i)
 
-test('結合: 残置 worktree 上限の新規着手抑止があるとき、予算の not-started note で本当の理由を上書きしない (Bugbot A)', async () => {
+test('結合: 残置 worktree 上限の新規着手抑止があるとき、予算の not-started note で本当の理由を上書きしない (レビュー指摘 A)', async () => {
   // 1,000 件のツリーは開始処理だけで約 35 回使う（ループ開始時点の使用量。最初の保留ログの「使用 N」で実測。依存宣言のチャンク分）ため、下限付近の limit では最初の候補から予算で止まる。
   const hit = await sweepLimits([81, 90, 100], (limit) => runScript({
     args: { ...BASE_ARGS, maxResidualWorktrees: 1, agentCallLimit: limit },
@@ -453,7 +453,7 @@ test('結合: 残置 worktree 上限の新規着手抑止があるとき、予�
 })
 
 // ---------------------------------------------------------------------------
-// 予算枯渇は「ループ前」ではなく「ランの終了時点」で判定する（#596 の Bugbot 指摘 3 件）
+// 予算枯渇は「ループ前」ではなく「ランの終了時点」で判定する（#596 のレビュー指摘 3 件）
 // ---------------------------------------------------------------------------
 // ループ前の検査は、ループ中にしか分からない着手可否（monitoring 再開の worktree ゲート、ラン中に ready に
 // なる前提解消後のノード）を断定して throw していた。終了時に「このランで 1 件も着手せず（starts === 0）、
@@ -544,7 +544,7 @@ function assertBudgetFragment(note, limit, where) {
 }
 const planned = (run, n) => run.calls.some((c) => c.opts.label.startsWith(`plan:#${n}`))
 
-test('結合: 開始処理で予算を使い切り最初の 1 件も着手できなくても throw せず、starved と観測値を返し、保存される note も保留時の観測値を報告する (Bugbot D → 終了時判定)', async () => {
+test('結合: 開始処理で予算を使い切り最初の 1 件も着手できなくても throw せず、starved と観測値を返し、保存される note も保留時の観測値を報告する (レビュー指摘 D → 終了時判定)', async () => {
   const { result, calls, logs } = await runScript({ args: { ...BASE_ARGS, agentCallLimit: 81 }, leaves: MANY })
   const a = result.agentBudget
   assert.equal(a.starved, true)
@@ -601,7 +601,7 @@ test('結合: 状態 3000 件では終了時の照合の予備（58）を新規�
   assert.equal(below.result.agentBudget.starts, 0, `limit ${a.neededLimit - 1}（N - 1）では着手しない`)
 })
 
-test('結合: 開始処理が小さいツリーでは starved にならず従来どおり着手する (Bugbot D 対照)', async () => {
+test('結合: 開始処理が小さいツリーでは starved にならず従来どおり着手する (レビュー指摘 D 対照)', async () => {
   const { result, calls } = await runScript({ args: { ...BASE_ARGS, agentCallLimit: 81 }, leaves: LEAVES })
   assert.ok(calls.some((c) => c.opts.label.startsWith('plan:#')))
   assert.equal(result.agentBudget.starved, false)
@@ -624,7 +624,7 @@ const deferredResumeRuns = async () => {
   return hits
 }
 
-test('結合: 中断した monitor ノードの終了ログは再開可否を断定せず、同じノードの note・集計ログと矛盾しない (Bugbot Low 指摘)', async () => {
+test('結合: 中断した monitor ノードの終了ログは再開可否を断定せず、同じノードの note・集計ログと矛盾しない (Low のレビュー指摘)', async () => {
   const hits = await deferredResumeRuns()
   assert.ok(hits.length > 0, '再開が defer されて中断として残るランが 1 つ以上ある')
   for (const { limit, result, logs } of hits) {
@@ -638,7 +638,7 @@ test('結合: 中断した monitor ノードの終了ログは再開可否を断
   }
 })
 
-test('結合: 予算に収まる monitoring 再開が worktree ゲートで defer されて 1 件も着手しないランも throw せず starved になる (Bugbot 指摘 1)', async () => {
+test('結合: 予算に収まる monitoring 再開が worktree ゲートで defer されて 1 件も着手しないランも throw せず starved になる (レビュー指摘 1)', async () => {
   const hits = await deferredResumeRuns()
   assert.ok(hits.length > 0, '再開は予算を通って worktree ゲートで defer され、実装は予算で保留されるランが 1 つ以上ある')
   for (const { limit, result, calls, logs } of hits) {
@@ -658,7 +658,7 @@ test('結合: 予算に収まる monitoring 再開が worktree ゲートで defe
   }
 })
 
-test('結合: ラン中に ready になった安価な verify-close は、開始時に実装が予算で保留されていても着手できる（ループ前で止まらない）(Bugbot 指摘 2)', async () => {
+test('結合: ラン中に ready になった安価な verify-close は、開始時に実装が予算で保留されていても着手できる（ループ前で止まらない）(レビュー指摘 2)', async () => {
   // 実装（50）は収まらず verify-close（6 + 20 = 26）は収まる残りになる limit だけを検査対象にする（掃引。空振りは失敗）。
   // 必要量には終了時の照合の予備（ツリーの大きさで決まる。PR #810）が加わるので、その分だけ掃引の範囲をずらす。
   const mk = (limit) => ({ args: { ...BASE_ARGS, agentCallLimit: limit }, tree: budgetTree({ ready: [3, 4, 5] }), saved: { 11: mergedNoResume }, override: closedProbe })
@@ -843,19 +843,19 @@ test('単体: ループ前に着手可否を断定して throw する検査を�
   assert.ok(!/agentBudgetHold\(/.test(driverPart.slice(0, loopStart)), 'ループより前に agentBudgetHold の判定を置かない')
 })
 
-test('結合: 予算だけが理由の未着手は、予算で保留した事実を報告する (Bugbot A 対照)', async () => {
+test('結合: 予算だけが理由の未着手は、予算で保留した事実を報告する (レビュー指摘 A 対照)', async () => {
   const { result, logs } = await runScript({ args: { ...BASE_ARGS, agentCallLimit: 120 }, leaves: LEAVES })
   assert.ok(logs.some((l) => l.includes('新規着手を停止する')))
   assert.equal(result.agentBudget.starved, false, '1 件以上着手したランは starved ではない')
   const notes = result.done.filter((d) => d.status === 'not-started' && d.issue !== 1).map((d) => d.note)
   assert.ok(notes.length > 0 && notes.every(soleBudget), notes[0])
-  for (const t of notes) assertBudgetFragment(t, 120, 'Bugbot A 対照')
+  for (const t of notes) assertBudgetFragment(t, 120, 'レビュー指摘 A 対照')
   // chunks 項は required に入っている（first ではない）ので二重に足さない: N = 保留時の使用 + 30 × 実行中 + 実装の目安 + 予備 + chunks 項（未完了 9 件 → 1）。
   for (const t of notes) assert.equal((heldN(t) - heldUsed(t) - AGENT_CALLS_PER_ISSUE.implement - AGENT_CALLS_TERMINAL_BASE - 1) % AGENT_CALLS_PER_ISSUE.implement, 0, `N - 使用 = 30k + 51: ${t}`)
-  assertStarvedConsistent(result, 'Bugbot A 対照', logs)
+  assertStarvedConsistent(result, 'レビュー指摘 A 対照', logs)
 })
 
-test('結合: halt しているとき、予算の not-started note で halt の理由を上書きしない (Bugbot A)', async () => {
+test('結合: halt しているとき、予算の not-started note で halt の理由を上書きしない (レビュー指摘 A)', async () => {
   const hit = await sweepLimits([81, 90, 100, 110, 120, 130, 140, 160, 200], (limit) => runScript({
     args: { ...BASE_ARGS, parallel: 3, agentCallLimit: limit },
     leaves: LEAVES,
@@ -1014,7 +1014,7 @@ test('単体: 名前付きの行 — #600（ゲートで defer → 予算保留 
   // #598 指摘 3: ゲート理由 + 予算保留。ゲートは前回の評価で、予算だけが理由とは扱わない。
   const n598c = stopNote({ ...base, resume: true, gate: GATE, held: HELDS.normal }, ctx)
   assert.ok(n598c.includes('前回の評価') && n598c.includes(BUDGET_MARK) && !soleBudget(n598c), n598c)
-  // #596 の Bugbot A: ラッチ + 予算保留の新規着手は、ラッチの理由を残しつつ予算も併記する。
+  // #596 のレビュー指摘 A: ラッチ + 予算保留の新規着手は、ラッチの理由を残しつつ予算も併記する。
   const nA = stopNote({ ...base, latch: LATCH, held: HELDS.normal }, ctx)
   assert.match(nA, /^残置 worktree 上限ゲートにより新規着手を抑止（理由: LATCH_REASON_X）。エージェント呼び出し数の予算不足で保留/, nA)
   // #597: 再開はラッチの対象外。ラッチが立っていても、予算で保留した再開は予算だけが理由。
@@ -1294,7 +1294,7 @@ test('結合: 前提ノードが予算保留で再開できないとき、前提
   assertStarvedConsistent(result, '前提待ちの再開', logs)
 })
 
-test('結合: 未決着の前提と失敗済みの前提を両方持つ再開は、失敗済みの前提を「待機」と書かず、完了していない事実として書く (Issue #600 追加是正。上流 Bugbot の指摘)', async () => {
+test('結合: 未決着の前提と失敗済みの前提を両方持つ再開は、失敗済みの前提を「待機」と書かず、完了していない事実として書く (Issue #600 追加是正。上流のレビュー指摘)', async () => {
   // 保存済み monitoring の #4 は #2（未決着。開始処理で使い切った残りでは予算保留）と #3（保存済みの merged だが再開情報なしで failedSet 入り）に依存する。
   // 別の未決着の依存で 'wait' に留まるため、失敗済みの #3 も unmet に入る。以前は両方を「未完了のため待機」と書いていた。
   const tree = budgetTree({ ready: [2, 3, 4], pad: 1600 }).map((nd) => (nd.number === 4 ? { ...nd, dependsOn: [2, 3] } : nd))

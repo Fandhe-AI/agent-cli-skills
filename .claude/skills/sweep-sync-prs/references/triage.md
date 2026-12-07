@@ -6,14 +6,6 @@ resolve・`--auto` の武装・手動マージ・`gh pr close` は、いずれ�
 
 **submodule 更新 PR（`subPrs`）は、どの類型の症状でも先に「submodule 更新 PR」節の事前確認を通す。** 他の類型の手順（武装・`gh pr update-branch`・手動マージ・bypass でのマージなど）は gitlink を比べないため、「PR が新しい」と判定されたものだけが進める。重複・後退・判定不能のものは進めない。
 
-## Bugbot 未起動・対象外(契約終了・使わない)
-
-- Cursor Bugbot は 2026-12-07 に契約が終了した。全リポの ruleset の required から外してあり、以後の PR には Bugbot の check もレビューも付かない。
-- required のチェックが Expected のまま固まるときは「古い base・required check の固着」を見る。差分が大きい PR のレビュー対象外（`TOO_LARGE_TO_REVIEW`）の類型も、Bugbot 由来のため起きない。
-- 過去の事例（実績として残す）:
-  - 2026-08-17 に `@cursor review` が効かず `bugbot run` で起動した。
-  - 2026-11-02 から、未起動の Bugbot には PR コメントの `@cursor review` を投稿していた（承認不要の操作）。
-
 ## 手動 run 待ち
 
 - 見分け方: オーナーの workflow_dispatch が in_progress、または直後に後続 PR ができた。
@@ -53,9 +45,8 @@ resolve・`--auto` の武装・手動マージ・`gh pr close` は、いずれ�
 4. 実在するバグなら、`SKILL.md` Step 3 の「上流修正の順序」に従う。配布後に残ったスレッドも、修正が新しい HEAD に入っていることを確かめてから承認一覧に載せる。
    - 事例: 2026-11-02 に skipLabels の「空出力で fail-closed」という High 指摘を、`printf '%s\n' "" | jq -s` が `[]`・rc=0 になると示して resolve し、3 件がマージされた。この日は承認ゲートを通さずに resolve したが、現行の手順は上のとおりゲートつきである。
    - → 判断基準: 指摘が jq・shell の挙動なら、実フィルタでの再現結果を引用できるときだけ誤検出と判定する。resolve には承認を取る。
-   - 事例: 2026-12-04、上流修正（#1048）を再配布したら、team-hub #1894 の PROT スレッドを Bugbot が自分で resolve し、auto-merge まで進んだ。
+   - 事例: 2026-12-04、上流修正（#1048）を再配布したら、team-hub #1894 の PROT スレッドをレビューの bot が自分で resolve し、auto-merge まで進んだ。
      - → 判断基準: 再配布後は新 HEAD に対するレビューの完了を待ち、自己 resolve されたものは承認一覧に載せない。
-     - 注記: Bugbot は 2026-12-07 に契約が終了した。以後のレビューは ai-review が出すので、この事例の「Bugbot」は HEAD に対するチェック（gate があるリポでは gate）に読み替えて待つ。
    - 事例: 同日、再配布後の HEAD に、別の行への新しいスレッドが付いた（agent-specialist-skills #446 の ishist）。
      - → 判断基準: 再配布のたびにスレッドを取り直し、新しいスレッドは新しい巡として数える。
 

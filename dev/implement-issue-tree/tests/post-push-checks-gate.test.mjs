@@ -151,7 +151,7 @@ test('postPushChecksInstruction: 未確定・観測不能を CONFLICTING へ倒�
   assert.throws(() => postPushChecksInstruction(123, 'a;b'), /branch/, '不正なブランチ名はコマンドへ埋め込まない')
 })
 
-// PR #480 の codex P1 / Bugbot Medium 回帰テスト: 「チェック総数」を check-run の total_count
+// PR #480 の codex P1 回帰テスト: 「チェック総数」を check-run の total_count
 // だけで数えると、check-run を作らず commit status のみを発行する CI を使うリポジトリで、
 // 正常なチェックが存在するのに 0 件と誤判定して 3e（blocked）や base 取り込みへ回してしまう。
 // gh pr checks / merge-exec の集計（gh 公式実装 pkg/cmd/pr/checks/aggregate.go）と同じく
@@ -375,7 +375,7 @@ test('駆動部: push 直後の観測値は状態ファイルへ永続化され�
 // ---------------------------------------------------------------------------
 // (5) 返却リスト（出力契約）の列挙漏れ
 // ---------------------------------------------------------------------------
-// 下流同期 PR（Fandhe-AI/fandhe-ai#1536）への Bugbot Medium 指摘の回帰テスト: 返却リストを
+// 下流同期 PR（Fandhe-AI/fandhe-ai#1536）への Medium のレビュー指摘の回帰テスト: 返却リストを
 // 出力契約として扱うエージェントは、そこに列挙されていないフィールドを返さない。fixPrompt の
 // 返却行が checksStarted・mergeableAfterPush を欠くと、push 後に pendingPushConflict が立たず
 // コンフリクト中の PR で monitor ラウンドを 1 回空費する。

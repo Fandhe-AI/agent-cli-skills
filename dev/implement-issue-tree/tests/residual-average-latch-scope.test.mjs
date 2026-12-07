@@ -1,15 +1,15 @@
 // 残置 worktree バイト軸の平均算出・未検証 implement エントリの帰属解決・空き容量 latch の
-// 適用範囲に関する回帰テスト（PR #467/#468 に対する Bugbot / codex-review 指摘への対応）。
+// 適用範囲に関する回帰テスト（PR #467/#468 に対する codex-review 指摘への対応）。
 //
 // 固定する契約:
 //   1. computeAveragePerWorktreeBytes — 1 worktree あたりの平均バイト数の分母は「送ったパス数
-//      − 欠落数」に限る（Bugbot Medium: 並行 cleanup で消えたパスを分母へ残すと平均が希釈され、
+//      − 欠落数」に限る（Medium のレビュー指摘: 並行 cleanup で消えたパスを分母へ残すと平均が希釈され、
 //      実ディスク空き容量ゲートの予約量が過小になる fail-open）。
 //   2. resolveUnverifiedImplementPaths — 未検証 implement エントリを物理一覧へ一意に帰属できた
 //      場合のみ測定対象へ含め、曖昧・不在なら解決不能として返す（codex P1: 既知パスの部分集合
 //      だけで平均を更新すると、パス未取得の大きな worktree の実サイズが見積りへ反映されない）。
 //   3. shouldSkipForNewStartSuppressed — 空き容量起因の latch（implementOnly: true）は worktree
-//      を作らない verify-close を止めない（Bugbot Medium）。件数軸・バイト軸の latch は従来どおり
+//      を作らない verify-close を止めない（Medium のレビュー指摘）。件数軸・バイト軸の latch は従来どおり
 //      全 kind を止める。
 //
 // 読み込み方式は free-disk-gate.test.mjs / residual-byte-fallback.test.mjs と同一:
@@ -62,7 +62,7 @@ const {
   ORPHAN_BYTES_SCHEMA,
 } = mod
 
-// --- 1. 平均算出の分母（Bugbot Medium: 欠落パスによる希釈）---
+// --- 1. 平均算出の分母（Medium のレビュー指摘: 欠落パスによる希釈）---
 
 test('computeAveragePerWorktreeBytes: 欠落なしなら送ったパス数で割る', () => {
   assert.equal(
@@ -230,7 +230,7 @@ test('resolveUnverifiedImplementPaths: 物理一覧が未取得（null）なら�
   assert.deepEqual(r.unresolvedIssues, [100, 200])
 })
 
-test('resolveUnverifiedImplementPaths: 独立カウントと一覧件数が不一致なら候補が一意でも全件解決不能とする（一覧転記脱落の疑いを fail-closed で扱う。Issue #475 4 巡目 Bugbot Medium）', () => {
+test('resolveUnverifiedImplementPaths: 独立カウントと一覧件数が不一致なら候補が一意でも全件解決不能とする（一覧転記脱落の疑いを fail-closed で扱う。Issue #475 4 巡目 Medium のレビュー指摘）', () => {
   const r = resolveUnverifiedImplementPaths({
     issues: [100],
     physicalEntries: PHYSICAL, // 本来なら wt-100 が一意候補
@@ -301,7 +301,7 @@ test('listUnverifiedImplementIssues: 同一イシューに検証済みパスが�
   assert.deepEqual(listUnverifiedImplementIssues(entries), [])
 })
 
-test('listUnverifiedImplementIssues: 削除確認済みの検証済みパスを持つイシューも解決対象から外す（Bugbot Medium「Removed path breaks implement resolution」）', () => {
+test('listUnverifiedImplementIssues: 削除確認済みの検証済みパスを持つイシューも解決対象から外す（Medium のレビュー指摘「Removed path breaks implement resolution」）', () => {
   // マージ後 cleanup の典型形。呼び出し側は confirmedRemovedPaths のエントリを落とさずに渡すため、
   // 「同一イシューに検証済みパスがあれば重複記録」の規則がそのまま効き、実体の無い worktree の
   // 候補を探して恒久 latch する経路に入らない。
@@ -317,7 +317,7 @@ test('listUnverifiedImplementIssues: 検証不可プレースホルダも未検�
   assert.deepEqual(listUnverifiedImplementIssues(entries), [300])
 })
 
-// --- 3. 空き容量 latch の適用範囲（Bugbot Medium）---
+// --- 3. 空き容量 latch の適用範囲（Medium のレビュー指摘）---
 
 test('shouldSkipForNewStartSuppressed: latch なしなら skip しない', () => {
   assert.equal(shouldSkipForNewStartSuppressed(null, 'implement'), false)
@@ -336,7 +336,7 @@ test('shouldSkipForNewStartSuppressed: 件数軸・バイト軸の latch は全 
   assert.equal(shouldSkipForNewStartSuppressed(latch, 'verify-close'), true)
 })
 
-// --- 4. latch の昇格規則（Bugbot Medium「Weaker latch blocks stricter fail-closed」）---
+// --- 4. latch の昇格規則（Medium のレビュー指摘「Weaker latch blocks stricter fail-closed」）---
 
 test('escalateNewStartSuppressed: 未設定なら新しい latch を採用する', () => {
   const next = { reason: '件数上限超過' }
@@ -379,7 +379,7 @@ test('escalateNewStartSuppressed: 昇格後の latch は verify-close も止め�
   assert.equal(shouldSkipForNewStartSuppressed(escalated.latch, 'implement'), true)
 })
 
-// --- 5. ラン開始時の測定失敗の帰属（Bugbot Medium「df failure poisons residual observation」）---
+// --- 5. ラン開始時の測定失敗の帰属（Medium のレビュー指摘「df failure poisons residual observation」）---
 
 test('classifyStartMeasurementFailure: 全測定成功なら none', () => {
   assert.equal(classifyStartMeasurementFailure({ mainKib: 100, kib: 200, freeDiskKib: 300 }), 'none')
@@ -427,7 +427,7 @@ test('容量予約見積り・空き容量起因の latch は 6 箇所すべて�
   assert.equal(occurrences.length, 6, `implementOnly: true の設定箇所は 6 箇所であること（実測 ${occurrences.length}）`)
 })
 
-test('rawPerWorktreeByteReserve を更新できない 2 経路は implement 限定 latch にする（verify-close を止めない。Bugbot Medium「Reserve update failures stop verify-close」）', () => {
+test('rawPerWorktreeByteReserve を更新できない 2 経路は implement 限定 latch にする（verify-close を止めない。Medium のレビュー指摘「Reserve update failures stop verify-close」）', () => {
   const fnStart = source.indexOf('async function remeasureResidualBytesNow()')
   const fnEnd = source.indexOf('async function remeasureFreeDiskNow()', fnStart)
   assert.ok(fnStart >= 0 && fnEnd > fnStart)
@@ -480,7 +480,7 @@ test('remeasureResidualBytesNow: 予約更新失敗の 2 経路より前に容�
   )
 })
 
-test('未検証 implement の帰属解決は解決直前に物理一覧を取り直す（入口のスナップショットを使い回さない。Bugbot Medium「Stale scan latches unverified implements」）', () => {
+test('未検証 implement の帰属解決は解決直前に物理一覧を取り直す（入口のスナップショットを使い回さない。Medium のレビュー指摘「Stale scan latches unverified implements」）', () => {
   const fnStart = source.indexOf('async function remeasureResidualBytesNow()')
   const fnEnd = source.indexOf('async function remeasureFreeDiskNow()', fnStart)
   const fnBody = source.slice(fnStart, fnEnd)
@@ -490,7 +490,7 @@ test('未検証 implement の帰属解決は解決直前に物理一覧を取り
   const block = fnBody.slice(blockStart, blockEnd)
   // 解決直前の再スキャン結果を渡すこと（入口の physicalEntries を渡さない）。独立レコードカウント
   // （countWorktreeRecords）も同一タイミングで取得し、一覧との照合（fail-closed）に使う
-  // （Issue #475 4 巡目 Bugbot Medium）。
+  // （Issue #475 4 巡目 Medium のレビュー指摘）。
   assert.match(
     block,
     /const \[freshEntries, freshIndependentCount\] = await observeWorktreeList\(\)/,
@@ -507,7 +507,7 @@ test('未検証 implement の帰属解決は解決直前に物理一覧を取り
 
 test('latch の設定は必ず latchNewStartSuppressed 経由で行う（直書き代入・生ガードが残っていない）', () => {
   // 直書き代入が 1 箇所でも残ると、そこだけ昇格規則を通らず「弱い latch が強い latch を
-  // ブロックする」バグ（Bugbot Medium）が再発する。宣言（let newStartSuppressed = null）以外の
+  // ブロックする」バグ（Medium のレビュー指摘）が再発する。宣言（let newStartSuppressed = null）以外の
   // 代入と、`if (!newStartSuppressed)` ガードの直書きが無いことを固定する。
   // 例外は宣言（let ... = null）と latchNewStartSuppressed 内の唯一の代入（outcome.latch）のみ。
   const assignments = source.match(/(?<!let )newStartSuppressed = (?!null|outcome\.latch)/g) ?? []
@@ -540,7 +540,7 @@ test('ラン開始時ゲート: df 単独失敗は implementOnly latch・du 側�
   // バイト軸の観測確定（residualBytesObserved）は df 失敗でも巻き戻さない。
   assert.ok(gateBody.indexOf('residualBytesObserved = true') < freeDiskBranchStart)
 
-  // 開始時の 1 worktree あたり平均も欠落パスを分母から差し引く（Bugbot Low 指摘）。
+  // 開始時の 1 worktree あたり平均も欠落パスを分母から差し引く（Low のレビュー指摘）。
   assert.match(gateBody, /computeAveragePerWorktreeBytes\(\{\n\s*kib,\n\s*sentCount: verifiedResidualPaths\.length,\n\s*missing: residualMeasured\.missing,/)
 })
 

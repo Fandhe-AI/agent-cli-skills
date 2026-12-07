@@ -407,7 +407,7 @@ test('駆動部: merge-loop-rescan の境界マーカー対の出現回数が変
 })
 
 // ---------------------------------------------------------------------------
-// isValidRepoSlug（Bugbot Medium・PR #443・thread PRRT_kwDORuXFg86ca6Y_ の回帰）: repo セグメント
+// isValidRepoSlug（Medium のレビュー指摘・PR #443・thread PRRT_kwDORuXFg86ca6Y_ の回帰）: repo セグメント
 // が先頭 `.` を許可し（`org/.github` のような実在の正当な名前）、`.`/`..` という特殊パス名のみ
 // 除外すること。owner セグメントは英数字とハイフンのみ・先頭末尾ハイフン不可・39 文字以内。
 // ---------------------------------------------------------------------------
@@ -494,7 +494,7 @@ test('expectedRepo は repoArg（args.repo 由来のホスト検証済み値）�
 
 // ---------------------------------------------------------------------------
 // 駆動部: expectedRepo 未確定時は baseMergePrompt を起動せず blocked + quality へ直接終端する
-// （Bugbot High・PR #443・thread PRRT_kwDORuXFg86ca6Y1 の回帰）。cap 到達到達分岐と同じ
+// （High のレビュー指摘・PR #443・thread PRRT_kwDORuXFg86ca6Y1 の回帰）。cap 到達到達分岐と同じ
 // 「回復可能な CONFLICTING」クラスとして扱い、routingError 経由の 'unrecoverable'（'failed' へ
 // 倒れ halt カウント対象になる）を一切通らないことを固定する。
 // ---------------------------------------------------------------------------

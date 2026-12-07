@@ -1340,7 +1340,7 @@ test('(E3) 閉じないバッククォートを含む本文は中止する', () 
 const KEEP = '### Phase 1: 退避済み'
 const ESC = `<details><summary>退避</summary>\n\n${KEEP}\n\nKEEP-BODY\n\n</details>`
 
-// レビュー指摘 1（Bugbot High）: 閉じないバッククォートで行の残りを読み飛ばすと、その中の --> も読み飛ばして後続の <details> を見落とした。
+// レビュー指摘 1（High）: 閉じないバッククォートで行の残りを読み飛ばすと、その中の --> も読み飛ばして後続の <details> を見落とした。
 test('(E4) 閉じないバッククォートと --> を持つ本文は中止し、退避済みの節を消さない', () => {
   abortsAmbiguous(withOld(`説明 \`未閉じ -->\n${ESC}`), 'E4 backtick+-->')
   abortsAmbiguous(withOld(`<!-- 注 \`\n-->\n${ESC}`), 'E4 comment')

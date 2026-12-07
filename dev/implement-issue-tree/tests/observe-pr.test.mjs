@@ -519,7 +519,7 @@ test('スクリプトは paste・bc・GNU 専用機能に依存しない（BSD �
       assert.deepEqual(q.names, ['ai-review / codex / y', 'ai-review / local-llm / x'])
     })
 
-    // Medium（Bugbot）: 重複排除（App と名前で suite をまたいで最新に畳む）より先に除く。先に畳むと、除く run（新しい id）が同名の別 suite の古い失敗を隠す
+    // Medium（レビュー指摘）: 重複排除（App と名前で suite をまたいで最新に畳む）より先に除く。先に畳むと、除く run（新しい id）が同名の別 suite の古い失敗を隠す
     t('covered: 別 suite の同名の古い failure は、新しい id の covers の run を除いた後も数える（除外は重複排除の前）', () => {
       const rs = covRuns(undefined, [cr(15, 'ai-review / local-llm / review', 'completed', 'failure', 77), cr(16, 'ai-review / codex / review', 'in_progress', null, 77)])
       const q = envelope(run(bash, stubOf(rs), [...FAILED, '--covered', COV]))

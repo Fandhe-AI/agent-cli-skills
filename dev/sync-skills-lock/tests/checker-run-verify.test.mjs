@@ -248,7 +248,7 @@ exit 0
 }
 
 test('ケース2: ハッシュ不一致による CHECKER_EXEC の再生成時、置換前（apply が' +
-  '自己書換えした）旧一時ファイルが再生成の時点で既に削除されている（Bugbot Medium / ' +
+  '自己書換えした）旧一時ファイルが再生成の時点で既に削除されている（Medium のレビュー指摘 / ' +
   'codex P2 指摘: 再代入するだけだと EXIT trap は最後に代入された CHECKER_EXEC しか' +
   '回収できず、途中で作られた旧一時ファイルが /tmp に残る）', () => {
   const ctx = setupLeakCheckRepo()

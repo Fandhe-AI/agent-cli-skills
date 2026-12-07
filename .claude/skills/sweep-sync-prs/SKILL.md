@@ -163,8 +163,6 @@ PR ごとに下表の入口で類型を決め、対処の詳細は `references/t
 | run なし・workflow なし・ラベル欠落・ruleset 無し | 新設リポ |
 | PR が無いのに鮮度が古い・skillPath 欠落・上流の改名・run が止まっている・削除済み workflow | 鮮度の見落とし |
 
-Cursor Bugbot は 2026-12-07 に契約が終了し、全リポの ruleset の required からも外した。「Bugbot 未起動」「Bugbot 対象外」の類型は使わない（`references/triage.md` に経緯を残す）。
-
 ### Step 3: 承認なしで進める対処（順序規則と停止ルールの正典）
 
 `references/triage.md` の類型ごとの手順を実行する。次の規則は本節が正典で、triage.md は本節を参照する。

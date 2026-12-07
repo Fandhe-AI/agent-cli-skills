@@ -4163,7 +4163,7 @@ test('(wi6) 全件を作成・紐付け済みの再実行では、ラベルの�
   } finally { cleanup(ctx) }
 })
 
-// ---- Bugbot 指摘の回帰（応答が空の 1 件バッチ・latest の null ノード）----
+// ---- レビュー指摘の回帰（応答が空の 1 件バッチ・latest の null ノード）----
 
 test('(bb2) 1 件だけのバッチで応答の本文が空でも、応答を得られなかった（lost）扱いで送信中の記録を残し、何も足さない再実行が照合する', () => {
   for (const exitCode of [0, 1]) {
@@ -4215,7 +4215,7 @@ test('(bb3) latest の nodes に null（削除・アクセス不可の issue）�
   }
 })
 
-// ---- Cursor Bugbot の指摘（照合・紐付けの再読込）----
+// ---- レビュー指摘（照合・紐付けの再読込）----
 
 test('(bb4) spec が送信時と違うと止める案内は、再実行が照合・再送する前提の文面（lost の案内）を出さない', () => {
   const ctx = setup(newDb({ fail: { graphqlLost: [1] } }))

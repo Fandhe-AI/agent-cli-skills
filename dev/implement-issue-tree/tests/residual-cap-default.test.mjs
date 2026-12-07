@@ -197,7 +197,7 @@ test('バイト軸はラン開始時の残置 0 件でもメイン worktree 測�
   // `maxResidualWorktreeBytes > 0` のみを条件にし、mainWorktreePath の独立測定で
   // perWorktreeByteReserve を確定する。mainKib の測定は measureMainWorktreeContentBytes へ
   // 委譲する（共有 .git object store を除外した working tree 相当のみを floor に使うため。
-  // PR #390 codex-review P1・Cursor Bugbot High: 素の du 値は object store 全量を含み過大予約
+  // PR #390 codex-review P1: 素の du 値は object store 全量を含み過大予約
   // になっていた）。
   assert.doesNotMatch(source, /if \(maxResidualWorktreeBytes > 0 && residual\.paths\.length > 0\)/)
   assert.match(source, /if \(maxResidualWorktreeBytes > 0\) {/)
@@ -292,7 +292,7 @@ test('実測し直しは残置パス一覧＋台帳パスの合計を測定し�
   const fnBody = source.slice(fnStart, fnEnd)
   assert.match(fnBody, /residualPathsAtStart, \.\.\.ephemeralWorktrees\.map\(\(e\) => e\.path\)/)
   // latch の設定は latchNewStartSuppressed 経由へ統一済み（弱い latch が強い latch をブロック
-  // する Bugbot Medium 指摘への対応）。上限超過時にその経路を通ることを固定する。判定変数
+  // する Medium のレビュー指摘への対応）。上限超過時にその経路を通ることを固定する。判定変数
   // exceededAtActualMeasurement は Issue #475 で全件測定直後へ先出しした cap latch が使う
   // （予約更新失敗の 2 経路より前に容量超過を確定するため）。
   assert.match(fnBody, /const exceededAtActualMeasurement = actualBytes > maxResidualWorktreeBytes/)
@@ -457,7 +457,7 @@ test('クランプ後も正当な容量圧迫（baseline が既に上限近傍�
   )
 })
 
-// --- Issue #406 回帰（Cursor Bugbot High "Byte reserve clamp blocks later starts"）---
+// --- Issue #406 回帰（High のレビュー指摘 "Byte reserve clamp blocks later starts"）---
 // 旧クランプ式（maxResidualWorktreeBytes / reservePerNewStart）は、1 件の新規着手候補の
 // speculative 予約（reservePerNewStart × クランプ値）だけで budget を丸ごと使い切る値になる。
 // baselineBytes が 0 の 1 件目着手には正しく収まるが、baselineBytes が正の値になった以降
@@ -533,7 +533,7 @@ test('境界回帰（Issue #406）: baseline が候補予約差し引き後の�
   )
 })
 
-// --- K-YX 回帰（Cursor Bugbot High）: 実測 du が並行 cleanup とのパス削除競合に耐えること ---
+// --- K-YX 回帰（High のレビュー指摘）: 実測 du が並行 cleanup とのパス削除競合に耐えること ---
 // 従来は「存在しないパス」も measureResidualWorktreeBytes 全体の失敗として扱っていたため、
 // 並行 runOne の cleanup が remeasure 測定中にパスを削除すると 1 件の欠落で全体が失敗し、
 // newStartSuppressed（fail-closed）が恒久化して新規着手が止まっていた。存在しないパスは
@@ -573,7 +573,7 @@ test('測定スクリプトは du の終了コードを if の条件式で個別
 
 test('ORPHAN_BYTES_SCHEMA は err・missing・count を必須フィールドとして要求する', () => {
   // missing は平均算出（computeAveragePerWorktreeBytes）の分母補正に使うため必須
-  // （欠落を 0 とみなすと分母に存在しないパスが残り予約が過小になる。Bugbot Medium 指摘）。
+  // （欠落を 0 とみなすと分母に存在しないパスが残り予約が過小になる。Medium のレビュー指摘）。
   // count は Issue #497 で追加した件数照合フィールド（一時ファイルの取り違え・空展開による
   // 0 件正常終了への fail-open を塞ぐ）。
   assert.match(source, /required: \['kib', 'err', 'missing', 'dup', 'count', 'inputSha256'\]/)
@@ -602,7 +602,7 @@ test('ORPHAN_BYTES_SCHEMA の missing は整数で、ホスト側が範囲検証
 })
 
 // --- monitoring 再開の実測失敗・超過検出は remeasureResidualBytesNow の戻り値のみで行うこと
-// （PR #390 cursor Bugbot High "Remeasure failure miss for resume" / codex-review P1 第 5
+// （PR #390 High のレビュー指摘 "Remeasure failure miss for resume" / codex-review P1 第 5
 // ラウンド）。newStartSuppressed は一度立てたら理由文字列を上書きしない latch であるため、
 // 「呼び出し前後の newStartSuppressed の identity 比較」で検出しようとすると、latch が既に
 // 立っている状態での 2 回目以降の実測失敗・超過が検出漏れになる。

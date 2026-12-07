@@ -45,7 +45,7 @@ const TABLE = [
   ['256 文字', rep('a', 256), false],
   ['255 コードポイントの絵文字（UTF-16 では 510）', rep('😀', 255), true],
   ['256 コードポイントの絵文字', rep('😀', 256), false],
-  ['内部の空白は可', 'Cursor Bugbot', true],
+  ['内部の空白は可', 'Cursor Review', true],
   ['記号・日本語は可', 'ci/テスト (unit) [node@24]', true],
   ['先頭の半角空白', ' a', false],
   ['末尾の半角空白', 'a ', false],

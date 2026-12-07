@@ -94,7 +94,7 @@
 //                                   オブジェクト領域を prune していた旧実装では porcelain・
 //                                   シグネチャのどちらにも現れず検出不能だった。prune を
 //                                   index・lock のみへ縮小したことで検出できることを検証）
-//   - 'ignored-residue-on-failure': Issue #413 残項目 + PR #412 Bugbot Medium の回帰。
+//   - 'ignored-residue-on-failure': Issue #413 残項目 + PR #412 Medium のレビュー指摘の回帰。
 //                                   npx がスコープ内へ .gitignore 対象ファイルを書いた後に
 //                                   非ゼロ終了する。異常終了時に npx が新規作成した
 //                                   ignored ファイルは残置されない一方、実行前から存在
@@ -140,12 +140,12 @@
 //                                   を付ける（.git/index のみが変わり、ツリー署名・
 //                                   porcelain のどちらにも現れない。index の論理状態
 //                                   比較（index_state_signature）でのみ検出できる）
-//   - 'midrun-nested-symlink'     : PR #412 Bugbot High 指摘の回帰。事前走査（0 件）を
+//   - 'midrun-nested-symlink'     : PR #412 High のレビュー指摘の回帰。事前走査（0 件）を
 //                                   通過した後、npx が実行中に許可先配下へリポジトリ外
 //                                   向き symlink を作成してリンク先へ書き込む（TOCTOU。
 //                                   実行後の find -type l 再走査が検出し、許可先配下への
 //                                   削除系操作をスキップして停止することを検証する）
-//   - 'restore-parent-symlink-swap': PR #412 Bugbot Medium 指摘の回帰。既存 ignored
+//   - 'restore-parent-symlink-swap': PR #412 Medium のレビュー指摘の回帰。既存 ignored
 //                                   ファイルの中間ディレクトリを npx がリポジトリ外向き
 //                                   symlink へ置換する。復元の makedirs がリンク先
 //                                   （リポジトリ外）へディレクトリを作らないことを検証する
@@ -164,7 +164,7 @@
 //                                   npx による共有リポジトリの参照改変を検出できない
 //                                   ため、npx を実行する前に worktree 検証が拒否する
 //                                   ことを検証する。npx スタブは呼ばれない）
-//   - 'separate-git-dir'          : PR #412 Bugbot High 指摘の回帰。.git を作業ツリー外の
+//   - 'separate-git-dir'          : PR #412 High のレビュー指摘の回帰。.git を作業ツリー外の
 //                                   実ディレクトリへ移し gitfile（gitdir: 参照）に
 //                                   差し替えた構成（git clone --separate-git-dir 相当）で
 //                                   実行する（git-dir と common-dir は一致するため
@@ -172,7 +172,7 @@
 //                                   署名対象外になるため、npx を実行する前に
 //                                   「作業ツリー直下の .git 実体ディレクトリ」検証が
 //                                   拒否することを検証する。npx スタブは呼ばれない）
-//   - 'git-dir-symlink'           : PR #412 Bugbot High 指摘の回帰。.git を作業ツリー外の
+//   - 'git-dir-symlink'           : PR #412 High のレビュー指摘の回帰。.git を作業ツリー外の
 //                                   実ディレクトリへの symlink に置換した構成で実行する
 //                                   （'separate-git-dir' と同じ検出不能構成。lstat 検証が
 //                                   npx を実行する前に拒否することを検証する。
@@ -573,7 +573,7 @@ exec "${realGit}" "\$@"
   // コミットに含め、npx スタブが書く debug.log がスコープ内の .gitignore 対象ファイルに
   // なるようにする。加えて「実行前から存在した ignored ファイル」（.DS_Store）を
   // 許可先配下へ置き、abort 時のリバートで巻き添え削除されない（実行前インベントリで
-  // 保全される）ことを検証できるようにする（PR #412 Bugbot Medium 指摘）。
+  // 保全される）ことを検証できるようにする（PR #412 Medium のレビュー指摘）。
   // ignored のため per-skill clean ガード（porcelain）は通過する。
   if (
     scenario === 'ignored-residue-on-failure' ||
@@ -1289,7 +1289,7 @@ test('ケース18: .git/refs 配下への ref ファイル追加を全体シグ�
 })
 
 test('ケース19: npx 異常終了時、npx 新規作成の .gitignore 対象ファイルは残置されず、' +
-  '実行前から存在した ignored ファイルは保全される（Issue #413 + Bugbot Medium の回帰）', () => {
+  '実行前から存在した ignored ファイルは保全される（Issue #413 + Medium のレビュー指摘の回帰）', () => {
   const ctx = setupRepo('ignored-residue-on-failure')
   const ignoredResidue = join(ctx.repoDir, '.agents', 'skills', SKILL_NAME, 'debug.log')
   try {
@@ -1312,7 +1312,7 @@ test('ケース19: npx 異常終了時、npx 新規作成の .gitignore 対象�
     )
 
     // 実行前から存在した ignored ファイルは実行前インベントリで保全される
-    // （git clean -fdx だとここで巻き添え削除される。PR #412 Bugbot Medium 指摘）
+    // （git clean -fdx だとここで巻き添え削除される。PR #412 Medium のレビュー指摘）
     assert.equal(
       readFileSync(join(ctx.repoDir, '.agents', 'skills', SKILL_NAME, '.DS_Store'), 'utf8'),
       'pre-existing finder metadata\n',
@@ -1567,7 +1567,7 @@ test('ケース25: npx が既存 ignored ファイルを削除した場合もバ
 
 test('ケース24b: npx 成功後に既存 ignored ファイルの復元自体が失敗した場合、' +
   'スコープ内（skills-lock.json / .agents/skills/<name>/）もリバートされる' +
-  '（Bugbot Medium 指摘: revert_in_scope を呼ばずに exit 1 するだけだと、npx 成功分の' +
+  '（Medium のレビュー指摘: revert_in_scope を呼ばずに exit 1 するだけだと、npx 成功分の' +
   '書き込みが worktree に残置され、次回実行時の実行前 clean ガードに引っかかって' +
   'skip され続ける）', () => {
   const ctx = setupRepo('ignored-restore-failure-on-success')
@@ -1680,7 +1680,7 @@ test('ケース27: npx が tracked ファイルへ skip-worktree ビットを立
 })
 
 test('ケース28: npx が実行中に許可先配下へ外向き symlink を作成した場合、実行後の再走査が' +
-  '検出して許可先配下への削除系操作をスキップする（PR #412 Bugbot High の回帰。TOCTOU）', () => {
+  '検出して許可先配下への削除系操作をスキップする（PR #412 High のレビュー指摘の回帰。TOCTOU）', () => {
   const ctx = setupRepo('midrun-nested-symlink')
   const nestedLink = join(ctx.repoDir, '.agents', 'skills', SKILL_NAME, 'evil-link')
   try {
@@ -1738,7 +1738,7 @@ test('ケース28: npx が実行中に許可先配下へ外向き symlink を作
 })
 
 test('ケース29: 復元先の中間ディレクトリが外向き symlink へ置換された場合、リポジトリ外に' +
-  'ディレクトリが作られない（PR #412 Bugbot Medium の回帰）', () => {
+  'ディレクトリが作られない（PR #412 Medium のレビュー指摘の回帰）', () => {
   const ctx = setupRepo('restore-parent-symlink-swap')
   try {
     assert.throws(
@@ -1846,7 +1846,7 @@ test('ケース31: linked worktree（git worktree add）での実行は npx を�
 })
 
 test('ケース32: separate-git-dir（.git が gitfile）での実行は npx を呼ぶ前に拒否して' +
-  '非ゼロ終了する（PR #412 Bugbot High の回帰）', () => {
+  '非ゼロ終了する（PR #412 High のレビュー指摘の回帰）', () => {
   const ctx = setupRepo('separate-git-dir')
   try {
     // git clone --separate-git-dir 相当の構成を再現する: .git 実体を作業ツリー外
@@ -1890,7 +1890,7 @@ test('ケース32: separate-git-dir（.git が gitfile）での実行は npx を
 })
 
 test('ケース33: .git が実体ディレクトリへの symlink の構成での実行は npx を呼ぶ前に' +
-  '拒否して非ゼロ終了する（PR #412 Bugbot High の回帰）', () => {
+  '拒否して非ゼロ終了する（PR #412 High のレビュー指摘の回帰）', () => {
   const ctx = setupRepo('git-dir-symlink')
   try {
     // .git 実体を作業ツリー外へ移し、.git をそこへの symlink に置換する。
@@ -1930,7 +1930,7 @@ test('ケース33: .git が実体ディレクトリへの symlink の構成で�
 })
 
 test('ケース33b: 作業ツリールート以外のサブディレクトリから実行すると npx を呼ぶ前に' +
-  '拒否して非ゼロ終了する（Bugbot Medium 指摘: GIT_DIR が <toplevel>/.git であることは' +
+  '拒否して非ゼロ終了する（Medium のレビュー指摘: GIT_DIR が <toplevel>/.git であることは' +
   '確認するが、cwd が toplevel であることは確認していなかったため、repo_state_signature の' +
   '走査起点（cwd）から .git が外れて npx による改変を検出できなくなっていた）', () => {
   const ctx = setupRepo('edit-only')

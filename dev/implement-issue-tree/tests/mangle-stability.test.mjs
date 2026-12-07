@@ -1,6 +1,6 @@
 // 安定名方式の性質のテスト: src の小さな編集で生成物の差分が玉突きで広がらないこと。
 // 実物の stage1 に (1) 最上位の関数を 1 つ足す (2) 既存の関数の本体に局所を 1 つ足す 編集をして、改名後の
-// 変化行を数える。iit の毎 PR の生成物の差分（Bugbot の上限・並列 PR のコンフリクト）を抑えるための契約。
+// 変化行を数える。iit の毎 PR の生成物の差分（レビューの上限・並列 PR のコンフリクト）を抑えるための契約。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildStage1, mangleText, functionBodyStarts } from './lib/mangle-harness.mjs'

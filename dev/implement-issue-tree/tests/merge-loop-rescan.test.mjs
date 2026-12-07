@@ -191,8 +191,8 @@ test('ラッチ変数は while ループの外で 1 回だけ宣言される', (
 })
 
 // ---------------------------------------------------------------------------
-// 救済ラウンドの終端分類（Fandhe-AI/rust-ai-library#681 の Bugbot 指摘、および
-// その初回修正に対する Fandhe-AI/agent-cli-skills#246 の Bugbot High 指摘）
+// 救済ラウンドの終端分類（Fandhe-AI/rust-ai-library#681 のレビュー指摘、および
+// その初回修正に対する Fandhe-AI/agent-cli-skills#246 の High のレビュー指摘）
 //
 // 対象バグ1: 予算枯渇時に延長した救済ラウンドが 'timeout' を返すと terminalStatus が
 // blocked（halt 非カウント・次ラン monitoring 再開）から failed（halt カウント・再開対象外）へ

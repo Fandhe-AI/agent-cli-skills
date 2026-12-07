@@ -851,7 +851,7 @@ class TestScanEndToEnd(unittest.TestCase):
         を超えたら SCHEDULE-STALE を出すため、固定日付を置くと実時間がその日付から
         2 日を過ぎた時点で、既定の健全 schedule に依存する全 E2E テスト
         （``test_all_four_axes`` / 乖離 0 件 / compare・unknown 系）が一斉に落ちる
-        時限爆弾になる（PR #347 Cursor Bugbot 指摘）。
+        時限爆弾になる（PR #347 レビュー指摘）。
         """
         def fake(path: str, token: str, raw: bool = False):
             # **分岐順に注意**: `repos/…/actions/workflows/update-external.yml` は

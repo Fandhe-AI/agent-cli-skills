@@ -551,8 +551,8 @@ test('extractDeclaredDeps: レート制限の申告があっても全件返却�
   assert.deepEqual([...m.keys()], [1, 2])
 })
 
-// Bugbot B（fandhe-edge-model#537・ideas#447）: HTTP 403 を無条件にレート制限とみなさない。
-test('declaredDepsPrompt: レート制限と判定するのはメッセージに rate limit 系の語がある、または残量（remaining）が 0 のときに限る (Bugbot B)', () => {
+// レビュー指摘 B（fandhe-edge-model#537・ideas#447）: HTTP 403 を無条件にレート制限とみなさない。
+test('declaredDepsPrompt: レート制限と判定するのはメッセージに rate limit 系の語がある、または残量（remaining）が 0 のときに限る (レビュー指摘 B)', () => {
   const p = declaredDepsPrompt([1])
   assert.match(p, /rate limit・secondary rate limit・RATE_LIMITED/, 'メッセージ側の判定語')
   assert.match(p, /remaining/, '残量（remaining）で判定する')
@@ -567,13 +567,13 @@ test('declaredDepsPrompt: レート制限と判定するのはメッセージに
   assert.doesNotMatch(DECLARED_DEPS_SCHEMA.properties.rateLimited.description, /HTTP 403・429・rate limit）が出たら true/)
 })
 
-test('declaredDepsPrompt: secondary rate limit は core の reset と無関係なので retry-after を待ち時間にし、無ければ省略させる (Bugbot B)', () => {
+test('declaredDepsPrompt: secondary rate limit は core の reset と無関係なので retry-after を待ち時間にし、無ければ省略させる (レビュー指摘 B)', () => {
   const p = declaredDepsPrompt([1])
   assert.match(p, /secondary rate limit なら resetAt は省略して waitSeconds に retry-after の秒数を入れる（無ければ省略）/)
   assert.match(DECLARED_DEPS_SCHEMA.properties.waitSeconds.description, /secondary rate limit なら retry-after/)
 })
 
-test('extractDeclaredDeps: 権限系の 403（rateLimited を立てない返却）は待たず通常の失敗として再試行し、一過性と案内せず停止する (Bugbot B)', async () => {
+test('extractDeclaredDeps: 権限系の 403（rateLimited を立てない返却）は待たず通常の失敗として再試行し、一過性と案内せず停止する (レビュー指摘 B)', async () => {
   let calls = 0
   // 403 を受けたエージェントが rate_limit の remaining > 0 を確認し、rateLimited を立てずに失敗を返した状況
   globalThis.agent = async () => { calls++; return { entries: [], rateLimited: false } }
@@ -586,7 +586,7 @@ test('extractDeclaredDeps: 権限系の 403（rateLimited を立てない返却�
   assert.equal(calls, 2, '既存の再試行（初回 + 1 回）に回る')
 })
 
-test('extractDeclaredDeps: secondary rate limit は retry-after があればそれ、無ければ固定の短い待機（60 秒 + 余裕）で待つ (Bugbot B)', async () => {
+test('extractDeclaredDeps: secondary rate limit は retry-after があればそれ、無ければ固定の短い待機（60 秒 + 余裕）で待つ (レビュー指摘 B)', async () => {
   const run = async (limited) => {
     let n = 0
     globalThis.agent = async (prompt) => (++n === 1 ? { entries: [], rateLimited: true, ...limited } : okEntries(prompt))
@@ -598,14 +598,14 @@ test('extractDeclaredDeps: secondary rate limit は retry-after があればそ�
   assert.deepEqual(await run({}), [65_000], 'retry-after も resetAt も無ければ固定の 60 秒 + 余裕 5 秒（core の reset を待たない）')
 })
 
-// Bugbot C（fandhe-edge-model#537）: 全体が reject した後に、レート制限待機中のチャンクが agent() を呼ばない。
+// レビュー指摘 C（fandhe-edge-model#537）: 全体が reject した後に、レート制限待機中のチャンクが agent() を呼ばない。
 test('mapBounded: reject 時に共有の中止フラグを立てる', async () => {
   const signal = { aborted: false }
   await assert.rejects(mapBounded([1, 2], 2, async (x) => { if (x === 2) throw new Error('boom') }, signal), /boom/)
   assert.equal(signal.aborted, true)
 })
 
-test('extractDeclaredDeps: 他チャンクが失敗して reject した後、レート制限の待機から目覚めたチャンクは agent() を呼ばない (Bugbot C)', async () => {
+test('extractDeclaredDeps: 他チャンクが失敗して reject した後、レート制限の待機から目覚めたチャンクは agent() を呼ばない (レビュー指摘 C)', async () => {
   const labels = []
   let release
   const gate = new Promise((r) => { release = r })
@@ -623,7 +623,7 @@ test('extractDeclaredDeps: 他チャンクが失敗して reject した後、レ
   assert.ok(!labels.includes('plan:declared-deps-1-retry'), '待機明けの再試行を起動しない')
 })
 
-test('extractDeclaredDeps: 他チャンクが失敗した後、実行中だったチャンクの返却が不完全でも再試行の agent() を呼ばない (Bugbot C)', async () => {
+test('extractDeclaredDeps: 他チャンクが失敗した後、実行中だったチャンクの返却が不完全でも再試行の agent() を呼ばない (レビュー指摘 C)', async () => {
   const labels = []
   let release
   const gate = new Promise((r) => { release = r })

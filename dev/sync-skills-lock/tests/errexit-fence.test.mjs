@@ -165,7 +165,7 @@ test('SKILL.md: Step 6 却下フェンス（checker 経由・PRE_SYNC_TREE 復�
   )
 })
 
-test('SKILL.md: Step 6 却下フェンス（checker 経由）は untracked_list の mktemp 失敗をガードし退避先を掃除して fail-closed する（Bugbot 指摘の回帰ピン留め）', () => {
+test('SKILL.md: Step 6 却下フェンス（checker 経由）は untracked_list の mktemp 失敗をガードし退避先を掃除して fail-closed する（レビュー指摘の回帰ピン留め）', () => {
   const content = readFileSync(SKILL_MD_PATH, 'utf8')
   const fence = findStep6CheckerRejectFence(extractBashFences(content))
   assert.ok(fence, 'Step 6 却下フェンス（checker 経由・PRE_SYNC_TREE 復元）が見つからない')

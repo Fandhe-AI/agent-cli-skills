@@ -1561,7 +1561,7 @@ const ABSOLUTE_PATH_TOKEN_RE = /(^|=)\//
 const OPTIN_TEST_COMMAND_RE = /^[A-Za-z0-9][A-Za-z0-9 _./:=@+,-]{0,199}$/
 
 // パストラバーサル対策（`..` 拒否）の判定は「`.` に隣接しない `..`」の出現で行う。単純な
-// `s.includes('..')` は `go test ./...`（Go の全パッケージ再帰指定という正規イディオム）のような `...` を含む正当な値まで拒否してしまう。区切り文字ごとの明示列挙（当初の `/` のみ、次に `[/=,:@]` へ拡張）は都度すり抜けを生んだ（Issue #495 セキュリティ監査 Medium A → PR #503 Bugbot Medium: `make -C..`・`pytest -I../x` のように短オプションへ接着した `..` はどの区切り文字集合にも属さずすり抜けていた）ため、区切り文字の列挙をやめ「`..` の前後が
+// `s.includes('..')` は `go test ./...`（Go の全パッケージ再帰指定という正規イディオム）のような `...` を含む正当な値まで拒否してしまう。区切り文字ごとの明示列挙（当初の `/` のみ、次に `[/=,:@]` へ拡張）は都度すり抜けを生んだ（Issue #495 セキュリティ監査 Medium A → PR #503 Medium のレビュー指摘: `make -C..`・`pytest -I../x` のように短オプションへ接着した `..` はどの区切り文字集合にも属さずすり抜けていた）ため、区切り文字の列挙をやめ「`..` の前後が
 // `.` でなければ拒否」という直接判定へ変更した。`(^|[^.])\.\.([^.]|$)` は前方を「文字列先頭、または `.` 以外の1文字」、後方を「`.` 以外の1文字、または文字列末尾」に限定するため、
 // `./...`・`./pkg/...`（`..` の前後どちらかが必ず `.`）は一致せず、`-C..`・`../x`・`a/../b`・単独 `..`・`--rootdir=..` は一致する。
 function hasParentPathTraversal(s) {
@@ -2246,7 +2246,7 @@ const RATE_LIMIT_MAX_WAITS = 2
 // API 残量ゲート（Issue #1022）の状態。extractDeclaredDeps の待ちの記録がテストの定義部スライスからも参照できるよう定義部に置く。thresholds は駆動部（rateLimitArgs）で入れる。
 const apiRate = { thresholds: null, observed: false, reads: 0, readFailures: 0, failStreak: 0, disabled: false, last: null, lastOk: false, readSeq: -1, heldLogged: false, acc: { core: { used: 0, windowRolls: 0, lowerBound: false }, graphql: { used: 0, windowRolls: 0, lowerBound: false } }, waits: { count: 0, seconds: 0, depsCount: 0, depsSeconds: 0 }, waitCalls: 0, stopped: null }
 
-// items を最大 limit 並列で処理し、結果を items と同じ順序で返す。1 件でも reject したら新規の起動を止め最初の reject を伝播する（Promise.all と同じ意味論）。 signal.aborted は reject 時に立つ共有の中止フラグ。新規の起動を止めるだけでは、既に fn の中で sleep 等に入っているチャンクが目覚めて agent() を呼んでしまう（Issue #593 の Bugbot 指摘）ため、fn 側が sleep の後と agent() の前に確認できるよう呼び出し側から渡す。
+// items を最大 limit 並列で処理し、結果を items と同じ順序で返す。1 件でも reject したら新規の起動を止め最初の reject を伝播する（Promise.all と同じ意味論）。 signal.aborted は reject 時に立つ共有の中止フラグ。新規の起動を止めるだけでは、既に fn の中で sleep 等に入っているチャンクが目覚めて agent() を呼んでしまう（Issue #593 のレビュー指摘）ため、fn 側が sleep の後と agent() の前に確認できるよう呼び出し側から渡す。
 async function mapBounded(items, limit, fn, signal = { aborted: false }) {
   const results = new Array(items.length)
   let next = 0
@@ -3077,7 +3077,7 @@ const MERGE_VERIFY_SCHEMA = obj(['state', 'headRefOid', 'headRefName', 'baseRefN
       type: 'string',
       description: 'gh pr view --json mergeCommit の oid（任意）。取得できなければ空文字',
     },
-    // PR と issue の結び付けの照合用（prBindingProblem）。いずれも required で、取得値のまま返させる。省略可だと正当な PR の項目欠落が fail-closed の照合不成立になる（Bugbot 指摘）。取得失敗値は prBindingProblem が必ず不成立と判定する値（空文字 / true / [-1]）。空配列は「紐付け無し」の正当値のため失敗値にしない。
+    // PR と issue の結び付けの照合用（prBindingProblem）。いずれも required で、取得値のまま返させる。省略可だと正当な PR の項目欠落が fail-closed の照合不成立になる（レビュー指摘）。取得失敗値は prBindingProblem が必ず不成立と判定する値（空文字 / true / [-1]）。空配列は「紐付け無し」の正当値のため失敗値にしない。
     headRefName: strD('headRefName; "" if unavailable'),
     baseRefName: strD('baseRefName; "" if unavailable'),
     isCrossRepository: boolD('isCrossRepository; true if unavailable'),
@@ -3408,11 +3408,11 @@ const ORPHAN_COUNT_SCHEMA = obj(['count'], {
 //        err === 0 のみ測定成功として受理し、ERR>0 の部分合計は kib として返されても採用しない
 //        （fail-closed の二重化。PR #390 codex-review P1）
 //   missing: 測定時点で既に存在しなかったパスの件数。並行 cleanup で消えたパスは 0 として扱い測定失敗に
-//        しない（Bugbot 指摘対応）。呼び出し側は平均算出の分母から差し引くため必須（欠落を 0 とみなすと
+//        しない（レビュー指摘対応）。呼び出し側は平均算出の分母から差し引くため必須（欠落を 0 とみなすと
 //        存在しないパスが分母に残り 1 worktree あたりの見積りが過小になる fail-open）
 //   dup: 同じ実体の別の綴りとして測らなかった行数（kib・missing・err には足さない）。平均の分母は
 //        count - missing - dup（kib に足された実体の数）。dup を引かないと重複が分母に残り、平均が下がって
-//        空き容量の予約が過小になる fail-open（Bugbot 指摘 AJ）。missing + dup > count は封筒の不整合として拒否する
+//        空き容量の予約が過小になる fail-open（レビュー指摘 AJ）。missing + dup > count は封筒の不整合として拒否する
 //   count: スクリプトが処理した行数。ホストは送った対象パス数との一致を検証する（Issue #497: 入力の
 //        取り違え・空展開で 0 件や別集合を読んでも ERR=0 の正常終了に化けて容量ゲートを素通りする
 //        fail-open を、件数照合で塞ぐ）
@@ -3607,7 +3607,7 @@ function verifyLoadedItems(items, check) {
   return { adopted, adoptedNoteHashes, dropped, unverified, verified: hashes !== null && unverified.length === 0 && dropped.length === 0 }
 }
 
-// 照合入力 { fileExists, hashes, keysSha256, keysCount, highWaterBytes, highWaterVersion } の形の検査（Bugbot 指摘）。P5 以降はエージェントの応答の isValid ではなく、mergeStateVerify が全ページの封筒から組み立てた値の最終検査（封筒の isValid は isValidStateVerifyEnvelope）。必須フィールドの型をすべて検証し、hashes の値は 64 桁小文字 16 進のみ受理する。不成立なら mergeStateVerify が null を返し、loadState が停止する（状態なしに倒さない）。
+// 照合入力 { fileExists, hashes, keysSha256, keysCount, highWaterBytes, highWaterVersion } の形の検査（レビュー指摘）。P5 以降はエージェントの応答の isValid ではなく、mergeStateVerify が全ページの封筒から組み立てた値の最終検査（封筒の isValid は isValidStateVerifyEnvelope）。必須フィールドの型をすべて検証し、hashes の値は 64 桁小文字 16 進のみ受理する。不成立なら mergeStateVerify が null を返し、loadState が停止する（状態なしに倒さない）。
 function isValidStateVerifyResult(r) {
   const h = r?.hashes
   return (
@@ -3725,7 +3725,7 @@ async function loadState() {
   // 内容照合（上の「状態ファイル読込の内容照合」節参照）。検証エージェントには読込結果を渡さない（独立観測を崩さないため）。検証側が haiku / sonnet とも有効な封筒を返せない（readStateVerify が null）ときは下で停止する（状態なしに倒さない）。
   const check = await readStateVerify()
   // 照合自体が成立しない（検証エージェントが haiku / sonnet とも不成立、または読込側が既存と申告したファイルを検証側が見つけられない）場合は停止する（Codex P1）。全項目を状態なしにして続行すると、既存の monitoring 状態・PR 番号を失ったまま再実装・PR 作成へ進み得るため。ファイルが無く読込側が新規作成した場合（fileExisted: false）は従来どおり状態なしで続行する。検証側が返した hashes のキー集合を、jq が実ファイルから直接ハッシュ化したキー一覧（keysSha256）と
-  // 照合する（Codex P1）。両エージェントが同じ項目を読み落としても、件数を合わせて捏造しても、 sha256 は推測で合わせられないため不一致になり停止する。正規形は jq の keys と同じ文字列昇順の JSON 配列（末尾改行なし）。ダイジェストと件数は state.sh verify が全ページの封筒に載せ、mergeStateVerify がページ間の一致を要求する（以前の KEYS 行の置き換え。Bugbot 指摘の「切れた出力から推測した値と自己参照で一致し得る」経路は封筒の sha256 が塞ぐ）。件数（keysCount）も hashes の件数と照合する。
+  // 照合する（Codex P1）。両エージェントが同じ項目を読み落としても、件数を合わせて捏造しても、 sha256 は推測で合わせられないため不一致になり停止する。正規形は jq の keys と同じ文字列昇順の JSON 配列（末尾改行なし）。ダイジェストと件数は state.sh verify が全ページの封筒に載せ、mergeStateVerify がページ間の一致を要求する（以前の KEYS 行の置き換え。レビュー指摘の「切れた出力から推測した値と自己参照で一致し得る」経路は封筒の sha256 が塞ぐ）。件数（keysCount）も hashes の件数と照合する。
   if (!check || (check.fileExists === false && result.fileExisted) ||
     (check.fileExists && (sha256Hex(canonicalJson(Object.keys(check.hashes).sort())) !== check.keysSha256 ||
       Object.keys(check.hashes).length !== check.keysCount))) {
@@ -4699,7 +4699,7 @@ async function measureResidualBytesOnce(sanitizedPaths, attempt) {
 }
 
 // 残置 worktree のディスク使用量（KiB）と、測定時点で既に存在しなかったパス数（missing）を測定する（maxResidualWorktreeBytes ゲート専用・Issue #348）。測定不能（コマンド失敗・du 非0 終了・許可文字集合外パス・missing 不正）は 0 で補わず null を返す（0 は fail-open のため、呼び出し側は null を fail-closed 分岐へ倒す）。missing は平均サイズ算出側が分母から欠落分を
-// 差し引くための契約（Bugbot Medium 指摘）。count 不一致（転記失敗）・agent 例外・出力欠落／不完全は一過性のエージェント失敗として有界に再測定する（Issue #566・#571）。du 実失敗と型・範囲不正は再測定しない。
+// 差し引くための契約（Medium のレビュー指摘）。count 不一致（転記失敗）・agent 例外・出力欠落／不完全は一過性のエージェント失敗として有界に再測定する（Issue #566・#571）。du 実失敗と型・範囲不正は再測定しない。
 async function measureResidualWorktreeBytesDetailed(paths) {
   if (!Array.isArray(paths) || paths.length === 0) return { kib: 0, missing: 0, dup: 0 }
   // sanitizeWorktreePath へ強制検証してから渡す構造的防御（PR #390）。1 件でも外れれば全体中止。
@@ -4945,7 +4945,7 @@ async function scanMainWorktreeUntracked(label) {
   }
 }
 
-// isolation worktree がメイン worktree 配下に作る未追跡パスの接頭辞（Issue #497 Bugbot 指摘）。 selectNestedLinkedWorktreePaths のコメントにある通り `<main>/.claude/worktrees/<runId>-N` に作られ、git はこれをネストした別リポジトリの境界として単一の未追跡ディレクトリ（末尾 "/" 付き、--untracked-files=all でも中身は展開されない）で報告する。本スキル自身が
+// isolation worktree がメイン worktree 配下に作る未追跡パスの接頭辞（Issue #497 レビュー指摘）。 selectNestedLinkedWorktreePaths のコメントにある通り `<main>/.claude/worktrees/<runId>-N` に作られ、git はこれをネストした別リポジトリの境界として単一の未追跡ディレクトリ（末尾 "/" 付き、--untracked-files=all でも中身は展開されない）で報告する。本スキル自身が
 // ラン中に正規に作る isolation worktree であり、削除を促す「残置ジャンク」ではないため、 diffMainWorktreeUntracked の added からは除外する（STATE_FILE と同じ「正規に生成されるパスの除外」という位置付け）。
 const ISOLATION_WORKTREE_PREFIX = '.claude/worktrees/'
 
@@ -6712,7 +6712,7 @@ function fixPrompt(item, impl, finding, pushAfterFix = true, permittedNoPushReso
         ]
       : []),
     `${pushAfterFix ? '7' : '5'}. pwd の結果を worktreePath として返す（worktree の絶対パスを記録するため）。`,
-    // 返却リストは出力契約として扱われるため、手順 4（pushAfterFix: true）の postPushChecksInstruction が求める checksStarted・mergeableAfterPush をここにも列挙する（PR #480 / Issue #479 の返却契約への追随。下流同期 PR への Bugbot Medium 指摘）。省略するとエージェントがフィールドを返さず、push 後に pendingPushConflict が立たないため
+    // 返却リストは出力契約として扱われるため、手順 4（pushAfterFix: true）の postPushChecksInstruction が求める checksStarted・mergeableAfterPush をここにも列挙する（PR #480 / Issue #479 の返却契約への追随。下流同期 PR への Medium のレビュー指摘）。省略するとエージェントがフィールドを返さず、push 後に pendingPushConflict が立たないため
     // コンフリクト中の PR で monitor ラウンドを 1 回空費する。Review ループ（pushAfterFix: false）は手順 4 で観測しないため付けない。
     `返却: pushed / summary（作業内容の要約。対象外コメントのマーカーは埋め込まない） / outOfScopeComments（対象外コメントがある場合のみ、{ threadId, reason } の配列）${pushAfterFix ? ' / resolvedThreadIds（手順 5 で resolve に成功した threadId の配列。該当がなければ省略可）' : ''} / worktreePath（pwd の結果）${pushAfterFix ? ' / checksStarted・mergeableAfterPush（手順 4 の push 後 CI 起動確認の観測結果。任意・診断と分岐ヒント専用）' : ''}${pushAfterFix && hasOptin(item) ? ' / optinTestRuns（手順 3b で再実行した宣言済み opt-in テストごとの結果） / optinHeadSha（手順 4b a で控えた HEAD sha。optinTestRuns の対象 HEAD）' : ''}/ routingError（手順 0 で worktree 誤配置を検出した場合のみ true。その際 pushed は false。誤配置でなければ省略可）/ commitFailed（修正コミットを作成できなかった場合のみ true — base fetch 失敗・base merge の解消不能 / hook 拒否・commitlint の type / scope 決定不能を含む。その際 pushed は false。コミットできれば省略可）。`,
   ].join('\n')
@@ -6891,9 +6891,9 @@ function clampPerWorktreeByteReserve(rawValue, maxResidualWorktreeBytes, reserve
 }
 
 // 実ディスク空き容量ゲートに必要な予約バイト数を算出する純粋関数（Issue #467 P0/High 再指摘対応）。バイト軸 projectResidualBytes と異なり df は「今この瞬間の実測」であり、既に作成済みの worktree は既にディスクを消費済みのため unbaselinedLedgerCount は加算しない（二重計上になる）。reservedUnits（実行中タスクの未消費予約。「最大増分 − 記録済み数」で呼び出し側が算出済み）と extraReserveUnits（判定対象自身の最大増分）の合計に rawPerWorktreeByteReserve
-// （clampPerWorktreeByteReserve を通さない生の 1 worktree サイズ見積り）を掛ける。クランプ済み perWorktreeByteReserve は合計上限に対する予算配分でしかなく、実際の 1 worktree サイズより小さくなり得るため、実ディスクの物理的な枯渇判定にクランプ後の値を使うと危険側を見逃す（Bugbot High 指摘）。 ledgerLength / measuredAtLedgerCount: df 実測時点から現在までの未反映の台帳増分
+// （clampPerWorktreeByteReserve を通さない生の 1 worktree サイズ見積り）を掛ける。クランプ済み perWorktreeByteReserve は合計上限に対する予算配分でしかなく、実際の 1 worktree サイズより小さくなり得るため、実ディスクの物理的な枯渇判定にクランプ後の値を使うと危険側を見逃す（High のレビュー指摘）。 ledgerLength / measuredAtLedgerCount: df 実測時点から現在までの未反映の台帳増分
 // （Issue #475 codex P1）。df の実測値とその後に並行タスクが記録した worktree 消費は独立に増えるため、観測時点の台帳長を保持しその後の増分を予約へ加算しないと、 df 実測後〜判定までの間に生じた消費がキャッシュ済み空き容量にも予約にも反映されず、実空き容量を超える新規着手・monitoring 再開を許し得る。省略時は増分 0（既存呼び出し・既存テストとの後方互換）。 df 実測完了時点の台帳長（measuredAtLedgerCount）と現在の台帳長（ledgerLength）の差分を
-// 算出する純粋関数（Issue #475/#477 Bugbot Medium 指摘）。この増分は「同一周回内の df 実測〜判定までの間に生じた、まだ df で裏付けられていない台帳増分」であり、次の remeasureFreeDiskNow 実測で measuredAtLedgerCount が現在の台帳長へ追いつけば 0 に戻る一時的な計測ギャップである（実ディスクの持続的な空き容量不足そのものではない）。projectFreeDiskReserveBytes から分離し、呼び出し側が「この増分だけが原因で抑止条件を満たしたのか」を判別できるようにする。
+// 算出する純粋関数（Issue #475/#477 Medium のレビュー指摘）。この増分は「同一周回内の df 実測〜判定までの間に生じた、まだ df で裏付けられていない台帳増分」であり、次の remeasureFreeDiskNow 実測で measuredAtLedgerCount が現在の台帳長へ追いつけば 0 に戻る一時的な計測ギャップである（実ディスクの持続的な空き容量不足そのものではない）。projectFreeDiskReserveBytes から分離し、呼び出し側が「この増分だけが原因で抑止条件を満たしたのか」を判別できるようにする。
 function computeUnmeasuredLedgerIncrement({ ledgerLength = 0, measuredAtLedgerCount = 0 }) {
   return Math.max(0, ledgerLength - measuredAtLedgerCount)
 }
@@ -6981,7 +6981,7 @@ function shouldSuppressForFreeDisk(freeDiskBytes, requiredFreeDiskBytes) {
   return freeDiskBytes < requiredFreeDiskBytes
 }
 
-// 実測合計から「1 worktree あたりの平均バイト数」を算出する純粋関数（Bugbot Medium 指摘）。 sentCount は測定へ送ったパス数、missing はそのうち測定時点で既に存在しなかった件数、dup は同じ実体の別の綴りとして測らなかった件数。分母は kib に足された実体の数（sentCount - missing - dup）に限る — 並行 cleanup で消えたパスや重複の綴りを分母へ残すと平均が希釈され、実ディスク空き容量ゲートの予約量が過小になる（fail-open）。分母が 0 以下・
+// 実測合計から「1 worktree あたりの平均バイト数」を算出する純粋関数（Medium のレビュー指摘）。 sentCount は測定へ送ったパス数、missing はそのうち測定時点で既に存在しなかった件数、dup は同じ実体の別の綴りとして測らなかった件数。分母は kib に足された実体の数（sentCount - missing - dup）に限る — 並行 cleanup で消えたパスや重複の綴りを分母へ残すと平均が希釈され、実ディスク空き容量ゲートの予約量が過小になる（fail-open）。分母が 0 以下・
 // 入力が不正なら null を返し、呼び出し側は「更新をスキップ」へ倒す（測定対象が無いだけで測定失敗ではないため latch はしない）。
 function computeAveragePerWorktreeBytes({ kib, sentCount, missing, dup }) {
   if (!isInt(kib) || kib < 0) return null
@@ -6992,7 +6992,7 @@ function computeAveragePerWorktreeBytes({ kib, sentCount, missing, dup }) {
 }
 
 // 台帳の implement エントリ集合から、パス解決が必要なイシュー番号を選ぶ純粋関数。未検証エントリ（path: '' / '(検証不可:' 始まり）を持つイシューのうち、同じイシューに検証済みパスの implement エントリが既にある分は除外する — EPHEMERAL_KIND_MAX.implement は 1 で、 1 イシューが持つ implement worktree は高々 1 件のため、両者は同一 worktree の重複記録（新規実行と再開で 2 回 record された等）であり、その worktree は既に測定対象へ入っている。
-// 除外しないと「既に測定済みの worktree」に対して候補が枯れ、恒久 latch を招く。呼び出し側は削除確認済み（confirmedRemovedPaths）のエントリも落とさずに渡すこと — 削除済みの検証済みパスを先に除くと、同一イシューの空パス記録だけが残って解決対象へ昇格し、実体の無い worktree の候補を探して latch する（Bugbot Medium「Removed path breaks implement resolution」）。
+// 除外しないと「既に測定済みの worktree」に対して候補が枯れ、恒久 latch を招く。呼び出し側は削除確認済み（confirmedRemovedPaths）のエントリも落とさずに渡すこと — 削除済みの検証済みパスを先に除くと、同一イシューの空パス記録だけが残って解決対象へ昇格し、実体の無い worktree の候補を探して latch する（Medium のレビュー指摘「Removed path breaks implement resolution」）。
 function listUnverifiedImplementIssues(entries) {
   const list = arr(entries)
   const isUnverified = (v) => !(isStr(v) && v !== '' && !v.startsWith('(検証不可:'))
@@ -7003,7 +7003,7 @@ function listUnverifiedImplementIssues(entries) {
 }
 
 // 台帳の未検証 implement エントリ（path: '' / '(検証不可:' 始まり）を物理一覧の worktree へ帰属させ、実測対象のパスを確定する純粋関数（PR #468 codex-review P1）。帰属規約はラン開始時の孤立 worktree 帰属と同一（branchMatchesIssue のアンカー付き一致 + isValidBranchName）。候補が一意に定まる場合のみ解決し、0 件・複数件は解決不能として返す（同一イシューの別 kind worktree と区別できないため推測しない）。呼び出し側は解決不能が残れば fail-closed に倒す —
-// 既知パスの部分集合だけで平均を更新すると、パス未取得の大きな worktree が見積りへ反映されない fail-open になる。claimedPaths は台帳で検証済みのパス集合で、二重帰属を防ぐ。independentCount は buildPhysicalByteMeasureTargets と同じ独立レコードカウント照合に使う（Issue #475 4 巡目 Bugbot Medium 指摘）。physicalEntries（scanOrphanWorktrees の一覧）を countWorktreeRecords() の独立カウント
+// 既知パスの部分集合だけで平均を更新すると、パス未取得の大きな worktree が見積りへ反映されない fail-open になる。claimedPaths は台帳で検証済みのパス集合で、二重帰属を防ぐ。independentCount は buildPhysicalByteMeasureTargets と同じ独立レコードカウント照合に使う（Issue #475 4 巡目 Medium のレビュー指摘）。physicalEntries（scanOrphanWorktrees の一覧）を countWorktreeRecords() の独立カウント
 // と突き合わせずに信頼すると、一覧の転記脱落で候補が偶然一意に絞られたとき、脱落した worktree の存在を見落としたまま誤って解決してしまう（fail-open）。不一致・カウント未取得は全件解決不能とする。
 function resolveUnverifiedImplementPaths({ issues, physicalEntries, independentCount, claimedPaths, mainPath }) {
   const list = arr(physicalEntries)
@@ -7034,7 +7034,7 @@ function resolveUnverifiedImplementPaths({ issues, physicalEntries, independentC
   return { paths, unresolvedIssues }
 }
 
-// ラン開始時の 3 測定（メイン worktree の du・残置合計の du・実ディスク空き容量の df）の失敗を軸へ帰属させる純粋関数（Bugbot Medium 指摘「df failure poisons residual observation」）。 du 側（mainKib / kib）の失敗はバイト軸そのものが未観測になるため全 kind 停止へ倒すが、df だけの失敗はバイト軸の観測を妨げない。両者を 1 分岐で扱うと、df 失敗だけで residualBytesObserved が
+// ラン開始時の 3 測定（メイン worktree の du・残置合計の du・実ディスク空き容量の df）の失敗を軸へ帰属させる純粋関数（Medium のレビュー指摘「df failure poisons residual observation」）。 du 側（mainKib / kib）の失敗はバイト軸そのものが未観測になるため全 kind 停止へ倒すが、df だけの失敗はバイト軸の観測を妨げない。両者を 1 分岐で扱うと、df 失敗だけで residualBytesObserved が
 // false のままとなり verify-close まで止まり、ラン中の remeasureFreeDiskNow による再試行も効かなくなる（ラン中の df 失敗は implement 限定なのに開始時だけ非対称になる）。戻り値 'bytes' はバイト軸の観測失敗、'free-disk' は df 単独失敗、'none' は全測定成功。
 function classifyStartMeasurementFailure({ mainKib, kib, freeDiskKib }) {
   if (mainKib === null || kib === null) return 'bytes'
@@ -7042,7 +7042,7 @@ function classifyStartMeasurementFailure({ mainKib, kib, freeDiskKib }) {
   return 'none'
 }
 
-// newStartSuppressed latch の昇格規則（Bugbot Medium 指摘「Weaker latch blocks stricter fail-closed」）。latch は「最初に立った理由を上書きしない」設計だが、空き容量起因の implement 限定 latch（implementOnly: true）が先に立つと、その後に発火する全 kind 停止（件数軸・バイト軸の実測失敗・容量超過）が上書き拒否され、verify-close が止まらないまま進み続ける。適用範囲が
+// newStartSuppressed latch の昇格規則（Medium のレビュー指摘「Weaker latch blocks stricter fail-closed」）。latch は「最初に立った理由を上書きしない」設計だが、空き容量起因の implement 限定 latch（implementOnly: true）が先に立つと、その後に発火する全 kind 停止（件数軸・バイト軸の実測失敗・容量超過）が上書き拒否され、verify-close が止まらないまま進み続ける。適用範囲が
 // 広がる方向（implement 限定 → 全 kind）のみ置き換えを許し、それ以外（未設定からの設定を除き、同種・狭める方向）は従来どおり最初の理由を保つ。戻り値の changed は呼び出し側のログ出し分け（今回停止した / 既に停止済み）に使う。
 function escalateNewStartSuppressed(current, next) {
   if (!next) return { latch: current, changed: false, escalated: false }
@@ -7051,7 +7051,7 @@ function escalateNewStartSuppressed(current, next) {
   return { latch: current, changed: false, escalated: false }
 }
 
-// newStartSuppressed latch を dispatch でどう適用するかの純粋な判定（Bugbot Medium 指摘）。件数軸・バイト軸の latch は worktree を作らない verify-close まで止める（過剰抑止＝安全側）が、実ディスク空き容量起因の latch は implementOnly: true を持ち implement のみへ効かせる（空き容量は worktree を作らない verify-close の完了を妨げる理由にならず、止めると PR のクローズ処理まで滞留するため）。
+// newStartSuppressed latch を dispatch でどう適用するかの純粋な判定（Medium のレビュー指摘）。件数軸・バイト軸の latch は worktree を作らない verify-close まで止める（過剰抑止＝安全側）が、実ディスク空き容量起因の latch は implementOnly: true を持ち implement のみへ効かせる（空き容量は worktree を作らない verify-close の完了を妨げる理由にならず、止めると PR のクローズ処理まで滞留するため）。
 function shouldSkipForNewStartSuppressed(latch, kind) {
   if (!latch) return false
   if (latch.implementOnly) return kind === 'implement'
@@ -7093,7 +7093,7 @@ function buildPhysicalByteMeasureTargets(entries, independentCount) {
   return { ok: true, paths: uniquePaths }
 }
 
-// 物理一覧フォールバックの測定対象 = 物理一覧 ∪ 台帳でパスが分かっている項目（Bugbot 指摘 R）。物理一覧は git に登録された worktree だけなので、置き換えると台帳にあるが未登録の実在ディレクトリ（retained-unregistered 等）が測定から漏れ、 bytesEndObserved が true のまま上限判定が甘くなる。重複は連続スラッシュと末尾スラッシュを正規化して除く（先に出た表記を残す）。測定専用で削除経路へは流さない。パス検証は measure 側（許可文字外は fail-closed）に委ねる。
+// 物理一覧フォールバックの測定対象 = 物理一覧 ∪ 台帳でパスが分かっている項目（レビュー指摘 R）。物理一覧は git に登録された worktree だけなので、置き換えると台帳にあるが未登録の実在ディレクトリ（retained-unregistered 等）が測定から漏れ、 bytesEndObserved が true のまま上限判定が甘くなる。重複は連続スラッシュと末尾スラッシュを正規化して除く（先に出た表記を残す）。測定専用で削除経路へは流さない。パス検証は measure 側（許可文字外は fail-closed）に委ねる。
 // /./ 混じり・/var と /private/var・シンボリックリンク経由の別綴りは字面では同一にできないので、measure-residual-bytes.sh が物理パスに解決して 1 回だけ測る（AH）
 function unionMeasurePaths(physicalPaths, ledgerPaths) {
   const seen = new Set()
@@ -7161,7 +7161,7 @@ const {
   keys: stateKeys,
 } = await loadState()
 agentBudget.terminalVerify = terminalVerifyReserve(stateKeys.length)
-// state-unverified で止めた issue の集合（dispatch 前の内容照合不一致 + runImplement の stopUnverified）。これらの issue の保存済み pr は未照合のため、前提完了プローブのホスト既知 PR（prHints）に渡さない（照合に失敗した MERGED PR を根拠に前提を done にして後続を解放しないため。Bugbot High）。
+// state-unverified で止めた issue の集合（dispatch 前の内容照合不一致 + runImplement の stopUnverified）。これらの issue の保存済み pr は未照合のため、前提完了プローブのホスト既知 PR（prHints）に渡さない（照合に失敗した MERGED PR を根拠に前提を done にして後続を解放しないため。High のレビュー指摘）。
 const unverifiedIssues = new Set(stateUnverified)
 log(`状態ファイルを読み込んだ（既存エントリ: ${Object.keys(savedItems).length} 件）`)
 for (const [k, v] of Object.entries(savedItems)) if (Array.isArray(v?.planPolicyPaths)) planPolicyPathsByIssue.set(Number(k), sanitizePolicyPaths(v.planPolicyPaths))
@@ -7424,7 +7424,7 @@ let residualObserved = false // 観測が成立したか（scan 失敗時は fal
 let residualObservedAtStart = 0 // メイン worktree のみ除外した物理総数（使用中含む）
 let residualPathsAtStart = [] // 停止時レポート用の残置パス一覧
 let newStartSuppressed = null // 上限超過による新規着手抑止の理由（null なら抑止しない）。
-// latch の設定は必ずこの関数を通す（未設定チェックを直書きして代入すると昇格規則を素通りし、弱い latch が強い latch をブロックする Bugbot Medium 指摘の再発を招く）。判定は escalateNewStartSuppressed（純粋関数）が担い、ここは代入とログだけを行う。戻り値 true は「今回この latch で停止（または昇格）した」、false は「既に同等以上の停止中」。
+// latch の設定は必ずこの関数を通す（未設定チェックを直書きして代入すると昇格規則を素通りし、弱い latch が強い latch をブロックする Medium のレビュー指摘の再発を招く）。判定は escalateNewStartSuppressed（純粋関数）が担い、ここは代入とログだけを行う。戻り値 true は「今回この latch で停止（または昇格）した」、false は「既に同等以上の停止中」。
 function latchNewStartSuppressed(next) {
   const outcome = escalateNewStartSuppressed(newStartSuppressed, next)
   newStartSuppressed = outcome.latch
@@ -7448,7 +7448,7 @@ const BYTE_REMEASURE_LEDGER_INTERVAL = 3 // 使い捨て worktree がこの件�
 let byteRemeasureAtLedgerCount = 0 // 直近の実測時点の ephemeralWorktrees.length（間引き用）
 let dispatchIterationSeq = 0 // dispatch ループの周回番号
 let byteRemeasureAtIterationSeq = -1 // 直近に実測を行った周回番号（周回内 1 回の間引き用）
-// 直近の実測呼び出しが検出した failed/exceeded。newStartSuppressed は原則上書きしない latch （適用範囲が広がる昇格のみ許す）のため、identity 比較では 2 回目以降の失敗・超過が検出漏れになる（PR #390 Bugbot High）。独立に保持する。
+// 直近の実測呼び出しが検出した failed/exceeded。newStartSuppressed は原則上書きしない latch （適用範囲が広がる昇格のみ許す）のため、identity 比較では 2 回目以降の失敗・超過が検出漏れになる（PR #390 High のレビュー指摘）。独立に保持する。
 let lastByteRemeasureOutcome = { failed: false, exceeded: false, reserveStale: false }
 // --- 実ディスク空き容量ゲート（第3の安全弁）のラン中再評価用状態（Issue #467 P0/High 再指摘対応）。開始時 1 回の測定・単一 worktree 分の予約比較だけでは、ラン中の空き容量減少や複数 worktree の同時予約消費を検知できない。バイト軸の remeasure パターン（間引き付き実測し直し・予約込み projection・latch とは独立の outcome 保持）をそのまま踏襲する。
 let mainWorktreePath = '' // メイン worktree の絶対パス（実ディスク空き容量のラン中再測定に使う）
@@ -7456,12 +7456,12 @@ let freeDiskCheckoutByteReserve = 0 // チェックアウトだけの worktree �
 let rawPerWorktreeByteReserve = 0 // クランプ前の 1 worktree あたり容量見積り（バイト）。
 // Issue #471: 前回以前のランで確定した永続化済み高水位。開始時 raw 値の下限として使い、このラン中に成長した場合は都度書き戻す（in-memory 側の更新は raiseAndPersistHighWater が一元的に担う。1 回のランで複数回 growth があっても enqueueStateWrite が直列化するため競合しない）。
 let persistedHighWaterBytes = loadedHighWaterBytes
-// perWorktreeByteReserve はバイト軸の合計上限に対する「予算配分」でクランプ済みのため、実ディスクの物理的な枯渇判定には使わない（クランプ後の値は実際の 1 worktree サイズより小さくなり得て、危険側を見逃す＝Bugbot High 指摘）。この raw 値は clampPerWorktreeByteReserve を通さない。
+// perWorktreeByteReserve はバイト軸の合計上限に対する「予算配分」でクランプ済みのため、実ディスクの物理的な枯渇判定には使わない（クランプ後の値は実際の 1 worktree サイズより小さくなり得て、危険側を見逃す＝High のレビュー指摘）。この raw 値は clampPerWorktreeByteReserve を通さない。
 let freeDiskBytesAtStart = 0 // 直近確定した実ディスク空き容量の実測値（ラン中実測し直しのたびに更新）
 let freeDiskRemeasureAtIterationSeq = -1 // 直近に実測し直した周回番号（周回内 1 回の間引き用）
 let freeDiskMeasuredAtLedgerCount = 0 // 直近の df 実測完了時点の ephemeralWorktrees.length。
 // df 実測後〜要求バイト数算出までの間に並行タスクが worktree を記録すると、その消費がキャッシュ済み freeDiskBytesAtStart にも reservedUnits にも反映されない（Issue #475 codex P1）。この台帳長を基準に、判定直前の ephemeralWorktrees.length との差分を「未測定の増分」として projectFreeDiskReserveBytes へ追加予約させる。直近の実測し直しが検出した failed。newStartSuppressed は原則上書きしない latch（昇格のみ）の
-// ため identity 比較では 2 回目以降の失敗が検出漏れになる（バイト軸と同じ理由。PR #390 Bugbot High 踏襲）。
+// ため identity 比較では 2 回目以降の失敗が検出漏れになる（バイト軸と同じ理由。PR #390 High のレビュー指摘を踏襲）。
 let lastFreeDiskRemeasureFailed = false
 // 前提の外部完了（人手マージ等）をラン中に検知するプローブの間隔制御（Issue #442）。スロットが埋まっている間は投入できないためコストを払わない — 完了駆動（周回ごと）で十分だが、監視専業の周回が長時間続く場合に備えて MIN_MS の下限だけ設ける。
 const PREREQ_RECHECK_MIN_MS = 60_000
@@ -7573,7 +7573,7 @@ if (!dryRunEnabled) {
       // 避けるため OR 評価。件数軸とバイト軸の関係と同じ設計）。
       const freeDiskKib = mainWorktreePath ? await measureFreeDiskKib(mainWorktreePath) : null
 
-      // 平均（1 worktree あたりの予約見積り）の分母から欠落パス数を差し引くため詳細版で受ける（並行 cleanup で消えたパスを分母へ残すと平均が希釈され予約が過小になる。Bugbot Low 指摘）。
+      // 平均（1 worktree あたりの予約見積り）の分母から欠落パス数を差し引くため詳細版で受ける（並行 cleanup で消えたパスを分母へ残すと平均が希釈され予約が過小になる。Low のレビュー指摘）。
       const residualMeasured = hasUnverifiedResidualPath
         ? null
         : verifiedResidualPaths.length > 0
@@ -7629,7 +7629,7 @@ if (!dryRunEnabled) {
           }
         }
         // rawPerWorktreeByteReserve は外側スコープの状態（実ディスク空き容量ゲート専用）。 clampPerWorktreeByteReserve を通す前の値をそのまま保持し、以後の空き容量判定は必ずこの raw 値を使う（クランプ後の perWorktreeByteReserve はバイト軸の予算配分専用）。 Issue #471: 永続化済み高水位（persistedHighWaterBytes。上で是正済み）を第3の下限として加える。「過去の実測を知らない」ことに起因する開始直後の過小見積りは、最初の parallel 件
-        // バッチがラン中実測し直しの反映前に着手してしまう問題（Bugbot 指摘・example-app#40）の根本原因であり、前回以前のランの実測結果を下限に使うことで軽減する。3値とも Math.max （縮めない）。
+        // バッチがラン中実測し直しの反映前に着手してしまう問題（レビュー指摘・example-app#40）の根本原因であり、前回以前のランの実測結果を下限に使うことで軽減する。3値とも Math.max （縮めない）。
         rawPerWorktreeByteReserve = Math.max(mainKib * 1024, avgResidualBytes, persistedHighWaterBytes)
         // Issue #496: 永続化候補は mainKib 項（ネスト除外後でも測定経路の変化に対して脆弱）を含めず、実在する残置 linked worktree の実測平均のみとする（汚染源を遮断する）。 in-memory の rawPerWorktreeByteReserve 自体は mainKib' も含めて Math.max で安全側を保つため、この変更は今回のランの見積り精度を弱めない。avgResidualBytes が 0 （残置が実在しない）の場合は computeNextHighWater が null を返し永続化しない。
         await raiseAndPersistHighWater(avgResidualBytes)
@@ -7649,9 +7649,9 @@ if (!dryRunEnabled) {
 
         // 実ディスク空き容量ゲート（Issue #467 P0/High 再指摘対応）。残置サイズが容量上限の範囲内でも、実際の空き容量が新規 1 件分の予約を下回るなら、上限緩和後の 50 GiB に達するよりずっと早くディスクが枯渇し得る。件数軸と同じく最初に発火した軸を優先する（複数軸が同時に危険側でも理由は 1 つに絞る。全軸の観測値自体はログへ残すため運用者は原因を追える）。ただしこの latch は implement 限定のため、後続のバイト軸（全 kind 停止）
         // が危険側になった場合は latchNewStartSuppressed が全 kind 停止へ昇格させる。開始時点は投入済み予約が無いため reservedUnits: 0・extraReserveUnits: 候補自身の最大増分（バイト軸 (b) と同じ形）。比較には clampPerWorktreeByteReserve 通過後の perWorktreeByteReserve ではなく raw 値を使う（クランプは合計上限に対する予算配分であり、実ディスクの物理的な枯渇判定に使うと
-        // 実際の 1 worktree サイズより小さい値と比較してしまい危険側を見逃す。Bugbot High 指摘）。
+        // 実際の 1 worktree サイズより小さい値と比較してしまい危険側を見逃す。High のレビュー指摘）。
         if (startFailure === 'free-disk') {
-          // df だけが失敗したケース。バイト軸の観測（residualBytesObserved・residualBytesAtStart・予約見積り）は上で確定済みのため巻き戻さず、空き容量軸のみを implement 限定で止める（ラン中の remeasureFreeDiskNow 失敗と同じ線引き。Bugbot Medium 指摘）。 freeDiskBytesAtStart は未確定のまま残し、開始時の空き容量比較は行わない（0 と比較すると実測していない値で判定することになる）。ラン中の実測し直しが成功すれば解消へ向かう。
+          // df だけが失敗したケース。バイト軸の観測（residualBytesObserved・residualBytesAtStart・予約見積り）は上で確定済みのため巻き戻さず、空き容量軸のみを implement 限定で止める（ラン中の remeasureFreeDiskNow 失敗と同じ線引き。Medium のレビュー指摘）。 freeDiskBytesAtStart は未確定のまま残し、開始時の空き容量比較は行わない（0 と比較すると実測していない値で判定することになる）。ラン中の実測し直しが成功すれば解消へ向かう。
           latchNewStartSuppressed({
             reason:
               `ラン開始時の実ディスク空き容量の測定に失敗した（df を実行できず）。残置 worktree の容量観測自体は成立しているが、実ディスクが先に枯渇するおそれを判定できないため、新規イシューの着手（implement）を停止した（verify-close と monitoring 再開は継続）。df が実行できる状態を確認してから再実行すること`,
@@ -7679,7 +7679,7 @@ if (!dryRunEnabled) {
                 reason:
                   `${detail}。残置 worktree の合計サイズは容量上限 ${residualMiB()} MiB 以内でも、実ディスクが先に枯渇するおそれがあるため新規イシューの着手を停止した。この時点の必要量は投入済み予約 0 件・着手候補自身の予約のみで算出しており、args.parallel を下げてもargs.maxResidualWorktreeBytes を変更してもこの必要量は減らない（codex-review 指摘・Issue #467）ため、空き容量を確保する（メイン worktree の gitignored なビルド成果物・依存関係の削除、不要な worktree の削除、ディスク拡張等）ことでのみ解消できる。解消後に再実行すること`,
                 paths: residual.paths,
-                // 空き容量起因の抑止は implement 限定にする（worktree を作らない verify-close は空き容量を消費せず、止めると PR のクローズ処理まで滞留する。Bugbot Medium 指摘）。
+                // 空き容量起因の抑止は implement 限定にする（worktree を作らない verify-close は空き容量を消費せず、止めると PR のクローズ処理まで滞留する。Medium のレビュー指摘）。
                 implementOnly: true,
               })
             ) {
@@ -7810,7 +7810,7 @@ function rateSummary() {
   }
 }
 let consecutiveFailures = 0
-// consecutiveFailures が最後に 0 へリセットされた「世代」。外部完了回復時の failure 減算は同一世代のみに限る（Issue #442 codex/Bugbot: 世代を見ない一律デクリメントは別世代の failure で現行カウントまで削り halt 検知が弱まる）。
+// consecutiveFailures が最後に 0 へリセットされた「世代」。外部完了回復時の failure 減算は同一世代のみに限る（Issue #442 codex: 世代を見ない一律デクリメントは別世代の failure で現行カウントまで削り halt 検知が弱まる）。
 let failureEpoch = 0
 let halted = null
 // base 側の失敗のゲート（根拠は BASE_RED_RECHECK_MAX 付近のコメント）。baseRedHeld = 控えているチェック名 → 止めた PR の集合。baseRedHold = holdView(baseRedHeld)（null なら控えない。refreshBaseRedHold が更新する唯一の経路）。
@@ -8035,7 +8035,7 @@ async function runImplement(item) {
     return false
   }
 
-  // 保存済みの branch が本 issue の命名でない（Bugbot 指摘）、または保存済み PR を本 issue に結び付けられない（不一致・一時的な取得失敗とも。Codex P1）場合は、再開も通常の実装（Recover・新規 PR 作成）もせず state-unverified の blocked（halt 非カウント）で終える。状態ファイルは一切書き換えない: メモリ上だけ捨てると updateState のマージ更新で別 issue の pr / worktree が
+  // 保存済みの branch が本 issue の命名でない（レビュー指摘）、または保存済み PR を本 issue に結び付けられない（不一致・一時的な取得失敗とも。Codex P1）場合は、再開も通常の実装（Recover・新規 PR 作成）もせず state-unverified の blocked（halt 非カウント）で終える。状態ファイルは一切書き換えない: メモリ上だけ捨てると updateState のマージ更新で別 issue の pr / worktree が
   // 新しい branch と組み合わさって残り、通常経路へ進むと MERGED / CLOSED の既存 PR を open PR 検索で見つけられず再実装・重複 PR になり得るため。元の再開情報のまま人が確認して再試行できる。
   const stopUnverified = (why) => {
     unverifiedIssues.add(item.number)
@@ -8211,7 +8211,7 @@ async function runImplement(item) {
             `旧 worktree の掃除または implementing 遷移の永続化を完了確認できなかった（${cleanupFailCause(continueCleanupStatus, continueCleanupAttempt, 'がある、または HEAD が継続するブランチ上に無く')}）。旧 worktree が branch を掴んだままだと新 worktree が同 branch を checkout できないため、Implement を起動せず残骸を保全して ${continueCleanupStatus} にする。旧 worktree と branch を手動確認し、対処後に再実行すること`,
           )
           logDemote(item, 'continue', reason)
-          // pr: 0 を明示する（Bugbot High 指摘）。この経路は Recover が旧 PR を破棄して Implement からやり直す前提（成功時も impl.prNumber を 0 にリセットする）ため、 patch に pr を含めないと状態ファイルに残る以前の（unrecoverable merge 等で 'failed' だった時点の）実在 PR 番号がそのまま残存し、次回実行の isActiveMonitoring （status: 'blocked' かつ pr > 0 かつ branch 妥当）が誤って true 判定し、本来
+          // pr: 0 を明示する（High のレビュー指摘）。この経路は Recover が旧 PR を破棄して Implement からやり直す前提（成功時も impl.prNumber を 0 にリセットする）ため、 patch に pr を含めないと状態ファイルに残る以前の（unrecoverable merge 等で 'failed' だった時点の）実在 PR 番号がそのまま残存し、次回実行の isActiveMonitoring （status: 'blocked' かつ pr > 0 かつ branch 妥当）が誤って true 判定し、本来
           // Recover へ回るべき item が monitoring 再開してしまう。
           await updateState(item.number, {
             status: continueCleanupStatus,
@@ -8328,7 +8328,7 @@ async function runImplement(item) {
             `discard の worktree / branch 掃除を完了確認できなかった（${cleanupFailCause(discardCleanupStatus, discardCleanupAttempt, 'があり')}）。branch が残存したまま Plan へ進むと git checkout -B により退避済み WIP commit が orphan 化するため、残骸を保全して ${discardCleanupStatus} にする。branch ${effectiveBranch} と旧 worktree を手動確認し、対処後に再実行すること`,
           )
           logDemote(item, 'discard', reason)
-          // pr: 0 を明示する（Bugbot High 指摘。continue 経路と同じ理由）。discard は旧 PR/branch を破棄して通常 Plan からやり直す前提のため、patch に pr を含めないと状態ファイルに残る以前の実在 PR 番号がそのまま残り、isActiveMonitoring が誤って true 判定して monitoring 再開してしまう。
+          // pr: 0 を明示する（High のレビュー指摘。continue 経路と同じ理由）。discard は旧 PR/branch を破棄して通常 Plan からやり直す前提のため、patch に pr を含めないと状態ファイルに残る以前の実在 PR 番号がそのまま残り、isActiveMonitoring が誤って true 判定して monitoring 再開してしまう。
           await updateState(item.number, { status: discardCleanupStatus, pr: 0, note: reason })
           recordFailure({ issue: item.number, reason, status: discardCleanupStatus })
           return false
@@ -8370,7 +8370,7 @@ async function runImplement(item) {
         logItem(item, `Recover → discard（worktree ${sanitize(sanitizedRecoverWorktree)} の不在を確認した。保全対象なし）、記録を捨てて通常 Plan へ`)
         const absentPatch = { status: 'planning', branch: '', pr: 0, worktree: '', note: 'worktree の不在を確認して新規に実装する' }
         if (absentWord === 'prunable') {
-          // 登録だけ残る旧パス（lock なし・ブランチ上）は、planning へ進む前にその登録だけを片づける（Bugbot 指摘 U の防御）。旧パスを対象にした discard の 1 回（--branch なし = ブランチ ref は残す。--require-missing で『確認と削除を同じプロセスで』行い、確認のあとにパスへ worktree が作り直されていれば消さず retained-present で保持する〔Bugbot 指摘 X の TOCTOU〕。
+          // 登録だけ残る旧パス（lock なし・ブランチ上）は、planning へ進む前にその登録だけを片づける（レビュー指摘 U の防御）。旧パスを対象にした discard の 1 回（--branch なし = ブランチ ref は残す。--require-missing で『確認と削除を同じプロセスで』行い、確認のあとにパスへ worktree が作り直されていれば消さず retained-present で保持する〔レビュー指摘 X の TOCTOU〕。
           // 実体なし・lock なし・ブランチ上の登録だけを許可形の git worktree remove で消し、detached や lock ありも保持する）。 --head / --expect-branch が要らないのは、消すのが実体の無い・ブランチ上の登録だけで、ブランチ ref（コミット）が残るため（detached・HEAD 0000…・lock の登録は保持する）。保持されても planning へ進んでよいのは何も消していないため。worktree の記録は状態ファイルが、残った登録は updateStateDetailed の台帳が追跡する。
           // 結果が removed でなくても（保持・失敗・結果なし・例外）planning へは進む。登録が残るだけで、消えたと確認できなければ updateStateDetailed が台帳へ載せる（件数・バイトを過小に数えない）
           const prunableCleanup = await updateStateDetailed(item.number, absentPatch, { cleanupWorktree: sanitizedRecoverWorktree, cleanupMode: 'discard', requireMissing: true })
@@ -8704,7 +8704,7 @@ async function runImplement(item) {
     impl = { ...impl, prNumber: prCreateResult.prNumber }
     // 照合・状態保存・monitor のどこで打ち切られても未監視として報告できるよう、番号を得た時点で記録する（Issue #592）。
     unmonitoredPrs.set(item.number, { pr: impl.prNumber, resumable: false })
-    // pr-create の prNumber は自己申告値。照合（checkPrBinding。エージェント呼び出し）の最中にクラッシュしても PR 番号を失わないよう、照合より先に未照合のまま unverifiedPr として保存する（Bugbot 指摘。再開用の pr には入れない。isActiveMonitoring・前提完了プローブは pr だけを読む）。保存は成否を確認し 1 回だけ再試行し、それでも失敗したら番号と手動確認の要否を結果（英語）に残して state-unverified の
+    // pr-create の prNumber は自己申告値。照合（checkPrBinding。エージェント呼び出し）の最中にクラッシュしても PR 番号を失わないよう、照合より先に未照合のまま unverifiedPr として保存する（レビュー指摘。再開用の pr には入れない。isActiveMonitoring・前提完了プローブは pr だけを読む）。保存は成否を確認し 1 回だけ再試行し、それでも失敗したら番号と手動確認の要否を結果（英語）に残して state-unverified の
     // blocked で終える（Codex P1）。続く照合が通れば下の monitoring 遷移で pr へ昇格させる。merge-exec は手順 5 で自ら gh issue close を実行し、ホスト側の merge-verify 照合はその後にしか走らないため、 Merge ループへ渡す前に照合する。不一致・取得不能は blocked で終端し、次回ランの runImplement が unverifiedPr を再照合する（新規の実装・PR 作成はしない）。
     const unverifiedPatch = { status: 'blocked', pr: 0, unverifiedPr: impl.prNumber, branch: impl.branch }
     if (!(await updateState(item.number, unverifiedPatch)) && !(await updateState(item.number, unverifiedPatch))) {
@@ -8893,7 +8893,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
         ? `。対象外と判断されたコメント: ${capText(outOfScopeLog.join(' / '), 500)}`
         : ''
     const reason = `${baseReason}${unresolvedNote}${outOfScopeNote}`
-    // cleanupWorktree は指定しない（デバッグ・手動再開用に残す）。lastUnresolvedComments / outOfScopeSeen も永続化し、再開時の復元・重複加算防止に使う（Issue #82 / #141）。 optinFixState も含める（PR #503 3 巡目 Bugbot Medium: 従来この終端 updateState は fixCount/baseMergeCount のみを永続化しており、fix 実行後だが monitor 起動前に別経路で
+    // cleanupWorktree は指定しない（デバッグ・手動再開用に残す）。lastUnresolvedComments / outOfScopeSeen も永続化し、再開時の復元・重複加算防止に使う（Issue #82 / #141）。 optinFixState も含める（PR #503 3 巡目 Medium のレビュー指摘: 従来この終端 updateState は fixCount/baseMergeCount のみを永続化しており、fix 実行後だが monitor 起動前に別経路で
     // 終端したラウンドの optinFixState が失われ得た）。lastFixOptin が null（宣言なし・fix 未実施）のときは undefined を渡し、既存の optinFixState をそのまま保持する（省略キーは updateState のオブジェクトマージで上書きされない）。unbound も引き継ぎ、fail-closed の強制不合格状態が終端経路でも失われないようにする（combineOptinRecordGate 参照）。
     if (strandedKind) strandedDetail.set(item.number, { kind: strandedKind, ...detail })
     const terminalWriteOk = await updateState(item.number, { status: terminalStatus, pr: impl.prNumber, fixCount, baseMergeCount, note: reason, strandedKind, ...(strandedKind === 'base-red' ? { baseRedChecks: arr(detail.checks).slice(0, 5) } : baseRedGateEnabled ? { baseRedChecks: [] } : {}), outOfScopeLog, outOfScopeSeen: [...seenOutOfScopeThreadIds].slice(0, OUT_OF_SCOPE_SEEN_MAX), lastUnresolvedInfo, lastUnresolvedComments, pathRounds: { pr: impl.prNumber, entries: pathRounds }, optinFixState: lastFixOptin ? { attempted: true, runs: lastFixOptin.runs, headSha: lastFixOptin.headSha, unbound: lastFixOptin.unbound === true } : undefined })
@@ -9016,7 +9016,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
       // monitor 自身の blocked 判定の分類（省略・enum 外は 'unrecoverable' へ倒す）。
       lastBlockedReason = normalizeBlockedReason(m?.blockedReason)
       logItem(item, `監視エージェントが blocked と判定（blockedReason: ${lastBlockedReason}）`)
-      // 手順 1 の PR 照合不成立（unbound）は 'unrecoverable' の failed 終端にすると次回ランが再開せず Recover・重複 PR へ進み得るため、状態ファイルを書き換えずに state-unverified の blocked で終える（runImplement の stopUnverified と同じ扱い。次回ランの再開前照合で再判定する。Bugbot 指摘）。
+      // 手順 1 の PR 照合不成立（unbound）は 'unrecoverable' の failed 終端にすると次回ランが再開せず Recover・重複 PR へ進み得るため、状態ファイルを書き換えずに state-unverified の blocked で終える（runImplement の stopUnverified と同じ扱い。次回ランの再開前照合で再判定する。レビュー指摘）。
       if (lastBlockedReason === 'unbound') {
         unverifiedIssues.add(item.number)
         recordFailure({ issue: item.number, reason: `state-unverified: monitor の PR #${impl.prNumber} 照合不成立。状態ファイルは変更していない`, status: 'blocked' })
@@ -9412,7 +9412,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
     } else if (lastState === 'conflicting') {
       // base 取り込み（Issue #441）。monitor の conflicting・merge-exec の not-mergeable いずれからも到達。fixCount とは独立の baseMergeCount 予算で有界化し fixCount は消費しない。
       if (expectedRepo === '') {
-        // 未確定は誤配置ではなく cap 到達と同じ回復可能クラス（Bugbot High・PR #443・ ...ca6Y1）。空文字で起動すると必ず routingError→'failed'（halt 対象）へ落ちるため baseMergePrompt を起動せず quality+blocked へ直終端する。
+        // 未確定は誤配置ではなく cap 到達と同じ回復可能クラス（High のレビュー指摘・PR #443・ ...ca6Y1）。空文字で起動すると必ず routingError→'failed'（halt 対象）へ落ちるため baseMergePrompt を起動せず quality+blocked へ直終端する。
         lastBlockedReason = 'quality'
         lastState = 'blocked'
         terminalReasonOverride = capText('args.repo 未指定のため期待リポジトリを確定できず base 取り込みを起動しなかった（形式不正は parseRepoArg が起動時にエラー停止するためここへは到達しない）。args.repo を "owner/repo" 形式で指定して再実行するか、人間が base をブランチへ直接取り込み push する。次回も monitoring 再開で同じ PR を再監視する')
@@ -9422,7 +9422,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
         // 'quality'（blocked + halt 非カウント。P1・PR #443）: human が base を直接取り込み push すれば解消し以後 monitor は 'conflicting' を返さない。SKILL.md の「コンフリクトは blocked 終端」契約と整合（旧実装は 'unrecoverable'→'failed' で halt を誘発した）。
         lastBlockedReason = 'quality'
         lastState = 'blocked'
-        // 次回実行時は monitoring 再開で同じ PR を直接再監視する（Recover/Implement/PR Create は通らない）。baseMergeCount は到達値のまま引き継がれ（clamp のみ）、再入しても即座に上限判定へ落ちて自動再実行されない。解消は人間が PR ブランチへ base を直接取り込み push した場合のみ（Bugbot Medium・PR #443）。
+        // 次回実行時は monitoring 再開で同じ PR を直接再監視する（Recover/Implement/PR Create は通らない）。baseMergeCount は到達値のまま引き継がれ（clamp のみ）、再入しても即座に上限判定へ落ちて自動再実行されない。解消は人間が PR ブランチへ base を直接取り込み push した場合のみ（Medium のレビュー指摘・PR #443）。
         terminalReasonOverride = maxBaseMerges === 0
           ? capText('自動 base 取り込みは maxBaseMerges: 0 により無効化されている。次回実行時も monitoring 再開（Recover / PR Create は通らない）で同じ PR を直接再監視するが、base 取り込みループは常時無効のため実行されない。解消するには人間が PR ブランチへ base を直接取り込んで push する必要がある')
           : capText(`base 取り込み上限（${maxBaseMerges} 回）到達。次回実行時も monitoring 再開（Recover / PR Create は通らない）で同じ PR を直接再監視するが、baseMergeCount は到達値のまま引き継がれるため base 取り込みループは自動では再実行されない。解消するには人間が PR ブランチへ base を直接取り込んで push する必要があり、解消後は次回 monitor が mergeable: CONFLICTING を検出しなくなり本分岐自体を通らなくなる`)
@@ -9734,7 +9734,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
       // （undefined のキーは JSON.stringify で落ちるため、それ以外のラウンドは patch から optinFixState を省略し既存の永続化値をそのまま保持する — updateState はオブジェクトマージのため patch に無いキーは上書きされない）。
       const optinFixPatchArgs = { fixCount, baseMergeCount, worktree: currentWorktreePath, outOfScopeLog, outOfScopeSeen: [...seenOutOfScopeThreadIds].slice(0, OUT_OF_SCOPE_SEEN_MAX), lastUnresolvedInfo, lastUnresolvedComments, pathRounds: { pr: impl.prNumber, entries: pathRounds }, pushChecksStarted: fixChecksStarted, pushMergeable: fixPushMergeable, optinFixState: optinFixStatePatch }
       const fixStateWriteOk = await updateState(item.number, optinFixPatchArgs, { cleanupWorktree: oldWorktreePath, replacementWorktree: currentWorktreePath })
-      // PR #503 3 巡目 codex P1 / Bugbot Medium: optinFixStatePatch が設定されているラウンド（宣言テストがあり今回 push した）のみ、書込み成否を確認して 1 回再試行する。restore 側（restoreOptinFixState）は「attempted: true だが runs を復元できない」場合を宣言コマンド全件 not-run とみなす fail-closed 分岐を既に持つが、それは「書けたが読み直しで壊れていた」
+      // PR #503 3 巡目 codex P1: optinFixStatePatch が設定されているラウンド（宣言テストがあり今回 push した）のみ、書込み成否を確認して 1 回再試行する。restore 側（restoreOptinFixState）は「attempted: true だが runs を復元できない」場合を宣言コマンド全件 not-run とみなす fail-closed 分岐を既に持つが、それは「書けたが読み直しで壊れていた」
       // ケースへの備えであり、「そもそも書き込み自体が失敗した」場合は state:update エージェント側のマージ（オブジェクトマージ）が起きないため古い optinFixState（無い場合は無し）がそのまま残るだけで検知できない。したがって書込み成否そのものを確認する必要がある。再試行は cleanupWorktree を付けない（初回試行で worktree 削除まで済んでいる可能性があり、再度同じパスの削除を試みると存在しないパスの削除で別の失敗を積み増しかねない。目的は
       // state 書き込みの成功であり worktree 削除ではない）。宣言テストが無い・今回 push していないラウンドは既存どおり fire-and-forget のまま変更しない（他フィールドの永続化失敗まで一律で終端すると、この節が意図しない停止性の変更になるため）。
       if (optinFixStatePatch !== undefined && !fixStateWriteOk) {
@@ -10258,7 +10258,7 @@ async function remeasureResidualBytesNow() {
     }
   }
   const measurementFailed = unverifiedEphemeralCount > 0 && fallbackDetail !== ''
-  // 詳細版で受けるのは、全件平均フォールバック（implement 実測が無い場合）の分母から欠落パス数を差し引くため（Bugbot Medium 指摘）。
+  // 詳細版で受けるのは、全件平均フォールバック（implement 実測が無い場合）の分母から欠落パス数を差し引くため（Medium のレビュー指摘）。
   const measured = measurementFailed
     ? null
     : targetPaths.length > 0
@@ -10288,7 +10288,7 @@ async function remeasureResidualBytesNow() {
   // 実測値を以後の projection の基準へ反映する（破棄すると容量超過の新規着手を許す fail-open。 PR #390）。residualBytesAtStart と byteBaselineLedgerCount は必ず同時に更新する。
   residualBytesAtStart = actualBytes
   byteBaselineLedgerCount = ephemeralWorktrees.length
-  // 全件測定（kib）が成功した時点で容量超過の有無を確定し、以下の rawPerWorktreeByteReserve 更新（implement 限定 latch）より先に全 kind latch を立てる（Issue #475 4 巡目 Bugbot Medium 指摘）。旧実装は予約更新失敗の 2 経路（未解決 implement パス残存・implement 限定 du 失敗）が { failed: true, exceeded: false } で早期 return するため、既に容量上限を
+  // 全件測定（kib）が成功した時点で容量超過の有無を確定し、以下の rawPerWorktreeByteReserve 更新（implement 限定 latch）より先に全 kind latch を立てる（Issue #475 4 巡目 Medium のレビュー指摘）。旧実装は予約更新失敗の 2 経路（未解決 implement パス残存・implement 限定 du 失敗）が { failed: true, exceeded: false } で早期 return するため、既に容量上限を
   // 超過している総量があっても verify-close を止める全 kind latch へ到達しなかった。ここで先に latch すれば、escalateNewStartSuppressed が適用範囲を狭める上書きを許さないため、後段で implementOnly 版を latch しようとしても既に立った全 kind latch は保たれる。
   const exceededAtActualMeasurement = actualBytes > maxResidualWorktreeBytes
   if (exceededAtActualMeasurement) {
@@ -10303,7 +10303,7 @@ async function remeasureResidualBytesNow() {
   //
   // 分子（actualBytes）は residualPathsAtStart（過去ランの残置。kind 不明）を含む targetPaths 全件の合計だが、分母に implement kind の件数だけを使うと、過去ランの残置が多いほど 1 件あたりの見積りが本ラン implement worktree の実サイズと無関係に膨らみ続ける（Issue #467 codex-review 再指摘。例: 過去残置 20 件が各 1 GiB・本ラン implement 1 件が
   // 1 GiB のとき、20 + 1 = 21 GiB を 1 件で割ると 21 GiB という誤った見積りになり、以後十分な空き容量があっても新規着手が恒久停止し得る）。分子・分母の対象を implement kind のパスだけに揃えるため、implement worktree の使用量のみを個別に測定し直す（1 回余分に measureResidualWorktreeBytes を呼ぶが、この関数自体が間引き済みのため頻度は抑えられている）。 implement worktree が 0 件（分母 0 除算の回避）の場合のみ、implement 実測値が無い状況での
-  // 唯一の代替値として targetPaths.length 全件平均へフォールバックする（review / pr-create を含む全件平均は implement 単独の実サイズより小さくなり得るが、implement データが皆無な状況の代替に留まる）。削除確認済み（confirmedRemovedPaths）を落とす前の implement 全件。解決要否の判定はこちらを使う（Bugbot Medium「Removed path breaks implement resolution」）。同一イシューに「削除確認済み
+  // 唯一の代替値として targetPaths.length 全件平均へフォールバックする（review / pr-create を含む全件平均は implement 単独の実サイズより小さくなり得るが、implement データが皆無な状況の代替に留まる）。削除確認済み（confirmedRemovedPaths）を落とす前の implement 全件。解決要否の判定はこちらを使う（Medium のレビュー指摘「Removed path breaks implement resolution」）。同一イシューに「削除確認済み
   // の検証済みパス」と「空パスの残留記録」が並ぶ状態（マージ後 cleanup 直後の典型）で削除済みを先に落とすと、空パス側だけが残って解決対象に昇格し、既に実体の無い worktree の候補を探して恒久 latch する。除外規則（同一イシューに検証済みパスがあれば重複記録とみなす）は削除済みも含めて効かせる。
   const allImplementEntries = ephemeralWorktrees.filter((e) => e.kind === 'implement')
   const isUnverifiedPath = (v) => !(isStr(v) && v !== '' && !v.startsWith('(検証不可:'))
@@ -10316,7 +10316,7 @@ async function remeasureResidualBytesNow() {
   // 未検証 implement エントリ（path 未取得）はパスが無いため上の集合に載らない。既知パスの部分集合だけで平均を更新すると、パス未取得の大きな worktree の実サイズが予約見積りへ反映されない（PR #468 codex-review P1）。物理一覧からラン開始時と同じ帰属規約でパスを解決し、解決不能が残る場合のみ測定失敗として fail-closed に倒す。
   const unverifiedImplementIssues = listUnverifiedImplementIssues(allImplementEntries)
   if (unverifiedImplementIssues.length > 0) {
-    // 物理一覧は解決の直前に取り直す（Bugbot Medium「Stale scan latches unverified implements」）。関数入口の physicalEntries は unverifiedEphemeralCount > 0 のときしか取得されず、しかも全件測定の await を挟んだ時点のスナップショットになる。その間に並行 recordEphemeralWorktree が空パスの implement 行を追加すると、null または古い一覧を候補集合として渡すことになり、
+    // 物理一覧は解決の直前に取り直す（Medium のレビュー指摘「Stale scan latches unverified implements」）。関数入口の physicalEntries は unverifiedEphemeralCount > 0 のときしか取得されず、しかも全件測定の await を挟んだ時点のスナップショットになる。その間に並行 recordEphemeralWorktree が空パスの implement 行を追加すると、null または古い一覧を候補集合として渡すことになり、
     // 候補 0 件 → 解決不能 → 恒久 latch へ落ちる。入口の physicalEntries は全件測定のフォールバック専用に留め、ここでは今この瞬間の一覧で解決する。再スキャンが取得できなかった場合（null / 空配列）のみ解決不能として扱う。
     const [freshEntries, freshIndependentCount] = await observeWorktreeList()
     const claimedPaths = ephemeralWorktrees.map((e) => e.path).filter((v) => !isUnverifiedPath(v))
@@ -10343,7 +10343,7 @@ async function remeasureResidualBytesNow() {
           reason:
             `implement worktree のパスを確定できない未検証エントリが残るため（イシュー #${resolution.unresolvedIssues.join(', #')}）、1 worktree あたりの容量予約見積り（rawPerWorktreeByteReserve）を既知パスの部分集合だけで更新することを避け、測定失敗として扱った。部分集合の平均で更新するとパス未取得の worktree の実サイズが見積りへ反映されず容量枯渇を許す fail-open になるため、ディスク枯渇防止のため以降の新規イシューの着手（implement）を停止した（実行中のイシュー・monitoring 再開・verify-close は継続する）。git worktree list で該当 worktree を確認してから再実行すること`,
           paths: residualPathsAtStart,
-          // この値（rawPerWorktreeByteReserve）は実ディスク空き容量ゲート専用で、全件測定（kib）自体は成功している。worktree を作らない verify-close を止める理由が無いため、他の空き容量起因 latch と同じ implement 限定にする（Bugbot Medium 指摘）。
+          // この値（rawPerWorktreeByteReserve）は実ディスク空き容量ゲート専用で、全件測定（kib）自体は成功している。worktree を作らない verify-close を止める理由が無いため、他の空き容量起因 latch と同じ implement 限定にする（Medium のレビュー指摘）。
           implementOnly: true,
         })
       ) {
@@ -10367,7 +10367,7 @@ async function remeasureResidualBytesNow() {
           reason:
             `implement worktree のみの追加測定に失敗したため、1 worktree あたりの容量予約見積り（rawPerWorktreeByteReserve）を更新できなかった。古い予約量のまま続行すると実際の成長を過小評価し容量枯渇を許す fail-open になるため（perWorktreeByteReserveによる見積りは開始時の下限 floor 値であり実使用量の上界ではない）、ディスク枯渇防止のため以降の新規イシューの着手（implement）を停止した（実行中のイシュー・monitoring 再開・verify-close は継続する）。原因を解消してから再実行すること`,
           paths: residualPathsAtStart,
-          // 上の未解決パス latch と同じ理由で implement 限定（Bugbot Medium 指摘）。
+          // 上の未解決パス latch と同じ理由で implement 限定（Medium のレビュー指摘）。
           implementOnly: true,
         })
       ) {
@@ -10377,7 +10377,7 @@ async function remeasureResidualBytesNow() {
       }
       return lastByteRemeasureOutcome
     } else {
-      // 分母は送ったパス数から欠落分を差し引く（並行 cleanup で消えたパスを分母へ残すと平均が希釈され予約が過小になる。Bugbot Medium 指摘）。分母 0 は測定対象が実在しなかっただけで測定失敗ではないため latch せず更新のみ見送る。
+      // 分母は送ったパス数から欠落分を差し引く（並行 cleanup で消えたパスを分母へ残すと平均が希釈され予約が過小になる。Medium のレビュー指摘）。分母 0 は測定対象が実在しなかっただけで測定失敗ではないため latch せず更新のみ見送る。
       const avgActualBytes = computeAveragePerWorktreeBytes({
         kib: implementMeasured.kib,
         sentCount: implementResidualCount,
@@ -10530,7 +10530,7 @@ async function probePrereqCompletion(targets) {
     const failuresIdx = failures.findIndex((f) => f.issue === t.issue)
     if (failuresIdx >= 0) {
       const [removedFailure] = failures.splice(failuresIdx, 1)
-      // 'failed' 除去時は consecutiveFailures を対称に戻す（0 未満にしない。Bugbot: 据え置くと回復済み失敗で不当 halt し得る）。ただし streakEpoch === failureEpoch の世代のみ減算（codex/Bugbot。詳細は failureEpoch 宣言部）。
+      // 'failed' 除去時は consecutiveFailures を対称に戻す（0 未満にしない。レビュー指摘: 据え置くと回復済み失敗で不当 halt し得る）。ただし streakEpoch === failureEpoch の世代のみ減算（codex。詳細は failureEpoch 宣言部）。
       if (
         removedFailure?.status !== 'blocked' &&
         removedFailure?.streakEpoch === failureEpoch &&
@@ -10691,7 +10691,7 @@ while (true) {
         running.set(n, runOne(item))
         continue
       }
-      // 残置上限超過時は新規着手のみ抑止する（monitoring 再開は対象外 — 対象にすると既存 PR が上限解消まで再開不能になる）。件数軸・バイト軸の latch は worktree を作らない verify-close まで止める（過剰抑止＝安全側で許容）が、空き容量起因の latch （implementOnly: true）は implement のみへ効かせる（Bugbot Medium 指摘）。判定は shouldSkipForNewStartSuppressed が担う。
+      // 残置上限超過時は新規着手のみ抑止する（monitoring 再開は対象外 — 対象にすると既存 PR が上限解消まで再開不能になる）。件数軸・バイト軸の latch は worktree を作らない verify-close まで止める（過剰抑止＝安全側で許容）が、空き容量起因の latch （implementOnly: true）は implement のみへ効かせる（Medium のレビュー指摘）。判定は shouldSkipForNewStartSuppressed が担う。
       if (shouldSkipForNewStartSuppressed(newStartSuppressed, item.kind)) continue
       // base 側の失敗とみたチェックがある間は実装の新規着手を控える（再開・verify-close は止めない。解除は runMergeLoop が、控えの対象のチェックで落ちていた PR の CI の通過を観測したとき）
       if (baseRedHold && item.kind === 'implement') continue
@@ -10810,7 +10810,7 @@ while (true) {
           })
           if (shouldSuppressForFreeDisk(freeDiskBytesAtStart, requiredFreeDiskBytes)) {
             if (freeDiskReservedUnits > 0) continue // 実行中タスクの予約解放を待つ（次周回で再評価）
-            // unmeasuredLedgerIncrement（df 実測〜この判定までの間に積み増された未測定分）だけが抑止条件を満たした原因の場合、それは次の remeasureFreeDiskNow で measuredAtLedgerCount が追いつけば解消する一時的な計測ギャップであり、実ディスクの持続的な不足ではない（Issue #477 Bugbot Medium 指摘: 恒久 latch にすると一時的なキャッシュミスで以降の新規着手が全て凍結される）。この増分を除いても抑止条件を満たす場合のみ、真の容量
+            // unmeasuredLedgerIncrement（df 実測〜この判定までの間に積み増された未測定分）だけが抑止条件を満たした原因の場合、それは次の remeasureFreeDiskNow で measuredAtLedgerCount が追いつけば解消する一時的な計測ギャップであり、実ディスクの持続的な不足ではない（Issue #477 Medium のレビュー指摘: 恒久 latch にすると一時的なキャッシュミスで以降の新規着手が全て凍結される）。この増分を除いても抑止条件を満たす場合のみ、真の容量
             // 不足として latch する（reservedUnits > 0 と同じ「次周回で再評価」に倒す）。
             const unmeasuredLedgerIncrement = computeUnmeasuredLedgerIncrement({
               ledgerLength: ephemeralWorktrees.length,
@@ -10842,7 +10842,7 @@ while (true) {
       running.set(n, runOne(item))
     }
   }
-  // failedSet 入り前提の外部完了（人手マージ等）を確認する（Issue #442）。周回内 1 回・MIN_MS 間隔で有界化し通常 dispatch 完走後のみ実行。drain 直前（running.size === 0）はクールダウン無視で最後に 1 回プローブ（#444 Bugbot）。halted 後も本ゲートは通す（オーナー判断 2026-08-26・codex P1 案A: halted は新規投入停止のみを意味する。新規着手ゲート＝直後の
+  // failedSet 入り前提の外部完了（人手マージ等）を確認する（Issue #442）。周回内 1 回・MIN_MS 間隔で有界化し通常 dispatch 完走後のみ実行。drain 直前（running.size === 0）はクールダウン無視で最後に 1 回プローブ（#444 のレビュー指摘）。halted 後も本ゲートは通す（オーナー判断 2026-08-26・codex P1 案A: halted は新規投入停止のみを意味する。新規着手ゲート＝直後の
   // `if (!halted)` と halted 解除条件は不変）。
   if (
     running.size < concurrency &&
@@ -10875,7 +10875,7 @@ while (true) {
     typeof setTimeout === 'function' &&
     typeof clearTimeout === 'function'
   if (tickArmable) {
-    // (i) クールダウン中スキップ直後だけ待ちを短縮し、(ii) プローブ実行済み完了 0 件の直後は通常どおり TICK_MS で待つ（PR #444 Bugbot: 一律短縮はプローブ直後の監視頻度を約 5 倍にする）。
+    // (i) クールダウン中スキップ直後だけ待ちを短縮し、(ii) プローブ実行済み完了 0 件の直後は通常どおり TICK_MS で待つ（PR #444 レビュー指摘: 一律短縮はプローブ直後の監視頻度を約 5 倍にする）。
     const probedThisIteration = prereqProbeAtIterationSeq === dispatchIterationSeq
     const cooldownRemainingMs = PREREQ_RECHECK_MIN_MS - prereqProbeElapsedMs
     const tickDelayMs =
@@ -10941,7 +10941,7 @@ const workItem = new Map(work.map((q) => [q.number, q]))
 const unmetDeps = (n) => [...depsOf(workItem.get(n))].filter((d) => !done.has(d))
 const stopFacts = (n) => ({ resume: isActiveMonitoring(n), kind: workKind.get(n), halted, latch: newStartSuppressed, waiting: unmetDeps(n).filter((d) => !failedSet.has(d)), failedDeps: unmetDeps(n).filter((d) => failedSet.has(d)), gate: monitoringResumeGateDeferred.get(n), held: agentBudgetHeld.get(n), rate: apiRate.stopped, baseRed: baseRedHold })
 const budgetOnly = (n) => { const r = stopReasons(stopFacts(n)); return r.length === 1 && r[0] === 'budget' }
-// 予算枯渇による停滞（Issue #592・Bugbot 指摘）: このランで 1 件も着手せず、予算だけが理由の保留ノードがある。着手の可否はループ中にしか分からない（再開ゲートの defer、プローブで ready になったノード）ため、ループ前では断定せず終了時に判定する。neededLimit は着手の有無に関わらず「予算だけが理由の保留ノードの保留時の観測値 needed の最小値」（保留時の観測に基づく目安。次ランの消費は予測しない。ノードごとの文言は budgetHeldText）。
+// 予算枯渇による停滞（Issue #592・レビュー指摘）: このランで 1 件も着手せず、予算だけが理由の保留ノードがある。着手の可否はループ中にしか分からない（再開ゲートの defer、プローブで ready になったノード）ため、ループ前では断定せず終了時に判定する。neededLimit は着手の有無に関わらず「予算だけが理由の保留ノードの保留時の観測値 needed の最小値」（保留時の観測に基づく目安。次ランの消費は予測しない。ノードごとの文言は budgetHeldText）。
 // held: 予算で保留した全ノード（他の停止理由と併存するものも含む）の観測値の記録。プログラムから読むなら held、人が読むなら note。次ランの挙動は主張しない。note・終了ログ・neededLimit はこの行と同じ記録（agentBudgetHeld）の値から作る。
 agentBudget.held = pending.filter((n) => agentBudgetHeld.has(n)).sort((a, b) => a - b).map((n) => { const h = agentBudgetHeld.get(n); return { issue: n, kind: workKind.get(n), resume: isActiveMonitoring(n), used: h.used, required: h.required, chunks: h.chunks, needed: h.needed, budgetOnly: budgetOnly(n) } })
 const budgetOnlyHeld = agentBudget.held.filter((h) => h.budgetOnly)
@@ -11020,7 +11020,7 @@ const ephemeralWorktreePaths = new Set(
 const orphanDeleteCandidates = []
 if (orphanEntriesAtEnd.length > 0) {
   const mainWorktreePathAtEnd = findMainWorktreePath(orphanEntriesAtEnd)
-  // 判定はスナップショットでなく、ラン内の全 updateState を反映した最新の状態ファイルを正本とする。 loadState は { items, highWaterBytes } を返す（Issue #471）ため、items マップのみを取り出す（Bugbot PR #478 指摘: このオブジェクトをそのまま items マップとして扱うと issue status / worktree lookup が miss し、削除すべき残置 worktree を回収できない）。
+  // 判定はスナップショットでなく、ラン内の全 updateState を反映した最新の状態ファイルを正本とする。 loadState は { items, highWaterBytes } を返す（Issue #471）ため、items マップのみを取り出す（PR #478 のレビュー指摘: このオブジェクトをそのまま items マップとして扱うと issue status / worktree lookup が miss し、削除すべき残置 worktree を回収できない）。
   // 再読込も開始時と同じ内容照合（verifyLoadedItems）を通し、全項目が照合できた（verified）場合だけ孤立分の記録・削除を行う。未検証の項目で worktree を消したり、空扱いの項目へ worktree を上書き記録したりしないため（fail-closed）。読込エージェントと検証エージェントの間に状態書込みが割り込んで照合が食い違わないよう、書込みキューで直列化する。
   let freshItems = {}
   let freshVerified = false

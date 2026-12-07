@@ -212,7 +212,7 @@ for (const { label, block } of cases) {
     }
   })
 
-  // --- Cursor Bugbot 指摘「Exit 10 aborts full reassign loop」の回帰 ---
+  // --- レビュー指摘「Exit 10 aborts full reassign loop」の回帰 ---
   // 終了コード表（233〜234 行）は exit 10 / 11 を「要確認事項へ記載（件数へは計上しない）」と
   // 定めており、ループを止める理由がない。旧実装はこれを fatal 扱いにして即 exit していた。
 
@@ -245,7 +245,7 @@ for (const { label, block } of cases) {
 }
 
 // exit 10 で 1 件目が止まらず、残りの計画配列が処理されることを呼び出し回数で実測する
-// （Cursor Bugbot 指摘の核心: 「exit 10 aborts full reassign loop」）。
+// （レビュー指摘の核心: 「exit 10 aborts full reassign loop」）。
 test('Step3: exit 10（補償復旧成功）を挟んでも残りの件が処理される', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'update-issue-tree-block-'))
   try {

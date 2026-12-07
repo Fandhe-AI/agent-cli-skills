@@ -148,7 +148,7 @@ test('monitorPrompt: 手順 3e（チェック総数 0 件）が blocked へ進�
 })
 
 test('monitorPrompt: 手順 3e の待機前・待機後の各再取得で state が MERGED / CLOSED なら手順 1 の分岐に従い blocked/quality へ落とさない', () => {
-  // Bugbot（PR #436 追補）: 3e は OPEN + CONFLICTING と UNKNOWN だけを特別扱いしていたため、
+  // レビュー指摘（PR #436 追補）: 3e は OPEN + CONFLICTING と UNKNOWN だけを特別扱いしていたため、
   // 再取得で MERGED / CLOSED になっていても「CONFLICTING でなければ blocked/quality」に落ちていた。
   // 各再取得の直後（待機・blocked 結論より前）に MERGED → ready / CLOSED → unrecoverable の
   // 分岐が現れることを位置関係で固定する。
@@ -173,7 +173,7 @@ test('monitorPrompt: 手順 3e の待機前・待機後の各再取得で state 
 // base merge の subject と失敗の返し方（pr-create / fix 共通の basePrepareInstruction）。マージ自体はスクリプトが行うが、commitlint に合わせた
 // subject の決定とコンフリクトの解消はエージェントの判断として残る（検証権限を持つ経路だけ）
 test('base merge の subject は固定 chore ではなく commitlint 設定から決め、hook 拒否は abort 済みの hook-rejected として subject を渡して再実行する（prCreate / fix 両経路）', () => {
-  // Bugbot（PR #436 追補）: 固定 subject は type-enum / scope-enum を持つリポの commit-msg hook に拒否され得る。この第 3 状態を
+  // レビュー指摘（PR #436 追補）: 固定 subject は type-enum / scope-enum を持つリポの commit-msg hook に拒否され得る。この第 3 状態を
   // 定義しないと、エージェントが失敗を無視して base 未取り込みの HEAD を push し得る。
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
   for (const [label, prompt, failToken] of [
@@ -194,7 +194,7 @@ test('base merge の subject は固定 chore ではなく commitlint 設定か�
 })
 
 test('base merge 分岐 conflict の解消後コミットが hook に拒否された場合も git merge --abort で fail-closed する（prCreate / fix 両経路）', () => {
-  // Bugbot（PR #437）: 解消後の git commit も pre-commit / commit-msg hook を通る。失敗時に abort 経路が無いと MERGE_HEAD 残存のまま
+  // レビュー指摘（PR #437）: 解消後の git commit も pre-commit / commit-msg hook を通る。失敗時に abort 経路が無いと MERGE_HEAD 残存のまま
   // merge 前の HEAD を push でき、ゲートを迂回する。push モードも MERGE_HEAD が残っていれば merge-in-progress で止まる（実 git のテストで固定）
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
   for (const [label, prompt] of [
@@ -246,7 +246,7 @@ test('base merge の subject は安全文字集合で検証し、ファイル経
 })
 
 test('fixPrompt(pushAfterFix: true): base fetch 失敗・base merge の失敗返却は commitFailed: true を伴う（prCreate 経路は prNumber: 0 のまま）', () => {
-  // codex P1（articles#52）+ Bugbot（example-app#31 / actions#109 / sample-repo#25）: ホストは commitFailed だけで
+  // codex P1（articles#52）+ レビュー指摘（example-app#31 / actions#109 / sample-repo#25）: ホストは commitFailed だけで
   // 「コミット失敗」と「修正済みで push 不要」を区別する。base merge の失敗が pushed: false のみで返ると no-push ラウンドとして消費され
   // fail-closed 終端を通らない。
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
@@ -263,7 +263,7 @@ test('fixPrompt(pushAfterFix: true): base fetch 失敗・base merge の失敗返
 })
 
 test('monitorPrompt: 手順 1c の UNKNOWN リトライ途中で CONFLICTING に確定した場合も conflicting 経路へ回す', () => {
-  // Bugbot Medium 3 巡目（PR #436 discussion_r3837954196）の回帰テスト: 手順 1c の UNKNOWN
+  // Medium のレビュー指摘 3 巡目（PR #436 discussion_r3837954196）の回帰テスト: 手順 1c の UNKNOWN
   // リトライは state 変化しか書いておらず、リトライ途中で mergeable が CONFLICTING に確定した
   // ケースの needs-fix 経路が欠落していた（3e には明示があり「1c と同じ扱い」の相互参照とも
   // 食い違う）。作成直後に base が動く並列ランでコンフリクト検出が遅れたり通常フローへ落ちる
@@ -288,7 +288,7 @@ test('monitorPrompt: 手順 1c の UNKNOWN リトライ途中で CONFLICTING に
 })
 
 test('monitorPrompt: 手順 3e は 10 分待機の後にも mergeable を再判定してから blocked へ倒す', () => {
-  // Cursor Bugbot Medium（PR #436 discussion_r3837612684）の回帰テスト: 待機前の 1 回だけの
+  // Medium のレビュー指摘（PR #436 discussion_r3837612684）の回帰テスト: 待機前の 1 回だけの
   // mergeable 確認では、待機中に兄弟 PR のマージで CONFLICTING へ変化したケースが blocked へ
   // 落ちて Issue #435 の needs-fix 経路に乗らない。待機後の再判定指示が blocked 結論より前に
   // 現れることを位置関係で固定する。
@@ -312,7 +312,7 @@ test('monitorPrompt: 手順 3e は 10 分待機の後にも mergeable を再判�
 })
 
 test('monitorPrompt: 手順 3e の UNKNOWN リトライ途中で CONFLICTING に確定した場合も conflicting 経路へ回す', () => {
-  // Cursor Bugbot Medium 2 巡目（PR #436 discussion_r3837621385）の回帰テスト: 待機後再判定の
+  // Medium のレビュー指摘 2 巡目（PR #436 discussion_r3837621385）の回帰テスト: 待機後再判定の
   // UNKNOWN リトライ分岐に「途中で CONFLICTING に確定した場合」の終端動作が未規定だと、この
   // 修正が狙う経路そのもの（兄弟 PR マージ直後の base 移動）が needs-fix に乗らず blocked /
   // stall し得る。リトライ分岐内に CONFLICTING 確定 → needs-fix の明記があることを固定する。

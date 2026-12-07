@@ -153,8 +153,7 @@ antigravity が provider 専用の self-hosted ランナーでレビューし、
 - 「PR HEAD の全 context を required に載せる」（autoMerge G0）の例外は、この provider 別チェックだけである。
   autoMerge で実行するときは `args.coveredChecks` で gate が代表するチェックとして宣言し、G0 の client-only
   と checks 段の判定から外す（Fandhe-AI/agent-cli-skills#1126）。宣言（JSON はこのまま。`externalChecks` は
-  ruleset の `integration_id` が 15368 以外の context で、現在は無い。Cursor Bugbot〔1210556〕は 2026-12-07 に
-  契約を終了し、必須チェックから外した）:
+  ruleset の `integration_id` が 15368 以外の context で、現在は無い）:
   `"externalChecks": []` と
   `"coveredChecks": [{"gate": {"app": "github-actions", "context": "ai-review / ai-review-gate"}, "covers": ["ai-review / codex / *", "ai-review / antigravity / *", "ai-review / local-llm / *"]}]`
 - 除外が効く条件: gate が required に App ID 束縛で載り、HEAD で success し、PR が `.github` を変えて

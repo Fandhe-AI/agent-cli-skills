@@ -225,7 +225,7 @@ const RETAINED = [
   ['worktree の語を返さない旧形式の応答', () => ({ ok: false, retained: true }), false],
   ['生きている lock（retained-locked）はセッション終了後に解消し得るので記録しない', () => ({ ok: false, retained: true, worktree: 'retained-locked' }), false],
   ['.git の破損・git の対象が worktree 自身でない（retained-broken）は決定的なので記録する', () => ({ ok: false, retained: true, worktree: 'retained-broken' })],
-  // 登録は無いが実体のあるパス: not-registered（削除済みと同じ扱い）にすると merged にして追跡から外し、未 push のチェックアウトを見失う（Bugbot 指摘 P）。決定的なので記録する
+  // 登録は無いが実体のあるパス: not-registered（削除済みと同じ扱い）にすると merged にして追跡から外し、未 push のチェックアウトを見失う（レビュー指摘 P）。決定的なので記録する
   ['登録は無いが実体のあるパス（retained-unregistered）は merged にせず、決定的なので記録する', () => ({ ok: false, retained: true, worktree: 'retained-unregistered' })],
   ['観測の失敗（retained-unobservable: git status コマンドの失敗・--head 指定時の HEAD の一過性の読み取り失敗）は一過性かもしれないので記録せず、次のランで再試行させる', () => ({ ok: false, retained: true, worktree: 'retained-unobservable' }), false],
   ['掃除の結果なし（StructuredOutput 未返却）', () => null, false],
@@ -420,7 +420,7 @@ test('結合: 1 ランの後始末は上限 10 件で、超えた分は見送っ
   assert.equal(calls.filter((c) => c.prompt.includes('closedCleanupTried')).length, 10, '試みた 10 件は記録される')
 })
 
-// ---- 4. 一過性の候補が先頭に 10 件以上あっても、後ろの候補に順番が回る（Bugbot 指摘 V）----
+// ---- 4. 一過性の候補が先頭に 10 件以上あっても、後ろの候補に順番が回る（レビュー指摘 V）----
 // 記録されない結果（OPEN・取得失敗・retained-locked 等）の候補は次のランでも候補のまま。キューの先頭から 10 件を数える上限では、後ろの候補が毎ラン defer-cap になる。
 // 試した候補へ試行回数（closedCleanupAttempts）だけを書き、未試行を先・試行の少ない順に並べる。
 

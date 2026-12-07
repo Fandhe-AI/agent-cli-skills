@@ -9,7 +9,7 @@
 //       直接編集・ビルド忘れの双方をここで fail させる（CI がこのスイートを実行する）。
 //   (d) 空白除去 — トークン間の不要な半角スペースを詰める後段パス（squeezeSpaces）の許可リスト・
 //       固定ケース・性質（行数保持・冪等・リテラル不変）と、Node 同梱 acorn による変換前後の
-//       トークン列一致（実ファイル + 固定ケース + Bugbot 指摘の回帰 + 生成的テスト〔ランダム・
+//       トークン列一致（実ファイル + 固定ケース + レビュー指摘の回帰 + 生成的テスト〔ランダム・
 //       3 トークン全数・隣接 2 文字全数〕）と、許可リストの規則を 1 項ずつ外す変異テスト。
 //   (e) ビルド時のトークン照合 — lexer の `/` 判別の固定ケースと、判別できない入力・照合ヘルパーの
 //       失敗（実行できない・出力が想定の形でない）でビルドが生成ファイルを書かずに中止すること。
@@ -118,7 +118,7 @@ test('数値へのプロパティアクセス（1 .in）直後の除算行で後
   )
 })
 
-// Issue #455（Bugbot 連鎖指摘 5 巡目）の回帰固定: dotAfterDigit が「. の直前 1 文字が数字か」
+// Issue #455（レビューの連鎖指摘 5 巡目）の回帰固定: dotAfterDigit が「. の直前 1 文字が数字か」
 // という字句隣接のみで判定していたため、数字終わり識別子（foo1）・完了済み数値リテラル
 // （1e10・0x10）へのプロパティアクセス直後の `.` を末尾ドット数値（`1.`）と誤同一視し、
 // keywordProperty が false になって後続の `/` を regex 開始と誤読していた。
@@ -136,21 +136,21 @@ test('指数表記リテラル直後のプロパティアクセス（1e10.in）�
   )
 })
 
-test('符号付き指数表記リテラル直後のプロパティアクセス（1e+10.in）を末尾ドット数値と誤同一視しない（Issue #455 Bugbot）', () => {
+test('符号付き指数表記リテラル直後のプロパティアクセス（1e+10.in）を末尾ドット数値と誤同一視しない（Issue #455 のレビュー指摘）', () => {
   assert.equal(
     stripComments("const a = 1e+10.in / 2 + 'http://keep' // c\n"),
     "const a = 1e+10.in / 2 + 'http://keep'\n",
   )
 })
 
-test('負符号付き指数表記リテラル直後のプロパティアクセス（1e-5.in）を末尾ドット数値と誤同一視しない（Issue #455 Bugbot）', () => {
+test('負符号付き指数表記リテラル直後のプロパティアクセス（1e-5.in）を末尾ドット数値と誤同一視しない（Issue #455 のレビュー指摘）', () => {
   assert.equal(
     stripComments("const a = 1e-5.in / 2 + 'http://keep' // c\n"),
     "const a = 1e-5.in / 2 + 'http://keep'\n",
   )
 })
 
-test('末尾ドット仮数の符号付き指数表記リテラル直後のプロパティアクセス（1.e+10.in）を末尾ドット数値と誤同一視しない（Bugbot 指摘）', () => {
+test('末尾ドット仮数の符号付き指数表記リテラル直後のプロパティアクセス（1.e+10.in）を末尾ドット数値と誤同一視しない（レビュー指摘）', () => {
   assert.equal(
     stripComments("const a = 1.e+10.in / 2 + 'http://keep' // c\n"),
     "const a = 1.e+10.in / 2 + 'http://keep'\n",
@@ -281,7 +281,7 @@ test('regex フラグ直後の除算も正しく除算として扱う', () => {
   assert.equal(stripComments('const x = /a/g // c\n'), 'const x = /a/g\n')
 })
 
-// PR #452 codex P2 / Bugbot Medium の回帰固定: `}` や後置 `++` / `--` の直後の `/` を
+// PR #452 codex P2 の回帰固定: `}` や後置 `++` / `--` の直後の `/` を
 // regex 開始と誤認すると、(a) 後続の行コメントの先頭 `/` を regex の閉じとして素通しして
 // コメントが生成物に残留し、(b) 最悪は閉じ `/` 探索が行内の文字列開始を飲み込んで
 // 非コメントのコードを書き換える。これらを除算として扱うことを固定する。
@@ -523,7 +523,7 @@ test('空白除去: 数値の後の . は詰めない（1 .toString()）、? . �
   assert.ok(!out.includes('?.5'))
 })
 
-test('空白除去: 語の直後の .5 は詰めない（return .5 を return.5 にしない。トークン列は変わらないが Bugbot が誤検出した形）', () => {
+test('空白除去: 語の直後の .5 は詰めない（return .5 を return.5 にしない。トークン列は変わらないがレビューが誤検出した形）', () => {
   assert.equal(squeezeSpaces('function f() { return .5 }\n'), 'function f(){return .5}\n')
   assert.equal(squeezeSpaces('const a = typeof .5\n'), 'const a=typeof .5\n')
   assert.equal(squeezeSpaces('const a = x in .5\n'), 'const a=x in .5\n')
@@ -694,11 +694,11 @@ test('2 段の照合（acorn）: 実ファイルの src と段 1 の全トーク
   await assertAlphaOk(stage1, dist)
 })
 
-// 下流の同期 PR で Cursor Bugbot が指摘した「詰めるとトークン列が変わる入力」3 種。現在の src には
+// 下流の同期 PR でレビューが指摘した「詰めるとトークン列が変わる入力」3 種。現在の src には
 // 現れないが、ビルダーの規則としては誤りだった。トークン列の比較は module と script の両方で行う
 // （token-diff.cjs）。`1e+ 2` のように変換前が構文エラーになる入力は lenient で、例外の有無と
 // 例外までのトークンを比べる。
-test('Bugbot 指摘 1: `a < ! --b` は詰めて `<!--`（script の HTML 風コメント開始）にしない', () => {
+test('レビュー指摘 1: `a < ! --b` は詰めて `<!--`（script の HTML 風コメント開始）にしない', () => {
   assert.equal(squeezeSpaces('a < ! --b\n'), 'a< ! --b\n')
   assert.equal(squeezeSpaces('x\n-- > y\n'), 'x\n-- >y\n') // 行頭の `-->` も作らない
   const cases = ['a < ! --b\n', 'a<! --b\n', 'a < !--b\n', 'x\n-- > y\n', 'x\n- -> y\n', 'a - - > b\n'].map((code) => ({
@@ -707,7 +707,7 @@ test('Bugbot 指摘 1: `a < ! --b` は詰めて `<!--`（script の HTML 風コ�
   assert.deepEqual(compareTokensWithTokenizer(cases).filter((r) => !r.ok), [])
 })
 
-test('Bugbot 指摘 2: `1e+ 2` / `1e- 2`（符号の後ろの空白）を詰めて `1e+2` / `1e-2` にしない', () => {
+test('レビュー指摘 2: `1e+ 2` / `1e- 2`（符号の後ろの空白）を詰めて `1e+2` / `1e-2` にしない', () => {
   assert.equal(squeezeSpaces('x = 1e+ 2\n'), 'x=1e+ 2\n')
   assert.equal(squeezeSpaces('x = 1e- 2\n'), 'x=1e- 2\n')
   const cases = ['x = 1e+ 2\n', 'x = 1e- 2\n', 'x = 1e + 2\n', 'x = 1E+ 2\n', 'x = 1.5e+ 2\n'].map((code) => ({
@@ -716,7 +716,7 @@ test('Bugbot 指摘 2: `1e+ 2` / `1e- 2`（符号の後ろの空白）を詰め�
   assert.deepEqual(compareTokensWithTokenizer(cases).filter((r) => !r.ok), [])
 })
 
-test('Bugbot 指摘 3: `1.e + 2`（末尾ドットで単語が切れる形）を詰めて `1.e+2` にしない', () => {
+test('レビュー指摘 3: `1.e + 2`（末尾ドットで単語が切れる形）を詰めて `1.e+2` にしない', () => {
   assert.equal(squeezeSpaces('x = 1.e + 2\n'), 'x=1.e + 2\n')
   const cases = ['x = 1.e + 2\n', 'x = 1.e - 2\n', 'x = 1. e + 2\n', 'x = 1.E + 2\n', 'x = 1.e+ 2\n'].map((code) => ({
     name: JSON.stringify(code), before: code, after: squeezeSpaces(code), lenient: true,

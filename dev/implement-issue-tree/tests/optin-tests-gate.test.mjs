@@ -153,7 +153,7 @@ test('parseOptinTestCommands: パス成分としての ".."（区切り直後・
     'pytest --rootdir=..',
     'npm test a,../b',
     'pytest x:../y',
-    // PR #503 Bugbot Medium: 短オプションに接着した ".."（区切り文字の列挙ではすり抜ける）。
+    // PR #503 Medium のレビュー指摘: 短オプションに接着した ".."（区切り文字の列挙ではすり抜ける）。
     'make -C..',
     'pytest -I../x',
   ]) {
@@ -1097,13 +1097,13 @@ test('駆動部: post-push fix が optinHeadSha を報告しない・不正な�
   assert.match(driverPart, /optinFixStatePatch = \{ attempted: true, runs: unboundRuns, headSha: '', unbound: true \}/)
 })
 
-test('駆動部: optinFixState 書込み失敗時に cleanupWorktree なしで 1 回再試行し、なお失敗すれば failMergeTerminal で終端する（PR #503 3 巡目 codex P1 / Bugbot Medium）', () => {
+test('駆動部: optinFixState 書込み失敗時に cleanupWorktree なしで 1 回再試行し、なお失敗すれば failMergeTerminal で終端する（PR #503 3 巡目 codex P1）', () => {
   assert.match(driverPart, /if \(optinFixStatePatch !== undefined && !fixStateWriteOk\)/)
   assert.match(driverPart, /const retryOk = await updateState\(item\.number, optinFixPatchArgs\)/)
   assert.match(driverPart, /if \(!retryOk\) \{/)
 })
 
-test('駆動部: failMergeTerminal の終端 updateState が lastFixOptin から optinFixState（unbound 含む）を合成し、戻り値を確認してログ警告する（PR #503 3 巡目 Bugbot Medium・セキュリティ監査 Low）', () => {
+test('駆動部: failMergeTerminal の終端 updateState が lastFixOptin から optinFixState（unbound 含む）を合成し、戻り値を確認してログ警告する（PR #503 3 巡目 Medium のレビュー指摘・セキュリティ監査 Low）', () => {
   assert.match(driverPart, /const terminalWriteOk = await updateState\(item\.number, \{ status: terminalStatus,/)
   assert.match(driverPart, /optinFixState: lastFixOptin \? \{ attempted: true, runs: lastFixOptin\.runs, headSha: lastFixOptin\.headSha, unbound: lastFixOptin\.unbound === true \} : undefined \}\)/)
   assert.match(driverPart, /if \(!terminalWriteOk\) \{/)

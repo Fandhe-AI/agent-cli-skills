@@ -290,7 +290,7 @@ test('1 ページのツリーではページ用・片づけ用のエージェン
   assert.ok(!names(calls).some((l) => isPage(l) || l === 'plan:issue-tree-release'))
 })
 
-// 兄弟のタスク ID の依存（Issue: fandhe-browser#1263 の Bugbot 指摘「Paged fetch drops sibling dependencies」）。
+// 兄弟のタスク ID の依存（Issue: fandhe-browser#1263 のレビュー指摘「Paged fetch drops sibling dependencies」）。
 // ページ読みの agent は他ページの兄弟のタイトルを持たないため、ページを跨ぐ兄弟参照を解決できるのは連結後の全ノードを使うホストの declared-deps だけである。
 const { declaredDepsChecksum } = await importDefinitions(['declaredDepsChecksum'], 'pages-host')
 const TASK_LEAVES = [2, 3, 4, 5, 6]

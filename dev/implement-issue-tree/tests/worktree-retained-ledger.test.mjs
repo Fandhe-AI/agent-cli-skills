@@ -9,7 +9,7 @@
 //   2. 実装スクリプト全体（stub agent）: 2 回目の fix の旧 worktree が保持されると、件数軸の新規着手の閾値が上がり、
 //      バイト軸の測定対象に入って上限判定に効く。
 //
-// 台帳の不変条件（PR #623 の Bugbot High）: 台帳（+ 開始時観測）は物理的に存在しうる worktree を重複なく 1 件ずつ数える。fix のような置換で
+// 台帳の不変条件（PR #623 の High のレビュー指摘）: 台帳（+ 開始時観測）は物理的に存在しうる worktree を重複なく 1 件ずつ数える。fix のような置換で
 // 旧 worktree が保持されると物理的には 2 本になるので、旧（載っていなければ kind retained）に加えて新しい worktree（kind replacement）も載せる。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -246,7 +246,7 @@ test('件数軸: 1 回目の fix で旧が消えたあと 2 回目の fix の旧
   assert.equal(kept, removed + 1)
 })
 
-test('件数軸: 1 回目の fix で実装 worktree が保持されると台帳は 2 件・閾値は +1。2 回目の fix でも保持されると +1 ずつ（Bugbot High）', async () => {
+test('件数軸: 1 回目の fix で実装 worktree が保持されると台帳は 2 件・閾値は +1。2 回目の fix でも保持されると +1 ずつ（High のレビュー指摘）', async () => {
   const base = await minLimitStarting3(GONE, GONE)
   const first = await minLimitStarting3(GONE, KEPT)
   const both = await minLimitStarting3(KEPT, KEPT)
@@ -568,7 +568,7 @@ test('ラン終了時の測定（実装スクリプト全体）: 旧が消えて
   assert.ok(afterFix[afterFix.length - 1].includes(FIX_A), '終了時測定の対象に引き継いだ新が入る')
   assert.equal(result.residualWorktrees.bytesEndObserved, true)
 
-  // 新のパスが不明（slotUnknownLiveCount）でも、終了時はラン中の実測と同じく物理一覧へフォールバックして測る（Bugbot 指摘 N）。
+  // 新のパスが不明（slotUnknownLiveCount）でも、終了時はラン中の実測と同じく物理一覧へフォールバックして測る（レビュー指摘 N）。
   // 一覧で見つかった新の実体は終了時測定の対象に入り、上限を超えれば overLimit を報告する
   const PHYS = '/repo/wt/phys-end'
   const endEvents = []
@@ -615,7 +615,7 @@ test('ラン終了時の測定（実装スクリプト全体）: 旧が消えて
   assert.equal(broken.result.residualWorktrees.bytesEndObserved, false, 'フォールバックも成立しなければ終了時の測定は成立させない（fail-closed）')
 })
 
-// Bugbot 指摘 R: 物理一覧フォールバックは台帳でパスが分かっている項目を置き換えず、和集合で測る。
+// レビュー指摘 R: 物理一覧フォールバックは台帳でパスが分かっている項目を置き換えず、和集合で測る。
 // 台帳にあるが git に登録されていない実在ディレクトリ（retained-unregistered 等）が測定から漏れ、bytesEndObserved が true のまま上限判定が甘くなるのを防ぐ
 test('ラン終了時の測定（実装スクリプト全体）: 新のパス不明で物理一覧へフォールバックしても、台帳にあるが未登録のパスは測定の対象に残る（物理一覧 ∪ 台帳）', async () => {
   const PHYS = '/repo/wt/phys-end-r'

@@ -193,7 +193,7 @@ test('classifyPrereqTransition: knownPr が未確定（ホストが対象 PR を
   assert.equal(classifyPrereqTransition({ prState: 'MERGED', issueState: 'OPEN', pr: 212 }, 0), null)
 })
 
-// PR #444 cursor Bugbot Medium 指摘（threadId PRRT_kwDORuXFg86cYEKm）の回帰固定: MERGED 分岐の
+// PR #444 Medium のレビュー指摘（threadId PRRT_kwDORuXFg86cYEKm）の回帰固定: MERGED 分岐の
 // PR 番号照合が不成立でも、同一 entry の issueState === 'CLOSED' をフォールスルーで評価する
 // （早期 return で握り潰さない）。オーナー判断（2026-08-26・案A）で早期 return を廃し単一の
 // 複合条件 if へ統合した。
@@ -311,7 +311,7 @@ test('applyPrereqTransitions: issueState CLOSED は prHints 不在でも遷移�
   assert.ok(done.has(67))
 })
 
-// PR #444 Bugbot 指摘（threadId PRRT_kwDORuXFg86caRhf）の回帰固定: prState MERGED が
+// PR #444 レビュー指摘（threadId PRRT_kwDORuXFg86caRhf）の回帰固定: prState MERGED が
 // host 照合（knownPr 一致）に失敗し issueState CLOSED へフォールスルーした場合、entry.pr が
 // 正の整数であっても transition へ含めてはならない（未検証の PR 番号で既知値を上書きしない）。
 test('applyPrereqTransitions: MERGED 照合不成立のCLOSEDフォールスルーはpr不一致でもtransitionにprを含めない', () => {
@@ -503,7 +503,7 @@ test('駆動部: プローブ実行時に pendingPrereqTick を破棄する（�
   )
 })
 
-// PR #444 Bugbot Medium (Tick delay collapses recheck interval) の回帰: 今回の周回で
+// PR #444 Medium のレビュー指摘 (Tick delay collapses recheck interval) の回帰: 今回の周回で
 // プローブを実際に実行した直後（prereqProbeLastAt がリセット済み）は cooldownRemainingMs が
 // 常に PREREQ_RECHECK_MIN_MS 満了まで巻き戻り、min(TICK_MS, cooldownRemainingMs) が
 // TICK_MS ではなく MIN_MS に潰れて定期監視が約5倍の頻度で prereq:probe を呼び続けてしまう。
@@ -529,7 +529,7 @@ test('駆動部: schema: PREREQ_PROBE_SCHEMA を伴う agent 呼び出しが存�
   assert.ok(driverPart.includes('schema: PREREQ_PROBE_SCHEMA'), 'プローブ agent 呼び出しに PREREQ_PROBE_SCHEMA が使われていない')
 })
 
-// 回復済み失敗が halt の連続カウントに残らないこと（Cursor Bugbot 指摘: Halt count ignores
+// 回復済み失敗が halt の連続カウントに残らないこと（レビュー指摘: Halt count ignores
 // recovered failures）。probePrereqCompletion が failedSet → done へ遷移させ failures から
 // エントリを除去する際、'blocked'（元々 halt 非カウント）以外なら consecutiveFailures を
 // 対称的に 1 減じ、0 未満にはしないこと（recordFailure の 3360 行付近の increment と対で減算する）。
