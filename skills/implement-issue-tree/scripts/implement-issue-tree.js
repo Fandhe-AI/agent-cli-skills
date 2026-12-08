@@ -944,8 +944,6 @@ const E8=2
 
 const LC=100
 
-const EU=20
-
 const ea=50*1024*1024*1024
 
 function Mi(b){
@@ -1466,11 +1464,12 @@ return a
 
 function B6(a,b){
 if(a==null){
-return b===true?EU:LC
+if(b)throw new Error('maxResidualWorktreeBytes: 0 では maxResidualWorktrees を明示すること')
+return LC
 }
 if(typeof a!=='number'|| !M1(a)||a<0){
 throw new Error(
-`args.maxResidualWorktrees は 0 以上の整数で指定すること（0 は上限なし。既定は ${LC}（maxResidualWorktreeBytes を 0 にした場合は ${EU}））: ${String(a).slice(0, 50)}`,
+`args.maxResidualWorktrees は 0 以上の整数で指定すること（0 は上限なし）: ${String(a).slice(0, 50)}`,
 )
 }
 return a
@@ -10939,10 +10938,10 @@ const hb=new Map(u3.map((q)=>[q.number,q]))
 
 const Ua=(n)=>[...dR(hb.get(n))].filter((d)=> !j_.has(d))
 const e0=(n)=>({resume:RA(n),kind:Bi.get(n),halted:_$,latch:Cz,waiting:Ua(n).filter((d)=> !lH.has(d)),failedDeps:Ua(n).filter((d)=>lH.has(d)),gate:t0.get(n),held:Fm.get(n),rate:Ce.stopped,baseRed:l2})
-const EW=(n)=>{const r=WG(e0(n));return r.length===1&&r[0]==='budget'}
+const EU=(n)=>{const r=WG(e0(n));return r.length===1&&r[0]==='budget'}
 
 
-Gw.held=d_.filter((n)=>Fm.has(n)).sort((a,b)=>a-b).map((n)=>{const h=Fm.get(n);return{issue:n,kind:Bi.get(n),resume:RA(n),used:h.used,required:h.required,chunks:h.chunks,needed:h.needed,budgetOnly:EW(n)}})
+Gw.held=d_.filter((n)=>Fm.has(n)).sort((a,b)=>a-b).map((n)=>{const h=Fm.get(n);return{issue:n,kind:Bi.get(n),resume:RA(n),used:h.used,required:h.required,chunks:h.chunks,needed:h.needed,budgetOnly:EU(n)}})
 const z5=Gw.held.filter((h)=>h.budgetOnly)
 Gw.starved=Gw.starts===0&&z5.length>0
 const SH=z5.length>0?z5.reduce((m,h)=>(h.needed<m.needed?h:m)):null
