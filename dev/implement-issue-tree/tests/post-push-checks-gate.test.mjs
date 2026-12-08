@@ -355,10 +355,10 @@ test('駆動部: checksTotal === 0 の timeout は受理せず conflicting へ�
   assert.notEqual(idx, -1, 'checksTotal: 0 の timeout 拒否が見つからない')
   const body = driverPart.slice(idx, idx + 400)
   assert.ok(body.includes("lastState = 'conflicting'"), 'conflicting への再判定が行われていない')
-  // 判定は lastState 確定の直後に置く（merged→ready 読み替え・救済判定より前）。
+  // 判定は lastState 確定の直後に置く（強制再走査の解除より前）。
   const lastStateIdx = driverPart.indexOf("lastState = m == null ? 'agent-output-missing'")
   assert.ok(lastStateIdx >= 0 && lastStateIdx < idx, 'lastState 確定より前に判定が置かれている')
-  assert.ok(idx < driverPart.indexOf("if (lastState === 'merged') {"), "merged 読み替えより後に判定が置かれている")
+  assert.ok(idx < driverPart.indexOf("if (forceThreadRescan && (lastState === 'unresolved-comments'"), "強制再走査の解除より後に判定が置かれている")
 })
 
 test('駆動部: push 直後の観測値は状態ファイルへ永続化される', () => {

@@ -121,6 +121,17 @@ test('MERGE_SCHEMA.state.enum に conflicting が含まれ、MERGE_VALID_STATES 
   assert.ok(MERGE_VALID_STATES.has('conflicting'), 'MERGE_VALID_STATES に conflicting がない（enum との二重検証が不同期）')
 })
 
+test('monitor の state: merged は enum 外で ready へ読み替えず invalid-monitor-result に落ちる', () => {
+  assert.ok(!MERGE_SCHEMA.properties.state.enum.includes('merged'), 'state enum に merged が残っている')
+  assert.ok(!MERGE_VALID_STATES.has('merged'), 'MERGE_VALID_STATES が merged を受け付ける')
+  assert.ok(!/merged:/.test(MERGE_SCHEMA.properties.state.description), 'description に merged が残っている')
+  assert.ok(!driverPart.includes("lastState === 'merged'") || !/lastState === 'merged'\) \{\s*logItem\(item, `監視エージェント/.test(driverPart), 'merged→ready の読み替えが残っている')
+  assert.ok(
+    driverPart.includes("MERGE_VALID_STATES.has(m?.state) ? m.state : 'invalid-monitor-result'"),
+    'enum 外の state が invalid-monitor-result へ落ちる確定行が無い',
+  )
+})
+
 // ---------------------------------------------------------------------------
 // classifyMergeExecDispatch: not-mergeable → conflicting（needs-fix ではない）
 // ---------------------------------------------------------------------------

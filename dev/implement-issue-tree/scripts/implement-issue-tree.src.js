@@ -2737,9 +2737,8 @@ const IMPL_SCHEMA = obj(['branch', 'summary', 'worktreePath'], {
 const MERGE_SCHEMA = obj(['state', 'summary'], {
     state: {
       type: 'string',
-      // 'merged' は後方互換のための非推奨値。監視エージェントはマージを実行しないため返してはならないが、返された場合もホスト側で 'ready' と同義に読み替える（実際のマージはマージ実行エージェントの独立検証を必ず経る）。
-      enum: ['ready', 'needs-fix', 'conflicting', 'unresolved-comments', 'timeout', 'blocked', 'merged'],
-      description: 'ready: マージ条件を満たすと判定（マージ自体は実行しない） / needs-fix: CI 失敗・レビュー指摘等の品質問題（fix ループで解消） / conflicting: mergeable が CONFLICTING（base 取り込みへ回る。fix 予算は消費しない） / unresolved-comments: レビューコメント未解決 / timeout: 監視上限超過 / blocked: 自力解決不可 / merged: 使用しない（非推奨。ready と同義に扱われる）',
+      enum: ['ready', 'needs-fix', 'conflicting', 'unresolved-comments', 'timeout', 'blocked'],
+      description: 'ready: マージ条件を満たすと判定（マージ自体は実行しない） / needs-fix: CI 失敗・レビュー指摘等の品質問題（fix ループで解消） / conflicting: mergeable が CONFLICTING（base 取り込みへ回る。fix 予算は消費しない） / unresolved-comments: レビューコメント未解決 / timeout: 監視上限超過 / blocked: 自力解決不可',
     },
     summary: strD('needs-fix / unresolved-comments は対応に必要な情報の全文。blocked は残存未解決コメントを含める'),
     // Issue #142: blocked の再開可否の分類。分類根拠が無いと CLOSED PR（回復不能）も isActiveMonitoring が毎ラン再開し続け halt 防御を迂回する。unresolvedComments の非空を根拠にすると誤分類されるため、分類は本フィールドのみで行う。
@@ -8980,11 +8979,6 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
       resolveProof = applyResolveProofObservation(resolveProof, { headSha: m?.headSha, compareStatus: m?.compareStatus, changedFiles: m?.changedFiles }, lastRoundPushed)
       // 1 回消費したら戻す（fix 非起動ラウンドを挟んだ次の ahead を誤って再クレジットしない）。
       lastRoundPushed = false
-    }
-    // 'merged' は監視エージェントが返してはならない非推奨値。'ready' と読み替える（実マージは merge-exec の独立検証を必ず経るため未検証マージは成立しない）。
-    if (lastState === 'merged') {
-      logItem(item, `監視エージェントが非推奨の state: merged を返した。ready として再検証する`)
-      lastState = 'ready'
     }
     // 強制再走査フラグは monitor が手順 5 の走査を実行したラウンド（unresolved-comments / ready）で解除する。needs-fix / timeout / blocked では持ち越す（走査未実施の可能性が残るため）。
     if (forceThreadRescan && (lastState === 'unresolved-comments' || lastState === 'ready')) forceThreadRescan = false

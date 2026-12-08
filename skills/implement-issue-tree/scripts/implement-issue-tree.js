@@ -2737,9 +2737,8 @@ description:'宣言された opt-in テストごとの実行結果。宣言が�
 const $p=kQ(['state','summary'],{
 state:{
 type:'string',
-
-enum:['ready','needs-fix','conflicting','unresolved-comments','timeout','blocked','merged'],
-description:'ready: マージ条件を満たすと判定（マージ自体は実行しない） / needs-fix: CI 失敗・レビュー指摘等の品質問題（fix ループで解消） / conflicting: mergeable が CONFLICTING（base 取り込みへ回る。fix 予算は消費しない） / unresolved-comments: レビューコメント未解決 / timeout: 監視上限超過 / blocked: 自力解決不可 / merged: 使用しない（非推奨。ready と同義に扱われる）',
+enum:['ready','needs-fix','conflicting','unresolved-comments','timeout','blocked'],
+description:'ready: マージ条件を満たすと判定（マージ自体は実行しない） / needs-fix: CI 失敗・レビュー指摘等の品質問題（fix ループで解消） / conflicting: mergeable が CONFLICTING（base 取り込みへ回る。fix 予算は消費しない） / unresolved-comments: レビューコメント未解決 / timeout: 監視上限超過 / blocked: 自力解決不可',
 },
 summary:SL('needs-fix / unresolved-comments は対応に必要な情報の全文。blocked は残存未解決コメントを含める'),
 
@@ -8980,11 +8979,6 @@ if(!c){
 x=hs(x,{headSha:f?.headSha,compareStatus:f?.compareStatus,changedFiles:f?.changedFiles},y)
 
 y=false
-}
-
-if(n==='merged'){
-BV(a,`監視エージェントが非推奨の state: merged を返した。ready として再検証する`)
-n='ready'
 }
 
 if(O&&(n==='unresolved-comments'||n==='ready'))O=false
