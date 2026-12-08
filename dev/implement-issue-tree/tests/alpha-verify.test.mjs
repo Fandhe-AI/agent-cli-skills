@@ -17,7 +17,7 @@ import { readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnAsync } from './lib/run-async.mjs'
-import { buildArtifact, embedScriptHashes, SRC_PATH } from '../scripts/build-workflow.mjs'
+import { buildArtifact, embedScriptHashes, embedPromptHashes, PROMPTS_DIR, SRC_PATH } from '../scripts/build-workflow.mjs'
 
 const VERIFIER = fileURLToPath(new URL('../scripts/alpha-verify.cjs', import.meta.url))
 const KINDS = new Set(['match', 'mismatch', 'source-unparsable', 'artifact-unparsable'])
@@ -342,7 +342,7 @@ test('CLI: 入力の形が違えば非ゼロ終了し、stdout に何も書か�
 
 test('実物: stage1 の恒等は一致し（手順 6 は 0 件）、関数値の文字列化を足すと実物の規模でも拒否する', async () => {
   // ビルダーと同じ手順で stage1（コメント・空白を除いた生成物）を作る
-  const stage1 = buildArtifact(embedScriptHashes(readFileSync(SRC_PATH, 'utf8'), SHIPPED_SCRIPTS))
+  const stage1 = buildArtifact(embedPromptHashes(embedScriptHashes(readFileSync(SRC_PATH, 'utf8'), SHIPPED_SCRIPTS), PROMPTS_DIR))
   // 実物に無い名前の関数宣言と、その文字列化を最終行の末尾に足す（行数を変えない）。
   // before = after にして拒否の理由を手順 6 だけにする
   let fn = 'alphaVerifyProbe'

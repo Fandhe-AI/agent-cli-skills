@@ -126,7 +126,7 @@ export async function runScript({ args, leaves = [2], scriptText = source, targe
     const label = opts.label
     const overridden = override(label, opts, prompt)
     // ツリー取得は封筒つきで返る（Issue #668）。override が平らな { nodes } を返したら封筒に包む（封筒の形・null・Error はそのまま）
-    if (overridden !== undefined) return /^plan:issue-tree(-retry)?$/.test(label) ? toFetchForm(wrapTreeReply(prompt, overridden)) : label.startsWith('plan:issue-tree') ? wrapTreeReply(prompt, overridden) : label.startsWith('plan:skip-labels') ? wrapSkipLabelsReply(prompt, overridden) : label.startsWith('state:load-verify') ? stateVerifyReply(prompt, overridden) : overridden
+    if (overridden !== undefined) return /^plan:issue-tree(-retry)?$/.test(label) ? toFetchForm(wrapTreeReply(prompt, overridden)) : label.startsWith('plan:issue-tree') ? wrapTreeReply(prompt, overridden) : label.startsWith('plan:skip-labels') ? wrapSkipLabelsReply(prompt, overridden) : label.startsWith('state:load-verify') ? stateVerifyReply(prompt, overridden) : withPromptToken(overridden, token)
     return withPromptToken(defaultReply(prompt, opts), token)
   }
   const agent = async (rawPrompt, opts) => {

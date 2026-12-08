@@ -14,6 +14,7 @@ import { trackTmp } from './lib/tmp-track.mjs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { expandPromptCall } from './lib/prompt-expand.mjs'
 
 const SCRIPT_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -91,7 +92,7 @@ const prompts = {
   planPrompt: () => m.planPrompt(item),
   reviewPrompt: () => m.reviewPrompt(item, impl),
   lowFindingsCommentPrompt: () => m.lowFindingsCommentPrompt(item, 123, []),
-  implementPrompt: () => m.implementPrompt(item, 'plan-text'),
+  implementPrompt: () => expandPromptCall(m.implementPrompt(item, 'plan-text')).text,
   monitorPrompt: () => m.monitorPrompt(item, impl, [], true, false),
   mergeExecutePrompt: () => m.mergeExecutePrompt(item, impl, true, [{ app: 'example-app', contexts: ['Example Review'] }]),
   mergeVerifyPrompt: () => m.mergeVerifyPrompt(item, impl),

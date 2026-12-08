@@ -668,7 +668,7 @@ worktree の中で git を呼ぶ前に、git を使わずファイルの読み�
 
 ## プロンプトの取得（`run-verified.sh --prompt`・Issue #1186）
 
-プロンプトの静的な文をスキル内の `prompts/<name>.md` へ移して生成物を縮めるための基盤。Workflow スクリプトはファイルを読めないので、エージェントが `bash '<skillDir>/scripts/run-verified.sh' --prompt <sha256> <name>` を 1 回実行して本文を読む。この issue ではプロンプトを 1 つも移していない（`PROMPT_FILES` は空）。
+プロンプトの静的な文をスキル内の `prompts/<name>.md` へ移して生成物を縮めるための基盤。Workflow スクリプトはファイルを読めないので、エージェントが `bash '<skillDir>/scripts/run-verified.sh' --prompt <sha256> <name>` を 1 回実行して本文を読む。移した段は `implement`（新規 Implement。Issue #1187）だけ。
 
 ### 取得の契約
 
@@ -700,8 +700,14 @@ worktree の中で git を呼ぶ前に、git を使わずファイルの読み�
 
 1. `prompts/<name>.md` を置き、末尾にトークン行を付ける（ビルドが期待値を表示する）。
 2. `PROMPT_FILES` に `'<name>': { sha256: '@@PROMPT_SHA256:<name>@@', token: '@@PROMPT_TOKEN:<name>@@' }` を足す。
-3. 対象の段の schema に `promptToken` を足し、`promptTokenOk` が偽なら段の失敗にする（この issue では使わないコードで生成物を太らせないため、配線は移す側が行う）。
+3. 対象の段の schema に `promptToken`（任意のプロパティ。`PROMPT_TOKEN_PROP`）を足し、呼び出し箇所で `promptTokenOk` が偽なら段の失敗にする（照合はホストが行う。schema の `required` には入れない。IMPL_SCHEMA は回復 Implement と共有するため）。
 4. テストは `dev/implement-issue-tree/tests/lib/prompt-expand.mjs`（stub と偽アダプタの入口で呼び出し文を本文へ展開し、既定応答へ `promptToken` を足す）で文面を assert する。`check-tool-neutral.sh` は `prompts/*.md` を走査しないので、ツール中立の規約に従って書く。
+
+### 移したもの
+
+- `implement`（Issue #1187）: 新規 Implement（`implementPrompt`）の手順 0・0b・1〜3・手順 7 の後の注記・返却の見出しを `prompts/implement.md` へ移した。読了トークンの照合は新規 Implement の呼び出し箇所 1 か所だけで、偽なら `failItem`（理由に値を出さない）。回復 Implement（`recoverImplementPrompt`）と状態からの再開は、まだファイルを使わないので照合しない。
+- 値の区画（ホストが出す文字列。取得しなくても本文に残る）: `number`・`baseBranch`・`routingGuard`（手順 0 の routing ガード）・`noRewritePushed`・`policies`（連番ファイルとコメント方針）・`finish`（手順 4〜7。commitlint の確認・push しない手順を含む）・`returnSpec`。計画（Issue 本文由来）は区画に入れず、従来どおり UNTRUSTED 境界の計画ブロックとして呼び出し文の前に置く（区画の囲みを含む細工で Implement を止められないため）。
+- プロンプトは起動時のハッシュ予検査（`--verify-only`）に含めない。スキルとプロンプトの版がずれたときは、各イシューが Implement の段で失敗し（fail-closed）、連続失敗の halt で止まる。
 
 ## ハッシュ埋め込みと鮮度
 

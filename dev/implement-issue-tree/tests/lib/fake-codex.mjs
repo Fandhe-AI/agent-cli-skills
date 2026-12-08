@@ -6,6 +6,8 @@
 //     threadId,              thread.started の ID（省略時は固定の UUID）
 //     toolCalls: [cmd, …],   hook を実際に実行して（引数の hooks.PreToolUse のコマンド行を bash -c で起動）許可・拒否を決め、
 //                            command_execution イベントを出す。hook が deny / 異常終了ならコマンドは実行されない
+//     run: true,             hook が許可したコマンドをそのターンの cwd で bash -c で実際に実行し、aggregated_output と exit_code に反映する
+//                            （message の {{lastToken}} は、最後に実行したコマンドの出力末尾の「読了トークン」の値に置き換える）
 //     skipHook: true,        hook を呼ばずに command_execution だけを出す（hook が黙って読まれない状況の再現）
 //     message,               最終応答のテキスト（agent_message と -o の内容）
 //     noOutputFile: true,    -o へ書かない（JSONL の agent_message だけ）
@@ -133,6 +135,7 @@ if (turn.flood) {
 
 const hookArg = argv.find((a) => a.startsWith('hooks.PreToolUse='))
 let n = 0
+let lastToken = ''
 for (const cmd of turn.toolCalls ?? []) {
   const id = `item_${++n}`
   ev({ type: 'item.started', item: { id, type: 'command_execution', command: cmd, status: 'in_progress' } })
@@ -142,10 +145,19 @@ for (const cmd of turn.toolCalls ?? []) {
     const r = spawnSync('bash', ['-c', hookCmd], { input: JSON.stringify({ tool_input: { command: cmd } }), encoding: 'utf8' })
     denied = r.status !== 0 || r.stdout.includes('"permissionDecision":"deny"')
   }
-  ev({ type: 'item.completed', item: { id, type: 'command_execution', command: cmd, exit_code: denied ? null : 0, status: denied ? 'declined' : 'completed', aggregated_output: '' } })
+  let output = ''
+  let code = denied ? null : 0
+  if (turn.run && !denied) {
+    const x = spawnSync('bash', ['-c', cmd], { encoding: 'utf8', cwd: process.cwd() })
+    output = x.stdout ?? ''
+    code = x.status
+    const tm = /読了トークン（promptToken に返す値）: ([0-9a-f]{16})\n?$/.exec(output)
+    if (tm) lastToken = tm[1]
+  }
+  ev({ type: 'item.completed', item: { id, type: 'command_execution', command: cmd, exit_code: code, status: denied ? 'declined' : 'completed', aggregated_output: output } })
 }
 
-const msg = turn.message ?? '{}'
+const msg = (turn.message ?? '{}').replaceAll('{{lastToken}}', lastToken)
 const failMsg = turn.failMessage ?? (turn.fail?.startsWith('usage-limit') ? 'You have hit your usage limit. UsageLimitExceeded' : 'boom')
 if (turn.fail === 'turn.failed' || turn.fail === 'usage-limit') {
   ev({ type: 'turn.failed', error: { message: failMsg } })

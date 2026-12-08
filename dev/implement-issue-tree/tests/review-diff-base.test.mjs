@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { execFileSync } from 'node:child_process'
+import { PROMPTS_DIR } from './lib/prompt-expand.mjs'
 
 const SCRIPT_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -253,10 +254,12 @@ test('群D: reviewPrompt は fetch 失敗と fetch 後の解決失敗の両方�
 // implementPrompt / fixPrompt は駆動部の下にあり import できないため、他の群と同じ流儀で
 // ソース走査により固定する。0b-b（残存リモートブランチの回復）は手順 2 の `git fetch origin` を
 // スキップするため、この経路だけ base が古いまま取り残される固有の穴があった。
+// implementPrompt の 0b-b は prompts/implement.md に移した（値は {{baseBranch}}）。ファイルも走査の対象にする
+const implementMd = readFileSync(join(PROMPTS_DIR, 'implement.md'), 'utf8')
 test('群D: 0b-b のリモートブランチ回復経路でも base を refspec 付きで取得する', () => {
   assert.match(
-    source,
-    /git fetch origin <branch> && git checkout -B <branch> origin\/<branch>[\s\S]{0,400}git fetch origin \$\{baseBranch\}:refs\/remotes\/origin\/\$\{baseBranch\}/,
+    implementMd,
+    /git fetch origin <branch> && git checkout -B <branch> origin\/<branch>[\s\S]{0,400}git fetch origin \{\{baseBranch\}\}:refs\/remotes\/origin\/\{\{baseBranch\}\}/,
   )
 })
 
@@ -269,6 +272,7 @@ test('群D: base を対象とする fetch は全箇所で保存先明示 refspec
     [],
     `保存先を明示しない base fetch が ${bare.length} 件残っている（FETCH_HEAD しか更新されず ref 解決に失敗し得る）`,
   )
+  assert.deepEqual(implementMd.match(/git fetch origin \{\{baseBranch\}\}(?!:)/g) ?? [], [], 'prompts/implement.md に保存先を明示しない base fetch が残っている')
 })
 
 test('群D: SKILL.md も保存先明示 refspec と無条件取得を記載する', () => {

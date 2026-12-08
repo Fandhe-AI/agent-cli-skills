@@ -925,4 +925,6 @@ export const MUTATIONS = [
   { id: "PF6-host-token-any", file: SRC, from: 'got === files[name].token', to: 'true', tests: ['prompt-fetch-host.test.mjs', 'prompt-expand.test.mjs'], note: "Issue #1186: 読了トークンの照合が常に真（不一致を通す）" },
   { id: "PF7-host-token-format-skipped", file: SRC, from: '/^[0-9a-f]{16}$/.test(got) && ', to: '', tests: ['prompt-fetch-host.test.mjs'], note: "Issue #1186: トークンの形式を検査しない（ビルド前の目印の文字列と一致し得る）" },
   { id: "PF8-build-wrong-sha-embedded", file: BW, from: "sha256: createHash('sha256').update(buf).digest('hex')", to: "sha256: createHash('sha256').update(want).digest('hex')", tests: ['prompt-build.test.mjs', 'prompt-expand.test.mjs'], note: "Issue #1186: 埋め込む sha256 の対象がファイルのバイト列でない" },
+  { id: "PF9-impl-token-check-skipped", file: SRC, from: "if (impl && !promptTokenOk(PROMPT_FILES, 'implement', impl.promptToken))", to: 'if (false)', tests: ['implement-prompt-file.test.mjs'], note: "Issue #1187: 新規 Implement の読了トークンを照合しない（未読・版ずれを通す）" },
+  { id: "PF10-impl-var-missing", file: SRC, from: '      number: item.number,\n      baseBranch,\n', to: '      number: item.number,\n', tests: ['implement-prompt-file.test.mjs'], note: "Issue #1187: implement の値の区画から baseBranch を抜く（展開後に {{ が残る）" },
 ]

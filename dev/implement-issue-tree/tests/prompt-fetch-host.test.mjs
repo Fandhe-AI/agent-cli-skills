@@ -2,7 +2,12 @@
 // 純関数なので fixture の表（PROMPT_FILES と同じ形）を渡して検査する。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { importDefinitions } from './lib/stub-run.mjs'
+import { embedPromptHashes, SRC_PATH } from '../scripts/build-workflow.mjs'
+import { PROMPTS_DIR, promptFileToken } from './lib/prompt-expand.mjs'
 
 const H = await importDefinitions(['promptCallText', 'promptTokenOk', 'rvBase', 'rvCmd', 'PROMPT_FILES', 'SCRIPT_SHA256'], 'prompt-fetch-host')
 const SHA = 'a'.repeat(64)
@@ -14,8 +19,13 @@ test('rvCmd は launcher・期待ハッシュ・スクリプト名を並べる�
   assert.equal(H.rvCmd('pr-push.sh'), `${H.rvBase()} ${H.SCRIPT_SHA256['pr-push.sh']} pr-push.sh`)
 })
 
-test('PROMPT_FILES は今は空（後続の issue がエントリを足す）', () => {
-  assert.deepEqual(H.PROMPT_FILES, {})
+test('PROMPT_FILES: implement の sha256 と token はファイルから埋まる（目印のままではない）', () => {
+  const buf = readFileSync(join(PROMPTS_DIR, 'implement.md'))
+  const embedded = embedPromptHashes(readFileSync(SRC_PATH, 'utf8'), PROMPTS_DIR)
+  const [, sha256, token] = /implement: \{ sha256: '([0-9a-f]{64})', token: '([0-9a-f]{16})' \}/.exec(embedded)
+  assert.equal(sha256, createHash('sha256').update(buf).digest('hex'))
+  assert.equal(token, promptFileToken('implement'))
+  assert.deepEqual(Object.keys(H.PROMPT_FILES), ['implement'])
 })
 
 test('promptCallText: 前置き・コマンド行・値の区画の形。トークンの値を呼び出し文に書かない', () => {

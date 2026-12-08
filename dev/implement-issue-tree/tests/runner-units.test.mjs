@@ -153,6 +153,7 @@ const READ_COMMANDS = [
   'git diff --check',
   'git log -1 --format=%s',
   'git remote get-url origin',
+  `bash '/skills/implement-issue-tree/scripts/run-verified.sh' --prompt ${'c'.repeat(64)} implement`,
 ]
 
 // glob（`*` は任意の文字列）を全体一致の正規表現にする。

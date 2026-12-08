@@ -83,6 +83,7 @@
 // 使い方:
 //   node dev/implement-issue-tree/scripts/build-workflow.mjs          # 生成して書き込み
 //   node dev/implement-issue-tree/scripts/build-workflow.mjs --check  # 書き込まず鮮度確認
+//   --prompts <dir> は prompts/ の置き場の差し替え（テスト専用。--src の fixture を実物の prompts/ と照合させないため）
 //   --src <path> / --dist <path> で入力の開発ファイル・出力（--check では比較対象）の実行ファイルを差し替える
 //   （テスト用。既定はこのディレクトリの implement-issue-tree.src.js と skills/implement-issue-tree/scripts/implement-issue-tree.js）。値が無い・
 //   未知の引数は既定値へ戻らず使い方のエラー（exit 2）。トークン照合を差し替える引数は無い（迂回できてしまうため）。
@@ -1055,7 +1056,7 @@ export function runBuild({ srcPath = SRC_PATH, distPath = DIST_PATH, checkOnly =
   }
 }
 
-const USAGE = '使い方: node build-workflow.mjs [--check] [--src <path>] [--dist <path>]'
+const USAGE = '使い方: node build-workflow.mjs [--check] [--src <path>] [--dist <path>] [--prompts <dir>]'
 
 /**
  * コマンドライン引数を解釈する。未知の引数・値のないオプション（末尾、または次が別のオプション）は
@@ -1067,10 +1068,11 @@ export function parseArgs(argv) {
     const a = argv[i]
     if (a === '--check') {
       out.checkOnly = true
-    } else if (a === '--src' || a === '--dist') {
+    } else if (a === '--src' || a === '--dist' || a === '--prompts') {
       const v = argv[i + 1]
       if (v === undefined || v.startsWith('--')) return { ...out, error: `${a} に値がない` }
       if (a === '--src') out.srcPath = v
+      else if (a === '--prompts') out.promptsDir = v
       else out.distPath = v
       i++
     } else {
