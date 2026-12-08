@@ -10311,7 +10311,10 @@ log(
 )
 return 0
 }
-if(d!=null&& !DA(Ea,'prereq-probe',d.promptToken))return 0
+if(d!=null&& !DA(Ea,'prereq-probe',d.promptToken)){
+log('⚠️ 前提完了プローブの読了トークンが不一致。未読か版ずれの可能性があり、外部完了なしとは区別する。この周回は遷移なしで続行する')
+return 0
+}
 const e=AJ(d,a,j_,lH,b,c)
 let f=0
 for(const t of e){

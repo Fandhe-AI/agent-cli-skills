@@ -156,7 +156,7 @@ test('close: 読了トークンの不一致は closed を信用せず失敗に�
 })
 
 test('prereq-probe: 読了トークンの照合は遷移の適用より前にあり、不一致なら遷移なしで 0 を返す', () => {
-  const check = source.indexOf("if (probe != null && !promptTokenOk(PROMPT_FILES, 'prereq-probe', probe.promptToken)) return 0")
+  const check = source.indexOf("if (probe != null && !promptTokenOk(PROMPT_FILES, 'prereq-probe', probe.promptToken)) {")
   const apply = source.indexOf('applyPrereqTransitions(probe, targets', check)
   assert.ok(check > 0 && apply > check)
 })

@@ -10311,7 +10311,10 @@ async function probePrereqCompletion(targets) {
     )
     return 0
   }
-  if (probe != null && !promptTokenOk(PROMPT_FILES, 'prereq-probe', probe.promptToken)) return 0
+  if (probe != null && !promptTokenOk(PROMPT_FILES, 'prereq-probe', probe.promptToken)) {
+    log('⚠️ 前提完了プローブの読了トークンが不一致。未読か版ずれの可能性があり、外部完了なしとは区別する。この周回は遷移なしで続行する')
+    return 0
+  }
   const transitions = applyPrereqTransitions(probe, targets, done, failedSet, prHints, branchHints)
   let appliedCount = 0
   for (const t of transitions) {
