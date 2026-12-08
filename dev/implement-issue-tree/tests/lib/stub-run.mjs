@@ -15,6 +15,8 @@ import { stripMetaExport } from './workflow-script-contract.mjs'
 import { trackTmp } from './tmp-track.mjs'
 import { externalChecksReply, hashPrecheckReply, rateLimitReply, humanResultReply, skipLabelsReply, stateVerifyReply, wrapSkipLabelsReply, wrapTreeReply, toFetchForm } from './signed-output.mjs'
 import { requestedNumbersOf } from './declared-deps-prompt.mjs'
+import { embedPromptHashes } from '../../scripts/build-workflow.mjs'
+import { expandPromptCall, withPromptToken, PROMPTS_DIR } from './prompt-expand.mjs'
 
 export const SCRIPT_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'scripts', 'implement-issue-tree.src.js')
 // 配布する生成物（コメント・空白除去と識別子短縮済み）。ランナーが評価する対象で、runScript の target: 'dist' で選べる。
@@ -22,10 +24,12 @@ export const DIST_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', '..
 const DRIVER_MARKER = ['__IMPLEMENT', 'ISSUE', 'TREE', 'DRIVER', 'START__'].join('_')
 
 export const source = readFileSync(SCRIPT_PATH, 'utf8')
-const markerIndex = source.indexOf(DRIVER_MARKER)
+// プロンプトの目印だけを埋める（@@SCRIPT_SHA256 は従来どおり残す）。prompts/ が空の間は恒等
+const embeddedSource = embedPromptHashes(source, PROMPTS_DIR)
+const markerIndex = embeddedSource.indexOf(DRIVER_MARKER)
 if (markerIndex < 0) throw new Error(`テスト境界マーカー ${DRIVER_MARKER} が実装スクリプトに存在しない`)
-export const definitionPart = source.slice(0, source.lastIndexOf('\n', markerIndex))
-export const driverPart = source.slice(markerIndex)
+export const definitionPart = embeddedSource.slice(0, embeddedSource.lastIndexOf('\n', markerIndex))
+export const driverPart = embeddedSource.slice(markerIndex)
 
 /**
  * 定義部（マーカーより上）をスライスして names を export したモジュールとして読み込む。
@@ -44,7 +48,7 @@ const { declaredDepsChecksum, outOfTreeStateChecksum } = await importDefinitions
 )
 
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
-const scriptBody = stripMetaExport(source)
+const scriptBody = stripMetaExport(embeddedSource)
 
 export function buildTree(leaves) {
   const nodes = [{ number: 1, title: 'root', state: 'open', parent: 0, siblingIndex: 0, dependsOn: [], subIssuesTotal: leaves.length }]
@@ -118,17 +122,18 @@ export async function runScript({ args, leaves = [2], scriptText = source, targe
   const calls = []
   const logs = []
   const defaultReply = makeDefaultReply({ args, nodes })
-  const handler = (prompt, opts) => {
+  const handler = (prompt, opts, token = null) => {
     const label = opts.label
     const overridden = override(label, opts, prompt)
     // ツリー取得は封筒つきで返る（Issue #668）。override が平らな { nodes } を返したら封筒に包む（封筒の形・null・Error はそのまま）
     if (overridden !== undefined) return /^plan:issue-tree(-retry)?$/.test(label) ? toFetchForm(wrapTreeReply(prompt, overridden)) : label.startsWith('plan:issue-tree') ? wrapTreeReply(prompt, overridden) : label.startsWith('plan:skip-labels') ? wrapSkipLabelsReply(prompt, overridden) : label.startsWith('state:load-verify') ? stateVerifyReply(prompt, overridden) : overridden
-    return defaultReply(prompt, opts)
+    return withPromptToken(defaultReply(prompt, opts), token)
   }
-  const agent = async (prompt, opts) => {
-    calls.push({ prompt, opts })
+  const agent = async (rawPrompt, opts) => {
+    const { text: prompt, token } = expandPromptCall(rawPrompt)
+    calls.push({ prompt, rawPrompt, opts })
     await Promise.resolve()
-    return handler(prompt, opts)
+    return handler(prompt, opts, token)
   }
   const fn = new AsyncFunction('args', 'agent', 'log', 'phase', scriptText === source ? scriptBody : stripMetaExport(scriptText))
   const result = await fn(args, agent, (m) => { logs.push(m) }, () => {})

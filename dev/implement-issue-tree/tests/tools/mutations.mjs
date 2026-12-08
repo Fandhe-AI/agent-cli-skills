@@ -917,4 +917,12 @@ export const MUTATIONS = [
   { id: "RE2-safe-name-start-not-anchored", file: OBS_LIB, from: "'\\A[A-Za-z0-9]", to: "'[A-Za-z0-9]", tests: ['observe-checks-unit.test.mjs'], note: "名前の検査の先頭を固定しない（途中に安全な文字列を含む名前が通る）" },
   { id: "SP30-seed-cap-back-to-20", file: SRC, from: "names.size >= BASE_ALL_NAMES_MAX", to: "names.size >= BASE_RED_NAMES_MAX", tests: ['base-red-gate.test.mjs'], note: "前のランの記録の読み戻しの上限を 20 件へ戻す（残りを黙って捨てる）" },
   { id: "SP31-seed-overflow-log-removed", file: SRC, from: "if (seedOverflow.size > 0) log(", to: "if (false) log(", tests: ['base-red-gate.test.mjs'], note: "上限で読まなかった名前の件数をログに出さない" },
+  { id: "PF1-prompt-hash-mismatch-emits", file: RV, from: 'if [ "${p_actual}" != "${p_expected}" ]; then', to: 'if false; then', tests: ['prompt-fetch-script.test.mjs'], note: "Issue #1186: プロンプトのハッシュが不一致でも本文を出す" },
+  { id: "PF2-prompt-symlink-allowed", file: RV, from: 'if [ -L "${p_dir}" ] || [ -L "${p_file}" ]; then', to: 'if [ -L "${p_dir}" ]; then', tests: ['prompt-fetch-script.test.mjs'], note: "Issue #1186: プロンプトのファイルが symlink でも出す" },
+  { id: "PF3-prompt-missing-not-exit4", file: RV, from: 'echo "run-verified: プロンプトが無い・読めない: ${p_name}" >&2\n    exit 4', to: 'echo "run-verified: プロンプトが無い・読めない: ${p_name}" >&2\n    exit 1', tests: ['prompt-fetch-script.test.mjs'], note: "Issue #1186: プロンプトが無いときに exit 4 で終えない" },
+  { id: "PF4-build-unreferenced-file-allowed", file: BW, from: 'if (!refs.SHA256.has(n) || !refs.TOKEN.has(n)) throw', to: 'if (false) throw', tests: ['prompt-build.test.mjs'], note: "Issue #1186: 参照の無いプロンプトのファイル（鮮度ゲートの対象外）を許す" },
+  { id: "PF5-build-token-unchecked", file: BW, from: 'if (tm[1] !== want) throw', to: 'if (false) throw', tests: ['prompt-build.test.mjs'], note: "Issue #1186: ファイル末尾のトークンが本文と合っているか検証しない" },
+  { id: "PF6-host-token-any", file: SRC, from: 'got === files[name].token', to: 'true', tests: ['prompt-fetch-host.test.mjs', 'prompt-expand.test.mjs'], note: "Issue #1186: 読了トークンの照合が常に真（不一致を通す）" },
+  { id: "PF7-host-token-format-skipped", file: SRC, from: '/^[0-9a-f]{16}$/.test(got) && ', to: '', tests: ['prompt-fetch-host.test.mjs'], note: "Issue #1186: トークンの形式を検査しない（ビルド前の目印の文字列と一致し得る）" },
+  { id: "PF8-build-wrong-sha-embedded", file: BW, from: "sha256: createHash('sha256').update(buf).digest('hex')", to: "sha256: createHash('sha256').update(want).digest('hex')", tests: ['prompt-build.test.mjs', 'prompt-expand.test.mjs'], note: "Issue #1186: 埋め込む sha256 の対象がファイルのバイト列でない" },
 ]

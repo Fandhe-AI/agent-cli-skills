@@ -666,11 +666,49 @@ worktree の中で git を呼ぶ前に、git を使わずファイルの読み�
 
 `dev/implement-issue-tree/tests/worktree-git-harden.test.mjs` が、仕込み 7 種（commondir・gitdir 行〔余分な空行・相対パス〕・`.git` のディレクトリ・シンボリックリンク・`config.worktree`・偽の submodule）のそれぞれについて、`worktree-remove.sh`（superseded・discard・sweep）と `recover-prep.sh` の実行後にマーカーが無く worktree が残ること、素の `git status` ではマーカーが作られること（陽性対照）を bash 3.2 と 5 で固定する。あわせて `--mode free` の握り手、管理ディレクトリのシンボリックリンクがあると remove・sweep が何も消さずリンク先も残ること（prune の直前の同じ検査は削除と prune の間に置かれたリンクへの多重防御で、`wr_admin_links` の単体だけを固定）、正規の worktree（絶対パス・Git 2.48 以降なら相対パスの形）の削除・回復・check-absent、`wr_gitlink_check` を 1 か所ずつ崩した 16 形の拒否、`check-absent` が仕込みのある worktree を不在と言わず、仕込んだ worktree を `--repo-root` に渡すと `unknown` になること、カレントが付属 worktree のラン（照合に通れば動き、カレント自身の `.git` が崩れていれば何もしない）を固定する。NUL を混ぜた `commondir`・`.git`（末尾改行なし。bash 5 で修正前はマーカーが作られ worktree の中身まで消えた）を仕込みに加え、`wr_gitlink_check` の単体で NUL（末尾改行の有無の両方・`.git`・`commondir`・逆向きの `gitdir`）・CR の形の拒否と、末尾改行の無い正規の形が通ることを固定する。カレントの `.git` が照合に通らないとき、recover・free・remove・sweep・check-absent のどれも git を 1 回も呼ばない（PATH の先頭に置いた git の代役の記録が空）ことも固定する。変異は H01（commondir の照合を外す）・H02（`config.worktree` を許す）・H03（submodule があっても WIP コミットを作る）・H04（NUL を数えず、末尾の余分な 1 バイトが改行かも確かめない。2 つの確認は NUL について互いに重なるので両方を外す）・H05〜H09（信頼の起点を確かめる前に git を呼ぶ・未確立のまま一覧・ブランチ・check-absent の git を呼ぶ）・H10（`update-ref --stdin` のフラグを外す。静的ガードが殺す）を足し、W02・C05（`--ignore-submodules=none` へ戻す）をこのテストで殺す形に改めた。e148ca4 のスクリプトに対して同じテストを流すと、仕込み 7 種 × 2 スクリプト × 2 bash の 28 件はすべてマーカーが作られて落ちる（`check-absent` は修正前も `rev-parse` しか呼ばずマーカーは作られない）。
 
+## プロンプトの取得（`run-verified.sh --prompt`・Issue #1186）
+
+プロンプトの静的な文をスキル内の `prompts/<name>.md` へ移して生成物を縮めるための基盤。Workflow スクリプトはファイルを読めないので、エージェントが `bash '<skillDir>/scripts/run-verified.sh' --prompt <sha256> <name>` を 1 回実行して本文を読む。この issue ではプロンプトを 1 つも移していない（`PROMPT_FILES` は空）。
+
+### 取得の契約
+
+- 引数は `--prompt <64 桁の小文字 16 進> <name>` の 2 つだけ。`<name>` は `[a-z0-9][a-z0-9-]*`（`/`・`..`・`.`・大文字・先頭 `-` は exit 2）。読む先は `pwd -P` で解決した `scripts/` の兄弟の `prompts/<name>.md` だけ。
+- ファイルを 1 回だけ読み、そのバイト列のハッシュが期待値と一致したときだけ同じバイト列を `printf '%s'` で出す（読み直さないので、照合したものと出すものが食い違わない。本文は評価も実行もしない）。ハッシュはファイル全体の sha256 で、`scripts/lib/` は連結しない。
+- 終了コード: 2 使い方の誤り / 3 ハッシュ不一致 / 4 欠落・読めない・`prompts` またはファイルが symlink・ハッシュを計算できない。**どの失敗でも標準出力は空**で、標準エラーへ短い理由だけを出す（本文は出さない）。`skillDir` 自体が symlink の配置（vendored）は拒否しない。NUL を含むファイルは bash が落とすのでハッシュが合わず exit 3。
+
+### 読了トークン
+
+- 各ファイルの最終行は `読了トークン（promptToken に返す値）: <16 桁の小文字 16 進>` で、改行 1 つで終える。値は `sha256("iit-prompt-token\n" + トークン行より前のバイト列)` の先頭 16 桁。定義はビルダーの `promptToken(body)` の 1 か所で、`run-verified.sh` は計算しない。コマンド行に出るのはファイル全体の sha256 だけなので、そこからトークンは逆算できない。呼び出し文にトークンの値は書かない。
+- ビルダー（`embedPromptHashes`）は、`prompts/*.md` の sha256 とトークンの期待値を目印 `@@PROMPT_SHA256:<name>@@` / `@@PROMPT_TOKEN:<name>@@` の置換として生成物へ埋め込む。トークン行が本文と合わなければ期待値を表示して止める。`prompts/` に置けるのは名前・UTF-8・NUL なし・CR なし・64 KiB 以下・通常ファイルを満たす `.md` だけで、参照とファイルの集合が一致しなければ止める（ファイルの追加・変更は `--check` の鮮度ゲートが検出する）。
+- ホストの `promptTokenOk(files, name, got)` は、`got` が 16 桁の 16 進で期待値と完全一致するときだけ真にする。ビルド前の目印の文字列とは決して一致しない（fail-closed）。偽は schema 不適合と同じく「その段の失敗」として扱う。
+
+### 検知するもの・しないもの
+
+- 検知する: 取得コマンドを実行して読まなかったこと（トークンを返せない）、取得の失敗、スキルとプロンプトの版ずれ・書き換え（ハッシュ不一致）。
+- 検知しない: コマンドを実行して読んだうえで手順に従わないこと、sha256 を自分で計算できる悪意あるエージェントの捏造（トークンは本文を読めば分かる）。トークンは未読の検知であって信頼境界ではない。スキルディレクトリを書ける者への防御でもない（launcher と同じ）。
+
+### インラインに残すもの
+
+エージェントが読まなかったときに防御が抜ける規則は、ファイルへ移さずホストが出す文字列に置く: `mergeExecutePrompt` 全体・`UNTRUSTED_POLICY`・`TEMP_FILE_POLICY`・`commitlintCheckInstruction`・`subjectDecisionRules`。非信頼の値は従来どおり nonce つきの UNTRUSTED 境界で包んでから値として渡す。
+
+### 名前つきの置き場所と値の区画
+
+- 本文中の動的な値は `{{camelCase名}}`（`^[a-z][a-zA-Z0-9]*$`）で書く。`promptCallText(files, name, vars)` は値を `==== {{k}} ====` と `==== {{/k}} ====` で囲んで呼び出し文の後ろに並べる。未知の `name`・不正なキー・値に `==== {{` を含む場合は throw（呼び出し側が段の失敗にする）。区画の囲みは安全境界ではない。
+- `args` の bool で出し分ける固定文は、「条件 X のとき」の形でファイルへ移してよい。
+
+### 後続の issue の手順
+
+1. `prompts/<name>.md` を置き、末尾にトークン行を付ける（ビルドが期待値を表示する）。
+2. `PROMPT_FILES` に `'<name>': { sha256: '@@PROMPT_SHA256:<name>@@', token: '@@PROMPT_TOKEN:<name>@@' }` を足す。
+3. 対象の段の schema に `promptToken` を足し、`promptTokenOk` が偽なら段の失敗にする（この issue では使わないコードで生成物を太らせないため、配線は移す側が行う）。
+4. テストは `dev/implement-issue-tree/tests/lib/prompt-expand.mjs`（stub と偽アダプタの入口で呼び出し文を本文へ展開し、既定応答へ `promptToken` を足す）で文面を assert する。`check-tool-neutral.sh` は `prompts/*.md` を走査しないので、ツール中立の規約に従って書く。
+
 ## ハッシュ埋め込みと鮮度
 
 - 開発ファイル（`implement-issue-tree.src.js`）には、スクリプトごとの期待ハッシュの代わりに置換前の目印（`SCRIPT_SHA256` の値）を書く。`build-workflow.mjs` は**コメント除去とトークン照合より前に**、同じディレクトリのスクリプトの `bundleSha256`（スクリプト本体 + `scripts/lib/*.sh` のバイト列連結の SHA-256）へ置換する。置換後の文字列を「開発ファイル」としてトークン照合に使うので、照合の定義（種類・値・開始行）は変わらない。生成物に目印が残らない。
 - スクリプトまたは lib を書き換えると生成物の内容が変わる。`--check`（鮮度ゲート）と `dev/implement-issue-tree/tests/build-workflow.test.mjs` は、スクリプトだけが変わって生成物が再生成されていない状態を検出する。
 - スクリプトが無い・目印の書式が不正（置換されずに残る）ならビルドは生成物を書かずに中止する。
+- プロンプトの `@@PROMPT_SHA256:…@@` / `@@PROMPT_TOKEN:…@@` も同じ段（コメント除去の前）で置換する。`prompts/` の追加・変更も生成物の内容を変えるので `--check` が検出する（`prompt-build.test.mjs`）。
 - `launcher` と `bundleSha256` の定義の一致（sha256sum 経路・shasum 経路の両方）は `dev/implement-issue-tree/tests/script-launcher.test.mjs` が検証する。
 
 ## 運用
@@ -678,6 +716,8 @@ worktree の中で git を呼ぶ前に、git を使わずファイルの読み�
 - `args.skillDir` は呼び出し側（起動手順）が渡す。配布後、既存の呼び出し手順は更新が必要になる。`dryRun` でないランで未指定なら起動時エラーで停止する（第 2 弾から、monitor が毎回 `observe-pr.sh` を使うため、`maxResidualWorktreeBytes: 0` のランも対象）。named workflow（`{name: "implement-issue-tree"}`）で起動する場合も同じ。
 - 同期で届くのはスキルディレクトリ全体（Workflow とスクリプトを同じコミットで）なので、通常は版ずれは起きない。`run-verified.sh` が exit 3 を出したときは、スキルの同期が途中か、スクリプトがローカルで変更されている。同期し直す。
 - 新しいスクリプトを足すとき: `scripts/` 直下に `*.sh`（小文字・数字・`-`・`.`）で置き、`SCRIPT_SHA256` に目印を足し、`bash <skillDir>/scripts/run-verified.sh` 経由で起動し、封筒で返す（ホストが値を採用しないスクリプトは、上の第 3 弾の節の理由づけを示したうえで封筒なしにできる）。`scripts/lib/*.sh` を足すと、**すべてのスクリプトのハッシュが変わる**（`run-verified.sh` は lib 全体をハッシュに含める）。再ビルドで追従する。`dev/implement-issue-tree/tests/script-static-guard.test.mjs` の走査対象は `scripts/*.sh` と `scripts/lib/*.sh` の全体なので、新しいスクリプトも自動で対象になる。冒頭コメントに入力・出力・終了コードを書く。`bash 3.2`（macOS）と GNU の両方で動く書き方に限る（`paste`・`bc`・GNU 専用フラグ・`date -d`・`sed -i`・`mapfile`・連想配列を使わない）。
+
+- プロンプトを足すとき: `prompts/<name>.md` を置いて再ビルドする（上の「プロンプトの取得」の手順）。`prompts/` に置けるのは名前の規則を満たす `.md` だけで、参照されないファイルはビルドエラーになる。
 
 ## 関連
 
