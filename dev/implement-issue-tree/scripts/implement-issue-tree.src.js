@@ -6595,7 +6595,7 @@ function fixPrompt(item, impl, finding, pushAfterFix = true, permittedNoPushReso
     promptCallText(PROMPT_FILES, 'fix', {
       mode: pushAfterFix ? 'merge' : 'review',
       number: item.number,
-      pr: impl.prNumber,
+      pr: pushAfterFix ? impl.prNumber : none,
       branch,
       baseBranch,
       repoOpt: repoArg ? `-R ${repoArg}` : '',

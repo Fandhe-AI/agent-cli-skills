@@ -6595,7 +6595,7 @@ m,
 bN(Ea,'fix',{
 mode:d?'merge':'review',
 number:a.number,
-pr:b.prNumber,
+pr:d?b.prNumber:s,
 branch:g,
 baseBranch:I$,
 repoOpt:$X?`-R ${$X}`:'',
