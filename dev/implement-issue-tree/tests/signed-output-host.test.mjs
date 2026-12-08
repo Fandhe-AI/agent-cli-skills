@@ -485,7 +485,7 @@ test('起動時: dryRun でないランは、既定でもバイト軸オプト�
     const { error, calls } = await runDriver(args)
     assert.ok(error, `エラーで停止する: ${JSON.stringify(args)}`)
     assert.match(error.message, /args\.skillDir にはスキルディレクトリ.*絶対パスを渡す/)
-    assert.match(error.message, /dryRun: true のときも必須/)
+    assert.match(error.message, /dryRun: true でも必須/)
     assert.deepEqual(calls, [])
   }
 })
@@ -502,7 +502,7 @@ test('起動時: skillDir の形式不正は、他の引数より先に起動時
 test('起動時: dryRun: true のランも skillDir 未指定ならエージェントを 1 回も呼ばずエラーで停止する', async () => {
   const { error, calls } = await runDriver({ parent: 1, dryRun: true })
   assert.ok(error && /args\.skillDir にはスキルディレクトリ/.test(error.message))
-  assert.match(error.message, /dryRun: true のときも必須/)
+  assert.match(error.message, /dryRun: true でも必須/)
   assert.deepEqual(calls, [])
 })
 

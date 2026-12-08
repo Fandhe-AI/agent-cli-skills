@@ -354,7 +354,7 @@ test('loadState: closedCleanupTried を持つ項目（読込側が入れ子の�
 test('loadState: 既存ファイルの照合が成立しない（検証が haiku / sonnet とも未返却）ならランを停止する', async () => {
   installAgentStub((opts) => (opts.label === 'state:load' ? loadResult(sampleItems) : null))
   await assert.rejects(() => loadState(), (err) => {
-    assert.match(err.message, /内容照合が成立しなかったため停止した（新規着手 0 件）/)
+    assert.match(err.message, /内容照合が成立せず停止した（着手 0 件）/)
     assert.match(err.message, /退避/)
     return true
   })
@@ -363,7 +363,7 @@ test('loadState: 既存ファイルの照合が成立しない（検証が haiku
 test('loadState: 読込側が既存と申告したファイルを検証側が見つけられない場合も停止する', async () => {
   installAgentStub((opts) =>
     opts.label === 'state:load' ? loadResult(sampleItems) : { fileExists: false, hashes: {}, keysSha256: '', keysCount: 0, highWaterBytes: 0, highWaterVersion: 0 })
-  await assert.rejects(() => loadState(), /成立しなかったため停止した/)
+  await assert.rejects(() => loadState(), /成立せず停止した/)
 })
 
 test('loadState: ファイルが無く新規作成した場合は検証が NOFILE でも状態なしで続行する', async () => {
@@ -826,7 +826,7 @@ test('loadState: 検証エージェントの haiku が { fileExists: true } だ�
 
 test('loadState: 検証エージェントが haiku / sonnet とも不正な応答ならランを停止する', async () => {
   const { calls } = installAgentStub((opts) => (opts.label === 'state:load' ? loadResult(sampleItems) : { fileExists: true }))
-  await assert.rejects(() => loadState(), /成立しなかったため停止した/)
+  await assert.rejects(() => loadState(), /成立せず停止した/)
   assert.equal(calls.length, 3)
 })
 
@@ -924,7 +924,7 @@ test('loadState: 両エージェントが同じ項目を読み落とした場合
       ? loadResult(readItems)
       // 検証側の KEYS 行は jq が実ファイルから計算するため 44 を含む全キーのダイジェストのまま
       : { fileExists: true, hashes: returnedHashes, keysSha256: JQ_KEYS_SHA_SAMPLE, keysCount: 4, highWaterBytes: 0, highWaterVersion: 0 })
-  await assert.rejects(() => loadState(), /成立しなかったため停止した/)
+  await assert.rejects(() => loadState(), /成立せず停止した/)
 })
 
 test('loadState: 両側が空（items: {}・hashes: {}）でも実ファイルのキーが残っていれば停止する', async () => {
@@ -932,7 +932,7 @@ test('loadState: 両側が空（items: {}・hashes: {}）でも実ファイル�
     opts.label === 'state:load'
       ? loadResult({})
       : { fileExists: true, hashes: {}, keysSha256: JQ_KEYS_SHA_SAMPLE, keysCount: 4, highWaterBytes: 0, highWaterVersion: 0 })
-  await assert.rejects(() => loadState(), /成立しなかったため停止した/)
+  await assert.rejects(() => loadState(), /成立せず停止した/)
 })
 
 test('loadState: 数値でないキーが混在するファイルでも、数値キーのダイジェストが一致すれば照合が成立する', async () => {
@@ -963,7 +963,7 @@ test('loadState: keysCount と hashes の件数が一致しなければ停止す
     opts.label === 'state:load'
       ? loadResult(sampleItems)
       : { fileExists: true, hashes: SAMPLE_JQ_HASHES, keysSha256: JQ_KEYS_SHA_SAMPLE, keysCount: 5, highWaterBytes: 0, highWaterVersion: 0 })
-  await assert.rejects(() => loadState(), /成立しなかったため停止した/)
+  await assert.rejects(() => loadState(), /成立せず停止した/)
 })
 
 test('駆動部: monitor の PR 照合不成立（blockedReason: unbound）は状態を書き換えず state-unverified の blocked で終える（High のレビュー指摘）', () => {

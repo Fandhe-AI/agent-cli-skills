@@ -315,7 +315,7 @@ async function bY(a){
 try{
 const b=await agent(T6('fetch-tree.sh',` --release --dir ${e_(a)}`,'exit-ok')+['GitHub イシューツリー取得の後始末タスク。',FB,'--dir の一時ディレクトリはホスト専用の読み出し専用（共通の一時ファイル規則より優先する）。ファイルを作らず、書き込み・リダイレクトをしない。次のコマンドを一字一句そのまま 1 回実行する（失敗しても代替・再実行しない）。終了コード 0 なら ok: true、他は false。',pI('fetch-tree.sh',undefined,` --release --dir ${e_(a)}`)].join('\n'),
 {label:'plan:issue-tree-release',phase:'Tree',model:'haiku',effort:'low',schema:kQ(['ok'],{ok:{type:'boolean'}})})
-if(b&&b.ok===false)log(`⚠️ ツリー取得の一時ディレクトリを片づけられず残った（${a}）。tree.tsv 以外の項目が混ざった可能性がある。OS の一時領域の掃除に任せる（同一ランの取り直しは同じディレクトリを使うため再び失敗する。回復は treeFetchEpoch を上げた再開）`)
+if(b&&b.ok===false)log(`⚠️ ツリー取得の一時ディレクトリを片づけられず残った（${a}）。tree.tsv 以外が混ざった可能性がある。同一ランの取り直しは再び失敗する。回復は treeFetchEpoch を上げた再開`)
 }catch(e){
 log(`⚠️ ツリー取得の一時ディレクトリの片づけに失敗（続行）: ${As(e)}`)
 }
@@ -328,7 +328,7 @@ if(Gw.enforced){
 const a=2*d+ 1 + 2*Math.ceil(g / dH) + l6 + Gw.terminalVerify
 if(Gw.limit-Gw.used<a){
 await bY(e)
-throw new Error(`ツリー取得のページ読みに必要なエージェント呼び出し数（${a}）が残り（${Gw.limit - Gw.used}）を超える（${d} ページ・${g} ノード）。args.agentCallLimit を上げるか、親イシューを分けて実行する`)
+throw new Error(`ツリー取得のページ読みに必要なエージェント呼び出し数（${a}）が残り（${Gw.limit - Gw.used}）を超える（${d} ページ・${g} ノード）。args.agentCallLimit を上げるか親を分ける`)
 }
 }
 const h={aborted:false}
@@ -364,7 +364,7 @@ const m=l===''?d4(k,i,a,g):{reason:l}
 if(m.reason!==undefined){b=m.reason;log(`⚠️ （ページ ${p}・試行 ${g}）${b}`);continue}
 if(!m.verified.titleMismatch)return{nodes:m.nodes,folded:m.folded,titleMismatch:false}
 c={nodes:m.nodes,folded:m.folded,titleMismatch:true}
-if(g===1){log(`⚠️ （ページ ${p}・試行 1）title だけの書き写し誤りの可能性（構造は一致）。1 回だけ取り直す`);continue}
+if(g===1){log(`⚠️ （ページ ${p}・試行 1）title だけの書き写し誤りの可能性。1 回取り直す`);continue}
 return c
 }
 if(c)return c
@@ -375,7 +375,7 @@ const e=await LE(Array.from({length:d},(_,i)=>i+ 1),rQ,i,h)
 const f=e.flatMap((x)=>x.nodes)
 const g=e.flatMap((x)=>x.folded)
 const j=Mg(a,b,c,f)
-if(!j.ok)throw new Error(`ツリー取得のページを連結した結果が取得時の検査値と一致しない（${c0(String(j.reason))}）。取り直しても解消しない`)
+if(!j.ok)throw new Error(`ツリー取得のページを連結した結果が検査値と一致しない（${c0(String(j.reason))}）`)
 const k=H2(f)
 if(k.length>0){
 throw new Error('ツリー取得が不完全（子の件数不一致・subIssuesTotal 不正・番号重複）: '+k.slice(0,20).map((x)=>`#${c0(String(x.number))}（期待 ${c0(String(x.expected))} / 実際 ${c0(String(x.actual))}）`).join(', '))
@@ -458,7 +458,7 @@ if(r.length===0){
 const a=h.payload.repo
 if(!q.titleMismatch)return{nodes:o,attempts:f,folded:p,titleMismatch:false,pages:1,repo:a}
 c={nodes:o,attempts:f,folded:p,titleMismatch:true,pages:1,repo:a}
-if(f===1){log('⚠️ （試行 1）title だけの書き写し誤りの可能性（構造は一致）。1 回だけ取り直す');continue}
+if(f===1){log('⚠️ （試行 1）title だけの書き写し誤りの可能性。1 回取り直す');continue}
 log(QO)
 return c
 }
@@ -467,7 +467,7 @@ r.slice(0,20).map((x)=>`#${c0(String(x.number))}（期待 ${c0(String(x.expected
 Xl(f,'最下層まで取得できていない可能性がある。再実行し、再現するなら該当イシューの sub-issue を確認する（取得中の追加・削除、認証で読めない sub-issue でも起きる）')
 log(`⚠️ （試行 ${f}）${a}`)
 }
-if(c){log('⚠️ 取り直しに失敗したため、試行 1 の構造検証済みノード（title の一部が違う可能性）で続行する');return c}
+if(c){log('⚠️ 取り直しに失敗したため、試行 1 の構造検証済みノードで続行する');return c}
 
 const f=new Error(a)
 if(b)f.noResumeHint=true
@@ -502,7 +502,7 @@ const e_=(s)=>`'${String(s).replace(/'/g, `'\\''`)}'`
 function Ad(a){
 if(a==null)return undefined
 if(!Array.isArray(a)){
-throw new Error('args.externalChecks は配列で指定すること（例: {"externalChecks": [{"app": "sonarcloud", "context": "SonarCloud Code Analysis"}]}。外部チェックなしを確定する場合は [] を指定する）')
+throw new Error('args.externalChecks は配列で指定すること（例: {"externalChecks": [{"app": "sonarcloud", "context": "SonarCloud Code Analysis"}]}。なしは []）')
 }
 if(a.length>10){
 throw new Error(`args.externalChecks の要素数が多すぎる（最大 10 件）: ${a.length}`)
@@ -529,12 +529,12 @@ throw new Error(`args.externalChecks の contexts の要素数が多すぎる（
 }
 for(const a of b){
 if(!we(a)||a!==a.trim()|| !Uc.test(a)){
-throw new Error(`args.externalChecks の context が required status check の context 形式（1〜255 文字、制御文字（改行・タブ等）と前後空白は不可。文字種は制限しない）ではない: ${String(a).slice(0, 80)}`)
+throw new Error(`args.externalChecks の context が required status check の context 形式（1〜255 文字、制御文字と前後空白は不可）ではない: ${String(a).slice(0, 80)}`)
 }
 if(!c.includes(a))c.push(a)
 }
 }else{
-throw new Error('args.externalChecks の要素は {"app": "<slug>", "context": "<required check context>"} 形式（または旧形式の slug 文字列）で指定すること')
+throw new Error('args.externalChecks の要素は {"app": "<slug>", "context": "<required check context>"} 形式（旧形式の slug 文字列も可）で指定すること')
 }
 
 if(!we(a)|| !I3.test(a)){
@@ -559,7 +559,7 @@ const iT= /^[0-9a-f]{40}$/
 function hf(a){
 if(a==null)return[]
 if(!Array.isArray(a)){
-throw new Error('args.orgWorkflows は配列で指定すること（例: {"orgWorkflows": [{"path": ".github/workflows/validate.yml", "sha": "<40 桁の commit sha>"}]}。組織の workflows 規則を使わないなら未指定にする）')
+throw new Error('args.orgWorkflows は配列で指定すること（例: {"orgWorkflows": [{"path": ".github/workflows/validate.yml", "sha": "<40 桁の commit sha>"}]}。使わないなら未指定）')
 }
 if(a.length>10){
 throw new Error(`args.orgWorkflows の要素数が多すぎる（最大 10 件）: ${a.length}`)
@@ -570,10 +570,10 @@ if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!==
 throw new Error('args.orgWorkflows の要素は {"path": "<.github/workflows/ 配下の workflow>", "sha": "<40 桁の小文字 16 進>"} の 2 キーだけで指定すること')
 }
 if(!we(v.path)||v.path.length>200|| !VK.test(v.path)|| /(^|\/)\.{1,2}(\/|$)/.test(v.path)) {
-throw new Error(`args.orgWorkflows の path は .github/workflows/ 配下の .yml / .yaml（使える文字は英数字と . _ - だけ・. と .. の成分は不可・200 文字以内）で指定すること: ${String(v.path).slice(0, 80)}`)
+throw new Error(`args.orgWorkflows の path は .github/workflows/ 配下の .yml / .yaml（英数字と . _ - だけ・. と .. の成分は不可・200 文字以内）で指定すること: ${String(v.path).slice(0, 80)}`)
 }
 if(!we(v.sha)|| !iT.test(v.sha)){
-throw new Error(`args.orgWorkflows の sha は 40 桁の小文字 16 進で指定すること（ref 名だけの宣言は受けない）: ${String(v.sha).slice(0, 50)}`)
+throw new Error(`args.orgWorkflows の sha は 40 桁の小文字 16 進で指定すること（ref 名は不可）: ${String(v.sha).slice(0, 50)}`)
 }
 if(!b.some((e)=>e.path===v.path&&e.sha===v.sha))b.push({path:v.path,sha:v.sha})
 }
@@ -590,7 +590,7 @@ const v3=(p)=>we(p)&& !/[\n\r\u2028\u2029]/.test(p) && p.length <= 255 && Dd.tes
 function fw(a){
 if(a==null)return[]
 if(!Array.isArray(a)){
-throw new Error('args.aggregateChecks は配列で指定すること（例: {"aggregateChecks": [{"name": "ci-complete", "path": ".github/workflows/ci.yml", "sha": "<workflow の blob sha>"}]}。集約ジョブを使わないなら未指定にする）')
+throw new Error('args.aggregateChecks は配列で指定すること（例: {"aggregateChecks": [{"name": "ci-complete", "path": ".github/workflows/ci.yml", "sha": "<workflow の blob sha>"}]}。使わないなら未指定）')
 }
 if(a.length>10){
 throw new Error(`args.aggregateChecks の要素数が多すぎる（最大 10 件）: ${a.length}`)
@@ -607,16 +607,16 @@ const{path:d,sha:e}=v
 const f=a==='name,path,pinPaths,sha'
 const g=v.pinPaths
 if(!we(c)||c!==c.trim()|| !Uc.test(c)){
-throw new Error(`args.aggregateChecks の name が check 名の形式（1〜255 文字、制御文字と前後空白は不可）ではない: ${String(c).slice(0, 80)}`)
+throw new Error(`args.aggregateChecks の name が check 名の形式（1〜255 文字、制御文字・前後空白は不可）ではない: ${String(c).slice(0, 80)}`)
 }
 if(!we(d)||d.length>200|| !VK.test(d)|| /(^|\/)\.{1,2}(\/|$)/.test(d)) {
-throw new Error(`args.aggregateChecks の path は .github/workflows/ 配下の .yml / .yaml（使える文字は英数字と . _ - だけ・. と .. の成分は不可・200 文字以内）で指定すること: ${String(d).slice(0, 80)}`)
+throw new Error(`args.aggregateChecks の path は .github/workflows/ 配下の .yml / .yaml（英数字と . _ - だけ・. と .. の成分は不可・200 文字以内）で指定すること: ${String(d).slice(0, 80)}`)
 }
 if(!we(e)|| !iT.test(e)){
 throw new Error(`args.aggregateChecks の sha は 40 桁の小文字 16 進（workflow ファイルの git blob sha）で指定すること: ${String(e).slice(0, 50)}`)
 }
 if(f&&(!Array.isArray(g)||g.length<1||g.length>10||new Set(g).size!==g.length|| !g.every(v3))){
-throw new Error('args.aggregateChecks の pinPaths は重複のない 1〜10 件の repo 相対のパス（英数字と . _ - の成分を / で区切る。絶対パス・.. ・glob・空白は不可）で指定すること')
+throw new Error('args.aggregateChecks の pinPaths は重複のない 1〜10 件の repo 相対パス（英数字と . _ - の成分を / で区切る。絶対パス・..・glob・空白は不可）で指定すること')
 }
 const h=f?JSON.stringify(g):''
 const i=b.find((e)=>e.checkName===c)
@@ -640,7 +640,7 @@ const gZ=(a,n)=>(a.endsWith(' / *')?n.startsWith(`${a.slice(0, -4)} / `):n===a)
 function Ly(a,b){
 if(a==null)return[]
 if(!Array.isArray(a)){
-throw new Error('args.coveredChecks は配列で指定すること（例: {"coveredChecks": [{"gate": {"app": "github-actions", "context": "ai-review / ai-review-gate"}, "covers": ["ai-review / codex / *"]}]}。使わないなら未指定にする）')
+throw new Error('args.coveredChecks は配列で指定すること（例: {"coveredChecks": [{"gate": {"app": "github-actions", "context": "ai-review / ai-review-gate"}, "covers": ["ai-review / codex / *"]}]}。使わないなら未指定）')
 }
 if(a.length>5)throw new Error(`args.coveredChecks の要素数が多すぎる（最大 5 件）: ${a.length}`)
 const c=[]
@@ -654,7 +654,7 @@ throw new Error('args.coveredChecks の要素は {"gate": {"app": "<App slug>", 
 if(!we(g.app)|| !I3.test(g.app))throw new Error(`args.coveredChecks の gate.app が GitHub App slug の形式ではない: ${String(g.app).slice(0, 50)}`)
 const b=g.context
 if(!IV(b)|| !b.includes(' / ')){
-throw new Error(`args.coveredChecks の gate.context は " / " を含む required context の形式（1〜255 文字、制御文字と前後空白は不可）で指定すること: ${String(b).slice(0, 80)}`)
+throw new Error(`args.coveredChecks の gate.context は " / " を含む required context の形式（1〜255 文字、制御文字・前後空白は不可）で指定すること: ${String(b).slice(0, 80)}`)
 }
 
 const d=`${b.slice(0, b.lastIndexOf(' / '))} / `
@@ -665,12 +665,12 @@ throw new Error('args.coveredChecks の covers は重複のない 1〜20 件の�
 for(const c of e){
 const a=we(c)&&c.endsWith(' / *')?c.slice(0,-4):c
 if(!IV(c)||a.includes('*')|| !a.startsWith(d)||a===d){
-throw new Error(`args.coveredChecks の covers は gate と同じ名前空間（${d.slice(0, 80)}…）の下の完全一致か、末尾 " / *" の前方一致で指定すること: ${String(c).slice(0, 80)}`)
+throw new Error(`args.coveredChecks の covers は gate と同じ名前空間（${d.slice(0, 80)}…）の完全一致か、末尾 " / *" の前方一致で指定すること: ${String(c).slice(0, 80)}`)
 }
 }
 const f=v.pinPaths
 if(a.endsWith(',pinPaths')&&(!Array.isArray(f)||f.length<1||f.length>10||new Set(f).size!==f.length|| !f.every(v3))){
-throw new Error('args.coveredChecks の pinPaths は重複のない 1〜10 件の repo 相対のパス（英数字と . _ - の成分を / で区切る。絶対パス・.. ・glob・空白は不可）で指定すること')
+throw new Error('args.coveredChecks の pinPaths は重複のない 1〜10 件の repo 相対パス（英数字と . _ - の成分を / で区切る。絶対パス・..・glob・空白は不可）で指定すること')
 }
 c.push({gate:{app:g.app,context:b},covers:[...e], ...(a.endsWith(',pinPaths')?{pinPaths:[...f]}:{})})
 }
@@ -690,7 +690,7 @@ const Gx=(()=>{
 const a=SV('autoMerge')
 if(a==null)return false
 if(typeof a!=='boolean'){
-throw new Error('args.autoMerge は boolean で指定すること（例: {"autoMerge": true}。未指定は自動マージ無効 = fail-closed。Issue #165）')
+throw new Error('args.autoMerge は boolean で指定すること（例: {"autoMerge": true}。未指定は自動マージ無効）')
 }
 return a
 })()
@@ -698,7 +698,7 @@ return a
 function jQ(a){
 if(a==null)return false
 if(typeof a!=='boolean'){
-throw new Error('args.phaseGate は boolean で指定すること（例: {"phaseGate": true}。未指定はゲートなし = 現行動作。Issue #494）')
+throw new Error('args.phaseGate は boolean で指定すること（例: {"phaseGate": true}。未指定はゲートなし）')
 }
 return a
 }
@@ -707,7 +707,7 @@ const xU=jQ(SV('phaseGate'))
 function XA(a){
 if(a==null)return false
 if(typeof a!=='boolean'){
-throw new Error('args.dryRun は boolean で指定すること（例: {"dryRun": true}。未指定は通常実行。Issue #585）')
+throw new Error('args.dryRun は boolean で指定すること（例: {"dryRun": true}。未指定は通常実行）')
 }
 return a
 }
@@ -717,7 +717,7 @@ const IL=1000
 function Fx(a){
 if(a==null)return 0
 if(typeof a!=='number'|| !Number.isInteger(a)||a<0||a>IL){
-throw new Error(`args.treeFetchEpoch は 0〜${IL} の整数で指定すること（例: {"treeFetchEpoch": 1}。未指定は 0。Issue #894）`)
+throw new Error(`args.treeFetchEpoch は 0〜${IL} の整数で指定すること（例: {"treeFetchEpoch": 1}。未指定は 0）`)
 }
 return a
 }
@@ -751,7 +751,7 @@ const Ka=SV('notifyBlocked')??false
 if(typeof Ka!=='boolean')throw new Error('args.notifyBlocked は boolean で指定すること（未指定は通知なし）')
 
 const j5=SV('baseRedGate')??false
-if(typeof j5!=='boolean')throw new Error('args.baseRedGate は boolean で指定すること（未指定は false。true で base 側の失敗のゲートを有効にする）')
+if(typeof j5!=='boolean')throw new Error('args.baseRedGate は boolean で指定すること（未指定は false。true で base 側の失敗のゲートを有効化）')
 
 
 const zX=['plan','implement','review','securityReview','fix','prCreate','baseMerge']
@@ -759,11 +759,11 @@ const gw=['haiku','sonnet','opus','fable']
 function G8(a){
 if(a==null)return{}
 if(typeof a!=='object'||Array.isArray(a)){
-throw new Error('args.models はオブジェクトで指定すること（例: {"models": {"plan": "opus", "implement": "opus"}}。未指定は既定のモデル）')
+throw new Error('args.models はオブジェクトで指定すること（例: {"models": {"plan": "opus", "implement": "opus"}}。未指定は既定）')
 }
 for(const k of Object.keys(a)){
 if(!zX.includes(k)){
-throw new Error(`args.models のキーは ${zX.join(' / ')} のいずれか（機械的な agent のモデルは変えられない）: ${String(k).slice(0, 40)}`)
+throw new Error(`args.models のキーは ${zX.join(' / ')} のいずれか: ${String(k).slice(0, 40)}`)
 }
 }
 
@@ -787,12 +787,12 @@ if(a&&typeof a==='object'&& !Array.isArray(a)){
 const b=Object.keys(a)
 if(b.length===1&&b[0]==='enabled'&&typeof a.enabled==='boolean')return a.enabled
 }
-throw new Error('args.securityReview は boolean または {"enabled": <boolean>} で指定すること（例: {"securityReview": true}。未指定は無効 = 現行動作）')
+throw new Error('args.securityReview は boolean または {"enabled": <boolean>} で指定すること（例: {"securityReview": true}。未指定は無効）')
 }
 const wH=sN(SV('securityReview'))
 
 if(!wH&&iO.securityReview){
-throw new Error('args.models.securityReview は args.securityReview を有効にしたときだけ指定できる（無効のままではセキュリティの Review は走らない）')
+throw new Error('args.models.securityReview は args.securityReview を有効にしたときだけ指定できる')
 }
 
 const Vh=wH?(iO.securityReview??iO.review??'sonnet'):null
@@ -925,21 +925,21 @@ return null
 function OF(a){
 if(a==null)return 3
 if(M1(a)&&a>=0&&a<=10)return a
-throw new Error('args.maxBaseMerges は 0〜10 の整数で指定すること（省略時 3。0 で自動 base 取り込みを無効化。Issue #441）')
+throw new Error('args.maxBaseMerges は 0〜10 の整数で指定すること（省略時 3。0 で無効）')
 }
 const RD=OF(SV('maxBaseMerges'))
 
 function Ni(a){
 if(a==null)return 6
 if(M1(a)&&a>=1&&a<=20)return a
-throw new Error('args.maxFixes は 1〜20 の整数で指定すること（省略時 6。Review と Merge の fix の合計回数の上限）')
+throw new Error('args.maxFixes は 1〜20 の整数で指定すること（省略時 6。Review と Merge の fix の合計上限）')
 }
 const _I=Ni(SV('maxFixes'))
 
 function JD(a){
 if(a==null)return 60
 if(M1(a)&&a>=0&&a<=600)return a
-throw new Error('args.observeRetryWaitSeconds は 0〜600 の整数で指定すること（省略時 60。観測の失敗で監視し直す前に待つ秒数）')
+throw new Error('args.observeRetryWaitSeconds は 0〜600 の整数で指定すること（省略時 60。観測失敗で監視し直す前の待ち秒数）')
 }
 const OM=JD(SV('observeRetryWaitSeconds'))
 
@@ -1097,7 +1097,7 @@ r5,
 const b=String(a?.seedHex??'').trim().toLowerCase()
 if(!/^[0-9a-f]{64}$/.test(b)) {
 throw new Error(
-`境界トークン用 seed の生成に失敗した（小文字 16 進 64 桁ちょうどを要求・取得長 ${b.length}）。未信頼データの境界を予測可能なトークンで区切ることは避けるため fail-closed で停止する。`,
+`境界トークン用 seed の生成に失敗した（小文字 16 進 64 桁を要求・取得長 ${b.length}）。fail-closed で停止する。`,
 )
 }
 kE=b
@@ -1154,7 +1154,7 @@ return we(s)&&xm.test(s)
 function Hv(a){
 if(a==null)return''
 if(!gk(a)){
-throw new Error(`args.repo は "owner/repo" 形式で指定すること（省略時は base-merge 自動起動なし・conflicting は blocked+quality 終端）: ${String(a).slice(0, 80)}`)
+throw new Error(`args.repo は "owner/repo" 形式で指定すること（省略時は base-merge 自動起動なし）: ${String(a).slice(0, 80)}`)
 }
 return a
 }
@@ -1473,7 +1473,7 @@ return b===true?EU:LC
 }
 if(typeof a!=='number'|| !M1(a)||a<0){
 throw new Error(
-`args.maxResidualWorktrees は 0 以上の整数で指定すること（0 は上限なし＝チェック無効。既定は ${LC}（maxResidualWorktreeBytes を 0 で明示オプトアウトした場合は ${EU}）。残置 worktree のディスク枯渇防止ゲートの入力のため誤記は fail-closed で拒否する）: ${String(a).slice(0, 50)}`,
+`args.maxResidualWorktrees は 0 以上の整数で指定すること（0 は上限なし。既定は ${LC}（maxResidualWorktreeBytes を 0 にした場合は ${EU}））: ${String(a).slice(0, 50)}`,
 )
 }
 return a
@@ -1484,7 +1484,7 @@ function MQ(a){
 if(a==null)return ea
 if(typeof a!=='number'|| !M1(a)||a<0){
 throw new Error(
-`args.maxResidualWorktreeBytes は 0 以上の整数（バイト数）で指定すること（0 はこのバイト軸のみ上限なし＝無効化。件数軸 maxResidualWorktrees の fail-closed は維持される。既定は ${ea}（50 GiB）。残置 worktree のディスク枯渇防止ゲートの入力のため誤記は fail-closed で拒否する）: ${String(a).slice(0, 50)}`,
+`args.maxResidualWorktreeBytes は 0 以上の整数（バイト数）で指定すること（0 はバイト軸のみ無効。件数軸 maxResidualWorktrees は維持される。既定は ${ea}（50 GiB））: ${String(a).slice(0, 50)}`,
 )
 }
 return a
@@ -1614,8 +1614,7 @@ const r=H4(v)
 if(!r.ok){
 throw new Error(
 `args.optinTestCommands[${i}] が opt-in テストコマンドの許可形式ではない`
-+'（文字集合・パストラバーサル・"//"・絶対パス・許可ランナー・サブコマンド制約・mvn GAV・deno リモート指定子。'
-+`SKILL.md「opt-in テストの宣言」節参照）: ${String(v).slice(0, 80)}`,
++`（SKILL.md「opt-in テストの宣言」節参照）: ${String(v).slice(0, 80)}`,
 )
 }
 if(!b.includes(r.value))b.push(r.value)
@@ -1988,7 +1987,7 @@ page:{type:'integer',minimum:1,description:'封筒の値をそのまま転記'},
 structSha256:SL('封筒の値をそのまま転記'),
 taskIdSha256:SL('封筒の値をそのまま転記'),
 },{additionalProperties:false}),
-sha256:SL('成功時のみ。標準出力最終行 JSON の sha256 をそのまま転記する（再計算しない）'),
+sha256:SL('成功時のみ。標準出力最終行 JSON の sha256 をそのまま転記する'),
 failure:{
 type:'object',
 required:['exitCode'],
@@ -1996,7 +1995,7 @@ properties:{
 exitCode:{type:'integer',minimum:0,maximum:255,description:'fetch-tree.sh の終了コード（封筒が無いだけなら 0）'},
 stderr:{type:'string',maxLength:300,description:'標準エラーの先頭 300 文字をそのまま転記する'},
 },
-description:'コマンドが非 0 終了、または封筒が無いときだけ。成功時は省略',
+description:'非 0 終了または封筒なしのときだけ。成功時は省略',
 },
 nodes:{
 type:'array',
@@ -2008,14 +2007,14 @@ state:SL('open または closed'),
 subIssuesTotal:{
 type:'integer',
 minimum:0,
-description:'`sub_issues_summary.total`（closed 含む直下の子の総数）。API レスポンスから転記し、推測・数え直しで埋めない',
+description:'`sub_issues_summary.total`（closed 含む直下の子の総数）。API レスポンスから転記し、推測しない',
 },
 parent:{type:'number',description:'直上の親イシュー番号。ルート自身は 0'},
 siblingIndex:{type:'number',description:'親の sub_issues API 返却における 0-indexed 位置。ルート自身は 0'},
 dependsOn:{
 type:'array',
 items:{type:'number'},
-description:'機能的に先行完了が必須のイシュー番号のみ（本文の明示的な依存記述・前提実装）。単なる関連やコンフリクトの可能性だけなら含めず空配列',
+description:'先行完了が必須のイシュー番号のみ（本文の明示的な依存記述・前提実装）。単なる関連・コンフリクトの可能性は含めず空配列',
 },
 
 optinTests:{
@@ -2030,7 +2029,7 @@ description:'TSV 第 7 欄の JSON 配列をそのまま写す。宣言が無け
 
 
 const M8=kQ(['nodes','envelopeJson'],{
-envelopeJson:{type:'string',maxLength:4096,description:'成功時は標準出力の最終行（封筒の 1 行 JSON）を 1 文字も変えずにそのまま写す。欄に分けない・並べ替えない・整形しない。失敗時（failure を書くとき）は空文字'},
+envelopeJson:{type:'string',maxLength:4096,description:'成功時は標準出力の最終行（封筒の 1 行 JSON）を 1 文字も変えずにそのまま写す。分割・並べ替え・整形しない。失敗時（failure を書くとき）は空文字'},
 failure:BB.properties.failure,
 nodes:BB.properties.nodes,
 })
@@ -2153,9 +2152,9 @@ sig:{type:'number',description:'コマンド出力の sig をそのまま転記�
 }),
 description:'コマンド出力の各行（{"number": N, "deps": [...], "sig": S}）をそのまま転記した配列',
 },
-rateLimited:Ec('レート制限と確認できたときだけ true（メッセージに rate limit / secondary rate limit / RATE_LIMITED がある、または declared-deps.sh --rate-limit の出力の remaining が 0〔core と graphql の少ない方〕）。権限・SSO などの 403 は false'),
-resetAt:SL('core または graphql の枯渇のとき declared-deps.sh --rate-limit が返した resetAt をそのまま写す（secondary は省略）'),
-waitSeconds:{type:'number',description:'core または graphql の枯渇なら declared-deps.sh --rate-limit の waitSeconds、secondary rate limit なら retry-after の秒数。どちらも無ければ省略（ホストが固定の短い待機にする）'},
+rateLimited:Ec('レート制限と確認できたときだけ true（メッセージに rate limit / secondary rate limit / RATE_LIMITED がある、または declared-deps.sh --rate-limit の remaining が 0〔core と graphql の少ない方〕）。権限・SSO の 403 は false'),
+resetAt:SL('core または graphql の枯渇のとき declared-deps.sh --rate-limit の resetAt をそのまま写す（secondary は省略）'),
+waitSeconds:{type:'number',description:'core または graphql の枯渇なら declared-deps.sh --rate-limit の waitSeconds、secondary rate limit なら retry-after の秒数。無ければ省略'},
 })
 
 
@@ -2302,7 +2301,7 @@ const m=c(g)
 k=RK(m).length
 if(k>UP){
 
-log(`⚠️ 依存宣言の抽出（チャンク ${e + 1}・${a} 回目）: 兄弟のタスク ID の表が ${k} 文字で上限 ${UP} を超えるため起動しなかった`)
+log(`⚠️ 依存宣言の抽出（チャンク ${e + 1}・${a} 回目）: タスク ID の表が ${k} 文字で上限 ${UP} を超えるため起動しなかった`)
 }else{
 k=0
 try{
@@ -2343,13 +2342,13 @@ a++
 if(g.length>0){
 if(j){
 throw new Error(
-`GitHub API のレート制限により本文の依存宣言を抽出できなかった（${g.map((n) => `#${n}`).join(', ')}）。一過性のため停止した。復帰時刻 ${j.resetAt || '不明'}（あと約 ${j.waitSeconds ?? '不明'} 秒）以降に同じ args で再実行すること（依存を取りこぼしたまま着手しないため停止した）`,
+`GitHub API のレート制限により本文の依存宣言を抽出できなかった（${g.map((n) => `#${n}`).join(', ')}）。一過性のため停止した。復帰時刻 ${j.resetAt || '不明'}（あと約 ${j.waitSeconds ?? '不明'} 秒）以降に同じ args で再実行すること`,
 )
 }
-if(k)throw new Error(`本文の依存宣言を抽出できなかった（${g.map((n) => `#${n}`).join(', ')}）。依頼する番号の兄弟のタスク ID の表が ${k} 文字で上限 ${UP} を超える。ツリーを分けて（親イシューを絞って）実行すること（依存を取りこぼしたまま着手しないため停止した）`)
+if(k)throw new Error(`本文の依存宣言を抽出できなかった（${g.map((n) => `#${n}`).join(', ')}）。タスク ID の表が ${k} 文字で上限 ${UP} を超える。ツリーを分けて（親イシューを絞って）実行すること`)
 throw new Error(
 `本文の依存宣言を抽出できなかったイシューがある（${g.map((n) => `#${n}`).join(', ')}）。`
-+'直前のログ（抽出失敗・契約違反の理由）を確認し、gh の認証・レート制限などの一過性要因なら同じ args で再実行すること。本文由来の契約違反（1 イシューあたりの依存宣言が上限超過等）なら本文を修正すること（依存を取りこぼしたまま着手しないため停止した）',
++'直前のログ（失敗理由）を確認し、gh の認証・レート制限など一過性なら同じ args で再実行すること。本文由来の契約違反（依存宣言の上限超過等）なら本文を修正すること',
 )
 }
 return f
@@ -2400,7 +2399,7 @@ fetched:Ec('コマンドが終了コード 0 で配列を出力した場合の�
 chain:{
 type:'array',
 items:kQ(['number','parent'],{number:{type:'number'},parent:{type:'number'}}),
-description:'コマンド出力の配列（{"number": N, "parent": P} の並び）をそのまま転記。P が -1 は取得打ち切り（このチャンクの最深部で親の有無を未確認）を意味する',
+description:'コマンド出力の配列（{"number": N, "parent": P} の並び）をそのまま転記。P が -1 は取得打ち切り（親の有無を未確認）',
 },
 })
 
@@ -2704,16 +2703,16 @@ detail:{type:'string',maxLength:300},
 const JQ={
 checksStarted:{
 type:'boolean',
-description:'push 後の head sha に対するチェック（check-run + commit status の合計。gh pr checks と同じ集計定義。Issue #480）が 1 件以上起動したか（完了は待たない）。観測不能・取得失敗は false（「0 件だった」ことの主張ではない）。診断・分岐ヒント専用。',
+description:'push 後の head sha に対するチェック（check-run + commit status の合計。gh pr checks と同じ集計）が 1 件以上起動したか（完了は待たない）。観測不能・取得失敗は false。診断・分岐ヒント専用。',
 },
 mergeableAfterPush:{
 type:'string',
 enum:['MERGEABLE','CONFLICTING','UNKNOWN'],
-description:'push 後に有界（30 秒間隔・最大 5 分）で確定を待った mergeable の値。未確定・取得不能は UNKNOWN（推測で MERGEABLE / CONFLICTING を返さない）。診断・分岐ヒント専用。',
+description:'push 後に有界（30 秒間隔・最大 5 分）で確定を待った mergeable の値。未確定・取得不能は UNKNOWN（推測しない）。診断・分岐ヒント専用。',
 }
 }
 
-const PG=SL('pwd の結果（worktree の絶対パス）。省略不可。pwd を確定できない場合のみ空文字')
+const PG=SL('pwd の結果（worktree の絶対パス）。省略不可。確定できない場合のみ空文字')
 
 const LR=kQ(['branch','summary','worktreePath'],{
 prNumber:{type:'number',description:'push 前 review フローでは常に 0（PR はまだ作成しない）'},
@@ -2726,14 +2725,14 @@ type:'array',
 
 maxItems:fU,
 items:{type:'string',maxLength:QX},
-description:'現スコープ外と判断した項目のみを列挙（1 項目 1 要素、最大 20 件・1 件 300 文字以内）。なければ空配列または省略',
+description:'現スコープ外と判断した項目のみ（1 項目 1 要素、最大 20 件・300 文字以内）。なければ空配列または省略',
 },
 
 optinTestRuns:{
 type:'array',
 maxItems:lZ,
 items:GY,
-description:'宣言された opt-in テストごとの実行結果（1 コマンド 1 要素）。宣言が無ければ空配列または省略',
+description:'宣言された opt-in テストごとの実行結果。宣言が無ければ空配列または省略',
 },
 })
 
@@ -2743,21 +2742,21 @@ state:{
 type:'string',
 
 enum:['ready','needs-fix','conflicting','unresolved-comments','timeout','blocked','merged'],
-description:'ready: マージ条件を満たすと判定（マージ自体は実行しない） / needs-fix: CI 失敗・レビュー指摘等の品質問題（fix ループで解消） / conflicting: mergeable が CONFLICTING（base 取り込みが必要。品質問題ではないため fix 予算を消費せず base 取り込み専用エージェントへ回る。Issue #441） / unresolved-comments: レビューコメント未解決 / timeout: 監視上限超過 / blocked: 自力解決不可 / merged: 使用しない（非推奨。ready と同義に扱われる）',
+description:'ready: マージ条件を満たすと判定（マージ自体は実行しない） / needs-fix: CI 失敗・レビュー指摘等の品質問題（fix ループで解消） / conflicting: mergeable が CONFLICTING（base 取り込みへ回る。fix 予算は消費しない） / unresolved-comments: レビューコメント未解決 / timeout: 監視上限超過 / blocked: 自力解決不可 / merged: 使用しない（非推奨。ready と同義に扱われる）',
 },
-summary:SL('needs-fix / unresolved-comments の場合は対応に必要な情報の全文。blocked の場合は残存未解決コメントを含める'),
+summary:SL('needs-fix / unresolved-comments は対応に必要な情報の全文。blocked は残存未解決コメントを含める'),
 
 blockedReason:{
 type:'string',
 enum:['quality','unrecoverable','unbound'],
 description:
-'state: blocked のとき必須。quality: 再監視・再実行で解消し得るブロック（未解決レビューコメント・外部チェックの未起動・外部チェック構成の未確定等） / unrecoverable: 同じ PR を再監視しても回復し得ないブロック（PR が未マージのまま CLOSED 等） / unbound: 手順 1 の PR 照合不成立',
+'state: blocked のとき必須。quality: 再監視・再実行で解消し得るブロック（未解決レビューコメント・外部チェックの未起動・構成の未確定等） / unrecoverable: 再監視しても回復し得ないブロック（PR が未マージのまま CLOSED 等） / unbound: 手順 1 の PR 照合不成立',
 },
 
 headSha:{
 type:'string',
 maxLength:40,
-description:'手順 1 の `gh pr view --json headRefOid` で取得した HEAD sha を、そのまま（省略・短縮せず 40 桁で）返す。state: ready のとき必須（診断用。マージ判定には使用されない）',
+description:'手順 1 の `gh pr view --json headRefOid` で取得した HEAD sha を省略・短縮せず 40 桁で返す。state: ready のとき必須（診断用）',
 },
 
 unresolvedComments:{
@@ -2765,25 +2764,25 @@ type:'array',
 
 maxItems:20,
 items:kQ(['threadId','text'],{
-threadId:{type:'string',maxLength:100,description:'GraphQL reviewThreads ノードの id（不透明な識別子。次ラウンドの fix/monitor が ID 一致でのみ照合するために必須）'},
-text:{type:'string',maxLength:300,description:'author + 内容要約。monitor 自身がスレッド内容を読んで対象外相当と判断した場合のみ【対象外コメント】マーカーと理由を付す（過去ラウンドの fix エージェントによる未検証の分類結果はここに引き継がない。PR #85 codex-review P0 対応）'},
+threadId:{type:'string',maxLength:100,description:'GraphQL reviewThreads ノードの id（次ラウンドの照合用。必須）'},
+text:{type:'string',maxLength:300,description:'author + 内容要約。monitor 自身がスレッド内容を読んで対象外相当と判断した場合のみ【対象外コメント】マーカーと理由を付す（過去ラウンドの fix の分類は引き継がない）'},
 
-url:{type:'string',maxLength:300,description:'スレッド最終コメントの GitHub 上の URL（GraphQL 応答の comments nodes url をそのまま使う。取得できなければ省略）'},
-path:{type:'string',maxLength:300,description:'reviewThreads の path。resolve (b) 許可算出専用（Issue #430）'},
+url:{type:'string',maxLength:300,description:'スレッド最終コメントの URL（comments nodes の url をそのまま使う。無ければ省略）'},
+path:{type:'string',maxLength:300,description:'reviewThreads の path。resolve (b) 許可算出専用'},
 }),
-description:'needs-fix / unresolved-comments / blocked 時の未解決スレッド一覧（1 スレッド 1 要素、最大 20 件・text は 300 文字以内に要約）。任意',
+description:'needs-fix / unresolved-comments / blocked 時の未解決スレッド一覧（最大 20 件・text は 300 文字以内）。任意',
 },
 
 checksTotal:{
 type:'integer',
 minimum:0,
-description:'手順 2 で取得した HEAD sha に対するチェック総数（check-run の total_count + combined status の statuses 件数。gh pr checks / merge-exec と同じ集計定義。Issue #480）。どちらか一方でも取得に失敗した場合は省略する（取得失敗を 0 として返してはならない）。timeout を返す場合は手順 3 冒頭の観測状態表の状態 1 の総数（1 以上）でなければならない（手順 2 で取得に失敗して省略した経路でも同じ。状態 2 は timeout ではなく手順 3e、状態 3 は blocked / quality）',
+description:'手順 2 で取得した HEAD sha に対するチェック総数（check-run の total_count + combined status の statuses 件数。gh pr checks / merge-exec と同じ集計）。どちらか一方でも取得に失敗した場合は省略する（取得失敗を 0 として返してはならない）。timeout を返す場合は手順 3 冒頭の観測状態表の状態 1 の総数（1 以上）でなければならない（手順 2 で取得に失敗して省略した経路でも同じ。状態 2 は timeout ではなく手順 3e、状態 3 は blocked / quality）',
 },
 
 checksObservation:{
 type:'object',
 required:['nonce','payload','sha256'],
-description:'--until を持たない最後の checks コマンド（手順 2 と 3e の待機つき。手順 3 の --until settled は含めない）の標準出力 1 行 JSON を観測値のまま転記する（再計算・補完・修正をしない）',
+description:'--until を持たない最後の checks コマンド（手順 2 と 3e の待機つき。手順 3 の --until settled は含めない）の標準出力 1 行 JSON をそのまま転記する',
 properties:{
 nonce:dv,
 sha256:dv,
@@ -2828,13 +2827,13 @@ type:'string',
 enum:['merged','already-merged','head-moved','checks-not-green','unresolved-threads','not-mergeable','wrong-target','merge-failed','pr-closed','external-review-missing','server-enforcement-missing','classic-unsupported','issuer-unbound'],
 
 
-description:'merged: 本エージェントがマージした / already-merged: 既に MERGED だった / head-moved: HEAD sha を取得・検証できなかった（回復専用経路で PR が MERGED でなかった場合を含む） / checks-not-green: チェック未完了・失敗、または integration_id が全て数値の required context の束縛済み check-run が HEAD 未発行（一過性） / unresolved-threads: 未解決スレッドが残存 / not-mergeable: コンフリクト等でマージ不可（fix ループで解消し得るもの） / wrong-target: base ブランチ不一致または draft（終端） / merge-failed: merge コマンド自体が失敗 / pr-closed: 未マージクローズ / external-review-missing: 確定済みの外部チェック App（args.externalChecks の明示値）のいずれかについて HEAD sha に対する合格の根拠を確認できない（check-run 0 件かつフォールバックのレビューが合格条件（APPROVED が 1 件以上かつ CHANGES_REQUESTED / COMMENTED / PENDING が 0 件）を満たさない場合、または check-run が合格でもその App の bot が HEAD に CHANGES_REQUESTED を付けている場合） / server-enforcement-missing: ベースブランチのサーバー側強制（全適用 ruleset の bypass_actors が空かつ Repository ソース、required_review_thread_resolution、手順 3 の判定対象の全チェック context の required 化、外部チェック確定時は context + integration_id の組で束縛された required status check）を実測確認できない / classic-unsupported: ruleset の required status checks を確認できない（classic branch protection のみ・保護なしを含む。クライアント側自動マージ非対応として辞退） / issuer-unbound: required status checks の発行元束縛を検証できない（integration_id が数値でない required check が存在する）',
+description:'merged: 本エージェントがマージした / already-merged: 既に MERGED だった / head-moved: HEAD sha を取得・検証できなかった（回復専用経路で MERGED でなかった場合を含む） / checks-not-green: チェック未完了・失敗、または integration_id 束縛済みの required context の check-run が HEAD 未発行 / unresolved-threads: 未解決スレッドが残存 / not-mergeable: コンフリクト等でマージ不可 / wrong-target: base ブランチ不一致または draft / merge-failed: merge コマンド自体が失敗 / pr-closed: 未マージクローズ / external-review-missing: 確定済みの外部チェック App（args.externalChecks）のいずれかで HEAD sha の合格根拠を確認できない（check-run 0 件かつフォールバックのレビューが不合格、または check-run が合格でも bot が HEAD に CHANGES_REQUESTED を付けている） / server-enforcement-missing: ベースブランチのサーバー側強制（bypass_actors 空・Repository ソース・required_review_thread_resolution・判定対象の全チェック context の required 化・外部チェックは context + integration_id 束縛）を確認できない / classic-unsupported: ruleset の required status checks を確認できない（classic branch protection のみ・保護なしを含む） / issuer-unbound: required status checks の発行元束縛を検証できない（integration_id が数値でない required check がある）',
 },
 summary:SL('検証結果の要約（チェック件数・未解決スレッド数・HEAD sha 等の実測値）'),
 headSha:{
 type:'string',
 description:
-'マージ判定・実行に用いた headRefOid（手順 2 の検証スクリプトの payload.headSha。40 桁小文字 16 進 sha）。新規マージを実行した場合（reason: merged）は必須。回復専用経路・マージ未実行時は空文字でよい。監視エージェント等の他エージェントから渡された値をここに書いてはならない（スクリプトの封筒の値のみ）',
+'マージ判定・実行に用いた headRefOid（手順 2 の検証スクリプトの payload.headSha。40 桁小文字 16 進）。新規マージを実行した場合（reason: merged）は必須。回復専用経路・マージ未実行時は空文字でよい。他エージェントから渡された値は書かない（スクリプトの封筒の値のみ）',
 },
 
 gate:{
@@ -2858,7 +2857,7 @@ unbound:f7,unissued:f7,unresolved:f7,verdict:dv,
 issueClosed:{
 type:'boolean',
 description:
-'マージ後（または already-merged 時）にイシューが closed であることを gh issue view --json state で確認できた場合のみ true。クローズに失敗した・確認できない場合は false を返す（merged: true でも虚偽の true を返さないこと。ホストはクローズ未完了を回復対象として扱う）。マージしなかった場合（merged: false）も必ず false を返す（省略不可。ホストは省略を「クローズ未確認」として扱うため、正常クローズ時の省略は不要な再試行を招く）',
+'マージ後（または already-merged 時）にイシューが closed であることを gh issue view --json state で確認できた場合のみ true。クローズに失敗した・確認できない場合は false（虚偽の true を返さない。ホストはクローズ未完了を回復対象とする）。マージしなかった場合（merged: false）も必ず false を返す（省略不可。省略は「クローズ未確認」として扱われる）',
 },
 },
 }
@@ -3075,7 +3074,7 @@ fy,
 const H0=kQ(['state','headRefOid','headRefName','baseRefName','isCrossRepository','closingIssues'],{
 state:{
 type:'string',
-description:'gh pr view --json state の取得値（MERGED / OPEN / CLOSED）。取得失敗時は UNKNOWN を返す（推測で MERGED を返さない）',
+description:'gh pr view --json state の値（MERGED / OPEN / CLOSED）。取得失敗は UNKNOWN（推測しない）',
 },
 headRefOid:{
 type:'string',
@@ -3141,7 +3140,7 @@ items:kQ(['issue','issueState','issueStateReason','prState','headRefName','baseR
 issue:f7,
 issueState:{
 type:'string',
-description:'gh issue view --json state の値（OPEN / CLOSED）。取得失敗は UNKNOWN（推測で CLOSED を返さない）',
+description:'gh issue view --json state の値（OPEN / CLOSED）。取得失敗は UNKNOWN（推測しない）',
 },
 issueStateReason:{
 type:'string',
@@ -3169,13 +3168,13 @@ worktreePath:PG,
 routingError:{
 type:'boolean',
 description:
-'worktree が別リポ（submodule 等）に誤配置されていて修正不能な場合 true。true のとき pushed は false。push 不要（修正済み）と区別するための専用シグナル。',
+'worktree が別リポ（submodule 等）に誤配置されていて修正不能な場合 true。pushed は false。push 不要と区別するシグナル。',
 },
 
 commitFailed:{
 type:'boolean',
 description:
-'修正コミットを作成できなかった（base fetch 失敗・base merge の解消不能 / hook 拒否・commitlint の type / scope 決定不能等）場合 true。true のとき pushed は false。ホストは失敗終端として扱う。コミットできた場合は省略。',
+'修正コミットを作成できなかった（base fetch 失敗・base merge の解消不能 / hook 拒否・commitlint の type / scope 決定不能等）場合 true。true のとき pushed は false。コミットできた場合は省略。',
 },
 
 outOfScopeComments:{
@@ -3183,11 +3182,11 @@ type:'array',
 
 maxItems:20,
 items:kQ(['threadId','reason'],{
-threadId:SL('対象外と判断した review thread の GraphQL ノード id（不透明な識別子。渡された「未解決スレッド一覧」からそのままコピーする。不明な場合はこの要素ごと省略する）'),
-reason:{type:'string',maxLength:300,description:'対応不能・スコープ外と判断した理由（300 文字以内。fix エージェント自身の未検証な判断。次ラウンドの monitor へは渡らずホスト側のログにのみ使う）'},
+threadId:SL('対象外と判断した review thread の GraphQL ノード id（「未解決スレッド一覧」からそのままコピーする。不明ならこの要素ごと省略する）'),
+reason:{type:'string',maxLength:300,description:'対応不能・スコープ外と判断した理由（300 文字以内。未検証の判断で、ログにのみ使う）'},
 }),
 description:
-'対応不能・スコープ外と判断したレビューコメントの一覧（1件1要素、最大 20 件）。該当がなければ空配列または省略。summary 本文にはマーカーを埋め込まない。この一覧は監視・マージ判定には一切使われないログ用データである。',
+'対応不能・スコープ外と判断したレビューコメントの一覧（1件1要素、最大 20 件）。該当がなければ空配列または省略。summary 本文にはマーカーを埋め込まない。ログ用データでマージ判定には使われない。',
 },
 
 resolvedThreadIds:{
@@ -3199,7 +3198,7 @@ maxLength:100,
 description:'resolve に成功した review thread の GraphQL ノード id（「未解決スレッド一覧」からそのままコピーした値のみ）',
 },
 description:
-'修正がリモート head に反映済み（今回の push 成功後、または過去ラウンド push 済みの反映確認後）に reply-resolve.sh が定型の返信後に resolve したスレッドの threadId 一覧（結果行の resolved。1件1要素、最大 20 件）。resolve していなければ空配列または省略。Review ループ（push なし fix）では常に省略する。記録専用でマージ判定には使われない。',
+'修正がリモート head に反映済み（今回の push 成功後、または過去ラウンド push 済みの反映確認後）に reply-resolve.sh が定型の返信後に resolve したスレッドの threadId 一覧（結果行の resolved。最大 20 件）。resolve していなければ空配列または省略。Review ループ（push なし fix）では常に省略する。記録専用。',
 },
 
 ...JQ,
@@ -3208,7 +3207,7 @@ optinTestRuns:{
 type:'array',
 maxItems:lZ,
 items:GY,
-description:'宣言された opt-in テストごとの再実行結果（1 コマンド 1 要素）。宣言が無ければ空配列または省略',
+description:'宣言された opt-in テストごとの再実行結果。宣言が無ければ空配列または省略',
 },
 
 optinHeadSha:{
@@ -3229,17 +3228,17 @@ description:'worktree が別リポ（submodule 等）に誤配置されていて
 
 commitFailed:{
 type:'boolean',
-description:'base 取り込みコミットを作成できなかった（base fetch 失敗・コンフリクト検出・hook 拒否・subject 未確定等）場合 true。true のとき pushed は false。ホストは失敗終端として扱う（conflict: true または hookRejected: true を伴う場合のみ fix 経路へ委譲する）。',
+description:'base 取り込みコミットを作成できなかった（base fetch 失敗・コンフリクト検出・hook 拒否・subject 未確定等）場合 true。true のとき pushed は false。失敗終端として扱う（conflict: true または hookRejected: true を伴う場合のみ fix 経路へ委譲する）。',
 },
 
 conflict:{
 type:'boolean',
-description:'分岐 (b) のコンフリクト検出時のみ true（その際 commitFailed も true・pushed は false）。base fetch 失敗・branch fetch / checkout 失敗・hook 拒否等の他の commitFailed 経路では付けない。',
+description:'分岐 (b) のコンフリクト検出時のみ true（commitFailed も true・pushed は false）。base fetch 失敗・branch fetch / checkout 失敗・hook 拒否等の他の経路では付けない。',
 },
 
 hookRejected:{
 type:'boolean',
-description:'分岐 (c) の commit-msg hook 拒否時のみ true（その際 commitFailed も true・pushed は false）。他の commitFailed 経路では付けない。',
+description:'分岐 (c) の commit-msg hook 拒否時のみ true（commitFailed も true・pushed は false）。他の経路では付けない。',
 },
 })
 
@@ -3296,7 +3295,7 @@ optinTestRuns:{
 type:'array',
 maxItems:lZ,
 items:GY,
-description:'手順 0c で再実行した宣言済み opt-in テストごとの結果（1 コマンド 1 要素）。宣言が無ければ空配列または省略',
+description:'手順 0c で再実行した opt-in テストごとの結果。宣言が無ければ空配列または省略',
 },
 })
 
@@ -3309,7 +3308,7 @@ type:'string',
 enum:['none','low','medium','high','critical'],
 description:'全指摘のうち最も高い重要度。指摘なし（state=ok）は none。blocked の場合も none。最終 Review ラウンドで low/none なら通過扱いにするため必須。',
 },
-summary:SL('ok の場合は確認内容の要約。needs-fix の場合は全指摘を重要度付きで列挙。blocked の場合は解決できなかった理由'),
+summary:SL('ok は確認内容の要約。needs-fix は全指摘を重要度付きで列挙。blocked は解決できなかった理由'),
 
 worktreePath:PG,
 })
@@ -3324,7 +3323,7 @@ description:'continue: 既存作業を継続する / discard: 作り直す',
 branch:{
 type:'string',
 description:
-'継続・退避・削除の対象として確定した実ブランチ名。state に branch が無く worktree HEAD から解決した場合を含む。解決できない場合は空文字。',
+'継続・退避・削除の対象として確定した実ブランチ名。worktree HEAD から解決した場合を含む。解決できなければ空文字。',
 },
 brief:{
 type:'object',
@@ -3343,12 +3342,12 @@ wipCommitted:{
 type:'boolean',
 
 description:
-'WIP 退避が完了しているか。未 commit 変更を WIP commit として branch へ退避した場合、および退避すべき未 commit 変更が存在しなかった場合は true。フック失敗等で退避できなかった場合のみ false',
+'WIP 退避が完了しているか。未 commit 変更を WIP commit として退避した場合、および退避すべき変更が無かった場合は true。退避できなかった場合のみ false',
 },
 worktreeMissing:{
 type:'boolean',
 description:
-'state に worktree パスが記録されていたが実体が存在しなかった（dead worktree）場合 true。true のときは WIP リスクが無いため driver が state 由来 branch へのフォールバックを許可する。',
+'state に worktree パスが記録されていたが実体が無かった（dead worktree）場合 true。WIP リスクが無いため state 由来 branch へのフォールバックを許可する。',
 },
 })
 
@@ -3368,13 +3367,13 @@ highWaterBytes:{
 type:'integer',
 minimum:0,
 description:
-'状態ファイルのトップレベル .perWorktreeByteReserveHighWater の値（バイト単位）。フィールドが存在しない場合・ファイル新規作成の場合は 0（Issue #471）。',
+'状態ファイルのトップレベル .perWorktreeByteReserveHighWater の値（バイト単位）。フィールドが無い場合・新規作成の場合は 0。',
 },
 highWaterVersion:{
 type:'integer',
 minimum:0,
 description:
-'状態ファイルのトップレベル .perWorktreeByteReserveHighWaterVersion の値。フィールドが存在しない場合・ファイル新規作成の場合は 0（Issue #496。0 はネスト二重計上を含み得た旧形式を示す番兵値で、現行版 HIGH_WATER_SCHEMA_VERSION と一致しない限り高水位は無効として扱われる）。',
+'状態ファイルのトップレベル .perWorktreeByteReserveHighWaterVersion の値。フィールドが無い場合・新規作成の場合は 0（0 は旧形式の番兵値。現行版 HIGH_WATER_SCHEMA_VERSION と一致しない限り高水位は無効）。',
 },
 },
 additionalProperties:true,
@@ -3716,17 +3715,17 @@ a
 
 if(c){
 throw new Error(
-`状態ファイル（${Hz}）読み込みエージェントが haiku / sonnet いずれもStructuredOutput を返さなかった。ファイル自体の破損ではないため、そのまま再実行すること。`,
+`状態ファイル（${Hz}）読み込みエージェントが StructuredOutput を返さなかった。そのまま再実行すること。`,
 )
 }
 if(!b?.ok){
 if(b?.fileExisted){
 throw new Error(
-`状態ファイル（${Hz}）の読み込みまたは JSON パースに失敗した。ファイルを手動で確認・修復してから再実行すること。削除してフレッシュスタートする場合は \`rm ${Hz}\` を実行する。`,
+`状態ファイル（${Hz}）の読み込みまたは JSON パースに失敗した。ファイルを修復して再実行すること（捨てるなら \`rm ${Hz}\`）。`,
 )
 }else{
 throw new Error(
-`状態ファイル（${Hz}）の初期化に失敗した。ディレクトリ作成・書き込み権限を確認してから再実行すること。`,
+`状態ファイル（${Hz}）の初期化に失敗した。書き込み権限を確認して再実行すること。`,
 )
 }
 }
@@ -3738,7 +3737,7 @@ if(!d||(d.fileExists===false&&b.fileExisted)||
 (d.fileExists&&(UF(gx(Object.keys(d.hashes).sort()))!==d.keysSha256||
 Object.keys(d.hashes).length!==d.keysCount))){
 throw new Error(
-`状態ファイル（${Hz}）の内容照合が成立しなかったため停止した（新規着手 0 件）。再実行し、解消しなければ退避（mv ${Hz} ${Hz}.aside）して確認する`,
+`状態ファイル（${Hz}）の内容照合が成立せず停止した（着手 0 件）。再実行し、解消しなければ mv ${Hz} ${Hz}.aside で退避する`,
 )
 }
 
@@ -3914,7 +3913,7 @@ let h=''
 if(r&& !d){
 e=false
 g=true
-log(`⚠️ #${a}: 状態ファイル更新に失敗したため worktree / branch の掃除をスキップした（回復情報を保全する）`)
+log(`⚠️ #${a}: 状態ファイル更新に失敗したため worktree / branch の掃除をスキップした`)
 }else if(r){
 const{result:b,outputMissing:c}=await j3(r,{
 label:`state:cleanup:#${a}`,
@@ -3931,7 +3930,7 @@ log(`⚠️ worktree / branch 掃除（issue #${a}）: 掃除エージェント�
 }else if(!e){
 log(`⚠️ worktree / branch 掃除失敗（issue #${a}）: ${g ? 'worktree を保持した（未コミット変更・初期化済み submodule・lock・削除の失敗のいずれか）' : 'ブランチの削除を完了できなかった'}`)
 }else if(g){
-log(`⚠️ #${a}: 旧 worktree を保持した（lock・submodule の変更・削除失敗。最終スイープか手動で回収する）`)
+log(`⚠️ #${a}: 旧 worktree を保持した（lock・submodule の変更・削除失敗）`)
 }
 if(h&&k){
 log(`#${a}: ブランチ ${c0(k)} の削除前の先頭 sha は ${h}（削除後は reflog に残らない。復元は git branch <名前> <sha>。gc までの間に限る）`)
@@ -4370,7 +4369,7 @@ return`${b}（待ち ${a.map((x) => `#${x.n}`).join(', ')}）。復旧: 人の�
 
 
 function pI(a,b,c){
-if(!V1)throw new Error('args.skillDir が未指定のため測定スクリプトの場所を決められない')
+if(!V1)throw new Error('args.skillDir が未指定')
 return`bash '${V1}/scripts/run-verified.sh' ${aG[a]} ${a}${i0(b, c)}`
 }
 const i0=(a,b)=>`${a === undefined ? '' : ` --nonce ${a}`}${b}`
@@ -4494,7 +4493,7 @@ const Iq=kQ(['ok','retained'],{
 ok:Ec('結果の行の ok'),
 retained:Ec('結果の行の retained（worktree が残った = 保持・失敗・メイン）'),
 branchSha:SL('結果の行の branchSha（40 桁の 16 進。無ければ空文字）'),
-worktree:SL('結果の行の worktree の語（removed・retained-dirty・retained-broken・retained-unobservable 等。結果の行が無い・非 0 終了のときは空文字）'),
+worktree:SL('結果の行の worktree の語（removed・retained-dirty 等。結果の行が無い・非 0 終了のときは空文字）'),
 })
 const QR=(r)=>typeof r?.ok==='boolean'&&typeof r?.retained==='boolean'
 
@@ -4548,7 +4547,7 @@ function _x(a){
 return kQ(['nonce','payload','sha256'],{
 nonce:SL('標準出力 JSON の nonce をそのまま転記する'),
 payload:a,
-sha256:SL('標準出力 JSON の sha256 をそのまま転記する（再計算しない）'),
+sha256:SL('標準出力 JSON の sha256 をそのまま転記する'),
 })
 }
 
@@ -4637,12 +4636,12 @@ continue
 const r=ka(v,e,b,a)
 if(r.ok)return
 if(!r.retryable){
-throw new Error(`スクリプトの版ずれまたは改変の疑い: 埋め込みハッシュと args.skillDir（${V1}）の実ファイルが一致しない（不一致 ${r.mismatch} 件・欠落 ${r.missing} 件${r.first ? `・先頭 ${r.first}` : ''}）。何も着手せずに停止した。Workflow とスキルディレクトリの版を揃える（スキルを同期し直す）`)
+throw new Error(`スクリプトの版ずれまたは改変の疑い: 埋め込みハッシュと args.skillDir（${V1}）の実ファイルが一致しない（不一致 ${r.mismatch} 件・欠落 ${r.missing} 件${r.first ? `・先頭 ${r.first}` : ''}）。何も着手せずに停止した。版を揃える`)
 }
 c=r.reason
 log(`⚠️ スクリプトハッシュの予検査の出力を採用しない（${r.reason}）`)
 }
-throw new Error(`スクリプトのハッシュを検査できなかった（${c}）。args.skillDir（${V1}）に run-verified.sh があるか、sha256sum / shasum が使えるかを確認する。何も着手せずに停止した`)
+throw new Error(`スクリプトのハッシュを検査できなかった（${c}）。args.skillDir（${V1}）の run-verified.sh と sha256sum / shasum を確認する。何も着手せずに停止した`)
 }
 
 
@@ -4908,7 +4907,7 @@ properties:{
 count:{
 type:'integer',
 minimum:0,
-description:'git status --porcelain --untracked-files=all の出力を grep -c \'^?? \' で数えた値そのまま',
+description:'git status --porcelain --untracked-files=all の出力を grep -c \'^?? \' で数えた値',
 },
 paths:{
 type:'array',
@@ -5263,7 +5262,7 @@ c,
 ),
 )
 if(e){
-log(`⚠️ 状態ファイル一括初期化: エージェントが ${t_}（既存エントリは影響なし。以後は各イシューの updateState が初期化する）`)
+log(`⚠️ 状態ファイル一括初期化: エージェントが ${t_}（既存エントリは影響なし）`)
 }else if(d?.ok!==true){
 log(`⚠️ 状態ファイル一括初期化失敗: エージェントが ok:false を返した`)
 }
@@ -5284,7 +5283,7 @@ if(a==null)return N0
 
 const b=Tu+l6 +XY.implement+ 1
 if(!M1(a)||a<b||a>N0){
-throw new Error(`args.agentCallLimit は ${b}〜${N0} の整数で指定すること（省略時 ${N0}。新規着手を止める判断に使うランタイム上限の想定値で、呼び出し自体は止めない。下限は開始処理 + 終了処理の予備 + 1 issue の目安。Issue #592）`)
+throw new Error(`args.agentCallLimit は ${b}〜${N0} の整数で指定すること（省略時 ${N0}。新規着手を止める判断に使う想定値で、呼び出し自体は止めない）`)
 }
 return a
 }
@@ -5335,7 +5334,7 @@ const b=(b,c,d)=>{
 const v=a(b)
 if(v==null)return c
 if(M1(v)&&v>=0&&v<=d)return v
-throw new Error(`args.${b} は 0〜${d} の整数で指定すること（省略時 ${c}。Issue #1022）`)
+throw new Error(`args.${b} は 0〜${d} の整数で指定すること（省略時 ${c}）`)
 }
 return{coreMin:b('rateLimitCoreMin',gm,100000),graphqlMin:b('rateLimitGraphqlMin',gm,100000),maxWaitSeconds:b('rateLimitMaxWaitSeconds',3600,14400)}
 }
@@ -7095,7 +7094,7 @@ if(e.length!==d.length){
 return{
 ok:false,
 detail:
-`メイン以外のレコードに重複パスがある（${d.length} 件中ユニーク ${e.length} 件）。件数一致（independentCount === entries.length）だけでは転記時の別パス取りこぼしを検出できないため、重複除去せず測定失敗として扱う`,
+`メイン以外のレコードに重複パスがある（${d.length} 件中ユニーク ${e.length} 件）。件数一致（independentCount === entries.length）だけでは転記時の取りこぼしを検出できないため、重複除去せず測定失敗として扱う`,
 }
 }
 return{ok:true,paths:e}
@@ -7128,7 +7127,7 @@ throw new Error('親イシュー番号を args で指定すること（例: {"pa
 
 
 if(!V1){
-throw new Error(`${q3}。ツリー取得（fetch-tree.sh）・残置バイト・空き容量の測定・PR 監視の観測スクリプトの場所に使う。dryRun: true のときも必須（ツリー取得がスクリプト経由のため）`)
+throw new Error(`${q3}。dryRun: true でも必須`)
 }
 
 
@@ -7145,7 +7144,7 @@ phase('Restore')
 
 const J1=await vQ('baseline')
 if(!J1.observed){
-log('メイン worktree の未追跡ファイル検査（開始時）は未観測（git status で手動確認すること）')
+log('メイン worktree の未追跡ファイル検査（開始時）は未観測（git status で確認すること）')
 }
 
 const B1=await mj('baseline')
@@ -7188,7 +7187,7 @@ const BX=bL(`detect-external-checks:${Km}`)
 
 const TK=Xz?{apps:[]}:eU(await agent(Kw(BX,Km),{label:'detect:external-checks',phase:'Tree',model:'haiku',effort:'low',schema:RO}),BX,Km)
 if(!TK)log('⚠️ 外部チェックの観測を採用しない（出力封筒の照合失敗）。観測なしで続行する')
-else if(TK.errs>0)log(`⚠️ 外部チェックの観測で gh の失敗が ${TK.errs} 件あった（取得できた分だけで続行する）`)
+else if(TK.errs>0)log(`⚠️ 外部チェックの観測で gh の失敗が ${TK.errs} 件あった（取得できた分で続行）`)
 const xK=TK?.apps??[]
 
 const sF=$X
@@ -7221,7 +7220,7 @@ log(`⚠️ ${DN}`)
 }
 
 const Sc=
-'自動マージは無効（args.autoMerge が true でない。Issue #165）。PR はマージ可能状態のまま停止した。マージは GitHub 上で人間が行うか、autoMerge: true + externalChecks 明示（{"app": "<slug>", "context": "<required check context>"} 形式。なしの場合は []）で再実行してクライアント側マージ（opt-in。SKILL.md および references/automerge-design.md「クライアント側自動マージの設計」節参照）を使うか、サーバー側 auto-merge workflow（upstream の docs/implement-issue-tree/auto-merge-sample.yml）+ branch protection に委ねること'
+'自動マージは無効（args.autoMerge が true でない）。PR はマージ可能状態のまま停止した。マージは人間が行うか、autoMerge: true + externalChecks 明示（なしは []）で再実行するか、サーバー側 auto-merge workflow + branch protection に委ねること（references/automerge-design.md 参照）'
 
 log(Gx
 ?(Tm&&mu
@@ -7326,13 +7325,13 @@ break
 b=e
 if(d.truncatedAt===null)break
 if(c===FL){
-log(`⚠️ ルートの祖先チェーン取得が安全上限 ${FL} ラウンド（最大 ${FL * CV} 段）に達したため #${d.truncatedAt} より先の祖先確認を打ち切った（先はツリー外前提として待つ）`)
+log(`⚠️ ルートの祖先チェーン取得が上限 ${FL} ラウンド（最大 ${FL * CV} 段）に達し、#${d.truncatedAt} より先の確認を打ち切った（先はツリー外前提として待つ）`)
 break
 }
 a=d.truncatedAt
 }
 g=b
-if(!g)log('⚠️ ルートの祖先チェーンを取得・照合できないため、祖先を除外せずツリー外前提を判定する（待つ側へ倒す）')
+if(!g)log('⚠️ ルートの祖先チェーンを取得・照合できないため、祖先を除外せず判定する（待つ側へ倒す）')
 }
 const h=[...b, ...f]
 if(h.length>0){
@@ -7356,7 +7355,7 @@ log(`⚠️ ツリー外前提の state 取得（チャンク ${b + 1}・${a} �
 Object.assign(H3,V2(a,c,g,d))
 const i=Jw(f,c,d)
 for(const d of[...H3.rejected, ...i.rejected, ...i.unknown])IM.add(d)
-if(IM.size>0)log(`closed の前提のうち not planned / duplicate で閉じた（または理由を取得できない）ものは完了と扱わない: ${[...IM].sort((a, b) => a - b).map((d) => `#${d}`).join(', ')}`)
+if(IM.size>0)log(`closed の前提のうち not planned / duplicate で閉じた（または理由不明の）ものは完了と扱わない: ${[...IM].sort((a, b) => a - b).map((d) => `#${d}`).join(', ')}`)
 
 if(H3.ancestors.length>0)log(`ツリー外の前提のうちルートの祖先 ${H3.ancestors.map((d) => `#${d}`).join(', ')} は待たない`)
 if(H3.unknown.length>0)log(`⚠️ ツリー外の前提 ${H3.unknown.map((d) => `#${d}`).join(', ')} の state を取得できなかった。open 扱いで待つ（fail-closed）`)
@@ -7375,7 +7374,7 @@ if(f.pending.length>0){
 const a=f.pending.map((i)=>c0(RL[i- 1]))
 const b={rateLimited:f.rate!==null,resetAt:f.rate?.resetAt??'',waitSeconds:f.rate?.waitSeconds??null}
 const c=b.rateLimited?`GitHub API のレート制限（復帰 ${b.resetAt || '不明'}・復帰まで ${b.waitSeconds ?? '不明'} 秒）`:Km?'取得の失敗（原因を特定できない。secondary rate limit を含み得る）':'対象リポジトリを特定できない'
-const d=`対象外ラベル ${a.join(', ')} の一覧を取得できないため、ノードごとの処理の前に停止した（原因: ${c}）。一覧が無いまま対象外ラベルのノードに着手しない。復帰後に同じ args で再実行すること`
+const d=`対象外ラベル ${a.join(', ')} の一覧を取得できないため、ノードごとの処理の前に停止した（原因: ${c}）。復帰後に同じ args で再実行すること`
 log(`⚠️ ${d}`)
 return{stoppedBeforeStart:true,dryRun:ML,parent:_0,baseBranch:I$,reason:'skip-labels-unavailable',message:d,retry:b,skippedLabels:{labels:RL,matched:[],unknown:a,absent:[]}}
 }
@@ -7438,7 +7437,7 @@ const b=AK(Cz,a)
 Cz=b.latch
 if(!b.changed)return false
 if(b.escalated){
-log('⚠️ 空き容量起因の implement 限定停止から全 kind 停止へ昇格した（verify-close も停止する）')
+log('⚠️ 空き容量起因の implement 限定停止から全 kind 停止へ昇格した')
 }
 log(`⚠️ ${Cz.reason}`)
 return true
@@ -7537,7 +7536,7 @@ if(e){
 if(a){
 ZX({
 reason:
-`ラン開始時の worktree 残置観測に失敗した（${e}）。残置総数を確認できないため、ディスク枯渇防止の上限ゲート（件数上限 ${pM > 0 ? `${pM} 件` : 'なし'}・容量上限 ${Co > 0 ? `${Ee()} MiB` : 'なし'}）を適用できず、新規イシューの着手を停止し、implement の monitoring 再開も defer した（fail-closed）。git worktree list が実行できる状態を確認し（並行ランは終了を待って）再実行すること`,
+`ラン開始時の worktree 残置観測に失敗した（${e}）。残置総数を確認できず、上限ゲート（件数上限 ${pM > 0 ? `${pM} 件` : 'なし'}・容量上限 ${Co > 0 ? `${Ee()} MiB` : 'なし'}）を適用できないため、新規イシューの着手を停止し、implement の monitoring 再開も defer した（fail-closed）。git worktree list を実行できる状態にして（並行ランは終了を待って）再実行すること`,
 paths:[],
 })
 }else{
@@ -7562,7 +7561,7 @@ log(`残置 worktree 一覧（${a.paths.length} 件）:`)
 for(const p of a.paths)log(`  ${p}`)
 }else if(pM>0&&a.count>=Math.ceil(pM*0.8)){
 
-log(`⚠️ 残置 worktree が ${a.count} 件（上限 ${pM} 件の 8 割超）。不要なら手動削除すること`)
+log(`⚠️ 残置 worktree が ${a.count} 件（上限 ${pM} 件の 8 割超）。不要なら削除すること`)
 }else{
 log(`残置 worktree 観測: ${a.count} 件（上限 ${pM > 0 ? `${pM} 件` : 'なし'}）`)
 }
@@ -7597,7 +7596,7 @@ const b=d
 if(
 !ZX({
 reason:
-`ラン開始時の worktree 残置ディスク使用量観測に失敗した（${b}）。容量を確認できないため、ディスク枯渇防止の容量上限ゲート（上限 ${Ee()} MiB）を適用できず、新規イシューの着手を停止し、implement の monitoring 再開も defer した（fail-closed）。du が実行できる状態を確認してから再実行すること`,
+`ラン開始時の worktree 残置ディスク使用量観測に失敗した（${b}）。容量を確認できず、容量上限ゲート（上限 ${Ee()} MiB）を適用できないため、新規イシューの着手を停止し、implement の monitoring 再開も defer した（fail-closed）。du を実行できる状態にして再実行すること`,
 paths:a.paths,
 })
 ){
@@ -7662,7 +7661,7 @@ if(i==='free-disk'){
 
 ZX({
 reason:
-`ラン開始時の実ディスク空き容量の測定に失敗した（df を実行できず）。残置 worktree の容量観測自体は成立しているが、実ディスクが先に枯渇するおそれを判定できないため、新規イシューの着手（implement）を停止した（verify-close と monitoring 再開は継続）。df が実行できる状態を確認してから再実行すること`,
+`ラン開始時の実ディスク空き容量の測定に失敗した（df を実行できず）。実ディスクが先に枯渇するおそれを判定できないため、新規イシューの着手（implement）を停止した（verify-close と monitoring 再開は継続）。df を実行できる状態にして再実行すること`,
 paths:a.paths,
 implementOnly:true,
 })
@@ -7685,7 +7684,7 @@ const d=
 if(
 !ZX({
 reason:
-`${d}。残置 worktree の合計サイズは容量上限 ${Ee()} MiB 以内でも、実ディスクが先に枯渇するおそれがあるため新規イシューの着手を停止した。この時点の必要量は投入済み予約 0 件・着手候補自身の予約のみで算出しており、args.parallel を下げてもargs.maxResidualWorktreeBytes を変更してもこの必要量は減らない（codex-review 指摘・Issue #467）ため、空き容量を確保する（メイン worktree の gitignored なビルド成果物・依存関係の削除、不要な worktree の削除、ディスク拡張等）ことでのみ解消できる。解消後に再実行すること`,
+`${d}。実ディスクが先に枯渇するおそれがあるため新規着手を停止した。必要量は着手候補自身の予約のみで算出しており、args.parallel を下げても args.maxResidualWorktreeBytes を変えても減らない。空き容量を確保して（ビルド成果物・依存関係・不要な worktree の削除、ディスク拡張等）再実行すること`,
 paths:a.paths,
 
 implementOnly:true,
@@ -7713,7 +7712,7 @@ paths:a.paths,
 log(`⚠️ ${b}（既に件数上限で着手を停止済み）`)
 }
 }else if(k>=Math.ceil(Co*0.8)){
-log(`⚠️ 残置 worktree のディスク使用量が ${Mi(k)} MiB（容量上限 ${Ee()} MiB の 8 割超）。不要なら手動削除すること`)
+log(`⚠️ 残置 worktree のディスク使用量が ${Mi(k)} MiB（容量上限 ${Ee()} MiB の 8 割超）。不要なら削除すること`)
 }else{
 log(`残置 worktree ディスク使用量観測: ${Mi(k)} MiB（容量上限 ${Ee()} MiB）。1 worktree あたり予約 ${Mi(Xy)} MiB`)
 }
@@ -7786,7 +7785,7 @@ const e=GZ({low:d,running:a,waitedSeconds:Ce.waits.seconds,maxWaitSeconds:b.maxW
 if(e.action==='hold'){
 if(!Ce.heldLogged){
 Ce.heldLogged=true
-log(`⚠️ API 残量が下限を下回ったため新規着手・monitoring 再開を保留する（${d.resource} 残 ${d.remaining}・下限 ${d.min}・復帰 ${d.resetAt}）。実行中ノードの完了を優先する`)
+log(`⚠️ API 残量が下限を下回ったため新規着手・monitoring 再開を保留する（${d.resource} 残 ${d.remaining}・下限 ${d.min}・復帰 ${d.resetAt}）`)
 }
 return'hold'
 }
@@ -7888,7 +7887,7 @@ return iU
 const vm=new Set()
 if(j5&& !ML){
 const a=YY(os,Pc.nodes.filter((x)=>x.state==='open').map((x)=>x.number),vm)
-if(vm.size>0)log(`⚠️ 前のランの base 側の失敗の記録の名前が上限（${xd} 件）を超えたため、${vm.size} 件は読まず、控えへ引き継がない`)
+if(vm.size>0)log(`⚠️ 前のランの base 側の失敗の名前が上限（${xd} 件）を超え、${vm.size} 件は引き継がない`)
 if(a.length>0){
 const b=[...new Set(a.map((x)=>x.check))].sort()
 const c=a.reduce((a,c)=>(c.pr<a.pr?c:a))
@@ -8173,7 +8172,7 @@ const d=await hc(a.number,{worktree:''},{cleanupWorktree:f,cleanupMode:'discard'
 if(d.ok&&d.retained===false)return true
 const e=mG({outputMissing:d.outputMissing,terminalSaved:false,prNumber:0})
 const g=c0(
-`discard の worktree 掃除を完了確認できなかった（${e7(e, d, 'がある、または HEAD が解決したブランチ上に無く')}）。旧 worktree が残ったまま Plan へ進まず、残骸を保全して ${e} にする。${b} を手動確認し、対処後に再実行すること`,
+`discard の worktree 掃除を完了確認できなかった（${e7(e, d, 'がある、または HEAD が解決したブランチ上に無く')}）。旧 worktree が残ったまま Plan へ進まず、残骸を保全して ${e} にする。${b} を確認し、対処後に再実行すること`,
 )
 Xb(a,'discard',g)
 
@@ -8193,7 +8192,7 @@ if(i==='continue'&&n){
 if(f){
 if(g?.wipCommitted!==true){
 const b=c0(
-`continue 指示だが WIP 退避の完了を検証できないため旧 worktree を削除しない（${_6}）。退避されていない未コミット変更を欠いたまま継続すると不完全な実装になるため、残骸を保全して failed にする。${Oj}`,
+`continue 指示だが WIP 退避の完了を検証できないため旧 worktree を削除しない（${_6}）。未コミット変更を欠いたまま継続すると不完全な実装になるため、残骸を保全して failed にする。${Oj}`,
 )
 Xb(a,'continue',b)
 return await Jt(a,b)
@@ -8217,7 +8216,7 @@ terminalSaved:false,
 prNumber:0,
 })
 const d=c0(
-`旧 worktree の掃除または implementing 遷移の永続化を完了確認できなかった（${e7(c, b, 'がある、または HEAD が継続するブランチ上に無く')}）。旧 worktree が branch を掴んだままだと新 worktree が同 branch を checkout できないため、Implement を起動せず残骸を保全して ${c} にする。旧 worktree と branch を手動確認し、対処後に再実行すること`,
+`旧 worktree の掃除または implementing 遷移の永続化を完了確認できなかった（${e7(c, b, 'がある、または HEAD が継続するブランチ上に無く')}）。旧 worktree が branch を掴んだままでは新 worktree が checkout できないため、Implement を起動せず残骸を保全して ${c} にする。旧 worktree と branch を手動確認し、対処後に再実行すること`,
 )
 Xb(a,'continue',d)
 
@@ -8286,7 +8285,7 @@ prNumber:0,
 sawSystemicFailure:Y4(e,i),
 })
 const c=
-`実装 branch / worktree（${h.branch} / ${h.worktreePath}）の記録を状態ファイルへ永続化できなかった（${b === 'blocked' ? LB : 'エージェント応答上のシステム的失敗'}）。重複実装防止のため Review・push へ進まず停止する（${Hz} を手動確認すること）`
+`実装 branch / worktree（${h.branch} / ${h.worktreePath}）の記録を状態ファイルへ永続化できなかった（${b === 'blocked' ? LB : 'エージェント応答上のシステム的失敗'}）。重複実装防止のため Review・push へ進まず停止する（${Hz} を確認すること）`
 zB(a,c)
 
 const d=await eS(a.number,{
@@ -8314,7 +8313,7 @@ Xb(a,'discard',b)
 return await Jt(a,b)
 }
 
-BV(a,`Recover → discard（reason: ${c0(g?.reason ?? '不明')}, wipCommitted: ${g?.wipCommitted ?? 'unknown'}）、旧 worktree + branch（${c0(n)}）を掃除して通常 Plan へ`)
+BV(a,`Recover → discard（reason: ${c0(g?.reason ?? '不明')}, wipCommitted: ${g?.wipCommitted ?? 'unknown'}）、旧 worktree + branch（${c0(n)}）を掃除して Plan へ`)
 
 
 const b=await hc(
@@ -8334,7 +8333,7 @@ terminalSaved:false,
 prNumber:0,
 })
 const d=c0(
-`discard の worktree / branch 掃除を完了確認できなかった（${e7(c, b, 'があり')}）。branch が残存したまま Plan へ進むと git checkout -B により退避済み WIP commit が orphan 化するため、残骸を保全して ${c} にする。branch ${n} と旧 worktree を手動確認し、対処後に再実行すること`,
+`discard の worktree / branch 掃除を完了確認できなかった（${e7(c, b, 'があり')}）。branch が残ったまま Plan へ進むと git checkout -B で退避済み WIP commit が orphan 化するため、残骸を保全して ${c} にする。branch ${n} と旧 worktree を確認し、対処後に再実行すること`,
 )
 Xb(a,'discard',d)
 
@@ -8481,7 +8480,7 @@ prNumber:0,
 sawSystemicFailure:Y4(i,j),
 })
 const d=
-`実装 branch / worktree（${h.branch} / ${h.worktreePath}）の記録を状態ファイルへ永続化できなかった（${b === 'blocked' ? LB : 'エージェント応答上のシステム的失敗'}）。重複実装防止のため Review・push へ進まず停止する（${Hz} を手動確認すること）`
+`実装 branch / worktree（${h.branch} / ${h.worktreePath}）の記録を状態ファイルへ永続化できなかった（${b === 'blocked' ? LB : 'エージェント応答上のシステム的失敗'}）。重複実装防止のため Review・push へ進まず停止する（${Hz} を確認すること）`
 zB(a,d)
 
 const e=await eS(a.number,{
@@ -8733,7 +8732,7 @@ BV(a,`push + PR 作成完了 — PR #${h.prNumber}`)
 
 const r=o.checksStarted===true
 const s=tD(o.mergeableAfterPush)
-BV(a,`push 直後の CI 起動確認（自己申告） checksStarted=${r} mergeableAfterPush=${s}`)
+BV(a,`push 直後の CI 起動確認 checksStarted=${r} mergeableAfterPush=${s}`)
 
 {
 
@@ -8743,7 +8742,7 @@ const d=c.ok?c:await hc(a.number,b)
 const e=Y4(c,d)
 if(!d.ok){
 const b=
-`PR #${h.prNumber} 作成後の monitoring 遷移（pr 記録）を状態ファイルへ永続化できなかった（${d.outputMissing ? LB : 'エージェント応答上のシステム的失敗'}）。重複 PR 防止のためマージ監視へ進まず停止する（${Hz} と PR #${h.prNumber} を手動確認すること）`
+`PR #${h.prNumber} 作成後の monitoring 遷移（pr 記録）を状態ファイルへ永続化できなかった（${d.outputMissing ? LB : 'エージェント応答上のシステム的失敗'}）。重複 PR 防止のためマージ監視へ進まず停止する（${Hz} と PR #${h.prNumber} を確認すること）`
 zB(a,b)
 
 const c=await eS(a.number,{
@@ -9101,7 +9100,7 @@ if(j){
 const b=[
 ...(!Tm?['外部チェック構成が未確定']:[]),
 ...(Tm&& !mu?['外部チェック App の信頼済み check context が未宣言（slug のみの旧形式）']:[]),
-...(!Gx?['自動マージが無効（args.autoMerge が true でない。Issue #165）']:[]),
+...(!Gx?['自動マージが無効（args.autoMerge が true でない）']:[]),
 ].join('・')
 BV(a,`${b}のため新規マージは行わない。PR がマージ済みの場合のクローズ回復のみ試行する`)
 
@@ -9172,8 +9171,8 @@ const i=h.length
 const j=BU(N,e)
 const k=O2(
 j
-?`イシューで宣言された opt-in テストの実行記録が opt-in 記録 latch（過去の post-push fix が現在の HEAD に対して非 pass、または対象 HEAD を確定できなかった実測）により不合格に固定化されている（不足: ${d}）${i}。latch は設計上意図した fail-closed であり、ホストが fix エージェントの自己申告テスト実行を直接観測できない以上、自己申告のみで解除しない。解消するには (a) 宣言テストが実際に pass する新しいコミットを push する（post-push fix が新 HEAD の sha に束縛された pass 記録へ置き換える）、または (b) 人間が内容を確認したうえで GitHub 上で手動マージする、のいずれかによる。状態ファイルの optinFixState を削除・書き換えて迂回することはしないこと（安全弁の迂回になる）`
-:c.pair?`イシューで宣言された opt-in テストの実行記録を、別のエージェント・別の nonce で取り直した 2 回目の観測が裏付けなかった（${c0(c.reason)}）ためマージを停止した（観測エージェントの捏造・誤りを疑う。PR 本文の記録は正しい可能性があり、同じ args で再実行すれば継続する）`
+?`イシューで宣言された opt-in テストの実行記録が opt-in 記録 latch（過去の post-push fix が現在の HEAD に対して非 pass、または対象 HEAD を確定できなかった実測）により不合格に固定化されている（不足: ${d}）${i}。latch は意図した fail-closed で、fix エージェントの自己申告テスト実行をホストが観測できない以上、自己申告のみでは解除しない。解消するには (a) 宣言テストが実際に pass する新しいコミットを push する（post-push fix が新 HEAD の sha に束縛された pass 記録へ置き換える）、または (b) 人間が内容を確認して GitHub 上で手動マージする。状態ファイルの optinFixState を削除・書き換えて迂回することはしないこと`
+:c.pair?`イシューで宣言された opt-in テストの実行記録を、別のエージェント・別の nonce で取り直した 2 回目の観測が裏付けなかった（${c0(c.reason)}）ためマージを停止した（観測エージェントの誤りを疑う。PR 本文の記録は正しい可能性があり、同じ args で再実行すれば継続する）`
 :`イシューで宣言された opt-in テストの実行記録（pass、かつ現在の HEAD sha に束縛された記録）が PR 本文に確認できないためマージを停止した（不足: ${d}）${i}。テストを実行し、現在の HEAD に対する opt-in テスト実行記録節のマーカー行を pass で更新してから同じ args で再実行すれば monitoring 再開で継続する`,
 )
 Cn(a,k)
@@ -9345,21 +9344,21 @@ G=G||O2(`PR が未マージのままクローズされている: ${l}`)
 
 F(k)
 B=O2(
-`ベースブランチのサーバー側強制（required status checks の bypass 不能性・レビュースレッド解消の必須化・合格判定対象チェック context の required 化（client-only チェックの不在）・外部チェック App の宣言 context + App ID 組束縛の required 化）を確認できないためクライアント側自動マージを停止した（G0 ゲート）。対象ブランチへ ruleset で required status checks（1 件以上・bypass actor なし。PR で実行される全チェックの context を含める。strict = base 最新化必須は並列ランを止めるため false にする）と required_review_thread_resolution を構成し、args.externalChecks で App を確定している場合は宣言した context の required check を当該 App の App ID（integration_id）束縛付きで追加してから再実行するか、autoMerge を外して人間がマージする（全 PR で起動する集約ジョブを required にしている場合は args.aggregateChecks に名前と workflow の path・blob sha を宣言すれば、検証して同じ check suite の check-run を除いて通す。required の集約 gate が代表する context を required にしていない場合は args.coveredChecks に gate と covers を宣言すれば、gate の成立を検証して covers に一致する check-run を除いて通す。組織の ruleset が workflows 規則だけを掛けている場合は args.orgWorkflows に path と sha を宣言すれば検証して通す。それ以外の org 継承 ruleset のリポジトリはサーバー側 auto-merge workflow へ委譲する）: ${l}`,
+`ベースブランチのサーバー側強制（required status checks の bypass 不能性・レビュースレッド解消の必須化・合格判定対象チェック context の required 化（client-only チェックの不在）・外部チェック App の宣言 context + App ID 組束縛の required 化）を確認できないためクライアント側自動マージを停止した（G0 ゲート）。対象ブランチへ ruleset で required status checks（1 件以上・bypass actor なし。PR で実行される全チェックの context を含める。strict は並列ランを止めるため false）と required_review_thread_resolution を構成し、args.externalChecks で App を確定している場合は宣言した context の required check を当該 App の integration_id 束縛付きで追加して再実行するか、autoMerge を外して人間がマージする（全 PR で起動する集約ジョブを required にしている場合は args.aggregateChecks に名前と workflow の path・blob sha を宣言する。required の集約 gate が代表する context を required にしていない場合は args.coveredChecks に gate と covers を宣言する。組織の ruleset が workflows 規則だけの場合は args.orgWorkflows に path と sha を宣言する。いずれも検証して通す。それ以外の org 継承 ruleset のリポジトリはサーバー側 auto-merge workflow へ委譲する）: ${l}`,
 )
 Cn(a,B)
 }else if(k==='classic-unsupported'){
 
 F(k)
 B=O2(
-`ruleset の required status checks を確認できないため、classic branch protection 経路はクライアント側自動マージ非対応として停止した（G0 (ii)。classic の bypass 不能性は write 権限の実行トークンから証明できず fail-closed で辞退する）。ruleset ベースの branch protection（bypass_actors 空 + 宣言 context の integration_id 束縛。read 権限で検証可能）へ移行するか、サーバー側 auto-merge workflow（upstream の docs/implement-issue-tree/auto-merge-sample.yml 参照）へ委譲するか、autoMerge を外して人間がマージする: ${l}`,
+`ruleset の required status checks を確認できないため、classic branch protection 経路はクライアント側自動マージ非対応として停止した（G0 (ii)。classic の bypass 不能性は write 権限のトークンから証明できず fail-closed で辞退する）。ruleset ベースの branch protection（bypass_actors 空 + 宣言 context の integration_id 束縛）へ移行するか、サーバー側 auto-merge workflow（docs/implement-issue-tree/auto-merge-sample.yml）へ委譲するか、autoMerge を外して人間がマージする: ${l}`,
 )
 Cn(a,B)
 }else if(k==='issuer-unbound'){
 
 F(k)
 B=O2(
-`ベースブランチの required status checks の発行元束縛を検証できないためクライアント側自動マージを停止した（G0 (v-b)。integration_id 未設定の required check は同名 commit status で偽装可能なため fail-closed で辞退する）。required checks を GitHub App 発行の check-run に統一し、ruleset の required status checks 全エントリへ発行元 App の integration_id を設定してから再実行するか、autoMerge を外して人間がマージする（またはサーバー側 auto-merge workflow へ委譲する）: ${l}`,
+`ベースブランチの required status checks の発行元束縛を検証できないためクライアント側自動マージを停止した（G0 (v-b)。integration_id 未設定の required check は同名 commit status で偽装可能なため fail-closed で辞退する）。required checks を GitHub App 発行の check-run に統一し、ruleset の全エントリへ integration_id を設定して再実行するか、autoMerge を外して人間がマージする（またはサーバー側 auto-merge workflow へ委譲する）: ${l}`,
 )
 Cn(a,B)
 }else if(k==='head-moved'||k==='checks-not-green'||k==='merge-failed'){
@@ -9411,7 +9410,7 @@ if(!f){
 zB(a,`merged 状態のリトライ書き込みを試みる`)
 const b=await eS(a.number,c,d)
 if(!b){
-zB(a,`merged 終端の状態ファイル更新または worktree 掃除に失敗（どちらが失敗したかは直前の警告ログを参照。${Hz} と git worktree list を手動確認すること）。PR はマージ済みのため成功として扱う。次回実行時は monitor が MERGED を検出して即終端する`)
+zB(a,`merged 終端の状態ファイル更新または worktree 掃除に失敗（どちらが失敗したかは直前の警告ログを参照。${Hz} と git worktree list を確認すること）。PR はマージ済みのため成功として扱う。次回は monitor が MERGED を検出して即終端する`)
 e.note=`${e.note}（注意: merged 終端の状態ファイル更新または worktree 掃除に失敗。次回実行時は monitor が PR の MERGED 状態を検出して即終端する）`
 }
 }
@@ -9424,7 +9423,7 @@ if(sF===''){
 
 E='quality'
 n='blocked'
-B=O2('args.repo 未指定のため期待リポジトリを確定できず base 取り込みを起動しなかった（形式不正は parseRepoArg が起動時にエラー停止するためここへは到達しない）。args.repo を "owner/repo" 形式で指定して再実行するか、人間が base をブランチへ直接取り込み push する。次回も monitoring 再開で同じ PR を再監視する')
+B=O2('args.repo 未指定のため期待リポジトリを確定できず base 取り込みを起動しなかった。args.repo を "owner/repo" 形式で指定して再実行するか、人間が base をブランチへ直接取り込み push する。次回も monitoring 再開で同じ PR を再監視する')
 break
 }
 if(p>=RD){
@@ -9433,8 +9432,8 @@ E='quality'
 n='blocked'
 
 B=RD===0
-?O2('自動 base 取り込みは maxBaseMerges: 0 により無効化されている。次回実行時も monitoring 再開（Recover / PR Create は通らない）で同じ PR を直接再監視するが、base 取り込みループは常時無効のため実行されない。解消するには人間が PR ブランチへ base を直接取り込んで push する必要がある')
-:O2(`base 取り込み上限（${RD} 回）到達。次回実行時も monitoring 再開（Recover / PR Create は通らない）で同じ PR を直接再監視するが、baseMergeCount は到達値のまま引き継がれるため base 取り込みループは自動では再実行されない。解消するには人間が PR ブランチへ base を直接取り込んで push する必要があり、解消後は次回 monitor が mergeable: CONFLICTING を検出しなくなり本分岐自体を通らなくなる`)
+?O2('自動 base 取り込みは maxBaseMerges: 0 により無効化されている。次回実行も monitoring 再開（Recover / PR Create は通らない）で同じ PR を再監視するが、base 取り込みは常時無効のため実行されない。人間が PR ブランチへ base を直接取り込んで push する必要がある')
+:O2(`base 取り込み上限（${RD} 回）到達。次回実行も monitoring 再開（Recover / PR Create は通らない）で同じ PR を再監視するが、baseMergeCount は到達値のまま引き継がれるため base 取り込みは自動では再実行されない。人間が PR ブランチへ base を直接取り込んで push すると、次回 monitor が mergeable: CONFLICTING を検出しなくなり解消する`)
 break
 }
 
@@ -9642,7 +9641,7 @@ r=j.pushed===true?s:''
 const A=j.checksStarted===true
 const B=tD(j.mergeableAfterPush)
 M=j.pushed===true&&B==='CONFLICTING'
-BV(a,`fix の push 直後 CI 起動確認（自己申告） pushed=${j.pushed === true} checksStarted=${A} mergeableAfterPush=${B}`)
+BV(a,`fix の push 直後 CI 起動確認 pushed=${j.pushed === true} checksStarted=${A} mergeableAfterPush=${B}`)
 
 
 
@@ -9750,7 +9749,7 @@ if(D!==undefined&& !P){
 Cn(a,`optinFixState を含む状態ファイル更新が失敗した。cleanupWorktree なしで 1 回再試行する`)
 const b=await eS(a.number,O)
 if(!b){
-const b='post-push fix の opt-in テスト実測（optinFixState）を状態ファイルへ永続化できなかった（再試行後も失敗）。この実測を次回 monitoring 再開時に復元できないと、PR 本文更新の失敗・省略時に古い記録だけでマージ前ゲートを通過し得るため、fail-closed で終端する'
+const b='post-push fix の opt-in テスト実測（optinFixState）を状態ファイルへ永続化できなかった（再試行後も失敗）。次回 monitoring 再開時に復元できないと、PR 本文更新の失敗・省略時に古い記録だけでマージ前ゲートを通過し得るため、fail-closed で終端する'
 
 Ej(a.number,j?.worktreePath,'fix-terminal',{revive:EY(j?.worktreePath,e)})
 return await W(b,'blocked')
@@ -9803,7 +9802,7 @@ BV(a,`救済ラウンドの再走査後に merge-exec が見送った（${V}）�
 }
 const d=zc({lastState:n,lastBlockedReason:E,routingErrorDetected:z,mergedButIssueOpen:A,rescueTimeoutQualityBlock:S})
 if(n==='blocked'){
-BV(a,`blocked 終端の分類 — blockedReason: ${E} → status: ${d}（${d === 'blocked' ? '次回実行で monitoring 再開の対象' : '再開対象外。halt カウント対象'}）`)
+BV(a,`blocked 終端の分類 — blockedReason: ${E} → status: ${d}（${d === 'blocked' ? '次回実行で monitoring 再開' : '再開対象外。halt カウント対象'}）`)
 }
 return await W(b,d,C)
 }
@@ -9829,7 +9828,7 @@ note:b,
 pr:c,
 })
 if(!f){
-zB(a,`catch-all の blocked 状態（PR #${c} の監視再開情報）永続化に失敗した。重複 PR 防止のため failed（halt カウント対象）へ倒す（${Hz} を手動確認すること）`)
+zB(a,`catch-all の blocked 状態（PR #${c} の監視再開情報）永続化に失敗した。重複 PR 防止のため failed（halt カウント対象）へ倒す（${Hz} を確認すること）`)
 }
 }else{
 await eS(a.number,{status:'failed',note:b})
@@ -9919,7 +9918,7 @@ Cn(a,`closed 後始末の試行回数の書き込みが例外終了した（${As
 }
 }
 }else if(CK[e]===1){
-BV(a,`closed 後始末を見送った（${e === 'defer-cap' ? `1 ランの上限 ${uJ} 件` : `エージェント呼び出し数の予算不足${Qt ? '（着手し得る実装ノード 1 件分を予約済み）' : ''}。使用 ${Gw.used}/${Gw.limit}`}。件数は closedCleanup に出す。次の実行で再試行する）`)
+BV(a,`closed 後始末を見送った（${e === 'defer-cap' ? `1 ランの上限 ${uJ} 件` : `エージェント呼び出し数の予算不足${Qt ? '（実装ノード 1 件分を予約済み）' : ''}。使用 ${Gw.used}/${Gw.limit}`}。次の実行で再試行する）`)
 }
 }
 const u3=om.filter((q)=>q.state==='open'&& !j_.has(q.number))
@@ -10159,7 +10158,7 @@ const b=aB(u3,UK,j_,new Set(lH),{outOfTreeWait:b1,phaseGateEdgeKeys:vh,selfBlock
 
 const c=om.filter((q)=>q.state!=='open'&&gu(q,os[String(q.number)],{dryRun:false,verified:b3,unverified:m3})).map((q)=>q.number)
 const d=Object.values(b.blocked).reduce((a,b)=>a+b.length,0)
-log(`dryRun: 着手見込み ${b.startable.length} 件（今すぐ ${b.readyNow} 件）・blocked 見込み ${d} 件（却下前提 ${(b.blocked.rejectedPrereq ?? []).length}・ツリー外前提待ち ${b.blocked.outOfTree.length}・phaseGate ${b.blocked.phaseGate.length}・下流 ${b.blocked.downstream.length}・opt-in 宣言不備 ${b.blocked.optinTestsInvalid.length}・保存済み branch 不一致 ${b.blocked.savedBranchMismatch.length}）・ツリー外の open な前提 ${H3.open.length} 件。状態ファイル・worktree・PR・issue へは何も書いていない`)
+log(`dryRun: 着手見込み ${b.startable.length} 件（今すぐ ${b.readyNow} 件）・blocked 見込み ${d} 件（却下前提 ${(b.blocked.rejectedPrereq ?? []).length}・ツリー外前提待ち ${b.blocked.outOfTree.length}・phaseGate ${b.blocked.phaseGate.length}・下流 ${b.blocked.downstream.length}・opt-in 宣言不備 ${b.blocked.optinTestsInvalid.length}・保存済み branch 不一致 ${b.blocked.savedBranchMismatch.length}）・ツリー外の open な前提 ${H3.open.length} 件。何も書いていない`)
 return{
 dryRun:true,
 parent:_0,
@@ -10287,7 +10286,7 @@ const e=d
 :`台帳に未検証エントリはなく物理一覧フォールバックも発生していないが、ディスク使用量の実測（du）自体が失敗した`
 ZX({
 reason:
-`残置 worktree のディスク使用量のラン中実測し直しに失敗した（対象 ${b.length} 件、${e}）。perWorktreeByteReserve による見積りは開始時の下限 floor 値であり実使用量の上界ではないため、実測できない状態で projection のみへフォールバックすると floor を超える成長を検知できないまま容量上限を超過し得る（fail-open防止）。ディスク枯渇防止のため以降の${iQ}。原因を解消してから再実行すること`,
+`残置 worktree のディスク使用量のラン中実測し直しに失敗した（対象 ${b.length} 件、${e}）。見積りは開始時の下限 floor 値で実使用量の上界ではなく、projection のみへフォールバックすると floor を超える成長を検知できず容量上限を超過し得る（fail-open 防止）。以降の${iQ}。原因を解消して再実行すること`,
 paths:oI,
 })
 return t6
@@ -10303,7 +10302,7 @@ const h=g>Co
 if(h){
 ZX({
 reason:
-`残置 worktree のディスク使用量をラン中に実測し直したところ容量上限 ${Ee()} MiB を超過した（実測 ${Mi(g)} MiB、対象 ${b.length} 件）。perWorktreeByteReserve による見積りは開始時の下限 floor 値のため、ビルド成果物等で実際の消費が見積りを上回った場合はこの実測が検知する。ディスク枯渇防止のため以降の${iQ}。不要なworktree を git worktree remove で手動削除してから再実行すること`,
+`残置 worktree のディスク使用量をラン中に実測し直したところ容量上限 ${Ee()} MiB を超過した（実測 ${Mi(g)} MiB、対象 ${b.length} 件）。見積りは開始時の下限 floor 値のため、実際の消費が見積りを上回った場合はこの実測が検知する。以降の${iQ}。不要な worktree を git worktree remove で削除して再実行すること`,
 paths:oI,
 })
 }
@@ -10350,7 +10349,7 @@ t6={failed:false,exceeded:h,reserveStale:true}
 if(
 !ZX({
 reason:
-`implement worktree のパスを確定できない未検証エントリが残るため（イシュー #${d.unresolvedIssues.join(', #')}）、1 worktree あたりの容量予約見積り（rawPerWorktreeByteReserve）を既知パスの部分集合だけで更新することを避け、測定失敗として扱った。部分集合の平均で更新するとパス未取得の worktree の実サイズが見積りへ反映されず容量枯渇を許す fail-open になるため、ディスク枯渇防止のため以降の新規イシューの着手（implement）を停止した（実行中のイシュー・monitoring 再開・verify-close は継続する）。git worktree list で該当 worktree を確認してから再実行すること`,
+`implement worktree のパスを確定できない未検証エントリが残るため（イシュー #${d.unresolvedIssues.join(', #')}）、容量予約見積り（rawPerWorktreeByteReserve）を既知パスの部分集合だけで更新せず、測定失敗として扱った（パス未取得の worktree の実サイズが反映されず容量枯渇を許す fail-open になるため）。以降の新規イシューの着手（implement）を停止した（実行中のイシュー・monitoring 再開・verify-close は継続する）。git worktree list で該当 worktree を確認して再実行すること`,
 paths:oI,
 
 implementOnly:true,
@@ -10374,7 +10373,7 @@ t6={failed:false,exceeded:h,reserveStale:true}
 if(
 !ZX({
 reason:
-`implement worktree のみの追加測定に失敗したため、1 worktree あたりの容量予約見積り（rawPerWorktreeByteReserve）を更新できなかった。古い予約量のまま続行すると実際の成長を過小評価し容量枯渇を許す fail-open になるため（perWorktreeByteReserveによる見積りは開始時の下限 floor 値であり実使用量の上界ではない）、ディスク枯渇防止のため以降の新規イシューの着手（implement）を停止した（実行中のイシュー・monitoring 再開・verify-close は継続する）。原因を解消してから再実行すること`,
+`implement worktree のみの追加測定に失敗し、容量予約見積り（rawPerWorktreeByteReserve）を更新できなかった。古い予約量のまま続行すると成長を過小評価し容量枯渇を許す fail-open になる（見積りは開始時の下限 floor 値で、実使用量の上界ではない）ため、以降の新規イシューの着手（implement）を停止した（実行中のイシュー・monitoring 再開・verify-close は継続する）。原因を解消して再実行すること`,
 paths:oI,
 
 implementOnly:true,
@@ -10451,7 +10450,7 @@ if(b===null){
 Cg=true
 ZX({
 reason:
-`実ディスク空き容量のラン中実測し直しに失敗した。古い実測値をそのまま使うと空き容量の減少を検知できないまま容量枯渇し得るため（fail-open防止）、ディスク枯渇防止のため以降の${iQ}。df が実行できる状態を確認してから再実行すること`,
+`実ディスク空き容量のラン中実測し直しに失敗した。古い実測値のままでは空き容量の減少を検知できないため（fail-open 防止）、以降の${iQ}。df を実行できる状態にして再実行すること`,
 paths:oI,
 
 implementOnly:true,
@@ -10613,7 +10612,7 @@ if(RA(n)){
 
 if(b.kind==='implement'&&pM>0&& !Wa){
 const a=
-`ラン開始時の worktree 残置観測に失敗しているため monitoring 再開を defer した（観測失敗時は fix-routing-error worktree の新規作成で残置総数を確認できないまま上限を超過し得るため fail-closed で待機する）。git worktree list が実行できる状態を確認してから再実行すること`
+`ラン開始時の worktree 残置観測に失敗しているため monitoring 再開を defer した（fix-routing-error worktree の新規作成で残置総数を確認できないまま上限を超過し得るため fail-closed で待機する）。git worktree list を実行できる状態にして再実行すること`
 MV(n,a)
 continue
 }
@@ -10623,7 +10622,7 @@ const b=
 DR+ix.length+a+Vf
 if(b>pM){
 const b=
-`残置 worktree が予約込みで上限 ${pM} 件を超過する見込みのため monitoring 再開を defer した（開始時 ${DR} 件＋本ラン積み増し ${ix.length} 件＋実行中タスクの残余予約 ${a} 件＋再開候補の最大増分 ${Vf} 件）。`+
+`残置 worktree が予約込みで上限 ${pM} 件を超過する見込みのため monitoring 再開を defer した（開始時 ${DR}＋本ラン ${ix.length}＋実行中の残余予約 ${a}＋再開候補の最大増分 ${Vf}）。`+
 lP
 MV(n,b)
 continue
@@ -10632,7 +10631,7 @@ continue
 
 if(b.kind==='implement'&&Co>0&& !I9){
 const a=
-`ラン開始時の worktree 残置ディスク使用量観測に失敗しているため monitoring 再開を defer した（観測失敗時は fix-routing-error worktree の新規作成で容量を確認できないまま上限を超過し得るため fail-closed で待機する）。du が実行できる状態を確認してから再実行すること`
+`ラン開始時の worktree 残置ディスク使用量観測に失敗しているため monitoring 再開を defer した（fix-routing-error worktree の新規作成で容量を確認できないまま上限を超過し得るため fail-closed で待機する）。du を実行できる状態にして再実行すること`
 MV(n,a)
 continue
 }
@@ -10645,10 +10644,10 @@ const a=await Dp()
 if(a.failed||a.exceeded||a.reserveStale){
 
 const b=a.failed
-?`残置 worktree のディスク使用量のラン中実測し直しに失敗したため monitoring 再開をdefer した（実測できない状態のまま再開すると fix-routing-error worktree を追加作成し容量上限を超過し得るため fail-closed で待機する）。原因を解消してから再実行すること`
+?`残置 worktree のディスク使用量のラン中実測し直しに失敗したため monitoring 再開をdefer した（実測できないまま再開すると fix-routing-error worktree の追加作成で容量上限を超過し得るため fail-closed で待機する）。原因を解消して再実行すること`
 :a.exceeded
 ?`残置 worktree の容量をラン中に実測し直したところ上限 ${Ee()} MiB を超過したため monitoring 再開を defer した。不要な worktree を git worktree remove で手動削除してから再実行すること`
-:`1 worktree あたりの容量予約見積り（rawPerWorktreeByteReserve）の更新に失敗し古い予約量のまま monitoring 再開の見積りが過小評価され得るため monitoring 再開をdefer した（全件測定自体は成功しており容量超過は確定していないが、予約見積りがstale なまま再開すると fix-routing-error worktree の追加作成で容量上限を超過し得るため fail-closed で待機する）。原因を解消してから再実行すること`
+:`1 worktree あたりの容量予約見積り（rawPerWorktreeByteReserve）の更新に失敗し、古い予約量のままでは見積りが過小評価され得るため monitoring 再開を defer した（全件測定は成功しており容量超過は未確定だが、stale のまま再開すると fix-routing-error worktree の追加作成で上限を超過し得るため fail-closed で待機する）。原因を解消して再実行すること`
 MV(n,b)
 continue
 }
@@ -10664,7 +10663,7 @@ perWorktreeByteReserve:Xy,
 })
 if(c>Co){
 const a=
-`残置 worktree が予約込みで容量上限 ${Ee()} MiB を超過する見込みのため monitoring 再開を defer した（直近実測基準 ${Mi(aX)} MiB＋基準以降の積み増し・実行中タスク予約・再開候補分の見積り合計 ${Mi(c - aX)} MiB）。`+
+`残置 worktree が予約込みで容量上限 ${Ee()} MiB を超過する見込みのため monitoring 再開を defer した（実測基準 ${Mi(aX)} MiB＋積み増し・実行中タスク予約・再開候補分の合計 ${Mi(c - aX)} MiB）。`+
 lP
 MV(n,a)
 continue
@@ -10685,8 +10684,8 @@ measuredAtLedgerCount:hI,
 })
 if(d.failed||ZH(PS,g)){
 const a=d.failed
-?`実ディスク空き容量のラン中実測し直しに失敗したため monitoring 再開を defer した（実測できない状態のまま再開すると fix-routing-error worktree を追加作成し容量を枯渇させ得るため fail-closed で待機する）。原因を解消してから再実行すること`
-:`実ディスク空き容量 ${Mi(PS)} MiB が投入済み予約込みの必要量 ${Mi(g)} MiB を下回るためmonitoring 再開を defer した。空き容量を確保してから再実行すること`
+?`実ディスク空き容量のラン中実測し直しに失敗したため monitoring 再開を defer した（実測できないまま再開すると fix-routing-error worktree の追加作成で容量を枯渇させ得るため fail-closed で待機する）。原因を解消して再実行すること`
+:`実ディスク空き容量 ${Mi(PS)} MiB が投入済み予約込みの必要量 ${Mi(g)} MiB を下回るため monitoring 再開を defer した。空き容量を確保して再実行すること`
 MV(n,a)
 continue
 }
@@ -10835,7 +10834,7 @@ if(!ZH(PS,a))continue
 }
 ZX({
 reason:
-`実ディスク空き容量 ${Mi(PS)} MiB が投入済み予約込みの必要量（ビルド ${g.reservedUnits + g.extraReserveUnits + a} 件 + チェックアウト ${g.checkoutUnits} 件 × ${wW()} MiB（うち df 実測後の未測定台帳増分 ${a} 件） = ${Mi(h)} MiB）を下回る。残置 worktree の合計サイズは容量上限以内でも、実ディスクが先に枯渇するおそれがあるため新規イシューの着手を停止した（実行中のイシューと monitoring 再開は継続）。この時点の投入済み予約は 0 件であり、必要量は着手候補自身の予約のみで算出しているため、args.parallel を下げてもargs.maxResidualWorktreeBytes を変更してもこの必要量は減らない（codex-review 指摘・Issue #467）。空き容量を確保する（メイン worktree の gitignored なビルド成果物・依存関係の削除、不要な worktree の削除、ディスク拡張等）ことでのみ解消できる。解消後に再実行すること`,
+`実ディスク空き容量 ${Mi(PS)} MiB が投入済み予約込みの必要量（ビルド ${g.reservedUnits + g.extraReserveUnits + a} 件 + チェックアウト ${g.checkoutUnits} 件 × ${wW()} MiB（うち df 実測後の未測定台帳増分 ${a} 件） = ${Mi(h)} MiB）を下回る。実ディスクが先に枯渇するおそれがあるため新規着手を停止した（実行中のイシューと monitoring 再開は継続）。必要量は着手候補自身の予約のみで算出しており、args.parallel を下げても args.maxResidualWorktreeBytes を変えても減らない。空き容量を確保して（ビルド成果物・依存関係・不要な worktree の削除、ディスク拡張等）再実行すること`,
 paths:oI,
 
 implementOnly:true,
@@ -10981,10 +10980,10 @@ log(`monitor 再開可能な中断: ${Os(Iu)}`)
 
 const Du=await xQ(iV.filter((e)=> !j_.has(e.number)),os,G_)
 if(Du.requested>0){
-log(`blocked の状態ファイル記録: 対象 ${Du.requested} 件（保存済みと同一で省略 ${Du.unchanged} 件・書き込み ${Du.written} / ${Du.attempted} 件・エージェント ${Du.chunks} 回）`)
+log(`blocked の状態ファイル記録: 対象 ${Du.requested} 件（同一で省略 ${Du.unchanged}・書き込み ${Du.written}/${Du.attempted}・エージェント ${Du.chunks} 回）`)
 }
 if(Du.unwritten>0){
-log(`⚠️ blocked の状態ファイル記録: ${Du.unwritten} 件を書けなかった（失敗チャンク ${Du.failedChunks} 回。先頭: ${Os(Du.unwrittenIssues)}）。返却値の done と状態ファイルの件数がずれる。エージェント数の上限（1 ラン 1,000）でも起きる。同じ引数で再実行すると書き直される`)
+log(`⚠️ blocked の状態ファイル記録: ${Du.unwritten} 件を書けなかった（失敗 ${Du.failedChunks} 回。先頭: ${Os(Du.unwrittenIssues)}）。返却値の done と状態ファイルの件数がずれる。エージェント数の上限（1 ラン 1,000）でも起きる。同じ引数で再実行すると書き直される`)
 }
 
 
@@ -11017,7 +11016,7 @@ if(c3(false))log(`⚠️ PR 作成済みで未監視（状態ファイルに pr 
 log(`エージェント呼び出し数: ${Gw.used}/${Gw.limit}（新規着手停止時点 ${Gw.stoppedDispatchAt ?? 'なし'}）`)
 if(Gw.starved)log(`⚠️ 予算不足で 1 件も着手していない。${vv(SH, Gw.limit, Gw.starts)}`)
 
-if(l2)log(`⚠️ base 側の失敗とみたチェック（${l2.checks.join(', ')}。PR ${aJ(l2.prs)}）のため新規着手を控えたまま終了した${dN ? `（最後の再観測は base の結論を得られず〔${dN}〕解除できなかった）` : PZ ? `（base の最新コミット ${PZ.slice(0, 7)} で成功を観測できず解除できなかった）` : ''}。base の CI を直してから再実行する`)
+if(l2)log(`⚠️ base 側の失敗とみたチェック（${l2.checks.join(', ')}。PR ${aJ(l2.prs)}）のため新規着手を控えたまま終了した${dN ? `（最後の再観測は base の結論を得られず〔${dN}〕解除できなかった）` : PZ ? `（base の最新コミット ${PZ.slice(0, 7)} で成功を観測できず解除できなかった）` : ''}。base の CI を直して再実行する`)
 if(_$)log(`中断: ${_$.reason}（直近の停滞イシュー: ${_$.issues.map((n) => `#${n}`).join(', ')}）`)
 
 
@@ -11081,7 +11080,7 @@ const Cj=await I4(Wx)
 
 const ak=ix.filter((e)=>e.kind!=='implement'&&e.kind!=='replacement'&&e.kind!=='retained')
 if(ak.length>0){
-log(`使い捨て worktree（review / pr-create / fix-routing-error）を ${ak.length} 件記録した（自動削除しない。不要なら git worktree remove で削除すること）:`)
+log(`使い捨て worktree（review / pr-create / fix-routing-error）を ${ak.length} 件記録した（自動削除しない。不要なら git worktree remove）:`)
 for(const e of ak)log(`  ${e.issue ? `#${e.issue}` : '(スイープ)'} (${e.kind}): ${e.path || '（パス不明。git worktree list で確認すること）'}`)
 }
 
@@ -11138,13 +11137,13 @@ const nw=ed||Fg
 if(!Wa){
 log('⚠️ ラン開始時の残置 worktree 観測が不成立のため残置総数の上限判定は未確定。git worktree list で確認すること')
 }else if(ed){
-log(`⚠️ ラン終了時の残置 worktree 総数が上限を超過（${VM} 件 / 上限 ${pM} 件。開始時 ${DR} 件＋本ラン積み増し ${qk} 件）。次ランは新規着手が止まる見込み。git worktree remove で掃除すること`)
+log(`⚠️ ラン終了時の残置 worktree 総数が上限を超過（${VM} / 上限 ${pM}。開始時 ${DR}＋本ラン ${qk}）。次ランは新規着手が止まる見込み。git worktree remove で掃除すること`)
 }else if(pM>0&&VM>=Math.ceil(pM*0.8)){
-log(`⚠️ ラン終了時の残置 worktree 総数が上限の 8 割超（${VM} 件 / 上限 ${pM} 件）。不要なら手動削除すること`)
+log(`⚠️ ラン終了時の残置総数が上限の 8 割超（${VM} 件 / 上限 ${pM} 件）。不要なら削除すること`)
 }
 if(Fg){
 if(S9){
-log(`⚠️ ラン終了時の残置 worktree ディスク使用量が容量上限を超過（実測 ${Mi(cc)} MiB / 上限 ${Ee()} MiB）。次ランは新規着手が止まる見込み。git worktree remove で掃除すること`)
+log(`⚠️ ラン終了時の残置 worktree 使用量が上限を超過（実測 ${Mi(cc)} MiB / 上限 ${Ee()} MiB）。次ランは新規着手が止まる見込み。git worktree remove で掃除すること`)
 }
 }
 
@@ -11154,7 +11153,7 @@ if(Ce.observed)log(`API 使用量の推定: core ${Ce.acc.core.used}・graphql $
 const c$=await vQ('end')
 const Yw=oE(J1,c$,Hz)
 if(!Yw.observed){
-log('メイン worktree の未追跡ファイル検査は未観測。git status で手動確認すること')
+log('メイン worktree の未追跡ファイル検査は未観測。git status で確認すること')
 }else{
 const a=cH(Yw)
 if(a)log(a)
@@ -11164,7 +11163,7 @@ if(a)log(a)
 const U4=await mj('end')
 const k2=Wo(B1,U4)
 if(!k2.observed){
-log('メイン worktree の HEAD 検査は未観測。git status で手動確認すること')
+log('メイン worktree の HEAD 検査は未観測。git status で確認すること')
 }else{
 const a=u9(k2)
 if(a)log(a)

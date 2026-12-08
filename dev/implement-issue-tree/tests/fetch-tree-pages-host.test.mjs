@@ -247,7 +247,7 @@ test('ページごとの照合に通っても取得時の封筒の optinSha256 �
         return label === 'plan:issue-tree-release' ? { ok: true } : undefined
       },
     }),
-    /連結した結果が取得時の検査値と一致しない/,
+    /連結した結果が検査値と一致しない/,
   )
   assert.ok(!seen.includes('plan:issue-tree-retry'))
   assert.ok(seen.includes('plan:issue-tree-release'))
@@ -267,7 +267,7 @@ test('ページごとの照合に通っても取得時の封筒と食い違え�
         return label === 'plan:issue-tree-release' ? { ok: true } : undefined
       },
     }),
-    /連結した結果が取得時の検査値と一致しない/,
+    /連結した結果が検査値と一致しない/,
   )
   assert.ok(!seen.includes('plan:issue-tree-retry'))
   assert.ok(seen.includes('plan:issue-tree-release'))
