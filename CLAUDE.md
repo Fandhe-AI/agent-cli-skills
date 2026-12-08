@@ -86,6 +86,8 @@ dev/                                  -- 開発専用（配布物 skills/ の外
     tests/                            -- node:test 回帰テスト（checker・restore・scope-guard・version-pin 等）
   sweep-sync-prs/
     tests/                            -- node:test 回帰テスト（api-budget.md と SKILL.md の関数を偽 gh で実行: 残量ゲート・rate limit の 403/429 を判定不能に・保護ゲートの 4 語・条件付き取得）
+  sweep-main-red/
+    tests/                            -- node:test 回帰テスト（gql-classify.jq の管理対象の判定〔上流 main-red-issue の目印の形〕・HEAD の push run による状態と判定不能、gql-scan.sh を偽 gh で実行〔値は変数渡し・不正値は gh 0 回・/bin/bash 3.2〕、api-budget.md の関数と sweep-sync-prs のバイト一致、SKILL_DIR フェンス）
   update-claude/
     tests/                            -- node:test 回帰テスト（version-pin）
   update-codex/
@@ -134,6 +136,7 @@ dev/                                  -- 開発専用（配布物 skills/ の外
     create-skill/                     -- リポジトリ管理スキル（実ディレクトリ、sample/ に SKILL 雛形）
     create-agent/                     -- リポジトリ管理スキル（実ディレクトリ、sample/ に Agent 雛形）
     sweep-sync-prs/                   -- リポジトリ管理スキル（実ディレクトリ、references/ に詰まり類型の判定表・API の使い分けと残量ゲート）、scripts/ に棚卸し・鮮度判定の GraphQL 一括取得〔gql-scan.sh・gql-classify.jq。読み取り専用〕
+    sweep-main-red/                   -- リポジトリ管理スキル（実ディレクトリ、references/ に main の赤の類型と対処・API の見積り）、scripts/ に main-red-issue の issue の棚卸しと HEAD の push run の判定の GraphQL 一括取得〔gql-scan.sh・gql-classify.jq。読み取り専用〕
     github-docs                       -- 参照スキル（symlink）
     anthropic-claude-code             -- 参照スキル（symlink）
     anthropic-claude-code-extend      -- 参照スキル（symlink）
@@ -244,7 +247,7 @@ contribute-skill, sync-skills-lock
 
 ### リポジトリ管理スキル（.claude/skills/ に配置）
 
-create-skill, create-agent, sweep-sync-prs
+create-skill, create-agent, sweep-sync-prs, sweep-main-red
 
 管理スキルの frontmatter には `metadata.internal: "true"` を付ける（付けないと skills CLI の `--list` と `--all` に出て downstream に誤って配布されるため。新しく管理スキルを足すときも同じにする）。
 
