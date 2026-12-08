@@ -28,7 +28,7 @@ test('PROMPT_FILES: implement の sha256 と token はファイルから埋ま�
   const [, mSha, mToken] = /monitor: \{ sha256: '([0-9a-f]{64})', token: '([0-9a-f]{16})' \}/.exec(embedded)
   assert.equal(mSha, createHash('sha256').update(readFileSync(join(PROMPTS_DIR, 'monitor.md'))).digest('hex'))
   assert.equal(mToken, promptFileToken('monitor'))
-  assert.deepEqual(Object.keys(H.PROMPT_FILES), ['implement', 'monitor'])
+  assert.deepEqual(Object.keys(H.PROMPT_FILES), ['implement', 'monitor', 'fix'])
 })
 
 test('promptCallText: 前置き・コマンド行・値の区画の形。トークンの値を呼び出し文に書かない', () => {

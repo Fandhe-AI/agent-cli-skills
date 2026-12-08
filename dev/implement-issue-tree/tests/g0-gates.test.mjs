@@ -492,8 +492,8 @@ test('fixPrompt: pushAfterFix の両分岐で commitlint 事前確認の指示�
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
   const finding = { summary: 'テスト用の指摘', unresolvedComments: [] }
   const implWithBranch = { ...impl, branch: 'fix/42-noop' }
-  const pushPrompt = fixPrompt(item, implWithBranch, finding, true)
-  const noPushPrompt = fixPrompt(item, implWithBranch, finding, false)
+  const pushPrompt = expandPromptCall(fixPrompt(item, implWithBranch, finding, true)).text
+  const noPushPrompt = expandPromptCall(fixPrompt(item, implWithBranch, finding, false)).text
   for (const marker of COMMITLINT_MARKERS) {
     assert.ok(pushPrompt.includes(marker), `pushAfterFix=true の fixPrompt に "${marker}" が含まれない`)
     assert.ok(noPushPrompt.includes(marker), `pushAfterFix=false の fixPrompt に "${marker}" が含まれない`)
@@ -513,7 +513,7 @@ const RESOLVE_MUTATION_MARKER = 'reply-resolve.sh --pr'
 test('fixPrompt: pushAfterFix=true はリモート head 反映済み前提の resolveReviewThread mutation 指示と resolvedThreadIds 報告を含む', () => {
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
   const finding = { summary: 'テスト用の指摘', unresolvedComments: [{ threadId: 'PRRT_abc123', text: '指摘テキスト' }] }
-  const prompt = fixPrompt(item, { ...impl, branch: 'fix/42-noop' }, finding, true)
+  const prompt = expandPromptCall(fixPrompt(item, { ...impl, branch: 'fix/42-noop' }, finding, true)).text
   assert.ok(prompt.includes(RESOLVE_MUTATION_MARKER), 'pushAfterFix=true の fixPrompt に reply-resolve.sh の指示がない')
   assert.ok(/reply-resolve\.sh --pr 123(?: --repo '[^']+')? --branch fix\/42-noop --allow 'PRRT_abc123' --thread-id <threadId>/.test(prompt), 'reply-resolve.sh のコマンド形が期待どおりでない')
   assert.ok(!prompt.includes('resolveReviewThread') && !prompt.includes('addPullRequestReviewThreadReply'), '生の mutation が fixPrompt に残っている')

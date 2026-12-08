@@ -668,7 +668,7 @@ worktree の中で git を呼ぶ前に、git を使わずファイルの読み�
 
 ## プロンプトの取得（`run-verified.sh --prompt`・Issue #1186）
 
-プロンプトの静的な文をスキル内の `prompts/<name>.md` へ移して生成物を縮めるための基盤。Workflow スクリプトはファイルを読めないので、エージェントが `bash '<skillDir>/scripts/run-verified.sh' --prompt <sha256> <name>` を 1 回実行して本文を読む。移した段は `implement`（新規 Implement。Issue #1187）と `monitor`（PR 監視。Issue #1188）。
+プロンプトの静的な文をスキル内の `prompts/<name>.md` へ移して生成物を縮めるための基盤。Workflow スクリプトはファイルを読めないので、エージェントが `bash '<skillDir>/scripts/run-verified.sh' --prompt <sha256> <name>` を 1 回実行して本文を読む。移した段は `implement`（新規 Implement。Issue #1187）・`monitor`（PR 監視。Issue #1188）・`fix`（レビュー指摘の修正。Issue #1189）。
 
 ### 取得の契約
 
@@ -710,6 +710,9 @@ worktree の中で git を呼ぶ前に、git を使わずファイルの読み�
 - `monitor`（Issue #1188）: 監視（`monitorPrompt`）の観測コマンドの読み方・手順 1〜7・返却を `prompts/monitor.md` へ移した。インラインに残すのは担当文・`COMMON`・権限境界の行・`MONITOR_NO_REBUTTAL_POLICY`・取得の呼び出し・再試行の付記（`MONITOR_RETRY_OBSERVE_ONLY`）。観測コマンドはすべて値の区画に置くので、再試行の nonce の書き換え（生の文字列の置換）はそのまま効く。`BLOCK_Q`・`OBSERVE_MAX_ATTEMPTS`・`OBSERVE_CHECKS_SETTLE_MAX_ATTEMPTS`・3e の「state が OPEN でなければ…」の文は本文に直書きし、`monitor-prompt-file.test.mjs` が JS 側との一致を検査する。
 - `monitor` の値の区画: 値そのもの（`pr`・`number`・`baseBranch`・`branch`・各観測コマンド `prCmd` `prWaitCmd` `checksCmd` `settleCmd` `checksWaitCmd` `requiredCmd` `threadsCmd` `threadsDetailCmd`・`apps`・`appCommands`・`appBot`）と、条件の出し分け。出し分けは 2 方式で、H はその文自体を区画に入れる（`compareStep`・`coveredNote`・`rescanNote`。条件が偽のときは空か番兵の文）、F は両方の分岐を本文に書き、区画の値（`branchOk`〔はい / いいえ〕・`autoMerge`〔はい / いいえ〕・`externalMode`〔未確定 / なし / あり〕）で読み分けさせる。条件が偽のコマンドの区画は実行しない旨の番兵の文にする（`requiredCmd`・`prCmd`）。全キーを毎回渡す。
 - `monitor` の読了トークンの照合は監視の実呼び出しの直後 1 か所（合成の conflicting ラウンドは対象外）。偽のときは failed ではなく `agent-output-missing`（blocked。次回ランが同じ PR の監視を再開する）に落とす。PR は保存済みで、failed で終えると次回ランが Recover から再実装へ流れて重複 PR を作り得るため。マージへは進まない（fail-closed）。理由には失敗の種類だけを書き、トークンの値は出さない。再試行（`agentRetryOnce`）は従来どおり出力なし・例外のときだけで、トークンの不一致では再試行しない。
+- `fix`（Issue #1189）: 修正（`fixPrompt`）の手順 0〜7・選び方 2a・push の status の読み方・対象外の記録・返却を `prompts/fix.md` へ移した。Merge（push する）と Review（push しない）は 1 ファイルに書き、本文は値 `mode`（merge / review）で読み分ける。インラインに残すのは担当文・`COMMON`・`FIX_NO_DISCUSSION_POLICY`・`fixScopePolicy`・`REVIEW_HISTORY_POLICY`・UNTRUSTED 境界（指摘内容・未解決スレッド・履歴）・取得の呼び出し。境界は呼び出し文より前に置き、値の区画には入れない（区画の囲みを含む細工で fix を止められないため）。`DELEG_RULE` の文言と `FIX_CHOICE_ROUNDS`（3）は本文に直書きし、`fix-prompt-file.test.mjs` が JS 側との一致を検査する。
+- `fix` の値の区画: 値そのもの（`number`・`pr`・`branch`・`baseBranch`・`repoOpt`・`mode`）と、ホストが作る文（`checkout`・`historyStep`・`hotNote`・`optinRun`・`optinRecord`・`commitlint`・`pushCmd`・`pushNote`・`postPush`・`resolveCmdA`・`resolveCmdB`・`returnExtra`）。未信頼の値は入れない。Review モードでは push と resolve のコマンドの区画を実コマンドではなく「実行しない」旨の番兵の文にする（Review の展開後に `pr-push.sh`・`reply-resolve.sh` の実行行が出ない）。全キーを毎回渡す。
+- `fix` の読了トークンの照合は 2 か所で、どちらも `pushed`・`routingError`・`commitFailed` を読む前に行う（未読の `pushed: false` を「修正済み・push 不要」の no-push ラウンドとして消費させないため）。Merge ループは StructuredOutput 未返却と同じ行き先（`failMergeTerminal` の blocked。PR は保存済みで、failed にすると次回ランが Recover から再実装へ流れて重複 PR を作り得る）、Review ループは無効な結果と同じ行き先（failed・`pr: 0`。PR はまだ無い）。どちらも `fixCount` を進めず、理由には失敗の種類だけを書いてトークンの値は出さない。トークンの不一致では再試行しない。
 - プロンプトは起動時のハッシュ予検査（`--verify-only`）に含めない。スキルとプロンプトの版がずれたときは、各イシューが Implement の段で失敗し（fail-closed）、連続失敗の halt で止まる。
 
 ## ハッシュ埋め込みと鮮度

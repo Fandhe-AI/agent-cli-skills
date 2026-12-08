@@ -41,8 +41,8 @@ function setup(turns, label = 'impl:#2') {
 }
 
 // 生成物が実際に出す implement の取得コマンド（skillDir は実リポジトリのスキル）
-async function promptCommand(label, name) {
-  const { calls } = await runScript({ args: { ...BASE_ARGS, skillDir: SKILL_DIR }, target: 'dist' })
+async function promptCommand(label, name, override) {
+  const { calls } = await runScript({ args: { ...BASE_ARGS, skillDir: SKILL_DIR }, target: 'dist', override })
   const raw = calls.find((c) => c.opts.label === label).rawPrompt
   const m = cmdRe(name).exec(raw)
   assert.ok(m, '取得コマンドの行が無い')
@@ -86,4 +86,17 @@ test('偽 codex: monitor（merge:#2）の取得コマンドも hook に拒否さ
   assert.equal(item.exit_code, 0)
   assert.equal(item.aggregated_output, readFileSync(join(PROMPTS_DIR, 'monitor.md'), 'utf8'))
   assert.equal(JSON.parse(r.text).promptToken, promptFileToken('monitor'))
+})
+
+test('偽 codex: fix（fix:#2）の取得コマンドも hook に拒否されず exit 0 で、出力はファイルのバイト列。読了トークンが返却に載る（Issue #1189）', async () => {
+  let n = 0
+  const cmd = await promptCommand('fix:#2', 'fix', (label) => (label === 'merge:#2' ? (n++ === 0 ? { state: 'needs-fix', summary: 'CI 失敗' } : { state: 'ready', summary: 'ok', headSha: 'a'.repeat(40) }) : undefined))
+  const t = setup([{ threadId: '11111111-1111-4111-8111-111111111111', toolCalls: [cmd], run: true, message: '{"promptToken":"{{lastToken}}"}' }], 'fix:#2')
+  const r = await t.adapter.run(t.req)
+  const item = readFileSync(join(t.runDir, 'agents', 'a1', 'events-t1.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+    .find((e) => e.type === 'item.completed' && e.item.type === 'command_execution').item
+  assert.equal(item.status, 'completed', 'hook が取得コマンドを拒否した')
+  assert.equal(item.exit_code, 0)
+  assert.equal(item.aggregated_output, readFileSync(join(PROMPTS_DIR, 'fix.md'), 'utf8'))
+  assert.equal(JSON.parse(r.text).promptToken, promptFileToken('fix'))
 })

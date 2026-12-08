@@ -84,7 +84,7 @@ test('prCreatePrompt: 手順 0（prepare）は push（手順 1）より前にあ
 
 test('fixPrompt(pushAfterFix: true): 手順 1 の prepare が修正作業（手順 2）より前にあり、失敗は commitFailed: true で終端する', () => {
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
-  const prompt = fixPrompt(item, impl, finding, true)
+  const prompt = expandPromptCall(fixPrompt(item, impl, finding, true)).text
   const prepareIdx = prompt.indexOf('--mode prepare --origin fix')
   const fixWorkIdx = prompt.indexOf('2. 指摘を重要度を問わずすべて修正する')
   const pushIdx = prompt.indexOf('--mode push --origin fix')
@@ -99,7 +99,7 @@ test('fixPrompt(pushAfterFix: true): 手順 1 の prepare が修正作業（手�
 
 test('fixPrompt(pushAfterFix: true): base 取り込みだけの HEAD でも push を省略しない。pushed: true は status が pushed のときだけで、noop・race・unverified・push-failed では resolve しない', () => {
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
-  const prompt = fixPrompt(item, impl, { summary: 'mergeable: CONFLICTING（実測値）。base 取り込みとコンフリクト解消が必要。', unresolvedComments: [] }, true)
+  const prompt = expandPromptCall(fixPrompt(item, impl, { summary: 'mergeable: CONFLICTING（実測値）。base 取り込みとコンフリクト解消が必要。', unresolvedComments: [] }, true)).text
   assert.ok(prompt.includes('base 取り込みだけの HEAD でも必ず実行する'), 'push を省略しない旨がない（省略すると detached HEAD の解消作業が worktree 破棄で失われる）')
   assert.ok(prompt.includes('status が pushed・pushed-rewritten のときだけ pushed: true'))
   for (const s of ['noop は pushed: false', 'race は pushed: false', 'unverified・push-failed は pushed: false']) assert.ok(prompt.includes(s), s)
@@ -110,7 +110,7 @@ test('fixPrompt(pushAfterFix: true): base 取り込みだけの HEAD でも push
 
 test('fixPrompt(pushAfterFix: false): push 行も必須 base merge ゲートの文言も含まない（既存契約の維持）', () => {
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
-  const prompt = fixPrompt(item, impl, finding, false)
+  const prompt = expandPromptCall(fixPrompt(item, impl, finding, false)).text
   assert.ok(!prompt.includes('pr-push.sh'), 'push しない Review ループにスクリプト呼び出しが混入している')
   assert.ok(!prompt.includes('git push origin HEAD:refs/heads/'), 'push しない Review ループに push 指示が混入している')
   assert.ok(!prompt.includes('push 前 base 最新化ゲート（必須'), 'push しない Review ループに push 前必須ゲートの文言が混入している')
@@ -179,7 +179,7 @@ test('base merge の subject は固定 chore ではなく commitlint 設定か�
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
   for (const [label, prompt, failToken] of [
     ['prCreatePrompt', prCreatePrompt(item, impl, []), 'prNumber: 0'],
-    ['fixPrompt', fixPrompt(item, impl, finding, true), 'pushed: false'],
+    ['fixPrompt', expandPromptCall(fixPrompt(item, impl, finding, true)).text, 'pushed: false'],
   ]) {
     assert.ok(!prompt.includes('-m "chore:'), `${label}: 固定 subject の -m "chore: が残っている`)
     const lintIdx = prompt.indexOf('対象リポの commitlint 設定')
@@ -200,7 +200,7 @@ test('base merge 分岐 conflict の解消後コミットが hook に拒否さ�
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
   for (const [label, prompt] of [
     ['prCreatePrompt', prCreatePrompt(item, impl, [])],
-    ['fixPrompt', fixPrompt(item, impl, finding, true)],
+    ['fixPrompt', expandPromptCall(fixPrompt(item, impl, finding, true)).text],
   ]) {
     const commitIdx = prompt.indexOf('git commit -F <そのファイル> で確定する')
     assert.ok(commitIdx >= 0, `${label}: 解消後の git commit -F の指示がない`)
@@ -216,7 +216,7 @@ test('base merge の subject 決定は候補外 type-enum と scope-enum 無し�
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
   for (const [label, prompt] of [
     ['prCreatePrompt', prCreatePrompt(item, impl, [])],
-    ['fixPrompt', fixPrompt(item, impl, finding, true)],
+    ['fixPrompt', expandPromptCall(fixPrompt(item, impl, finding, true)).text],
   ]) {
     const lintIdx = prompt.indexOf('対象リポの commitlint 設定')
     assert.ok(lintIdx >= 0, `${label}: commitlint 読み取り指示がない`)
@@ -233,7 +233,7 @@ test('base merge の subject は安全文字集合で検証し、ファイル経
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
   for (const [label, prompt] of [
     ['prCreatePrompt', prCreatePrompt(item, impl, [])],
-    ['fixPrompt', fixPrompt(item, impl, finding, true)],
+    ['fixPrompt', expandPromptCall(fixPrompt(item, impl, finding, true)).text],
   ]) {
     const lintIdx = prompt.indexOf('対象リポの commitlint 設定')
     assert.ok(lintIdx >= 0, `${label}: commitlint 読み取り指示がない`)
@@ -251,7 +251,7 @@ test('fixPrompt(pushAfterFix: true): base fetch 失敗・base merge の失敗返
   // 「コミット失敗」と「修正済みで push 不要」を区別する。base merge の失敗が pushed: false のみで返ると no-push ラウンドとして消費され
   // fail-closed 終端を通らない。
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
-  const prompt = fixPrompt(item, impl, finding, true)
+  const prompt = expandPromptCall(fixPrompt(item, impl, finding, true)).text
   const failIdx = prompt.indexOf('を理由として pushed: false・commitFailed: true・routingError なしで返す')
   assert.ok(failIdx >= 0, 'base 取り込みの失敗返却に commitFailed: true がない')
   assert.ok(prompt.includes('ホストは commitFailed で失敗終端する'), 'commitFailed でホストが失敗終端する旨がない')

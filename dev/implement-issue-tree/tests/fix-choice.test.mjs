@@ -7,11 +7,14 @@
 // 保証しないこと: ホストは選び方を検証しない（モデルの判断）。件数は monitor が申告した path から数えた助言値。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { definitionPart, importDefinitions } from './lib/stub-run.mjs'
+import { expandPromptCall, withoutModeSection, PROMPTS_DIR } from './lib/prompt-expand.mjs'
 
 const m = await importDefinitions(
   ['isHistoryPath', 'reviewHistoryLines', 'PATH_ROUNDS_MAX', 'REVIEW_HISTORY_EXCERPT', 'REVIEW_HISTORY_SHOWN', 'REVIEW_HISTORY_TOTAL', 'PATH_ROUNDS_SHOWN',
-    'REVIEW_HISTORY_POLICY', 'FIX_NO_DISCUSSION_POLICY', 'FIX_CHOICE_ROUNDS', 'fixChoiceLines', 'fixPrompt', 'ensureBoundaryNonceSeed'],
+    'REVIEW_HISTORY_POLICY', 'FIX_NO_DISCUSSION_POLICY', 'FIX_CHOICE_ROUNDS', 'fixHotNote', 'fixPrompt', 'ensureBoundaryNonceSeed'],
   'fix-choice',
 )
 
@@ -23,7 +26,7 @@ const rc = (...rounds) => ({ history: [], pathRounds: rounds.map((r, i) => ({ pa
 async function prompt(push, ctx) {
   globalThis.agent = async () => ({ seedHex: 'b'.repeat(64) })
   await m.ensureBoundaryNonceSeed()
-  return m.fixPrompt(item, impl, finding, push, [], ctx)
+  return expandPromptCall(m.fixPrompt(item, impl, finding, push, [], ctx)).text
 }
 const END = '_END（'
 const STEP2 = '2. 指摘を重要度を問わずすべて修正する'
@@ -85,20 +88,31 @@ test('既存の禁止文言が巡の数 3 以上のプロンプトにも残る',
 })
 
 test('Review ループ（push しない）には選び方も案内も出ない', async () => {
-  const out = await prompt(false, rc(3))
+  const out = withoutModeSection(await prompt(false, rc(3)), 'merge')
   assert.ok(out.includes(STEP2))
   for (const s of ['選び方 1', '選び方 3', '2a.', '3 以上の箇所が']) assert.ok(!out.includes(s), s)
 })
 
-test('選び方の節に開発側の issue 番号が入らず、fixChoiceLines は決定的', () => {
+test('選び方の節に開発側の issue 番号が入らず、fixHotNote は決定的で、0 件と不正値は番兵', () => {
   for (const n of [0, 2]) {
-    const lines = m.fixChoiceLines(n)
-    assert.doesNotMatch(lines.join('\n'), /#\d+/)
-    assert.deepEqual(lines, m.fixChoiceLines(n))
+    const line = m.fixHotNote(n)
+    assert.doesNotMatch(line, /#\d+/)
+    assert.equal(line, m.fixHotNote(n))
   }
+  for (const n of [0, -1, 1.5, NaN, '3', undefined]) assert.equal(m.fixHotNote(n), '（なし）')
+  assert.match(m.fixHotNote(2), /2 件/)
+  assert.doesNotMatch(readFileSync(join(PROMPTS_DIR, 'fix.md'), 'utf8'), /#\d+/)
 })
 
-test('配線: fixChoiceLines の呼び出しは fixPrompt の中に 1 回だけで pushAfterFix に守られている', () => {
-  assert.equal(definitionPart.split('fixChoiceLines(').length - 1, 2, '定義 1 + 呼び出し 1')
-  assert.match(definitionPart, /\.\.\.\(pushAfterFix \? fixChoiceLines\(/)
+test('prompts/fix.md の「3 巡」「3 以上」は FIX_CHOICE_ROUNDS と一致する', () => {
+  const md = readFileSync(join(PROMPTS_DIR, 'fix.md'), 'utf8')
+  assert.equal(m.FIX_CHOICE_ROUNDS, 3)
+  assert.ok(md.includes(`が ${m.FIX_CHOICE_ROUNDS} 以上の箇所`) && md.includes(`同じ箇所で ${m.FIX_CHOICE_ROUNDS} 巡に達した`))
+  assert.ok(m.fixHotNote(1).includes(`${m.FIX_CHOICE_ROUNDS} 以上の箇所`))
+})
+
+test('配線: fixHotNote の呼び出しは fixPrompt の中に 1 回だけで、件数は pushAfterFix に守られている', () => {
+  assert.equal(definitionPart.split('fixHotNote(').length - 1, 2, '定義 1 + 呼び出し 1')
+  assert.match(definitionPart, /const hotCount = pushAfterFix \? /)
+  assert.match(definitionPart, /hotNote: fixHotNote\(hotCount\)/)
 })
