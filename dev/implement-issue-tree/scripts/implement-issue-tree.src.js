@@ -995,6 +995,7 @@ const maxResidualWorktreeBytes = parseMaxResidualWorktreeBytes(
 // 残置 worktree 総数の上限。使い捨て worktree は削除しない設計のため、残置総数が上限超過なら新規着手を止めて手動介入を促す（削除は一切行わない fail-closed ゲート）。
 const maxResidualWorktrees = parseMaxResidualWorktrees(
   argOf('maxResidualWorktrees'),
+  maxResidualWorktreeBytes === 0,
 )
 // レビュースレッドの resolve 方針（Issue #119）: resolve は Merge ループの fix（pushAfterFix=true）のみ。前提は対象修正のリモート head 反映済み（push 成功直後 or fetch + merge-base 実測）。自分が修正対応した sanitizeThreadId 検証済みスレッド限定。他エージェント・push 前 fix は resolve しない。out-of-scope は記録のみ（最終レポートで人間が判断）。
 
@@ -1460,12 +1461,15 @@ function assertInt(val, label) {
   return val
 }
 
-// args.maxResidualWorktrees の検証・数値化（Issue #142。fail-closed 閾値）。未指定 → 既定、0 → 上限なし、正の整数 → その値、他 → throw。 assertInt は 0 を弾くため流用できず専用検証をここに置く。
-function parseMaxResidualWorktrees(raw) {
-  if (raw == null) return DEFAULT_MAX_RESIDUAL_WORKTREES
+// args.maxResidualWorktrees の検証・数値化（Issue #142。fail-closed 閾値）。未指定 → 既定（バイト軸が 0 のときは throw し明示を求める）、0 → 上限なし、正の整数 → その値、他 → throw。 assertInt は 0 を弾くため流用できず専用検証をここに置く。
+function parseMaxResidualWorktrees(raw, bytesAxisDisabled) {
+  if (raw == null) {
+    if (bytesAxisDisabled) throw new Error('maxResidualWorktreeBytes: 0 では maxResidualWorktrees を明示すること')
+    return DEFAULT_MAX_RESIDUAL_WORKTREES
+  }
   if (typeof raw !== 'number' || !isInt(raw) || raw < 0) {
     throw new Error(
-      `args.maxResidualWorktrees は 0 以上の整数で指定すること（0 は上限なし。既定は ${DEFAULT_MAX_RESIDUAL_WORKTREES}）: ${String(raw).slice(0, 50)}`,
+      `args.maxResidualWorktrees は 0 以上の整数で指定すること（0 は上限なし）: ${String(raw).slice(0, 50)}`,
     )
   }
   return raw

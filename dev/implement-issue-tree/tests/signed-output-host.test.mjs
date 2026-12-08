@@ -491,7 +491,7 @@ test('起動時: dryRun でないランは、既定でもバイト軸オプト�
 })
 
 test('起動時: skillDir の形式不正は、他の引数より先に起動時エラーになる（dryRun・バイト軸オプトアウトでも）', async () => {
-  for (const extra of [{}, { dryRun: true }, { maxResidualWorktreeBytes: 0 }]) {
+  for (const extra of [{}, { dryRun: true }, { maxResidualWorktreeBytes: 0, maxResidualWorktrees: 0 }]) {
     const { error, calls } = await runDriver({ parent: 1, skillDir: 'relative/dir', ...extra })
     assert.ok(error && /args\.skillDir にはスキルディレクトリ/.test(error.message), JSON.stringify(extra))
     assert.deepEqual(calls, [])

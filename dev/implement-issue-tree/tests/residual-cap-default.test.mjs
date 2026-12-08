@@ -89,39 +89,46 @@ test('負値・非整数・文字列・NaN は fail-closed で throw する（�
   assert.throws(() => parseMaxResidualWorktrees(NaN))
 })
 
-// --- バイト軸を 0 にしても件数軸の既定は 100 のまま（旧既定 20 への引き下げは廃止）---
+// --- バイト軸 0 かつ件数未指定は起動時エラー（旧既定 20 への引き下げは廃止・Issue #1184）---
 
-test('旧既定 20 への引き下げの経路（LEGACY_DEFAULT_MAX_RESIDUAL_WORKTREES・bytesAxisDisabled）が src に残っていない', () => {
+test('旧既定 20 の定数（LEGACY_DEFAULT_MAX_RESIDUAL_WORKTREES）が src に残っていない', () => {
   assert.doesNotMatch(source, /LEGACY_DEFAULT_MAX_RESIDUAL_WORKTREES/)
-  assert.doesNotMatch(source, /bytesAxisDisabled/)
 })
 
-test('parseMaxResidualWorktrees は引数 1 つで、余分な引数を足しても未指定・null は 100 を返す', () => {
-  assert.equal(parseMaxResidualWorktrees.length, 1)
-  assert.equal(parseMaxResidualWorktrees(undefined, true), DEFAULT_MAX_RESIDUAL_WORKTREES)
-  assert.equal(parseMaxResidualWorktrees(null, true), DEFAULT_MAX_RESIDUAL_WORKTREES)
+test('parseMaxResidualWorktrees: バイト軸が有効なら未指定・null は 100', () => {
+  assert.equal(parseMaxResidualWorktrees(undefined, false), DEFAULT_MAX_RESIDUAL_WORKTREES)
+  assert.equal(parseMaxResidualWorktrees(null, false), DEFAULT_MAX_RESIDUAL_WORKTREES)
+  assert.equal(parseMaxResidualWorktrees(undefined), DEFAULT_MAX_RESIDUAL_WORKTREES)
 })
 
-test('呼び出し側は maxResidualWorktrees だけを渡す（バイト軸の値を渡さない）', () => {
-  assert.match(source, /parseMaxResidualWorktrees\(\s*argOf\('maxResidualWorktrees'\),?\s*\)/)
+test('parseMaxResidualWorktrees: バイト軸 0 かつ未指定・null は throw（明示を求める）', () => {
+  assert.throws(() => parseMaxResidualWorktrees(undefined, true), /maxResidualWorktrees.*明示/)
+  assert.throws(() => parseMaxResidualWorktrees(null, true), /maxResidualWorktrees.*明示/)
 })
 
-test('明示指定した値は余分な引数があっても上書きされない', () => {
+test('parseMaxResidualWorktrees: バイト軸 0 でも明示した値はそのまま（0 は件数軸も無効）', () => {
   assert.equal(parseMaxResidualWorktrees(5, true), 5)
   assert.equal(parseMaxResidualWorktrees(0, true), 0)
 })
 
-test('結合: maxResidualWorktreeBytes: 0 で maxResidualWorktrees 省略なら件数上限は 100', async () => {
-  const { maxResidualWorktrees: _omit, ...rest } = BASE_ARGS
-  const { result } = await runScript({ args: rest })
-  assert.equal(result.residualWorktrees.limit, 100)
-  assert.equal(result.residualWorktrees.bytesLimit, 0)
-  assert.equal(result.residualWorktrees.suppressed, false)
+test('呼び出し側はバイト軸が 0 かどうかを渡す', () => {
+  assert.match(source, /parseMaxResidualWorktrees\(\s*argOf\('maxResidualWorktrees'\),\s*maxResidualWorktreeBytes === 0,?\s*\)/)
 })
 
-test('結合: 同条件で maxResidualWorktrees: 7 を明示すればその値になる', async () => {
+test('結合: maxResidualWorktreeBytes: 0 で maxResidualWorktrees 省略なら起動時エラーで止まる', async () => {
+  const { maxResidualWorktrees: _omit, ...rest } = BASE_ARGS
+  await assert.rejects(runScript({ args: rest }), /maxResidualWorktrees.*明示/)
+})
+
+test('結合: maxResidualWorktreeBytes: 0 で maxResidualWorktrees: 7 を明示すればその値になる', async () => {
   const { result } = await runScript({ args: { ...BASE_ARGS, maxResidualWorktrees: 7 } })
   assert.equal(result.residualWorktrees.limit, 7)
+})
+
+test('結合: バイト軸が有効で maxResidualWorktrees 省略なら件数上限は 100', async () => {
+  const { maxResidualWorktrees: _omit, maxResidualWorktreeBytes: _b, ...rest } = BASE_ARGS
+  const { result } = await runScript({ args: rest })
+  assert.equal(result.residualWorktrees.limit, 100)
 })
 
 test('EPHEMERAL_RESERVE_PER_NEW_START は EPHEMERAL_KIND_MAX の合計から導出され 9 のまま不変（base-merge 追加後・Issue #441/PR #443）', () => {

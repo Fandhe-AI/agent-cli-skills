@@ -995,6 +995,7 @@ SV('maxResidualWorktreeBytes'),
 
 const pM=B6(
 SV('maxResidualWorktrees'),
+Co===0,
 )
 
 
@@ -1461,11 +1462,14 @@ return a
 }
 
 
-function B6(a){
-if(a==null)return LC
+function B6(a,b){
+if(a==null){
+if(b)throw new Error('maxResidualWorktreeBytes: 0 では maxResidualWorktrees を明示すること')
+return LC
+}
 if(typeof a!=='number'|| !M1(a)||a<0){
 throw new Error(
-`args.maxResidualWorktrees は 0 以上の整数で指定すること（0 は上限なし。既定は ${LC}）: ${String(a).slice(0, 50)}`,
+`args.maxResidualWorktrees は 0 以上の整数で指定すること（0 は上限なし）: ${String(a).slice(0, 50)}`,
 )
 }
 return a
