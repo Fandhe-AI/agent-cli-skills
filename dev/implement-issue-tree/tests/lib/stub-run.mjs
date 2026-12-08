@@ -26,7 +26,7 @@ const DRIVER_MARKER = ['__IMPLEMENT', 'ISSUE', 'TREE', 'DRIVER', 'START__'].join
 export const source = readFileSync(SCRIPT_PATH, 'utf8')
 // プロンプトの目印だけを埋める（@@SCRIPT_SHA256 は従来どおり残す）。prompts/ が空の間は恒等
 const embeddedSource = embedPromptHashes(source, PROMPTS_DIR)
-const markerIndex = source.indexOf(DRIVER_MARKER)
+const markerIndex = embeddedSource.indexOf(DRIVER_MARKER)
 if (markerIndex < 0) throw new Error(`テスト境界マーカー ${DRIVER_MARKER} が実装スクリプトに存在しない`)
 export const definitionPart = embeddedSource.slice(0, embeddedSource.lastIndexOf('\n', markerIndex))
 export const driverPart = embeddedSource.slice(markerIndex)

@@ -813,10 +813,10 @@ function loadPromptFiles(promptsDir) {
   try {
     entries = readdirSync(promptsDir)
   } catch (e) {
-    if (e.code === 'ENOENT') return {}
+    if (e.code === 'ENOENT') return Object.create(null)
     throw e
   }
-  const out = {}
+  const out = Object.create(null)
   for (const f of entries.sort()) {
     const m = PROMPT_FILE_RE.exec(f)
     if (!m || f.length > 64) throw new Error(`prompts/ に置けない名前: ${f}（英小文字・数字・ハイフンの .md だけ。64 文字以下）`)
@@ -833,8 +833,11 @@ function loadPromptFiles(promptsDir) {
     }
     const idx = text.endsWith('\n') ? text.lastIndexOf('\n', text.length - 2) + 1 : -1
     const tm = idx < 0 ? null : PROMPT_TOKEN_LINE_RE.exec(text.slice(idx, -1))
-    const want = promptToken(idx < 0 ? '' : text.slice(0, idx))
-    if (!tm) throw new Error(`prompts/${f} の最終行が読了トークン行でない（期待: 読了トークン（promptToken に返す値）: ${want} と改行 1 つで終える）`)
+    if (!tm) {
+      const whole = promptToken(text.endsWith('\n') ? text : `${text}\n`) // 追記すると本文になるファイル全体（末尾に改行を補う）
+      throw new Error(`prompts/${f} の最終行が読了トークン行でない（期待: 読了トークン（promptToken に返す値）: ${whole} と改行 1 つで終える）`)
+    }
+    const want = promptToken(text.slice(0, idx))
     if (tm[1] !== want) throw new Error(`prompts/${f} のトークンが本文と合わない（期待値: ${want}）`)
     out[m[1]] = { sha256: createHash('sha256').update(buf).digest('hex'), token: want }
   }
@@ -852,7 +855,7 @@ export function embedPromptHashes(src, promptsDir) {
   for (const m of src.matchAll(PROMPT_HASH_PLACEHOLDER_RE)) refs[m[1]].add(m[2])
   const names = new Set([...Object.keys(files), ...refs.SHA256, ...refs.TOKEN])
   for (const n of names) {
-    if (!(n in files)) throw new Error(`プロンプト ${n} の参照があるがファイルが無い（prompts/${n}.md）`)
+    if (!Object.hasOwn(files, n)) throw new Error(`プロンプト ${n} の参照があるがファイルが無い（prompts/${n}.md）`)
     if (!refs.SHA256.has(n) || !refs.TOKEN.has(n)) throw new Error(`プロンプト ${n} の SHA256 と TOKEN の目印が揃っていない（未参照のファイルを含む）`)
   }
   const out = src.replace(PROMPT_HASH_PLACEHOLDER_RE, (_m, kind, name) => (kind === 'SHA256' ? files[name].sha256 : files[name].token))
