@@ -511,10 +511,7 @@ const b=[]
 for(const v of a){
 let a
 const c=[]
-if(we(v)){
-
-a=v
-}else if(v&&typeof v==='object'&& !Array.isArray(v)){
+if(v&&typeof v==='object'&& !Array.isArray(v)){
 a=v.app
 
 if(v.context!==undefined&&v.contexts!==undefined){
@@ -534,7 +531,7 @@ throw new Error(`args.externalChecks の context が required status check の c
 if(!c.includes(a))c.push(a)
 }
 }else{
-throw new Error('args.externalChecks の要素は {"app": "<slug>", "context": "<required check context>"} 形式（旧形式の slug 文字列も可）で指定すること')
+throw new Error('args.externalChecks の要素は {"app": "<slug>", "context": "<required check context>"} 形式で指定すること')
 }
 
 if(!we(a)|| !I3.test(a)){
@@ -7207,7 +7204,7 @@ const DN=
 +`（直近 3 件の merged PR による観測結果は参考値: ${QI}。観測は取りこぼしうるため、検出の有無いずれも構成の確定情報にはならない）。args に外部チェックを明示して再実行すること（例: {"parent": ${_0}, "externalChecks": [{"app": "sonarcloud", "context": "SonarCloud Code Analysis"}]}。外部チェックを使用しないリポジトリでは {"parent": ${_0}, "externalChecks": []}）`
 
 const qQ=
-'外部チェック App の信頼済み check context が args.externalChecks で宣言されていないため自動マージを停止した（slug のみの旧形式は fail-closed。同じ GitHub App が複数の check-run context を生成し得るため、App ID だけの照合では対象レビュー用チェックとは別の無関係な context の required 化でも G0 を通過してしまう）'
+'外部チェック App の信頼済み check context が args.externalChecks で宣言されていないため自動マージを停止した（context 未宣言は fail-closed。同じ GitHub App が複数の check-run context を生成し得るため、App ID だけの照合では対象レビュー用チェックとは別の無関係な context の required 化でも G0 を通過してしまう）'
 +`。args.externalChecks を {"app": "<slug>", "context": "<required status check の context>"} 形式で宣言して再実行すること（例: {"parent": ${_0}, "externalChecks": [{"app": "sonarcloud", "context": "SonarCloud Code Analysis"}]}）`
 if(Q7!==undefined){
 log(
@@ -9099,7 +9096,7 @@ const j=n==='ready'&& !(Gx&&Tm&&mu)
 if(j){
 const b=[
 ...(!Tm?['外部チェック構成が未確定']:[]),
-...(Tm&& !mu?['外部チェック App の信頼済み check context が未宣言（slug のみの旧形式）']:[]),
+...(Tm&& !mu?['外部チェック App の信頼済み check context が未宣言']:[]),
 ...(!Gx?['自動マージが無効（args.autoMerge が true でない）']:[]),
 ].join('・')
 BV(a,`${b}のため新規マージは行わない。PR がマージ済みの場合のクローズ回復のみ試行する`)

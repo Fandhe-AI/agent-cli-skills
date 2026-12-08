@@ -104,13 +104,13 @@ test('detect:external-checks: 未指定なら起動し、停止理由の文言�
 })
 
 test('detect:external-checks: externalChecks を明示（[] を含む）したランでは起動しない。返却値・ログは未観測の形', async () => {
-  for (const externalChecks of [[], [{ app: 'example-app', context: 'Example Review' }], ['codecov']]) {
+  for (const externalChecks of [[], [{ app: 'example-app', context: 'Example Review' }], [{ app: 'codecov' }]]) {
     const name = JSON.stringify(externalChecks)
     const { result, calls, logs } = await runScript({ args: ARGS({ externalChecks }), override: exampleAppObserved })
     assert.equal(detectCalls(calls), 0, name)
     assert.deepEqual(result.externalChecksObserved, [], name)
     assert.equal(result.externalChecksConfirmed, true, name)
-    assert.deepEqual(result.externalChecks, externalChecks.map((e) => e.app ?? e), name)
+    assert.deepEqual(result.externalChecks, externalChecks.map((e) => e.app), name)
     assert.ok(!logs.some((m) => m.includes('観測を採用しない') || m.includes('観測結果は参考値')), name)
     assert.ok(logs.some((m) => m.includes(externalChecks.length ? '外部チェック（args.externalChecks）: ' : '外部チェックなし（args.externalChecks: []）')), name)
   }
