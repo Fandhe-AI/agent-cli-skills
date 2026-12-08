@@ -14,6 +14,7 @@ import { trackTmp } from './lib/tmp-track.mjs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { expandPromptCall } from './lib/prompt-expand.mjs'
 
 const SCRIPT_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -116,7 +117,7 @@ test('fixPrompt(pushAfterFix: false): push 行も必須 base merge ゲートの�
 })
 
 test('monitorPrompt: 手順 1 の取得フィールドに mergeable が含まれる', () => {
-  const prompt = monitorPrompt(item, impl, [], true, true)
+  const prompt = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   // #603 第 2 弾: 手順 1 の gh pr view は observe-pr.sh --mode pr へ移った。--json の項目（state,headRefOid,mergeable,…）と語彙の
   // 検証は observe-pr.test.mjs の 'pr:' テスト群が固定する。ここでは手順 1 がスクリプトの mergeable を読むことを固定する。
   const idx1 = prompt.indexOf('\n1. ')
@@ -126,7 +127,7 @@ test('monitorPrompt: 手順 1 の取得フィールドに mergeable が含まれ
 })
 
 test('monitorPrompt: CONFLICTING を検出したら state: OPEN 限定で conflicting へルーティングし、UNKNOWN を CONFLICTING と扱わない', () => {
-  const prompt = monitorPrompt(item, impl, [], true, true)
+  const prompt = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   assert.ok(prompt.includes('CONFLICTING'), 'CONFLICTING 判定の記述がない')
   assert.ok(prompt.includes('state が OPEN の場合のみ判定する'), 'OPEN 限定の判定条件がない（MERGED/CLOSED との混線防止）')
   // Issue #441: CONFLICTING は品質問題ではないため fix 予算を消費しない conflicting へ回す
@@ -139,7 +140,7 @@ test('monitorPrompt: CONFLICTING を検出したら state: OPEN 限定で confli
 })
 
 test('monitorPrompt: 手順 3e（チェック総数 0 件）が blocked へ進む前に mergeable を再確認する', () => {
-  const prompt = monitorPrompt(item, impl, [], true, true)
+  const prompt = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const idxE = prompt.indexOf('チェック総数が 0 件の場合は green とみなさず')
   assert.ok(idxE >= 0, '手順 3e の記述が見つからない')
   const sectionE = prompt.slice(idxE, idxE + 3200)
@@ -152,7 +153,7 @@ test('monitorPrompt: 手順 3e の待機前・待機後の各再取得で state 
   // 再取得で MERGED / CLOSED になっていても「CONFLICTING でなければ blocked/quality」に落ちていた。
   // 各再取得の直後（待機・blocked 結論より前）に MERGED → ready / CLOSED → unrecoverable の
   // 分岐が現れることを位置関係で固定する。
-  const prompt = monitorPrompt(item, impl, [], true, false)
+  const prompt = expandPromptCall(monitorPrompt(item, impl, [], true, false)).text
   const idxE = prompt.indexOf('チェック総数が 0 件の場合は green とみなさず')
   assert.ok(idxE >= 0, '手順 3e の記述が見つからない')
   const sectionE = prompt.slice(idxE, idxE + 3200)
@@ -268,7 +269,7 @@ test('monitorPrompt: 手順 1c の UNKNOWN リトライ途中で CONFLICTING に
   // ケースの needs-fix 経路が欠落していた（3e には明示があり「1c と同じ扱い」の相互参照とも
   // 食い違う）。作成直後に base が動く並列ランでコンフリクト検出が遅れたり通常フローへ落ちる
   // 余地を塞ぎ、1c / 3e の文言整合を固定する。
-  const prompt = monitorPrompt(item, impl, [], true, true)
+  const prompt = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const idx1c = prompt.indexOf('1c. state が OPEN の場合のみ判定する')
   assert.ok(idx1c >= 0, '手順 1c の記述が見つからない')
   // 手順 1c の範囲は次の手順（2.）の直前まで。1c 内の文言だけを検査する（手順 2 の冒頭は
@@ -292,7 +293,7 @@ test('monitorPrompt: 手順 3e は 10 分待機の後にも mergeable を再判�
   // mergeable 確認では、待機中に兄弟 PR のマージで CONFLICTING へ変化したケースが blocked へ
   // 落ちて Issue #435 の needs-fix 経路に乗らない。待機後の再判定指示が blocked 結論より前に
   // 現れることを位置関係で固定する。
-  const prompt = monitorPrompt(item, impl, [], true, true)
+  const prompt = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const idxE = prompt.indexOf('チェック総数が 0 件の場合は green とみなさず')
   assert.ok(idxE >= 0, '手順 3e の記述が見つからない')
   const sectionE = prompt.slice(idxE, idxE + 3200)
@@ -316,7 +317,7 @@ test('monitorPrompt: 手順 3e の UNKNOWN リトライ途中で CONFLICTING に
   // UNKNOWN リトライ分岐に「途中で CONFLICTING に確定した場合」の終端動作が未規定だと、この
   // 修正が狙う経路そのもの（兄弟 PR マージ直後の base 移動）が needs-fix に乗らず blocked /
   // stall し得る。リトライ分岐内に CONFLICTING 確定 → needs-fix の明記があることを固定する。
-  const prompt = monitorPrompt(item, impl, [], true, true)
+  const prompt = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const idxE = prompt.indexOf('チェック総数が 0 件の場合は green とみなさず')
   assert.ok(idxE >= 0, '手順 3e の記述が見つからない')
   const sectionE = prompt.slice(idxE, idxE + 3200)

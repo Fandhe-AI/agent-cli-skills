@@ -534,7 +534,7 @@ test('fixPrompt: pushAfterFix=false（Review ループ）は resolveReviewThread
 })
 
 test('monitorPrompt / mergeExecutePrompt / mergeVerifyPrompt は resolve 実行指示を含まない（実行主体は fix のみ）', () => {
-  const monitor = monitorPrompt(item, impl, [], true, true)
+  const monitor = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const execAllow = mergeExecutePrompt(item, impl, true, [{ app: 'example-app', contexts: ['Example Review'] }])
   const execRecover = mergeExecutePrompt(item, impl, false, [])
   const verify = mergeVerifyPrompt(item, impl)

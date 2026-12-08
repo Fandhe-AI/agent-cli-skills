@@ -18,6 +18,7 @@ import { trackTmp } from './lib/tmp-track.mjs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { expandPromptCall } from './lib/prompt-expand.mjs'
 
 const SCRIPT_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -180,7 +181,7 @@ test('チェック総数の取得は組み立てさせず、取得失敗を 0 �
 // 件数の合計）と取得失敗の扱い（片方でも失敗なら err=1 で 0 件に倒さない）は、スクリプトを実際に走らせる observe-pr.test.mjs
 // の 'checks:' テスト群が固定する。ここではプロンプトが総数をそのスクリプトから読み、取得失敗を 0 件扱いにしないことだけを固定する。
 test('monitorPrompt: チェック総数は observe-pr.sh の checks（check-run + commit status の合計）から読み、取得失敗を 0 件扱いにしない（PR #480）', () => {
-  const prompt = monitorPrompt(item, impl, [], true, true)
+  const prompt = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const idx2 = prompt.indexOf('\n2. ')
   const section2 = prompt.slice(idx2, prompt.indexOf('\n3. ', idx2))
   assert.ok(section2.includes('observe-pr.sh --nonce'), '手順 2 が観測スクリプトを実行していない')
@@ -200,7 +201,7 @@ test('チェック総数の取得失敗を 0 件扱いにしない（PR #480 cod
 })
 
 test('monitorPrompt: 取得失敗時は checksTotal を省略し、手順 3 の完了待ちへ進む（0 件直行させない）', () => {
-  const prompt = monitorPrompt(item, impl, [], true, true)
+  const prompt = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const idx2 = prompt.indexOf('\n2. ')
   const section2 = prompt.slice(idx2, prompt.indexOf('\n3. ', idx2))
   assert.ok(
@@ -251,7 +252,7 @@ test('normalizePushMergeable: enum 完全一致のみ受理し、それ以外は
 // ---------------------------------------------------------------------------
 
 test('monitorPrompt: 手順 2 は完了待ち（手順 3）の前に check-run 総数を取得し、0 件なら手順 3e へ直行する', () => {
-  const prompt = monitorPrompt(item, impl, [], true, true)
+  const prompt = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const idx2 = prompt.indexOf('\n2. ')
   assert.ok(idx2 >= 0, '手順 2 が見つからない')
   const idx3 = prompt.indexOf('\n3. ', idx2)
@@ -271,7 +272,7 @@ test('monitorPrompt: 手順 2 は完了待ち（手順 3）の前に check-run �
 test('monitorPrompt: 完了待ちの上限（exhausted）は総数 1 件以上の timeout に限り、0 件は timeout にせず手順 3e へ倒す', () => {
   // 第 8 弾: 旧「--watch の再実行枯渇時は手順 3 の総数確認へ進む」は、完了待ちが exhausted になった場合に件数で状態を確定する形へ移った。
   // exhausted は headSha を持つ（pending が残ったまま上限）ときだけ状態 1 で timeout、headSha が空なら取得不能（状態 3）。
-  const prompt = monitorPrompt(item, impl, [], true, true)
+  const prompt = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const idx3 = prompt.indexOf('\n3. ')
   const section3 = prompt.slice(idx3, prompt.indexOf('   c. ', idx3))
   assert.ok(section3.includes('exhausted（headSha あり = pending が残ったまま待機上限）'), 'exhausted の扱い（状態 1 → timeout）が明記されていない')
@@ -280,7 +281,7 @@ test('monitorPrompt: 完了待ちの上限（exhausted）は総数 1 件以上�
 })
 
 test('monitorPrompt: 手順 7 の timeout はチェック 1 件以上の pending 限定で、0 件は手順 3e へ倒す', () => {
-  const prompt = monitorPrompt(item, impl, [], true, true)
+  const prompt = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const idx7 = prompt.indexOf('\n7. ')
   assert.ok(idx7 >= 0, '手順 7 が見つからない')
   const section7 = prompt.slice(idx7)
@@ -299,7 +300,7 @@ test('monitorPrompt: 手順 7 の timeout はチェック 1 件以上の pending
 })
 
 test('monitorPrompt: 手順 3e は check-run 0 件を理由文に含め、checksTotal: 0 を返させる', () => {
-  const prompt = monitorPrompt(item, impl, [], true, true)
+  const prompt = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const idxE = prompt.indexOf('チェック総数が 0 件の場合は green とみなさず')
   assert.ok(idxE >= 0, '手順 3e が見つからない')
   const sectionE = prompt.slice(idxE, idxE + 4000)

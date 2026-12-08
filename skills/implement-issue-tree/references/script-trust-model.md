@@ -668,7 +668,7 @@ worktree の中で git を呼ぶ前に、git を使わずファイルの読み�
 
 ## プロンプトの取得（`run-verified.sh --prompt`・Issue #1186）
 
-プロンプトの静的な文をスキル内の `prompts/<name>.md` へ移して生成物を縮めるための基盤。Workflow スクリプトはファイルを読めないので、エージェントが `bash '<skillDir>/scripts/run-verified.sh' --prompt <sha256> <name>` を 1 回実行して本文を読む。移した段は `implement`（新規 Implement。Issue #1187）だけ。
+プロンプトの静的な文をスキル内の `prompts/<name>.md` へ移して生成物を縮めるための基盤。Workflow スクリプトはファイルを読めないので、エージェントが `bash '<skillDir>/scripts/run-verified.sh' --prompt <sha256> <name>` を 1 回実行して本文を読む。移した段は `implement`（新規 Implement。Issue #1187）と `monitor`（PR 監視。Issue #1188）。
 
 ### 取得の契約
 
@@ -707,6 +707,9 @@ worktree の中で git を呼ぶ前に、git を使わずファイルの読み�
 
 - `implement`（Issue #1187）: 新規 Implement（`implementPrompt`）の手順 0・0b・1〜3・手順 7 の後の注記・返却の見出しを `prompts/implement.md` へ移した。読了トークンの照合は新規 Implement の呼び出し箇所 1 か所だけで、偽なら `failItem`（理由に値を出さない）。回復 Implement（`recoverImplementPrompt`）と状態からの再開は、まだファイルを使わないので照合しない。
 - 値の区画（ホストが出す文字列。取得しなくても本文に残る）: `number`・`baseBranch`・`routingGuard`（手順 0 の routing ガード）・`noRewritePushed`・`policies`（連番ファイルとコメント方針）・`finish`（手順 4〜7。commitlint の確認・push しない手順を含む）・`returnSpec`。計画（Issue 本文由来）は区画に入れず、従来どおり UNTRUSTED 境界の計画ブロックとして呼び出し文の前に置く（区画の囲みを含む細工で Implement を止められないため）。
+- `monitor`（Issue #1188）: 監視（`monitorPrompt`）の観測コマンドの読み方・手順 1〜7・返却を `prompts/monitor.md` へ移した。インラインに残すのは担当文・`COMMON`・権限境界の行・`MONITOR_NO_REBUTTAL_POLICY`・取得の呼び出し・再試行の付記（`MONITOR_RETRY_OBSERVE_ONLY`）。観測コマンドはすべて値の区画に置くので、再試行の nonce の書き換え（生の文字列の置換）はそのまま効く。`BLOCK_Q`・`OBSERVE_MAX_ATTEMPTS`・`OBSERVE_CHECKS_SETTLE_MAX_ATTEMPTS`・3e の「state が OPEN でなければ…」の文は本文に直書きし、`monitor-prompt-file.test.mjs` が JS 側との一致を検査する。
+- `monitor` の値の区画: 値そのもの（`pr`・`number`・`baseBranch`・`branch`・各観測コマンド `prCmd` `prWaitCmd` `checksCmd` `settleCmd` `checksWaitCmd` `requiredCmd` `threadsCmd` `threadsDetailCmd`・`apps`・`appCommands`・`appBot`）と、条件の出し分け。出し分けは 2 方式で、H はその文自体を区画に入れる（`compareStep`・`coveredNote`・`rescanNote`。条件が偽のときは空か番兵の文）、F は両方の分岐を本文に書き、区画の値（`branchOk`〔はい / いいえ〕・`autoMerge`〔はい / いいえ〕・`externalMode`〔未確定 / なし / あり〕）で読み分けさせる。条件が偽のコマンドの区画は実行しない旨の番兵の文にする（`requiredCmd`・`prCmd`）。全キーを毎回渡す。
+- `monitor` の読了トークンの照合は監視の実呼び出しの直後 1 か所（合成の conflicting ラウンドは対象外）。偽のときは failed ではなく `agent-output-missing`（blocked。次回ランが同じ PR の監視を再開する）に落とす。PR は保存済みで、failed で終えると次回ランが Recover から再実装へ流れて重複 PR を作り得るため。マージへは進まない（fail-closed）。理由には失敗の種類だけを書き、トークンの値は出さない。再試行（`agentRetryOnce`）は従来どおり出力なし・例外のときだけで、トークンの不一致では再試行しない。
 - プロンプトは起動時のハッシュ予検査（`--verify-only`）に含めない。スキルとプロンプトの版がずれたときは、各イシューが Implement の段で失敗し（fail-closed）、連続失敗の halt で止まる。
 
 ## ハッシュ埋め込みと鮮度

@@ -20,7 +20,7 @@ import { stripMetaExport } from './lib/workflow-script-contract.mjs'
 import { externalChecksReply, hashPrecheckReply, stateVerifyReply, wrapTreeReply } from './lib/signed-output.mjs'
 import { requestedNumbersOf } from './lib/declared-deps-prompt.mjs'
 import { embedPromptHashes } from '../scripts/build-workflow.mjs'
-import { PROMPTS_DIR, promptFileToken } from './lib/prompt-expand.mjs'
+import { PROMPTS_DIR, promptFileToken, withPromptToken } from './lib/prompt-expand.mjs'
 
 const SCRIPT_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'implement-issue-tree.src.js')
 const rawSource = embedPromptHashes(readFileSync(SCRIPT_PATH, 'utf8'), PROMPTS_DIR)
@@ -75,7 +75,7 @@ async function run(baseMergeReply, { monitorReply = () => ({ state: 'conflicting
     if (label.startsWith('review:#')) return { state: 'ok', highestSeverity: 'none', summary: 's', worktreePath: '/repo/wt/r2' }
     if (label.startsWith('pr-create:#')) return { prNumber: PR, summary: 's', worktreePath: '/repo/wt/p2', checksStarted: true, mergeableAfterPush: 'MERGEABLE' }
     if (label.startsWith('pr-bind:#')) return { state: 'OPEN', headRefOid: SHA, headRefName: 'feat/2-x', baseRefName: 'main', isCrossRepository: false, closingIssues: [2] }
-    if (label.startsWith('merge:#')) return monitorReply(prompt, (monitorCalls += 1))
+    if (label.startsWith('merge:#')) return withPromptToken(monitorReply(prompt, (monitorCalls += 1)), promptFileToken('monitor'))
     if (label.startsWith('base-merge:#')) return baseMergeReply(prompt, (baseMergeCalls += 1))
     if (label.startsWith('fix:#')) return fixReply(prompt)
     if (label.startsWith('state:')) return { ok: true }

@@ -114,7 +114,7 @@ volta run --node 22 node dev/implement-issue-tree/tests/tools/mutate.mjs --run a
 - `node --test` の中から実行器を呼ぶと環境変数 `NODE_TEST_CONTEXT` が子の `node --test` へ引き継がれ、赤でも exit 0 を
   返す。実行器は子へ渡す環境からこれを外している（外さないと全変異が `SURVIVED` になる）。
 
-- プロンプトの取得（Issue #1186・#1187）の変異は `PF1`〜`PF10`（PF9・PF10 は implement の読了トークンの照合と値の区画。`run-verified.sh --prompt` の照合・symlink・欠落、ビルダーの集合の一致・トークン検証・埋め込む sha256、ホストの `promptTokenOk`）。`--run PF1-prompt-hash-mismatch-emits` のように id を指定する。
+- プロンプトの取得（Issue #1186・#1187・#1188）の変異は `PF1`〜`PF10` と `PFM1`・`PFM2`（PF9・PF10 は implement、PFM1・PFM2 は monitor の読了トークンの照合と値の区画。`run-verified.sh --prompt` の照合・symlink・欠落、ビルダーの集合の一致・トークン検証・埋め込む sha256、ホストの `promptTokenOk`）。`--run PF1-prompt-hash-mismatch-emits` のように id を指定する。変異 K29〜K32（3e・状態 1 の文）は対象が `prompts/monitor.md` に変わった（md は再ビルド不要）。
 
 ## opt-in テスト記録ゲートの観測（Issue #603）
 

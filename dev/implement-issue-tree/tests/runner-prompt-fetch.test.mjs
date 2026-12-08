@@ -15,9 +15,9 @@ import { PROMPTS_DIR, promptFileToken } from './lib/prompt-expand.mjs'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const FAKE = join(HERE, 'lib', 'fake-codex.mjs')
 const SKILL_DIR = join(HERE, '..', '..', '..', 'skills', 'implement-issue-tree')
-const CMD_RE = /^bash '[^'\n]+\/scripts\/run-verified\.sh' --prompt [0-9a-f]{64} implement$/m
+const cmdRe = (name) => new RegExp(`^bash '[^'\\n]+/scripts/run-verified\\.sh' --prompt [0-9a-f]{64} ${name}$`, 'm')
 
-function setup(turns) {
+function setup(turns, label = 'impl:#2') {
   const root = trackTmp(realpathSync(mkdtempSync(join(tmpdir(), 'iit-prompt-fetch-'))))
   const bin = join(root, 'bin')
   mkdirSync(bin)
@@ -35,19 +35,20 @@ function setup(turns) {
   const adapter = createAdapter({ skillDir: SKILL_DIR, mainRoot, runDir, toolConfig: {}, guard: {}, env })
   const req = {
     prompt: 'P', schema: { type: 'object', properties: { promptToken: { type: 'string' } }, required: ['promptToken'] }, model: 'gpt-6.1-sol', effort: 'medium',
-    cwd: mainRoot, label: 'impl:#2', allowMerge: false, timeoutMs: 20000, resume: null, logDir: join(runDir, 'agents', 'a1'),
+    cwd: mainRoot, label, allowMerge: false, timeoutMs: 20000, resume: null, logDir: join(runDir, 'agents', 'a1'),
   }
   return { adapter, req, runDir }
 }
 
 // 生成物が実際に出す implement の取得コマンド（skillDir は実リポジトリのスキル）
-async function implementCommand() {
+async function promptCommand(label, name) {
   const { calls } = await runScript({ args: { ...BASE_ARGS, skillDir: SKILL_DIR }, target: 'dist' })
-  const raw = calls.find((c) => c.opts.label === 'impl:#2').rawPrompt
-  const m = CMD_RE.exec(raw)
+  const raw = calls.find((c) => c.opts.label === label).rawPrompt
+  const m = cmdRe(name).exec(raw)
   assert.ok(m, '取得コマンドの行が無い')
   return m[0]
 }
+const implementCommand = () => promptCommand('impl:#2', 'implement')
 
 test('偽 codex: 取得コマンドは hook に拒否されず exit 0 で、出力はファイルのバイト列。読了トークンが返却に載る', async () => {
   const cmd = await implementCommand()
@@ -73,4 +74,16 @@ test('偽 codex: sha を 1 文字変えた取得コマンドは exit 3 で出力
   assert.equal(item.exit_code, 3)
   assert.equal(item.aggregated_output, '')
   assert.notEqual(JSON.parse(r.text).promptToken, promptFileToken('implement'))
+})
+
+test('偽 codex: monitor（merge:#2）の取得コマンドも hook に拒否されず exit 0 で、出力はファイルのバイト列。読了トークンが返却に載る（Issue #1188）', async () => {
+  const cmd = await promptCommand('merge:#2', 'monitor')
+  const t = setup([{ threadId: '11111111-1111-4111-8111-111111111111', toolCalls: [cmd], run: true, message: '{"promptToken":"{{lastToken}}"}' }], 'merge:#2')
+  const r = await t.adapter.run(t.req)
+  const item = readFileSync(join(t.runDir, 'agents', 'a1', 'events-t1.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+    .find((e) => e.type === 'item.completed' && e.item.type === 'command_execution').item
+  assert.equal(item.status, 'completed', 'hook が取得コマンドを拒否した')
+  assert.equal(item.exit_code, 0)
+  assert.equal(item.aggregated_output, readFileSync(join(PROMPTS_DIR, 'monitor.md'), 'utf8'))
+  assert.equal(JSON.parse(r.text).promptToken, promptFileToken('monitor'))
 })

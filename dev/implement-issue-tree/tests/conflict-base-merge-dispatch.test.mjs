@@ -15,6 +15,7 @@ import { trackTmp } from './lib/tmp-track.mjs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { expandPromptCall } from './lib/prompt-expand.mjs'
 
 const SCRIPT_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -326,7 +327,7 @@ test('baseMergePrompt: PR 番号が正の整数でない・ブランチ名が不
 // ---------------------------------------------------------------------------
 
 test('monitorPrompt: 手順 1c の CONFLICTING 経路は state: conflicting を返す', () => {
-  const prompt = monitorPrompt(item, impl, [], true, true)
+  const prompt = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const idx1c = prompt.indexOf('1c. state が OPEN の場合のみ判定する')
   assert.ok(idx1c >= 0, '手順 1c の記述が見つからない')
   const idx2 = prompt.indexOf('2. gh pr checks', idx1c)

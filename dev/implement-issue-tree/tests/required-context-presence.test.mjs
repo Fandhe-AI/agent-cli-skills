@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import { expandPromptCall } from './lib/prompt-expand.mjs'
 
 const SCRIPT_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'implement-issue-tree.src.js')
 const DRIVER_MARKER = '__IMPLEMENT_ISSUE_TREE_DRIVER_START__'
@@ -30,8 +31,8 @@ const { monitorPrompt, mergeExecutePrompt, classifyMergeExecDispatch, MERGE_EXEC
 const item = { number: 577, title: 't' }
 const impl = { prNumber: 1, branch: 'fix/577-x' }
 
-test('monitorPrompt(clientMergeActive): 手順 3g が手順 6 より前にあり有界待機と再判定を持つ', () => {
-  const p = monitorPrompt(item, impl, [], true, true)
+test('expandPromptCall(monitorPrompt(clientMergeActive)).text: 手順 3g が手順 6 より前にあり有界待機と再判定を持つ', () => {
+  const p = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const i3g = p.indexOf('3g.')
   assert.ok(i3g >= 0, '手順 3g が無い')
   const i6 = p.indexOf('\n6. ')
@@ -46,14 +47,14 @@ test('monitorPrompt(clientMergeActive): 手順 3g が手順 6 より前にあり
 })
 
 test('monitorPrompt: context 名・App 名を取得・転記せず REQ/HAVE を表示しない', () => {
-  const p = monitorPrompt(item, impl, [], true, true)
+  const p = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const s = p.slice(p.indexOf('3g.'), p.indexOf('\n6. '))
   assert.ok(s.includes('件数のみ'))
   assert.ok(!/echo\s+"?\$(REQ|HAVE)/.test(s))
 })
 
 test('monitorPrompt: 3g の取得不能は有界再取得後に blocked/quality（ready にも timeout にもしない）', () => {
-  const p = monitorPrompt(item, impl, [], false, true)
+  const p = expandPromptCall(monitorPrompt(item, impl, [], false, true)).text
   const s = p.slice(p.indexOf('3g.'), p.indexOf('\n6. '))
   assert.ok(s.includes('最大 3 回') && s.includes('state: blocked') && s.includes('"quality"'))
   assert.ok(!s.includes('手順 4 へ進む（0 件扱いにも blocked にもしない'))
@@ -63,7 +64,7 @@ test('monitorPrompt: 3g の取得不能は有界再取得後に blocked/quality�
 })
 
 test('monitorPrompt: 手順 7 に 3g 由来の timeout 条件があり既存文言は維持される', () => {
-  const p = monitorPrompt(item, impl, [], true, true)
+  const p = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const s7 = p.slice(p.indexOf('\n7. '))
   assert.ok(s7.includes('手順 3g'))
   assert.ok(s7.includes('チェックが 1 件以上存在し'))
@@ -74,7 +75,7 @@ test('monitorPrompt: 3g は手順 2 が checksTotal を省略した（取得失�
   // 手順 2 は取得失敗時に checksTotal を省略して手順 3（--until settled の完了待ち）へ進む。3g の前提が「手順 2 の
   // checksTotal が 1 件以上」だと、省略時は文字通りには満たされず 3g が走らない読みが成立し、
   // 手順 6 の ready 条件（3g の不足 0 件の実測）を満たせないまま ready にも失敗終端にもならない。
-  const p = monitorPrompt(item, impl, [], true, true)
+  const p = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const s = p.slice(p.indexOf('3g.'), p.indexOf('\n6. '))
   const head = s.slice(0, s.indexOf('\n'))
   assert.ok(!head.includes('手順 2 の checksTotal が 1 件以上のとき'), '3g の前提が手順 2 の checksTotal 限定のまま')
@@ -86,7 +87,7 @@ test('monitorPrompt: 3g は手順 2 が checksTotal を省略した（取得失�
 })
 
 test('monitorPrompt: 3g の timeout が返す checksTotal の出所を手順 2 失敗時も含めて定め、手順 7・返却仕様と矛盾しない', () => {
-  const p = monitorPrompt(item, impl, [], true, true)
+  const p = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const s3g = p.slice(p.indexOf('3g.'), p.indexOf('\n6. '))
   // #586: checksTotal の出所は観測状態表の状態 1 の総数（確定値、取得失敗なら手順 3 の total）に一本化された。
   assert.ok(s3g.includes('state: timeout（checksTotal は状態 1 の総数 = 1 以上）'), '3g の timeout の checksTotal が状態 1 の総数と明示されていない')
@@ -101,7 +102,7 @@ test('monitorPrompt: 3g の timeout が返す checksTotal の出所を手順 2 �
 test('monitorPrompt: 手順 2 失敗かつ手順 3 が total 0 は 3g へ入らず 3e へ回り、0 件では timeout を返さない', () => {
   // 手順 2 失敗 + 手順 3 が total 0 の経路が 3g の timeout（checksTotal: 0）へ落ちると、
   // ホストが確定 0 件と読んで conflicting へ再判定してしまう。行き先を 3e に固定する。
-  const p = monitorPrompt(item, impl, [], true, true)
+  const p = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const s3g = p.slice(p.indexOf('3g.'), p.indexOf('\n6. '))
   const head = s3g.slice(0, s3g.indexOf('\n'))
   // #586: 行き先は観測状態表に一本化された。取得失敗かつ手順 3 が total 0 は状態 2（→ 3e）で、3g は状態 1 限定。
@@ -126,7 +127,7 @@ test('monitorPrompt: total 0 → 3e は手順 2 取得失敗の経路に限定�
   // #586 で意味が変わった点（第 8 弾でも維持）: 確定値 1 件以上 + 手順 3 が total 0 で「確定値を総数として 3g を実行する」旧挙動は、
   // a・b が結論の無いまま空虚に満たされる穴だったため廃止し、状態 3（有界再取得 → blocked / quality）へ移した。
   // 「確定値 1 件以上を 0 件扱いの 3e へ回さない」(#584) は維持する。
-  const p = monitorPrompt(item, impl, [], true, true)
+  const p = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const s2 = stateLine(p, 2)
   const s3 = stateLine(p, 3)
   // 3e（状態 2）に入るのは「確定値 0」か「手順 2 取得失敗かつ手順 3 が total 0」だけ。確定値 1 件以上は含まない。
@@ -147,8 +148,13 @@ test('MERGE_SCHEMA: checksTotal の description が状態 2 は timeout では�
   assert.ok(source.includes('状態 2 は timeout ではなく手順 3e、状態 3 は blocked / quality'))
 })
 
-test('monitorPrompt(autoMerge 無効): 手順 3g を含まない', () => {
-  assert.ok(!monitorPrompt(item, impl, [], false, false).includes('3g.'))
+// 3g は本文（prompts/monitor.md）にあり、autoMerge ラン以外では値の区画が「いいえ」と番兵の文になる。実行する required のコマンドは出ない
+test('monitorPrompt(autoMerge 無効): 手順 3g の値は「いいえ」と番兵で、required のコマンドを出さない', () => {
+  const raw = monitorPrompt(item, impl, [], false, false)
+  assert.ok(raw.includes('==== {{autoMerge}} ====\nいいえ\n'))
+  assert.ok(raw.includes('==== {{requiredCmd}} ====\n（autoMerge ランではないため実行しない）\n'))
+  assert.ok(!raw.includes('--mode required'))
+  assert.ok(!expandPromptCall(raw).text.includes('--mode required'))
 })
 
 // 第 6 弾（#603）で (v-b) の判定はプロンプトからスクリプトへ移った。判定の中身は merge-gate-unit.test.mjs / merge-gate.test.mjs が
@@ -186,7 +192,7 @@ const stateLine = (p, n) => {
 
 test('#586 観測状態表: 手順 3 の冒頭（a より前）に 3 状態があり、autoMerge の有無によらず存在する', () => {
   for (const merge of [true, false]) {
-    const p = monitorPrompt(item, impl, [], merge, merge)
+    const p = expandPromptCall(monitorPrompt(item, impl, [], merge, merge)).text
     const i1 = p.indexOf('   - 状態 1「')
     assert.ok(p.indexOf('\n3. ') < i1 && i1 < p.indexOf('   a. '), `autoMerge=${merge}: 状態表が手順 3 の a より前にない`)
     assert.ok(stateLine(p, 1).includes('「整合」'))
@@ -196,7 +202,7 @@ test('#586 観測状態表: 手順 3 の冒頭（a より前）に 3 状態が�
 })
 
 test('#603-8 手順 3 は gh pr checks --watch ではなく --until settled のスクリプトで完了を待ち、件数だけを根拠にする', () => {
-  const p = monitorPrompt(item, impl, [], true, true, false, '', 'nonce1')
+  const p = expandPromptCall(monitorPrompt(item, impl, [], true, true, false, '', 'nonce1')).text
   const sec = observationSection(p)
   assert.ok(sec.includes('gh pr checks --watch は使わない'))
   assert.match(sec, /observe-pr\.sh --nonce nonce1w --mode checks --pr 1 --until settled --wait --attempt 1/)
@@ -213,7 +219,7 @@ test('#603-8 手順 3 は gh pr checks --watch ではなく --until settled の�
 })
 
 test('#603-8 状態 1（整合）: met で total 1 以上、または exhausted（headSha あり）→ a・b を件数で検証して 3g/手順 4 へ', () => {
-  const l = stateLine(monitorPrompt(item, impl, [], true, true), 1)
+  const l = stateLine(expandPromptCall(monitorPrompt(item, impl, [], true, true)).text, 1)
   assert.ok(l.includes('met で total 1 以上') && l.includes('exhausted（headSha あり'))
   assert.ok(l.includes('a・b を件数で検証') && l.includes('手順 3g') && l.includes('手順 4'))
   // #581 の退行防止: 取得失敗（checksTotal 省略）でも 3g が走り、総数は手順 3 の total を使う
@@ -221,7 +227,7 @@ test('#603-8 状態 1（整合）: met で total 1 以上、または exhausted�
 })
 
 test('#603-8 a・b・c: failed が 1 件以上は needs-fix、pending が残る exhausted は timeout（3g の前に止まる）', () => {
-  const p = monitorPrompt(item, impl, [], true, true)
+  const p = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   assert.ok(p.includes('   a. 状態 1 で failed が 0 件であること。'))
   const b = p.split('\n').find((l) => l.startsWith('   b. '))
   assert.ok(b.includes('pending が 0 件であること（met なら満たす）') && b.includes('exhausted は pending が残ったままなので満たさない') && b.includes('state: timeout（手順 7。checksTotal は状態 1 の総数）'))
@@ -234,7 +240,7 @@ test('#603-8 a・b・c: failed が 1 件以上は needs-fix、pending が残る 
 })
 
 test('#586 状態 2（確定 0 件）: 確定値 0、または手順 2 取得失敗かつ手順 3 が met で total 0 → 3e（timeout にしない）', () => {
-  const l = stateLine(monitorPrompt(item, impl, [], true, true), 2)
+  const l = stateLine(expandPromptCall(monitorPrompt(item, impl, [], true, true)).text, 2)
   assert.ok(l.includes('手順 2 確定値が 0'))
   assert.ok(l.includes('手順 2 取得失敗') && l.includes('met かつ total 0'), '#582: 取得失敗かつ total 0 が 3e へ行く旨がない')
   assert.ok(l.includes('手順 3e'))
@@ -242,7 +248,7 @@ test('#586 状態 2（確定 0 件）: 確定値 0、または手順 2 取得失
 })
 
 test('#586 状態 3（不整合・取得不能）: 確定値 1 件以上なのに total 0、または取得不能 → 緑にも 0 件にも倒さず有界再取得、終端は blocked/quality', () => {
-  const l = stateLine(monitorPrompt(item, impl, [], true, true), 3)
+  const l = stateLine(expandPromptCall(monitorPrompt(item, impl, [], true, true)).text, 3)
   assert.ok(l.includes('手順 2 確定値が 1 件以上なのに手順 3 が met で total 0'))
   assert.ok(l.includes('outcome が error・非 0 終了・JSON なし、または headSha が空のまま exhausted'))
   assert.ok(l.includes('a・b を満たしたとみなさず') && l.includes('緑にも 0 件にも倒さない'))
@@ -252,19 +258,19 @@ test('#586 状態 3（不整合・取得不能）: 確定値 1 件以上なの�
 })
 
 test('#586 状態 3: 再取得で状態 1 / 2 へ戻れば通常経路へ合流する（手順 2 の集計と手順 3 のコマンドの両方を取り直す）', () => {
-  const l = stateLine(monitorPrompt(item, impl, [], true, true), 3)
+  const l = stateLine(expandPromptCall(monitorPrompt(item, impl, [], true, true)).text, 3)
   assert.ok(l.includes('手順 2 の集計と手順 3 のコマンド（--attempt は直前と同じ値）を取り直して状態を判定し直し'))
   assert.ok(l.includes('状態 1 / 2 に戻れば該当の行き先へ合流'))
   assert.ok(l.includes('3 回後も状態 3'), '3 回で解消しない場合の終端条件がない')
 })
 
 test('#586 状態 3: checksTotal は手順 2 の確定値があるときだけ載せ、0 を返さない', () => {
-  const l = stateLine(monitorPrompt(item, impl, [], true, true), 3)
+  const l = stateLine(expandPromptCall(monitorPrompt(item, impl, [], true, true)).text, 3)
   assert.ok(l.includes('checksTotal は手順 2 の確定値があるときだけ載せ') && l.includes('0 は返さない'))
 })
 
 test('#586 3 状態は排他: 判定は状態 2 → 3 → 1 の順で最初に当たる 1 つへ確定する', () => {
-  const p = monitorPrompt(item, impl, [], true, true)
+  const p = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const sec = observationSection(p)
   assert.ok(sec.includes('判定は状態 2 → 3 → 1 の順に最初に当たる 1 つへ確定する（3 状態は排他）'))
   assert.ok(stateLine(p, 3).includes('（状態 2 に当たらない場合のみ）'))
@@ -272,7 +278,7 @@ test('#586 3 状態は排他: 判定は状態 2 → 3 → 1 の順で最初に�
 })
 
 test('#586 手順 2 確定値 0 は手順 3 の結果に関係なく状態 2 だけになる（手順 3 は実行しない）', () => {
-  const p = monitorPrompt(item, impl, [], true, true)
+  const p = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const s2 = stateLine(p, 2)
   const zeroClause = s2.slice(s2.indexOf('手順 2 確定値が 0'), s2.indexOf('、または'))
   assert.ok(zeroClause.includes('手順 3 のコマンドは実行しない') && !zeroClause.includes('かつ'), '確定値 0 が手順 3 の結果で条件付けられている')
@@ -282,7 +288,7 @@ test('#586 手順 2 確定値 0 は手順 3 の結果に関係なく状態 2 だ
 })
 
 test('#586 状態 3 の条件は手順 2 確定値 0 を含まない（確定値 1 件以上、または手順 3 が取得不能に限る）', () => {
-  const p = monitorPrompt(item, impl, [], true, true)
+  const p = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const s3 = stateLine(p, 3)
   const cond = s3.slice(s3.indexOf('手順 3 のコマンドが取得不能'), s3.indexOf(' → '))
   assert.ok(cond.includes('手順 2 確定値が 1 件以上なのに手順 3 が met で total 0'))
@@ -290,7 +296,7 @@ test('#586 状態 3 の条件は手順 2 確定値 0 を含まない（確定値
 })
 
 test('#586 3e へ来るのは状態 2 のみ（状態 3・確定値 1 件以上の経路は 3e に来ない）', () => {
-  const p = monitorPrompt(item, impl, [], true, true)
+  const p = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const s3e = p.slice(p.indexOf('   e. チェック総数が 0 件'), p.indexOf('   f. '))
   assert.ok(s3e.includes('本手順へ来るのは状態 2 のみ'))
   assert.ok(s3e.includes('状態 3 は来ない'))
@@ -303,7 +309,7 @@ test('#586 3e へ来るのは状態 2 のみ（状態 3・確定値 1 件以上�
 })
 
 test('#586 3g は状態 1 かつ a・b 充足のときだけ実行し、total 0 のまま確定値で走らせない', () => {
-  const p = monitorPrompt(item, impl, [], true, true)
+  const p = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const s3g = p.slice(p.indexOf('3g.'), p.indexOf('\n6. '))
   const head = s3g.slice(0, s3g.indexOf('\n'))
   assert.ok(head.includes('状態 1 で a・b を満たしたとき'))
@@ -313,7 +319,7 @@ test('#586 3g は状態 1 かつ a・b 充足のときだけ実行し、total 0 
 })
 
 test('#586 手順 7・返却説明・checksTotal description は状態表を参照し、timeout の総数は状態 1 の総数に限る', () => {
-  const p = monitorPrompt(item, impl, [], true, true)
+  const p = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const tail = p.slice(p.indexOf('\n7. '))
   const s7 = tail.slice(0, tail.indexOf('\n返却: '))
   const ret = tail.slice(tail.indexOf('\n返却: '))
@@ -339,7 +345,7 @@ test('#586 references/automerge-design.md は観測状態表（3 状態）と同
 })
 
 test('#603-8 3e が起動を確認した時点（met・total 1 以上）で手順 2 の確定値を更新し、往復は 1 回で完了待ちを繰り返さない', () => {
-  const p = monitorPrompt(item, impl, [], true, true)
+  const p = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const s3e = p.slice(p.indexOf('   e. チェック総数が 0 件'), p.indexOf('   f. '))
   const upd = s3e.indexOf('3e の met で確定値を更新')
   const back = s3e.indexOf('手順 3 へ戻り、--until settled のコマンドを --attempt 1 から実行')
@@ -357,7 +363,7 @@ test('#603-8 3e が起動を確認した時点（met・total 1 以上）で手�
 })
 
 test('#603-8 exhausted の扱い（failed ≥ 1 は needs-fix 優先）は状態 1 に 1 か所だけ定義され、b と 3e はそれを参照する', () => {
-  const p = monitorPrompt(item, impl, [], true, true)
+  const p = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
   const state1 = p.indexOf('   - 状態 1「整合」')
   const ruleAt = p.indexOf('exhausted の規則（exhausted の扱いの唯一の定義')
   const b = p.indexOf('   b. pending が 0 件であること')

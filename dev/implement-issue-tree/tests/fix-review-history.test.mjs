@@ -9,7 +9,10 @@
 // 保証しないこと: line・先頭コメントの全文は渡さない（monitor の出力に無い）。台帳はプロセス内だけで、再開では巡回数だけを復元する。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { BASE_ARGS, definitionPart, driverPart, importDefinitions, runScript } from './lib/stub-run.mjs'
+import { PROMPTS_DIR } from './lib/prompt-expand.mjs'
 
 const m = await importDefinitions(
   ['isHistoryPath', 'bumpPathRounds', 'restorePathRounds', 'isFullThreadScan', 'recordReviewHistory', 'markResolvedReviewHistory', 'reviewHistoryLines',
@@ -164,8 +167,9 @@ test('配線: fix 起動の直前に記録・加算し、全件走査の分岐�
 })
 
 test('monitor 指示: needs-fix / conflicting 経路の unresolvedComments 書式も path を含める（path 欠落で巡回数が空になるのを防ぐ）', () => {
-  assert.ok(definitionPart.includes('{ threadId, text, url, path }。1 スレッド 1 要素。path は reviewThreads の path をそのまま入れる'))
-  assert.ok(!definitionPart.includes('（{ threadId, text, url }。1 スレッド 1 要素）'))
+  const md = readFileSync(join(PROMPTS_DIR, 'monitor.md'), 'utf8')
+  assert.ok(md.includes('{ threadId, text, url, path }。1 スレッド 1 要素。path は reviewThreads の path をそのまま入れる'))
+  assert.ok(!md.includes('（{ threadId, text, url }。1 スレッド 1 要素）'))
 })
 
 test('bumpPathRounds: path が欠落した要素は数えず、path のある要素だけ数える', () => {
