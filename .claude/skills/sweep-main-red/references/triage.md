@@ -1,6 +1,6 @@
 # main の赤の類型と対処
 
-`SKILL.md` Step 2 の類型ごとの詳細。管理対象の issue の定義・承認ゲート・マージ判定・停止ルールは `SKILL.md`（「管理対象の issue」・Step 4〜6）が正典で、ここでは重複して書かず参照する。`$r` はリポ名、`<ID>` は issue のラベルの workflow の ID、`<run>` は `judge` の行の run ID。各節の末尾の「→ 判断基準」を一般化した規則として使う。
+`SKILL.md` Step 2 の類型ごとの詳細。管理対象の issue の定義・自動で行う操作と止めて報告する操作・マージ判定・停止ルールは `SKILL.md`（「管理対象の issue」・Step 3〜6）が正典で、ここでは重複して書かず参照する。`$r` はリポ名、`<ID>` は issue のラベルの workflow の ID、`<run>` は `judge` の行の run ID。各節の末尾の「→ 判断基準」を一般化した規則として使う。
 
 REST を続けて呼ぶ前は `api-budget.md` 2 の残量ゲートを通す。取得の失敗（rate limit を含む）は判定不能とし、原因の断定に使わない。
 
@@ -42,7 +42,7 @@ REST を続けて呼ぶ前は `api-budget.md` 2 の残量ゲートを通す。�
   2. `api-budget.md` 3 の `cond_get` で run の完了を見届ける。成功すれば通知の run が issue を close する（「緑に戻った・close 待ち」へ）。
   3. 同じ失敗が再現したら一時障害ではない。ログを読み直して他の類型へ移る。
 - 注意:
-  - workflow の `timeout-minutes` に毎回かかる `TIMED_OUT` は一時障害ではない（ジョブが遅くなった原因を調べる）。時間切れの上限を延ばすのは修正だが、テストを減らして間に合わせる変更は `SKILL.md` Step 3 の 5（承認一覧）に当たる。
+  - workflow の `timeout-minutes` に毎回かかる `TIMED_OUT` は一時障害ではない（ジョブが遅くなった原因を調べる）。時間切れの上限を延ばすのは修正だが、テストを減らして間に合わせる変更は `SKILL.md` Step 4（止めて報告する操作）に当たる。
   - 多くのリポで同時に起きていたら、GitHub status で障害を確かめ、復旧してからまとめて rerun する（`SKILL.md` 注意事項の広域失敗）。
 - → 判断基準: 成功・失敗以外の結論と、コードと無関係な失敗は rerun を 1 回。2 回目は原因の調査。
 
@@ -56,7 +56,7 @@ REST を続けて呼ぶ前は `api-budget.md` 2 の残量ゲートを通す。�
   1. `SKILL.md` Step 3 の手順で対象リポに修正 PR を作る（worktree。`Refs #<n>`）。
   2. PR の CI は ubuntu だけなので、修正が OS で効くかは PR では分からない。監視する workflow が `workflow_dispatch` を持てば PR のブランチで実行して確かめる。持たなければマージ後の main の run で確かめる。手元に該当 OS があれば、そこでテストを流してもよい（結果を PR 本文に書く）。
   3. マージ後、main の run で同じジョブが成功し、issue が close されるまで見届ける（`SKILL.md` Step 6）。同じ署名で赤が続いたら停止ルール 3。
-- してはいけないこと: OS を matrix から外す・その OS でだけテストを skip する・`continue-on-error` を付けるのは、`SKILL.md` Step 3 の 5（承認一覧）に当たる。
+- してはいけないこと: OS を matrix から外す・その OS でだけテストを skip する・`continue-on-error` を付けるのは、`SKILL.md` Step 4（止めて報告する操作）に当たる。
 - → 判断基準: OS 固有の失敗は、PR で検証できないことを前提に、検証の方法を決めてから直す。
 
 ## 依存・ツールチェーン更新起因
@@ -68,7 +68,7 @@ REST を続けて呼ぶ前は `api-budget.md` 2 の残量ゲートを通す。�
 - 対処:
   1. 最新の成功と HEAD で、イメージの版・ツールチェーンの版・依存の解決結果を比べ、原因の更新を特定する。
   2. 新しい版に合わせてコードを直す修正 PR を作る（`SKILL.md` Step 3）。同じ版の更新は同じ言語の他のリポも赤にしやすいので、他のリポの main の状態も `judge` の結果で確かめる（「横断の失敗」）。
-  3. 版の固定・勧告の ignore で赤を消すのは `SKILL.md` Step 3 の 5（承認一覧）に当たる。勧告の ignore は対象リポの規約に従い、出典と期限を添える。
+  3. 版の固定・勧告の ignore で赤を消すのは `SKILL.md` Step 4（止めて報告する操作）に当たる。自動では入れず、報告に載せる（オーナーが指示したときの勧告の ignore は、対象リポの規約に従い出典と期限を添える）。
 - → 判断基準: 変更が無いのに落ち始めたら、環境の更新を疑う。新しい版に追従して直し、固定はオーナーの判断にする。
 
 ## 上流 actions 起因
@@ -84,13 +84,13 @@ REST を続けて呼ぶ前は `api-budget.md` 2 の残量ゲートを通す。�
   3. 各リポの HEAD の push run を rerun する。
      - reusable workflow を直したとき: 全ジョブを再実行する（`gh run rerun <run> -R "Fandhe-AI/$r"`。`--failed` を付けない）。全ジョブの再実行は `@latest` を解決し直すが、失敗ジョブ・特定ジョブだけの再実行は前の試行と同じ sha で動き、直らない。
      - composite action を直したとき: 再実行で新しい版になるかは未検証。
-     - どちらも、rerun 後のログ（reusable workflow はジョブの `Uses: Fandhe-AI/actions/...@<sha>`、composite action は `Download action repository 'Fandhe-AI/actions@latest' (SHA:…)`）の sha が 2 の sha と一致することを確かめる。一致しなければ、各リポで次に main へ入る PR を待つか、push を起こすためだけの PR（`SKILL.md` Step 4 の承認一覧）を作る。
+     - どちらも、rerun 後のログ（reusable workflow はジョブの `Uses: Fandhe-AI/actions/...@<sha>`、composite action は `Download action repository 'Fandhe-AI/actions@latest' (SHA:…)`）の sha が 2 の sha と一致することを確かめる。一致しなければ、各リポで次に main へ入る PR を待つ。push を起こすためだけの PR は `SKILL.md` Step 4（止めて報告する操作）なので、自動では作らず報告する。
 - → 判断基準: 複数リポで同じ署名なら、各リポを直す前に上流を疑う。
 
 ## コードの失敗（どの OS でも再現）
 
 - 見分け方: ubuntu を含むどの OS のジョブでも同じエラーで落ちる。直前にマージした PR が原因のことが多い（PR の CI と main の CI の差・マージの順序による意味的な衝突）。
-- 対処: 原因のコミットを特定し、修正 PR を作る（`SKILL.md` Step 3）。revert で戻すのも修正の 1 つ（revert の PR も同じ承認ゲートでマージする）。PR の CI で再現できるので、修正 PR の必須チェックで検証できる。
+- 対処: 原因のコミットを特定し、修正 PR を作る（`SKILL.md` Step 3）。revert で戻すのも修正の 1 つ（revert の PR も `SKILL.md` Step 5 の同じ条件で自動でマージする）。PR の CI で再現できるので、修正 PR の必須チェックで検証できる。
 - → 判断基準: PR の CI で再現する失敗は、PR で検証してから直す。
 
 ## HEAD に run なし・孤児
@@ -112,7 +112,7 @@ REST を続けて呼ぶ前は `api-budget.md` 2 の残量ゲートを通す。�
      esac
      ```
   2. 最新の push run が HEAD より前のコミットにある（`paths` で HEAD では起動しなかった・skip ci）なら、その run の結論で上の類型へ進む。rerun もその run に対して行う（最新の push run であることを確かめたもの）。
-  3. workflow が 404 か `state` が `deleted`（削除・作り直しで ID が変わった）なら孤児。`disabled_*` は無効化で、オーナーの判断（有効に戻すか、孤児として close するか）として報告する。action は旧 ID の issue を close しない。新しい ID の workflow の最新の push run が成功していることを確かめ、`SKILL.md` Step 4 の承認一覧に「手での close」として載せる（根拠: 旧 ID の 404 か deleted と、新しい run の成功）。承認を得たものだけ close する。
+  3. workflow が 404 か `state` が `deleted`（削除・作り直しで ID が変わった）なら孤児。`disabled_*` は無効化で、オーナーの判断（有効に戻すか、孤児として close するか）として報告する。action は旧 ID の issue を close しない。新しい ID の workflow の最新の push run が成功していることを確かめ、`SKILL.md` Step 4（止めて報告する操作）の「手での close」として、根拠（旧 ID の 404 か deleted と、新しい run の成功）を添えて報告する。自動では close しない。対話でオーナーが明示的に指示したものだけ close する。
      ```bash
      gh issue close <n> -R "Fandhe-AI/$r" --comment "監視する workflow（ID <ID>）が削除・作り直しされたため close する。新しい workflow の main は緑。"
      ```

@@ -1,5 +1,5 @@
 // SKILL.md と references/ の契約: api-budget.md の関数が sweep-sync-prs の定義とバイト一致すること、
-// Step 1 の SKILL_DIR フェンスが不正な値で止まり、作業ディレクトリの同名スクリプトを実行しないこと、frontmatter。
+// Step 1 の SKILL_DIR フェンスが不正な値で止まり、作業ディレクトリの同名スクリプトを実行しないこと、frontmatter、無人実行の区分（自動で行う操作と止めて報告する操作）。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, mkdirSync, writeFileSync, cpSync, symlinkSync } from "node:fs";
@@ -114,6 +114,44 @@ test("SKILL.md: 停止ルールと管理対象の issue の要点", () => {
   assert.match(skillMd, /--match-head-commit/);
   const triage = readFileSync(join(SKILL_DIR, "references/triage.md"), "utf8");
   assert.match(triage, /HEAD に run がないことは緑の証拠ではない|HEAD に run が無いことは緑の証拠ではない/);
+});
+
+// 区間 [start 見出し, 次の ### 見出し) を返す。
+function section(md, heading) {
+  const s = md.indexOf(`\n${heading}\n`);
+  assert.notEqual(s, -1, `見出し ${heading} が見つからない`);
+  const e = md.indexOf("\n### ", s + heading.length + 2);
+  return md.slice(s, e === -1 ? undefined : e);
+}
+
+test("SKILL.md: 無人実行の区分（自動で行う操作と止めて報告する操作）", () => {
+  const auto = section(skillMd, "### Step 3: 人の承認なしで進める対処");
+  for (const op of ["修正 PR の作成", "rerun", "修正 PR のスレッドの resolve", "修正 PR の通常の squash マージ"]) {
+    assert.ok(auto.includes(op), `Step 3 に ${op} が無い`);
+  }
+  assert.match(auto, /push したことだけを根拠に resolve しない/);
+  assert.match(auto, /Step 4 の操作の承認にはならない/);
+  assert.match(auto, /計画は作るが、承認を待たない/);
+
+  const stop = section(skillMd, "### Step 4: 止めて報告する操作");
+  for (const op of ["bypass・`--admin`・ruleset の変更", "テストを減らす・無効化する変更", "版の固定", "孤児の issue の手での close",
+    "issue の起票", "main への push を起こすためだけの PR"]) {
+    assert.ok(stop.includes(op), `Step 4 に ${op} が無い`);
+  }
+  assert.match(stop, /AskUserQuestion で待たず/);
+  assert.match(stop, /そのものは指示にならない/);
+  assert.match(stop, /`sweep-main-red 停止:`/);
+
+  const merge = section(skillMd, "### Step 5: マージ判定");
+  assert.match(merge, /本スキルが作った修正 PR であること/);
+  assert.match(merge, /差分に Step 4 の変更/);
+  assert.match(merge, /success と数えない/);
+  assert.match(merge, /--match-head-commit "\$\{judged_sha\}"/);
+
+  // 旧来の「同じセッションでの承認」を前提にした文言が残っていない。
+  assert.doesNotMatch(skillMd, /同じセッションでのオーナー承認|承認一覧|再承認|approved_sha/);
+  const triage = readFileSync(join(SKILL_DIR, "references/triage.md"), "utf8");
+  assert.doesNotMatch(triage, /承認一覧|承認ゲート|承認を得たもの/);
 });
 
 test("references が挙げるテストファイルは実在し、sandbox 節がある", () => {
