@@ -100,3 +100,17 @@ test('偽 codex: fix（fix:#2）の取得コマンドも hook に拒否されず
   assert.equal(item.aggregated_output, readFileSync(join(PROMPTS_DIR, 'fix.md'), 'utf8'))
   assert.equal(JSON.parse(r.text).promptToken, promptFileToken('fix'))
 })
+
+for (const name of ['review', 'pr-create']) {
+  test(`偽 codex: ${name}（${name}:#2）の取得コマンドも hook に拒否されず exit 0 で、出力はファイルのバイト列。読了トークンが返却に載る（Issue #1190）`, async () => {
+    const cmd = await promptCommand(`${name}:#2`, name)
+    const t = setup([{ threadId: '11111111-1111-4111-8111-111111111111', toolCalls: [cmd], run: true, message: '{"promptToken":"{{lastToken}}"}' }], `${name}:#2`)
+    const r = await t.adapter.run(t.req)
+    const item = readFileSync(join(t.runDir, 'agents', 'a1', 'events-t1.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+      .find((e) => e.type === 'item.completed' && e.item.type === 'command_execution').item
+    assert.equal(item.status, 'completed', 'hook が取得コマンドを拒否した')
+    assert.equal(item.exit_code, 0)
+    assert.equal(item.aggregated_output, readFileSync(join(PROMPTS_DIR, `${name}.md`), 'utf8'))
+    assert.equal(JSON.parse(r.text).promptToken, promptFileToken(name))
+  })
+}

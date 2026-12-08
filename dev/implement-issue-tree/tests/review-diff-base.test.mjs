@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { execFileSync } from 'node:child_process'
-import { PROMPTS_DIR } from './lib/prompt-expand.mjs'
+import { PROMPTS_DIR, expandPromptCall, withoutModeSection } from './lib/prompt-expand.mjs'
 
 const SCRIPT_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -67,7 +67,8 @@ const { reviewPrompt } = mod
 
 const item = { number: 315 }
 const impl = { branch: 'fix/315-review-diff-base' }
-const output = reviewPrompt(item, impl)
+// 手順は prompts/review.md（Issue #1190）。呼び出し文を展開し、もう一方のモードの節を除いた本文を検査する
+const output = withoutModeSection(expandPromptCall(reviewPrompt(item, impl)).text, 'security')
 
 test('群A: reviewPrompt は origin/<base> 基準の 3 点ドット diff を指示する', () => {
   assert.equal(typeof reviewPrompt, 'function')

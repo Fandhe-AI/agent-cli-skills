@@ -8,6 +8,7 @@
 // ここで見るのはホスト側の配線だけ: プロンプトが (1) 手順を prepare → push → pr の順に、固定の引数で呼ぶこと、(2) git / gh で手順を
 // 組み立て直す指示（fetch・checkout・rev-list・push・pr list・pr create）を持たないこと、(3) 失敗の status を固定の返し方に結ぶこと。
 //
+// pr-create の手順は prompts/pr-create.md（Issue #1190）。プロンプトは取得の呼び出し文を展開した本文で検査する。
 // 読み込み方式は conflict-prepush-gate.test.mjs と同じ（定義部をスライスして import する）。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -55,7 +56,7 @@ test('構造ガード: マーカーは 1 か所のみ存在し、対象 3 関数
 })
 
 test('prCreatePrompt: prepare → push → pr の順に pr-push.sh を固定の引数で呼ぶ（--repo は args.repo から）', () => {
-  const prompt = prCreatePrompt(item, impl, [])
+  const prompt = expandPromptCall(prCreatePrompt(item, impl, [])).text
   const prepare = prompt.indexOf(CMD(` --mode prepare --origin pr-create --branch ${B} --base main${R}`))
   const push = prompt.indexOf(CMD(` --mode push --origin pr-create --branch ${B} --base main${R}`))
   const pr = prompt.indexOf(CMD(` --mode pr --branch ${B} --base main --title-file <タイトルファイル> --body-file <本文ファイル> --issue 466 --expect-sha <headSha>${R}`))
@@ -66,7 +67,7 @@ test('prCreatePrompt: prepare → push → pr の順に pr-push.sh を固定の�
 })
 
 test('prCreatePrompt: git / gh で手順を組み立て直す指示を持たない。失敗は prNumber: 0 と status で返す', () => {
-  const prompt = prCreatePrompt(item, impl, [])
+  const prompt = expandPromptCall(prCreatePrompt(item, impl, [])).text
   // 実行コマンドとしての git / gh（push 後確認の observe-pr.sh と、既存 PR 本文の取得・更新の gh pr view / gh pr edit は残る）
   for (const re of FORBIDDEN) assert.doesNotMatch(prompt, re, String(re))
   assert.match(prompt, /prNumber: 0 で返す/)
@@ -80,7 +81,7 @@ test('prCreatePrompt: git / gh で手順を組み立て直す指示を持たな�
 })
 
 test('prCreatePrompt: push の status は race を含めて PR 作成を止める。進めるのは pushed・noop・unverified だけで、headSha を 1b の --expect-sha へ渡す', () => {
-  const prompt = prCreatePrompt(item, impl, [])
+  const prompt = expandPromptCall(prCreatePrompt(item, impl, [])).text
   assert.match(prompt, /push-failed・no-diff・merge-in-progress・base-not-fetched・base-not-merged（[^）]*）・routing-error・error なら push していないので prNumber: 0/)
   assert.match(prompt, /race（[^）]*）も PR を作らず prNumber: 0 と race を理由として返す/)
   assert.match(prompt, /pushed・noop（再入でリモートが既に HEAD）・unverified（[^）]*）なら push は届いているので、結果の headSha（40 桁の sha）を控えて手順 1b へ進む/)
@@ -91,15 +92,15 @@ test('prCreatePrompt: push の status は race を含めて PR 作成を止め�
 })
 
 test('prCreatePrompt: 再利用 PR の本文取得・更新（gh pr view / gh pr edit）にも args.repo を -R で渡す。args.repo が無ければ付けない', () => {
-  const prompt = prCreatePrompt(item, impl, [])
+  const prompt = expandPromptCall(prCreatePrompt(item, impl, [])).text
   assert.match(prompt, /gh pr view <番号> -R Fandhe-AI\/agent-cli-skills --json body --jq \.body > "\$f"/)
   assert.match(prompt, /gh pr edit <番号> -R Fandhe-AI\/agent-cli-skills --body-file "\$f" && rm -f "\$f"/)
   assert.match(prompt, /<タイトルファイル>・<本文ファイル> はそれぞれ書いたファイルの絶対パスへ、<headSha> は手順 1 の結果の headSha へ置き換え、他は一字一句そのまま/, '置換対象の列挙に <headSha> を含める')
   assert.match(prompt, /milestone が unassigned \/ unknown のときは、"\$f" の末尾にも「> \*\*警告\*\*/)
 })
 
-test('prCreatePrompt: PR 本文のテンプレートは 1b に 1 箇所だけあり、Closes 行・対象外節を含む。タイトルと本文はファイル経由で渡す', () => {
-  const prompt = prCreatePrompt(item, impl, ['対象外の項目 A'])
+test('prCreatePrompt: PR 本文のテンプレートは取得の呼び出し文より前に 1 箇所だけあり、Closes 行・対象外節を含む。タイトルと本文はファイル経由で渡す', () => {
+  const prompt = expandPromptCall(prCreatePrompt(item, impl, ['対象外の項目 A'])).text
   assert.equal(prompt.split('## Summary').length - 1, 1)
   assert.match(prompt, /Closes #466/)
   assert.match(prompt, /## 対象外（out-of-scope）\n\s*- 対象外の項目 A/)
@@ -119,7 +120,7 @@ test('fixPrompt(pushAfterFix: true): 手順 1 で prepare --origin fix、手順 
 })
 
 test('prCreatePrompt: pushed-rewritten（fix 専用の書き直し push）を扱わない', () => {
-  const text = prCreatePrompt(item, impl, [])
+  const text = expandPromptCall(prCreatePrompt(item, impl, [])).text
   assert.doesNotMatch(text, /pushed-rewritten|書き直してよい/)
 })
 
@@ -166,17 +167,17 @@ test('baseMergePrompt（自動 base 取り込み）は pr-push.sh を呼ばな�
 
 test('prCreatePrompt: milestone 警告の追記は最後の gh pr edit より前（更新後に足しても PR へ反映されない）で、最後の更新の列挙にも含む', () => {
   for (const outOfScope of [[], ['対象外の項目 A']]) {
-    const prompt = prCreatePrompt(item, impl, outOfScope)
+    const prompt = expandPromptCall(prCreatePrompt(item, impl, outOfScope)).text
     const warn = prompt.indexOf('milestone が unassigned / unknown のときは、"$f" の末尾にも')
     const edit = prompt.indexOf(`gh pr edit <番号> -R Fandhe-AI/agent-cli-skills --body-file "$f" && rm -f "$f"`)
     assert.ok(warn >= 0 && edit >= 0)
     assert.ok(warn < edit, `警告の指示(${warn})が gh pr edit(${edit})より後ろにある`)
-    assert.match(prompt, /本文への追記（Closes 行・対象外節[^）]*milestone 警告）をすべて終えてから、最後に 1 回だけ更新/)
+    assert.match(prompt, /本文への追記（Closes 行・対象外節・opt-in テスト記録節（あるとき）・milestone 警告）をすべて終えてから、最後に 1 回だけ更新/)
   }
 })
 
 test('prCreatePrompt: push 前（prepare 後・push 前）に base の SHA から HEAD までの差分でセキュリティ確認し、問題・検査失敗は push も PR 作成もせず prNumber: 0 で返す', () => {
-  const prompt = prCreatePrompt(item, impl, [])
+  const prompt = expandPromptCall(prCreatePrompt(item, impl, [])).text
   const prepare = prompt.indexOf(CMD(` --mode prepare --origin pr-create --branch ${B} --base main${R}`))
   const sec = prompt.indexOf('0e. push 前のセキュリティ確認')
   const push = prompt.indexOf(CMD(` --mode push --origin pr-create --branch ${B} --base main${R}`))
@@ -190,7 +191,7 @@ test('prCreatePrompt: push 前（prepare 後・push 前）に base の SHA か�
 
 test('prCreatePrompt: 手順 0e を通らずに手順 1 へ進む指示がない（optinTests の有無どちらでも）。0d の進み先は 0e', () => {
   for (const optinTests of [[], [{ command: 'npm run e2e' }]]) {
-    const prompt = prCreatePrompt({ ...item, optinTests }, impl, [])
+    const prompt = expandPromptCall(prCreatePrompt({ ...item, optinTests }, impl, [])).text
     // 「手順 1 へ進む」と書けるのは 0e だけ
     const gotos = [...prompt.matchAll(/手順 1 へ進む/g)].map((m) => m.index)
     const sec = prompt.indexOf('0e. push 前のセキュリティ確認')

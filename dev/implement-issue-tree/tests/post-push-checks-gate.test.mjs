@@ -83,7 +83,7 @@ mod.__setBoundaryNonceSeedForTest(NONCE)
 const pushCommandOf = (prompt) => /```sh\n(bash '[^\n]*observe-pr\.sh[^\n]* --mode push[^\n]*)\n```/.exec(prompt)?.[1]
 
 test('prCreatePrompt: CI 起動確認が push 行より後に現れ、observe-pr.sh --mode push を有界に実行させる', () => {
-  const prompt = prCreatePrompt(item, impl, [])
+  const prompt = expandPromptCall(prCreatePrompt(item, impl, [])).text
   const pushIdx = prompt.indexOf('--mode push --origin ' + (prompt.includes('--origin fix') ? 'fix' : 'pr-create'))
   const checkIdx = prompt.indexOf('push 後 CI 起動確認（必須。Issue #479）')
   assert.ok(pushIdx >= 0, 'push 指示が見つからない')
@@ -100,7 +100,7 @@ test('prCreatePrompt: CI 起動確認が push 行より後に現れ、observe-pr
 
 // `<PR 番号>` の置換は、コマンドの文字列をエージェントが変えてよい唯一の箇所。何を置換してよいかを 1 か所で限定する。
 test('prCreatePrompt: PR 番号が未確定の push 後確認コマンドは <PR 番号> だけを置換してよいと 1 か所で限定する。fixPrompt は番号を埋め込み置換を許さない', () => {
-  const create = prCreatePrompt(item, impl, [])
+  const create = expandPromptCall(prCreatePrompt(item, impl, [])).text
   assert.equal(create.split('<PR 番号>').length - 1, 2, '<PR 番号> はコマンド中と置換の指示の 2 回だけ現れる')
   assert.ok(create.includes('<PR 番号> だけを手順 1b で作成または再利用した PR 番号（正の整数）に置き換え、他は一字一句そのまま'))
   mod.__setBoundaryNonceSeedForTest(NONCE)
@@ -110,7 +110,7 @@ test('prCreatePrompt: PR 番号が未確定の push 後確認コマンドは <PR
 })
 
 test('prCreatePrompt: CI 起動確認は PR 番号確定後（手順 3 の後）に置かれ、再利用経路も通る', () => {
-  const prompt = prCreatePrompt(item, impl, [])
+  const prompt = expandPromptCall(prCreatePrompt(item, impl, [])).text
   const step3Idx = prompt.indexOf('3. PR 作成成功後、prNumber を返す')
   const step3bIdx = prompt.indexOf('3b. push 後 CI 起動確認')
   assert.ok(step3Idx >= 0 && step3bIdx > step3Idx, '手順 3b が手順 3 の後に無い（PR 番号未確定のまま観測できない）')
@@ -158,7 +158,7 @@ test('postPushChecksInstruction: 未確定・観測不能を CONFLICTING へ倒�
 // gh pr checks / merge-exec の集計（gh 公式実装 pkg/cmd/pr/checks/aggregate.go）と同じく
 // check-run + commit status の合計で数えること、および取得失敗を 0 件扱いにしないことを固定する。
 const COUNT_TARGETS = [
-  ['prCreatePrompt', () => prCreatePrompt(item, impl, [])],
+  ['prCreatePrompt', () => expandPromptCall(prCreatePrompt(item, impl, [])).text],
   ['fixPrompt(pushAfterFix: true)', () => {
     mod.__setBoundaryNonceSeedForTest(NONCE)
     return expandPromptCall(fixPrompt(item, impl, { summary: 'テスト用の指摘', unresolvedComments: [] }, true)).text
@@ -388,7 +388,7 @@ const returnLineOf = (prompt) => {
 
 test('返却行: prCreatePrompt / fixPrompt(pushAfterFix: true) が push 後観測フィールドを列挙する', () => {
   const targets = [
-    ['prCreatePrompt', prCreatePrompt(item, impl, [])],
+    ['prCreatePrompt', expandPromptCall(prCreatePrompt(item, impl, [])).text],
     ['fixPrompt(pushAfterFix: true)', (() => {
       mod.__setBoundaryNonceSeedForTest(NONCE)
       return expandPromptCall(fixPrompt(item, impl, { summary: 'テスト用の指摘', unresolvedComments: [] }, true)).text

@@ -233,8 +233,8 @@ async function runScript({ args, leaves, cutoffAfter = Infinity, override = () =
     if (label === 'worktree:record-count') return { count: 1 }
     if (label.startsWith('plan:#')) { inFlight.add(n); peak = Math.max(peak, inFlight.size); return { plan: 'p', summary: 's' } }
     if (label.startsWith('impl:#')) return { branch: `feat/${n}-x`, summary: 's', worktreePath: `/repo/wt/${n}`, promptToken: promptFileToken('implement') }
-    if (label.startsWith('review:#')) return { state: 'ok', highestSeverity: 'none', summary: 's', worktreePath: `/repo/wt/r${n}` }
-    if (label.startsWith('pr-create:#')) return { prNumber: 1000 + n, summary: 's', worktreePath: `/repo/wt/p${n}`, checksStarted: true, mergeableAfterPush: 'MERGEABLE' }
+    if (label.startsWith('review:#')) return { state: 'ok', highestSeverity: 'none', summary: 's', worktreePath: `/repo/wt/r${n}`, promptToken: promptFileToken('review') }
+    if (label.startsWith('pr-create:#')) return { prNumber: 1000 + n, summary: 's', worktreePath: `/repo/wt/p${n}`, checksStarted: true, mergeableAfterPush: 'MERGEABLE', promptToken: promptFileToken('pr-create') }
     if (label.startsWith('pr-bind:#')) return { state: 'OPEN', headRefOid: 'a'.repeat(40), headRefName: `feat/${n}-x`, baseRefName: 'main', isCrossRepository: false, closingIssues: [n] }
     if (label.startsWith('merge:#')) { inFlight.delete(n); return { state: 'blocked', blockedReason: 'quality', summary: '監視中断', unresolvedComments: [], promptToken: promptFileToken('monitor') } }
     if (label.startsWith('state:')) return { ok: true }
