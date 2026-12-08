@@ -9,6 +9,7 @@
 //   - fixCount > 0 の ready のときだけ、added-files ゲートとマージ実行より前に観測し、計画外・観測不能は blocked（結合）
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { expandPromptCall } from './lib/prompt-expand.mjs'
 import { BASE_ARGS, definitionPart, driverPart, importDefinitions, runScript } from './lib/stub-run.mjs'
 import { inputSha256, makeEnvelope, nonceOf, policyPathsReply } from './lib/signed-output.mjs'
 
@@ -74,7 +75,7 @@ test('policyPathsBlockedReason: 件数と固定文だけで理由を作り、パ
 })
 
 test('プロンプト: plan に policyPaths の指示がある。fix に範囲の固定文があり UNTRUSTED 境界より前（push / no-push 共通の 1 か所）', () => {
-  const p = planPrompt({ number: 5, title: 't' })
+  const p = expandPromptCall(planPrompt({ number: 5, title: 't' })).text
   assert.match(p, /policyPaths/)
   assert.ok(PLAN_SCHEMA.properties.policyPaths && !PLAN_SCHEMA.required.includes('policyPaths'), '任意フィールド')
   const at = definitionPart.indexOf('fixScopePolicy(item),')

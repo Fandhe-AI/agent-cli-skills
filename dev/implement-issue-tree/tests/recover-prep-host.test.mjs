@@ -90,6 +90,37 @@ test('第 1 層: wipCommitted が false（WIP を退避できなかった）な�
   assert.ok(!labels(failed.calls).includes('impl:#2'))
 })
 
+// 読了トークン（Issue #1191）: 不一致・欠落は結果を使わず、残骸を保全して failed にする。discard（削除・作り直し）へは進めない
+for (const [why, field] of [['不一致', { promptToken: 'f'.repeat(16) }], ['欠落', { promptToken: undefined }]]) {
+  test(`recover: 読了トークンの${why}は discard の返却でも掃除エージェント・Plan を起動せず failed で保全する`, async () => {
+    const { calls, result } = await recoverRun(WITH_BOTH, { ...DISCARD, ...field })
+    assert.ok(!labels(calls).includes('state:cleanup:#2'))
+    assert.ok(!labels(calls).includes('plan:#2'))
+    assert.ok(!labels(calls).includes('impl:#2'))
+    assert.ok((result.failures ?? []).some((f) => f.issue === 2))
+  })
+
+  test(`recover-implement: 読了トークンの${why}は failed（Review へ進まない）`, async () => {
+    const CONTINUE = { decision: 'continue', branch: 'feat/2-x', wipCommitted: true, worktreeMissing: false, brief: { done: 'd', remaining: 'r', broken: '' } }
+    const hashes = { 2: m.sha256Hex(m.canonicalJson(noNote(WITH_BOTH))) }
+    const keysSha = m.sha256Hex(m.canonicalJson(['2']))
+    const { calls, result } = await runScript({
+      args: BASE_ARGS,
+      override: (label) => {
+        if (label === 'state:load') return { ok: true, fileExisted: true, items: { 2: WITH_BOTH }, highWaterBytes: 0, highWaterVersion: 0 }
+        if (label === 'state:load-verify') return { fileExists: true, hashes, keysSha256: keysSha, keysCount: 1, highWaterBytes: 0, highWaterVersion: 0 }
+        if (label === 'recover:#2') return CONTINUE
+        if (label === 'state:cleanup:#2') return { ok: true, retained: false }
+        if (label === 'impl:#2') return { branch: 'feat/2-x', summary: 's', worktreePath: '/repo/wt/2', ...field }
+        return undefined
+      },
+    })
+    assert.ok(labels(calls).includes('impl:#2'))
+    assert.ok(!labels(calls).includes('review:#2'))
+    assert.match((result.failures ?? []).find((f) => f.issue === 2)?.reason ?? '', /読了トークンを返さなかった/)
+  })
+}
+
 test('recover-prep.sh は SCRIPT_SHA256 に載り（生成物には 64 桁のハッシュが埋まる）、recoverPrompt は SCRIPT_SHA256 経由で起動する', () => {
   assert.match(source, /'recover-prep\.sh': '@@SCRIPT_SHA256:recover-prep\.sh@@'/)
   assert.match(source, /scriptInvocation\('recover-prep\.sh', undefined, prepArgs\)/)

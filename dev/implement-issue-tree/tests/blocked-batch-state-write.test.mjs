@@ -24,6 +24,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { stripMetaExport } from './lib/workflow-script-contract.mjs'
 import { externalChecksReply, hashPrecheckReply, stateVerifyReply, wrapTreeReply } from './lib/signed-output.mjs'
 import { requestedNumbersOf } from './lib/declared-deps-prompt.mjs'
+import { PROMPTS_DIR, expandPromptCall, withPromptToken } from './lib/prompt-expand.mjs'
+import { embedPromptHashes } from '../scripts/build-workflow.mjs'
 import { noNote } from './lib/state-project.mjs'
 
 const SCRIPT_PATH = process.env.IIT_BLOCKED_BATCH_SCRIPT_PATH ?? join(
@@ -32,7 +34,7 @@ const SCRIPT_PATH = process.env.IIT_BLOCKED_BATCH_SCRIPT_PATH ?? join(
 )
 const DRIVER_MARKER = ['__IMPLEMENT', 'ISSUE', 'TREE', 'DRIVER', 'START__'].join('_')
 
-const source = readFileSync(SCRIPT_PATH, 'utf8')
+const source = embedPromptHashes(readFileSync(SCRIPT_PATH, 'utf8'), PROMPTS_DIR)
 const markerIndex = source.indexOf(DRIVER_MARKER)
 if (markerIndex < 0) throw new Error(`テスト境界マーカー ${DRIVER_MARKER} が実装スクリプトに存在しない`)
 const definitionPart = source.slice(0, source.lastIndexOf('\n', markerIndex))
@@ -368,9 +370,10 @@ async function runScript({ args, nodes, saved = null, ootStates = { [OOT]: 'OPEN
     if (label.startsWith('state:')) return { ok: true }
     return null
   }
-  const agent = async (prompt, opts) => {
+  const agent = async (rawPrompt, opts) => {
+    const { text: prompt, token } = expandPromptCall(rawPrompt)
     calls.push({ prompt, opts })
-    return handler(prompt, opts)
+    return withPromptToken(handler(prompt, opts), token)
   }
   const fn = new AsyncFunction('args', 'agent', 'log', 'phase', scriptBody)
   // skillDir は残置バイト軸が有効な通常ランの必須引数（Issue #603）。呼び出し側の指定があればそれを優先する

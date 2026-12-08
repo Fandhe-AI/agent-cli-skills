@@ -89,7 +89,7 @@ const {
   OPTIN_TESTS_MAX,
   OPTIN_TEST_COMMANDS_MAX,
   implementPrompt,
-  recoverImplementPrompt,
+  recoverImplementPrompt: recoverImplementPromptRaw,
   prCreatePrompt,
   observeGatePrompt,
   observeCommand,
@@ -100,6 +100,7 @@ const {
   fixPrompt,
   __setBoundaryNonceSeedForTest,
 } = mod
+const recoverImplementPrompt = (...a) => expandPromptCall(recoverImplementPromptRaw(...a)).text
 __setBoundaryNonceSeedForTest('test-seed-optin-tests-gate')
 
 const item = { number: 42, title: 'サンプルイシュー', optinTests: [] }

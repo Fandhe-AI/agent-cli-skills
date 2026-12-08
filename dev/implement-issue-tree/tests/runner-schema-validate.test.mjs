@@ -9,6 +9,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { SUPPORTED_KEYWORDS, assertSupportedSchema, collectKeywords, safeKeyName, sanitizeErrorLine, validate } from '../../../skills/implement-issue-tree/runner/lib/schema-validate.mjs'
 import { loadWorkflow } from '../../../skills/implement-issue-tree/runner/lib/load-workflow.mjs'
+import { expandPromptCall, withPromptToken } from './lib/prompt-expand.mjs'
 import { BASE_ARGS, buildTree, importDefinitions, makeDefaultReply, source } from './lib/stub-run.mjs'
 
 // 開発ファイル側: 名前つきの全 schema 定数
@@ -23,7 +24,8 @@ async function collect(extra) {
   const args = { ...BASE_ARGS, ...extra }
   const reply = makeDefaultReply({ args, nodes: buildTree([2]) })
   const agent = async (prompt, opts) => {
-    const r = reply(prompt, opts)
+    const { text, token } = expandPromptCall(prompt)
+    const r = withPromptToken(reply(text, opts), token)
     distSchemas.set(opts.label.replace(/\d+/g, 'N'), opts.schema)
     replyChecks.push({ label: opts.label, schema: opts.schema, reply: r })
     return r

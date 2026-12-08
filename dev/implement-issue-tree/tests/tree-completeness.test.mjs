@@ -17,6 +17,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { trackTmp } from './lib/tmp-track.mjs'
+import { expandPromptCall, PROMPTS_DIR } from './lib/prompt-expand.mjs'
+import { embedPromptHashes } from '../scripts/build-workflow.mjs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -28,7 +30,7 @@ const SCRIPT_PATH = join(
 // マーカーはソース中に 1 回しか現れてはならない（g0-gates.test.mjs が固定）ため分割して組み立てる。
 const DRIVER_MARKER = ['__IMPLEMENT', 'ISSUE', 'TREE', 'DRIVER', 'START__'].join('_')
 
-const source = readFileSync(SCRIPT_PATH, 'utf8')
+const source = embedPromptHashes(readFileSync(SCRIPT_PATH, 'utf8'), PROMPTS_DIR)
 const markerIndex = source.indexOf(DRIVER_MARKER)
 if (markerIndex < 0) throw new Error(`テスト境界マーカー ${DRIVER_MARKER} が実装スクリプトに存在しない`)
 const definitionPart = source.slice(0, source.lastIndexOf('\n', markerIndex))
@@ -104,10 +106,11 @@ test('(f) Tree 取得プロンプトは fetch-tree.sh を launcher 経由で 1 �
   assert.match(p, /envelopeJson へ文字列として写す/)
   assert.match(p, /failure/)
   // 大きなツリー（Issue #690）: ページ読みはホストがページごとに別のエージェントで行う。取得のプロンプトは封筒だけを写させる
-  assert.match(p, /payload\.pages が 2 以上のときは TSV 行が無く、nodes は空配列/)
+  assert.match(p, /値 page が 0 のとき payload\.pages が 2 以上なら TSV 行が無く、nodes は空配列/)
   assert.match(p, /pages が 1 のときだけ/)
   assert.ok(!/--page|--release|FETCH_TREE_DIR/.test(p), 'ページの起動はホストが行う')
-  assert.ok(!/読み出し専用/.test(p), '--dir を持たない取得プロンプトに禁止文言は要らない（Issue #1019）')
+  // 読み出し専用の注意は「値 page が 1 以上のとき」の節にだけあり、page 0 の値（0）では適用されない（Issue #1019）
+  assert.match(p, /値 page が 1 以上のとき、先に 0 を行う:\n0\. .*読み出し専用/)
   assert.ok(!/--paginate/.test(p), '取得手順そのものはプロンプトに書かない')
   assert.match(p, /dependsOn/)
   // opt-in テスト宣言は取得スクリプトが第 7 欄へ出す。エージェントは写すだけで、本文を読む jq（scan）を手で実行させない
@@ -117,7 +120,7 @@ test('(f) Tree 取得プロンプトは fetch-tree.sh を launcher 経由で 1 �
 })
 
 test('(g) クローズ検証プロンプトは直下だけでなく子孫を再帰確認する', () => {
-  const p = closePrompt({ number: 10, title: 'parent' })
+  const p = expandPromptCall(closePrompt({ number: 10, title: 'parent' })).text
   assert.match(p, /再帰的に辿り/)
   assert.match(p, /孫・ひ孫以下を最下層まで/)
   assert.match(p, /sub_issues_summary\.total/)

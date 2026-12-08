@@ -27,6 +27,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { trackTmp } from './lib/tmp-track.mjs'
+import { expandPromptCall } from './lib/prompt-expand.mjs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -379,9 +380,10 @@ test('受入条件: 多段依存（81→80→67）で 67 merged 後も 81 は 80
 const ALLOWED_VIEW_FIELDS = ['state', 'stateReason', 'headRefName', 'baseRefName', 'isCrossRepository', 'closingIssuesReferences']
 
 test('prereqProbePrompt: 対象の issue view / pr view を含み、書き込み系コマンドは含まない', () => {
-  const prompt = prereqProbePrompt([67], { 67: 212 }, BH)
-  assert.ok(prompt.includes('gh issue view 67 --json state,stateReason'))
-  assert.ok(prompt.includes('gh pr view <prNum67> --json state') || prompt.includes('gh pr view'))
+  const prompt = expandPromptCall(prereqProbePrompt([67], { 67: 212 }, BH)).text
+  assert.ok(prompt.includes('gh issue view <N> --json state,stateReason'))
+  assert.ok(prompt.includes('gh pr view <prNum> --json state'))
+  assert.ok(prompt.includes('#67: 212'), '対象ごとのホスト提示の PR 番号')
   // 権限境界の説明文自体が「--json body」等を禁止語として言及するため、単純な文字列不在検査
   // では自己言及に誤反応する。実コマンド呼び出しの行（`gh issue view <N> --json ...` /
   // `gh pr view <N> --json ...`）を抽出し、state 以外のフィールドを含まないことを確認する。

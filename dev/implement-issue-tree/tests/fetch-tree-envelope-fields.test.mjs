@@ -55,12 +55,14 @@ test('未信頼の余分な欄名はログで整形され、ヒントには入�
   assert.doesNotMatch(hint, /IGNORE|yyy|e1/)
 })
 
-test('treeFetchPrompt: 注意が空なら不変・あれば手順 3 の直後で 0 行目は同じ', () => {
+test('treeFetchPrompt: 注意が空なら不変・あれば取得の呼び出し文より前に 1 行だけ足し、0 行目は同じ', () => {
   const cmd = 'bash fetch-tree.sh --nonce n0nce --root 1'
   assert.equal(m.treeFetchPrompt(cmd, 0), m.treeFetchPrompt(cmd, 0, ''))
   const hint = '前回、封筒の tsvSha256（64 桁の hex）を転記し忘れた。'
   const lines = m.treeFetchPrompt(cmd, 0, hint).split('\n')
   assert.equal(lines[0], m.treeFetchPrompt(cmd, 0).split('\n')[0])
-  const i = lines.findIndex((l) => l.startsWith('3. '))
-  assert.equal(lines[i + 1], hint)
+  const i = lines.indexOf(`取り直しの注意: ${hint}`)
+  assert.ok(i > 0, '注意の行がある')
+  assert.ok(lines.findIndex((l) => l.startsWith('【プロンプト取得】')) > i, '取得の呼び出し文より前')
+  assert.equal(lines.length, m.treeFetchPrompt(cmd, 0).split('\n').length + 1)
 })

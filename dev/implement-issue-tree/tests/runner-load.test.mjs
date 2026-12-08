@@ -4,6 +4,7 @@
 // (2) 生成物のバイト列の SHA-256 とバイト数を返す。(3) meta が無い・meta 以外の export が残る本体は拒否。
 // (4) 評価結果は、既存テストの stub-run が生成物を評価した結果と同じ（同じ args・同じ偽 agent で JSON 全体が一致）。
 import { test } from 'node:test'
+import { expandPromptCall, withPromptToken } from './lib/prompt-expand.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync, mkdtempSync, symlinkSync, realpathSync, rmSync } from 'node:fs'
@@ -53,7 +54,7 @@ test('run: 生成物の dryRun は、同じ偽 agent の stub-run（生成物を
   const nodes = buildTree([2, 3])
   const reply = makeDefaultReply({ args, nodes })
   const calls = []
-  const agent = async (prompt, opts) => { calls.push(opts.label); return reply(prompt, opts) }
+  const agent = async (rawPrompt, opts) => { calls.push(opts.label); const { text, token } = expandPromptCall(rawPrompt); return withPromptToken(reply(text, opts), token) }
   const result = await loadWorkflow().run(args, agent, () => {}, () => {})
 
   const ref = await runScript({ args, leaves: [2, 3], target: 'dist' })

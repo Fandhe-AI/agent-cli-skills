@@ -162,11 +162,11 @@ test('(d2) --page の封筒は従来どおりの欄の形で照合に通る（�
 test('(e) schema: 取得は envelopeJson 必須で封筒の欄を持たず、ページ読みの schema は従来のまま', async () => {
   const { TREE_FETCH_SCHEMA, TREE_SCHEMA } = await importDefinitions(['TREE_FETCH_SCHEMA', 'TREE_SCHEMA'], 'envelope-json-schema')
   assert.deepEqual(TREE_FETCH_SCHEMA.required, ['nodes', 'envelopeJson'])
-  assert.deepEqual(Object.keys(TREE_FETCH_SCHEMA.properties).sort(), ['envelopeJson', 'failure', 'nodes'])
+  assert.deepEqual(Object.keys(TREE_FETCH_SCHEMA.properties).sort(), ['envelopeJson', 'failure', 'nodes', 'promptToken'])
   assert.equal(TREE_FETCH_SCHEMA.properties.envelopeJson.type, 'string')
   assert.equal(TREE_FETCH_SCHEMA.properties.envelopeJson.maxLength, 4096)
   assert.deepEqual(TREE_SCHEMA.required, ['nodes'])
-  for (const k of ['nonce', 'payload', 'sha256', 'failure', 'nodes']) assert.ok(k in TREE_SCHEMA.properties, k)
+  for (const k of ['nonce', 'payload', 'sha256', 'failure', 'nodes', 'promptToken']) assert.ok(k in TREE_SCHEMA.properties, k)
   assert.ok(!('oneOf' in TREE_FETCH_SCHEMA) && !('anyOf' in TREE_FETCH_SCHEMA) && !('if' in TREE_FETCH_SCHEMA))
 })
 
