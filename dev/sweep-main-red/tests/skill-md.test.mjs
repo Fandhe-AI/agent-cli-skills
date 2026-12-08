@@ -115,3 +115,19 @@ test("SKILL.md: 停止ルールと管理対象の issue の要点", () => {
   const triage = readFileSync(join(SKILL_DIR, "references/triage.md"), "utf8");
   assert.match(triage, /HEAD に run がないことは緑の証拠ではない|HEAD に run が無いことは緑の証拠ではない/);
 });
+
+test("references が挙げるテストファイルは実在し、sandbox 節がある", () => {
+  for (const m of budget.matchAll(/dev\/sweep-main-red\/tests\/([\w.-]+\.test\.mjs)/g)) {
+    assert.equal(spawnSync("test", ["-f", join(ROOT, "dev/sweep-main-red/tests", m[1])]).status, 0, m[1]);
+  }
+  assert.match(skillMd, /^## sandbox 環境での実行$/m);
+});
+
+test("Step 1 の pushedAt の絞り込みは null で止まらない", () => {
+  const line = skillMd.split("\n").find((l) => l.includes("fromdateiso8601"));
+  const filter = line.match(/jq -r --argjson d "\$days" '([^']+)'/)[1];
+  const input = JSON.stringify([{ name: "a", pushedAt: new Date().toISOString().replace(/\.\d+Z$/, "Z") }, { name: "b", pushedAt: null }]);
+  const r = spawnSync("jq", ["-r", "--argjson", "d", "7", filter], { input, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), "a");
+});

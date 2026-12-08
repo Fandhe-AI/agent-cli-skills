@@ -37,7 +37,7 @@ REST（`GH_DEBUG=api` で実測。2026-12-08・gh 2.106.0）:
 
 ## 3. 関数（`sweep-sync-prs` の写し）
 
-次の 3 つは `../../sweep-sync-prs/references/api-budget.md` 6・8・9 の定義の写しで、直接編集しない（`dev/sweep-main-red/tests/budget-copy.test.mjs` がバイト一致を確かめる。挙動のテストは `dev/sweep-sync-prs/tests/rate-gate.test.mjs`）。使うときは同じシェルに 3 つとも読み込む（`cond_get` は `rl_kind` を使う）。bash で実行する。
+次の 3 つは `../../sweep-sync-prs/references/api-budget.md` 6・8・9 の定義の写しで、直接編集しない（`dev/sweep-main-red/tests/skill-md.test.mjs` がバイト一致を確かめる。挙動のテストは `dev/sweep-sync-prs/tests/rate-gate.test.mjs`）。使うときは同じシェルに 3 つとも読み込む（`cond_get` は `rl_kind` を使う）。bash で実行する。
 
 ### 残量ゲート（`rate_wait_secs`）
 

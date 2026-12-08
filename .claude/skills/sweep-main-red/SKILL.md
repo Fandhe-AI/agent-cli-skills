@@ -46,7 +46,9 @@ for c in gh git jq bash awk; do command -v "$c" >/dev/null 2>&1 || missing="$mis
 gh auth status >/dev/null 2>&1 || { echo "gh が未認証。gh auth login を案内して停止する"; exit 1; }
 ```
 
-ネットワーク越しの GitHub 操作（`gh`・`git fetch`・`git push`）を必須とするため、該当コマンドはコマンド単位で sandbox 無効にして実行する（`docs/sandbox-tls.md` 参照）。ネットワーク遮断を解除できない環境では実行できない。
+## sandbox 環境での実行
+
+このスキルはネットワーク越しの GitHub 操作（`gh`・`git fetch`・`git push`）を必須とする。該当コマンドはコマンド単位で sandbox 無効にして実行する（`docs/sandbox-tls.md` 参照）。ネットワーク遮断を解除できない環境では実行できない。棚卸し（Step 1・2）は読み取りだけで、書き込み（rerun・修正 PR の push・コメント・マージ・resolve・close）は Step 3〜5 で行う。修正 PR のコミットは対象リポの worktree の `.git` に書く。
 
 ## 管理対象の issue（特定方法・ここが唯一の定義）
 
@@ -100,12 +102,12 @@ GQL="${SKILL_DIR}/scripts/gql-scan.sh"
      || { echo "リポ一覧の取得に失敗。判定不能として停止する"; exit 1; }
    total=$(printf '%s\n' "$raw" | jq length) \
      || { echo "リポ一覧の解析に失敗。判定不能として停止する"; exit 1; }
-   repos=$(printf '%s\n' "$raw" | jq -r --argjson d "$days" '(now - ($d * 86400)) as $c | .[] | select((.pushedAt | fromdateiso8601) >= $c) | .name') \
+   repos=$(printf '%s\n' "$raw" | jq -r --argjson d "$days" '(now - ($d * 86400)) as $c | .[] | select((.pushedAt | type) == "string" and (.pushedAt | fromdateiso8601) >= $c) | .name') \
      || { echo "リポ一覧の絞り込みに失敗。判定不能として停止する"; exit 1; }
    [ "$total" -lt 300 ] || echo "打ち切りの可能性あり: 取得 ${total} 件が limit に到達"
    [ -n "$repos" ] || echo "対象 0 件: 取得は成功したが直近 ${days} 日に push のあるリポが無い（取得失敗ではない）"
    ```
-   取得失敗を空の一覧にしない。一覧が空なら「対象 0 件」と明示し、取得失敗と区別する。300 件に達したら打ち切りの可能性を報告する。
+   `pushedAt` が null（一度も push の無いリポ）は対象外にする。取得失敗を空の一覧にしない。一覧が空なら「対象 0 件」と明示し、取得失敗と区別する。300 件に達したら打ち切りの可能性を報告する。
 2. 棚卸しと判定: **取得方法はここが唯一の定義**で、Step 6 の見届けと Step 7 の完了確認も同じ手順を使う。
    ```bash
    # 先頭に上の SKILL_DIR の 6 行を置く。$repos は 1 の出力
@@ -171,7 +173,7 @@ GQL="${SKILL_DIR}/scripts/gql-scan.sh"
 4. **PR の CI は ubuntu だけで、macOS・Windows の修正は PR では検証できない。** 監視する workflow が `workflow_dispatch` を持つなら、PR のブランチで実行して確かめてよい（`gh workflow run <ファイル名> -R "Fandhe-AI/$r" --ref <ブランチ>`。main-red の issue には影響しない）。持たなければ、マージ後の main への push の run で確かめる（Step 6）。どちらで確かめたかを報告に書く。
 5. テストの削除・skip・`continue-on-error`・matrix からの OS の除外・`if:` での無効化・依存やツールチェーンの版の固定・勧告の ignore は、赤を消すだけでカバレッジを減らすので、Step 4 の承認一覧に載せる。承認なしで入れない。
 
-**上流 actions の修正。** `Fandhe-AI/actions` の修正 PR をマージしたら、`latest` タグが main の HEAD に追従したこと（`gh api repos/Fandhe-AI/actions/git/ref/tags/latest --jq .object.sha` と main の sha の一致）を確かめてから、各リポの run を rerun する。reusable workflow は rerun でも前に解決した版で動くので、新しい版で走らせるには main への新しい push が要る。rerun で新しい版が使われたかはログの action の sha で確かめる（triage.md「上流 actions 起因」）。
+**上流 actions の修正。** `Fandhe-AI/actions` の修正 PR をマージしたら、`latest` タグが main の HEAD に追従したこと（`gh api repos/Fandhe-AI/actions/git/ref/tags/latest --jq .object.sha` と main の sha の一致）を確かめてから、各リポの run を rerun する。reusable workflow を直したときは全ジョブの再実行（`--failed` を付けない）にする。失敗ジョブだけの再実行は前に解決した版で動く。新しい版が使われたかはログの sha で確かめる（triage.md「上流 actions 起因」）。
 
 ### Step 4: 承認ゲート
 

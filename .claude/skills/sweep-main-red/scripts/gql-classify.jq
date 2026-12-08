@@ -164,7 +164,7 @@ def judge($runs):
               elif $x.status != "ok" then $base + {state: "判定不能", reason: "run の取得: \($x.reason)"}
               elif $x.suitesTruncated then $base + {state: "判定不能", reason: "HEAD の check suite が 50 件を超える"}
               else
-                ([$x.suites[] | select(.workflowId == $is.workflowId and .event == "push")]
+                ([$x.suites[] | select(.workflowId == $is.workflowId and .event == "push" and .runId != null)]
                   | sort_by(.runId | tonumber) | last) as $s
                 | ($base + {head: $x.head}) as $b2
                 | if $s == null then $b2 + {state: "HEAD に run なし", reason: "HEAD に workflow \($is.workflowId) の push run が無い（paths・skip ci・作り直し）"}

@@ -179,6 +179,14 @@ test("judge: 同じ workflow の push run が複数あれば run ID が最大の
   assert.equal(state([s({ runId: "1000" }), s({ runId: "999", conclusion: "SUCCESS" })]).state, "失敗");
 });
 
+test("judge: run ID の無い suite は数えない（他の判定を止めない）", () => {
+  assert.equal(state([s({ runId: null, conclusion: "FAILURE" }), s({ runId: "901", conclusion: "SUCCESS" })]).state, "緑・close 待ち");
+  assert.equal(state([s({ runId: null })]).state, "HEAD に run なし");
+  const two = judge([{ repo: "a", status: "ok", issues: [iss()], truncated: false }, { repo: "b", status: "ok", issues: [iss()], truncated: false }],
+    [runOk([s({ runId: null })]), { ...runOk([s({ conclusion: "SUCCESS" })]), repo: "b" }]);
+  assert.deepEqual(two.map((x) => [x.repo, x.state]), [["a", "HEAD に run なし"], ["b", "緑・close 待ち"]]);
+});
+
 test("judge: 緑なら通知の run（workflow_run）の結論を手がかりに出す", () => {
   const g = state([s({ conclusion: "SUCCESS" }), s({ workflowId: "55", workflowName: "main-red-notify", event: "workflow_run", conclusion: "FAILURE" })]);
   assert.deepEqual(g.notify, ["main-red-notify=FAILURE"]);

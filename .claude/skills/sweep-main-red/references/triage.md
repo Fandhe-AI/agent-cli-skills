@@ -34,7 +34,7 @@ REST を続けて呼ぶ前は `api-budget.md` 2 の残量ゲートを通す。�
      ```bash
      gh run rerun <run> -R "Fandhe-AI/$r" --failed
      ```
-     `--failed` で再実行できない形（`startup_failure` など）は `gh run rerun <run> -R "Fandhe-AI/$r"`。rerun は 1 つの run につき 1 回（`SKILL.md` Step 6 の停止ルール 4）。
+     `--failed` で再実行できない形（`startup_failure` など）は `gh run rerun <run> -R "Fandhe-AI/$r"`。失敗ジョブだけの再実行は、reusable workflow を前の試行と同じ sha で動かす（「上流 actions 起因」）。rerun は 1 つの run につき 1 回（`SKILL.md` Step 6 の停止ルール 4）。
   2. `api-budget.md` 3 の `cond_get` で run の完了を見届ける。成功すれば通知の run が issue を close する（「緑に戻った・close 待ち」へ）。
   3. 同じ失敗が再現したら一時障害ではない。ログを読み直して他の類型へ移る。
 - 注意:
@@ -77,7 +77,10 @@ REST を続けて呼ぶ前は `api-budget.md` 2 の残量ゲートを通す。�
      gh api repos/Fandhe-AI/actions/git/ref/tags/latest --jq .object.sha
      gh api repos/Fandhe-AI/actions/commits/main --jq .sha
      ```
-  3. 各リポの HEAD の push run を rerun する。reusable workflow は rerun でも前に解決した版で動くので、reusable workflow を直したときは rerun では直らない。各リポで次に main へ入る PR を待つか、push を起こすためだけの PR（`SKILL.md` Step 4 の承認一覧）を作る。composite action の版が rerun で新しくなるかは未検証なので、rerun 後のログの `Download action repository 'Fandhe-AI/actions@latest' (SHA:…)` の sha が 2 の sha と一致することを確かめる。
+  3. 各リポの HEAD の push run を rerun する。
+     - reusable workflow を直したとき: 全ジョブを再実行する（`gh run rerun <run> -R "Fandhe-AI/$r"`。`--failed` を付けない）。全ジョブの再実行は `@latest` を解決し直すが、失敗ジョブ・特定ジョブだけの再実行は前の試行と同じ sha で動き、直らない。
+     - composite action を直したとき: 再実行で新しい版になるかは未検証。
+     - どちらも、rerun 後のログ（reusable workflow はジョブの `Uses: Fandhe-AI/actions/...@<sha>`、composite action は `Download action repository 'Fandhe-AI/actions@latest' (SHA:…)`）の sha が 2 の sha と一致することを確かめる。一致しなければ、各リポで次に main へ入る PR を待つか、push を起こすためだけの PR（`SKILL.md` Step 4 の承認一覧）を作る。
 - → 判断基準: 複数リポで同じ署名なら、各リポを直す前に上流を疑う。
 
 ## コードの失敗（どの OS でも再現）
