@@ -10,6 +10,7 @@
 //   - それ以外: JSON.stringify した文字列を text として返す（null は 'null'）
 // 呼び出しは calls に記録する（req そのもの。修復ターンは req.resume が非 null）。
 import { makeDefaultReply } from './stub-run.mjs'
+import { expandPromptCall, withPromptToken } from './prompt-expand.mjs'
 
 /**
  * @param {{ reply?: (req: object, ctx: { turn: number, label: string }) => any, defaults?: { args: object, nodes: object[] }, name?: string, delayMs?: number }} [opts]
@@ -19,7 +20,10 @@ export function makeFakeAdapterModule({ reply, defaults, name = 'codex', delayMs
   const calls = []
   const instances = []
   const fallback = defaults ? makeDefaultReply(defaults) : () => null
-  const answer = reply ?? ((req) => fallback(req.prompt, { label: req.label }))
+  const answer = reply ?? ((req) => {
+    const { text, token } = expandPromptCall(req.prompt)
+    return withPromptToken(fallback(text, { label: req.label }), token)
+  })
   let sessions = 0
   function createAdapter(cfg) {
     const state = { cfg, started: 0, closed: 0, killed: 0 }

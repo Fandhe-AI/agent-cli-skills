@@ -67,6 +67,10 @@
 // 目印が残らず、スクリプトを書き換えると生成物の内容が変わるため `--check` の鮮度ゲートが検出する。ハッシュを
 // 実行前に照合するのは scripts/run-verified.sh（references/script-trust-model.md）。
 //
+// プロンプトの埋め込み（Issue #1186）: skills/implement-issue-tree/prompts/*.md の sha256 と読了トークンの期待値を、
+// 目印 `@@PROMPT_SHA256:<name>@@` / `@@PROMPT_TOKEN:<name>@@`（PROMPT_HASH_PLACEHOLDER_RE）の置換として埋め込む（embedPromptHashes）。
+// 参照とファイルの集合が一致しなければ止めるので、ファイルの追加・変更は `--check` の鮮度ゲートが検出する。
+//
 // 段 2 の照合（照合 2）: 改名後のテキストが段 1 に対して α 同値（識別子の一貫した改名だけの差。リテラル・テンプレートの
 // 地の文・構造・自由変数は完全一致）であることを、改名器とは独立の検証器（scripts/alpha-verify.cjs）が module と
 // script の両ゴールで確かめる。改名器が class・var・ラベル等の対応外の構文を見つけたとき、検証器が不一致・パース不能・
@@ -85,7 +89,7 @@
 //   照合の差し替え（テスト用）は runBuild / verifyTokenParity の引数だけで行う
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -94,6 +98,7 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 export const SKILL_SCRIPTS_DIR = join(HERE, '..', '..', '..', 'skills', 'implement-issue-tree', 'scripts')
 export const SRC_PATH = join(HERE, 'implement-issue-tree.src.js')
 export const DIST_PATH = join(SKILL_SCRIPTS_DIR, 'implement-issue-tree.js')
+export const PROMPTS_DIR = join(SKILL_SCRIPTS_DIR, '..', 'prompts')
 export const TOKEN_DIFF_PATH = join(HERE, 'token-diff.cjs')
 export const MANGLE_PATH = join(HERE, 'mangle-identifiers.cjs')
 export const ALPHA_VERIFY_PATH = join(HERE, 'alpha-verify.cjs')
@@ -791,6 +796,70 @@ export function embedScriptHashes(src, scriptsDir) {
   return out
 }
 
+// プロンプトの目印。名前は prompts/ 直下のファイル名（.md を除く）。run-verified.sh --prompt の名前検査と同じ文字集合
+export const PROMPT_HASH_PLACEHOLDER_RE = /@@PROMPT_(SHA256|TOKEN):([a-z0-9][a-z0-9-]*)@@/g
+const PROMPT_FILE_RE = /^([a-z0-9][a-z0-9-]*)\.md$/
+const PROMPT_TOKEN_LINE_RE = /^読了トークン（promptToken に返す値）: ([0-9a-f]{16})$/
+const PROMPT_MAX_BYTES = 64 * 1024
+
+/** 読了トークン: sha256("iit-prompt-token\n" + トークン行より前のバイト列) の先頭 16 桁。定義はここだけ */
+export function promptToken(body) {
+  return createHash('sha256').update(Buffer.concat([Buffer.from('iit-prompt-token\n'), Buffer.from(body)])).digest('hex').slice(0, 16)
+}
+
+// prompts/ の全ファイルを検証して { name: { sha256, token } } を返す。ディレクトリが無ければ空。条件に合わないものは throw する
+function loadPromptFiles(promptsDir) {
+  let entries
+  try {
+    entries = readdirSync(promptsDir)
+  } catch (e) {
+    if (e.code === 'ENOENT') return {}
+    throw e
+  }
+  const out = {}
+  for (const f of entries.sort()) {
+    const m = PROMPT_FILE_RE.exec(f)
+    if (!m || f.length > 64) throw new Error(`prompts/ に置けない名前: ${f}（英小文字・数字・ハイフンの .md だけ。64 文字以下）`)
+    const path = join(promptsDir, f)
+    if (!lstatSync(path).isFile()) throw new Error(`prompts/${f} が通常ファイルでない（symlink・ディレクトリは不可）`)
+    const buf = readFileSync(path)
+    if (buf.length > PROMPT_MAX_BYTES) throw new Error(`prompts/${f} が 64 KiB を超える`)
+    if (buf.includes(0) || buf.includes(13)) throw new Error(`prompts/${f} に NUL または CR が含まれる`)
+    let text
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(buf)
+    } catch {
+      throw new Error(`prompts/${f} が UTF-8 でない`)
+    }
+    const idx = text.endsWith('\n') ? text.lastIndexOf('\n', text.length - 2) + 1 : -1
+    const tm = idx < 0 ? null : PROMPT_TOKEN_LINE_RE.exec(text.slice(idx, -1))
+    const want = promptToken(idx < 0 ? '' : text.slice(0, idx))
+    if (!tm) throw new Error(`prompts/${f} の最終行が読了トークン行でない（期待: 読了トークン（promptToken に返す値）: ${want} と改行 1 つで終える）`)
+    if (tm[1] !== want) throw new Error(`prompts/${f} のトークンが本文と合わない（期待値: ${want}）`)
+    out[m[1]] = { sha256: createHash('sha256').update(buf).digest('hex'), token: want }
+  }
+  return out
+}
+
+/**
+ * 開発ファイルのプロンプト目印を、prompts/ のファイルの sha256 とトークンへ置換する（行数は変わらない）。
+ * 参照の集合とファイルの集合が一致しない（未参照のファイル・ファイルの無い参照・SHA256 と TOKEN の片方だけ）ときと、
+ * 置換されずに目印が残るときは throw する。
+ */
+export function embedPromptHashes(src, promptsDir) {
+  const files = loadPromptFiles(promptsDir)
+  const refs = { SHA256: new Set(), TOKEN: new Set() }
+  for (const m of src.matchAll(PROMPT_HASH_PLACEHOLDER_RE)) refs[m[1]].add(m[2])
+  const names = new Set([...Object.keys(files), ...refs.SHA256, ...refs.TOKEN])
+  for (const n of names) {
+    if (!(n in files)) throw new Error(`プロンプト ${n} の参照があるがファイルが無い（prompts/${n}.md）`)
+    if (!refs.SHA256.has(n) || !refs.TOKEN.has(n)) throw new Error(`プロンプト ${n} の SHA256 と TOKEN の目印が揃っていない（未参照のファイルを含む）`)
+  }
+  const out = src.replace(PROMPT_HASH_PLACEHOLDER_RE, (_m, kind, name) => (kind === 'SHA256' ? files[name].sha256 : files[name].token))
+  if (out.includes('@@PROMPT_')) throw new Error('プロンプトの目印が不正な書式のまま残っている')
+  return out
+}
+
 /**
  * 開発ファイルのソースから実行ファイルの内容を生成し、変換の安全性を検証して返す。
  * 検証に失敗した場合は throw する（fail-closed: 壊れた生成物を書き出さない）。
@@ -877,8 +946,8 @@ export function verifyTokenParity(src, artifact, { helperPath = TOKEN_DIFF_PATH,
  * 照合を通った段 1 の生成物（束縛名は未短縮）。照合に失敗したら throw する（fail-closed）。runBuild はこのあと
  * mangleStage1（改名）→ verifyAlpha（照合 2）を行って生成物にする。`parity` は verifyTokenParity へ渡す差し替え（テスト専用）。
  */
-export function buildStage1(rawSrc, scriptsDir, parity = {}) {
-  const src = embedScriptHashes(rawSrc, scriptsDir)
+export function buildStage1(rawSrc, scriptsDir, parity = {}, promptsDir = PROMPTS_DIR) {
+  const src = embedPromptHashes(embedScriptHashes(rawSrc, scriptsDir), promptsDir)
   const stage1 = buildArtifact(src)
   verifyTokenParity(src, stage1, parity)
   return { src, stage1 }
@@ -935,15 +1004,16 @@ export function verifyAlpha(stage1, mangled, { helperPath = ALPHA_VERIFY_PATH, e
  * 書かず、既存の実行ファイルとの一致だけ確かめる）。標準出力・標準エラーに出す行と終了コードを返し、
  * 出力と終了は呼び出し側（CLI）が行う。照合に失敗したら生成ファイルは書かない。
  * `parity` / `mangle` / `alpha` は照合 1・改名器・照合 2 へ渡す差し替え（`helperPath` / `execPath`。テスト専用で、CLI の引数からは渡せない）。
+ * `promptsDir` は prompts/ の置き場の差し替え（テスト専用）。
  * `scriptsDir` はハッシュを埋め込むスクリプトの置き場の差し替え（テスト専用。既定は skills/implement-issue-tree/scripts で、CLI の引数からは渡せない）。
  */
-export function runBuild({ srcPath = SRC_PATH, distPath = DIST_PATH, checkOnly = false, parity = {}, mangle = {}, alpha = {}, scriptsDir = SKILL_SCRIPTS_DIR } = {}) {
+export function runBuild({ srcPath = SRC_PATH, distPath = DIST_PATH, checkOnly = false, parity = {}, mangle = {}, alpha = {}, scriptsDir = SKILL_SCRIPTS_DIR, promptsDir = PROMPTS_DIR } = {}) {
   const startedAt = Date.now()
   let src
   let artifact
   try {
     // 目印をスクリプトのハッシュへ置換した文字列を、以降の変換とトークン照合の「開発ファイル」として扱う
-    const stage = buildStage1(readFileSync(srcPath, 'utf8'), scriptsDir, parity)
+    const stage = buildStage1(readFileSync(srcPath, 'utf8'), scriptsDir, parity, promptsDir)
     src = stage.src
     artifact = mangleStage1(stage.stage1, mangle)
     verifyAlpha(stage.stage1, artifact, alpha)
