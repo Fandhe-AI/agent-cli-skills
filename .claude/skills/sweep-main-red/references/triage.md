@@ -8,10 +8,14 @@ REST を続けて呼ぶ前は `api-budget.md` 2 の残量ゲートを通す。�
 
 - 見分け方: `judge` が「緑・close 待ち」。HEAD の push run は成功したが issue が open のまま。
 - 対処:
-  1. 詳細の `notify=` を見る。通知の run（`main-red-notify` など event が `workflow_run` のもの）が未完了なら、完了を待って Step 1 の 2 を取り直す（`SKILL.md` Step 6 の周回）。
+  1. 通知の run を特定する。`notify=` は HEAD にある event が `workflow_run` の run で、手がかりにすぎない（通知の run は既定ブランチの最新のコミットで動くので、監視ブランチが既定ブランチでない・main が先へ進んだときは HEAD に無い）。通知の workflow の最近の run を見て、緑の push run の完了より後に起動したものを探す。
+     ```bash
+     gh run list -R "Fandhe-AI/$r" --workflow main-red-notify.yml --event workflow_run -L 5 --json databaseId,status,conclusion,createdAt,headSha
+     ```
+     通知の workflow のファイル名がリポで違うときは、`.github/workflows/` の `main-red-issue@` を含むファイルを探す。未完了なら、完了を待って Step 1 の 2 を取り直す（`SKILL.md` Step 6 の周回）。
   2. 通知の run が失敗していたら、そのログで原因を確かめる（rate limit・API の一時エラーなら rerun を 1 回。`gh run rerun <通知の run> -R "Fandhe-AI/$r"`）。通知の run の rerun は同じ起動元の run を見直すだけで、副作用は close か何もしないかのどちらか。
   3. 通知の run が成功しているのに open のままなら、反映の遅れを疑って 1 周待つ。それでも残るなら、通知の workflow の `workflow-id` がラベルの ID と一致しているか（`gh api repos/Fandhe-AI/$r/contents/.github/workflows/main-red-notify.yml` の本文）を確かめ、一致しなければ「HEAD に run なし・孤児」と同じに扱う。
-  4. `notify=` が空（HEAD に通知の run が無い）なら、通知の workflow が無効・削除・起動条件の不一致（`workflows:` の名前の変更など）を疑い、報告する。手で close しない。
+  4. 1 の一覧に、緑の push run の完了より後の通知の run が無いなら、通知の workflow が無効・削除・起動条件の不一致（`workflows:` の名前の変更など）を疑い、報告する。`notify=` が空なことだけでは異常と判断しない。手で close しない。
 - → 判断基準: 緑なのに open の issue は、通知の経路の問題。issue を手で close せず、通知の run を直す・待つ。
 
 ## 実行中

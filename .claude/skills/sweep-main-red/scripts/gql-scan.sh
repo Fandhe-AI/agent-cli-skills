@@ -16,7 +16,7 @@ BATCH_RUNS=10
 BATCH_ISSUES=20
 
 SCAN_FRAG='defaultBranchRef{name} labels(first:20,query:"main-red:"){pageInfo{hasNextPage} nodes{name issues(states:OPEN,first:20){pageInfo{hasNextPage} nodes{number title createdAt body author{__typename login}}}}}'
-RUN_FRAG='ref(qualifiedName:$q__I__){target{__typename ... on Commit{oid committedDate checkSuites(first:50){pageInfo{hasNextPage} nodes{status conclusion workflowRun{databaseId event workflow{databaseId name}} checkRuns(first:30,filterBy:{conclusions:[FAILURE,TIMED_OUT,CANCELLED,STARTUP_FAILURE,ACTION_REQUIRED,STALE]}){pageInfo{hasNextPage} nodes{name}}}}}}}'
+RUN_FRAG='ref(qualifiedName:$q__I__){target{__typename ... on Commit{oid committedDate checkSuites(first:50){pageInfo{hasNextPage} nodes{status conclusion branch{name} workflowRun{databaseId event workflow{databaseId name}} checkRuns(first:30,filterBy:{conclusions:[FAILURE,TIMED_OUT,CANCELLED,STARTUP_FAILURE,ACTION_REQUIRED,STALE]}){pageInfo{hasNextPage} nodes{name}}}}}}}'
 ISSUE_FRAG='issue(number:$k__I__){state stateReason closedAt}'
 
 valid_repo() {

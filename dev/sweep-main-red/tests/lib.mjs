@@ -94,7 +94,7 @@ export function repoVal(issues = [issueNode()], o = {}) {
 }
 export function suite(o = {}) {
   return {
-    status: "COMPLETED", conclusion: "FAILURE",
+    status: "COMPLETED", conclusion: "FAILURE", branch: { name: "main" },
     workflowRun: { databaseId: 900, event: "push", workflow: { databaseId: 123, name: "CI" } },
     checkRuns: { pageInfo: { hasNextPage: false }, nodes: [{ name: "test (macos-latest)" }] }, ...o,
   };

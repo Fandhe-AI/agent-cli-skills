@@ -143,14 +143,14 @@ test("run_rows: 正常・ブランチが無い・コミットでない・エラ�
   }, keys);
   assert.deepEqual(rows.map((r) => [r.repo, r.status, r.reason ?? null]),
     [["a", "ok", null], ["b", "unknown", "ブランチが無い"], ["c", "unknown", "HEAD がコミットでない"], ["d", "unknown", "取得エラー"]]);
-  assert.deepEqual(rows[0].suites, [{ workflowId: "123", workflowName: "CI", runId: "900", event: "push", status: "COMPLETED", conclusion: "FAILURE", failing: ["test (macos-latest)"], failingTruncated: false }]);
+  assert.deepEqual(rows[0].suites, [{ workflowId: "123", workflowName: "CI", runId: "900", event: "push", branch: "main", status: "COMPLETED", conclusion: "FAILURE", failing: ["test (macos-latest)"], failingTruncated: false }]);
   assert.deepEqual(runRows({ data: {} }, keys.slice(0, 1), "502").map((r) => r.status), ["unknown"]);
 });
 
 const scanOk = (issues) => [{ repo: "a", status: "ok", issues, truncated: false }];
 const iss = (o = {}) => ({ number: 5, workflowId: "123", managed: true, kind: "failure", branch: "main", notifiedRunId: "777", ...o });
 const runOk = (suites, o = {}) => ({ repo: "a", branch: "main", status: "ok", head: "h", suites, suitesTruncated: false, ...o });
-const s = (o = {}) => ({ workflowId: "123", workflowName: "CI", runId: "900", event: "push", status: "COMPLETED", conclusion: "FAILURE", failing: [], failingTruncated: false, ...o });
+const s = (o = {}) => ({ workflowId: "123", workflowName: "CI", runId: "900", event: "push", branch: "main", status: "COMPLETED", conclusion: "FAILURE", failing: [], failingTruncated: false, ...o });
 const state = (suites, o = {}) => judge(scanOk([iss()]), [runOk(suites, o)])[0];
 
 test("judge: HEAD の push run の結論で状態を決める", () => {
@@ -172,6 +172,12 @@ test("judge: 別の workflow・push 以外の run は数えない。push run が
   assert.equal(state([s({ workflowId: "999", conclusion: "SUCCESS" })]).state, "HEAD に run なし");
   assert.equal(state([s({ event: "workflow_dispatch", conclusion: "SUCCESS" })]).state, "HEAD に run なし");
   assert.equal(state([]).state, "HEAD に run なし");
+});
+
+test("judge: 同じ sha の別ブランチの push run は数えない", () => {
+  assert.equal(state([s({ runId: "1000", branch: "release/1.0", conclusion: "SUCCESS" }), s({ runId: "999" })]).state, "失敗");
+  assert.equal(state([s({ branch: "release/1.0", conclusion: "SUCCESS" })]).state, "HEAD に run なし");
+  assert.equal(state([s({ branch: null, conclusion: "SUCCESS" })]).state, "HEAD に run なし");
 });
 
 test("judge: 同じ workflow の push run が複数あれば run ID が最大のもの", () => {

@@ -114,6 +114,7 @@ def suite_row:
     workflowName: (.workflowRun.workflow.name // null | safe),
     runId: (.workflowRun.databaseId // null | if . == null then null else tostring end),
     event: (.workflowRun.event // null),
+    branch: (.branch.name // null),
     status, conclusion,
     failing: [.checkRuns.nodes[]? | .name | safe],
     failingTruncated: (.checkRuns.pageInfo.hasNextPage == true)
@@ -148,6 +149,7 @@ def run_rows($keys; $code):
 def os_hint: [.[] | ascii_downcase | scan("macos|windows|ubuntu|linux")] | unique;
 
 # 入力は scan の行を slurp した配列。$runs は run_rows の出力の配列。管理対象の issue ごとに機械的な状態を 1 つ返す。
+# 対象の run は、workflow ID・event（push）・ブランチ（同じ sha が別ブランチにもあり得る）が一致する suite のうち run ID 最大のもの。
 # 状態: 緑・close 待ち / 実行中 / 失敗 / 未検証 / HEAD に run なし / 管理対象外 / 判定不能
 def judge($runs):
   ($runs | map({key: (.repo + "\t" + .branch), value: .}) | from_entries) as $rm
@@ -164,7 +166,7 @@ def judge($runs):
               elif $x.status != "ok" then $base + {state: "判定不能", reason: "run の取得: \($x.reason)"}
               elif $x.suitesTruncated then $base + {state: "判定不能", reason: "HEAD の check suite が 50 件を超える"}
               else
-                ([$x.suites[] | select(.workflowId == $is.workflowId and .event == "push" and .runId != null)]
+                ([$x.suites[] | select(.workflowId == $is.workflowId and .event == "push" and .branch == $is.branch and .runId != null)]
                   | sort_by(.runId | tonumber) | last) as $s
                 | ($base + {head: $x.head}) as $b2
                 | if $s == null then $b2 + {state: "HEAD に run なし", reason: "HEAD に workflow \($is.workflowId) の push run が無い（paths・skip ci・作り直し）"}

@@ -118,11 +118,11 @@ GQL="${SKILL_DIR}/scripts/gql-scan.sh"
    ```
    - `scan` は 1 リポにつき、`main-red:` で名前を検索したラベル（最大 20 件）と、ラベルごとの open issue（最大 20 件）を取り、管理対象かを判定する（本文は出さない）。
    - `runs` は管理対象の issue がある（リポ, 監視ブランチ）だけについて、ブランチの HEAD のコミットの check suite（最大 50 件）と、失敗した check run の名前（suite ごとに最大 30 件）を取る。
-   - `judge` は gh を呼ばずに、issue ごとに `リポ<TAB>#番号<TAB>状態<TAB>workflow ID<TAB>run ID<TAB>詳細` の行を出す。状態は、HEAD の push run のうち run ID が最大のもの（workflow ID がラベルの ID と一致し、event が `push`）の結論で決まる。
+   - `judge` は gh を呼ばずに、issue ごとに `リポ<TAB>#番号<TAB>状態<TAB>workflow ID<TAB>run ID<TAB>詳細` の行を出す。状態は、HEAD の push run のうち run ID が最大のもの（workflow ID がラベルの ID と一致し、event が `push`、check suite のブランチが監視ブランチと一致）の結論で決まる。
 
    | 状態 | 条件 |
    | --- | --- |
-   | 緑・close 待ち | その run が成功。詳細に通知の run（event が `workflow_run`）の結論を `notify=` で出す |
+   | 緑・close 待ち | その run が成功。詳細に、HEAD にある event が `workflow_run` の run の結論を `notify=` で出す（手がかり。通知の run が HEAD に無いこともある） |
    | 実行中 | その run が未完了 |
    | 失敗 | 結論が `FAILURE`。詳細に失敗した check run の名前（`failing=`）と OS の手がかり（`os=`。表示用） |
    | 未検証 | 結論が `CANCELLED`・`TIMED_OUT`・`STARTUP_FAILURE`・`ACTION_REQUIRED`・`STALE`・`NEUTRAL`・`SKIPPED` など成功・失敗以外 |
