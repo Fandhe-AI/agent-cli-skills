@@ -90,7 +90,7 @@ test('別の呼び出しの nonce の封筒（開始時の観測の流用）は�
   const h = hashesOf(all)
   const stale = stateVerifyReply('--nonce stale0nonce --file ' + FILE + ' --page 0', checkOf(h))
   const calls = stub((opts) => (isVerify(opts) ? stale : loadOk(all)))
-  await assert.rejects(() => m.loadState(), /内容照合が成立しなかったため停止した/)
+  await assert.rejects(() => m.loadState(), /内容照合が成立せず停止した/)
   assert.equal(calls.length, 3)
 })
 
@@ -110,13 +110,13 @@ test('別のページ・別のファイルを観測した封筒は受理しな�
 test('スクリプトの error（壊れた・読めない状態ファイル）は正しい観測として受理するがフォールバックせず、nofile にも倒さず停止する', async () => {
   const all = items(2)
   const calls = stub((opts, prompt) => (isVerify(opts) ? stateVerifyReply(prompt, checkOf(hashesOf(all)), { outcome: 'error', entries: [], keysCount: 0, keysSha256: '', highWaterBytes: 0, highWaterVersion: 0, pages: 1 }) : loadOk(all)))
-  await assert.rejects(() => m.loadState(), /内容照合が成立しなかったため停止した/)
+  await assert.rejects(() => m.loadState(), /内容照合が成立せず停止した/)
   assert.deepEqual(calls.map((c) => c.opts.label), ['state:load', 'state:load-verify'], 'sonnet へ回さない')
 })
 
 test('error は読込側が新規作成した（fileExisted: false）と申告していても nofile 扱いで続行せず停止する', async () => {
   stub((opts, prompt) => (isVerify(opts) ? stateVerifyReply(prompt, checkOf(hashesOf(items(1))), { outcome: 'error', entries: [], keysCount: 0, keysSha256: '', highWaterBytes: 0, highWaterVersion: 0, pages: 1 }) : { ok: true, fileExisted: false, items: {}, highWaterBytes: 0, highWaterVersion: 2 }))
-  await assert.rejects(() => m.loadState(), /内容照合が成立しなかったため停止した/)
+  await assert.rejects(() => m.loadState(), /内容照合が成立せず停止した/)
 })
 
 test('nofile: 読込側が新規作成した（fileExisted: false）なら状態なしで続行し、既存と申告したなら停止する', async () => {
@@ -125,7 +125,7 @@ test('nofile: 読込側が新規作成した（fileExisted: false）なら状態
   assert.deepEqual(r.items, {})
   assert.equal(r.verified, false)
   stub((opts, prompt) => (isVerify(opts) ? stateVerifyReply(prompt, { fileExists: false, hashes: {}, keysSha256: '', keysCount: 0, highWaterBytes: 0, highWaterVersion: 0 }) : loadOk(items(1))))
-  await assert.rejects(() => m.loadState(), /成立しなかったため停止した/)
+  await assert.rejects(() => m.loadState(), /成立せず停止した/)
 })
 
 test('ページ間の食い違い（keysSha256・keysCount・高水位・pages）・重複キー・不正なキー・ページ欠落は null（停止）', () => {
@@ -156,7 +156,7 @@ test('ページを黙って欠かしたレスポンス（keysSha256 と entries 
     const env = stateVerifyReply(prompt, checkOf(h))
     return makeEnvelope(nonceOf(prompt), { ...env.payload, entries: env.payload.entries.slice(1) })
   })
-  await assert.rejects(() => m.loadState(), /成立しなかったため停止した/)
+  await assert.rejects(() => m.loadState(), /成立せず停止した/)
 })
 
 test('pages が上限（50）を超える ok の封筒は正しい観測として受理し（sonnet へ回さない）、2 ページ目を取らずに専用の文で停止する（再実行・退避を勧めない）', async () => {

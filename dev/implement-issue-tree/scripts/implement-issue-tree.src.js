@@ -315,7 +315,7 @@ async function releaseTreeDir(dir) {
   try {
     const rel = await agent(execSpecLine('fetch-tree.sh', ` --release --dir ${shellSingleQuote(dir)}`, 'exit-ok') + ['GitHub イシューツリー取得の後始末タスク。', COMMON, '--dir の一時ディレクトリはホスト専用の読み出し専用（共通の一時ファイル規則より優先する）。ファイルを作らず、書き込み・リダイレクトをしない。次のコマンドを一字一句そのまま 1 回実行する（失敗しても代替・再実行しない）。終了コード 0 なら ok: true、他は false。', scriptInvocation('fetch-tree.sh', undefined, ` --release --dir ${shellSingleQuote(dir)}`)].join('\n'),
       { label: 'plan:issue-tree-release', phase: 'Tree', model: 'haiku', effort: 'low', schema: obj(['ok'], { ok: { type: 'boolean' } }) })
-    if (rel && rel.ok === false) log(`⚠️ ツリー取得の一時ディレクトリを片づけられず残った（${dir}）。tree.tsv 以外の項目が混ざった可能性がある。OS の一時領域の掃除に任せる（同一ランの取り直しは同じディレクトリを使うため再び失敗する。回復は treeFetchEpoch を上げた再開）`)
+    if (rel && rel.ok === false) log(`⚠️ ツリー取得の一時ディレクトリを片づけられず残った（${dir}）。tree.tsv 以外が混ざった可能性がある。同一ランの取り直しは再び失敗する。回復は treeFetchEpoch を上げた再開`)
   } catch (e) {
     log(`⚠️ ツリー取得の一時ディレクトリの片づけに失敗（続行）: ${errText(e)}`)
   }
@@ -328,7 +328,7 @@ async function fetchTreePages(main, mainNonce, inputSha) {
     const need = 2 * pages + 1 + 2 * Math.ceil(count / DECLARED_DEPS_CHUNK_SIZE) + AGENT_CALLS_TERMINAL_BASE + agentBudget.terminalVerify
     if (agentBudget.limit - agentBudget.used < need) {
       await releaseTreeDir(dir)
-      throw new Error(`ツリー取得のページ読みに必要なエージェント呼び出し数（${need}）が残り（${agentBudget.limit - agentBudget.used}）を超える（${pages} ページ・${count} ノード）。args.agentCallLimit を上げるか、親イシューを分けて実行する`)
+      throw new Error(`ツリー取得のページ読みに必要なエージェント呼び出し数（${need}）が残り（${agentBudget.limit - agentBudget.used}）を超える（${pages} ページ・${count} ノード）。args.agentCallLimit を上げるか親を分ける`)
     }
   }
   const signal = { aborted: false }
@@ -364,7 +364,7 @@ async function fetchTreePages(main, mainNonce, inputSha) {
       if (c.reason !== undefined) { reason = c.reason; log(`⚠️ （ページ ${p}・試行 ${attempt}）${reason}`); continue }
       if (!c.verified.titleMismatch) return { nodes: c.nodes, folded: c.folded, titleMismatch: false }
       fallback = { nodes: c.nodes, folded: c.folded, titleMismatch: true }
-      if (attempt === 1) { log(`⚠️ （ページ ${p}・試行 1）title だけの書き写し誤りの可能性（構造は一致）。1 回だけ取り直す`); continue }
+      if (attempt === 1) { log(`⚠️ （ページ ${p}・試行 1）title だけの書き写し誤りの可能性。1 回取り直す`); continue }
       return fallback
     }
     if (fallback) return fallback
@@ -375,7 +375,7 @@ async function fetchTreePages(main, mainNonce, inputSha) {
     const nodes = parts.flatMap((x) => x.nodes)
     const folded = parts.flatMap((x) => x.folded)
     const verified = verifyTreeFetchResult(main, mainNonce, inputSha, nodes)
-    if (!verified.ok) throw new Error(`ツリー取得のページを連結した結果が取得時の検査値と一致しない（${sanitize(String(verified.reason))}）。取り直しても解消しない`)
+    if (!verified.ok) throw new Error(`ツリー取得のページを連結した結果が検査値と一致しない（${sanitize(String(verified.reason))}）`)
     const incomplete = findIncompleteTreeNodes(nodes)
     if (incomplete.length > 0) {
       throw new Error('ツリー取得が不完全（子の件数不一致・subIssuesTotal 不正・番号重複）: ' + incomplete.slice(0, 20).map((x) => `#${sanitize(String(x.number))}（期待 ${sanitize(String(x.expected))} / 実際 ${sanitize(String(x.actual))}）`).join(', '))
@@ -458,7 +458,7 @@ async function fetchTree() {
       const repo = result.payload.repo
       if (!verified.titleMismatch) return { nodes, attempts: attempt, folded, titleMismatch: false, pages: 1, repo }
       titleFallback = { nodes, attempts: attempt, folded, titleMismatch: true, pages: 1, repo }
-      if (attempt === 1) { log('⚠️ （試行 1）title だけの書き写し誤りの可能性（構造は一致）。1 回だけ取り直す'); continue }
+      if (attempt === 1) { log('⚠️ （試行 1）title だけの書き写し誤りの可能性。1 回取り直す'); continue }
       log(TITLE_WARN)
       return titleFallback
     }
@@ -467,7 +467,7 @@ async function fetchTree() {
       treeFetchRetrySuffix(attempt, '最下層まで取得できていない可能性がある。再実行し、再現するなら該当イシューの sub-issue を確認する（取得中の追加・削除、認証で読めない sub-issue でも起きる）')
     log(`⚠️ （試行 ${attempt}）${lastReason}`)
   }
-  if (titleFallback) { log('⚠️ 取り直しに失敗したため、試行 1 の構造検証済みノード（title の一部が違う可能性）で続行する'); return titleFallback }
+  if (titleFallback) { log('⚠️ 取り直しに失敗したため、試行 1 の構造検証済みノードで続行する'); return titleFallback }
   // exit 7 の停止は取り直しても同じ上限に当たるので、呼び出し側が付ける treeFetchEpoch の再開案内は矛盾する。付けない目印を載せる
   const stop = new Error(lastReason)
   if (noResume) stop.noResumeHint = true
@@ -502,7 +502,7 @@ const shellSingleQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
 function parseExternalChecks(raw) {
   if (raw == null) return undefined
   if (!Array.isArray(raw)) {
-    throw new Error('args.externalChecks は配列で指定すること（例: {"externalChecks": [{"app": "sonarcloud", "context": "SonarCloud Code Analysis"}]}。外部チェックなしを確定する場合は [] を指定する）')
+    throw new Error('args.externalChecks は配列で指定すること（例: {"externalChecks": [{"app": "sonarcloud", "context": "SonarCloud Code Analysis"}]}。なしは []）')
   }
   if (raw.length > 10) {
     throw new Error(`args.externalChecks の要素数が多すぎる（最大 10 件）: ${raw.length}`)
@@ -529,12 +529,12 @@ function parseExternalChecks(raw) {
       }
       for (const c of rawContexts) {
         if (!isStr(c) || c !== c.trim() || !EXTERNAL_CHECK_CONTEXT_RE.test(c)) {
-          throw new Error(`args.externalChecks の context が required status check の context 形式（1〜255 文字、制御文字（改行・タブ等）と前後空白は不可。文字種は制限しない）ではない: ${String(c).slice(0, 80)}`)
+          throw new Error(`args.externalChecks の context が required status check の context 形式（1〜255 文字、制御文字と前後空白は不可）ではない: ${String(c).slice(0, 80)}`)
         }
         if (!contexts.includes(c)) contexts.push(c)
       }
     } else {
-      throw new Error('args.externalChecks の要素は {"app": "<slug>", "context": "<required check context>"} 形式（または旧形式の slug 文字列）で指定すること')
+      throw new Error('args.externalChecks の要素は {"app": "<slug>", "context": "<required check context>"} 形式（旧形式の slug 文字列も可）で指定すること')
     }
     // slug 形式のみ受理。プロンプトへ埋め込む値のため、自然言語の命令文が通らないことを構造的に保証する。
     if (!isStr(slug) || !EXTERNAL_CHECK_APP_SLUG_RE.test(slug)) {
@@ -559,7 +559,7 @@ const ORG_WORKFLOW_SHA_RE = /^[0-9a-f]{40}$/
 function parseOrgWorkflows(raw) {
   if (raw == null) return []
   if (!Array.isArray(raw)) {
-    throw new Error('args.orgWorkflows は配列で指定すること（例: {"orgWorkflows": [{"path": ".github/workflows/validate.yml", "sha": "<40 桁の commit sha>"}]}。組織の workflows 規則を使わないなら未指定にする）')
+    throw new Error('args.orgWorkflows は配列で指定すること（例: {"orgWorkflows": [{"path": ".github/workflows/validate.yml", "sha": "<40 桁の commit sha>"}]}。使わないなら未指定）')
   }
   if (raw.length > 10) {
     throw new Error(`args.orgWorkflows の要素数が多すぎる（最大 10 件）: ${raw.length}`)
@@ -570,10 +570,10 @@ function parseOrgWorkflows(raw) {
       throw new Error('args.orgWorkflows の要素は {"path": "<.github/workflows/ 配下の workflow>", "sha": "<40 桁の小文字 16 進>"} の 2 キーだけで指定すること')
     }
     if (!isStr(v.path) || v.path.length > 200 || !ORG_WORKFLOW_PATH_RE.test(v.path) || /(^|\/)\.{1,2}(\/|$)/.test(v.path)) {
-      throw new Error(`args.orgWorkflows の path は .github/workflows/ 配下の .yml / .yaml（使える文字は英数字と . _ - だけ・. と .. の成分は不可・200 文字以内）で指定すること: ${String(v.path).slice(0, 80)}`)
+      throw new Error(`args.orgWorkflows の path は .github/workflows/ 配下の .yml / .yaml（英数字と . _ - だけ・. と .. の成分は不可・200 文字以内）で指定すること: ${String(v.path).slice(0, 80)}`)
     }
     if (!isStr(v.sha) || !ORG_WORKFLOW_SHA_RE.test(v.sha)) {
-      throw new Error(`args.orgWorkflows の sha は 40 桁の小文字 16 進で指定すること（ref 名だけの宣言は受けない）: ${String(v.sha).slice(0, 50)}`)
+      throw new Error(`args.orgWorkflows の sha は 40 桁の小文字 16 進で指定すること（ref 名は不可）: ${String(v.sha).slice(0, 50)}`)
     }
     if (!entries.some((e) => e.path === v.path && e.sha === v.sha)) entries.push({ path: v.path, sha: v.sha })
   }
@@ -590,7 +590,7 @@ const coveredPinOk = (p) => isStr(p) && !/[\n\r\u2028\u2029]/.test(p) && p.lengt
 function parseAggregateChecks(raw) {
   if (raw == null) return []
   if (!Array.isArray(raw)) {
-    throw new Error('args.aggregateChecks は配列で指定すること（例: {"aggregateChecks": [{"name": "ci-complete", "path": ".github/workflows/ci.yml", "sha": "<workflow の blob sha>"}]}。集約ジョブを使わないなら未指定にする）')
+    throw new Error('args.aggregateChecks は配列で指定すること（例: {"aggregateChecks": [{"name": "ci-complete", "path": ".github/workflows/ci.yml", "sha": "<workflow の blob sha>"}]}。使わないなら未指定）')
   }
   if (raw.length > 10) {
     throw new Error(`args.aggregateChecks の要素数が多すぎる（最大 10 件）: ${raw.length}`)
@@ -607,16 +607,16 @@ function parseAggregateChecks(raw) {
     const hasPins = vk === 'name,path,pinPaths,sha'
     const pins = v.pinPaths
     if (!isStr(checkName) || checkName !== checkName.trim() || !EXTERNAL_CHECK_CONTEXT_RE.test(checkName)) {
-      throw new Error(`args.aggregateChecks の name が check 名の形式（1〜255 文字、制御文字と前後空白は不可）ではない: ${String(checkName).slice(0, 80)}`)
+      throw new Error(`args.aggregateChecks の name が check 名の形式（1〜255 文字、制御文字・前後空白は不可）ではない: ${String(checkName).slice(0, 80)}`)
     }
     if (!isStr(path) || path.length > 200 || !ORG_WORKFLOW_PATH_RE.test(path) || /(^|\/)\.{1,2}(\/|$)/.test(path)) {
-      throw new Error(`args.aggregateChecks の path は .github/workflows/ 配下の .yml / .yaml（使える文字は英数字と . _ - だけ・. と .. の成分は不可・200 文字以内）で指定すること: ${String(path).slice(0, 80)}`)
+      throw new Error(`args.aggregateChecks の path は .github/workflows/ 配下の .yml / .yaml（英数字と . _ - だけ・. と .. の成分は不可・200 文字以内）で指定すること: ${String(path).slice(0, 80)}`)
     }
     if (!isStr(sha) || !ORG_WORKFLOW_SHA_RE.test(sha)) {
       throw new Error(`args.aggregateChecks の sha は 40 桁の小文字 16 進（workflow ファイルの git blob sha）で指定すること: ${String(sha).slice(0, 50)}`)
     }
     if (hasPins && (!Array.isArray(pins) || pins.length < 1 || pins.length > 10 || new Set(pins).size !== pins.length || !pins.every(coveredPinOk))) {
-      throw new Error('args.aggregateChecks の pinPaths は重複のない 1〜10 件の repo 相対のパス（英数字と . _ - の成分を / で区切る。絶対パス・.. ・glob・空白は不可）で指定すること')
+      throw new Error('args.aggregateChecks の pinPaths は重複のない 1〜10 件の repo 相対パス（英数字と . _ - の成分を / で区切る。絶対パス・..・glob・空白は不可）で指定すること')
     }
     const pinKey = hasPins ? JSON.stringify(pins) : ''
     const same = entries.find((e) => e.checkName === checkName)
@@ -640,7 +640,7 @@ const coveredMatch = (pat, n) => (pat.endsWith(' / *') ? n.startsWith(`${pat.sli
 function parseCoveredChecks(raw, aggregateEntries) {
   if (raw == null) return []
   if (!Array.isArray(raw)) {
-    throw new Error('args.coveredChecks は配列で指定すること（例: {"coveredChecks": [{"gate": {"app": "github-actions", "context": "ai-review / ai-review-gate"}, "covers": ["ai-review / codex / *"]}]}。使わないなら未指定にする）')
+    throw new Error('args.coveredChecks は配列で指定すること（例: {"coveredChecks": [{"gate": {"app": "github-actions", "context": "ai-review / ai-review-gate"}, "covers": ["ai-review / codex / *"]}]}。使わないなら未指定）')
   }
   if (raw.length > 5) throw new Error(`args.coveredChecks の要素数が多すぎる（最大 5 件）: ${raw.length}`)
   const entries = []
@@ -654,7 +654,7 @@ function parseCoveredChecks(raw, aggregateEntries) {
     if (!isStr(g.app) || !EXTERNAL_CHECK_APP_SLUG_RE.test(g.app)) throw new Error(`args.coveredChecks の gate.app が GitHub App slug の形式ではない: ${String(g.app).slice(0, 50)}`)
     const ctx = g.context
     if (!coveredCtxOk(ctx) || !ctx.includes(' / ')) {
-      throw new Error(`args.coveredChecks の gate.context は " / " を含む required context の形式（1〜255 文字、制御文字と前後空白は不可）で指定すること: ${String(ctx).slice(0, 80)}`)
+      throw new Error(`args.coveredChecks の gate.context は " / " を含む required context の形式（1〜255 文字、制御文字・前後空白は不可）で指定すること: ${String(ctx).slice(0, 80)}`)
     }
     // 名前空間 = 最後の " / " より前。covers はその下（「名前空間 + " / "」で始まり、その後に 1 文字以上）だけを受ける
     const nsHead = `${ctx.slice(0, ctx.lastIndexOf(' / '))} / `
@@ -665,12 +665,12 @@ function parseCoveredChecks(raw, aggregateEntries) {
     for (const c of covers) {
       const head = isStr(c) && c.endsWith(' / *') ? c.slice(0, -4) : c
       if (!coveredCtxOk(c) || head.includes('*') || !head.startsWith(nsHead) || head === nsHead) {
-        throw new Error(`args.coveredChecks の covers は gate と同じ名前空間（${nsHead.slice(0, 80)}…）の下の完全一致か、末尾 " / *" の前方一致で指定すること: ${String(c).slice(0, 80)}`)
+        throw new Error(`args.coveredChecks の covers は gate と同じ名前空間（${nsHead.slice(0, 80)}…）の完全一致か、末尾 " / *" の前方一致で指定すること: ${String(c).slice(0, 80)}`)
       }
     }
     const pins = v.pinPaths
     if (vk.endsWith(',pinPaths') && (!Array.isArray(pins) || pins.length < 1 || pins.length > 10 || new Set(pins).size !== pins.length || !pins.every(coveredPinOk))) {
-      throw new Error('args.coveredChecks の pinPaths は重複のない 1〜10 件の repo 相対のパス（英数字と . _ - の成分を / で区切る。絶対パス・.. ・glob・空白は不可）で指定すること')
+      throw new Error('args.coveredChecks の pinPaths は重複のない 1〜10 件の repo 相対パス（英数字と . _ - の成分を / で区切る。絶対パス・..・glob・空白は不可）で指定すること')
     }
     entries.push({ gate: { app: g.app, context: ctx }, covers: [...covers], ...(vk.endsWith(',pinPaths') ? { pinPaths: [...pins] } : {}) })
   }
@@ -690,7 +690,7 @@ const autoMergeEnabled = (() => {
   const raw = argOf('autoMerge')
   if (raw == null) return false
   if (typeof raw !== 'boolean') {
-    throw new Error('args.autoMerge は boolean で指定すること（例: {"autoMerge": true}。未指定は自動マージ無効 = fail-closed。Issue #165）')
+    throw new Error('args.autoMerge は boolean で指定すること（例: {"autoMerge": true}。未指定は自動マージ無効）')
   }
   return raw
 })()
@@ -698,7 +698,7 @@ const autoMergeEnabled = (() => {
 function parsePhaseGate(raw) {
   if (raw == null) return false
   if (typeof raw !== 'boolean') {
-    throw new Error('args.phaseGate は boolean で指定すること（例: {"phaseGate": true}。未指定はゲートなし = 現行動作。Issue #494）')
+    throw new Error('args.phaseGate は boolean で指定すること（例: {"phaseGate": true}。未指定はゲートなし）')
   }
   return raw
 }
@@ -707,7 +707,7 @@ const phaseGateEnabled = parsePhaseGate(argOf('phaseGate'))
 function parseDryRun(raw) {
   if (raw == null) return false
   if (typeof raw !== 'boolean') {
-    throw new Error('args.dryRun は boolean で指定すること（例: {"dryRun": true}。未指定は通常実行。Issue #585）')
+    throw new Error('args.dryRun は boolean で指定すること（例: {"dryRun": true}。未指定は通常実行）')
   }
   return raw
 }
@@ -717,7 +717,7 @@ const TREE_FETCH_EPOCH_MAX = 1000
 function parseTreeFetchEpoch(raw) {
   if (raw == null) return 0
   if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0 || raw > TREE_FETCH_EPOCH_MAX) {
-    throw new Error(`args.treeFetchEpoch は 0〜${TREE_FETCH_EPOCH_MAX} の整数で指定すること（例: {"treeFetchEpoch": 1}。未指定は 0。Issue #894）`)
+    throw new Error(`args.treeFetchEpoch は 0〜${TREE_FETCH_EPOCH_MAX} の整数で指定すること（例: {"treeFetchEpoch": 1}。未指定は 0）`)
   }
   return raw
 }
@@ -751,7 +751,7 @@ const notifyBlockedEnabled = argOf('notifyBlocked') ?? false
 if (typeof notifyBlockedEnabled !== 'boolean') throw new Error('args.notifyBlocked は boolean で指定すること（未指定は通知なし）')
 // base 側の失敗のゲート（既定 false の opt-in。true で有効）。誤記を黙って読み替えず boolean だけ受理する。根拠と限界は BASE_RED_RECHECK_MAX 付近のコメント
 const baseRedGateEnabled = argOf('baseRedGate') ?? false
-if (typeof baseRedGateEnabled !== 'boolean') throw new Error('args.baseRedGate は boolean で指定すること（未指定は false。true で base 側の失敗のゲートを有効にする）')
+if (typeof baseRedGateEnabled !== 'boolean') throw new Error('args.baseRedGate は boolean で指定すること（未指定は false。true で base 側の失敗のゲートを有効化）')
 // 判断を伴う agent のモデルを段階ごとに上書きする任意引数 args.models。対象は計画・実装・レビュー・修正・PR 作成・base 取り込みに限る。状態ファイル・worktree 走査・ツリー取得・monitor・merge-exec・ merge-verify・pr-bind などの機械的な agent は対象外にする（呼び出し回数が多く固定費が増えるうえ、マージの安全側の判定に関わる agent のモデルを呼び出し側が変えられる経路を作らないため）。未指定の段階は既定（plan はモデルを渡さずセッションのモデルを継ぐ・それ以外は sonnet）のまま。
 // 値は agent() の model に渡すエイリアスだけを受理し、未知のキー・値・オブジェクト以外は誤記を黙って既定へ読み替えず起動時に throw する（他の引数と同じ fail-closed）。
 const AGENT_MODEL_STAGES = ['plan', 'implement', 'review', 'securityReview', 'fix', 'prCreate', 'baseMerge']
@@ -759,11 +759,11 @@ const AGENT_MODEL_NAMES = ['haiku', 'sonnet', 'opus', 'fable']
 function parseAgentModels(raw) {
   if (raw == null) return {}
   if (typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new Error('args.models はオブジェクトで指定すること（例: {"models": {"plan": "opus", "implement": "opus"}}。未指定は既定のモデル）')
+    throw new Error('args.models はオブジェクトで指定すること（例: {"models": {"plan": "opus", "implement": "opus"}}。未指定は既定）')
   }
   for (const k of Object.keys(raw)) {
     if (!AGENT_MODEL_STAGES.includes(k)) {
-      throw new Error(`args.models のキーは ${AGENT_MODEL_STAGES.join(' / ')} のいずれか（機械的な agent のモデルは変えられない）: ${String(k).slice(0, 40)}`)
+      throw new Error(`args.models のキーは ${AGENT_MODEL_STAGES.join(' / ')} のいずれか: ${String(k).slice(0, 40)}`)
     }
   }
   // 段階の定義順で正規化する（返却値・ログの順序を入力のキー順に依存させない）。
@@ -787,12 +787,12 @@ function parseSecurityReview(raw) {
     const keys = Object.keys(raw)
     if (keys.length === 1 && keys[0] === 'enabled' && typeof raw.enabled === 'boolean') return raw.enabled
   }
-  throw new Error('args.securityReview は boolean または {"enabled": <boolean>} で指定すること（例: {"securityReview": true}。未指定は無効 = 現行動作）')
+  throw new Error('args.securityReview は boolean または {"enabled": <boolean>} で指定すること（例: {"securityReview": true}。未指定は無効）')
 }
 const securityReviewEnabled = parseSecurityReview(argOf('securityReview'))
 // 無効のまま models.securityReview だけを指定すると、セキュリティの Review が走ったと誤解し得るため止める。
 if (!securityReviewEnabled && agentModels.securityReview) {
-  throw new Error('args.models.securityReview は args.securityReview を有効にしたときだけ指定できる（無効のままではセキュリティの Review は走らない）')
+  throw new Error('args.models.securityReview は args.securityReview を有効にしたときだけ指定できる')
 }
 // セキュリティの Review のモデル。未指定なら通常の Review と同じ（models.review、無ければ sonnet）。
 const securityReviewModel = securityReviewEnabled ? (agentModels.securityReview ?? agentModels.review ?? 'sonnet') : null
@@ -925,21 +925,21 @@ function selectRemovableCycleEdge(cycle, byParentMap, depsMapArg, protectedKeys)
 function parseMaxBaseMerges(raw) {
   if (raw == null) return 3
   if (isInt(raw) && raw >= 0 && raw <= 10) return raw
-  throw new Error('args.maxBaseMerges は 0〜10 の整数で指定すること（省略時 3。0 で自動 base 取り込みを無効化。Issue #441）')
+  throw new Error('args.maxBaseMerges は 0〜10 の整数で指定すること（省略時 3。0 で無効）')
 }
 const maxBaseMerges = parseMaxBaseMerges(argOf('maxBaseMerges'))
 // fix の回数の上限（Review ループと Merge ループで共有する fixCount の上限）。省略時 6。マージゲートの入力ではないが、誤記を黙って既定へ読み替えないよう型不正は throw する。上限に届いた PR は分類 fix-budget-exhausted で返す（strandedPrs）
 function parseMaxFixes(raw) {
   if (raw == null) return 6
   if (isInt(raw) && raw >= 1 && raw <= 20) return raw
-  throw new Error('args.maxFixes は 1〜20 の整数で指定すること（省略時 6。Review と Merge の fix の合計回数の上限）')
+  throw new Error('args.maxFixes は 1〜20 の整数で指定すること（省略時 6。Review と Merge の fix の合計上限）')
 }
 const maxFixes = parseMaxFixes(argOf('maxFixes'))
 // 監視が観測の失敗（gh の取得失敗）だけで blocked を返したとき、監視し直す前に待つ秒数（0〜600 の整数。省略時 60）。回数の上限は OBSERVE_FAIL_RETRY_MAX
 function parseObserveRetryWaitSeconds(raw) {
   if (raw == null) return 60
   if (isInt(raw) && raw >= 0 && raw <= 600) return raw
-  throw new Error('args.observeRetryWaitSeconds は 0〜600 の整数で指定すること（省略時 60。観測の失敗で監視し直す前に待つ秒数）')
+  throw new Error('args.observeRetryWaitSeconds は 0〜600 の整数で指定すること（省略時 60。観測失敗で監視し直す前の待ち秒数）')
 }
 const observeRetryWaitSeconds = parseObserveRetryWaitSeconds(argOf('observeRetryWaitSeconds'))
 // 観測の失敗で監視し直す回数の上限（Merge ループ 1 回あたり）。上限に届いたら従来どおり blocked（分類 observe-failed）で終える
@@ -949,7 +949,7 @@ const DEFAULT_MAX_RESIDUAL_WORKTREES = 100
 // バイト軸を maxResidualWorktreeBytes: 0 で明示オプトアウトし件数軸未指定の場合のみ、件数軸を安全側の旧既定値へ自動的に引き下げる（parseMaxResidualWorktrees の bytesAxisDisabled 引数）。
 const LEGACY_DEFAULT_MAX_RESIDUAL_WORKTREES = 20
 // 残置 worktree ディスク使用量の上限（バイト、既定 50 GiB）。件数軸と独立な第2軸（Issue #348）。 0 はこのバイト軸のみの明示オプトアウト（件数軸の fail-closed には影響しない）。
-const DEFAULT_MAX_RESIDUAL_WORKTREE_BYTES = 50 * 1024 * 1024 * 1024 // 50 GiB（Issue #467。旧既定 2 GiB では Rust 等ビルド成果物の大きいリポジトリで 1 worktree が 8 GiB を超え、1 イシュー完了時点で新規着手が停止していた。vector-db #629 実測・親 #464）
+const DEFAULT_MAX_RESIDUAL_WORKTREE_BYTES = 50 * 1024 * 1024 * 1024 // 50 GiB
 // バイト軸の確定。maxResidualWorktrees の既定値解決が参照するため件数軸より先に確定する。生成物サイズ予算（Issue #740）のため、ログ・note・プロンプトで繰り返す「バイト → MiB 換算」を 1 か所に集約する。展開後の文字列は従来の Math.round(b / (1024 * 1024)) と同一。
 function mib(b) {
   return Math.round(b / (1024 * 1024))
@@ -1097,7 +1097,7 @@ async function ensureBoundaryNonceSeed() {
   const hex = String(result?.seedHex ?? '').trim().toLowerCase()
   if (!/^[0-9a-f]{64}$/.test(hex)) {
     throw new Error(
-      `境界トークン用 seed の生成に失敗した（小文字 16 進 64 桁ちょうどを要求・取得長 ${hex.length}）。未信頼データの境界を予測可能なトークンで区切ることは避けるため fail-closed で停止する。`,
+      `境界トークン用 seed の生成に失敗した（小文字 16 進 64 桁を要求・取得長 ${hex.length}）。fail-closed で停止する。`,
     )
   }
   boundaryNonceSeed = hex
@@ -1154,7 +1154,7 @@ function isValidRepoSlug(s) {
 function parseRepoArg(raw) {
   if (raw == null) return ''
   if (!isValidRepoSlug(raw)) {
-    throw new Error(`args.repo は "owner/repo" 形式で指定すること（省略時は base-merge 自動起動なし・conflicting は blocked+quality 終端）: ${String(raw).slice(0, 80)}`)
+    throw new Error(`args.repo は "owner/repo" 形式で指定すること（省略時は base-merge 自動起動なし）: ${String(raw).slice(0, 80)}`)
   }
   return raw
 }
@@ -1473,7 +1473,7 @@ function parseMaxResidualWorktrees(raw, bytesAxisDisabled) {
   }
   if (typeof raw !== 'number' || !isInt(raw) || raw < 0) {
     throw new Error(
-      `args.maxResidualWorktrees は 0 以上の整数で指定すること（0 は上限なし＝チェック無効。既定は ${DEFAULT_MAX_RESIDUAL_WORKTREES}（maxResidualWorktreeBytes を 0 で明示オプトアウトした場合は ${LEGACY_DEFAULT_MAX_RESIDUAL_WORKTREES}）。残置 worktree のディスク枯渇防止ゲートの入力のため誤記は fail-closed で拒否する）: ${String(raw).slice(0, 50)}`,
+      `args.maxResidualWorktrees は 0 以上の整数で指定すること（0 は上限なし。既定は ${DEFAULT_MAX_RESIDUAL_WORKTREES}（maxResidualWorktreeBytes を 0 にした場合は ${LEGACY_DEFAULT_MAX_RESIDUAL_WORKTREES}））: ${String(raw).slice(0, 50)}`,
     )
   }
   return raw
@@ -1484,7 +1484,7 @@ function parseMaxResidualWorktreeBytes(raw) {
   if (raw == null) return DEFAULT_MAX_RESIDUAL_WORKTREE_BYTES
   if (typeof raw !== 'number' || !isInt(raw) || raw < 0) {
     throw new Error(
-      `args.maxResidualWorktreeBytes は 0 以上の整数（バイト数）で指定すること（0 はこのバイト軸のみ上限なし＝無効化。件数軸 maxResidualWorktrees の fail-closed は維持される。既定は ${DEFAULT_MAX_RESIDUAL_WORKTREE_BYTES}（50 GiB）。残置 worktree のディスク枯渇防止ゲートの入力のため誤記は fail-closed で拒否する）: ${String(raw).slice(0, 50)}`,
+      `args.maxResidualWorktreeBytes は 0 以上の整数（バイト数）で指定すること（0 はバイト軸のみ無効。件数軸 maxResidualWorktrees は維持される。既定は ${DEFAULT_MAX_RESIDUAL_WORKTREE_BYTES}（50 GiB））: ${String(raw).slice(0, 50)}`,
     )
   }
   return raw
@@ -1614,8 +1614,7 @@ function parseOptinTestCommands(raw) {
     if (!r.ok) {
       throw new Error(
         `args.optinTestCommands[${i}] が opt-in テストコマンドの許可形式ではない`
-        + '（文字集合・パストラバーサル・"//"・絶対パス・許可ランナー・サブコマンド制約・mvn GAV・deno リモート指定子。'
-        + `SKILL.md「opt-in テストの宣言」節参照）: ${String(v).slice(0, 80)}`,
+        + `（SKILL.md「opt-in テストの宣言」節参照）: ${String(v).slice(0, 80)}`,
       )
     }
     if (!commands.includes(r.value)) commands.push(r.value)
@@ -1988,7 +1987,7 @@ const TREE_SCHEMA = obj(['nodes'], {
         structSha256: strD('封筒の値をそのまま転記'),
         taskIdSha256: strD('封筒の値をそのまま転記'),
       }, { additionalProperties: false }),
-    sha256: strD('成功時のみ。標準出力最終行 JSON の sha256 をそのまま転記する（再計算しない）'),
+    sha256: strD('成功時のみ。標準出力最終行 JSON の sha256 をそのまま転記する'),
     failure: {
       type: 'object',
       required: ['exitCode'],
@@ -1996,7 +1995,7 @@ const TREE_SCHEMA = obj(['nodes'], {
         exitCode: { type: 'integer', minimum: 0, maximum: 255, description: 'fetch-tree.sh の終了コード（封筒が無いだけなら 0）' },
         stderr: { type: 'string', maxLength: 300, description: '標準エラーの先頭 300 文字をそのまま転記する' },
       },
-      description: 'コマンドが非 0 終了、または封筒が無いときだけ。成功時は省略',
+      description: '非 0 終了または封筒なしのときだけ。成功時は省略',
     },
     nodes: {
       type: 'array',
@@ -2008,14 +2007,14 @@ const TREE_SCHEMA = obj(['nodes'], {
           subIssuesTotal: {
             type: 'integer',
             minimum: 0,
-            description: '`sub_issues_summary.total`（closed 含む直下の子の総数）。API レスポンスから転記し、推測・数え直しで埋めない',
+            description: '`sub_issues_summary.total`（closed 含む直下の子の総数）。API レスポンスから転記し、推測しない',
           },
           parent: { type: 'number', description: '直上の親イシュー番号。ルート自身は 0' },
           siblingIndex: { type: 'number', description: '親の sub_issues API 返却における 0-indexed 位置。ルート自身は 0' },
           dependsOn: {
             type: 'array',
             items: { type: 'number' },
-            description: '機能的に先行完了が必須のイシュー番号のみ（本文の明示的な依存記述・前提実装）。単なる関連やコンフリクトの可能性だけなら含めず空配列',
+            description: '先行完了が必須のイシュー番号のみ（本文の明示的な依存記述・前提実装）。単なる関連・コンフリクトの可能性は含めず空配列',
           },
           // opt-in テスト記録ゲート（Issue #495）。TSV 第 7 欄（取得スクリプトが本文から抽出・正規化した JSON 配列）を写す（推測・補完・本文の再読はしない）。封筒の optinSha256 でホストが照合し、parseOptinTestDeclarations が承認一覧と再検証する。上限（300 文字・20 件）は取得スクリプトが超えない形にする。
           optinTests: {
@@ -2030,7 +2029,7 @@ const TREE_SCHEMA = obj(['nodes'], {
 
 // 取得（page 0）の返却。封筒（nonce・payload・sha256）を欄に分けず、標準出力最終行の 1 行 JSON を文字列のまま写させる（欄ごとに選んで写す余地を無くす。Issue #893）。条件なしの必須（失敗の申告では空文字）。ホストが parseTreeEnvelopeJson で戻して照合する
 const TREE_FETCH_SCHEMA = obj(['nodes', 'envelopeJson'], {
-    envelopeJson: { type: 'string', maxLength: 4096, description: '成功時は標準出力の最終行（封筒の 1 行 JSON）を 1 文字も変えずにそのまま写す。欄に分けない・並べ替えない・整形しない。失敗時（failure を書くとき）は空文字' },
+    envelopeJson: { type: 'string', maxLength: 4096, description: '成功時は標準出力の最終行（封筒の 1 行 JSON）を 1 文字も変えずにそのまま写す。分割・並べ替え・整形しない。失敗時（failure を書くとき）は空文字' },
     failure: TREE_SCHEMA.properties.failure,
     nodes: TREE_SCHEMA.properties.nodes,
   })
@@ -2153,9 +2152,9 @@ const DECLARED_DEPS_SCHEMA = obj(['entries'], {
         }),
       description: 'コマンド出力の各行（{"number": N, "deps": [...], "sig": S}）をそのまま転記した配列',
     },
-    rateLimited: boolD('レート制限と確認できたときだけ true（メッセージに rate limit / secondary rate limit / RATE_LIMITED がある、または declared-deps.sh --rate-limit の出力の remaining が 0〔core と graphql の少ない方〕）。権限・SSO などの 403 は false'),
-    resetAt: strD('core または graphql の枯渇のとき declared-deps.sh --rate-limit が返した resetAt をそのまま写す（secondary は省略）'),
-    waitSeconds: { type: 'number', description: 'core または graphql の枯渇なら declared-deps.sh --rate-limit の waitSeconds、secondary rate limit なら retry-after の秒数。どちらも無ければ省略（ホストが固定の短い待機にする）' },
+    rateLimited: boolD('レート制限と確認できたときだけ true（メッセージに rate limit / secondary rate limit / RATE_LIMITED がある、または declared-deps.sh --rate-limit の remaining が 0〔core と graphql の少ない方〕）。権限・SSO の 403 は false'),
+    resetAt: strD('core または graphql の枯渇のとき declared-deps.sh --rate-limit の resetAt をそのまま写す（secondary は省略）'),
+    waitSeconds: { type: 'number', description: 'core または graphql の枯渇なら declared-deps.sh --rate-limit の waitSeconds、secondary rate limit なら retry-after の秒数。無ければ省略' },
   })
 
 // 機械抽出エージェント向けの担当範囲の明記（Issue #558）。Workflow ハーネスはラン起動ターンのユーザー発言を全サブエージェントへ中継し、発言に複数のイシュー番号があると抽出エージェントが他ランの番号まで返す。ハーネスの優先規則とは矛盾させず「役割分担」として書く（ユーザー発言の無視を求めない）。効果は best-effort であり、信頼境界は collectDeclaredDeps / collectOutOfTreeStates の依頼外エントリ無視。
@@ -2302,7 +2301,7 @@ async function extractDeclaredDeps(chunks, sleep = typeof setTimeout === 'functi
       oversize = declaredDepsTableArg(table).length
       if (oversize > DECLARED_DEPS_TABLE_MAX) {
         // スクリプトの表の上限（DD_TABLE_MAX）を超える表は起動しても exit 2 になるだけなので、エージェントを呼ばず欠落として扱う（再試行しても同じ表なので最後は停止する）。
-        log(`⚠️ 依存宣言の抽出（チャンク ${index + 1}・${attempt} 回目）: 兄弟のタスク ID の表が ${oversize} 文字で上限 ${DECLARED_DEPS_TABLE_MAX} を超えるため起動しなかった`)
+        log(`⚠️ 依存宣言の抽出（チャンク ${index + 1}・${attempt} 回目）: タスク ID の表が ${oversize} 文字で上限 ${DECLARED_DEPS_TABLE_MAX} を超えるため起動しなかった`)
       } else {
         oversize = 0
         try {
@@ -2343,13 +2342,13 @@ async function extractDeclaredDeps(chunks, sleep = typeof setTimeout === 'functi
     if (pending.length > 0) {
       if (rate) {
         throw new Error(
-          `GitHub API のレート制限により本文の依存宣言を抽出できなかった（${pending.map((n) => `#${n}`).join(', ')}）。一過性のため停止した。復帰時刻 ${rate.resetAt || '不明'}（あと約 ${rate.waitSeconds ?? '不明'} 秒）以降に同じ args で再実行すること（依存を取りこぼしたまま着手しないため停止した）`,
+          `GitHub API のレート制限により本文の依存宣言を抽出できなかった（${pending.map((n) => `#${n}`).join(', ')}）。一過性のため停止した。復帰時刻 ${rate.resetAt || '不明'}（あと約 ${rate.waitSeconds ?? '不明'} 秒）以降に同じ args で再実行すること`,
         )
       }
-      if (oversize) throw new Error(`本文の依存宣言を抽出できなかった（${pending.map((n) => `#${n}`).join(', ')}）。依頼する番号の兄弟のタスク ID の表が ${oversize} 文字で上限 ${DECLARED_DEPS_TABLE_MAX} を超える。ツリーを分けて（親イシューを絞って）実行すること（依存を取りこぼしたまま着手しないため停止した）`)
+      if (oversize) throw new Error(`本文の依存宣言を抽出できなかった（${pending.map((n) => `#${n}`).join(', ')}）。タスク ID の表が ${oversize} 文字で上限 ${DECLARED_DEPS_TABLE_MAX} を超える。ツリーを分けて（親イシューを絞って）実行すること`)
       throw new Error(
         `本文の依存宣言を抽出できなかったイシューがある（${pending.map((n) => `#${n}`).join(', ')}）。`
-        + '直前のログ（抽出失敗・契約違反の理由）を確認し、gh の認証・レート制限などの一過性要因なら同じ args で再実行すること。本文由来の契約違反（1 イシューあたりの依存宣言が上限超過等）なら本文を修正すること（依存を取りこぼしたまま着手しないため停止した）',
+        + '直前のログ（失敗理由）を確認し、gh の認証・レート制限など一過性なら同じ args で再実行すること。本文由来の契約違反（依存宣言の上限超過等）なら本文を修正すること',
       )
     }
     return merged
@@ -2400,7 +2399,7 @@ const ROOT_ANCESTORS_SCHEMA = obj(['fetched', 'chain'], {
     chain: {
       type: 'array',
       items: obj(['number', 'parent'], { number: { type: 'number' }, parent: { type: 'number' } }),
-      description: 'コマンド出力の配列（{"number": N, "parent": P} の並び）をそのまま転記。P が -1 は取得打ち切り（このチャンクの最深部で親の有無を未確認）を意味する',
+      description: 'コマンド出力の配列（{"number": N, "parent": P} の並び）をそのまま転記。P が -1 は取得打ち切り（親の有無を未確認）',
     },
   })
 
@@ -2704,16 +2703,16 @@ const OPTIN_RUN_ITEM_SCHEMA = obj(['command', 'result'], {
 const PUSH_CI_PROPS = {
   checksStarted: {
     type: 'boolean',
-    description: 'push 後の head sha に対するチェック（check-run + commit status の合計。gh pr checks と同じ集計定義。Issue #480）が 1 件以上起動したか（完了は待たない）。観測不能・取得失敗は false（「0 件だった」ことの主張ではない）。診断・分岐ヒント専用。',
+    description: 'push 後の head sha に対するチェック（check-run + commit status の合計。gh pr checks と同じ集計）が 1 件以上起動したか（完了は待たない）。観測不能・取得失敗は false。診断・分岐ヒント専用。',
   },
   mergeableAfterPush: {
     type: 'string',
     enum: ['MERGEABLE', 'CONFLICTING', 'UNKNOWN'],
-    description: 'push 後に有界（30 秒間隔・最大 5 分）で確定を待った mergeable の値。未確定・取得不能は UNKNOWN（推測で MERGEABLE / CONFLICTING を返さない）。診断・分岐ヒント専用。',
+    description: 'push 後に有界（30 秒間隔・最大 5 分）で確定を待った mergeable の値。未確定・取得不能は UNKNOWN（推測しない）。診断・分岐ヒント専用。',
   }
 }
 
-const WORKTREE_PATH_PROP = strD('pwd の結果（worktree の絶対パス）。省略不可。pwd を確定できない場合のみ空文字')
+const WORKTREE_PATH_PROP = strD('pwd の結果（worktree の絶対パス）。省略不可。確定できない場合のみ空文字')
 // prNumber は push 前 review フローでは未作成（0）のため必須外（PR 作成は Review 通過後）。 worktreePath は required（Issue #404）: 省略されると台帳計上が path: '' となりバイト実測ゲートが恒久停止し得るため入口で申告漏れを減らす。「pwd を確定できない場合のみ空文字」の契約は残す（空文字はホスト側の物理一覧フォールバックが受け止める）。
 const IMPL_SCHEMA = obj(['branch', 'summary', 'worktreePath'], {
     prNumber: { type: 'number', description: 'push 前 review フローでは常に 0（PR はまだ作成しない）' },
@@ -2726,14 +2725,14 @@ const IMPL_SCHEMA = obj(['branch', 'summary', 'worktreePath'], {
       // 件数・長さ上限は PR body 展開時の肥大化防止。schema は信頼境界ではないためホスト側（prCreatePrompt の slice / capText）でも同じ上限を二重適用する。
       maxItems: IMPL_OUT_OF_SCOPE_MAX_ITEMS,
       items: { type: 'string', maxLength: IMPL_OUT_OF_SCOPE_MAX_LEN },
-      description: '現スコープ外と判断した項目のみを列挙（1 項目 1 要素、最大 20 件・1 件 300 文字以内）。なければ空配列または省略',
+      description: '現スコープ外と判断した項目のみ（1 項目 1 要素、最大 20 件・300 文字以内）。なければ空配列または省略',
     },
     // opt-in テスト記録ゲート（Issue #495）。item.optinTests が非空のときのみ意味を持つ（空のときは実装/回復実装プロンプトへ手順自体が出ないため、モデルが返しても未使用）。
     optinTestRuns: {
       type: 'array',
       maxItems: OPTIN_TESTS_MAX,
       items: OPTIN_RUN_ITEM_SCHEMA,
-      description: '宣言された opt-in テストごとの実行結果（1 コマンド 1 要素）。宣言が無ければ空配列または省略',
+      description: '宣言された opt-in テストごとの実行結果。宣言が無ければ空配列または省略',
     },
   })
 
@@ -2743,21 +2742,21 @@ const MERGE_SCHEMA = obj(['state', 'summary'], {
       type: 'string',
       // 'merged' は後方互換のための非推奨値。監視エージェントはマージを実行しないため返してはならないが、返された場合もホスト側で 'ready' と同義に読み替える（実際のマージはマージ実行エージェントの独立検証を必ず経る）。
       enum: ['ready', 'needs-fix', 'conflicting', 'unresolved-comments', 'timeout', 'blocked', 'merged'],
-      description: 'ready: マージ条件を満たすと判定（マージ自体は実行しない） / needs-fix: CI 失敗・レビュー指摘等の品質問題（fix ループで解消） / conflicting: mergeable が CONFLICTING（base 取り込みが必要。品質問題ではないため fix 予算を消費せず base 取り込み専用エージェントへ回る。Issue #441） / unresolved-comments: レビューコメント未解決 / timeout: 監視上限超過 / blocked: 自力解決不可 / merged: 使用しない（非推奨。ready と同義に扱われる）',
+      description: 'ready: マージ条件を満たすと判定（マージ自体は実行しない） / needs-fix: CI 失敗・レビュー指摘等の品質問題（fix ループで解消） / conflicting: mergeable が CONFLICTING（base 取り込みへ回る。fix 予算は消費しない） / unresolved-comments: レビューコメント未解決 / timeout: 監視上限超過 / blocked: 自力解決不可 / merged: 使用しない（非推奨。ready と同義に扱われる）',
     },
-    summary: strD('needs-fix / unresolved-comments の場合は対応に必要な情報の全文。blocked の場合は残存未解決コメントを含める'),
+    summary: strD('needs-fix / unresolved-comments は対応に必要な情報の全文。blocked は残存未解決コメントを含める'),
     // Issue #142: blocked の再開可否の分類。分類根拠が無いと CLOSED PR（回復不能）も isActiveMonitoring が毎ラン再開し続け halt 防御を迂回する。unresolvedComments の非空を根拠にすると誤分類されるため、分類は本フィールドのみで行う。
     blockedReason: {
       type: 'string',
       enum: ['quality', 'unrecoverable', 'unbound'],
       description:
-        'state: blocked のとき必須。quality: 再監視・再実行で解消し得るブロック（未解決レビューコメント・外部チェックの未起動・外部チェック構成の未確定等） / unrecoverable: 同じ PR を再監視しても回復し得ないブロック（PR が未マージのまま CLOSED 等） / unbound: 手順 1 の PR 照合不成立',
+        'state: blocked のとき必須。quality: 再監視・再実行で解消し得るブロック（未解決レビューコメント・外部チェックの未起動・構成の未確定等） / unrecoverable: 再監視しても回復し得ないブロック（PR が未マージのまま CLOSED 等） / unbound: 手順 1 の PR 照合不成立',
     },
     // この値はマージ経路には使われない（merge-exec が HEAD sha を自己取得する）。診断用の観測記録のみ。
     headSha: {
       type: 'string',
       maxLength: 40,
-      description: '手順 1 の `gh pr view --json headRefOid` で取得した HEAD sha を、そのまま（省略・短縮せず 40 桁で）返す。state: ready のとき必須（診断用。マージ判定には使用されない）',
+      description: '手順 1 の `gh pr view --json headRefOid` で取得した HEAD sha を省略・短縮せず 40 桁で返す。state: ready のとき必須（診断用）',
     },
     // 任意フィールド（旧応答形式との後方互換）。fixCount 上限到達時に最後の monitor 結果を状態ファイル・失敗レポートへ引き継ぐための構造化データ。
     unresolvedComments: {
@@ -2765,25 +2764,25 @@ const MERGE_SCHEMA = obj(['state', 'summary'], {
       // 件数・長さ上限は fixPrompt 再展開・状態ファイルの肥大化防止。schema は信頼境界ではないためホスト側でも同じ上限を二重適用する。
       maxItems: 20,
       items: obj(['threadId', 'text'], {
-          threadId: { type: 'string', maxLength: 100, description: 'GraphQL reviewThreads ノードの id（不透明な識別子。次ラウンドの fix/monitor が ID 一致でのみ照合するために必須）' },
-          text: { type: 'string', maxLength: 300, description: 'author + 内容要約。monitor 自身がスレッド内容を読んで対象外相当と判断した場合のみ【対象外コメント】マーカーと理由を付す（過去ラウンドの fix エージェントによる未検証の分類結果はここに引き継がない。PR #85 codex-review P0 対応）' },
+          threadId: { type: 'string', maxLength: 100, description: 'GraphQL reviewThreads ノードの id（次ラウンドの照合用。必須）' },
+          text: { type: 'string', maxLength: 300, description: 'author + 内容要約。monitor 自身がスレッド内容を読んで対象外相当と判断した場合のみ【対象外コメント】マーカーと理由を付す（過去ラウンドの fix の分類は引き継がない）' },
           // 完了レポートから該当スレッドへ遷移するための任意フィールド。ホスト側は sanitizeCommentUrl で GitHub PR リンク形式のみ受理し、誘導リンク混入経路を断つ。
-          url: { type: 'string', maxLength: 300, description: 'スレッド最終コメントの GitHub 上の URL（GraphQL 応答の comments nodes url をそのまま使う。取得できなければ省略）' },
-          path: { type: 'string', maxLength: 300, description: 'reviewThreads の path。resolve (b) 許可算出専用（Issue #430）' },
+          url: { type: 'string', maxLength: 300, description: 'スレッド最終コメントの URL（comments nodes の url をそのまま使う。無ければ省略）' },
+          path: { type: 'string', maxLength: 300, description: 'reviewThreads の path。resolve (b) 許可算出専用' },
         }),
-      description: 'needs-fix / unresolved-comments / blocked 時の未解決スレッド一覧（1 スレッド 1 要素、最大 20 件・text は 300 文字以内に要約）。任意',
+      description: 'needs-fix / unresolved-comments / blocked 時の未解決スレッド一覧（最大 20 件・text は 300 文字以内）。任意',
     },
     // 手順 2 で観測した HEAD sha に対する check-run 総数（Issue #479）。任意（旧エージェント出力との互換のため required にしない）。ホストは state: 'timeout' かつ checksTotal === 0 を受理せず conflicting へ再判定する（0 件のまま監視枠だけを空費する経路を塞ぐため）。
     checksTotal: {
       type: 'integer',
       minimum: 0,
-      description: '手順 2 で取得した HEAD sha に対するチェック総数（check-run の total_count + combined status の statuses 件数。gh pr checks / merge-exec と同じ集計定義。Issue #480）。どちらか一方でも取得に失敗した場合は省略する（取得失敗を 0 として返してはならない）。timeout を返す場合は手順 3 冒頭の観測状態表の状態 1 の総数（1 以上）でなければならない（手順 2 で取得に失敗して省略した経路でも同じ。状態 2 は timeout ではなく手順 3e、状態 3 は blocked / quality）',
+      description: '手順 2 で取得した HEAD sha に対するチェック総数（check-run の total_count + combined status の statuses 件数。gh pr checks / merge-exec と同じ集計）。どちらか一方でも取得に失敗した場合は省略する（取得失敗を 0 として返してはならない）。timeout を返す場合は手順 3 冒頭の観測状態表の状態 1 の総数（1 以上）でなければならない（手順 2 で取得に失敗して省略した経路でも同じ。状態 2 は timeout ではなく手順 3e、状態 3 は blocked / quality）',
     },
     // 手順 2 の checks コマンドの標準出力（封筒）の転記。ホストが照合し、通ったときだけ checksTotal を封筒の total で置き換える（通らなければ checksTotal は採用しない）。任意（旧エージェント出力との互換のため required にしない）。 payload の各キーを列挙するのは、転記時にエージェントが欠落させないため（スキーマは信頼境界ではない）。
     checksObservation: {
       type: 'object',
       required: ['nonce', 'payload', 'sha256'],
-      description: '--until を持たない最後の checks コマンド（手順 2 と 3e の待機つき。手順 3 の --until settled は含めない）の標準出力 1 行 JSON を観測値のまま転記する（再計算・補完・修正をしない）',
+      description: '--until を持たない最後の checks コマンド（手順 2 と 3e の待機つき。手順 3 の --until settled は含めない）の標準出力 1 行 JSON をそのまま転記する',
       properties: {
         nonce: SV_STR,
         sha256: SV_STR,
@@ -2828,13 +2827,13 @@ const MERGE_EXEC_SCHEMA = {
       enum: ['merged', 'already-merged', 'head-moved', 'checks-not-green', 'unresolved-threads', 'not-mergeable', 'wrong-target', 'merge-failed', 'pr-closed', 'external-review-missing', 'server-enforcement-missing', 'classic-unsupported', 'issuer-unbound'],
       // 各値の根拠（旧 description から移設）: classic-unsupported は classic branch protection の bypass 不能性（enforce_admins・bypass allowance・実行主体ロール・カスタムロールの bypass 権限）の検証に protection 読取が admin 権限を要求し、write 権限の実行トークンから決定的に証明できないため
       // クライアント側自動マージ非対応として fail-closed で辞退する。issuer-unbound は integration_id が数値でない required check が任意の発行元（同名 commit status を含む）で満たせ偽装可能なため、commit status は発行元 App 束縛を持たず合格根拠にしない。
-      description: 'merged: 本エージェントがマージした / already-merged: 既に MERGED だった / head-moved: HEAD sha を取得・検証できなかった（回復専用経路で PR が MERGED でなかった場合を含む） / checks-not-green: チェック未完了・失敗、または integration_id が全て数値の required context の束縛済み check-run が HEAD 未発行（一過性） / unresolved-threads: 未解決スレッドが残存 / not-mergeable: コンフリクト等でマージ不可（fix ループで解消し得るもの） / wrong-target: base ブランチ不一致または draft（終端） / merge-failed: merge コマンド自体が失敗 / pr-closed: 未マージクローズ / external-review-missing: 確定済みの外部チェック App（args.externalChecks の明示値）のいずれかについて HEAD sha に対する合格の根拠を確認できない（check-run 0 件かつフォールバックのレビューが合格条件（APPROVED が 1 件以上かつ CHANGES_REQUESTED / COMMENTED / PENDING が 0 件）を満たさない場合、または check-run が合格でもその App の bot が HEAD に CHANGES_REQUESTED を付けている場合） / server-enforcement-missing: ベースブランチのサーバー側強制（全適用 ruleset の bypass_actors が空かつ Repository ソース、required_review_thread_resolution、手順 3 の判定対象の全チェック context の required 化、外部チェック確定時は context + integration_id の組で束縛された required status check）を実測確認できない / classic-unsupported: ruleset の required status checks を確認できない（classic branch protection のみ・保護なしを含む。クライアント側自動マージ非対応として辞退） / issuer-unbound: required status checks の発行元束縛を検証できない（integration_id が数値でない required check が存在する）',
+      description: 'merged: 本エージェントがマージした / already-merged: 既に MERGED だった / head-moved: HEAD sha を取得・検証できなかった（回復専用経路で MERGED でなかった場合を含む） / checks-not-green: チェック未完了・失敗、または integration_id 束縛済みの required context の check-run が HEAD 未発行 / unresolved-threads: 未解決スレッドが残存 / not-mergeable: コンフリクト等でマージ不可 / wrong-target: base ブランチ不一致または draft / merge-failed: merge コマンド自体が失敗 / pr-closed: 未マージクローズ / external-review-missing: 確定済みの外部チェック App（args.externalChecks）のいずれかで HEAD sha の合格根拠を確認できない（check-run 0 件かつフォールバックのレビューが不合格、または check-run が合格でも bot が HEAD に CHANGES_REQUESTED を付けている） / server-enforcement-missing: ベースブランチのサーバー側強制（bypass_actors 空・Repository ソース・required_review_thread_resolution・判定対象の全チェック context の required 化・外部チェックは context + integration_id 束縛）を確認できない / classic-unsupported: ruleset の required status checks を確認できない（classic branch protection のみ・保護なしを含む） / issuer-unbound: required status checks の発行元束縛を検証できない（integration_id が数値でない required check がある）',
     },
     summary: strD('検証結果の要約（チェック件数・未解決スレッド数・HEAD sha 等の実測値）'),
     headSha: {
       type: 'string',
       description:
-        'マージ判定・実行に用いた headRefOid（手順 2 の検証スクリプトの payload.headSha。40 桁小文字 16 進 sha）。新規マージを実行した場合（reason: merged）は必須。回復専用経路・マージ未実行時は空文字でよい。監視エージェント等の他エージェントから渡された値をここに書いてはならない（スクリプトの封筒の値のみ）',
+        'マージ判定・実行に用いた headRefOid（手順 2 の検証スクリプトの payload.headSha。40 桁小文字 16 進）。新規マージを実行した場合（reason: merged）は必須。回復専用経路・マージ未実行時は空文字でよい。他エージェントから渡された値は書かない（スクリプトの封筒の値のみ）',
     },
     // 手順 2 の検証スクリプト（merge-gate.sh）の標準出力の封筒の転記。ホストが照合し、通ったときだけ merged: true / reason: merged を受理する。任意（回復専用経路・辞退では不要）。gate を返す場合は payload の全キー（スクリプトが常に出力する detail と件数 7 種を含む）を必須にし、転記漏れを StructuredOutput の段階で弾く（スキーマは信頼境界ではない。照合はホストの verifyMergeGate が行う）。
     gate: {
@@ -2858,7 +2857,7 @@ const MERGE_EXEC_SCHEMA = {
     issueClosed: {
       type: 'boolean',
       description:
-        'マージ後（または already-merged 時）にイシューが closed であることを gh issue view --json state で確認できた場合のみ true。クローズに失敗した・確認できない場合は false を返す（merged: true でも虚偽の true を返さないこと。ホストはクローズ未完了を回復対象として扱う）。マージしなかった場合（merged: false）も必ず false を返す（省略不可。ホストは省略を「クローズ未確認」として扱うため、正常クローズ時の省略は不要な再試行を招く）',
+        'マージ後（または already-merged 時）にイシューが closed であることを gh issue view --json state で確認できた場合のみ true。クローズに失敗した・確認できない場合は false（虚偽の true を返さない。ホストはクローズ未完了を回復対象とする）。マージしなかった場合（merged: false）も必ず false を返す（省略不可。省略は「クローズ未確認」として扱われる）',
     },
   },
 }
@@ -3075,7 +3074,7 @@ function prereqProbePrompt(targets, prHints) {
 const MERGE_VERIFY_SCHEMA = obj(['state', 'headRefOid', 'headRefName', 'baseRefName', 'isCrossRepository', 'closingIssues'], {
     state: {
       type: 'string',
-      description: 'gh pr view --json state の取得値（MERGED / OPEN / CLOSED）。取得失敗時は UNKNOWN を返す（推測で MERGED を返さない）',
+      description: 'gh pr view --json state の値（MERGED / OPEN / CLOSED）。取得失敗は UNKNOWN（推測しない）',
     },
     headRefOid: {
       type: 'string',
@@ -3141,7 +3140,7 @@ const PREREQ_PROBE_SCHEMA = obj(['results'], {
           issue: SV_INT,
           issueState: {
             type: 'string',
-            description: 'gh issue view --json state の値（OPEN / CLOSED）。取得失敗は UNKNOWN（推測で CLOSED を返さない）',
+            description: 'gh issue view --json state の値（OPEN / CLOSED）。取得失敗は UNKNOWN（推測しない）',
           },
           issueStateReason: {
             type: 'string',
@@ -3169,13 +3168,13 @@ const FIX_SCHEMA = obj(['pushed', 'summary', 'worktreePath'], {
     routingError: {
       type: 'boolean',
       description:
-        'worktree が別リポ（submodule 等）に誤配置されていて修正不能な場合 true。true のとき pushed は false。push 不要（修正済み）と区別するための専用シグナル。',
+        'worktree が別リポ（submodule 等）に誤配置されていて修正不能な場合 true。pushed は false。push 不要と区別するシグナル。',
     },
     // commitlint の type/scope 決定不能・hook 拒否等で修正コミットを作成できなかった場合の専用シグナル（無いと「push 不要」と区別できず pushed: false のまま続行する。PR #438）。
     commitFailed: {
       type: 'boolean',
       description:
-        '修正コミットを作成できなかった（base fetch 失敗・base merge の解消不能 / hook 拒否・commitlint の type / scope 決定不能等）場合 true。true のとき pushed は false。ホストは失敗終端として扱う。コミットできた場合は省略。',
+        '修正コミットを作成できなかった（base fetch 失敗・base merge の解消不能 / hook 拒否・commitlint の type / scope 決定不能等）場合 true。true のとき pushed は false。コミットできた場合は省略。',
     },
     // 対応不能・スコープ外と判断した指摘の構造化記録（summary 本文に埋め込ませない）。この分類は fix エージェント自身の未検証な判断のため、次ラウンドへは引き継がずログ・最終レポート記録のみに用途を限定する。
     outOfScopeComments: {
@@ -3183,11 +3182,11 @@ const FIX_SCHEMA = obj(['pushed', 'summary', 'worktreePath'], {
       // 件数・長さ上限は outOfScopeLog 肥大化防止。ホスト側でも同じ上限を二重適用する。
       maxItems: 20,
       items: obj(['threadId', 'reason'], {
-          threadId: strD('対象外と判断した review thread の GraphQL ノード id（不透明な識別子。渡された「未解決スレッド一覧」からそのままコピーする。不明な場合はこの要素ごと省略する）'),
-          reason: { type: 'string', maxLength: 300, description: '対応不能・スコープ外と判断した理由（300 文字以内。fix エージェント自身の未検証な判断。次ラウンドの monitor へは渡らずホスト側のログにのみ使う）' },
+          threadId: strD('対象外と判断した review thread の GraphQL ノード id（「未解決スレッド一覧」からそのままコピーする。不明ならこの要素ごと省略する）'),
+          reason: { type: 'string', maxLength: 300, description: '対応不能・スコープ外と判断した理由（300 文字以内。未検証の判断で、ログにのみ使う）' },
         }),
       description:
-        '対応不能・スコープ外と判断したレビューコメントの一覧（1件1要素、最大 20 件）。該当がなければ空配列または省略。summary 本文にはマーカーを埋め込まない。この一覧は監視・マージ判定には一切使われないログ用データである。',
+        '対応不能・スコープ外と判断したレビューコメントの一覧（1件1要素、最大 20 件）。該当がなければ空配列または省略。summary 本文にはマーカーを埋め込まない。ログ用データでマージ判定には使われない。',
     },
     // 修正 push 後に resolve したスレッドの報告（Merge ループの pushAfterFix=true 経路専用）。ホスト側は sanitizeThreadId で形式検証してログへ出すだけでマージ判定へは渡さない（実効性は次周回 monitor がサーバー側実値で確認する）。
     resolvedThreadIds: {
@@ -3199,7 +3198,7 @@ const FIX_SCHEMA = obj(['pushed', 'summary', 'worktreePath'], {
         description: 'resolve に成功した review thread の GraphQL ノード id（「未解決スレッド一覧」からそのままコピーした値のみ）',
       },
       description:
-        '修正がリモート head に反映済み（今回の push 成功後、または過去ラウンド push 済みの反映確認後）に reply-resolve.sh が定型の返信後に resolve したスレッドの threadId 一覧（結果行の resolved。1件1要素、最大 20 件）。resolve していなければ空配列または省略。Review ループ（push なし fix）では常に省略する。記録専用でマージ判定には使われない。',
+        '修正がリモート head に反映済み（今回の push 成功後、または過去ラウンド push 済みの反映確認後）に reply-resolve.sh が定型の返信後に resolve したスレッドの threadId 一覧（結果行の resolved。最大 20 件）。resolve していなければ空配列または省略。Review ループ（push なし fix）では常に省略する。記録専用。',
     },
     // push 直後の CI 起動確認（Issue #479）。いずれもエージェントの自己申告値でありマージ判定には使わない（ホストは mergeableAfterPush === 'CONFLICTING' を base 取り込み分岐へ直行するヒントとしてのみ使い、誤申告の最悪ケースは baseMergeCount を 1 消費するだけで有界）。旧エージェント出力との互換のため required にはしない（省略時はヒントなしとして扱われる）。
     ...PUSH_CI_PROPS,
@@ -3208,7 +3207,7 @@ const FIX_SCHEMA = obj(['pushed', 'summary', 'worktreePath'], {
       type: 'array',
       maxItems: OPTIN_TESTS_MAX,
       items: OPTIN_RUN_ITEM_SCHEMA,
-      description: '宣言された opt-in テストごとの再実行結果（1 コマンド 1 要素）。宣言が無ければ空配列または省略',
+      description: '宣言された opt-in テストごとの再実行結果。宣言が無ければ空配列または省略',
     },
     // optinTestRuns が対象とした HEAD の sha（PR #503 3 巡目 codex P1）。optinRecordUpdateInstructions 手順 a の `git rev-parse HEAD` と同一値を返す契約。ホストはこれを sanitizeSha で検証したうえで、PR 本文へ書いたマーカーの sha と付き合わせる独立判定材料として保持する（lastFixOptin。マージ判定には PR 本文の sha 束縛マーカーを主とし、これは多層防御）。
     optinHeadSha: {
@@ -3229,17 +3228,17 @@ const BASE_MERGE_SCHEMA = obj(['pushed', 'summary', 'worktreePath'], {
     // base fetch 失敗・解消不能・hook 拒否等で base 取り込みコミットを作成できなかった場合の専用シグナル。FIX_SCHEMA.commitFailed と同じ契約（ホストは失敗終端として扱う）。
     commitFailed: {
       type: 'boolean',
-      description: 'base 取り込みコミットを作成できなかった（base fetch 失敗・コンフリクト検出・hook 拒否・subject 未確定等）場合 true。true のとき pushed は false。ホストは失敗終端として扱う（conflict: true または hookRejected: true を伴う場合のみ fix 経路へ委譲する）。',
+      description: 'base 取り込みコミットを作成できなかった（base fetch 失敗・コンフリクト検出・hook 拒否・subject 未確定等）場合 true。true のとき pushed は false。失敗終端として扱う（conflict: true または hookRejected: true を伴う場合のみ fix 経路へ委譲する）。',
     },
     // 分岐 (b) のコンフリクト検出専用シグナル。true のときホストは失敗終端せず、コンフリクト解消＋検証（build/lint/test）＋push の権限を持つ fix 経路へ委譲する。エージェント自己申告だが、誤申告の最悪ケースは検証付き・fixCount で有界の fix 経路へ余分に回るだけで安全側。
     conflict: {
       type: 'boolean',
-      description: '分岐 (b) のコンフリクト検出時のみ true（その際 commitFailed も true・pushed は false）。base fetch 失敗・branch fetch / checkout 失敗・hook 拒否等の他の commitFailed 経路では付けない。',
+      description: '分岐 (b) のコンフリクト検出時のみ true（commitFailed も true・pushed は false）。base fetch 失敗・branch fetch / checkout 失敗・hook 拒否等の他の経路では付けない。',
     },
     // 分岐 (c) の commit-msg hook 拒否専用シグナル。host 固定 subject が type/scope-enum を持つ commitlint 等に拒否されたケースであり、ホストは失敗終端せず commitlint 対応 subject を決定できる fix 経路（push 前 base 最新化ゲート）へ委譲する。自己申告だが誤申告の最悪は有界（fixCount<=6）の fix 経路へ余分に回るだけで安全側（conflict と同型）。
     hookRejected: {
       type: 'boolean',
-      description: '分岐 (c) の commit-msg hook 拒否時のみ true（その際 commitFailed も true・pushed は false）。他の commitFailed 経路では付けない。',
+      description: '分岐 (c) の commit-msg hook 拒否時のみ true（commitFailed も true・pushed は false）。他の経路では付けない。',
     },
   })
 
@@ -3296,7 +3295,7 @@ const PR_CREATE_SCHEMA = obj(['prNumber', 'summary', 'worktreePath'], {
       type: 'array',
       maxItems: OPTIN_TESTS_MAX,
       items: OPTIN_RUN_ITEM_SCHEMA,
-      description: '手順 0c で再実行した宣言済み opt-in テストごとの結果（1 コマンド 1 要素）。宣言が無ければ空配列または省略',
+      description: '手順 0c で再実行した opt-in テストごとの結果。宣言が無ければ空配列または省略',
     },
   })
 
@@ -3309,7 +3308,7 @@ const REVIEW_SCHEMA = obj(['state', 'summary', 'highestSeverity', 'worktreePath'
       enum: ['none', 'low', 'medium', 'high', 'critical'],
       description: '全指摘のうち最も高い重要度。指摘なし（state=ok）は none。blocked の場合も none。最終 Review ラウンドで low/none なら通過扱いにするため必須。',
     },
-    summary: strD('ok の場合は確認内容の要約。needs-fix の場合は全指摘を重要度付きで列挙。blocked の場合は解決できなかった理由'),
+    summary: strD('ok は確認内容の要約。needs-fix は全指摘を重要度付きで列挙。blocked は解決できなかった理由'),
     // Review は読み取り専用（判定のみ）で worktree に成果物を残さないため、呼び出し元が返却直後に削除する。impl / fix の worktree（未 push の実装コミットを保持する唯一の場所）とは扱いが異なる点に注意。
     worktreePath: WORKTREE_PATH_PROP,
   })
@@ -3324,7 +3323,7 @@ const RECOVER_SCHEMA = obj(['decision'], {
     branch: {
       type: 'string',
       description:
-        '継続・退避・削除の対象として確定した実ブランチ名。state に branch が無く worktree HEAD から解決した場合を含む。解決できない場合は空文字。',
+        '継続・退避・削除の対象として確定した実ブランチ名。worktree HEAD から解決した場合を含む。解決できなければ空文字。',
     },
     brief: {
       type: 'object',
@@ -3343,12 +3342,12 @@ const RECOVER_SCHEMA = obj(['decision'], {
       type: 'boolean',
       // worktree 削除を許可するかのゲートに使う「退避が完了しているか」（自己申告値）。ホストは別途 worktree-remove.sh --mode discard が削除と同じプロセスで未コミット変更の不在を確認する（Issue #148/#157）。
       description:
-        'WIP 退避が完了しているか。未 commit 変更を WIP commit として branch へ退避した場合、および退避すべき未 commit 変更が存在しなかった場合は true。フック失敗等で退避できなかった場合のみ false',
+        'WIP 退避が完了しているか。未 commit 変更を WIP commit として退避した場合、および退避すべき変更が無かった場合は true。退避できなかった場合のみ false',
     },
     worktreeMissing: {
       type: 'boolean',
       description:
-        'state に worktree パスが記録されていたが実体が存在しなかった（dead worktree）場合 true。true のときは WIP リスクが無いため driver が state 由来 branch へのフォールバックを許可する。',
+        'state に worktree パスが記録されていたが実体が無かった（dead worktree）場合 true。WIP リスクが無いため state 由来 branch へのフォールバックを許可する。',
     },
   })
 
@@ -3368,13 +3367,13 @@ const STATE_LOAD_SCHEMA = {
       type: 'integer',
       minimum: 0,
       description:
-        '状態ファイルのトップレベル .perWorktreeByteReserveHighWater の値（バイト単位）。フィールドが存在しない場合・ファイル新規作成の場合は 0（Issue #471）。',
+        '状態ファイルのトップレベル .perWorktreeByteReserveHighWater の値（バイト単位）。フィールドが無い場合・新規作成の場合は 0。',
     },
     highWaterVersion: {
       type: 'integer',
       minimum: 0,
       description:
-        '状態ファイルのトップレベル .perWorktreeByteReserveHighWaterVersion の値。フィールドが存在しない場合・ファイル新規作成の場合は 0（Issue #496。0 はネスト二重計上を含み得た旧形式を示す番兵値で、現行版 HIGH_WATER_SCHEMA_VERSION と一致しない限り高水位は無効として扱われる）。',
+        '状態ファイルのトップレベル .perWorktreeByteReserveHighWaterVersion の値。フィールドが無い場合・新規作成の場合は 0（0 は旧形式の番兵値。現行版 HIGH_WATER_SCHEMA_VERSION と一致しない限り高水位は無効）。',
     },
   },
   additionalProperties: true,
@@ -3716,17 +3715,17 @@ async function loadState() {
   // 読み込み・初期化のいずれが失敗しても停止する（壊れた・未永続化の状態で続行すると重複 PR・重複実装が発生する危険がある）。 outputMissing（haiku / sonnet とも StructuredOutput 未返却）は「初期化に失敗した」という誤った文言を避け、専用の再実行案内にする（Issue #493。result?.fileExisted は常に undefined のためこの分岐を独立させないと誤って初期化失敗メッセージに落ちる）。
   if (outputMissing) {
     throw new Error(
-      `状態ファイル（${STATE_FILE}）読み込みエージェントが haiku / sonnet いずれもStructuredOutput を返さなかった。ファイル自体の破損ではないため、そのまま再実行すること。`,
+      `状態ファイル（${STATE_FILE}）読み込みエージェントが StructuredOutput を返さなかった。そのまま再実行すること。`,
     )
   }
   if (!result?.ok) {
     if (result?.fileExisted) {
       throw new Error(
-        `状態ファイル（${STATE_FILE}）の読み込みまたは JSON パースに失敗した。ファイルを手動で確認・修復してから再実行すること。削除してフレッシュスタートする場合は \`rm ${STATE_FILE}\` を実行する。`,
+        `状態ファイル（${STATE_FILE}）の読み込みまたは JSON パースに失敗した。ファイルを修復して再実行すること（捨てるなら \`rm ${STATE_FILE}\`）。`,
       )
     } else {
       throw new Error(
-        `状態ファイル（${STATE_FILE}）の初期化に失敗した。ディレクトリ作成・書き込み権限を確認してから再実行すること。`,
+        `状態ファイル（${STATE_FILE}）の初期化に失敗した。書き込み権限を確認して再実行すること。`,
       )
     }
   }
@@ -3738,7 +3737,7 @@ async function loadState() {
     (check.fileExists && (sha256Hex(canonicalJson(Object.keys(check.hashes).sort())) !== check.keysSha256 ||
       Object.keys(check.hashes).length !== check.keysCount))) {
     throw new Error(
-      `状態ファイル（${STATE_FILE}）の内容照合が成立しなかったため停止した（新規着手 0 件）。再実行し、解消しなければ退避（mv ${STATE_FILE} ${STATE_FILE}.aside）して確認する`,
+      `状態ファイル（${STATE_FILE}）の内容照合が成立せず停止した（着手 0 件）。再実行し、解消しなければ mv ${STATE_FILE} ${STATE_FILE}.aside で退避する`,
     )
   }
   // 欠落・不一致キーの再取得（Issue #535）。state:load の LLM は件数を読み切らず先頭 5 件で止まることがあるため、実ファイルのキー集合の正本（check.hashes）に対する不足をホストが特定し、コマンドをホストが組み立てた読込エージェント（state:load-fill）で 5 件ずつ取り直す。キーは unverified 経由で /^[1-9]\d*$/ を満たすものだけが入り、JSON.stringify で埋め込む（返却由来の文字列を直接コマンドへ展開しない）。取得分も同じハッシュ照合を通るため
@@ -3914,7 +3913,7 @@ async function updateStateDetailed(issueNumber, patch, options = {}) {
       if (cleanupPromptText && !mergeOk) {
         cleanupOk = false
         cleanupRetained = true
-        log(`⚠️ #${issueNumber}: 状態ファイル更新に失敗したため worktree / branch の掃除をスキップした（回復情報を保全する）`)
+        log(`⚠️ #${issueNumber}: 状態ファイル更新に失敗したため worktree / branch の掃除をスキップした`)
       } else if (cleanupPromptText) {
         const { result: cleanupResult, outputMissing } = await runStateAgent(cleanupPromptText, {
           label: `state:cleanup:#${issueNumber}`,
@@ -3931,7 +3930,7 @@ async function updateStateDetailed(issueNumber, patch, options = {}) {
         } else if (!cleanupOk) {
           log(`⚠️ worktree / branch 掃除失敗（issue #${issueNumber}）: ${cleanupRetained ? 'worktree を保持した（未コミット変更・初期化済み submodule・lock・削除の失敗のいずれか）' : 'ブランチの削除を完了できなかった'}`)
         } else if (cleanupRetained) {
-          log(`⚠️ #${issueNumber}: 旧 worktree を保持した（lock・submodule の変更・削除失敗。最終スイープか手動で回収する）`)
+          log(`⚠️ #${issueNumber}: 旧 worktree を保持した（lock・submodule の変更・削除失敗）`)
         }
         if (cleanupBranchSha && deleteBranchName) {
           log(`#${issueNumber}: ブランチ ${sanitize(deleteBranchName)} の削除前の先頭 sha は ${cleanupBranchSha}（削除後は reflog に残らない。復元は git branch <名前> <sha>。gc までの間に限る）`)
@@ -4370,7 +4369,7 @@ function humanResultNote(waits) {
 
 // 測定スクリプトを run-verified.sh 経由で起動するコマンド行（rest は --nonce の後ろに続く部分）。skillDir は parseSkillDirArg が引用符・展開を壊す文字を除外済みなので単一引用符で包める。未指定は例外（呼び出し側の catch が fail-closed の null にする）
 function scriptInvocation(name, nonce, rest) {
-  if (!skillDir) throw new Error('args.skillDir が未指定のため測定スクリプトの場所を決められない')
+  if (!skillDir) throw new Error('args.skillDir が未指定')
   return `bash '${skillDir}/scripts/run-verified.sh' ${SCRIPT_SHA256[name]} ${name}${scriptArgs(nonce, rest)}`
 }
 const scriptArgs = (nonce, rest) => `${nonce === undefined ? '' : ` --nonce ${nonce}`}${rest}`
@@ -4494,7 +4493,7 @@ const WORKTREE_CLEANUP_SCHEMA = obj(['ok', 'retained'], {
     ok: boolD('結果の行の ok'),
     retained: boolD('結果の行の retained（worktree が残った = 保持・失敗・メイン）'),
     branchSha: strD('結果の行の branchSha（40 桁の 16 進。無ければ空文字）'),
-    worktree: strD('結果の行の worktree の語（removed・retained-dirty・retained-broken・retained-unobservable 等。結果の行が無い・非 0 終了のときは空文字）'),
+    worktree: strD('結果の行の worktree の語（removed・retained-dirty 等。結果の行が無い・非 0 終了のときは空文字）'),
   })
 const isWorktreeCleanupValid = (r) => typeof r?.ok === 'boolean' && typeof r?.retained === 'boolean'
 // 最初の Review fix の前に、作業ブランチを握ったままの使い捨て worktree を先端のコミットへ detached にして解放する（Issue #755）。fix は隔離された worktree の外へ触れず、ブランチを握る worktree があると先端を更新できず commitFailed になるため、非隔離のここで 1 回だけ行う。結果は助言的で何の判断にも使わない（失敗しても fix は走る）
@@ -4548,7 +4547,7 @@ function signedOutputSchema(payloadSchema) {
   return obj(['nonce', 'payload', 'sha256'], {
       nonce: strD('標準出力 JSON の nonce をそのまま転記する'),
       payload: payloadSchema,
-      sha256: strD('標準出力 JSON の sha256 をそのまま転記する（再計算しない）'),
+      sha256: strD('標準出力 JSON の sha256 をそのまま転記する'),
     })
 }
 
@@ -4637,12 +4636,12 @@ async function precheckScriptHashes() {
     const r = classifyHashPrecheck(v, nonce, table, names)
     if (r.ok) return
     if (!r.retryable) {
-      throw new Error(`スクリプトの版ずれまたは改変の疑い: 埋め込みハッシュと args.skillDir（${skillDir}）の実ファイルが一致しない（不一致 ${r.mismatch} 件・欠落 ${r.missing} 件${r.first ? `・先頭 ${r.first}` : ''}）。何も着手せずに停止した。Workflow とスキルディレクトリの版を揃える（スキルを同期し直す）`)
+      throw new Error(`スクリプトの版ずれまたは改変の疑い: 埋め込みハッシュと args.skillDir（${skillDir}）の実ファイルが一致しない（不一致 ${r.mismatch} 件・欠落 ${r.missing} 件${r.first ? `・先頭 ${r.first}` : ''}）。何も着手せずに停止した。版を揃える`)
     }
     last = r.reason
     log(`⚠️ スクリプトハッシュの予検査の出力を採用しない（${r.reason}）`)
   }
-  throw new Error(`スクリプトのハッシュを検査できなかった（${last}）。args.skillDir（${skillDir}）に run-verified.sh があるか、sha256sum / shasum が使えるかを確認する。何も着手せずに停止した`)
+  throw new Error(`スクリプトのハッシュを検査できなかった（${last}）。args.skillDir（${skillDir}）の run-verified.sh と sha256sum / shasum を確認する。何も着手せずに停止した`)
 }
 
 // 測定結果の分類（Issue #566・#571）。次はエージェント側の一過性の失敗とみなして再測定可（retryable）。
@@ -4908,7 +4907,7 @@ const MAIN_UNTRACKED_SCHEMA = {
     count: {
       type: 'integer',
       minimum: 0,
-      description: 'git status --porcelain --untracked-files=all の出力を grep -c \'^?? \' で数えた値そのまま',
+      description: 'git status --porcelain --untracked-files=all の出力を grep -c \'^?? \' で数えた値',
     },
     paths: {
       type: 'array',
@@ -5263,7 +5262,7 @@ async function initAllPending(queueItems) {
     ),
   )
   if (outputMissing) {
-    log(`⚠️ 状態ファイル一括初期化: エージェントが ${BOTH_NO_OUT}（既存エントリは影響なし。以後は各イシューの updateState が初期化する）`)
+    log(`⚠️ 状態ファイル一括初期化: エージェントが ${BOTH_NO_OUT}（既存エントリは影響なし）`)
   } else if (result?.ok !== true) {
     log(`⚠️ 状態ファイル一括初期化失敗: エージェントが ok:false を返した`)
   }
@@ -5284,7 +5283,7 @@ function parseAgentCallLimit(raw) {
   // 下限 = 開始処理 + 終了処理の予備（固定分）+ 1 issue の目安 + 1。これ未満だと 1 件も着手できないか、開始処理だけで使い切って予算判定の前提が崩れる。AGENT_CALLS_PER_ISSUE 等は下で宣言するが、本関数は宣言後（agentBudget の初期化時）にしか呼ばれない。
   const min = AGENT_CALLS_START + AGENT_CALLS_TERMINAL_BASE + AGENT_CALLS_PER_ISSUE.implement + 1
   if (!isInt(raw) || raw < min || raw > AGENT_RUN_LIMIT) {
-    throw new Error(`args.agentCallLimit は ${min}〜${AGENT_RUN_LIMIT} の整数で指定すること（省略時 ${AGENT_RUN_LIMIT}。新規着手を止める判断に使うランタイム上限の想定値で、呼び出し自体は止めない。下限は開始処理 + 終了処理の予備 + 1 issue の目安。Issue #592）`)
+    throw new Error(`args.agentCallLimit は ${min}〜${AGENT_RUN_LIMIT} の整数で指定すること（省略時 ${AGENT_RUN_LIMIT}。新規着手を止める判断に使う想定値で、呼び出し自体は止めない）`)
   }
   return raw
 }
@@ -5335,7 +5334,7 @@ function parseRateLimitArgs(get) {
     const v = get(key)
     if (v == null) return def
     if (isInt(v) && v >= 0 && v <= max) return v
-    throw new Error(`args.${key} は 0〜${max} の整数で指定すること（省略時 ${def}。Issue #1022）`)
+    throw new Error(`args.${key} は 0〜${max} の整数で指定すること（省略時 ${def}）`)
   }
   return { coreMin: one('rateLimitCoreMin', RATE_LIMIT_DEFAULT_MIN, 100000), graphqlMin: one('rateLimitGraphqlMin', RATE_LIMIT_DEFAULT_MIN, 100000), maxWaitSeconds: one('rateLimitMaxWaitSeconds', 3600, 14400) }
 }
@@ -7095,7 +7094,7 @@ function buildPhysicalByteMeasureTargets(entries, independentCount) {
     return {
       ok: false,
       detail:
-        `メイン以外のレコードに重複パスがある（${paths.length} 件中ユニーク ${uniquePaths.length} 件）。件数一致（independentCount === entries.length）だけでは転記時の別パス取りこぼしを検出できないため、重複除去せず測定失敗として扱う`,
+        `メイン以外のレコードに重複パスがある（${paths.length} 件中ユニーク ${uniquePaths.length} 件）。件数一致（independentCount === entries.length）だけでは転記時の取りこぼしを検出できないため、重複除去せず測定失敗として扱う`,
     }
   }
   return { ok: true, paths: uniquePaths }
@@ -7128,7 +7127,7 @@ if (!isInt(parent) || parent <= 0) {
 // skillDir の必須検証（Issue #603 第 1・2 弾）。スクリプトを使うのは、測定（残置バイト・空き容量。残置バイト軸が有効 = maxResidualWorktreeBytes > 0 の既定 50 GiB のラン）と、monitor の観測（observe-pr.sh。実エージェントを起動するラン）。dryRun でないラン（= 実際にエージェントを起動するラン）では skillDir が無いと最初の測定か最初の監視で失敗するため、エージェントを 1 回も呼ぶ前に、何を渡すかを具体的に示して停止する。ツリー取得（Issue #668）が全ランで
 // fetch-tree.sh 経由になったため、dryRun のランでも必須（dryRun は書き込み系・実装系エージェントを起動せず、見積りを返す）。
 if (!skillDir) {
-  throw new Error(`${SKILL_DIR_HINT}。ツリー取得（fetch-tree.sh）・残置バイト・空き容量の測定・PR 監視の観測スクリプトの場所に使う。dryRun: true のときも必須（ツリー取得がスクリプト経由のため）`)
+  throw new Error(`${SKILL_DIR_HINT}。dryRun: true でも必須`)
 }
 
 // agent を数える関数へ差し替える（Issue #592。根拠は agentBudget 宣言部）。呼び出し箇所は書き換えず識別子の再束縛だけで全 agent() を数える。定義部ではなく駆動部に置く理由: 定義部のスライスを module として import するテストで ReferenceError にならないため。再束縛できない実行環境では数えられず、予算ゲートは効かない（enforced: false を返却値とログで見えるようにする）。
@@ -7145,7 +7144,7 @@ phase('Restore')
 // メイン worktree 未追跡ファイル検査のベースライン観測（Issue #497 AC2）。本ラン内のどのエージェント呼び出し（ensureBoundaryNonceSeed・loadState を含む）よりも先に取得し、それら自身が万一残置を作った場合も「本ラン開始前から存在していた」と誤ってマスクしないようにする。scanMainWorktreeUntracked は boundaryNonce や状態ファイルに依存しない独立の読み取り専用タスクのため、ここへ最優先で置ける。
 const mainUntrackedBaseline = await scanMainWorktreeUntracked('baseline')
 if (!mainUntrackedBaseline.observed) {
-  log('メイン worktree の未追跡ファイル検査（開始時）は未観測（git status で手動確認すること）')
+  log('メイン worktree の未追跡ファイル検査（開始時）は未観測（git status で確認すること）')
 }
 // メイン worktree の HEAD の開始時観測（Issue #591）。未追跡検査と同じく最初のエージェント呼び出しより前に取る（それら自身が HEAD を動かしても開始時の値をマスクしないため）。
 const mainHeadBaseline = await scanMainWorktreeHead('baseline')
@@ -7188,7 +7187,7 @@ const detectNonce = boundaryNonce(`detect-external-checks:${scanRepo}`)
 // 観測結果（参考値）。取得失敗（null）・封筒の照合失敗時は空配列として扱う。
 const detected = detectSkip ? { apps: [] } : observedExternalApps(await agent(externalChecksPrompt(detectNonce, scanRepo), { label: 'detect:external-checks', phase: 'Tree', model: 'haiku', effort: 'low', schema: EXTERNAL_CHECKS_SCHEMA }), detectNonce, scanRepo)
 if (!detected) log('⚠️ 外部チェックの観測を採用しない（出力封筒の照合失敗）。観測なしで続行する')
-else if (detected.errs > 0) log(`⚠️ 外部チェックの観測で gh の失敗が ${detected.errs} 件あった（取得できた分だけで続行する）`)
+else if (detected.errs > 0) log(`⚠️ 外部チェックの観測で gh の失敗が ${detected.errs} 件あった（取得できた分で続行）`)
 const observedCheckApps = detected?.apps ?? []
 // baseMergePrompt の期待リポジトリは args.repo 由来の repoArg のみへ束縛する（観測等のエージェント自己申告値は使わない。PR #443 codex P0）。
 const expectedRepo = repoArg
@@ -7221,7 +7220,7 @@ if (externalChecksInput !== undefined) {
 }
 // 自動マージ無効時の停止理由・再実行手順（Issue #165）。固定文言 + 検証済み整数のみで合成する。付与は recoveryOnly 終端のみ（別理由の停止に「マージ可能状態」の文言を添えると虚偽になる）。
 const AUTO_MERGE_DISABLED_REASON =
-  '自動マージは無効（args.autoMerge が true でない。Issue #165）。PR はマージ可能状態のまま停止した。マージは GitHub 上で人間が行うか、autoMerge: true + externalChecks 明示（{"app": "<slug>", "context": "<required check context>"} 形式。なしの場合は []）で再実行してクライアント側マージ（opt-in。SKILL.md および references/automerge-design.md「クライアント側自動マージの設計」節参照）を使うか、サーバー側 auto-merge workflow（upstream の docs/implement-issue-tree/auto-merge-sample.yml）+ branch protection に委ねること'
+  '自動マージは無効（args.autoMerge が true でない）。PR はマージ可能状態のまま停止した。マージは人間が行うか、autoMerge: true + externalChecks 明示（なしは []）で再実行するか、サーバー側 auto-merge workflow + branch protection に委ねること（references/automerge-design.md 参照）'
 // ラン開始時に自動マージの状態を確定ログへ残す。autoMerge: true + externalChecksConfirmed + externalChecksContextsConfirmed の opt-in ランに限りクライアント側 squash merge を実行する（ファイル冒頭コメントと SKILL.md 参照）。
 log(autoMergeEnabled
   ? (externalChecksConfirmed && externalChecksContextsConfirmed
@@ -7326,13 +7325,13 @@ const rejectedPrereqs = new Set()
       acc = merged
       if (chunk.truncatedAt === null) break
       if (round === ROOT_ANCESTOR_MAX_ROUNDS) {
-        log(`⚠️ ルートの祖先チェーン取得が安全上限 ${ROOT_ANCESTOR_MAX_ROUNDS} ラウンド（最大 ${ROOT_ANCESTOR_MAX_ROUNDS * ROOT_ANCESTOR_DEPTH} 段）に達したため #${chunk.truncatedAt} より先の祖先確認を打ち切った（先はツリー外前提として待つ）`)
+        log(`⚠️ ルートの祖先チェーン取得が上限 ${ROOT_ANCESTOR_MAX_ROUNDS} ラウンド（最大 ${ROOT_ANCESTOR_MAX_ROUNDS * ROOT_ANCESTOR_DEPTH} 段）に達し、#${chunk.truncatedAt} より先の確認を打ち切った（先はツリー外前提として待つ）`)
         break
       }
       cur = chunk.truncatedAt
     }
     ancestors = acc
-    if (!ancestors) log('⚠️ ルートの祖先チェーンを取得・照合できないため、祖先を除外せずツリー外前提を判定する（待つ側へ倒す）')
+    if (!ancestors) log('⚠️ ルートの祖先チェーンを取得・照合できないため、祖先を除外せず判定する（待つ側へ倒す）')
   }
   const stateTargets = [...fetchable, ...closedInTree]
   if (stateTargets.length > 0) {
@@ -7356,7 +7355,7 @@ const rejectedPrereqs = new Set()
   Object.assign(outOfTreeDeps, classifyOutOfTreeDeps(requested, states, ancestors, reasons))
   const closedClass = classifyClosedInTreeDeps(closedInTree, states, reasons)
   for (const d of [...outOfTreeDeps.rejected, ...closedClass.rejected, ...closedClass.unknown]) rejectedPrereqs.add(d)
-  if (rejectedPrereqs.size > 0) log(`closed の前提のうち not planned / duplicate で閉じた（または理由を取得できない）ものは完了と扱わない: ${[...rejectedPrereqs].sort((a, b) => a - b).map((d) => `#${d}`).join(', ')}`)
+  if (rejectedPrereqs.size > 0) log(`closed の前提のうち not planned / duplicate で閉じた（または理由不明の）ものは完了と扱わない: ${[...rejectedPrereqs].sort((a, b) => a - b).map((d) => `#${d}`).join(', ')}`)
   // 祖先として除外した番号は、実際にツリー外依存に現れたもの（classifyOutOfTreeDeps の ancestors）だけを明示する。
   if (outOfTreeDeps.ancestors.length > 0) log(`ツリー外の前提のうちルートの祖先 ${outOfTreeDeps.ancestors.map((d) => `#${d}`).join(', ')} は待たない`)
   if (outOfTreeDeps.unknown.length > 0) log(`⚠️ ツリー外の前提 ${outOfTreeDeps.unknown.map((d) => `#${d}`).join(', ')} の state を取得できなかった。open 扱いで待つ（fail-closed）`)
@@ -7375,7 +7374,7 @@ if (skipLabelsInput && skipNums) {
     const unknownLabels = f.pending.map((i) => sanitize(skipLabelsInput[i - 1]))
     const retry = { rateLimited: f.rate !== null, resetAt: f.rate?.resetAt ?? '', waitSeconds: f.rate?.waitSeconds ?? null }
     const cause = retry.rateLimited ? `GitHub API のレート制限（復帰 ${retry.resetAt || '不明'}・復帰まで ${retry.waitSeconds ?? '不明'} 秒）` : scanRepo ? '取得の失敗（原因を特定できない。secondary rate limit を含み得る）' : '対象リポジトリを特定できない'
-    const message = `対象外ラベル ${unknownLabels.join(', ')} の一覧を取得できないため、ノードごとの処理の前に停止した（原因: ${cause}）。一覧が無いまま対象外ラベルのノードに着手しない。復帰後に同じ args で再実行すること`
+    const message = `対象外ラベル ${unknownLabels.join(', ')} の一覧を取得できないため、ノードごとの処理の前に停止した（原因: ${cause}）。復帰後に同じ args で再実行すること`
     log(`⚠️ ${message}`)
     return { stoppedBeforeStart: true, dryRun: dryRunEnabled, parent, baseBranch, reason: 'skip-labels-unavailable', message, retry, skippedLabels: { labels: skipLabelsInput, matched: [], unknown: unknownLabels, absent: [] } }
   }
@@ -7438,7 +7437,7 @@ function latchNewStartSuppressed(next) {
   newStartSuppressed = outcome.latch
   if (!outcome.changed) return false
   if (outcome.escalated) {
-    log('⚠️ 空き容量起因の implement 限定停止から全 kind 停止へ昇格した（verify-close も停止する）')
+    log('⚠️ 空き容量起因の implement 限定停止から全 kind 停止へ昇格した')
   }
   log(`⚠️ ${newStartSuppressed.reason}`)
   return true
@@ -7537,7 +7536,7 @@ if (!dryRunEnabled) {
     if (residualGateActive) {
       latchNewStartSuppressed({
         reason:
-          `ラン開始時の worktree 残置観測に失敗した（${scanFailureDetail}）。残置総数を確認できないため、ディスク枯渇防止の上限ゲート（件数上限 ${maxResidualWorktrees > 0 ? `${maxResidualWorktrees} 件` : 'なし'}・容量上限 ${maxResidualWorktreeBytes > 0 ? `${residualMiB()} MiB` : 'なし'}）を適用できず、新規イシューの着手を停止し、implement の monitoring 再開も defer した（fail-closed）。git worktree list が実行できる状態を確認し（並行ランは終了を待って）再実行すること`,
+          `ラン開始時の worktree 残置観測に失敗した（${scanFailureDetail}）。残置総数を確認できず、上限ゲート（件数上限 ${maxResidualWorktrees > 0 ? `${maxResidualWorktrees} 件` : 'なし'}・容量上限 ${maxResidualWorktreeBytes > 0 ? `${residualMiB()} MiB` : 'なし'}）を適用できないため、新規イシューの着手を停止し、implement の monitoring 再開も defer した（fail-closed）。git worktree list を実行できる状態にして（並行ランは終了を待って）再実行すること`,
         paths: [],
       })
     } else {
@@ -7562,7 +7561,7 @@ if (!dryRunEnabled) {
       for (const p of residual.paths) log(`  ${p}`)
     } else if (maxResidualWorktrees > 0 && residual.count >= Math.ceil(maxResidualWorktrees * 0.8)) {
       // 早期警告（上限の 8 割到達）。停止はしないが、次ラン以降で上限に達する見込みを知らせる。
-      log(`⚠️ 残置 worktree が ${residual.count} 件（上限 ${maxResidualWorktrees} 件の 8 割超）。不要なら手動削除すること`)
+      log(`⚠️ 残置 worktree が ${residual.count} 件（上限 ${maxResidualWorktrees} 件の 8 割超）。不要なら削除すること`)
     } else {
       log(`残置 worktree 観測: ${residual.count} 件（上限 ${maxResidualWorktrees > 0 ? `${maxResidualWorktrees} 件` : 'なし'}）`)
     }
@@ -7597,7 +7596,7 @@ if (!dryRunEnabled) {
         if (
           !latchNewStartSuppressed({
             reason:
-              `ラン開始時の worktree 残置ディスク使用量観測に失敗した（${detail}）。容量を確認できないため、ディスク枯渇防止の容量上限ゲート（上限 ${residualMiB()} MiB）を適用できず、新規イシューの着手を停止し、implement の monitoring 再開も defer した（fail-closed）。du が実行できる状態を確認してから再実行すること`,
+              `ラン開始時の worktree 残置ディスク使用量観測に失敗した（${detail}）。容量を確認できず、容量上限ゲート（上限 ${residualMiB()} MiB）を適用できないため、新規イシューの着手を停止し、implement の monitoring 再開も defer した（fail-closed）。du を実行できる状態にして再実行すること`,
             paths: residual.paths,
           })
         ) {
@@ -7662,7 +7661,7 @@ if (!dryRunEnabled) {
           // df だけが失敗したケース。バイト軸の観測（residualBytesObserved・residualBytesAtStart・予約見積り）は上で確定済みのため巻き戻さず、空き容量軸のみを implement 限定で止める（ラン中の remeasureFreeDiskNow 失敗と同じ線引き。Medium のレビュー指摘）。 freeDiskBytesAtStart は未確定のまま残し、開始時の空き容量比較は行わない（0 と比較すると実測していない値で判定することになる）。ラン中の実測し直しが成功すれば解消へ向かう。
           latchNewStartSuppressed({
             reason:
-              `ラン開始時の実ディスク空き容量の測定に失敗した（df を実行できず）。残置 worktree の容量観測自体は成立しているが、実ディスクが先に枯渇するおそれを判定できないため、新規イシューの着手（implement）を停止した（verify-close と monitoring 再開は継続）。df が実行できる状態を確認してから再実行すること`,
+              `ラン開始時の実ディスク空き容量の測定に失敗した（df を実行できず）。実ディスクが先に枯渇するおそれを判定できないため、新規イシューの着手（implement）を停止した（verify-close と monitoring 再開は継続）。df を実行できる状態にして再実行すること`,
             paths: residual.paths,
             implementOnly: true,
           })
@@ -7685,7 +7684,7 @@ if (!dryRunEnabled) {
             if (
               !latchNewStartSuppressed({
                 reason:
-                  `${detail}。残置 worktree の合計サイズは容量上限 ${residualMiB()} MiB 以内でも、実ディスクが先に枯渇するおそれがあるため新規イシューの着手を停止した。この時点の必要量は投入済み予約 0 件・着手候補自身の予約のみで算出しており、args.parallel を下げてもargs.maxResidualWorktreeBytes を変更してもこの必要量は減らない（codex-review 指摘・Issue #467）ため、空き容量を確保する（メイン worktree の gitignored なビルド成果物・依存関係の削除、不要な worktree の削除、ディスク拡張等）ことでのみ解消できる。解消後に再実行すること`,
+                  `${detail}。実ディスクが先に枯渇するおそれがあるため新規着手を停止した。必要量は着手候補自身の予約のみで算出しており、args.parallel を下げても args.maxResidualWorktreeBytes を変えても減らない。空き容量を確保して（ビルド成果物・依存関係・不要な worktree の削除、ディスク拡張等）再実行すること`,
                 paths: residual.paths,
                 // 空き容量起因の抑止は implement 限定にする（worktree を作らない verify-close は空き容量を消費せず、止めると PR のクローズ処理まで滞留する。Medium のレビュー指摘）。
                 implementOnly: true,
@@ -7713,7 +7712,7 @@ if (!dryRunEnabled) {
             log(`⚠️ ${detail}（既に件数上限で着手を停止済み）`)
           }
         } else if (bytes >= Math.ceil(maxResidualWorktreeBytes * 0.8)) {
-          log(`⚠️ 残置 worktree のディスク使用量が ${mib(bytes)} MiB（容量上限 ${residualMiB()} MiB の 8 割超）。不要なら手動削除すること`)
+          log(`⚠️ 残置 worktree のディスク使用量が ${mib(bytes)} MiB（容量上限 ${residualMiB()} MiB の 8 割超）。不要なら削除すること`)
         } else {
           log(`残置 worktree ディスク使用量観測: ${mib(bytes)} MiB（容量上限 ${residualMiB()} MiB）。1 worktree あたり予約 ${mib(perWorktreeByteReserve)} MiB`)
         }
@@ -7786,7 +7785,7 @@ async function rateGate(running) {
     if (plan.action === 'hold') {
       if (!apiRate.heldLogged) {
         apiRate.heldLogged = true
-        log(`⚠️ API 残量が下限を下回ったため新規着手・monitoring 再開を保留する（${low.resource} 残 ${low.remaining}・下限 ${low.min}・復帰 ${low.resetAt}）。実行中ノードの完了を優先する`)
+        log(`⚠️ API 残量が下限を下回ったため新規着手・monitoring 再開を保留する（${low.resource} 残 ${low.remaining}・下限 ${low.min}・復帰 ${low.resetAt}）`)
       }
       return 'hold'
     }
@@ -7888,7 +7887,7 @@ function recheckBaseRed(source, issue, pr) {
 const seedOverflow = new Set()
 if (baseRedGateEnabled && !dryRunEnabled) {
   const seeds = baseRedSeeds(savedItems, tree.nodes.filter((x) => x.state === 'open').map((x) => x.number), seedOverflow)
-  if (seedOverflow.size > 0) log(`⚠️ 前のランの base 側の失敗の記録の名前が上限（${BASE_ALL_NAMES_MAX} 件）を超えたため、${seedOverflow.size} 件は読まず、控えへ引き継がない`)
+  if (seedOverflow.size > 0) log(`⚠️ 前のランの base 側の失敗の名前が上限（${BASE_ALL_NAMES_MAX} 件）を超え、${seedOverflow.size} 件は引き継がない`)
   if (seeds.length > 0) {
     const names = [...new Set(seeds.map((x) => x.check))].sort()
     const anchor = seeds.reduce((a, c) => (c.pr < a.pr ? c : a))
@@ -8173,7 +8172,7 @@ async function runImplement(item) {
         if (attempt.ok && attempt.retained === false) return true
         const status = classifyStateWriteFailureStatus({ outputMissing: attempt.outputMissing, terminalSaved: false, prNumber: 0 })
         const reason = sanitize(
-          `discard の worktree 掃除を完了確認できなかった（${cleanupFailCause(status, attempt, 'がある、または HEAD が解決したブランチ上に無く')}）。旧 worktree が残ったまま Plan へ進まず、残骸を保全して ${status} にする。${what} を手動確認し、対処後に再実行すること`,
+          `discard の worktree 掃除を完了確認できなかった（${cleanupFailCause(status, attempt, 'がある、または HEAD が解決したブランチ上に無く')}）。旧 worktree が残ったまま Plan へ進まず、残骸を保全して ${status} にする。${what} を確認し、対処後に再実行すること`,
         )
         logDemote(item, 'discard', reason)
         // 保存済みの pr は残す。ただし blocked では pr > 0 + 正規 branch で isActiveMonitoring が真になるため pr: 0 を明示する。
@@ -8193,7 +8192,7 @@ async function runImplement(item) {
         if (sanitizedRecoverWorktree) {
           if (recoverResult?.wipCommitted !== true) {
             const reason = sanitize(
-              `continue 指示だが WIP 退避の完了を検証できないため旧 worktree を削除しない（${WIP_NO_OUT}）。退避されていない未コミット変更を欠いたまま継続すると不完全な実装になるため、残骸を保全して failed にする。${MANUAL_RETRY}`,
+              `continue 指示だが WIP 退避の完了を検証できないため旧 worktree を削除しない（${WIP_NO_OUT}）。未コミット変更を欠いたまま継続すると不完全な実装になるため、残骸を保全して failed にする。${MANUAL_RETRY}`,
             )
             logDemote(item, 'continue', reason)
             return await failItem(item, reason)
@@ -8217,7 +8216,7 @@ async function runImplement(item) {
             prNumber: 0,
           })
           const reason = sanitize(
-            `旧 worktree の掃除または implementing 遷移の永続化を完了確認できなかった（${cleanupFailCause(continueCleanupStatus, continueCleanupAttempt, 'がある、または HEAD が継続するブランチ上に無く')}）。旧 worktree が branch を掴んだままだと新 worktree が同 branch を checkout できないため、Implement を起動せず残骸を保全して ${continueCleanupStatus} にする。旧 worktree と branch を手動確認し、対処後に再実行すること`,
+            `旧 worktree の掃除または implementing 遷移の永続化を完了確認できなかった（${cleanupFailCause(continueCleanupStatus, continueCleanupAttempt, 'がある、または HEAD が継続するブランチ上に無く')}）。旧 worktree が branch を掴んだままでは新 worktree が checkout できないため、Implement を起動せず残骸を保全して ${continueCleanupStatus} にする。旧 worktree と branch を手動確認し、対処後に再実行すること`,
           )
           logDemote(item, 'continue', reason)
           // pr: 0 を明示する（High のレビュー指摘）。この経路は Recover が旧 PR を破棄して Implement からやり直す前提（成功時も impl.prNumber を 0 にリセットする）ため、 patch に pr を含めないと状態ファイルに残る以前の（unrecoverable merge 等で 'failed' だった時点の）実在 PR 番号がそのまま残存し、次回実行の isActiveMonitoring （status: 'blocked' かつ pr > 0 かつ branch 妥当）が誤って true 判定し、本来
@@ -8286,7 +8285,7 @@ async function runImplement(item) {
             sawSystemicFailure: sawSystemicStateWriteFailure(continueReviewingAttempt1, continueReviewingAttempt),
           })
           const reason =
-            `実装 branch / worktree（${impl.branch} / ${impl.worktreePath}）の記録を状態ファイルへ永続化できなかった（${continueReviewingTerminalStatus === 'blocked' ? STATE_NO_OUT : 'エージェント応答上のシステム的失敗'}）。重複実装防止のため Review・push へ進まず停止する（${STATE_FILE} を手動確認すること）`
+            `実装 branch / worktree（${impl.branch} / ${impl.worktreePath}）の記録を状態ファイルへ永続化できなかった（${continueReviewingTerminalStatus === 'blocked' ? STATE_NO_OUT : 'エージェント応答上のシステム的失敗'}）。重複実装防止のため Review・push へ進まず停止する（${STATE_FILE} を確認すること）`
           warnIssue(item, reason)
           // best-effort で終端状態と回復メタデータの保存を試みる（一過性の失敗なら永続化でき、次回実行が手順 0b のブランチ再利用で回復できる）。
           const failedSaved = await updateState(item.number, {
@@ -8314,7 +8313,7 @@ async function runImplement(item) {
           return await failItem(item, reason)
         }
         // 削除前の観測は削除と同じプロセスで行われ、保持なら branch も消えない。effectiveBranch を必ず削除し、後続 checkout -B のサイレントリセットによる WIP commit 消失を防ぐ（削除後は reflog に残らないため、消す前の先頭 sha をログに残す）。
-        logItem(item, `Recover → discard（reason: ${sanitize(recoverResult?.reason ?? '不明')}, wipCommitted: ${recoverResult?.wipCommitted ?? 'unknown'}）、旧 worktree + branch（${sanitize(effectiveBranch)}）を掃除して通常 Plan へ`)
+        logItem(item, `Recover → discard（reason: ${sanitize(recoverResult?.reason ?? '不明')}, wipCommitted: ${recoverResult?.wipCommitted ?? 'unknown'}）、旧 worktree + branch（${sanitize(effectiveBranch)}）を掃除して Plan へ`)
 
         // discard: worktree 削除後に branch も削除。deleteBranch は patch.branch を対象にするため 2 段階に分ける（1. branch 名を patch に持たせて削除 / 2. planning でクリーン状態に更新）。
         const discardCleanupAttempt = await updateStateDetailed(
@@ -8334,7 +8333,7 @@ async function runImplement(item) {
             prNumber: 0,
           })
           const reason = sanitize(
-            `discard の worktree / branch 掃除を完了確認できなかった（${cleanupFailCause(discardCleanupStatus, discardCleanupAttempt, 'があり')}）。branch が残存したまま Plan へ進むと git checkout -B により退避済み WIP commit が orphan 化するため、残骸を保全して ${discardCleanupStatus} にする。branch ${effectiveBranch} と旧 worktree を手動確認し、対処後に再実行すること`,
+            `discard の worktree / branch 掃除を完了確認できなかった（${cleanupFailCause(discardCleanupStatus, discardCleanupAttempt, 'があり')}）。branch が残ったまま Plan へ進むと git checkout -B で退避済み WIP commit が orphan 化するため、残骸を保全して ${discardCleanupStatus} にする。branch ${effectiveBranch} と旧 worktree を確認し、対処後に再実行すること`,
           )
           logDemote(item, 'discard', reason)
           // pr: 0 を明示する（High のレビュー指摘。continue 経路と同じ理由）。discard は旧 PR/branch を破棄して通常 Plan からやり直す前提のため、patch に pr を含めないと状態ファイルに残る以前の実在 PR 番号がそのまま残り、isActiveMonitoring が誤って true 判定して monitoring 再開してしまう。
@@ -8481,7 +8480,7 @@ async function runImplement(item) {
           sawSystemicFailure: sawSystemicStateWriteFailure(reviewingAttempt1, reviewingAttempt),
         })
         const reason =
-          `実装 branch / worktree（${impl.branch} / ${impl.worktreePath}）の記録を状態ファイルへ永続化できなかった（${reviewingTerminalStatus === 'blocked' ? STATE_NO_OUT : 'エージェント応答上のシステム的失敗'}）。重複実装防止のため Review・push へ進まず停止する（${STATE_FILE} を手動確認すること）`
+          `実装 branch / worktree（${impl.branch} / ${impl.worktreePath}）の記録を状態ファイルへ永続化できなかった（${reviewingTerminalStatus === 'blocked' ? STATE_NO_OUT : 'エージェント応答上のシステム的失敗'}）。重複実装防止のため Review・push へ進まず停止する（${STATE_FILE} を確認すること）`
         warnIssue(item, reason)
         // best-effort で終端状態と回復メタデータを保存する。cleanupWorktree は旧 worktree のみ（実装 worktree を未永続化のまま削除すると回復手段を失う）。
         const failedSaved = await updateState(item.number, {
@@ -8733,7 +8732,7 @@ async function runImplement(item) {
     // Issue #479: push 直後の CI 起動確認（エージェント自己申告）。マージ判定には使わず、状態ファイルへの記録（人間が _/issue-trees/<n>.json で確認できる）と、CONFLICTING のときに Merge ループの最初のラウンドを monitor 非起動で base 取り込みへ回すヒントに使う。
     const prCreateChecksStarted = prCreateResult.checksStarted === true
     const prCreatePushMergeable = normalizePushMergeable(prCreateResult.mergeableAfterPush)
-    logItem(item, `push 直後の CI 起動確認（自己申告） checksStarted=${prCreateChecksStarted} mergeableAfterPush=${prCreatePushMergeable}`)
+    logItem(item, `push 直後の CI 起動確認 checksStarted=${prCreateChecksStarted} mergeableAfterPush=${prCreatePushMergeable}`)
     // PR 作成完了: monitoring へ更新して Merge ループへ引き継ぐ。pr 未永続化のまま続行すると重複 PR を作成するため成功を検証し、失敗時は 1 回リトライ、それでも失敗なら終端で停止する。
     {
       // pushChecksStarted / pushMergeable は Issue #479 の観測記録（診断用。再開時の判定には使わない — 再開後は monitor がサーバー側の実値を再観測する）。
@@ -8743,7 +8742,7 @@ async function runImplement(item) {
       const monitoringSawSystemicFailure = sawSystemicStateWriteFailure(monitoringAttempt1, monitoringAttempt)
       if (!monitoringAttempt.ok) {
         const reason =
-          `PR #${impl.prNumber} 作成後の monitoring 遷移（pr 記録）を状態ファイルへ永続化できなかった（${monitoringAttempt.outputMissing ? STATE_NO_OUT : 'エージェント応答上のシステム的失敗'}）。重複 PR 防止のためマージ監視へ進まず停止する（${STATE_FILE} と PR #${impl.prNumber} を手動確認すること）`
+          `PR #${impl.prNumber} 作成後の monitoring 遷移（pr 記録）を状態ファイルへ永続化できなかった（${monitoringAttempt.outputMissing ? STATE_NO_OUT : 'エージェント応答上のシステム的失敗'}）。重複 PR 防止のためマージ監視へ進まず停止する（${STATE_FILE} と PR #${impl.prNumber} を確認すること）`
         warnIssue(item, reason)
         // best-effort で終端状態と回復メタデータの保存を試みる（classifyStateWriteFailureStatus に一元化。outputMissing でも PR 実在時はこの 'blocked' 保存の成否＝terminalSaved で 'blocked'/'failed' を分ける。Issue #493 codex 指摘）。
         const blockedSaved = await updateState(item.number, {
@@ -9101,7 +9100,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
       const recoveryOnlyCauses = [
         ...(!externalChecksConfirmed ? ['外部チェック構成が未確定'] : []),
         ...(externalChecksConfirmed && !externalChecksContextsConfirmed ? ['外部チェック App の信頼済み check context が未宣言（slug のみの旧形式）'] : []),
-        ...(!autoMergeEnabled ? ['自動マージが無効（args.autoMerge が true でない。Issue #165）'] : []),
+        ...(!autoMergeEnabled ? ['自動マージが無効（args.autoMerge が true でない）'] : []),
       ].join('・')
       logItem(item, `${recoveryOnlyCauses}のため新規マージは行わない。PR がマージ済みの場合のクローズ回復のみ試行する`)
       // opt-in テスト記録ゲート（Issue #495）は新規マージ経路（allowMerge）にのみ適用され、回復専用経路では検証エージェントを起動しない。宣言がある場合は人間がマージ前に PR 本文の実行記録を確認する必要がある旨をここで注意喚起する（新規マージが起きない経路のため自動判定は行わない）。
@@ -9172,8 +9171,8 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
           const latchActive = isOptinLatchActive(lastFixOptin, optinGateHeadSha)
           const optinReason = capText(
             latchActive
-              ? `イシューで宣言された opt-in テストの実行記録が opt-in 記録 latch（過去の post-push fix が現在の HEAD に対して非 pass、または対象 HEAD を確定できなかった実測）により不合格に固定化されている（不足: ${missingList}）${runsNote}。latch は設計上意図した fail-closed であり、ホストが fix エージェントの自己申告テスト実行を直接観測できない以上、自己申告のみで解除しない。解消するには (a) 宣言テストが実際に pass する新しいコミットを push する（post-push fix が新 HEAD の sha に束縛された pass 記録へ置き換える）、または (b) 人間が内容を確認したうえで GitHub 上で手動マージする、のいずれかによる。状態ファイルの optinFixState を削除・書き換えて迂回することはしないこと（安全弁の迂回になる）`
-              : optinObs.pair ? `イシューで宣言された opt-in テストの実行記録を、別のエージェント・別の nonce で取り直した 2 回目の観測が裏付けなかった（${sanitize(optinObs.reason)}）ためマージを停止した（観測エージェントの捏造・誤りを疑う。PR 本文の記録は正しい可能性があり、同じ args で再実行すれば継続する）`
+              ? `イシューで宣言された opt-in テストの実行記録が opt-in 記録 latch（過去の post-push fix が現在の HEAD に対して非 pass、または対象 HEAD を確定できなかった実測）により不合格に固定化されている（不足: ${missingList}）${runsNote}。latch は意図した fail-closed で、fix エージェントの自己申告テスト実行をホストが観測できない以上、自己申告のみでは解除しない。解消するには (a) 宣言テストが実際に pass する新しいコミットを push する（post-push fix が新 HEAD の sha に束縛された pass 記録へ置き換える）、または (b) 人間が内容を確認して GitHub 上で手動マージする。状態ファイルの optinFixState を削除・書き換えて迂回することはしないこと`
+              : optinObs.pair ? `イシューで宣言された opt-in テストの実行記録を、別のエージェント・別の nonce で取り直した 2 回目の観測が裏付けなかった（${sanitize(optinObs.reason)}）ためマージを停止した（観測エージェントの誤りを疑う。PR 本文の記録は正しい可能性があり、同じ args で再実行すれば継続する）`
               : `イシューで宣言された opt-in テストの実行記録（pass、かつ現在の HEAD sha に束縛された記録）が PR 本文に確認できないためマージを停止した（不足: ${missingList}）${runsNote}。テストを実行し、現在の HEAD に対する opt-in テスト実行記録節のマーカー行を pass で更新してから同じ args で再実行すれば monitoring 再開で継続する`,
           )
           warnItem(item, optinReason)
@@ -9345,21 +9344,21 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
           // G0 ゲート: サーバー側強制を実測確認できなかった。クライアント側自動マージは「実強制は branch protection」という前提の上でのみ許可するため fail-closed で blocked 終端する（構成後の再実行で monitoring 再開により継続）。
           dispatchExec(execReason)
           terminalReasonOverride = capText(
-            `ベースブランチのサーバー側強制（required status checks の bypass 不能性・レビュースレッド解消の必須化・合格判定対象チェック context の required 化（client-only チェックの不在）・外部チェック App の宣言 context + App ID 組束縛の required 化）を確認できないためクライアント側自動マージを停止した（G0 ゲート）。対象ブランチへ ruleset で required status checks（1 件以上・bypass actor なし。PR で実行される全チェックの context を含める。strict = base 最新化必須は並列ランを止めるため false にする）と required_review_thread_resolution を構成し、args.externalChecks で App を確定している場合は宣言した context の required check を当該 App の App ID（integration_id）束縛付きで追加してから再実行するか、autoMerge を外して人間がマージする（全 PR で起動する集約ジョブを required にしている場合は args.aggregateChecks に名前と workflow の path・blob sha を宣言すれば、検証して同じ check suite の check-run を除いて通す。required の集約 gate が代表する context を required にしていない場合は args.coveredChecks に gate と covers を宣言すれば、gate の成立を検証して covers に一致する check-run を除いて通す。組織の ruleset が workflows 規則だけを掛けている場合は args.orgWorkflows に path と sha を宣言すれば検証して通す。それ以外の org 継承 ruleset のリポジトリはサーバー側 auto-merge workflow へ委譲する）: ${execSummaryText}`,
+            `ベースブランチのサーバー側強制（required status checks の bypass 不能性・レビュースレッド解消の必須化・合格判定対象チェック context の required 化（client-only チェックの不在）・外部チェック App の宣言 context + App ID 組束縛の required 化）を確認できないためクライアント側自動マージを停止した（G0 ゲート）。対象ブランチへ ruleset で required status checks（1 件以上・bypass actor なし。PR で実行される全チェックの context を含める。strict は並列ランを止めるため false）と required_review_thread_resolution を構成し、args.externalChecks で App を確定している場合は宣言した context の required check を当該 App の integration_id 束縛付きで追加して再実行するか、autoMerge を外して人間がマージする（全 PR で起動する集約ジョブを required にしている場合は args.aggregateChecks に名前と workflow の path・blob sha を宣言する。required の集約 gate が代表する context を required にしていない場合は args.coveredChecks に gate と covers を宣言する。組織の ruleset が workflows 規則だけの場合は args.orgWorkflows に path と sha を宣言する。いずれも検証して通す。それ以外の org 継承 ruleset のリポジトリはサーバー側 auto-merge workflow へ委譲する）: ${execSummaryText}`,
           )
           warnItem(item, terminalReasonOverride)
         } else if (execReason === 'classic-unsupported') {
           // G0 (ii): ruleset の required status checks を確認できず classic 経路は非対応として辞退。 classic の bypass 不能性は write トークンで証明できず、検証可能な通過条件が存在しない。
           dispatchExec(execReason)
           terminalReasonOverride = capText(
-            `ruleset の required status checks を確認できないため、classic branch protection 経路はクライアント側自動マージ非対応として停止した（G0 (ii)。classic の bypass 不能性は write 権限の実行トークンから証明できず fail-closed で辞退する）。ruleset ベースの branch protection（bypass_actors 空 + 宣言 context の integration_id 束縛。read 権限で検証可能）へ移行するか、サーバー側 auto-merge workflow（upstream の docs/implement-issue-tree/auto-merge-sample.yml 参照）へ委譲するか、autoMerge を外して人間がマージする: ${execSummaryText}`,
+            `ruleset の required status checks を確認できないため、classic branch protection 経路はクライアント側自動マージ非対応として停止した（G0 (ii)。classic の bypass 不能性は write 権限のトークンから証明できず fail-closed で辞退する）。ruleset ベースの branch protection（bypass_actors 空 + 宣言 context の integration_id 束縛）へ移行するか、サーバー側 auto-merge workflow（docs/implement-issue-tree/auto-merge-sample.yml）へ委譲するか、autoMerge を外して人間がマージする: ${execSummaryText}`,
           )
           warnItem(item, terminalReasonOverride)
         } else if (execReason === 'issuer-unbound') {
           // G0 (v-b): 発行元束縛を検証できなかった（integration_id 非数値・取得不能のみ。束縛 check-run 未発行は checks-not-green）。integration_id 未設定の required check は同名の成功 commit status で偽装可能なため合格根拠にせず、宣言 integration_id と一致する App 発行の check-run のみを数える。fail-closed で終端する。
           dispatchExec(execReason)
           terminalReasonOverride = capText(
-            `ベースブランチの required status checks の発行元束縛を検証できないためクライアント側自動マージを停止した（G0 (v-b)。integration_id 未設定の required check は同名 commit status で偽装可能なため fail-closed で辞退する）。required checks を GitHub App 発行の check-run に統一し、ruleset の required status checks 全エントリへ発行元 App の integration_id を設定してから再実行するか、autoMerge を外して人間がマージする（またはサーバー側 auto-merge workflow へ委譲する）: ${execSummaryText}`,
+            `ベースブランチの required status checks の発行元束縛を検証できないためクライアント側自動マージを停止した（G0 (v-b)。integration_id 未設定の required check は同名 commit status で偽装可能なため fail-closed で辞退する）。required checks を GitHub App 発行の check-run に統一し、ruleset の全エントリへ integration_id を設定して再実行するか、autoMerge を外して人間がマージする（またはサーバー側 auto-merge workflow へ委譲する）: ${execSummaryText}`,
           )
           warnItem(item, terminalReasonOverride)
         } else if (execReason === 'head-moved' || execReason === 'checks-not-green' || execReason === 'merge-failed') {
@@ -9411,7 +9410,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
           warnIssue(item, `merged 状態のリトライ書き込みを試みる`)
           const retryOk = await updateState(item.number, mergedPatch, mergedOpts)
           if (!retryOk) {
-            warnIssue(item, `merged 終端の状態ファイル更新または worktree 掃除に失敗（どちらが失敗したかは直前の警告ログを参照。${STATE_FILE} と git worktree list を手動確認すること）。PR はマージ済みのため成功として扱う。次回実行時は monitor が MERGED を検出して即終端する`)
+            warnIssue(item, `merged 終端の状態ファイル更新または worktree 掃除に失敗（どちらが失敗したかは直前の警告ログを参照。${STATE_FILE} と git worktree list を確認すること）。PR はマージ済みのため成功として扱う。次回は monitor が MERGED を検出して即終端する`)
             mergedResult.note = `${mergedResult.note}（注意: merged 終端の状態ファイル更新または worktree 掃除に失敗。次回実行時は monitor が PR の MERGED 状態を検出して即終端する）`
           }
         }
@@ -9424,7 +9423,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
         // 未確定は誤配置ではなく cap 到達と同じ回復可能クラス（High のレビュー指摘・PR #443・ ...ca6Y1）。空文字で起動すると必ず routingError→'failed'（halt 対象）へ落ちるため baseMergePrompt を起動せず quality+blocked へ直終端する。
         lastBlockedReason = 'quality'
         lastState = 'blocked'
-        terminalReasonOverride = capText('args.repo 未指定のため期待リポジトリを確定できず base 取り込みを起動しなかった（形式不正は parseRepoArg が起動時にエラー停止するためここへは到達しない）。args.repo を "owner/repo" 形式で指定して再実行するか、人間が base をブランチへ直接取り込み push する。次回も monitoring 再開で同じ PR を再監視する')
+        terminalReasonOverride = capText('args.repo 未指定のため期待リポジトリを確定できず base 取り込みを起動しなかった。args.repo を "owner/repo" 形式で指定して再実行するか、人間が base をブランチへ直接取り込み push する。次回も monitoring 再開で同じ PR を再監視する')
         break
       }
       if (baseMergeCount >= maxBaseMerges) {
@@ -9433,8 +9432,8 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
         lastState = 'blocked'
         // 次回実行時は monitoring 再開で同じ PR を直接再監視する（Recover/Implement/PR Create は通らない）。baseMergeCount は到達値のまま引き継がれ（clamp のみ）、再入しても即座に上限判定へ落ちて自動再実行されない。解消は人間が PR ブランチへ base を直接取り込み push した場合のみ（Medium のレビュー指摘・PR #443）。
         terminalReasonOverride = maxBaseMerges === 0
-          ? capText('自動 base 取り込みは maxBaseMerges: 0 により無効化されている。次回実行時も monitoring 再開（Recover / PR Create は通らない）で同じ PR を直接再監視するが、base 取り込みループは常時無効のため実行されない。解消するには人間が PR ブランチへ base を直接取り込んで push する必要がある')
-          : capText(`base 取り込み上限（${maxBaseMerges} 回）到達。次回実行時も monitoring 再開（Recover / PR Create は通らない）で同じ PR を直接再監視するが、baseMergeCount は到達値のまま引き継がれるため base 取り込みループは自動では再実行されない。解消するには人間が PR ブランチへ base を直接取り込んで push する必要があり、解消後は次回 monitor が mergeable: CONFLICTING を検出しなくなり本分岐自体を通らなくなる`)
+          ? capText('自動 base 取り込みは maxBaseMerges: 0 により無効化されている。次回実行も monitoring 再開（Recover / PR Create は通らない）で同じ PR を再監視するが、base 取り込みは常時無効のため実行されない。人間が PR ブランチへ base を直接取り込んで push する必要がある')
+          : capText(`base 取り込み上限（${maxBaseMerges} 回）到達。次回実行も monitoring 再開（Recover / PR Create は通らない）で同じ PR を再監視するが、baseMergeCount は到達値のまま引き継がれるため base 取り込みは自動では再実行されない。人間が PR ブランチへ base を直接取り込んで push すると、次回 monitor が mergeable: CONFLICTING を検出しなくなり解消する`)
         break
       }
       // 未信頼読取（commitlint 設定・コミット履歴）を自動 base 取り込み経路から排除するため、 subject は scripts/base-merge.sh の埋め込み固定値とする（どのエージェント出力にも依存しない完全な定数で、スクリプトのハッシュで固定される。codex P0・PR #443: 読み取り専用 subject 算出エージェント方式はプロンプト指示のみで読み取り専用をランタイム強制できず撤去した）。 commitlint がこの固定値を拒否するリポでは分岐 (c) が hookRejected: true で返り、下の
@@ -9642,7 +9641,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
       const fixChecksStarted = f.checksStarted === true
       const fixPushMergeable = normalizePushMergeable(f.mergeableAfterPush)
       pendingPushConflict = f.pushed === true && fixPushMergeable === 'CONFLICTING'
-      logItem(item, `fix の push 直後 CI 起動確認（自己申告） pushed=${f.pushed === true} checksStarted=${fixChecksStarted} mergeableAfterPush=${fixPushMergeable}`)
+      logItem(item, `fix の push 直後 CI 起動確認 pushed=${f.pushed === true} checksStarted=${fixChecksStarted} mergeableAfterPush=${fixPushMergeable}`)
       // opt-in テスト記録ゲート（Issue #495 Medium 2 → PR #503 2/3 巡目 codex P0）: post-push fix が再実行した結果（+ その対象 HEAD の sha）を lastFixOptin へ保持し、マージ前ゲート（combineOptinRecordGate）の独立判定材料にする。PR 本文更新（optinRecordUpdateInstructions）が失敗・省略された場合でも、ここで保持した実測結果が PR 本文の古い pass マーカーより優先されるため fail-open にならない（3 巡目でマーカー
       // 自体に sha を束縛したため主防御は PR 本文側に移ったが、これは多層防御として残す）。 f.pushed === true（積んだコミットが実際にリモート HEAD へ反映済みと確認できた場合のみ。手順 4 の 2 条件判定と同じ根拠。optinRecordUpdateInstructions 手順 a の SHA 取得も同じ条件でのみ実行される契約のため f.optinHeadSha もこの場合のみ意味を持つ）の場合のみ更新する。pushed: false のラウンド（変更なし・resolve のみ等）はテスト対象のコード状態
       // がリモート HEAD に反映されていないため、直前の pushed: true ラウンドの記録を保持し続ける（上書きしない）。
@@ -9750,7 +9749,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
         warnItem(item, `optinFixState を含む状態ファイル更新が失敗した。cleanupWorktree なしで 1 回再試行する`)
         const retryOk = await updateState(item.number, optinFixPatchArgs)
         if (!retryOk) {
-          const reason = 'post-push fix の opt-in テスト実測（optinFixState）を状態ファイルへ永続化できなかった（再試行後も失敗）。この実測を次回 monitoring 再開時に復元できないと、PR 本文更新の失敗・省略時に古い記録だけでマージ前ゲートを通過し得るため、fail-closed で終端する'
+          const reason = 'post-push fix の opt-in テスト実測（optinFixState）を状態ファイルへ永続化できなかった（再試行後も失敗）。次回 monitoring 再開時に復元できないと、PR 本文更新の失敗・省略時に古い記録だけでマージ前ゲートを通過し得るため、fail-closed で終端する'
           // 直前の updateState（cleanupWorktree: oldWorktreePath）がこのラウンドで削除を確認したパスを fix が返した場合だけ live へ戻さない（AB）。別のパスは戻す（AE）
           recordEphemeralWorktree(item.number, f?.worktreePath, 'fix-terminal', { revive: reviveAfterCleanup(f?.worktreePath, oldWorktreePath) })
           return await failMergeTerminal(reason, 'blocked')
@@ -9803,7 +9802,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
     }
     const terminalStatus = classifyMergeTerminalStatus({ lastState, lastBlockedReason, routingErrorDetected, mergedButIssueOpen, rescueTimeoutQualityBlock })
     if (lastState === 'blocked') {
-      logItem(item, `blocked 終端の分類 — blockedReason: ${lastBlockedReason} → status: ${terminalStatus}（${terminalStatus === 'blocked' ? '次回実行で monitoring 再開の対象' : '再開対象外。halt カウント対象'}）`)
+      logItem(item, `blocked 終端の分類 — blockedReason: ${lastBlockedReason} → status: ${terminalStatus}（${terminalStatus === 'blocked' ? '次回実行で monitoring 再開' : '再開対象外。halt カウント対象'}）`)
     }
     return await failMergeTerminal(baseReason, terminalStatus, terminalStrandedKind)
   }
@@ -9829,7 +9828,7 @@ async function runOne(item) {
         pr: knownPr,
       })
       if (!terminalSaved) {
-        warnIssue(item, `catch-all の blocked 状態（PR #${knownPr} の監視再開情報）永続化に失敗した。重複 PR 防止のため failed（halt カウント対象）へ倒す（${STATE_FILE} を手動確認すること）`)
+        warnIssue(item, `catch-all の blocked 状態（PR #${knownPr} の監視再開情報）永続化に失敗した。重複 PR 防止のため failed（halt カウント対象）へ倒す（${STATE_FILE} を確認すること）`)
       }
     } else {
       await updateState(item.number, { status: 'failed', note: reason })
@@ -9919,7 +9918,7 @@ for (const { item, cleanup, skipEntry, attempts } of orderClosedCleanupCandidate
       }
     }
   } else if (closedCleanupRun[gate] === 1) {
-    logItem(item, `closed 後始末を見送った（${gate === 'defer-cap' ? `1 ランの上限 ${CLOSED_CLEANUP_PER_RUN_MAX} 件` : `エージェント呼び出し数の予算不足${queueHasOpenImplement ? '（着手し得る実装ノード 1 件分を予約済み）' : ''}。使用 ${agentBudget.used}/${agentBudget.limit}`}。件数は closedCleanup に出す。次の実行で再試行する）`)
+    logItem(item, `closed 後始末を見送った（${gate === 'defer-cap' ? `1 ランの上限 ${CLOSED_CLEANUP_PER_RUN_MAX} 件` : `エージェント呼び出し数の予算不足${queueHasOpenImplement ? '（実装ノード 1 件分を予約済み）' : ''}。使用 ${agentBudget.used}/${agentBudget.limit}`}。次の実行で再試行する）`)
   }
 }
 const work = queue.filter((q) => q.state === 'open' && !done.has(q.number))
@@ -10159,7 +10158,7 @@ if (dryRunEnabled) {
   // closed 後始末の対象見込み（dryRun では実行しない。通常実行で 1 件あたり最大 AGENT_CALLS_CLOSED_CLEANUP 回のエージェント呼び出しを使う）
   const closedCleanupPending = queue.filter((q) => q.state !== 'open' && closedCleanupCandidate(q, savedItems[String(q.number)], { dryRun: false, verified: savedItemsVerified, unverified: unverifiedIssues })).map((q) => q.number)
   const blockedCount = Object.values(plan.blocked).reduce((sum, list) => sum + list.length, 0)
-  log(`dryRun: 着手見込み ${plan.startable.length} 件（今すぐ ${plan.readyNow} 件）・blocked 見込み ${blockedCount} 件（却下前提 ${(plan.blocked.rejectedPrereq ?? []).length}・ツリー外前提待ち ${plan.blocked.outOfTree.length}・phaseGate ${plan.blocked.phaseGate.length}・下流 ${plan.blocked.downstream.length}・opt-in 宣言不備 ${plan.blocked.optinTestsInvalid.length}・保存済み branch 不一致 ${plan.blocked.savedBranchMismatch.length}）・ツリー外の open な前提 ${outOfTreeDeps.open.length} 件。状態ファイル・worktree・PR・issue へは何も書いていない`)
+  log(`dryRun: 着手見込み ${plan.startable.length} 件（今すぐ ${plan.readyNow} 件）・blocked 見込み ${blockedCount} 件（却下前提 ${(plan.blocked.rejectedPrereq ?? []).length}・ツリー外前提待ち ${plan.blocked.outOfTree.length}・phaseGate ${plan.blocked.phaseGate.length}・下流 ${plan.blocked.downstream.length}・opt-in 宣言不備 ${plan.blocked.optinTestsInvalid.length}・保存済み branch 不一致 ${plan.blocked.savedBranchMismatch.length}）・ツリー外の open な前提 ${outOfTreeDeps.open.length} 件。何も書いていない`)
   return {
     dryRun: true,
     parent,
@@ -10287,7 +10286,7 @@ async function remeasureResidualBytesNow() {
         : `台帳に未検証エントリはなく物理一覧フォールバックも発生していないが、ディスク使用量の実測（du）自体が失敗した`
     latchNewStartSuppressed({
       reason:
-        `残置 worktree のディスク使用量のラン中実測し直しに失敗した（対象 ${targetPaths.length} 件、${failureCauseDetail}）。perWorktreeByteReserve による見積りは開始時の下限 floor 値であり実使用量の上界ではないため、実測できない状態で projection のみへフォールバックすると floor を超える成長を検知できないまま容量上限を超過し得る（fail-open防止）。ディスク枯渇防止のため以降の${HALT_NEW}。原因を解消してから再実行すること`,
+        `残置 worktree のディスク使用量のラン中実測し直しに失敗した（対象 ${targetPaths.length} 件、${failureCauseDetail}）。見積りは開始時の下限 floor 値で実使用量の上界ではなく、projection のみへフォールバックすると floor を超える成長を検知できず容量上限を超過し得る（fail-open 防止）。以降の${HALT_NEW}。原因を解消して再実行すること`,
       paths: residualPathsAtStart,
     })
     return lastByteRemeasureOutcome
@@ -10303,7 +10302,7 @@ async function remeasureResidualBytesNow() {
   if (exceededAtActualMeasurement) {
     latchNewStartSuppressed({
       reason:
-        `残置 worktree のディスク使用量をラン中に実測し直したところ容量上限 ${residualMiB()} MiB を超過した（実測 ${mib(actualBytes)} MiB、対象 ${targetPaths.length} 件）。perWorktreeByteReserve による見積りは開始時の下限 floor 値のため、ビルド成果物等で実際の消費が見積りを上回った場合はこの実測が検知する。ディスク枯渇防止のため以降の${HALT_NEW}。不要なworktree を git worktree remove で手動削除してから再実行すること`,
+        `残置 worktree のディスク使用量をラン中に実測し直したところ容量上限 ${residualMiB()} MiB を超過した（実測 ${mib(actualBytes)} MiB、対象 ${targetPaths.length} 件）。見積りは開始時の下限 floor 値のため、実際の消費が見積りを上回った場合はこの実測が検知する。以降の${HALT_NEW}。不要な worktree を git worktree remove で削除して再実行すること`,
       paths: residualPathsAtStart,
     })
   }
@@ -10350,7 +10349,7 @@ async function remeasureResidualBytesNow() {
       if (
         !latchNewStartSuppressed({
           reason:
-            `implement worktree のパスを確定できない未検証エントリが残るため（イシュー #${resolution.unresolvedIssues.join(', #')}）、1 worktree あたりの容量予約見積り（rawPerWorktreeByteReserve）を既知パスの部分集合だけで更新することを避け、測定失敗として扱った。部分集合の平均で更新するとパス未取得の worktree の実サイズが見積りへ反映されず容量枯渇を許す fail-open になるため、ディスク枯渇防止のため以降の新規イシューの着手（implement）を停止した（実行中のイシュー・monitoring 再開・verify-close は継続する）。git worktree list で該当 worktree を確認してから再実行すること`,
+            `implement worktree のパスを確定できない未検証エントリが残るため（イシュー #${resolution.unresolvedIssues.join(', #')}）、容量予約見積り（rawPerWorktreeByteReserve）を既知パスの部分集合だけで更新せず、測定失敗として扱った（パス未取得の worktree の実サイズが反映されず容量枯渇を許す fail-open になるため）。以降の新規イシューの着手（implement）を停止した（実行中のイシュー・monitoring 再開・verify-close は継続する）。git worktree list で該当 worktree を確認して再実行すること`,
           paths: residualPathsAtStart,
           // この値（rawPerWorktreeByteReserve）は実ディスク空き容量ゲート専用で、全件測定（kib）自体は成功している。worktree を作らない verify-close を止める理由が無いため、他の空き容量起因 latch と同じ implement 限定にする（Medium のレビュー指摘）。
           implementOnly: true,
@@ -10374,7 +10373,7 @@ async function remeasureResidualBytesNow() {
       if (
         !latchNewStartSuppressed({
           reason:
-            `implement worktree のみの追加測定に失敗したため、1 worktree あたりの容量予約見積り（rawPerWorktreeByteReserve）を更新できなかった。古い予約量のまま続行すると実際の成長を過小評価し容量枯渇を許す fail-open になるため（perWorktreeByteReserveによる見積りは開始時の下限 floor 値であり実使用量の上界ではない）、ディスク枯渇防止のため以降の新規イシューの着手（implement）を停止した（実行中のイシュー・monitoring 再開・verify-close は継続する）。原因を解消してから再実行すること`,
+            `implement worktree のみの追加測定に失敗し、容量予約見積り（rawPerWorktreeByteReserve）を更新できなかった。古い予約量のまま続行すると成長を過小評価し容量枯渇を許す fail-open になる（見積りは開始時の下限 floor 値で、実使用量の上界ではない）ため、以降の新規イシューの着手（implement）を停止した（実行中のイシュー・monitoring 再開・verify-close は継続する）。原因を解消して再実行すること`,
           paths: residualPathsAtStart,
           // 上の未解決パス latch と同じ理由で implement 限定（Medium のレビュー指摘）。
           implementOnly: true,
@@ -10451,7 +10450,7 @@ async function remeasureFreeDiskNow() {
     lastFreeDiskRemeasureFailed = true
     latchNewStartSuppressed({
       reason:
-        `実ディスク空き容量のラン中実測し直しに失敗した。古い実測値をそのまま使うと空き容量の減少を検知できないまま容量枯渇し得るため（fail-open防止）、ディスク枯渇防止のため以降の${HALT_NEW}。df が実行できる状態を確認してから再実行すること`,
+        `実ディスク空き容量のラン中実測し直しに失敗した。古い実測値のままでは空き容量の減少を検知できないため（fail-open 防止）、以降の${HALT_NEW}。df を実行できる状態にして再実行すること`,
       paths: residualPathsAtStart,
       // 空き容量軸の latch は implement 限定（開始時ゲートと同じ線引き）。
       implementOnly: true,
@@ -10613,7 +10612,7 @@ while (true) {
         // 残置上限ゲートを monitoring 再開にも適用。再開は fix-routing-error worktree を最大 1 件作成し得るため projected 判定を再開前にも適用し、超過見込みなら defer する（恒久停止ではなく予約解放後に再評価）。kind は implement 限定（verify-close は予約 0）。観測失敗時は fail-closed で defer。
         if (item.kind === 'implement' && maxResidualWorktrees > 0 && !residualObserved) {
           const deferReason =
-            `ラン開始時の worktree 残置観測に失敗しているため monitoring 再開を defer した（観測失敗時は fix-routing-error worktree の新規作成で残置総数を確認できないまま上限を超過し得るため fail-closed で待機する）。git worktree list が実行できる状態を確認してから再実行すること`
+            `ラン開始時の worktree 残置観測に失敗しているため monitoring 再開を defer した（fix-routing-error worktree の新規作成で残置総数を確認できないまま上限を超過し得るため fail-closed で待機する）。git worktree list を実行できる状態にして再実行すること`
           deferResume(n, deferReason)
           continue
         }
@@ -10623,7 +10622,7 @@ while (true) {
             residualObservedAtStart + ephemeralWorktrees.length + reservedTotal + EPHEMERAL_RESERVE_PER_MONITORING_RESUME
           if (projected > maxResidualWorktrees) {
             const deferReason =
-              `残置 worktree が予約込みで上限 ${maxResidualWorktrees} 件を超過する見込みのため monitoring 再開を defer した（開始時 ${residualObservedAtStart} 件＋本ラン積み増し ${ephemeralWorktrees.length} 件＋実行中タスクの残余予約 ${reservedTotal} 件＋再開候補の最大増分 ${EPHEMERAL_RESERVE_PER_MONITORING_RESUME} 件）。` +
+              `残置 worktree が予約込みで上限 ${maxResidualWorktrees} 件を超過する見込みのため monitoring 再開を defer した（開始時 ${residualObservedAtStart}＋本ラン ${ephemeralWorktrees.length}＋実行中の残余予約 ${reservedTotal}＋再開候補の最大増分 ${EPHEMERAL_RESERVE_PER_MONITORING_RESUME}）。` +
               WT_RM_NOTE
             deferResume(n, deferReason)
             continue
@@ -10632,7 +10631,7 @@ while (true) {
         // バイト軸（第2軸）のラン中再評価。件数軸と独立に判定する（OR 条件で安全側）。 perWorktreeByteReserve 未確定（0）はゲート無効か観測未成立のいずれかで、いずれも残置観測失敗の分岐で吸収される。
         if (item.kind === 'implement' && maxResidualWorktreeBytes > 0 && !residualBytesObserved) {
           const deferReason =
-            `ラン開始時の worktree 残置ディスク使用量観測に失敗しているため monitoring 再開を defer した（観測失敗時は fix-routing-error worktree の新規作成で容量を確認できないまま上限を超過し得るため fail-closed で待機する）。du が実行できる状態を確認してから再実行すること`
+            `ラン開始時の worktree 残置ディスク使用量観測に失敗しているため monitoring 再開を defer した（fix-routing-error worktree の新規作成で容量を確認できないまま上限を超過し得るため fail-closed で待機する）。du を実行できる状態にして再実行すること`
           deferResume(n, deferReason)
           continue
         }
@@ -10645,10 +10644,10 @@ while (true) {
           if (remeasureOutcome.failed || remeasureOutcome.exceeded || remeasureOutcome.reserveStale) {
             // この呼び出しが検出した実測失敗・容量超過・予約見積り更新失敗。新規着手停止（latch）とは独立に monitoring 再開はこの周回のみ defer する（予約解放や掃除、次回の予約更新成功で次周回に再評価され得る）。
             const deferReason = remeasureOutcome.failed
-              ? `残置 worktree のディスク使用量のラン中実測し直しに失敗したため monitoring 再開をdefer した（実測できない状態のまま再開すると fix-routing-error worktree を追加作成し容量上限を超過し得るため fail-closed で待機する）。原因を解消してから再実行すること`
+              ? `残置 worktree のディスク使用量のラン中実測し直しに失敗したため monitoring 再開をdefer した（実測できないまま再開すると fix-routing-error worktree の追加作成で容量上限を超過し得るため fail-closed で待機する）。原因を解消して再実行すること`
               : remeasureOutcome.exceeded
                 ? `残置 worktree の容量をラン中に実測し直したところ上限 ${residualMiB()} MiB を超過したため monitoring 再開を defer した。不要な worktree を git worktree remove で手動削除してから再実行すること`
-                : `1 worktree あたりの容量予約見積り（rawPerWorktreeByteReserve）の更新に失敗し古い予約量のまま monitoring 再開の見積りが過小評価され得るため monitoring 再開をdefer した（全件測定自体は成功しており容量超過は確定していないが、予約見積りがstale なまま再開すると fix-routing-error worktree の追加作成で容量上限を超過し得るため fail-closed で待機する）。原因を解消してから再実行すること`
+                : `1 worktree あたりの容量予約見積り（rawPerWorktreeByteReserve）の更新に失敗し、古い予約量のままでは見積りが過小評価され得るため monitoring 再開を defer した（全件測定は成功しており容量超過は未確定だが、stale のまま再開すると fix-routing-error worktree の追加作成で上限を超過し得るため fail-closed で待機する）。原因を解消して再実行すること`
             deferResume(n, deferReason)
             continue
           }
@@ -10664,7 +10663,7 @@ while (true) {
           })
           if (projectedBytes > maxResidualWorktreeBytes) {
             const deferReason =
-              `残置 worktree が予約込みで容量上限 ${residualMiB()} MiB を超過する見込みのため monitoring 再開を defer した（直近実測基準 ${mib(residualBytesAtStart)} MiB＋基準以降の積み増し・実行中タスク予約・再開候補分の見積り合計 ${mib(projectedBytes - residualBytesAtStart)} MiB）。` +
+              `残置 worktree が予約込みで容量上限 ${residualMiB()} MiB を超過する見込みのため monitoring 再開を defer した（実測基準 ${mib(residualBytesAtStart)} MiB＋積み増し・実行中タスク予約・再開候補分の合計 ${mib(projectedBytes - residualBytesAtStart)} MiB）。` +
               WT_RM_NOTE
             deferResume(n, deferReason)
             continue
@@ -10685,8 +10684,8 @@ while (true) {
           })
           if (freeDiskRemeasure.failed || shouldSuppressForFreeDisk(freeDiskBytesAtStart, requiredFreeDiskBytesResume)) {
             const deferReason = freeDiskRemeasure.failed
-              ? `実ディスク空き容量のラン中実測し直しに失敗したため monitoring 再開を defer した（実測できない状態のまま再開すると fix-routing-error worktree を追加作成し容量を枯渇させ得るため fail-closed で待機する）。原因を解消してから再実行すること`
-              : `実ディスク空き容量 ${mib(freeDiskBytesAtStart)} MiB が投入済み予約込みの必要量 ${mib(requiredFreeDiskBytesResume)} MiB を下回るためmonitoring 再開を defer した。空き容量を確保してから再実行すること`
+              ? `実ディスク空き容量のラン中実測し直しに失敗したため monitoring 再開を defer した（実測できないまま再開すると fix-routing-error worktree の追加作成で容量を枯渇させ得るため fail-closed で待機する）。原因を解消して再実行すること`
+              : `実ディスク空き容量 ${mib(freeDiskBytesAtStart)} MiB が投入済み予約込みの必要量 ${mib(requiredFreeDiskBytesResume)} MiB を下回るため monitoring 再開を defer した。空き容量を確保して再実行すること`
             deferResume(n, deferReason)
             continue
           }
@@ -10835,7 +10834,7 @@ while (true) {
             }
             latchNewStartSuppressed({
               reason:
-                `実ディスク空き容量 ${mib(freeDiskBytesAtStart)} MiB が投入済み予約込みの必要量（ビルド ${fdArgs.reservedUnits + fdArgs.extraReserveUnits + unmeasuredLedgerIncrement} 件 + チェックアウト ${fdArgs.checkoutUnits} 件 × ${ckMiB()} MiB（うち df 実測後の未測定台帳増分 ${unmeasuredLedgerIncrement} 件） = ${mib(requiredFreeDiskBytes)} MiB）を下回る。残置 worktree の合計サイズは容量上限以内でも、実ディスクが先に枯渇するおそれがあるため新規イシューの着手を停止した（実行中のイシューと monitoring 再開は継続）。この時点の投入済み予約は 0 件であり、必要量は着手候補自身の予約のみで算出しているため、args.parallel を下げてもargs.maxResidualWorktreeBytes を変更してもこの必要量は減らない（codex-review 指摘・Issue #467）。空き容量を確保する（メイン worktree の gitignored なビルド成果物・依存関係の削除、不要な worktree の削除、ディスク拡張等）ことでのみ解消できる。解消後に再実行すること`,
+                `実ディスク空き容量 ${mib(freeDiskBytesAtStart)} MiB が投入済み予約込みの必要量（ビルド ${fdArgs.reservedUnits + fdArgs.extraReserveUnits + unmeasuredLedgerIncrement} 件 + チェックアウト ${fdArgs.checkoutUnits} 件 × ${ckMiB()} MiB（うち df 実測後の未測定台帳増分 ${unmeasuredLedgerIncrement} 件） = ${mib(requiredFreeDiskBytes)} MiB）を下回る。実ディスクが先に枯渇するおそれがあるため新規着手を停止した（実行中のイシューと monitoring 再開は継続）。必要量は着手候補自身の予約のみで算出しており、args.parallel を下げても args.maxResidualWorktreeBytes を変えても減らない。空き容量を確保して（ビルド成果物・依存関係・不要な worktree の削除、ディスク拡張等）再実行すること`,
               paths: residualPathsAtStart,
               // 空き容量軸の latch は implement 限定（開始時ゲートと同じ線引き）。
               implementOnly: true,
@@ -10981,10 +10980,10 @@ if (interrupted.length > 0) {
 // 除外分は requested に数えない。
 const blockedStateWrite = await writeBlockedStateBatch(blockedStateBatch.filter((e) => !done.has(e.number)), savedItems, savedNoteHashes)
 if (blockedStateWrite.requested > 0) {
-  log(`blocked の状態ファイル記録: 対象 ${blockedStateWrite.requested} 件（保存済みと同一で省略 ${blockedStateWrite.unchanged} 件・書き込み ${blockedStateWrite.written} / ${blockedStateWrite.attempted} 件・エージェント ${blockedStateWrite.chunks} 回）`)
+  log(`blocked の状態ファイル記録: 対象 ${blockedStateWrite.requested} 件（同一で省略 ${blockedStateWrite.unchanged}・書き込み ${blockedStateWrite.written}/${blockedStateWrite.attempted}・エージェント ${blockedStateWrite.chunks} 回）`)
 }
 if (blockedStateWrite.unwritten > 0) {
-  log(`⚠️ blocked の状態ファイル記録: ${blockedStateWrite.unwritten} 件を書けなかった（失敗チャンク ${blockedStateWrite.failedChunks} 回。先頭: ${formatIssueList(blockedStateWrite.unwrittenIssues)}）。返却値の done と状態ファイルの件数がずれる。エージェント数の上限（1 ラン 1,000）でも起きる。同じ引数で再実行すると書き直される`)
+  log(`⚠️ blocked の状態ファイル記録: ${blockedStateWrite.unwritten} 件を書けなかった（失敗 ${blockedStateWrite.failedChunks} 回。先頭: ${formatIssueList(blockedStateWrite.unwrittenIssues)}）。返却値の done と状態ファイルの件数がずれる。エージェント数の上限（1 ラン 1,000）でも起きる。同じ引数で再実行すると書き直される`)
 }
 
 // 止まった PR（strandedPrs）。開始時の状態ファイルの記録に、このランで書けた分の写しを重ね、issue が merged / closed でない PR を分類つきで返す（人が見落とさないため）。このランで PR の MERGED / CLOSED を観測したものは除く。それ以外は PR 自体の state を確かめていない。状態ファイルに pr が無い未監視の PR（unmonitoredPrs）も含める
@@ -11017,7 +11016,7 @@ if (unmonitoredFmt(false)) log(`⚠️ PR 作成済みで未監視（状態フ�
 log(`エージェント呼び出し数: ${agentBudget.used}/${agentBudget.limit}（新規着手停止時点 ${agentBudget.stoppedDispatchAt ?? 'なし'}）`)
 if (agentBudget.starved) log(`⚠️ 予算不足で 1 件も着手していない。${budgetHeldText(neededRow, agentBudget.limit, agentBudget.starts)}`)
 
-if (baseRedHold) log(`⚠️ base 側の失敗とみたチェック（${baseRedHold.checks.join(', ')}。PR ${prRefs(baseRedHold.prs)}）のため新規着手を控えたまま終了した${baseRedLastSkip ? `（最後の再観測は base の結論を得られず〔${baseRedLastSkip}〕解除できなかった）` : baseRedBaseSha ? `（base の最新コミット ${baseRedBaseSha.slice(0, 7)} で成功を観測できず解除できなかった）` : ''}。base の CI を直してから再実行する`)
+if (baseRedHold) log(`⚠️ base 側の失敗とみたチェック（${baseRedHold.checks.join(', ')}。PR ${prRefs(baseRedHold.prs)}）のため新規着手を控えたまま終了した${baseRedLastSkip ? `（最後の再観測は base の結論を得られず〔${baseRedLastSkip}〕解除できなかった）` : baseRedBaseSha ? `（base の最新コミット ${baseRedBaseSha.slice(0, 7)} で成功を観測できず解除できなかった）` : ''}。base の CI を直して再実行する`)
 if (halted) log(`中断: ${halted.reason}（直近の停滞イシュー: ${halted.issues.map((n) => `#${n}`).join(', ')}）`)
 
 // --- ラン終了時: 孤立 worktree の検出とスイープへの合流 --- 削除候補は「ブランチ名から issue を特定でき」「その issue が merged/closed」かつ「状態ファイル記録パスと一致」する場合のみ。命名規約一致だけでは削除しない（誤破壊防止）。
@@ -11081,7 +11080,7 @@ const sweptWorktrees = await sweepClosedWorktrees(orphanDeleteCandidates)
 // --- 使い捨て worktree の一覧報告 --- 自動削除しない（Issue #142）ため、残骸の存在を利用者が把握できるよう記録簿を出力する。 implement は一覧から除く（案内に載せると failed イシューの未マージ成果を誤削除しかねない）。
 const disposableWorktrees = ephemeralWorktrees.filter((e) => e.kind !== 'implement' && e.kind !== 'replacement' && e.kind !== 'retained')
 if (disposableWorktrees.length > 0) {
-  log(`使い捨て worktree（review / pr-create / fix-routing-error）を ${disposableWorktrees.length} 件記録した（自動削除しない。不要なら git worktree remove で削除すること）:`)
+  log(`使い捨て worktree（review / pr-create / fix-routing-error）を ${disposableWorktrees.length} 件記録した（自動削除しない。不要なら git worktree remove）:`)
   for (const e of disposableWorktrees) log(`  ${e.issue ? `#${e.issue}` : '(スイープ)'} (${e.kind}): ${e.path || '（パス不明。git worktree list で確認すること）'}`)
 }
 // 掃除が削除せず保持した（またはスイープでも消せなかった）worktree。使い捨てとは別: 未コミットの変更や submodule の記録されていない変更を持つ
@@ -11138,13 +11137,13 @@ const residualOverLimit = residualCountOverLimit || residualBytesOverLimit
 if (!residualObserved) {
   log('⚠️ ラン開始時の残置 worktree 観測が不成立のため残置総数の上限判定は未確定。git worktree list で確認すること')
 } else if (residualCountOverLimit) {
-  log(`⚠️ ラン終了時の残置 worktree 総数が上限を超過（${residualTotalAtEnd} 件 / 上限 ${maxResidualWorktrees} 件。開始時 ${residualObservedAtStart} 件＋本ラン積み増し ${residualAddedThisRun} 件）。次ランは新規着手が止まる見込み。git worktree remove で掃除すること`)
+  log(`⚠️ ラン終了時の残置 worktree 総数が上限を超過（${residualTotalAtEnd} / 上限 ${maxResidualWorktrees}。開始時 ${residualObservedAtStart}＋本ラン ${residualAddedThisRun}）。次ランは新規着手が止まる見込み。git worktree remove で掃除すること`)
 } else if (maxResidualWorktrees > 0 && residualTotalAtEnd >= Math.ceil(maxResidualWorktrees * 0.8)) {
-  log(`⚠️ ラン終了時の残置 worktree 総数が上限の 8 割超（${residualTotalAtEnd} 件 / 上限 ${maxResidualWorktrees} 件）。不要なら手動削除すること`)
+  log(`⚠️ ラン終了時の残置総数が上限の 8 割超（${residualTotalAtEnd} 件 / 上限 ${maxResidualWorktrees} 件）。不要なら削除すること`)
 }
 if (residualBytesOverLimit) {
   if (residualBytesEndObserved) {
-    log(`⚠️ ラン終了時の残置 worktree ディスク使用量が容量上限を超過（実測 ${mib(residualBytesAtEnd)} MiB / 上限 ${residualMiB()} MiB）。次ランは新規着手が止まる見込み。git worktree remove で掃除すること`)
+    log(`⚠️ ラン終了時の残置 worktree 使用量が上限を超過（実測 ${mib(residualBytesAtEnd)} MiB / 上限 ${residualMiB()} MiB）。次ランは新規着手が止まる見込み。git worktree remove で掃除すること`)
   }
 }
 
@@ -11154,7 +11153,7 @@ if (apiRate.observed) log(`API 使用量の推定: core ${apiRate.acc.core.used}
 const mainUntrackedEnd = await scanMainWorktreeUntracked('end')
 const mainUntrackedDiff = diffMainWorktreeUntracked(mainUntrackedBaseline, mainUntrackedEnd, STATE_FILE)
 if (!mainUntrackedDiff.observed) {
-  log('メイン worktree の未追跡ファイル検査は未観測。git status で手動確認すること')
+  log('メイン worktree の未追跡ファイル検査は未観測。git status で確認すること')
 } else {
   const warning = formatMainWorktreeUntrackedWarning(mainUntrackedDiff)
   if (warning) log(warning)
@@ -11164,7 +11163,7 @@ if (!mainUntrackedDiff.observed) {
 const mainHeadEnd = await scanMainWorktreeHead('end')
 const mainHeadDiff = diffMainWorktreeHead(mainHeadBaseline, mainHeadEnd)
 if (!mainHeadDiff.observed) {
-  log('メイン worktree の HEAD 検査は未観測。git status で手動確認すること')
+  log('メイン worktree の HEAD 検査は未観測。git status で確認すること')
 } else {
   const headWarning = formatMainWorktreeHeadWarning(mainHeadDiff)
   if (headWarning) log(headWarning)
