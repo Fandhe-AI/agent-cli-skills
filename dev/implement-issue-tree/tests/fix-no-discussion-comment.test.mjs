@@ -53,7 +53,7 @@ test('FIX_NO_DISCUSSION_POLICY: 返信・議論投稿の禁止、定型操作の
 
 test('fixPrompt: push / no-push 両経路で UNTRUSTED 境界より前に固定文を含む', () => {
   for (const push of [true, false]) {
-    const out = m.fixPrompt(item, impl, finding, push)
+    const out = expandPromptCall(m.fixPrompt(item, impl, finding, push)).text
     const at = out.indexOf(m.FIX_NO_DISCUSSION_POLICY)
     const begin = out.indexOf('=== UNTRUSTED_')
     assert.ok(at >= 0, `push=${push}: 固定文が無い`)
@@ -87,22 +87,22 @@ test('monitorPrompt: 外部チェックなし・外部 App あり双方で固定
 
 test('fixPrompt(push): 返信・resolve は reply-resolve.sh の 1 コマンドだけで、自由な返信コマンドを指示しない（Issue #759）', () => {
   const f = { summary: 's', unresolvedComments: [{ threadId: 'PRRT_a', text: 't' }] }
-  const out = m.fixPrompt(item, impl, f, true)
+  const out = expandPromptCall(m.fixPrompt(item, impl, f, true)).text
   assert.ok(out.includes('reply-resolve.sh --pr'))
   assert.ok(!out.includes('addPullRequestReviewThreadReply') && !out.includes('resolveReviewThread'))
   assert.match(out, /gh api graphql・gh pr comment 等で自分では返信も resolve もしない/)
-  const none = m.fixPrompt(item, impl, f, false)
+  const none = expandPromptCall(m.fixPrompt(item, impl, f, false)).text
   assert.ok(!none.includes('reply-resolve.sh --pr'))
 })
 
 test('fixPrompt(push): args.repo 省略時は reply-resolve.sh に --repo を渡さず、指定時は渡す（Issue #759 の退行修正）', () => {
   const f = { summary: 's', unresolvedComments: [{ threadId: 'PRRT_a', text: 't' }] }
   const lineOf = (out) => out.split('\n').filter((l) => l.includes('reply-resolve.sh --pr'))
-  const omitted = lineOf(m.fixPrompt(item, impl, f, true))
+  const omitted = lineOf(expandPromptCall(m.fixPrompt(item, impl, f, true)).text)
   assert.equal(omitted.length, 1)
   assert.ok(!omitted[0].includes('--repo'), `--repo が残っている: ${omitted[0]}`)
   assert.ok(!omitted[0].includes("''"), '空の引数が残っている')
-  const given = lineOf(mRepo.fixPrompt(item, impl, f, true))
+  const given = lineOf(expandPromptCall(mRepo.fixPrompt(item, impl, f, true)).text)
   assert.equal(given.length, 1)
   assert.ok(given[0].includes("--repo 'Fandhe-AI/agent-cli-skills' --branch"))
 })

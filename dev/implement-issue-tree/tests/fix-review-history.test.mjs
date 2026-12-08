@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BASE_ARGS, definitionPart, driverPart, importDefinitions, runScript } from './lib/stub-run.mjs'
-import { PROMPTS_DIR } from './lib/prompt-expand.mjs'
+import { PROMPTS_DIR, expandPromptCall } from './lib/prompt-expand.mjs'
 
 const m = await importDefinitions(
   ['isHistoryPath', 'bumpPathRounds', 'restorePathRounds', 'isFullThreadScan', 'recordReviewHistory', 'markResolvedReviewHistory', 'reviewHistoryLines',
@@ -127,7 +127,7 @@ const ctx = { history: ledger(3), pathRounds: [{ path: 'f1.md', rounds: 2 }, { p
 test('fixPrompt: 履歴と巡回数は UNTRUSTED の BEGIN と END の間、固定文は BEGIN より前', async () => {
   globalThis.agent = async () => ({ seedHex: 'b'.repeat(64) })
   await m.ensureBoundaryNonceSeed()
-  const out = m.fixPrompt(item, impl, finding, true, [], ctx)
+  const out = expandPromptCall(m.fixPrompt(item, impl, finding, true, [], ctx)).text
   const begin = out.indexOf('=== UNTRUSTED_')
   const end = out.indexOf('_END（')
   const hist = out.indexOf('この PR のレビュー履歴')
@@ -142,7 +142,7 @@ test('fixPrompt: 履歴と巡回数は UNTRUSTED の BEGIN と END の間、固�
 test('fixPrompt: Review ループ（push しない）は履歴の節・固定文・手順 1b を出さず、reviewContext 省略でも履歴の節は出ない', () => {
   const out = m.fixPrompt(item, impl, finding, false, [], ctx)
   assert.ok(!out.includes('この PR のレビュー履歴') && !out.includes('巡の数') && !out.includes(m.REVIEW_HISTORY_POLICY) && !out.includes('review-history'))
-  for (const o of [m.fixPrompt(item, impl, finding, true), m.fixPrompt(item, impl, finding, true, [], { history: [], pathRounds: [] })]) {
+  for (const o of [expandPromptCall(m.fixPrompt(item, impl, finding, true)).text, expandPromptCall(m.fixPrompt(item, impl, finding, true, [], { history: [], pathRounds: [] })).text]) {
     assert.ok(!o.includes('この PR のレビュー履歴'))
   }
 })
@@ -248,7 +248,7 @@ const withSeed = async (fn) => {
 test('fixPrompt: push する fix には review-history のコマンドが run-verified.sh とハッシュつきで入り、固定文は UNTRUSTED 境界の外側', async () => {
   await withSeed(() => {
     for (const reviewContext of [ctx, null, { history: [], pathRounds: [] }]) {
-      const out = m.fixPrompt(item, impl, finding, true, [], reviewContext)
+      const out = expandPromptCall(m.fixPrompt(item, impl, finding, true, [], reviewContext)).text
       const cmd = /bash '[^']*\/scripts\/run-verified\.sh' @@SCRIPT_SHA256:observe-pr\.sh@@ observe-pr\.sh --nonce ([0-9a-z]+) --mode review-history --pr 123\b[^\n]*/.exec(out)
       assert.ok(cmd, 'コマンドが入る')
       assert.ok(!/--wait/.test(cmd[0]), '待機なし')
@@ -268,18 +268,18 @@ test('fixPrompt: push する fix には review-history のコマンドが run-ve
 test('fixPrompt: review-history の nonce は同じ入力で決定的に同じ値になり、UNTRUSTED 境界の nonce とは別', async () => {
   await withSeed(() => {
     const nonceOf = (o) => /observe-pr\.sh --nonce ([0-9a-z]+) --mode review-history/.exec(o)[1]
-    const a = m.fixPrompt(item, impl, finding, true, [], ctx)
-    const b = m.fixPrompt(item, impl, finding, true, [], ctx)
+    const a = expandPromptCall(m.fixPrompt(item, impl, finding, true, [], ctx)).text
+    const b = expandPromptCall(m.fixPrompt(item, impl, finding, true, [], ctx)).text
     assert.equal(nonceOf(a), nonceOf(b))
     const boundary = /UNTRUSTED_([0-9a-z]+)_BEGIN/.exec(a)[1]
     assert.notEqual(nonceOf(a), boundary)
-    assert.notEqual(nonceOf(a), nonceOf(m.fixPrompt(item, impl, { ...finding, summary: '別の指摘' }, true, [], ctx)))
+    assert.notEqual(nonceOf(a), nonceOf(expandPromptCall(m.fixPrompt(item, impl, { ...finding, summary: '別の指摘' }, true, [], ctx)).text))
   })
 })
 
 test('fixPrompt: 配布物の文字列に開発側の issue 番号を書かない', async () => {
   await withSeed(() => {
-    const out = m.fixPrompt(item, impl, finding, true, [], ctx)
+    const out = expandPromptCall(m.fixPrompt(item, impl, finding, true, [], ctx)).text
     const hist = out.slice(out.indexOf('1b. レビュー履歴の取得'), out.indexOf('2. 指摘を重要度'))
     for (const n of ['#985', '#986', '#991']) assert.ok(!hist.includes(n) && !m.REVIEW_HISTORY_POLICY.includes(n), n)
   })

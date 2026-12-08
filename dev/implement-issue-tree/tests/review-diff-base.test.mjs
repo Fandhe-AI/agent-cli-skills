@@ -105,10 +105,10 @@ test('群B: SKILL.md は旧文言「origin/<base-branch> ではなくローカ�
 // 流儀（merge-loop-rescan.test.mjs 等）でソース走査により固定する。reviewPrompt と同じ乖離
 // （SKILL.md だけ直して script の push 前 fix 分岐が旧文言のまま残る revert）を検出する。
 test('群B: fixPrompt の push 前分岐は origin/<base> へ merge する（ローカル base への revert 検出）', () => {
-  assert.match(source, /git merge origin\/\$\{baseBranch\}/)
+  const fixMd = readFileSync(join(PROMPTS_DIR, 'fix.md'), 'utf8')
+  assert.match(fixMd, /git merge origin\/\{\{baseBranch\}\}/)
   // \b は使わない — `}` の直後が全角括弧等の非単語文字だと語境界が成立せずマッチしない
-  // （実測: 旧文言 `git merge ${baseBranch}（ローカル）` で \b 付きは false になり検出できない）。
-  assert.doesNotMatch(source, /git merge \$\{baseBranch\}/)
+  assert.doesNotMatch(fixMd, /git merge \{\{baseBranch\}\}/)
 })
 
 // ---------------------------------------------------------------------------

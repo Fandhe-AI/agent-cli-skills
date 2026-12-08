@@ -60,3 +60,8 @@ export function promptFileToken(name, promptsDir = PROMPTS_DIR) {
   if (!t) throw new Error(`prompts/${name}.md に読了トークン行が無い`)
   return t[1]
 }
+
+/** fix.md の展開後の本文から、もう一方のモードだけの節（`値 mode が <mode> のとき:` から次の `共通:` または別モードの見出しの手前まで）を除く */
+export function withoutModeSection(text, mode) {
+  return text.replace(new RegExp(`^値 mode が ${mode} のとき:\\n[\\s\\S]*?(?=^(?:共通|値 mode が \\w+ のとき):)`, 'gm'), '')
+}

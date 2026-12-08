@@ -37,6 +37,7 @@ import { trackTmp } from './lib/tmp-track.mjs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { expandPromptCall } from './lib/prompt-expand.mjs'
 
 const SCRIPT_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -76,7 +77,7 @@ const finding = { summary: 'テスト用の指摘', unresolvedComments: [{ threa
 
 function mergeLoopFixPrompt() {
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
-  return fixPrompt(item, impl, finding, true)
+  return expandPromptCall(fixPrompt(item, impl, finding, true)).text
 }
 
 // ---------------------------------------------------------------------------
@@ -102,12 +103,12 @@ test('fixPrompt(pushAfterFix=true): resolve (b) はホスト決定的照合済�
 
 test('fixPrompt(pushAfterFix=true): 許可リストの内容がプロンプトへそのまま反映され、空なら (b) の resolve を禁止する', () => {
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
-  const promptWithIds = fixPrompt(item, impl, finding, true, ['PRRT_permitted1', 'PRRT_permitted2'])
+  const promptWithIds = expandPromptCall(fixPrompt(item, impl, finding, true, ['PRRT_permitted1', 'PRRT_permitted2'])).text
   assert.ok(promptWithIds.includes('PRRT_permitted1,PRRT_permitted2'), '許可リストの threadId がプロンプトに反映されていない')
 
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
-  const promptEmpty = fixPrompt(item, impl, finding, true, [])
-  assert.ok(promptEmpty.includes('(空'), '許可リストが空のとき、その旨がプロンプトに明示されない')
+  const promptEmpty = expandPromptCall(fixPrompt(item, impl, finding, true, [])).text
+  assert.ok(promptEmpty.includes('許可リストが空のため (b) は実行しない'), '許可リストが空のとき、その旨がプロンプトに明示されない')
   // Issue #759: (b) は (a) と別コマンド。許可 ID は (a) の --allow に混ざらず、空なら (b) のコマンドを出さない
   assert.ok(promptWithIds.includes("--allow 'PRRT_permitted1,PRRT_permitted2'"), '(b) の --allow が許可リストの ID だけになっていない')
   assert.equal((promptEmpty.match(/reply-resolve\.sh --pr/g) || []).length, 1, '許可リストが空なのに (b) のコマンドが出ている')
@@ -116,7 +117,7 @@ test('fixPrompt(pushAfterFix=true): 許可リストの内容がプロンプト�
 
 test('fixPrompt(pushAfterFix=false): Review ループは引き続き resolve を一切行わない', () => {
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
-  const prompt = fixPrompt(item, impl, finding, false)
+  const prompt = expandPromptCall(fixPrompt(item, impl, finding, false)).text
   assert.ok(!prompt.includes('resolveReviewThread'), 'push 前の Review ループ fix に resolve mutation の指示が混入している')
   // Issue #759: 生の mutation 文字列は fixPrompt から消えたため、上の否定だけでは空振りになる。reply-resolve.sh の不在も確かめる
   assert.ok(!prompt.includes('run-verified.sh') && !prompt.includes('reply-resolve.sh --pr'), 'push 前の Review ループ fix に reply-resolve.sh の指示が混入している')

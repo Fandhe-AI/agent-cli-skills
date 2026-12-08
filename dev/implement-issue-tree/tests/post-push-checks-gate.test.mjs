@@ -104,7 +104,7 @@ test('prCreatePrompt: PR 番号が未確定の push 後確認コマンドは <PR
   assert.equal(create.split('<PR 番号>').length - 1, 2, '<PR 番号> はコマンド中と置換の指示の 2 回だけ現れる')
   assert.ok(create.includes('<PR 番号> だけを手順 1b で作成または再利用した PR 番号（正の整数）に置き換え、他は一字一句そのまま'))
   mod.__setBoundaryNonceSeedForTest(NONCE)
-  const fix = fixPrompt(item, impl, { summary: 'テスト用の指摘', unresolvedComments: [] }, true)
+  const fix = expandPromptCall(fixPrompt(item, impl, { summary: 'テスト用の指摘', unresolvedComments: [] }, true)).text
   assert.ok(!fix.includes('<PR 番号>'), 'fix は PR 番号が分かっているので置換を求めない')
   assert.match(pushCommandOf(fix), new RegExp(` --mode push --pr ${impl.prNumber} --base main --branch ${impl.branch} --wait --attempt 1$`))
 })
@@ -123,7 +123,7 @@ test('prCreatePrompt: CI 起動確認は PR 番号確定後（手順 3 の後）
 
 test('fixPrompt(pushAfterFix: true): CI 起動確認が push 検証の後に現れる', () => {
   mod.__setBoundaryNonceSeedForTest(NONCE)
-  const prompt = fixPrompt(item, impl, { summary: 'テスト用の指摘', unresolvedComments: [] }, true)
+  const prompt = expandPromptCall(fixPrompt(item, impl, { summary: 'テスト用の指摘', unresolvedComments: [] }, true)).text
   const pushIdx = prompt.indexOf('--mode push --origin ' + (prompt.includes('--origin fix') ? 'fix' : 'pr-create'))
   const checkIdx = prompt.indexOf('push 後 CI 起動確認（必須。Issue #479）')
   assert.ok(pushIdx >= 0, 'push 指示が見つからない')
@@ -161,7 +161,7 @@ const COUNT_TARGETS = [
   ['prCreatePrompt', () => prCreatePrompt(item, impl, [])],
   ['fixPrompt(pushAfterFix: true)', () => {
     mod.__setBoundaryNonceSeedForTest(NONCE)
-    return fixPrompt(item, impl, { summary: 'テスト用の指摘', unresolvedComments: [] }, true)
+    return expandPromptCall(fixPrompt(item, impl, { summary: 'テスト用の指摘', unresolvedComments: [] }, true)).text
   }],
 ]
 
@@ -391,7 +391,7 @@ test('返却行: prCreatePrompt / fixPrompt(pushAfterFix: true) が push 後観�
     ['prCreatePrompt', prCreatePrompt(item, impl, [])],
     ['fixPrompt(pushAfterFix: true)', (() => {
       mod.__setBoundaryNonceSeedForTest(NONCE)
-      return fixPrompt(item, impl, { summary: 'テスト用の指摘', unresolvedComments: [] }, true)
+      return expandPromptCall(fixPrompt(item, impl, { summary: 'テスト用の指摘', unresolvedComments: [] }, true)).text
     })()],
   ]
   for (const [name, prompt] of targets) {
@@ -403,7 +403,7 @@ test('返却行: prCreatePrompt / fixPrompt(pushAfterFix: true) が push 後観�
 
 test('返却行: fixPrompt(pushAfterFix: false) は push 後観測フィールドを列挙しない', () => {
   mod.__setBoundaryNonceSeedForTest(NONCE)
-  const line = returnLineOf(fixPrompt(item, impl, { summary: 'テスト用の指摘', unresolvedComments: [] }, false))
+  const line = returnLineOf(expandPromptCall(fixPrompt(item, impl, { summary: 'テスト用の指摘', unresolvedComments: [] }, false)).text)
   assert.ok(!line.includes('checksStarted'), 'Review ループの返却行に checksStarted が混入している')
   assert.ok(!line.includes('mergeableAfterPush'), 'Review ループの返却行に mergeableAfterPush が混入している')
 })

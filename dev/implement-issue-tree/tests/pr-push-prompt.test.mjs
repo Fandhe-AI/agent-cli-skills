@@ -16,6 +16,7 @@ import { trackTmp } from './lib/tmp-track.mjs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { expandPromptCall, withoutModeSection } from './lib/prompt-expand.mjs'
 
 const SCRIPT_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'implement-issue-tree.src.js')
 const DRIVER_MARKER = '__IMPLEMENT_ISSUE_TREE_DRIVER_START__'
@@ -107,12 +108,12 @@ test('prCreatePrompt: PR 本文のテンプレートは 1b に 1 箇所だけあ
 })
 
 test('fixPrompt(pushAfterFix: true): 手順 1 で prepare --origin fix、手順 4 で push --origin fix を呼び、git / gh で組み立て直さない', () => {
-  const text = fixPrompt(item, impl, { summary: 'テスト用の指摘要約', unresolvedComments: [] }, true, [])
+  const text = expandPromptCall(fixPrompt(item, impl, { summary: 'テスト用の指摘要約', unresolvedComments: [] }, true, [])).text
   const prepare = text.indexOf(CMD(` --mode prepare --origin fix --branch ${B} --base main${R}`))
   const push = text.indexOf(CMD(` --mode push --origin fix --branch ${B} --base main${R}`))
   assert.ok(prepare >= 0 && push >= 0)
   assert.ok(prepare < text.indexOf('2. 指摘を重要度を問わずすべて修正する') && text.indexOf('2. 指摘を重要度を問わずすべて修正する') < push, 'prepare は修正作業の前、push は修正のコミットの後')
-  for (const re of FORBIDDEN.filter((r) => !/gh pr/.test(String(r)))) assert.doesNotMatch(text, re, String(re))
+  for (const re of FORBIDDEN.filter((r) => !/gh pr/.test(String(r)))) assert.doesNotMatch(withoutModeSection(text, 'review'), re, String(re))
   // 失敗は commitFailed: true（修正コミット未作成のためホストが失敗終端する）
   assert.match(text, /pushed: false・commitFailed: true・routingError なしで返す/)
 })
@@ -123,7 +124,7 @@ test('prCreatePrompt: pushed-rewritten（fix 専用の書き直し push）を扱
 })
 
 test('fixPrompt(pushAfterFix: true): push の status を pushed 判定へ結ぶ（pushed だけが true。noop・race では resolve しない）', () => {
-  const text = fixPrompt(item, impl, { summary: 's', unresolvedComments: [] }, true, [])
+  const text = expandPromptCall(fixPrompt(item, impl, { summary: 's', unresolvedComments: [] }, true, [])).text
   assert.match(text, /status が pushed・pushed-rewritten のときだけ pushed: true/)
   assert.match(text, /メッセージだけを書き直してよい/, 'メッセージだけの書き直しを許す一文（内容と親は変えない）')
   assert.match(text, /noop は pushed: false・summary に「変更なしのため push は no-op」（手順 5 の resolve を一切実行しない/)
@@ -137,7 +138,7 @@ test('fixPrompt(pushAfterFix: true): push の status を pushed 判定へ結ぶ�
 })
 
 test('fixPrompt(pushAfterFix: false): pr-push.sh を呼ばない（push 前の Review ループ。ローカル修正のみ）', () => {
-  const text = fixPrompt(item, impl, { summary: 's', unresolvedComments: [] }, false, [])
+  const text = expandPromptCall(fixPrompt(item, impl, { summary: 's', unresolvedComments: [] }, false, [])).text
   assert.doesNotMatch(text, /pr-push\.sh/)
   // Issue #878: 作業は detached HEAD。ブランチへ付くのは手順 4 の先端更新の数コマンドだけ（update-ref は隔離 worktree のガードが拒否する）
   assert.doesNotMatch(text, /git update-ref を実行|<old>|git worktree list|名前指定。--detach は付けない/, 'update-ref・旧値の控え・worktree 走査を指示しない')
