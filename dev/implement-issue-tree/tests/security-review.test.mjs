@@ -19,6 +19,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stripMetaExport } from './lib/workflow-script-contract.mjs'
 import { runScript, BASE_ARGS, importDefinitions } from './lib/stub-run.mjs'
+import { expandPromptCall, withoutModeSection } from './lib/prompt-expand.mjs'
 
 const NAMES = ['parseSecurityReview', 'combineReviews', 'reviewPrompt', 'AGENT_CALLS_PER_ISSUE', 'EPHEMERAL_KIND_MAX', 'EPHEMERAL_RESERVE_PER_NEW_START', 'REVIEW_SCHEMA']
 const defaults = await importDefinitions(NAMES, 'security-review-off')
@@ -102,15 +103,17 @@ test('reviewPrompt: 既定（security: false）の出力は引数なしと同一
   assert.equal(reviewPrompt(item, impl, false), reviewPrompt(item, impl))
   const p = reviewPrompt(item, impl)
   assert.match(p, /コードレビュー担当エージェント/)
-  assert.match(p, /implement-review スキルに従い/)
+  const body = withoutModeSection(expandPromptCall(p).text, 'security')
+  assert.match(body, /implement-review スキルに従い/)
+  assert.doesNotMatch(body, /セキュリティレビュー担当|セキュリティに限る/)
   assert.doesNotMatch(p, /セキュリティレビュー担当/)
 })
 
 test('reviewPrompt: security: true は同じ差分の取り方で、観点をセキュリティに絞る', () => {
   const item = { number: 2, title: 't' }
   const impl = { branch: 'feat/2-x' }
-  const base = reviewPrompt(item, impl).split('\n')
-  const sec = reviewPrompt(item, impl, true).split('\n')
+  const base = withoutModeSection(expandPromptCall(reviewPrompt(item, impl)).text, 'security').split('\n')
+  const sec = withoutModeSection(expandPromptCall(reviewPrompt(item, impl, true)).text, 'quality').split('\n')
   assert.match(sec[0], /セキュリティレビュー担当エージェント/)
   assert.doesNotMatch(sec.join('\n'), /implement-review スキル/)
   for (const kw of ['認証・認可', 'インジェクション', '秘密情報・個人情報', 'OWASP Top 10', '専門サブエージェントにセキュリティレビューの手順・観点があれば必ず従う']) {

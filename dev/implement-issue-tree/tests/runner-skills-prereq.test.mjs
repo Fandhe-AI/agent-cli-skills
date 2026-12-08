@@ -14,7 +14,9 @@ import { REQUIRED_SKILLS, SKILL_DIRS, missingSkills, missingSkillsMessage } from
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = join(HERE, '..', '..', '..')
-const SRC = readFileSync(join(REPO, 'dev', 'implement-issue-tree', 'scripts', 'implement-issue-tree.src.js'), 'utf8')
+// 名指しは src と、手順を移した prompts/*.md（Issue #1186 以降）の両方にある
+const PROMPTS = join(REPO, 'skills', 'implement-issue-tree', 'prompts')
+const SRC = [join(REPO, 'dev', 'implement-issue-tree', 'scripts', 'implement-issue-tree.src.js'), ...readdirSync(PROMPTS).filter((f) => f.endsWith('.md')).map((f) => join(PROMPTS, f))].map((f) => readFileSync(f, 'utf8')).join('\n')
 const SKILLS = join(REPO, 'skills')
 // src に名前が出るが手順を委ねない言及（「create-plan / implement-issue の計画粒度」）。必須にしない理由は lib の冒頭
 const MENTION_ONLY = ['create-plan', 'implement-issue']

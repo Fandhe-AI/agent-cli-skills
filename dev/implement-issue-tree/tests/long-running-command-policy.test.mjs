@@ -10,6 +10,7 @@ import { trackTmp } from './lib/tmp-track.mjs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { expandPromptCall } from './lib/prompt-expand.mjs'
 
 const SCRIPT_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -112,7 +113,7 @@ test('B: monitor のみ agentRetryOnce 経由（fix は再実行しない）で�
 })
 
 test('C: review プロンプトは worktreePath 必須を明記し schema の required も維持する', () => {
-  const prompt = m.reviewPrompt({ number: 42, title: 't', optinTests: [] }, { prNumber: 1, branch: 'fix/42-x', worktreePath: '/tmp/wt', summary: 's' })
+  const prompt = expandPromptCall(m.reviewPrompt({ number: 42, title: 't', optinTests: [] }, { prNumber: 1, branch: 'fix/42-x', worktreePath: '/tmp/wt', summary: 's' })).text
   assert.ok(prompt.includes('worktreePath（pwd の結果。必須。'))
   assert.ok(m.REVIEW_SCHEMA.required.includes('worktreePath'))
 })

@@ -72,8 +72,8 @@ async function run(baseMergeReply, { monitorReply = () => ({ state: 'conflicting
     if (label === 'worktree:record-count') return { count: 1 }
     if (label.startsWith('plan:#')) return { plan: 'p', summary: 's' }
     if (label.startsWith('impl:#')) return { branch: 'feat/2-x', summary: 's', worktreePath: '/repo/wt/2', promptToken: promptFileToken('implement') }
-    if (label.startsWith('review:#')) return { state: 'ok', highestSeverity: 'none', summary: 's', worktreePath: '/repo/wt/r2' }
-    if (label.startsWith('pr-create:#')) return { prNumber: PR, summary: 's', worktreePath: '/repo/wt/p2', checksStarted: true, mergeableAfterPush: 'MERGEABLE' }
+    if (label.startsWith('review:#')) return { state: 'ok', highestSeverity: 'none', summary: 's', worktreePath: '/repo/wt/r2', promptToken: promptFileToken('review') }
+    if (label.startsWith('pr-create:#')) return { prNumber: PR, summary: 's', worktreePath: '/repo/wt/p2', checksStarted: true, mergeableAfterPush: 'MERGEABLE', promptToken: promptFileToken('pr-create') }
     if (label.startsWith('pr-bind:#')) return { state: 'OPEN', headRefOid: SHA, headRefName: 'feat/2-x', baseRefName: 'main', isCrossRepository: false, closingIssues: [2] }
     if (label.startsWith('merge:#')) return withPromptToken(monitorReply(prompt, (monitorCalls += 1)), promptFileToken('monitor'))
     if (label.startsWith('base-merge:#')) return baseMergeReply(prompt, (baseMergeCalls += 1))

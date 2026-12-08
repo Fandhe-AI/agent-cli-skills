@@ -595,8 +595,8 @@ test('recoverImplementPrompt: item.optinTests が空なら出力は無変更（R
 })
 
 test('prCreatePrompt: 宣言なし（item.optinTests: []）は出力が無変更（R3）', () => {
-  const withEmpty = prCreatePrompt({ ...item, optinTests: [] }, impl, [])
-  const withoutField = prCreatePrompt({ number: 42, title: 'サンプルイシュー' }, impl, [])
+  const withEmpty = expandPromptCall(prCreatePrompt({ ...item, optinTests: [] }, impl, [])).text
+  const withoutField = expandPromptCall(prCreatePrompt({ number: 42, title: 'サンプルイシュー' }, impl, [])).text
   assert.equal(withEmpty, withoutField)
   assert.match(withEmpty, /1\. push（Bash の timeout に 600000 を指定）/)
   assert.doesNotMatch(withEmpty, /0b2/)
@@ -611,7 +611,7 @@ test('implementPrompt: 宣言ありでは JSON.stringify 形のコマンド・pa
 })
 
 test('prCreatePrompt: 宣言ありでは push 前の再実行手順（0c/0d）と body テンプレートの記録節見出し・<sha>/<result> プレースホルダが現れる（PR #503 3 巡目 codex P1: Implement 時の結果を転記せず再実行する）', () => {
-  const p = prCreatePrompt({ ...item, optinTests: ['make e2e'] }, impl, [])
+  const p = expandPromptCall(prCreatePrompt({ ...item, optinTests: ['make e2e'] }, impl, [])).text
   assert.match(p, /"make e2e"/)
   assert.match(p, /0c\./)
   assert.match(p, /git rev-parse HEAD/)
@@ -622,7 +622,7 @@ test('prCreatePrompt: 宣言ありでは push 前の再実行手順（0c/0d）�
 // pr-create は Review 通過後・push 直前に呼ばれ、手順 0c の後にコミット手順が無い。0c で失敗を
 // 作業ツリー上で直すと、修正を含まない HEAD（0d）に pass 記録が付きマージ前ゲートが受理し得る。
 test('prCreatePrompt: 手順 0c ではコード修正を禁止し fail をそのまま記録させ、push 前に作業ツリー無変更を確認する', () => {
-  const p = prCreatePrompt({ ...item, optinTests: ['make e2e'] }, impl, [])
+  const p = expandPromptCall(prCreatePrompt({ ...item, optinTests: ['make e2e'] }, impl, [])).text
   assert.doesNotMatch(p, /原因を調査して pass を目指す/)
   assert.match(p, /コードを修正しない/)
   assert.match(p, /result: "fail"/)
@@ -635,7 +635,7 @@ test('prCreatePrompt: 手順 0c ではコード修正を禁止し fail をその
 // テスト入口が git commit・reset・checkout 等で HEAD を動かすと git status --porcelain は空のまま
 // 通るため、テスト後の HEAD を記録すると未レビュー履歴を push し得る（PR #508 codex P1）。
 test('prCreatePrompt: 期待 SHA をテスト実行前に控え、push 前に porcelain の空出力と HEAD の期待 SHA 一致を終了コード込みで確認する', () => {
-  const p = prCreatePrompt({ ...item, optinTests: ['make e2e'] }, impl, [])
+  const p = expandPromptCall(prCreatePrompt({ ...item, optinTests: ['make e2e'] }, impl, [])).text
   const preIdx = p.indexOf('0b2. 期待 SHA の取得（必須。手順 0c のテスト実行より前に行う）: git rev-parse HEAD')
   const testIdx = p.indexOf('0c. opt-in テスト実行記録')
   const verifyIdx = p.indexOf('0d. push 前の不変確認')
@@ -916,7 +916,7 @@ test('記録節の書き直し: テンプレートは固定形式の行のみで
   const he = rewrite.findIndex((l, i) => i > hs && l.trim() === 'OPTIN_RECORD_EOF')
   assertFixedFormRecordLines(rewrite.slice(hs + 1, he).map((l) => l.trim()), commands)
   const update = optinRecordUpdateInstructions({ ...item, optinTests: commands }, impl, '4b').join('\n')
-  const pr = prCreatePrompt({ ...item, optinTests: commands }, impl, [])
+  const pr = expandPromptCall(prCreatePrompt({ ...item, optinTests: commands }, impl, [])).text
   for (const text of [rewrite.join('\n'), update]) {
     assert.doesNotMatch(text, /nonce/i)
     assert.doesNotMatch(text, /grep -c?xF/)

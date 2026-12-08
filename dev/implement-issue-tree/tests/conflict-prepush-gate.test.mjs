@@ -68,7 +68,7 @@ test('構造ガード: マーカーは 1 か所のみ存在し、対象 3 関数
 const finding = { summary: 'テスト用の指摘', unresolvedComments: [] }
 
 test('prCreatePrompt: 手順 0（prepare）は push（手順 1）より前にあり、失敗は merge も push もせず prNumber: 0 で終端する', () => {
-  const prompt = prCreatePrompt(item, impl, [])
+  const prompt = expandPromptCall(prCreatePrompt(item, impl, [])).text
   const prepareIdx = prompt.indexOf('--mode prepare --origin pr-create')
   const pushIdx = prompt.indexOf('--mode push --origin pr-create')
   assert.ok(prepareIdx >= 0 && pushIdx >= 0 && prepareIdx < pushIdx, 'prepare が push より前に現れない')
@@ -178,7 +178,7 @@ test('base merge の subject は固定 chore ではなく commitlint 設定か�
   // 定義しないと、エージェントが失敗を無視して base 未取り込みの HEAD を push し得る。
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
   for (const [label, prompt, failToken] of [
-    ['prCreatePrompt', prCreatePrompt(item, impl, []), 'prNumber: 0'],
+    ['prCreatePrompt', expandPromptCall(prCreatePrompt(item, impl, [])).text, 'prNumber: 0'],
     ['fixPrompt', expandPromptCall(fixPrompt(item, impl, finding, true)).text, 'pushed: false'],
   ]) {
     assert.ok(!prompt.includes('-m "chore:'), `${label}: 固定 subject の -m "chore: が残っている`)
@@ -199,7 +199,7 @@ test('base merge 分岐 conflict の解消後コミットが hook に拒否さ�
   // merge 前の HEAD を push でき、ゲートを迂回する。push モードも MERGE_HEAD が残っていれば merge-in-progress で止まる（実 git のテストで固定）
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
   for (const [label, prompt] of [
-    ['prCreatePrompt', prCreatePrompt(item, impl, [])],
+    ['prCreatePrompt', expandPromptCall(prCreatePrompt(item, impl, [])).text],
     ['fixPrompt', expandPromptCall(fixPrompt(item, impl, finding, true)).text],
   ]) {
     const commitIdx = prompt.indexOf('git commit -F <そのファイル> で確定する')
@@ -215,7 +215,7 @@ test('base merge の subject 決定は候補外 type-enum と scope-enum 無し�
   // scope-empty: never + scope-enum 無しでは scope が決まらない。どちらも hook 拒否 → fail-closed 停止になるため、フォールバック手順の明記を固定する。
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
   for (const [label, prompt] of [
-    ['prCreatePrompt', prCreatePrompt(item, impl, [])],
+    ['prCreatePrompt', expandPromptCall(prCreatePrompt(item, impl, [])).text],
     ['fixPrompt', expandPromptCall(fixPrompt(item, impl, finding, true)).text],
   ]) {
     const lintIdx = prompt.indexOf('対象リポの commitlint 設定')
@@ -232,7 +232,7 @@ test('base merge の subject は安全文字集合で検証し、ファイル経
   // $(...)・バッククォート・引用符でインジェクションになる。検証（正規表現 + 不適合 fail-closed）と受け渡し（ファイル）の両方を固定する。
   mod.__setBoundaryNonceSeedForTest('a'.repeat(64))
   for (const [label, prompt] of [
-    ['prCreatePrompt', prCreatePrompt(item, impl, [])],
+    ['prCreatePrompt', expandPromptCall(prCreatePrompt(item, impl, [])).text],
     ['fixPrompt', expandPromptCall(fixPrompt(item, impl, finding, true)).text],
   ]) {
     const lintIdx = prompt.indexOf('対象リポの commitlint 設定')
@@ -259,7 +259,7 @@ test('fixPrompt(pushAfterFix: true): base fetch 失敗・base merge の失敗返
   const returnIdx = prompt.indexOf('返却: pushed / summary')
   assert.ok(returnIdx >= 0 && prompt.slice(returnIdx).includes('commitFailed（修正コミットを作成できなかった場合のみ true — base fetch 失敗・base merge の解消不能 / hook 拒否'), '返却行の commitFailed に base merge 失敗が含まれていない')
   // prCreate 経路は prNumber: 0 の既存契約のまま（commitFailed は FIX_SCHEMA 専用）
-  const pr = prCreatePrompt(item, impl, [])
+  const pr = expandPromptCall(prCreatePrompt(item, impl, [])).text
   assert.ok(pr.includes('prNumber: 0') && !pr.includes('commitFailed'), 'prCreate 経路に commitFailed が混入している')
 })
 
