@@ -943,11 +943,9 @@ const observeRetryWaitSeconds = parseObserveRetryWaitSeconds(argOf('observeRetry
 const OBSERVE_FAIL_RETRY_MAX = 2
 // 残置 worktree 上限ゲートの既定値（Issue #348。linked worktree は working tree 分のみ消費・実測 ≈ 3.4 MB/件）。件数軸は配布先サイズ依存のためバイト軸と OR 評価で併用する（安全側）。
 const DEFAULT_MAX_RESIDUAL_WORKTREES = 100
-// バイト軸を maxResidualWorktreeBytes: 0 で明示オプトアウトし件数軸未指定の場合のみ、件数軸を安全側の旧既定値へ自動的に引き下げる（parseMaxResidualWorktrees の bytesAxisDisabled 引数）。
-const LEGACY_DEFAULT_MAX_RESIDUAL_WORKTREES = 20
 // 残置 worktree ディスク使用量の上限（バイト、既定 50 GiB）。件数軸と独立な第2軸（Issue #348）。 0 はこのバイト軸のみの明示オプトアウト（件数軸の fail-closed には影響しない）。
 const DEFAULT_MAX_RESIDUAL_WORKTREE_BYTES = 50 * 1024 * 1024 * 1024 // 50 GiB
-// バイト軸の確定。maxResidualWorktrees の既定値解決が参照するため件数軸より先に確定する。生成物サイズ予算（Issue #740）のため、ログ・note・プロンプトで繰り返す「バイト → MiB 換算」を 1 か所に集約する。展開後の文字列は従来の Math.round(b / (1024 * 1024)) と同一。
+// 生成物サイズ予算（Issue #740）のため、ログ・note・プロンプトで繰り返す「バイト → MiB 換算」を 1 か所に集約する。展開後の文字列は従来の Math.round(b / (1024 * 1024)) と同一。
 function mib(b) {
   return Math.round(b / (1024 * 1024))
 }
@@ -997,7 +995,6 @@ const maxResidualWorktreeBytes = parseMaxResidualWorktreeBytes(
 // 残置 worktree 総数の上限。使い捨て worktree は削除しない設計のため、残置総数が上限超過なら新規着手を止めて手動介入を促す（削除は一切行わない fail-closed ゲート）。
 const maxResidualWorktrees = parseMaxResidualWorktrees(
   argOf('maxResidualWorktrees'),
-  maxResidualWorktreeBytes === 0,
 )
 // レビュースレッドの resolve 方針（Issue #119）: resolve は Merge ループの fix（pushAfterFix=true）のみ。前提は対象修正のリモート head 反映済み（push 成功直後 or fetch + merge-base 実測）。自分が修正対応した sanitizeThreadId 検証済みスレッド限定。他エージェント・push 前 fix は resolve しない。out-of-scope は記録のみ（最終レポートで人間が判断）。
 
@@ -1463,14 +1460,12 @@ function assertInt(val, label) {
   return val
 }
 
-// args.maxResidualWorktrees の検証・数値化（Issue #142。fail-closed 閾値）。未指定 → 既定（bytesAxisDisabled なら旧既定 20 へ引き下げ）、0 → 上限なし、正の整数 → その値、他 → throw。 assertInt は 0 を弾くため流用できず専用検証をここに置く。
-function parseMaxResidualWorktrees(raw, bytesAxisDisabled) {
-  if (raw == null) {
-    return bytesAxisDisabled === true ? LEGACY_DEFAULT_MAX_RESIDUAL_WORKTREES : DEFAULT_MAX_RESIDUAL_WORKTREES
-  }
+// args.maxResidualWorktrees の検証・数値化（Issue #142。fail-closed 閾値）。未指定 → 既定、0 → 上限なし、正の整数 → その値、他 → throw。 assertInt は 0 を弾くため流用できず専用検証をここに置く。
+function parseMaxResidualWorktrees(raw) {
+  if (raw == null) return DEFAULT_MAX_RESIDUAL_WORKTREES
   if (typeof raw !== 'number' || !isInt(raw) || raw < 0) {
     throw new Error(
-      `args.maxResidualWorktrees は 0 以上の整数で指定すること（0 は上限なし。既定は ${DEFAULT_MAX_RESIDUAL_WORKTREES}（maxResidualWorktreeBytes を 0 にした場合は ${LEGACY_DEFAULT_MAX_RESIDUAL_WORKTREES}））: ${String(raw).slice(0, 50)}`,
+      `args.maxResidualWorktrees は 0 以上の整数で指定すること（0 は上限なし。既定は ${DEFAULT_MAX_RESIDUAL_WORKTREES}）: ${String(raw).slice(0, 50)}`,
     )
   }
   return raw
