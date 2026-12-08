@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { WORKFLOW_SCRIPT_BUDGET_BYTES } from './lib/workflow-script-contract.mjs'
-import { SRC_PATH, DIST_PATH, embedScriptHashes } from '../scripts/build-workflow.mjs'
+import { SRC_PATH, DIST_PATH, embedScriptHashes, embedPromptHashes, PROMPTS_DIR } from '../scripts/build-workflow.mjs'
 import { BASE_ARGS, runScript } from './lib/stub-run.mjs'
 import { buildStage1, mangleText, alphaVerify, refswapMutants } from './lib/mangle-harness.mjs'
 
@@ -67,7 +67,7 @@ const SCENARIOS = {
 }
 for (const [name, { args, leaves }] of Object.entries(SCENARIOS)) {
   test(`実物の実行: 生成物（改名済み）と src は ${name} で agent 呼び出し・ログ・戻り値が完全一致する`, async () => {
-    const embedded = embedScriptHashes(readFileSync(SRC_PATH, 'utf8'), SHIPPED_SCRIPTS)
+    const embedded = embedPromptHashes(embedScriptHashes(readFileSync(SRC_PATH, 'utf8'), SHIPPED_SCRIPTS), PROMPTS_DIR)
     const dist = readFileSync(DIST_PATH, 'utf8')
     assert.notEqual(dist, embedded)
     const bySrc = await runScript({ args, leaves, scriptText: embedded })

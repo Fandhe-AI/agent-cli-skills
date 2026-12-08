@@ -48,7 +48,14 @@ export function expandPromptCall(text, { promptsDir = process.env.IIT_TEST_PROMP
   return { text: [...lines.slice(0, start), expanded, ...lines.slice(end)].join('\n'), token: t ? t[1] : null }
 }
 
-/** 既定応答にだけ展開で得たトークンを足す（override の応答は触らない） */
+/** 素のオブジェクトの応答に、展開で得たトークンを足す（promptToken を自分のキーに持つ応答は触らない。欠かせる・誤らせる試験は promptToken: undefined などを明示する） */
 export function withPromptToken(reply, token) {
   return token && reply && typeof reply === 'object' && !Array.isArray(reply) && !Object.hasOwn(reply, 'promptToken') ? { ...reply, promptToken: token } : reply
+}
+
+/** prompts/<name>.md の末尾の読了トークン（生成物に埋め込まれる期待値と同じ） */
+export function promptFileToken(name, promptsDir = PROMPTS_DIR) {
+  const t = TOKEN_RE.exec(readFileSync(join(promptsDir, `${name}.md`), 'utf8'))
+  if (!t) throw new Error(`prompts/${name}.md に読了トークン行が無い`)
+  return t[1]
 }

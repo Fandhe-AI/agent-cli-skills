@@ -16,9 +16,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { stripMetaExport } from './lib/workflow-script-contract.mjs'
 import { externalChecksReply, stateVerifyReply, wrapTreeReply, hashPrecheckReply, inputSha256, makeEnvelope, nonceOf } from './lib/signed-output.mjs'
 import { requestedNumbersOf } from './lib/declared-deps-prompt.mjs'
+import { embedPromptHashes } from '../scripts/build-workflow.mjs'
+import { PROMPTS_DIR, promptFileToken } from './lib/prompt-expand.mjs'
 
 const SCRIPT_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'implement-issue-tree.src.js')
-const rawSource = readFileSync(SCRIPT_PATH, 'utf8')
+const rawSource = embedPromptHashes(readFileSync(SCRIPT_PATH, 'utf8'), PROMPTS_DIR)
 const scriptBody = stripMetaExport(rawSource)
 // 依存宣言・域外依存の署名（ホストが再計算して照合する）をスタブ応答に付けるため、定義部をスライス import する
 const DRIVER_MARKER = ['__IMPLEMENT', 'ISSUE', 'TREE', 'DRIVER', 'START__'].join('_')
@@ -69,7 +71,7 @@ async function run(monitorReply, { args = ARGS, mergeExecReply = () => null } = 
     if (label === 'worktree:orphan-scan') return { entries: [{ path: '/repo', branch: 'main', isMain: true }] }
     if (label === 'worktree:record-count') return { count: 1 }
     if (label.startsWith('plan:#')) return { plan: 'p', summary: 's' }
-    if (label.startsWith('impl:#')) return { branch: 'feat/2-x', summary: 's', worktreePath: '/repo/wt/2' }
+    if (label.startsWith('impl:#')) return { branch: 'feat/2-x', summary: 's', worktreePath: '/repo/wt/2', promptToken: promptFileToken('implement') }
     if (label.startsWith('review:#')) return { state: 'ok', highestSeverity: 'none', summary: 's', worktreePath: '/repo/wt/r2' }
     if (label.startsWith('pr-create:#')) return { prNumber: PR, summary: 's', worktreePath: '/repo/wt/p2', checksStarted: true, mergeableAfterPush: 'MERGEABLE' }
     if (label.startsWith('pr-bind:#')) return { state: 'OPEN', headRefOid: SHA, headRefName: 'feat/2-x', baseRefName: 'main', isCrossRepository: false, closingIssues: [2] }

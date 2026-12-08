@@ -21,12 +21,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { stripMetaExport } from './lib/workflow-script-contract.mjs'
 import { externalChecksReply, hashPrecheckReply, signedReply, skipLabelsReply, stateVerifyReply, wrapTreeReply, toFetchForm } from './lib/signed-output.mjs'
 import { requestedNumbersOf } from './lib/declared-deps-prompt.mjs'
+import { embedPromptHashes } from '../scripts/build-workflow.mjs'
+import { PROMPTS_DIR, promptFileToken } from './lib/prompt-expand.mjs'
 import { noNote } from './lib/state-project.mjs'
 
 const SCRIPT_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'implement-issue-tree.src.js')
 const DRIVER_MARKER = ['__IMPLEMENT', 'ISSUE', 'TREE', 'DRIVER', 'START__'].join('_')
 
-const source = readFileSync(SCRIPT_PATH, 'utf8')
+const source = embedPromptHashes(readFileSync(SCRIPT_PATH, 'utf8'), PROMPTS_DIR)
 const markerIndex = source.indexOf(DRIVER_MARKER)
 if (markerIndex < 0) throw new Error(`テスト境界マーカー ${DRIVER_MARKER} が実装スクリプトに存在しない`)
 const definitionPart = source.slice(0, source.lastIndexOf('\n', markerIndex))
@@ -230,7 +232,7 @@ async function runScript({ args, leaves, cutoffAfter = Infinity, override = () =
     if (label === 'worktree:orphan-scan') return { entries: [{ path: '/repo', branch: 'main', isMain: true }] }
     if (label === 'worktree:record-count') return { count: 1 }
     if (label.startsWith('plan:#')) { inFlight.add(n); peak = Math.max(peak, inFlight.size); return { plan: 'p', summary: 's' } }
-    if (label.startsWith('impl:#')) return { branch: `feat/${n}-x`, summary: 's', worktreePath: `/repo/wt/${n}` }
+    if (label.startsWith('impl:#')) return { branch: `feat/${n}-x`, summary: 's', worktreePath: `/repo/wt/${n}`, promptToken: promptFileToken('implement') }
     if (label.startsWith('review:#')) return { state: 'ok', highestSeverity: 'none', summary: 's', worktreePath: `/repo/wt/r${n}` }
     if (label.startsWith('pr-create:#')) return { prNumber: 1000 + n, summary: 's', worktreePath: `/repo/wt/p${n}`, checksStarted: true, mergeableAfterPush: 'MERGEABLE' }
     if (label.startsWith('pr-bind:#')) return { state: 'OPEN', headRefOid: 'a'.repeat(40), headRefName: `feat/${n}-x`, baseRefName: 'main', isCrossRepository: false, closingIssues: [n] }

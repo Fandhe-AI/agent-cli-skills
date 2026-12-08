@@ -26,14 +26,14 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  stripComments, squeezeSpaces, shouldSqueezeSpace, buildArtifact, buildStage1, verifyTokenParity, runBuild, parseArgs, embedScriptHashes, SQUEEZE_REFUSAL_RULES, SRC_PATH, DIST_PATH,
+  stripComments, squeezeSpaces, shouldSqueezeSpace, buildArtifact, buildStage1, verifyTokenParity, runBuild, parseArgs, embedScriptHashes, embedPromptHashes, PROMPTS_DIR, SQUEEZE_REFUSAL_RULES, SRC_PATH, DIST_PATH,
 } from '../scripts/build-workflow.mjs'
 import { alphaVerify, mangleText } from './lib/mangle-harness.mjs'
 import { BASE_ARGS, runScript } from './lib/stub-run.mjs'
 
 const SCRIPT_PATH = fileURLToPath(new URL('../scripts/build-workflow.mjs', import.meta.url))
 // 開発ファイルは目印（スクリプトのハッシュ）を持つため、ビルダーと同じく置換してから比較する
-const readSrcEmbedded = () => embedScriptHashes(readFileSync(SRC_PATH, 'utf8'), SHIPPED_SCRIPTS)
+const readSrcEmbedded = () => embedPromptHashes(embedScriptHashes(readFileSync(SRC_PATH, 'utf8'), SHIPPED_SCRIPTS), PROMPTS_DIR)
 const REPO_ROOT = resolve(fileURLToPath(new URL('../../..', import.meta.url)))
 const TOKEN_DIFF_HELPER = fileURLToPath(new URL('../scripts/token-diff.cjs', import.meta.url))
 
@@ -1299,13 +1299,15 @@ const LEXER_SLASH_RESIDUAL = {
   '} 直後の正規表現内の /*': `${META_HEADER}function f(s, t) {\n  if (a) { b() }\n  { c() }\n  /[/*]/.test(s) && /a*/ in /]/\n  return 1\n}\n`,
 }
 
+// fixture の開発ファイルは実物の prompts/ を参照しない。空の置き場と照合させる
+const NO_PROMPTS = trackTmp(mkdtempSync(join(tmpdir(), 'build-workflow-no-prompts-')))
 const runBuilder = (srcText, extra = []) => {
   const dir = trackTmp(mkdtempSync(join(tmpdir(), 'build-workflow-parity-')))
   try {
     const src = join(dir, 'in.src.js')
     const dist = join(dir, 'out.js')
     writeFileSync(src, srcText)
-    const r = spawnSync(process.execPath, [SCRIPT_PATH, '--src', src, '--dist', dist, ...extra], { encoding: 'utf8' })
+    const r = spawnSync(process.execPath, [SCRIPT_PATH, '--src', src, '--dist', dist, '--prompts', NO_PROMPTS, ...extra], { encoding: 'utf8' })
     return { ...r, dist, written: existsSync(dist), distText: existsSync(dist) ? readFileSync(dist, 'utf8') : null }
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -1749,11 +1751,11 @@ test('ビルド時のトークン照合: 正常な開発ファイルはビルド
 
 test('buildStage1: ハッシュ埋め込み・空白除去・照合 1 を行い、runBuild の段 1 を返す', async () => {
   const text = `${META_HEADER}const x = a / 2 + " / a  +  b "\nconst re = /\`/.test(s)\n`
-  const { src, stage1 } = buildStage1(text, helperDir)
+  const { src, stage1 } = buildStage1(text, helperDir, {}, NO_PROMPTS)
   assert.equal(src, text)
   assert.equal(stage1, buildArtifact(text))
   // 照合 1 が失敗したら throw する（照合ヘルパーの差し替えは parity 引数。CLI からは渡せない）
-  assert.throws(() => buildStage1(text, helperDir, { execPath: join(helperDir, 'no-such-node') }), /トークン照合を実行できない/)
+  assert.throws(() => buildStage1(text, helperDir, { execPath: join(helperDir, 'no-such-node') }, NO_PROMPTS), /トークン照合を実行できない/)
   // 生成物の書き込みはしない（runBuild だけが書く）
   const r = runBuilder(text)
   assert.equal(r.status, 0, r.stderr)
@@ -1792,7 +1794,7 @@ const runBuildOn = (srcText, { checkOnly = false, parity = {}, mangle = {}, alph
     const srcPath = join(dir, 'in.src.js')
     const distPath = join(dir, 'out.js')
     writeFileSync(srcPath, srcText)
-    const r = runBuild({ srcPath, distPath, checkOnly, parity, mangle, alpha })
+    const r = runBuild({ srcPath, distPath, checkOnly, parity, mangle, alpha, promptsDir: NO_PROMPTS })
     return { ...r, distExists: existsSync(distPath), distText: existsSync(distPath) ? readFileSync(distPath, 'utf8') : null }
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -1939,7 +1941,7 @@ test('runBuild: --check 相当で実行ファイルが読めなければ status 
   try {
     const srcPath = join(dir, 'in.src.js')
     writeFileSync(srcPath, GOOD_SRC)
-    const r = runBuild({ srcPath, distPath: join(dir, 'missing.js'), checkOnly: true })
+    const r = runBuild({ srcPath, distPath: join(dir, 'missing.js'), checkOnly: true, promptsDir: NO_PROMPTS })
     assert.equal(r.status, 1)
     assert.match(r.stderr.join('\n'), /鮮度エラー: 実行ファイルを読めない/)
   } finally {
@@ -1999,12 +2001,12 @@ test('symlink 経由で起動しても CLI ガードを通過して --check が�
     const dist = join(dir, 'out.js')
     writeFileSync(src, GOOD_SRC)
     writeFileSync(dist, buildArtifact(GOOD_SRC))
-    const r = spawnSync(process.execPath, [link, '--check', '--src', src, '--dist', dist], { encoding: 'utf8' })
+    const r = spawnSync(process.execPath, [link, '--check', '--src', src, '--dist', dist, '--prompts', NO_PROMPTS], { encoding: 'utf8' })
     assert.equal(r.status, 0, r.stderr)
     assert.match(r.stdout, /鮮度 ok/)
     // 対照: 生成物が食い違っていれば、同じ起動の形で鮮度エラーになる（無言で成功を返す no-op ではない）
     writeFileSync(dist, `${buildArtifact(GOOD_SRC)}// stale\n`)
-    const stale = spawnSync(process.execPath, [link, '--check', '--src', src, '--dist', dist], { encoding: 'utf8' })
+    const stale = spawnSync(process.execPath, [link, '--check', '--src', src, '--dist', dist, '--prompts', NO_PROMPTS], { encoding: 'utf8' })
     assert.notEqual(stale.status, 0)
     assert.match(stale.stderr, /鮮度エラー/)
   } finally {

@@ -74,8 +74,11 @@ test('stub の入口: 誤ったトークンを返す override は promptTokenOk 
   try {
     const { result } = await runScript({ args: BASE_ARGS, scriptText: MINI(CALL), override: () => ({ plan: 'p', summary: 's', promptToken: '0'.repeat(16) }) })
     assert.equal(H.promptTokenOk(FILES, 'plan-a', result.promptToken), false)
-    const none = await runScript({ args: BASE_ARGS, scriptText: MINI(CALL), override: () => ({ plan: 'p', summary: 's' }) })
+    // トークンを欠かせる試験は promptToken: undefined を明示する。キーの無い素のオブジェクトの応答には展開で得たトークンを補う
+    const none = await runScript({ args: BASE_ARGS, scriptText: MINI(CALL), override: () => ({ plan: 'p', summary: 's', promptToken: undefined }) })
     assert.equal(H.promptTokenOk(FILES, 'plan-a', none.result.promptToken), false)
+    const filled = await runScript({ args: BASE_ARGS, scriptText: MINI(CALL), override: () => ({ plan: 'p', summary: 's' }) })
+    assert.equal(H.promptTokenOk(FILES, 'plan-a', filled.result.promptToken), true)
   } finally {
     delete process.env.IIT_TEST_PROMPTS_DIR
   }

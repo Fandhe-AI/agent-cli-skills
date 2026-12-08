@@ -11,6 +11,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { BASE_ARGS, definitionPart, driverPart, importDefinitions, runScript } from './lib/stub-run.mjs'
 import { inputSha256, makeEnvelope, nonceOf, policyPathsReply } from './lib/signed-output.mjs'
+import { expandPromptCall } from './lib/prompt-expand.mjs'
 
 const {
   addedFilesPeers, classifyAddedFiles, observeInputText, observeCommand, addedFileSeqFindingSummary, addedFilePathBlockedReason,
@@ -92,7 +93,7 @@ test('合成 finding と blocked の理由はホストの整数と固定文だ�
 test('Plan と Implement のプロンプトに連番ファイル・置き場ファイルの選び方を書く（(a) の補助）', () => {
   const item = { number: 3, title: 't', optinTests: [] }
   assert.ok(planPrompt(item).includes(addedFileNamingPolicy()))
-  assert.ok(implementPrompt(item, 'p').includes(addedFileNamingPolicy()))
+  assert.ok(expandPromptCall(implementPrompt(item, 'p')).text.includes(addedFileNamingPolicy()))
   assert.match(addedFileNamingPolicy(), /open PR の追加ファイル/)
   assert.match(addedFileNamingPolicy(), /別名で新設せず/)
   assert.match(addedFileNamingPolicy(), /gh pr list --state open --json number/, 'args.repo が無ければ -R を付けない')

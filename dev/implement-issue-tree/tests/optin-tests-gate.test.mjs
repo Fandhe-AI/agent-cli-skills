@@ -11,6 +11,7 @@ import { trackTmp } from './lib/tmp-track.mjs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { expandPromptCall } from './lib/prompt-expand.mjs'
 
 const SCRIPT_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -582,8 +583,8 @@ test('統合: 宣言なしイシューは再開後も restoreOptinFixState が n
 // ---------------------------------------------------------------------------
 
 test('implementPrompt: item.optinTests が空なら出力は無変更（R3）', () => {
-  const withEmpty = implementPrompt({ ...item, optinTests: [] }, 'plan-text')
-  const withoutField = implementPrompt({ number: 42, title: 'サンプルイシュー' }, 'plan-text')
+  const withEmpty = expandPromptCall(implementPrompt({ ...item, optinTests: [] }, 'plan-text')).text
+  const withoutField = expandPromptCall(implementPrompt({ number: 42, title: 'サンプルイシュー' }, 'plan-text')).text
   assert.equal(withEmpty, withoutField)
 })
 
@@ -602,7 +603,7 @@ test('prCreatePrompt: 宣言なし（item.optinTests: []）は出力が無変更
 })
 
 test('implementPrompt: 宣言ありでは JSON.stringify 形のコマンド・pass 偽装禁止文言・optinTestRuns 返却指示を含む', () => {
-  const p = implementPrompt({ ...item, optinTests: ['make e2e'] }, 'plan-text')
+  const p = expandPromptCall(implementPrompt({ ...item, optinTests: ['make e2e'] }, 'plan-text')).text
   assert.match(p, /"make e2e"/)
   assert.match(p, /sh -c/)
   assert.match(p, /偽装/)
@@ -659,7 +660,7 @@ test('prCreatePrompt: 期待 SHA をテスト実行前に控え、push 前に po
 test('optinTestExecutionLines: pr-create 以外の呼び出し（implement / recover / post-push fix）は従来どおり原因調査して pass を目指す', () => {
   const cmds = { ...item, optinTests: ['make e2e'] }
   for (const p of [
-    implementPrompt(cmds, 'plan-text'),
+    expandPromptCall(implementPrompt(cmds, 'plan-text')).text,
     recoverImplementPrompt(cmds, { done: '', remaining: '', broken: '' }, 'feat/42-x'),
     fixPrompt(cmds, impl, { summary: 's', unresolvedComments: [] }, true),
   ]) {

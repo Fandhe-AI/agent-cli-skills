@@ -17,6 +17,7 @@ import { trackTmp } from './lib/tmp-track.mjs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { expandPromptCall } from './lib/prompt-expand.mjs'
 
 const SCRIPT_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -382,7 +383,7 @@ test('classifyMergeExecDispatch: agentOutputMissing 省略時は既定 false（�
 const COMMITLINT_MARKERS = ['commitlint', 'scope-enum', 'scope にイシュー番号を置かない', 'Refs #']
 
 test('implementPrompt: commitlint 事前確認の指示（scope にイシュー番号を置かない）を含む', () => {
-  const prompt = implementPrompt(item, { steps: ['noop'] })
+  const prompt = expandPromptCall(implementPrompt(item, { steps: ['noop'] })).text
   for (const marker of COMMITLINT_MARKERS) {
     assert.ok(prompt.includes(marker), `implementPrompt に "${marker}" が含まれない`)
   }
@@ -398,14 +399,14 @@ test('recoverImplementPrompt: commitlint 事前確認の指示を含む', () => 
 // Review fix は隔離された別 worktree からブランチ先端を更新し、使用中のブランチは動かさずに中止する。実装側（新規・回復）が
 // コミット後に detach してブランチを外さないと、最初の fix が必ず commitFailed で終わる。
 test('implementPrompt / recoverImplementPrompt: コミット後に git checkout --detach でブランチを worktree から外す', () => {
-  for (const prompt of [implementPrompt(item, { steps: ['noop'] }), recoverImplementPrompt(item, { done: [], remaining: [], broken: [] }, 'fix/42-noop')]) {
+  for (const prompt of [expandPromptCall(implementPrompt(item, { steps: ['noop'] })).text, recoverImplementPrompt(item, { done: [], remaining: [], broken: [] }, 'fix/42-noop')]) {
     assert.match(prompt, /7\. push・PR 作成はここでは行わない。[^\n]*git checkout --detach を実行して終了する（必須/)
   }
 })
 
 // Issue #761: detach の前に追跡ファイルの未コミット変更を確かめる。amend せず追加コミット・未追跡は対象外・失敗にしない。
 test('implementPrompt / recoverImplementPrompt: detach の前に追跡ファイルの clean を確かめる', () => {
-  for (const prompt of [implementPrompt(item, { steps: ['noop'] }), recoverImplementPrompt(item, { done: [], remaining: [], broken: [] }, 'fix/42-noop')]) {
+  for (const prompt of [expandPromptCall(implementPrompt(item, { steps: ['noop'] })).text, recoverImplementPrompt(item, { done: [], remaining: [], broken: [] }, 'fix/42-noop')]) {
     const line = prompt.split('\n').find((l) => l.includes('7. push・PR 作成はここでは行わない。'))
     assert.ok(line, '手順 7 の行が無い')
     const check = line.indexOf('git status --porcelain --untracked-files=no')
@@ -437,14 +438,14 @@ test('recoverImplementPrompt: 手順 2 で checkout 後にリモート tip へ f
 test('祖先確認の省略: Recover は abort 続行時に省略して summary に書き、0b-a には入らない（#751）', () => {
   const rec = recoverImplementPrompt(item, { done: [], remaining: [], broken: [] }, 'fix/42-noop')
   assert.match(rec, /返却前（リモートに branch があるとき）git merge-base --is-ancestor [^。]*偽なら merge で取り込み直す（abort して続行した場合は確認を省略し、その旨を summary に書く）。/)
-  const p = implementPrompt(item, { steps: ['noop'] })
+  const p = expandPromptCall(implementPrompt(item, { steps: ['noop'] })).text
   const sec = p.slice(p.indexOf('0b-a.'), p.indexOf('0b-b.'))
   assert.ok(!sec.includes('確認を省略'), '0b-a に省略条件が入っている')
   assert.ok(sec.includes('成功後は git merge-base --is-ancestor'), '0b-a の成功後の祖先確認が消えている')
 })
 
 test('implementPrompt: 0b-a にも push 済みコミットの書き換え禁止が入る', () => {
-  const prompt = implementPrompt(item, 'plan')
+  const prompt = expandPromptCall(implementPrompt(item, 'plan')).text
   const i = prompt.indexOf('0b-a.')
   const j = prompt.indexOf('0b-b.')
   assert.match(prompt.slice(i, j), /rebase・commit --amend・reset・squash で書き換えない/)
@@ -458,7 +459,7 @@ test('recoverImplementPrompt: 書き換え禁止が規約より優先される',
 })
 
 test('implementPrompt: 0b-a で既存 open PR のブランチ取得後にリモート tip へ ff-only 追従する', () => {
-  const prompt = implementPrompt(item, { steps: ['noop'] })
+  const prompt = expandPromptCall(implementPrompt(item, { steps: ['noop'] })).text
   const idx0ba = prompt.indexOf('0b-a.')
   const ffIdx = prompt.indexOf('git merge --ff-only "refs/remotes/origin/<branch>"')
   const idx0bb = prompt.indexOf('0b-b.')
@@ -474,7 +475,7 @@ test('implementPrompt: 0b-a で既存 open PR のブランチ取得後にリモ�
 })
 
 test('implementPrompt: 0b-a は分岐取り込みのコンフリクトを commit --no-edit で確定し、引数つきで祖先確認する', () => {
-  const prompt = implementPrompt(item, { steps: ['noop'] })
+  const prompt = expandPromptCall(implementPrompt(item, { steps: ['noop'] })).text
   const sec = prompt.slice(prompt.indexOf('0b-a.'), prompt.indexOf('0b-b.'))
   assert.match(sec, /git add[^。]*git commit --no-edit/)
   assert.ok(sec.includes('MERGE_HEAD'), 'MERGE_HEAD を残さない指示がない')
