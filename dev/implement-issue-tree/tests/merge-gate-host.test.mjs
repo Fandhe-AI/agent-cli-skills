@@ -225,6 +225,15 @@ test('orgWorkflows: 形式不正の宣言は起動時に throw する', async ()
   }
 })
 
+test('externalChecks: 文字列要素は agent を呼ばず起動時に throw する', async () => {
+  for (const bad of [['sonarcloud'], [{ app: 'x', context: 'y' }, 'x']]) {
+    let calls = 0
+    const override = () => { calls++; return undefined }
+    await assert.rejects(() => runScript({ args: { ...ARGS, externalChecks: bad }, override }), /externalChecks/)
+    assert.equal(calls, 0)
+  }
+})
+
 // --- 集約チェックの宣言（args.aggregateChecks。Issue #1120）---
 const AGG = [
   { name: 'ci-complete', path: '.github/workflows/ci.yml', sha: 'e1'.repeat(20) },

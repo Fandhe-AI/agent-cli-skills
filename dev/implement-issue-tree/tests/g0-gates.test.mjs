@@ -137,9 +137,15 @@ test('parseExternalChecks: 同一 slug の分割宣言は contexts を統合す�
   )
 })
 
-test('parseExternalChecks: 旧形式（slug のみ）は contexts: [] の fail-closed 入力として受理する', () => {
+test('parseExternalChecks: 文字列要素は throw する（混在も同じ）', () => {
+  assert.throws(() => parseExternalChecks(['example-app']), /要素は \{"app"/)
+  assert.throws(() => parseExternalChecks([{ app: 'x', context: 'y' }, 'x']), /要素は \{"app"/)
+})
+
+test('parseExternalChecks: context 未宣言は contexts: [] の fail-closed 入力として残る', () => {
   // contexts: [] は externalChecksContextsConfirmed を満たさず、クライアント側自動マージを開かない。
-  assert.deepEqual(parseExternalChecks(['example-app']), [{ app: 'example-app', contexts: [] }])
+  assert.deepEqual(parseExternalChecks([{ app: 'example-app' }]), [{ app: 'example-app', contexts: [] }])
+  assert.deepEqual(parseExternalChecks([{ app: 'example-app', contexts: [] }]), [{ app: 'example-app', contexts: [] }])
 })
 
 test('parseExternalChecks: 形式不正はフォールバックせず throw する（fail-closed）', () => {
@@ -160,9 +166,9 @@ test('parseExternalChecks: 形式不正はフォールバックせず throw す�
   // contexts が文字列配列でない
   assert.throws(() => parseExternalChecks([{ app: 'example-app', contexts: 'a' }]), /文字列配列/)
   // 要素の型不正
-  assert.throws(() => parseExternalChecks([42]), /旧形式の slug 文字列/)
+  assert.throws(() => parseExternalChecks([42]), /要素は \{"app"/)
   // 要素数上限（fail-closed の DoS ガード）
-  assert.throws(() => parseExternalChecks(Array.from({ length: 11 }, (_, i) => `app-${i}`)), /要素数が多すぎる/)
+  assert.throws(() => parseExternalChecks(Array.from({ length: 11 }, (_, i) => ({ app: `app-${i}`, context: 'c' }))), /要素数が多すぎる/)
 })
 
 // ---------------------------------------------------------------------------

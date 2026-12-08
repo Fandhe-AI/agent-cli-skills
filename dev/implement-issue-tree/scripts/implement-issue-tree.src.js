@@ -492,7 +492,7 @@ const concurrency = (() => {
   const p = Number(argOf('parallel'))
   return isInt(p) && p >= 1 && p <= 8 ? p : 3
 })()
-// 外部チェック App の明示入力（Issue #147）。観測は fail-open のため人間の明示値のみ確定情報。 undefined → 確定不能 / [] → 「なし」確定 / {"app", "context"|"contexts"} → G0 で完全一致照合 / 旧形式 slug のみ → 監視のみで自動マージ fail-closed 停止。形式不正は throw。正規化結果は { app, contexts: <string[]> } の配列（旧形式は contexts: []）。
+// 外部チェック App の明示入力（Issue #147）。観測は fail-open のため人間の明示値のみ確定情報。 undefined → 確定不能 / [] → 「なし」確定 / {"app", "context"|"contexts"} → G0 で完全一致照合 / context・contexts が無い要素は contexts: []（自動マージ fail-closed）。文字列要素・形式不正は throw。正規化結果は { app, contexts: <string[]> } の配列。
 const EXTERNAL_CHECK_APP_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,38}$/
 // required status check の context の受理形式。GitHub に文字種契約がないため、制御文字と前後空白（G0 照合の恒久不一致）のみ拒否。シェル・jq への安全性は shellSingleQuote + jq --arg の値渡しで埋め込み側が保証する。
 const EXTERNAL_CHECK_CONTEXT_RE = /^(?=.{1,255}$)\P{Cc}+$/u
@@ -511,10 +511,7 @@ function parseExternalChecks(raw) {
   for (const v of raw) {
     let slug
     const contexts = []
-    if (isStr(v)) {
-      // 旧形式（slug のみ）。contexts: [] のまま正規化し、自動マージ前提を満たさない fail-closed 入力とする。
-      slug = v
-    } else if (v && typeof v === 'object' && !Array.isArray(v)) {
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
       slug = v.app
       // context / contexts の同時指定はどちらが正か判別できないため fail-closed で拒否する。
       if (v.context !== undefined && v.contexts !== undefined) {
@@ -534,7 +531,7 @@ function parseExternalChecks(raw) {
         if (!contexts.includes(c)) contexts.push(c)
       }
     } else {
-      throw new Error('args.externalChecks の要素は {"app": "<slug>", "context": "<required check context>"} 形式（旧形式の slug 文字列も可）で指定すること')
+      throw new Error('args.externalChecks の要素は {"app": "<slug>", "context": "<required check context>"} 形式で指定すること')
     }
     // slug 形式のみ受理。プロンプトへ埋め込む値のため、自然言語の命令文が通らないことを構造的に保証する。
     if (!isStr(slug) || !EXTERNAL_CHECK_APP_SLUG_RE.test(slug)) {
@@ -7194,7 +7191,7 @@ const expectedRepo = repoArg
 // 外部チェック構成の確定（Issue #147）。観測は完全性を保証しないため、明示入力がない限り常に確定不能とする。監視・待機・レポートは slug 配列、G0 の context 照合はエントリ配列を使う。
 const externalCheckApps = externalChecksInput?.map((e) => e.app) ?? observedCheckApps
 const externalChecksConfirmed = externalChecksInput !== undefined
-// 宣言 App 全件が信頼済み required check context を持つか（クライアント側マージの追加前提。 [] は空充足で true。旧形式 slug のみが 1 件でもあれば false で新規マージ経路は開かない）。
+// 宣言 App 全件が信頼済み required check context を持つか（クライアント側マージの追加前提。 [] は空充足で true。context 未宣言の App が 1 件でもあれば false で新規マージ経路は開かない）。
 const externalChecksContextsConfirmed =
   externalChecksInput !== undefined && externalChecksInput.every((e) => e.contexts.length > 0)
 // merge-exec へ渡す確定エントリ（観測フォールバックは contexts なしの参考値。未確定ランでは allowMerge=false に固定されるため context が G0 照合に使われることはない）。
@@ -7207,7 +7204,7 @@ const EXTERNAL_CHECKS_UNCONFIRMED_REASON =
   + `（直近 3 件の merged PR による観測結果は参考値: ${observedAppsNote}。観測は取りこぼしうるため、検出の有無いずれも構成の確定情報にはならない）。args に外部チェックを明示して再実行すること（例: {"parent": ${parent}, "externalChecks": [{"app": "sonarcloud", "context": "SonarCloud Code Analysis"}]}。外部チェックを使用しないリポジトリでは {"parent": ${parent}, "externalChecks": []}）`
 // 信頼済み context 未宣言時の停止理由・再実行手順。externalChecks は確定済み（監視・待機は動作）だが G0 の組照合に必要な宣言が欠けるため、クライアント側の新規マージだけを fail-closed で止める。
 const EXTERNAL_CHECKS_CONTEXT_UNCONFIRMED_REASON =
-  '外部チェック App の信頼済み check context が args.externalChecks で宣言されていないため自動マージを停止した（slug のみの旧形式は fail-closed。同じ GitHub App が複数の check-run context を生成し得るため、App ID だけの照合では対象レビュー用チェックとは別の無関係な context の required 化でも G0 を通過してしまう）'
+  '外部チェック App の信頼済み check context が args.externalChecks で宣言されていないため自動マージを停止した（context 未宣言は fail-closed。同じ GitHub App が複数の check-run context を生成し得るため、App ID だけの照合では対象レビュー用チェックとは別の無関係な context の required 化でも G0 を通過してしまう）'
   + `。args.externalChecks を {"app": "<slug>", "context": "<required status check の context>"} 形式で宣言して再実行すること（例: {"parent": ${parent}, "externalChecks": [{"app": "sonarcloud", "context": "SonarCloud Code Analysis"}]}）`
 if (externalChecksInput !== undefined) {
   log(
@@ -9099,7 +9096,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
     if (recoveryOnly) {
       const recoveryOnlyCauses = [
         ...(!externalChecksConfirmed ? ['外部チェック構成が未確定'] : []),
-        ...(externalChecksConfirmed && !externalChecksContextsConfirmed ? ['外部チェック App の信頼済み check context が未宣言（slug のみの旧形式）'] : []),
+        ...(externalChecksConfirmed && !externalChecksContextsConfirmed ? ['外部チェック App の信頼済み check context が未宣言'] : []),
         ...(!autoMergeEnabled ? ['自動マージが無効（args.autoMerge が true でない）'] : []),
       ].join('・')
       logItem(item, `${recoveryOnlyCauses}のため新規マージは行わない。PR がマージ済みの場合のクローズ回復のみ試行する`)
