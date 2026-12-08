@@ -145,7 +145,8 @@ test("SKILL.md: 無人実行の区分（自動で行う操作と止めて報告�
   const merge = section(skillMd, "### Step 5: マージ判定");
   assert.match(merge, /本スキルが作った修正 PR であること/);
   assert.match(merge, /差分に Step 4 の変更/);
-  assert.match(merge, /success と数えない/);
+  assert.match(merge, /必須チェックが 1 件以上あり/);
+  assert.match(merge, /必須チェックが設定されていないリポ・取得に失敗したときは/);
   assert.match(merge, /--match-head-commit "\$\{judged_sha\}"/);
 
   // 旧来の「同じセッションでの承認」を前提にした文言が残っていない。
