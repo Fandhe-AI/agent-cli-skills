@@ -936,7 +936,7 @@ for (const bash of availableBashes()) {
   }
 
   // ---- 集約 gate が代表する context の宣言（--covered-checks。Issue #1126）----
-  // 構成は ai-review-multi.yml に合わせる: required は gate（ai-review / ai-review-gate）だけで、同じ suite に codex・antigravity（gate の needs）と local-llm（gate の外・赤もありうる）が入る
+  // 構成は ai-review-multi.yml に合わせる: required は gate（ai-review / ai-review-gate）だけで、同じ suite に codex・antigravity（gate の needs）と local-llm（gate の needs の外。gate のステップが結果を読む。check-run 自体は赤もありうる）が入る
   const GATE = 'ai-review / ai-review-gate'
   const COV_DECL = [{ gate: { app: 'github-actions', context: GATE }, covers: ['ai-review / codex / *', 'ai-review / antigravity / *', 'ai-review / local-llm / *'] }]
   const covArg = J(COV_DECL)
@@ -955,7 +955,7 @@ for (const bash of availableBashes()) {
     r['check-runs'] = ok([{ check_runs: runs }])
     r['apps-github-actions'] = ok({ id: CI_APP })
     r['graphql-agg-trees'] = covTrees()
-    // gate の外の local-llm が pending なので gh pr checks は終了コード 8
+    // gate が代表する local-llm の check-run が pending なので gh pr checks は終了コード 8
     r.prchecks = { out: J(covChecks()), exit: 8 }
     return r
   }
@@ -982,7 +982,7 @@ for (const bash of availableBashes()) {
     assert.ok(!r.stdout.includes('local-llm') && !r.stderr.includes('local-llm'), 'チェック名を出さない')
   })
 
-  t('cov: gate の外の local-llm が failure（終了コード 0）でも ok', async () => {
+  t('cov: gate が代表する local-llm の check-run が failure（終了コード 0）でも ok', async () => {
     const routes = covHappy(covRuns().map((c) => (c.name === COV_SIBLINGS[4] ? { ...c, status: 'completed', conclusion: 'failure' } : c)))
     routes.prchecks = ok(covChecks({ [COV_SIBLINGS[4]]: 'FAILURE' }))
     const { r } = await execute(bash, routes, { args: covArgs() })

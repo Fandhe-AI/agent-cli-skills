@@ -141,8 +141,12 @@ workflow のジョブは、変更内容によっては起動しない。required
 
 本リポジトリの ai-review は `Fandhe-AI/actions` の `ai-review-multi.yml`（`@latest`）を呼ぶ。codex と
 antigravity が provider 専用の self-hosted ランナーでレビューし、集約ジョブ `ai-review / ai-review-gate`
-が両方の成功を `needs` で集約する。local LLM（`ai-review / local-llm / *`）は gate の外の参考レビューで、
-結果はマージ条件にしない。self-hosted の例外（review ジョブに閉じる）の適用条件は
+が両方の成功を `needs` で集約する。local LLM（`ai-review / local-llm / *`）の結果も gate の判定に含まれる:
+gate を落とすのは、local LLM が最後まで完走して P0/P1（ブロック対象）の指摘を出したときだけで、時間切れ・接続不可・
+未完了・失敗・取り消し・skipped・`local-llm: false`・結果が読めない・codex と antigravity の終了後 30 分以内に結果が出ない
+場合は「未実施」として通す（30 分を過ぎてから出た P0/P1 は止めない）。local-llm は gate の `needs` に入れず、gate の
+ステップが同じ run の local LLM の結果を最大 30 分ポーリングで読む（`Fandhe-AI/actions#512`。オーナー決定 2026-12-08）。
+self-hosted の例外（review ジョブに閉じる）の適用条件は
 [Fandhe-AI/actions `ai-review/docs/runner-exception.md`](https://github.com/Fandhe-AI/actions/blob/main/ai-review/docs/runner-exception.md)
 を正とし、ここには書き写さない。
 
@@ -160,8 +164,9 @@ antigravity が provider 専用の self-hosted ランナーでレビューし、
   いないとき。どれかを満たさなければ従来どおり辞退する（fail-closed）。宣言の無い実行と、`coveredChecks`
   を持たない版の implement-issue-tree でも止まる（スキルは `update-external.yml` の「エージェントスキルを
   最新に更新」PR で入る）。
-- 除外の根拠は人の判断: gate が `needs` で代表するのは codex・antigravity で、local LLM は gate の外のため
-  マージ条件にしない。gate の `needs` の中身は呼び出し先（`ai-review-multi.yml@latest`）の版で変わり、G0 は
+- 除外の根拠は人の判断: gate が `needs` で代表するのは codex・antigravity で、local LLM の結果は gate のステップが
+  同じ run からポーリングで読んで判定に含める（`needs` には入れない）ため、local LLM の check-run 自体は gate が代表する。
+  gate の `needs` の中身・ポーリングの扱いは呼び出し先（`ai-review-multi.yml@latest`）の版で変わり、G0 は
   検出できない（残るリスクは `args-reference.md` の `coveredChecks` の R1・R2・R6）。その変更は
   `Fandhe-AI/actions` 側のレビューと `multi-gate.test.mjs` で扱う。
 
