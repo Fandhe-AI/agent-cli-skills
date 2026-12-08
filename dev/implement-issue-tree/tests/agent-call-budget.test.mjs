@@ -22,7 +22,7 @@ import { stripMetaExport } from './lib/workflow-script-contract.mjs'
 import { externalChecksReply, hashPrecheckReply, signedReply, skipLabelsReply, stateVerifyReply, wrapTreeReply, toFetchForm } from './lib/signed-output.mjs'
 import { requestedNumbersOf } from './lib/declared-deps-prompt.mjs'
 import { embedPromptHashes } from '../scripts/build-workflow.mjs'
-import { PROMPTS_DIR, promptFileToken } from './lib/prompt-expand.mjs'
+import { PROMPTS_DIR, promptFileToken, expandPromptCall, withPromptToken } from './lib/prompt-expand.mjs'
 import { noNote } from './lib/state-project.mjs'
 
 const SCRIPT_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'implement-issue-tree.src.js')
@@ -240,11 +240,12 @@ async function runScript({ args, leaves, cutoffAfter = Infinity, override = () =
     if (label.startsWith('state:')) return { ok: true }
     return null
   }
-  const agent = async (prompt, opts) => {
+  const agent = async (rawPrompt, opts) => {
+    const { text: prompt, token } = expandPromptCall(rawPrompt)
     calls.push({ prompt, opts })
     await Promise.resolve()
     if (calls.length > cutoffAfter) return null
-    return handler(prompt, opts)
+    return withPromptToken(handler(prompt, opts), token)
   }
   // constAgent: agent を再束縛できない実行環境（const 宣言）を模す。差し替えは TypeError になり enforced: false へ倒れる。
   const fn = constAgent

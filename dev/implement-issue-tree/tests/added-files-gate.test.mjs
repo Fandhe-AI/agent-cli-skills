@@ -92,7 +92,7 @@ test('合成 finding と blocked の理由はホストの整数と固定文だ�
 
 test('Plan と Implement のプロンプトに連番ファイル・置き場ファイルの選び方を書く（(a) の補助）', () => {
   const item = { number: 3, title: 't', optinTests: [] }
-  assert.ok(planPrompt(item).includes(addedFileNamingPolicy()))
+  assert.ok(expandPromptCall(planPrompt(item)).text.includes(addedFileNamingPolicy()))
   assert.ok(expandPromptCall(implementPrompt(item, 'p')).text.includes(addedFileNamingPolicy()))
   assert.match(addedFileNamingPolicy(), /open PR の追加ファイル/)
   assert.match(addedFileNamingPolicy(), /別名で新設せず/)

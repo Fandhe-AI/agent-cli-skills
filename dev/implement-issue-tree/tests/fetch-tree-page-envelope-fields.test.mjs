@@ -63,7 +63,7 @@ test('スキーマ: payload は 7 欄・全欄必須・additionalProperties: fal
   assert.deepEqual([...p.required].sort(), FIELDS)
   assert.equal(p.additionalProperties, false)
   for (const k of ['pages', 'dir', 'tsvSha256', 'repo']) assert.equal(k in p.properties, false, k)
-  assert.deepEqual(Object.keys(TREE_FETCH_SCHEMA.properties).sort(), ['envelopeJson', 'failure', 'nodes'])
+  assert.deepEqual(Object.keys(TREE_FETCH_SCHEMA.properties).sort(), ['envelopeJson', 'failure', 'nodes', 'promptToken'])
   assert.deepEqual(TREE_FETCH_SCHEMA.required, ['nodes', 'envelopeJson'])
 })
 

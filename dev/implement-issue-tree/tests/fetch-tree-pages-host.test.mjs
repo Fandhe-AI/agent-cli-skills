@@ -358,21 +358,25 @@ test('page >= 1 のプロンプトは兄弟のタスク ID の突き合わせを
   const all = taskTree()
   const parts = chunk(all, 2)
   const { calls } = await run({ all, leaves: TASK_LEAVES })
-  const pagePrompts = calls.filter((c) => isPage(c.opts.label)).map((c) => c.prompt)
-  assert.equal(pagePrompts.length, 3)
+  const pageCalls = calls.filter((c) => isPage(c.opts.label))
+  assert.equal(pageCalls.length, 3)
   const MATCH = '兄弟のタイトル先頭のタスク ID と突き合わせ'
-  for (const p of pagePrompts) {
-    assert.ok(!p.includes(MATCH), 'ページ読みに突き合わせ指示が残っている')
-    assert.ok(!p.includes('1 つ戻した ID の兄弟'))
-    assert.ok(p.includes('タスク ID による兄弟参照は扱わない（ホストが全ノードで解決する）'))
+  // 手順は 1 つのファイルで、突き合わせ指示は「値 page が 0 のとき:」の行にだけある。値 page が 1 以上の呼び出しはその行に従わない
+  const matchLines = (text) => text.split('\n').filter((l) => l.includes(MATCH) || l.includes('1 つ戻した ID の兄弟'))
+  for (const c of pageCalls) {
+    assert.match(c.rawPrompt, /==== \{\{page\}\} ====\n[1-9][0-9]*\n==== \{\{\/page\}\} ====/, 'ページ読みの値 page は 1 以上')
+    assert.ok(matchLines(c.prompt).every((l) => l.startsWith('   値 page が 0 のとき:')), '突き合わせ指示は page 0 の節にだけある')
+    assert.ok(c.prompt.includes('値 page が 1 以上のとき: タスク ID による兄弟参照は扱わない（ホストが全ノードで解決する）'))
   }
   assert.equal(parts.length, 3)
-  // 単一ページ: 同じ手順 4 に突き合わせ指示が残る
+  // 単一ページ: 値 page が 0 で、同じ手順 4 に突き合わせ指示が残る
   const single = await runScript({ args: BASE_ARGS, leaves: TASK_LEAVES, override: (label) => (label === 'plan:issue-tree' ? { nodes: all } : undefined) })
-  const main = single.calls.find((c) => c.opts.label === 'plan:issue-tree').prompt
+  const mainCall = single.calls.find((c) => c.opts.label === 'plan:issue-tree')
+  assert.match(mainCall.rawPrompt, /==== \{\{page\}\} ====\n0\n==== \{\{\/page\}\} ====/)
+  const main = mainCall.prompt
   assert.ok(main.includes(MATCH))
   assert.ok(main.includes('1 つ戻した ID の兄弟'))
-  assert.ok(!main.includes('ホストが全ノードで解決する'))
+  assert.match(main, /値 page が 0 のとき: 受け入れ条件/)
 })
 
 // ID 付きの兄弟が上限（100 件）を超える親は兄弟の表を作らない。ページ経路ではその親のページ跨ぎの参照を解決できる者がいないため停止する。

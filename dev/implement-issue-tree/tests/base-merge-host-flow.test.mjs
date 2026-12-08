@@ -20,7 +20,7 @@ import { stripMetaExport } from './lib/workflow-script-contract.mjs'
 import { externalChecksReply, hashPrecheckReply, stateVerifyReply, wrapTreeReply } from './lib/signed-output.mjs'
 import { requestedNumbersOf } from './lib/declared-deps-prompt.mjs'
 import { embedPromptHashes } from '../scripts/build-workflow.mjs'
-import { PROMPTS_DIR, promptFileToken, withPromptToken } from './lib/prompt-expand.mjs'
+import { PROMPTS_DIR, promptFileToken, withPromptToken, expandPromptCall } from './lib/prompt-expand.mjs'
 
 const SCRIPT_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'implement-issue-tree.src.js')
 const rawSource = embedPromptHashes(readFileSync(SCRIPT_PATH, 'utf8'), PROMPTS_DIR)
@@ -81,12 +81,13 @@ async function run(baseMergeReply, { monitorReply = () => ({ state: 'conflicting
     if (label.startsWith('state:')) return { ok: true }
     return null
   }
-  const agent = async (prompt, opts) => {
+  const agent = async (rawPrompt, opts) => {
+    const { text: prompt, token } = expandPromptCall(rawPrompt)
     calls.push({ prompt, opts })
     await Promise.resolve()
     const v = handler(prompt, opts)
     if (v instanceof Error) throw v
-    return v
+    return withPromptToken(v, token)
   }
   const result = await new AsyncFunction('args', 'agent', 'log', 'phase', scriptBody)(args, agent, (m) => { logs.push(m) }, () => {})
   return { result, calls, logs }

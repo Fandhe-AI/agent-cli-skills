@@ -13,6 +13,7 @@
 // 読み込み方式は他の回帰テストと同一: 駆動部マーカーより上（定義部）だけを一時ファイルへ切り出して
 // import する。agent() / log() はグローバル注入前提のため、スタブを globalThis に置いて呼ぶ。
 import { test } from 'node:test'
+import { expandPromptCall } from './lib/prompt-expand.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { trackTmp } from './lib/tmp-track.mjs'
@@ -129,7 +130,7 @@ test('#591: COMMON・MERGE_CONTEXT_COMMON・BASE_MERGE_CONTEXT_COMMON はいず�
 })
 
 test('#591: planPrompt は共通規則を含み、origin/<base> は git show / ls-tree / diff / log で読むよう明記する（base を直書きしない）', () => {
-  const out = planPrompt({ number: 591, title: 't' })
+  const out = expandPromptCall(planPrompt({ number: 591, title: 't' })).text
   assert.ok(out.includes(TEMP_FILE_POLICY))
   assert.match(out, /git show origin\/develop:<path>/)
   assert.match(out, /git ls-tree/)

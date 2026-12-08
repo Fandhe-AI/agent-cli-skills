@@ -74,11 +74,13 @@ const {
   MERGE_EXEC_VALID_REASONS,
   implementPrompt,
   fixPrompt,
-  recoverImplementPrompt,
+  recoverImplementPrompt: recoverImplementPromptRaw,
   monitorPrompt,
   mergeVerifyPrompt,
   FIX_SCHEMA,
 } = mod
+// 取得の呼び出し文を prompts/recover-implement.md の本文へ展開した文面
+const recoverImplementPrompt = (...a) => expandPromptCall(recoverImplementPromptRaw(...a)).text
 
 // mergeExecutePrompt へ渡す最小フィクスチャ（プロンプトは番号のみを参照する）。
 const item = { number: 42 }

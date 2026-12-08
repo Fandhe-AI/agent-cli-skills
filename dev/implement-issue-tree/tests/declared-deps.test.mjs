@@ -8,6 +8,19 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { trackTmp } from './lib/tmp-track.mjs'
+import { expandPromptCall, withPromptToken, PROMPTS_DIR } from './lib/prompt-expand.mjs'
+import { embedPromptHashes } from '../scripts/build-workflow.mjs'
+
+// 代入された偽 agent を、取得の呼び出し文の展開と読了トークンの付与で包む（実エージェントが取得コマンドの出力を読んでトークンを返す挙動の代わり）
+let rawAgent
+Object.defineProperty(globalThis, 'agent', {
+  configurable: true,
+  get: () => (rawAgent === undefined ? undefined : async (raw, opts) => {
+    const { text, token } = expandPromptCall(raw)
+    return withPromptToken(await rawAgent(text, opts), token)
+  }),
+  set: (fn) => { rawAgent = fn },
+})
 import { DECLARED_DEPS_SH, requestedNumbersOf } from './lib/declared-deps-prompt.mjs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
@@ -19,7 +32,7 @@ const SCRIPT_PATH = join(
 )
 const DRIVER_MARKER = '__IMPLEMENT_ISSUE_TREE_DRIVER_START__'
 
-const source = readFileSync(SCRIPT_PATH, 'utf8')
+const source = embedPromptHashes(readFileSync(SCRIPT_PATH, 'utf8'), PROMPTS_DIR)
 const markerIndex = source.indexOf(DRIVER_MARKER)
 if (markerIndex < 0) {
   throw new Error(`テスト境界マーカー ${DRIVER_MARKER} が実装スクリプトに存在しない`)
@@ -57,7 +70,7 @@ const {
   DECLARED_DEPS_MAX_PER_NODE,
   DECLARED_DEPS_TABLE_MAX,
   declaredDepsChecksum,
-  declaredDepsPrompt,
+  declaredDepsPrompt: declaredDepsPromptRaw,
   collectDeclaredDeps,
   mergeDeclaredDeps,
   DECLARED_DEPS_CONCURRENCY,
@@ -73,6 +86,8 @@ const {
   siblingTaskTableFor,
   SIBLING_TASK_IDS_MAX_PER_PARENT,
 } = await import(pathToFileURL(slicePath).href)
+// 取得の呼び出し文を prompts/declared-deps.md の本文へ展開した文面（否定の検査が呼び出し文だけを見て素通りしないように）
+const declaredDepsPrompt = (...a) => expandPromptCall(declaredDepsPromptRaw(...a)).text
 
 // フィルタ本体は scripts/lib/declared-deps-lib.sh にあり、scripts/declared-deps.sh --print-filter が出す（ネットワークを使わない）。
 // プロンプトのコマンドが gh api --jq へ渡すのと同じ文字列（{number, deps} に sig を足した完全な形）を、ローカルの jq で本文に流す。
@@ -857,7 +872,7 @@ test('declaredDepsPrompt は兄弟の表を埋め込んだフィルタを使い�
 test('駆動部はタイトルから兄弟の表を作って抽出へ渡す (#657)', () => {
   assert.ok(driverPart.includes('const siblingTasks = buildSiblingTaskTable(tree.nodes)'))
   assert.ok(driverPart.includes('await extractDeclaredDeps(chunks, undefined, (pending) => siblingTaskTableFor(pending, siblingTasks))'))
-  assert.match(definitionPart, /前の工程（TASK-x-y）の結果を踏まえている/, 'Tree エージェントの手順 4 にも書く')
+  assert.match(readFileSync(join(PROMPTS_DIR, 'tree-fetch.md'), 'utf8'), /前の工程（TASK-x-y）の結果を踏まえている/, 'Tree エージェントの手順 4（prompts/tree-fetch.md）にも書く')
 })
 
 // Issue #716: Claude Code はツール入力中の \uXXXX を実行前に文字へ変換する。フィルタやプロンプトに
