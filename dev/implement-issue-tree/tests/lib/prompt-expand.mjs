@@ -50,6 +50,7 @@ export function expandPromptCall(text, { promptsDir = process.env.IIT_TEST_PROMP
 
 /** 素のオブジェクトの応答に、展開で得たトークンを足す（promptToken を自分のキーに持つ応答は触らない。欠かせる・誤らせる試験は promptToken: undefined などを明示する） */
 export function withPromptToken(reply, token) {
+  if (token && typeof reply?.then === 'function') return reply.then((r) => withPromptToken(r, token))
   return token && reply && typeof reply === 'object' && !Array.isArray(reply) && !Object.hasOwn(reply, 'promptToken') ? { ...reply, promptToken: token } : reply
 }
 

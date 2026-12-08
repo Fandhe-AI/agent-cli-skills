@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { noNote } from './lib/state-project.mjs'
+import { expandPromptCall } from './lib/prompt-expand.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SCRIPT_PATH = join(HERE, '..', 'scripts', 'implement-issue-tree.src.js')
@@ -513,7 +514,7 @@ test('mergeVerifyPrompt は headRefName・baseRefName・closingIssuesReferences 
 })
 
 test('monitorPrompt 手順 1 は PR 照合不一致で MERGED でも ready にせず blocked / unbound を返させる', () => {
-  const p = monitorPrompt({ number: 365 }, { prNumber: 1366, branch: 'feat/365-bar' }, [], true, false)
+  const p = expandPromptCall(monitorPrompt({ number: 365 }, { prNumber: 1366, branch: 'feat/365-bar' }, [], true, false)).text
   // #603 第 2 弾: 手順 1 の gh pr view は observe-pr.sh --mode pr へ移った（取得項目 headRefName・baseRefName・
   // closingIssuesReferences・isCrossRepository の照合は observe-pr.test.mjs の 'pr:' テスト群が bound として固定する）
   const step1 = p.slice(p.indexOf('\n1. ') + 1, p.indexOf('\n1c. '))
@@ -982,7 +983,7 @@ test('駆動部: monitor の PR 照合不成立（blockedReason: unbound）は�
 // "unrecoverable" だけを挙げていると、monitor はそちらに従って unbound を返さず、ホスト側の
 // unbound 経路（状態を書き換えない state-unverified の blocked）が動かない。
 test('monitorPrompt: blockedReason の値を列挙する文面（手順 7・返却）は "unbound" を手順 1 の照合不成立に限って明示する', () => {
-  const p = monitorPrompt({ number: 365 }, { prNumber: 1366, branch: 'feat/365-bar' }, [], true, false)
+  const p = expandPromptCall(monitorPrompt({ number: 365 }, { prNumber: 1366, branch: 'feat/365-bar' }, [], true, false)).text
   const lines = p.split('\n')
   const step7 = lines.find((l) => l.startsWith('7. '))
   const ret = lines.find((l) => l.startsWith('返却: '))

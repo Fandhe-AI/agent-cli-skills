@@ -11,6 +11,7 @@ import { trackTmp } from './lib/tmp-track.mjs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { expandPromptCall } from './lib/prompt-expand.mjs'
 
 const SCRIPT_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -67,20 +68,21 @@ test('MONITOR_NO_REBUTTAL_POLICY: P0/P1 の対応案を修正案に限り反論�
 })
 
 test('monitorPrompt: 外部チェックなし・外部 App あり双方で固定文を含み、example-app を宣言しても催促の手順を出さない', () => {
-  const none = m.monitorPrompt(item, impl, [], true, false)
+  const none = expandPromptCall(m.monitorPrompt(item, impl, [], true, false)).text
   assert.ok(none.includes(m.MONITOR_NO_REBUTTAL_POLICY))
-  const sonar = m.monitorPrompt(item, impl, ['sonarcloud'], true, false)
+  const sonar = expandPromptCall(m.monitorPrompt(item, impl, ['sonarcloud'], true, false)).text
   assert.ok(sonar.includes(m.MONITOR_NO_REBUTTAL_POLICY))
   assert.ok(!/@[a-z0-9-]+ review/.test(sonar))
   // 固定文は既存の権限境界行の直後にある
   const boundaryAt = sonar.indexOf('権限境界: 本エージェントはマージ・クローズの実行権限を持たない')
   assert.ok(boundaryAt >= 0 && sonar.indexOf(m.MONITOR_NO_REBUTTAL_POLICY) > boundaryAt)
   // example-app も他の App と同じ起動確認の経路で、レビュー到着の待機・レビュー起動のコメントでの催促は出さない
-  const exampleApp = m.monitorPrompt(item, impl, ['example-app'], true, false)
+  const exampleApp = expandPromptCall(m.monitorPrompt(item, impl, ['example-app'], true, false)).text
   assert.ok(exampleApp.includes(m.MONITOR_NO_REBUTTAL_POLICY))
   assert.ok(!/@[a-z0-9-]+ review/.test(exampleApp))
   assert.ok(!exampleApp.includes('--until review'))
-  assert.ok(exampleApp.includes('4x. 外部チェック（example-app）が HEAD sha に対して実際に起動していること'))
+  assert.ok(exampleApp.includes('外部チェック（example-app）が HEAD sha に対して実際に起動していること'))
+  assert.ok(/^   - example-app: bash .*--mode reviews --pr \d+ --slug example-app/m.test(exampleApp), 'App ごとの起動確認コマンドがある')
 })
 
 test('fixPrompt(push): 返信・resolve は reply-resolve.sh の 1 コマンドだけで、自由な返信コマンドを指示しない（Issue #759）', () => {
