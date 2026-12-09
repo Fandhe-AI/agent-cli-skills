@@ -32,7 +32,7 @@ setup-repo-guards Fandhe-AI/repo-a public Fandhe-AI/repo-b private
 ```
 
 - 第 1 引数: 対象リポジトリ名（`owner/repo`）。許容形式は `^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$` のみ（Step 0 で検証する）
-- 第 2 引数: visibility（`public` / `private` の完全一致のみ。Step 0 で検証する）。runner 方針の分岐に使う（public は ubuntu ホステッド、private は self-hosted。ai-review の review ジョブのみ self-hosted の専用 runner の例外）
+- 第 2 引数: visibility（`public` / `private` の完全一致のみ。Step 0 で検証する）。runner 方針の分岐に使う（public は ubuntu ホステッド、private は self-hosted。ai-review の review ジョブのみ self-hosted の専用 runner の例外。AI レビューの gate / preflight / post_feedback は別枠で、後述の runner 方針を参照）
 - 複数リポジトリへ一括適用する場合はリポジトリと visibility の組を列挙する。各リポジトリのセッション（または並列 agent）で順次消化する
 
 ## 前提条件
@@ -229,11 +229,11 @@ wrapper は複数モデルのテンプレート（`ai-review/templates/ai-review
   構造は行の位置に依存しない状態機械で追い、ジョブの設定はジョブ ID の行より後ろ（現在のジョブ）でだけ受理して、そのジョブ自身が `uses`・権限を揃えていることを確かめる（ジョブ ID を末尾へ移す等の並べ替えは不可）。
   ジョブ ID は `ai-review` に完全一致させ、`with` に `provider`・`runner` を書いた形は不合格にする（呼ぶ provider と review ジョブの runner は `ai-review-multi.yml` が持つ）。
   単一 provider 形式（`ai-review.yml@latest` + `with.provider`）も不合格（このスキルが配置するのは multi テンプレートだけで、単一形式は `ai-review / ai-review-gate` を報告しない）。
-  `with` は任意だが、書くなら子キーが 1 件以上要る。キーは `ai-review-multi.yml` の入力のうち許可リストにある `skip-branch-prefixes`・`post-feedback-runner`・`collaborators-only`・`allowed-bot-actors`・`block-priorities`・`prompt-path` に限り、`secrets` は書かない（`ai-review-multi.yml` は secret を受け取らない）。
+  `with` は任意だが、書くなら子キーが 1 件以上要る。キーは `ai-review-multi.yml` の入力のうち許可リストにある `skip-branch-prefixes`・`post-feedback-runner`・`gate-runner`・`collaborators-only`・`allowed-bot-actors`・`block-priorities`・`prompt-path` に限り、`secrets` は書かない（`ai-review-multi.yml` は secret を受け取らない）。
   値はキーごとに許可する文法へ完全一致させる（`with` の値は 1 行の plain scalar か全体を引用符で囲んだ文字列で、`: `・`#`・anchor・tag・flow 記法は不可。
   `types` / `branches` は `[a, b]` を要素に分割し、各要素の前後の空白だけを除いて許可語と完全一致、`types` は `opened` / `synchronize` / `reopened` が要素として揃うこと。空要素・要素内部の空白・重複は不可）。
   文字列が必要な位置（`name`・ジョブ ID・`concurrency.group`・`with` の文字列キー・`branches` の要素）では、引用符なしで書くと YAML が null・真偽値・数値・日付に解決する値（`null`・`~`・`true`・`yes`・`on`・`1`・`1_000`・`0x1F`・`1.5`・`.inf`・`2026-10-24` 等。YAML 1.1 と 1.2 の和集合）を拒否する。
-  `with` の値は引用符で囲めば文字列として許可する（`post-feedback-runner: "yes"`）。`branches` の要素は引用符つきに未対応のため、数字だけ・日付形のブランチ名は許可リスト更新の対象にする。
+  `post-feedback-runner` と `gate-runner` は同じ文法（空白・コロン・記号を含まない 1 語）で許可する。`with` の値は引用符で囲めば文字列として許可する（`post-feedback-runner: "yes"`）。`branches` の要素は引用符つきに未対応のため、数字だけ・日付形のブランチ名は許可リスト更新の対象にする。
   `concurrency` は任意だが、あるときは `group` を必須とする。ファイル内容は出力しない
 
 検査スクリプトの場所も、Step 0 と同じ `SKILL_DIR` の受け取り方（取得元・埋め込み前の確認）で求める。
@@ -286,8 +286,13 @@ echo "取得元: Fandhe-AI/actions@${sha}"
 - runner 方針: CI ジョブは public なら ubuntu ホステッド、private なら self-hosted。
   ai-review の provider ごとの review ジョブのみ専用 runner の例外（self-hosted。ラベルは provider 名で、
   `ai-review-multi.yml` が指定するため wrapper では指定しない）。
-  `preflight` / `post_feedback` / `ai-review-gate`（`post-feedback-runner`）は資格情報に触れず、既定で可視性に応じて
-  自動切替する（public は `ubuntu-latest`、private は `gha-pool`）ため、明示指定は不要
+  `preflight` / `post_feedback`（`post-feedback-runner`）と `ai-review-gate`（`gate-runner`）は資格情報に触れず、
+  review ジョブの例外とは別枠で、既定で可視性に応じて自動切替する（public は `ubuntu-latest`、private は
+  資格情報を持たない軽量のセルフホストランナー `gha-light`）ため、通常は明示指定は不要。
+  本 org（Fandhe-AI）の public repo は、AI レビューの gate / preflight / post_feedback に限り軽量ランナーの
+  public 用（`gha-light-public`）を明示してよい（承認済み 2026-12-09。wrapper に書く値は
+  `post-feedback-runner: gha-light-public` と `gate-runner: gha-light-public` だけで、`runner` など他の runner 宣言は
+  許可しない）。条件は Fandhe-AI/actions の `docs/runner-policy.md` §3 に従い、ここには書き写さない
 - 資格情報: 各 provider の review ジョブはランナー内の決まったパスから読む（`ai-review-multi.yml` が
   `fixed-home-dir: true` で呼ぶ）。リポジトリ・org の Actions variable（`CODEX_HOME_DIR` 等）や secret の設定は要らない
 - `update-external` の日次同期 PR（`chore/skills-update-*` / `chore/submodule-update-*`）がある場合は
