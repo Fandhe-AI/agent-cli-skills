@@ -161,6 +161,10 @@ const accepted = {
   'branches の空白なし': replaceBranches('[main,develop]'),
   'post-feedback-runner が別のラベル': GOOD.replace(PFR, 'post-feedback-runner: gha-pool'),
   'prompt-path': withLine('prompt-path: .github/ai-review/prompts/review.md'),
+  'gate-runner': withLine('gate-runner: gha-light-public'),
+  'post-feedback-runner と gate-runner がともに gha-light-public': addWith(GOOD.replace(PFR, 'post-feedback-runner: gha-light-public'), 'gate-runner: gha-light-public'),
+  'gate-runner が ubuntu-latest': withLine('gate-runner: ubuntu-latest'),
+  'gate-runner が引用符付き': withLine('gate-runner: "gha-light-public"'),
   'allowed-bot-actors が引用符付き': withLine('allowed-bot-actors: "dependabot[bot],renovate[bot]"'),
   'allowed-bot-actors が空白付き': withLine('allowed-bot-actors: "dependabot[bot], renovate[bot]"'),
   'collaborators-only が引用符付き true': withLine('collaborators-only: "true"'),
@@ -231,6 +235,19 @@ const mutations = {
   'with に reviewer-name（multi に無い入力）': (s) => addWith(s, 'reviewer-name: Local LLM'),
   'with に max-diff-bytes（multi に無い入力）': (s) => addWith(s, 'max-diff-bytes: 600000'),
   'with に schema-path（multi の入力だが許可リスト未登録）': (s) => addWith(s, 'schema-path: .github/ai-review/review-schema.json'),
+  'with の gate-runner が空': (s) => addWith(s, 'gate-runner:'),
+  'with の gate-runner が内部空白': (s) => addWith(s, 'gate-runner: gha-light public'),
+  'with の gate-runner が式': (s) => addWith(s, 'gate-runner: ${{ vars.X }}'),
+  'with の gate-runner がフロー配列': (s) => addWith(s, 'gate-runner: [gha-light-public]'),
+  'with の gate-runner が JSON 配列': (s) => addWith(s, "gate-runner: '[\"self-hosted\",\"x\"]'"),
+  'with の gate-runner の引用符が閉じていない': (s) => addWith(s, 'gate-runner: "gha-light-public'),
+  'with の gate-runner が ": " を含む': (s) => addWith(s, 'gate-runner: gha: light'),
+  'with の gate-runner が block scalar': (s) => addWith(s, 'gate-runner: |'),
+  'with の gate-runner が null（型付き scalar）': (s) => addWith(s, 'gate-runner: null'),
+  'with に gate-runner-label（許可キーに似た未登録キー）': (s) => addWith(s, 'gate-runner-label: gha-light-public'),
+  'with に gate_runner（アンダースコア）': (s) => addWith(s, 'gate_runner: gha-light-public'),
+  'with に runner-label': (s) => addWith(s, 'runner-label: gha-light-public'),
+  'with の gate-runner の重複': (s) => addWith(addWith(s, 'gate-runner: gha-light-public'), 'gate-runner: ubuntu-latest'),
   'secrets の API_KEY（multi は secret を受け取らない）': (s) => s + '    secrets:\n      API_KEY: ${{ secrets.OPENAI_API_KEY }}\n',
   'ジョブ ID が codex': (s) => s.replace(JOB, '  codex:\n'),
   'ジョブ ID が予約語で始まる語（nullable）': (s) => s.replace(JOB, '  nullable:\n'),
@@ -424,6 +441,7 @@ const TYPED_SLOTS = {
   'ジョブの name': (v) => GOOD.replace('    uses:', `    name: ${v}\n    uses:`),
   'ジョブ ID': (v) => GOOD.replace(JOB, `  ${v}:\n`),
   'with.post-feedback-runner': (v) => GOOD.replace(PFR, `post-feedback-runner: ${v}`),
+  'with.gate-runner': (v) => withLine(`gate-runner: ${v}`),
   'with.prompt-path': (v) => withLine(`prompt-path: ${v}`),
   'with.skip-branch-prefixes': (v) => GOOD.replace('chore/skills-update-,chore/submodule-update-', v),
   'with.allowed-bot-actors': (v) => withLine(`allowed-bot-actors: ${v}`),
@@ -449,7 +467,7 @@ for (const [slot, build] of Object.entries(TYPED_SLOTS)) {
 }
 
 // 引用符で囲めば文字列なので、同じ値でも合格する対照（引用符を受け付けない branches の要素は含めない）
-const QUOTABLE_SLOTS = ['concurrency.group', 'トップの name', 'ジョブの name', 'with.post-feedback-runner', 'with.prompt-path', 'with.skip-branch-prefixes'];
+const QUOTABLE_SLOTS = ['concurrency.group', 'トップの name', 'ジョブの name', 'with.post-feedback-runner', 'with.gate-runner', 'with.prompt-path', 'with.skip-branch-prefixes'];
 for (const slot of QUOTABLE_SLOTS) {
   test(`合格（対照）: ${slot} は同じ値でも引用符で囲めば文字列`, () => {
     const safe = TYPED_SCALARS.filter((v) => GRAMMAR_SAFE.test(v) && !(slot === 'with.prompt-path' && v.includes('..')));
@@ -489,7 +507,7 @@ except Exception:
     print(json.dumps({"skip": "PyYAML なし"})); sys.exit(0)
 EXPECTED = "Fandhe-AI/actions/.github/workflows/ai-review-multi.yml@latest"
 # ai-review-multi.yml の inputs のうち検査器が許可するもの。provider・runner は multi が持つため含めない
-WITH_KEYS = {"block-priorities","collaborators-only","allowed-bot-actors","skip-branch-prefixes","post-feedback-runner","prompt-path"}
+WITH_KEYS = {"block-priorities","collaborators-only","allowed-bot-actors","skip-branch-prefixes","post-feedback-runner","gate-runner","prompt-path"}
 def check(text):
     try:
         doc = yaml.safe_load(text)

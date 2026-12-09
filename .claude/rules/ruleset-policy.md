@@ -148,7 +148,9 @@ gate を落とすのは、local LLM が最後まで完走して P0/P1（ブロ�
 ステップが同じ run の local LLM の結果を最大 30 分ポーリングで読む（`Fandhe-AI/actions#512`。オーナー決定 2026-12-08）。
 self-hosted の例外（review ジョブに閉じる）の適用条件は
 [Fandhe-AI/actions `ai-review/docs/runner-exception.md`](https://github.com/Fandhe-AI/actions/blob/main/ai-review/docs/runner-exception.md)
-を正とし、ここには書き写さない。
+を正とし、ここには書き写さない。`preflight`・`post_feedback`・`ai-review-gate` はこの例外の対象外で、別枠の限定的な許可として
+wrapper の `post-feedback-runner`・`gate-runner` に軽量ランナーの public 用（`gha-light-public`）を明示してよい
+（承認済み 2026-12-09。条件は Fandhe-AI/actions の `docs/runner-policy.md` §3 を正とする）。
 
 - **必須にするのは `ai-review / ai-review-gate`（`integration_id` 15368）の 1 本だけ**（オーナー決定
   2026-12-06・12-07）。provider 別の `ai-review / codex|antigravity|local-llm / *` は required に入れない。
