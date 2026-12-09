@@ -928,10 +928,10 @@ _FAILING_CONCLUSIONS = {"failure", "timed_out", "startup_failure", "cancelled", 
 SCHED_FAILING_STREAK_MIN = 2
 
 # 実測（2026-08-17）の健全なギャップは約 19 時間。検知ジョブと update-external の
-# cron の間には約 3 時間のずれがある。N=3 だと「2 回連続で日次実行が飛んだ」状態
-# を green に読んでしまう実測ケースがあったため N=2 を既定にする。偽陽性
-# （レポートに 1 行増えるだけ）より偽陰性（無告知停止の見逃し）のコストが高い
-# という非対称性が根拠（詳細: docs/update-external-schedule.md）。
+# cron の間には約 3.5〜8.6 時間のずれがある（2026-12-09 の分散後）。N=3 だと
+# 「2 回連続で日次実行が飛んだ」状態を green に読んでしまう実測ケースがあったため
+# N=2 を既定にする。偽陽性（レポートに 1 行増えるだけ）より偽陰性（無告知停止の
+# 見逃し）のコストが高いという非対称性が根拠（詳細: docs/update-external-schedule.md）。
 SCHEDULE_STALE_DAYS_DEFAULT = 2
 
 # GitHub の scheduled workflow 自動無効化の理由別 state。値は Actions API の
