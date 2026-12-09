@@ -257,7 +257,8 @@ check_with_value() {
     post-feedback-runner|gate-runner|prompt-path|skip-branch-prefixes|allowed-bot-actors|block-priorities)
       if [ "${unq_quoted}" -eq 0 ] && is_typed_plain_scalar "${unq}"; then return 3; fi ;;
   esac
-  # 許可するキーは ai-review-multi.yml の workflow_call.inputs のうち、単一形式で許可していたものだけ
+  # 許可するキーは ai-review-multi.yml の workflow_call.inputs のうち、このスキルの許可リストに登録したものだけ
+  # （gate-runner は multi の集約ジョブ ai-review-gate 用の入力。post-feedback-runner と同じ文法）
   # （multi に無い入力は GitHub が workflow を無効にする。schema-path・diff-context-lines・timeout-minutes は
   # テンプレートが使わないため、必要になったら許可リスト更新の PR で足す）
   case "${key}" in
