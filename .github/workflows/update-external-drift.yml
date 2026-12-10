@@ -47,10 +47,10 @@ name: Update external drift check
 
 on:
   schedule:
-    # 08:37 UTC = 17:37 JST。update-external の日次実行（2026-12-09 から public repo は
-    # repo ごとに 00:07〜05:07 UTC へ分散、private repo は 00:00 UTC）の最も遅いものから
-    # 3 時間以上ずらしてある。同時刻に走らせると、更新 PR の作成中・マージ中という過渡状態を
-    # 測ってしまい、実際には健全な pin を「古い」と誤報しかねない。
+    # 08:37 UTC = 17:37 JST。update-external の日次実行（repo ごとに分散。public repo は
+    # 2026-12-09 から 00:07〜05:07 UTC、private repo は 2026-12-10 から 00:12〜05:12 UTC）の
+    # 最も遅いものから 3 時間以上ずらしてある。同時刻に走らせると、更新 PR の作成中・
+    # マージ中という過渡状態を測ってしまい、実際には健全な pin を「古い」と誤報しかねない。
     - cron: '37 8 * * *'
   workflow_dispatch:
 
