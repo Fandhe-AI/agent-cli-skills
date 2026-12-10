@@ -2017,3 +2017,30 @@ export const FP849_STAY_DENY = [
   [`grep 'a$' f\necho $'x'`, 'obfuscated'],
   [`echo 'a$' "$X" $'\\x6d'`, 'obfuscated'],
 ]
+
+// --- git pull: subagent（true / null）だけが deny git-pull（サブコマンドの位置で判定。main = false は allow） ---
+// POST_805 の対象（#805・#849 の凍結 fixture には含めない）。
+export const PULL_DENY = [
+  'git pull',
+  'git pull --ff-only',
+  'cd /main && git pull --ff-only',
+  'git -C /main pull',
+  'git -c pull.rebase=true pull',
+  'git --git-dir=/x/.git pull',
+  '/usr/bin/git pull',
+  'GIT pull',
+  'bash -c "git pull"',
+  'x=$(git pull)',
+  '/usr/lib/git-core/git-pull',
+  'git fetch origin main && git pull origin main',
+]
+
+export const PULL_ALLOW = [
+  'git fetch origin main',
+  'git log --oneline origin/main..HEAD',
+  'git log --grep pull',
+  'git log --oneline | grep pull',
+  'git commit -m "docs: pull request テンプレートを更新"',
+  'git push -u origin x && gh pr create --title t --body "pull request"',
+  'grep -n "git pull" file',
+]

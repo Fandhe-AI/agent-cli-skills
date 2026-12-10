@@ -11,6 +11,7 @@
 #     reviews API の承認（pulls/<n>/reviews・pulls/<n>/reviews/<id>/events への event=APPROVE と、本文を判定できない --input・@file・変数・COMMENT / REQUEST_CHANGES 以外の event。--jq 等の値は対象外。明示の GET でも event を検査する）/
 #     GraphQL の承認（addPullRequestReview / submitPullRequestReview は event が COMMENT / REQUEST_CHANGES のリテラルのときだけ許可。APPROVE・変数・@file・event なしは deny。addPullRequestReviewThreadReply は対象外）/ gh alias / gh extension
 #   - リポジトリ設定変更も無条件 deny（読み取りは許可）: gh api による rulesets・branches/<b>/protection への書き込み（明示の PUT/PATCH/POST/DELETE、またはフィールド指定による暗黙の POST）/ repos/<o>/<r> 本体への明示の書き込み / GraphQL の ruleset・branch protection・updateRepository・deleteRepository・(un)archiveRepository mutation / gh repo edit・rename・archive・unarchive・delete。
+#   - subagent の `git pull`（サブコマンドの位置で判定。パス付き・大文字小文字違い・`git-pull` 形・`-C <dir>` / `-c <k=v>` を挟む形を含む）も deny する。cwd は見ないので worktree 内の pull も止める（メインの checkout の HEAD を動かし、実行中のスキルのスクリプトの版を変える事故の防止）
 #     機械的に deny するのはここまで。variables・secrets・actions permissions・collaborators・hooks・environments 等の設定変更はプロンプト（REPO_SETTINGS_POLICY）上の禁止のみ
 #   - jq 不在・stdin パース失敗等の異常時は deny（fail-closed）。ただし stdin に文字列 "agent_id" が現れない入力（main スレッド）は jq 不在でも許可する（jq 不在環境で main スレッドをロックアウトしないための入口判定）
 #   - 上記以外（gh pr comment <番号> --body "<定型の報告>"・読み取り系等）は許可（出力なし exit 0）
@@ -23,6 +24,7 @@
 #   basename 化は部分削除をしない（同一トークン内の `query={mergePullRequest(...)};/x/gh` のような glued トークンで deny 証拠が消えるのを防ぐ。`gh-helper`・`ghcr.io/foo` は対象外）。deny 証拠の部分文字列照合（pulls/<n>/merge・mergePullRequest 等）は、メタ文字を保持した norm とメタ文字分割済みの tokenized の両方に対して行い、どちらかで成立すれば deny する（片方の正規化で証拠が変形しても他方で検出する over-deny 合成）
 # この設計が安全な理由: tokenized は norm に対して (a) トークン区切りを増やす置換、(b) トークン全体一致時のみの "gh" への置換、しか行わず、(a) は判定のトークン列を細分化する方向、(b) は検知語への一致を増やす方向にしか働かない。証拠照合は変換を受けない norm にも常に並行して行うので、deny 判定が減る方向には働かない。GraphQL クエリの文字列引数中のリテラルや `echo 'gh pr merge のことです'` のような説明文が偶然語順を構成して deny されるのは意図した over-deny（実害は subagent が言い換えて再実行する手間だけ）
 # 受容する残存ギャップ（best-effort の範囲内。実強制はサーバー側 ruleset と、人間が承認・マージする運用）:
+#   - git pull の判定: 引用符内の本文に `git pull` の語の並び（コミット本文・`gh pr create --body`・`grep "git pull"` 等）があっても、サブコマンドの位置でなければ止めない。間接実行・alias は防げない
 #   - 難読化: ブレース展開（`m{erge,}` 等）・glob 展開（`[m]erge`・`me?ge` 等）は実行時にしか語が復元されず追えない。raw 段階の構文検知は、この Workflow の正当な読み取りコマンド（`gh api graphql -f query='...{...,...}...'` の GraphQL 引数リストや `--jq '{a, b}'`）と構文上区別できず、クォート状態を追わない検知は正当なコマンドを大量に誤 deny してスキルを機能不全にする。クォート追跡によるセグメント分割は P0 回帰を出したため採らない。eval・base64 復元・変数間接呼び出し・コマンド置換と同じ残存リスククラスとして受容する
 #   - レビュー承認の判定の過検知: パイプ後段の jq 式（`... | jq '.[] | select(.event=="APPROVE")'`）・本文に書いた `event=APPROVE`・ヒアドキュメント本文の `-la` のような語・引用符内のコマンドを全体走査で見直す際の別コマンドの `-a`・`GET ... -f event=APPROVE`（GET の免除は置かない）は deny になりうる。言い換えて再実行すれば足りる
 #   - 見逃し: curl 等での API 直接呼び出し、変数・コマンド置換・eval・base64 復元による間接実行（`$GH pr review 5 -a` 等）。引用符を追う走査（shell_tokens）は、引用符が閉じないまま終わる（コメント中のアポストロフィ等）場合と、gh pr review が引用符の外で見えた回数よりコマンド全体に多く現れる場合に、全体走査へ倒す
@@ -455,6 +457,37 @@ for sub in edit rename archive unarchive delete; do
     deny "subagent からの gh repo edit / rename / archive / unarchive / delete は禁止（設定変更は人間が行う。要対応事項として報告すること）"
   fi
 done
+
+# git pull の判定（tokenized が対象。起動語は大文字小文字を区別せず basename で見る）。
+# サブコマンドの位置は直後の `-C <値>`・`-c <値>` を読み飛ばして決め、その語が option なら後ろの語のどれかが pull のとき hit とする（over-deny）。
+# 置換（$( か バッククォート）があると値の語数が変わるので読み飛ばさない。git-pull（dashed 形式）の起動語も hit。cwd は見ない。
+git_pull_hit() {
+  local -a w
+  local n i k s base
+  read -r -a w <<<"$tokenized" || true
+  n=${#w[@]}
+  for ((i = 0; i < n; i++)); do
+    case "${w[$i]}" in
+      [Gg][Ii][Tt]-[Pp][Uu][Ll][Ll]|*/[Gg][Ii][Tt]-[Pp][Uu][Ll][Ll]) return 0 ;;
+      [Gg][Ii][Tt]|*/[Gg][Ii][Tt]) ;;
+      *) continue ;;
+    esac
+    k=$((i + 1))
+    if ! match_ere "$norm" '[$][(]|`'; then
+      while [ $((k + 1)) -lt "$n" ] && { [ "${w[$k]}" = "-C" ] || [ "${w[$k]}" = "-c" ]; }; do k=$((k + 2)); done
+    fi
+    [ "$k" -lt "$n" ] || continue
+    s="${w[$k]}"
+    case "$s" in
+      pull) return 0 ;;
+      -*) for ((base = k + 1; base < n; base++)); do [ "${w[$base]}" = "pull" ] && return 0; done ;;
+    esac
+  done
+  return 1
+}
+if git_pull_hit; then
+  deny "subagent からの git pull は禁止（メインの checkout の HEAD を動かし得る。最新の base は git fetch と origin/<branch> の参照で読むこと）"
+fi
 
 # レビュー承認（外部レビューゲートの自作自演を防ぐ）。--approve はフラグなので
 # strip_flags 後には残らない。tokenized（フラグ除去前・メタ文字区切り済み）に対して判定する
