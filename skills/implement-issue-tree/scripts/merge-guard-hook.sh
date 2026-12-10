@@ -241,7 +241,7 @@ evidence() {
 # $1 が keep のとき ( ) { } ` $ < > をトークン文字として残し、それ以外は空白と同じ扱いにする。分割するのは -a の走査だけで、他の判定はコマンド全体を見る（冒頭の例外）。
 SEP_MARK=$'\001SEP'
 shell_tokens() {
-  printf '%s\n' "$cmd" | awk -v keep="$1" '
+  printf '%s\n' "${2-$cmd}" | awk -v keep="$1" '
     function flush() { if (have) print cur; cur = ""; have = 0 }
     { text = text $0 "\n" }
     END {
@@ -458,19 +458,26 @@ for sub in edit rename archive unarchive delete; do
   fi
 done
 
-# git pull の判定。引用符を追うトークン化（shell_tokens strip。引用符内の空白は \002）で、起動語（git・パス付き・git-pull）の
-# 直後の `-C <値>`・`-c <値>` を 1 引数として読み飛ばしてサブコマンドを決める。引用符内の語（grep "git pull"・commit -m の本文）は止めない。
-# 置換・引用符の閉じ忘れ・分割失敗のときは tokenized の全体走査（option の後ろのどれかが pull なら hit。over-deny）へ倒す。
-# bash -c / eval の引用符内の git pull は中身の字面で見る。cwd は見ない。
-git_pull_hit() {
+# git pull の判定。引用符を追うトークン化（shell_tokens strip。引用符内の空白は \002）で、コマンドの位置（セグメントの先頭。
+# 代入・then / do 等・env / sudo 等のラッパーの後ろを含む）にある git・git-pull だけを起動語として見る。引数の位置の語
+# （grep -n git-pull file・ls /usr/lib/git-core/git-pull・commit -m の本文）は止めない。
+# git の後ろは `-C <値>`・`-c <値>` を 1 引数として読み飛ばしてサブコマンドを決める。
+# bash -c / sh -c / eval の引用符内の文字列は再トークン化して同じ規則で見る（深さ 4 を超えたら deny 側）。
+# 置換・引用符の閉じ忘れ・分割失敗のときは全トークンを実行位置として走査する（over-deny）。cwd は見ない。
+git_pull_hit() { git_pull_in "$cmd" 0; }
+git_pull_in() {
+  local src="$1" depth="$2"
   local -a w
-  local n i k s j rt flat=0 inshell=0 end t
-  if match_ere "$cmd" '[$][(]|`|<[(]|>[(]'; then flat=1; fi
+  local n i k s j rt flat=0 inshell=0 pos=1 end t
+  [ "$depth" -le 3 ] || return 0
+  if match_ere "$src" '[$][(]|`|<[(]|>[(]'; then flat=1; fi
   if [ "$flat" -eq 0 ]; then
-    rt=$(LC_ALL=C shell_tokens strip) || flat=1
+    rt=$(LC_ALL=C shell_tokens strip "$src") || flat=1
   fi
   if [ "$flat" -eq 1 ]; then
-    rt=$(printf '%s' "$tokenized" | tr ' ' '\n') || deny "判定の分割（tr）に失敗したため deny（fail-closed）"
+    if [ "$depth" -eq 0 ]; then t="$tokenized"; else t="$src"; fi
+    rt=$(printf '%s' "$t" | tr -s '[:space:]' '\n') || deny "判定の分割（tr）に失敗したため deny（fail-closed）"
+    pos=2
   fi
   w=()
   while IFS= read -r t; do w+=("$t"); done <<EOF_GP
@@ -479,18 +486,30 @@ EOF_GP
   n=${#w[@]}
   for ((i = 0; i < n; i++)); do
     s="${w[$i]}"
-    if [ "$s" = "$SEP_MARK" ]; then inshell=0; continue; fi
-    case "$s" in
-      *$'\002'*)
-        if [ "$inshell" -eq 1 ]; then
+    if [ "$s" = "$SEP_MARK" ]; then inshell=0; [ "$flat" -eq 1 ] || pos=1; continue; fi
+    if [ "$inshell" -eq 1 ]; then
+      case "$s" in
+        *$'\002'*|*' '*)
           t=${s//$'\002'/ }
-          match_ere "$t" '(^|[^A-Za-z0-9_-])([^[:space:]]*/)?[Gg][Ii][Tt]([[:space:]]+[^[:space:]]+)*[[:space:]]+pull([^A-Za-z0-9_-]|$)|[Gg][Ii][Tt]-[Pp][Uu][Ll][Ll]' && return 0
-        fi
-        continue ;;
-      [Bb][Aa][Ss][Hh]|[Ss][Hh]|[Zz][Ss][Hh]|[Dd][Aa][Ss][Hh]|[Kk][Ss][Hh]|eval|*/[Bb][Aa][Ss][Hh]|*/[Ss][Hh]|*/[Zz][Ss][Hh]|*/[Dd][Aa][Ss][Hh]|*/[Kk][Ss][Hh]) inshell=1; continue ;;
+          git_pull_in "$t" $((depth + 1)) && return 0
+          continue ;;
+      esac
+    fi
+    [ "$pos" -ne 0 ] || continue
+    case "$s" in
+      [A-Za-z_]*=*) [ "$pos" -eq 1 ] && continue ;;
+      '{'|then|do|else|elif|if|while|until|'!'|time) [ "$pos" -eq 1 ] && continue ;;
+      -*) [ "$pos" -eq 2 ] && continue ;;
+    esac
+    case "$s" in
+      [Ee][Nn][Vv]|*/[Ee][Nn][Vv]|sudo|*/sudo|doas|nice|nohup|command|exec|builtin|xargs|*/xargs|timeout|setsid|stdbuf|ionice)
+        pos=2; continue ;;
+      eval) inshell=1; pos=2; continue ;;
+      [Bb][Aa][Ss][Hh]|[Ss][Hh]|[Zz][Ss][Hh]|[Dd][Aa][Ss][Hh]|[Kk][Ss][Hh]|*/[Bb][Aa][Ss][Hh]|*/[Ss][Hh]|*/[Zz][Ss][Hh]|*/[Dd][Aa][Ss][Hh]|*/[Kk][Ss][Hh])
+        inshell=1; [ "$pos" -eq 1 ] && pos=0; continue ;;
       [Gg][Ii][Tt]-[Pp][Uu][Ll][Ll]|*/[Gg][Ii][Tt]-[Pp][Uu][Ll][Ll]) return 0 ;;
       [Gg][Ii][Tt]|*/[Gg][Ii][Tt]) ;;
-      *) continue ;;
+      *) [ "$pos" -eq 1 ] && pos=0; continue ;;
     esac
     end=$n
     for ((j = i + 1; j < n; j++)); do [ "${w[$j]}" = "$SEP_MARK" ] && { end=$j; break; }; done
@@ -498,6 +517,7 @@ EOF_GP
     if [ "$flat" -eq 0 ]; then
       while [ $((k + 1)) -lt "$end" ] && { [ "${w[$k]}" = "-C" ] || [ "${w[$k]}" = "-c" ]; }; do k=$((k + 2)); done
     fi
+    [ "$flat" -eq 1 ] || pos=0
     [ "$k" -lt "$end" ] || continue
     case "${w[$k]}" in
       pull) return 0 ;;

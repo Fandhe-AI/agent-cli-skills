@@ -540,7 +540,7 @@ function analyze(   i, m, t, lt, p, v, seg_h, seg_s, noecho, wr, vl, hk, st, cap
   for (i = 1; i <= ntok; i++) {
     t = tok[i]; lt = tolower(t)
     if (lt == "git" || lt ~ /\/git$/) git_args(i + 1, hk)
-    else if (lt ~ /(^|\/)git-pull$/) pull_hit = 1
+    else if (lt ~ /(^|\/)git-pull$/ && (i == p || wr != "")) pull_hit = 1
     else if (lt == "eval") enqueue(join_from(i + 1), hk)
     else if (lt ~ /(^|\/)(bash|sh|zsh|dash|ksh)$/) {
       st = shell_args(i + 1, hk)
@@ -1087,7 +1087,7 @@ esac
 # -a の normal / flat 走査も同じ）。違いは入出力（hook JSON ではなく上記契約）と deny の出し方
 # （理由コード）、および Issue #805 の 2 つの例外（下の `$'` と `gh pr create|comment` の値）。この 2 つの例外は
 # このファイルだけにあり、merge-guard-hook.sh には無い。ほかの判定を直すときは両方を同じ内容に保つ。
-# git-pull の判定は、このファイルでは GIT_AWK（引用符を解釈）、merge-guard-hook.sh では正規化済みのトークン列で行う。
+# git pull の判定は、どちらも引用符を追うトークン化でコマンドの位置の起動語だけを見る（このファイルは GIT_AWK。merge-guard-hook.sh は shell_tokens strip で、置換・異常時のみ tokenized の全体走査）。
 # 行番号では対応づけない（どちらのファイルも編集で行がずれる）。
 
 # 判定に使う基盤コマンドが無いと、証拠照合が黙って不成立（= 許可）になる。不在は deny に倒す。

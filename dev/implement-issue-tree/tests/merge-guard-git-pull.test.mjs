@@ -38,6 +38,11 @@ const DENY = [
   'git -C "/tmp/my repo" pull',
   "git -c 'a=b c' pull --ff-only",
   "bash -c 'git pull'",
+  "bash -c 'cd x && git pull'",
+  'sudo git pull',
+  'eval git pull',
+  'env X=1 git pull',
+  'FOO=1 git pull',
 ]
 
 const ALLOW = [
@@ -53,6 +58,11 @@ const ALLOW = [
   'gh pr create --title t --body "git pull"',
   "echo 'git pull'",
   'git -C "/tmp/my repo" log --oneline',
+  'grep -n git-pull file',
+  'ls /usr/lib/git-core/git-pull',
+  "bash -c 'echo git pull'",
+  'bash -c "grep -n pull file"',
+  'echo git-pull',
 ]
 
 for (const bash of BASHES) {
