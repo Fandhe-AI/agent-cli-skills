@@ -21,7 +21,9 @@ jobs:
   # skills-lock.json の存在と JSON 妥当性を bash で検証する。
   structure:
     name: Skill structure check
-    runs-on: ubuntu-latest
+    # GitHub ホステッドの同時実行の枠を空けるため、軽量ランナーの public 用（gha-light-public）で動かす
+    # （条件は Fandhe-AI/actions の docs/runner-policy.md §3）。
+    runs-on: gha-light-public
     # bash + grep のみの軽量ジョブ。hang 検知の保険として 5 分で打ち切る。
     timeout-minutes: 5
     permissions:
@@ -111,8 +113,10 @@ jobs:
     name: JS unit tests
     if: always()
     needs: js-tests
-    runs-on: ubuntu-latest
-    # 結果を 1 つ比べるだけの job。分割前の js-tests と同じく 30 分で打ち切る。
+    # 結果を 1 つ比べるだけの job のため、GitHub ホステッドの枠を空ける軽量ランナーの public 用
+    # （gha-light-public。Fandhe-AI/actions の docs/runner-policy.md §3）で動かす。
+    runs-on: gha-light-public
+    # 分割前の js-tests と同じく 30 分で打ち切る。
     timeout-minutes: 30
     permissions:
       contents: read
