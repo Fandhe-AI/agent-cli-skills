@@ -227,11 +227,15 @@ for (const name of ['close', 'monitor', 'plan', 'recover', 'tree-fetch', 'declar
     const s = md(name)
     const at = s.indexOf(MAIN_CHECKOUT_RULE)
     assert.ok(at > 0, '規則が無い')
-    assert.ok(s.includes('origin/<branch>'))
+    const noGit = name === 'declared-deps' || name === 'prereq-probe'
+    if (!noGit) assert.ok(s.includes('origin/<branch>'))
     const steps = s.indexOf('\n手順:')
     assert.ok(steps < 0 || at < steps, '手順より前に置く')
     assert.ok(at < s.indexOf('返却フィールド promptToken には'))
-    if (name === 'recover') {
+    if (noGit) {
+      assert.ok(s.includes('git fetch も含め git のコマンドを一切実行せず'))
+      assert.ok(!s.includes('git fetch だけを行い'), '呼び出し元の権限境界と矛盾させない')
+    } else if (name === 'recover') {
       assert.ok(s.includes('git fetch も自分では実行せず'))
       assert.ok(!s.includes('git fetch だけを行い'), '手順 1 の禁止と矛盾させない')
     } else {
