@@ -145,6 +145,7 @@ async function reviewFlow(fixReply) {
     leaves: [3],
     target: 'dist',
     override: (label) => {
+      if (label.startsWith('token-recheck:')) return {}
       if (label === 'review:#3') return { state: 'needs-fix', highestSeverity: 'high', summary: '指摘あり', worktreePath: '/repo/wt/r3' }
       if (label === 'fix:#3') {
         fixes += 1

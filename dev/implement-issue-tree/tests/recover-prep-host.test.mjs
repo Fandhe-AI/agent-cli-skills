@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { importDefinitions, runScript, BASE_ARGS, source } from './lib/stub-run.mjs'
 import { noNote } from './lib/state-project.mjs'
+import { promptFileToken } from './lib/prompt-expand.mjs'
 
 globalThis.args = { parent: 1, skillDir: '/opt/skills/implement-issue-tree' }
 const m = await importDefinitions(['sha256Hex', 'canonicalJson'], 'recover-prep-host')
@@ -111,6 +112,7 @@ for (const [why, field] of [['不一致', { promptToken: 'f'.repeat(16) }], ['�
         if (label === 'state:load-verify') return { fileExists: true, hashes, keysSha256: keysSha, keysCount: 1, highWaterBytes: 0, highWaterVersion: 0 }
         if (label === 'recover:#2') return CONTINUE
         if (label === 'state:cleanup:#2') return { ok: true, retained: false }
+        if (label.startsWith('token-recheck:')) return {}
         if (label === 'impl:#2') return { branch: 'feat/2-x', summary: 's', worktreePath: '/repo/wt/2', ...field }
         return undefined
       },
@@ -122,6 +124,27 @@ for (const [why, field] of [['不一致', { promptToken: 'f'.repeat(16) }], ['�
     assert.equal(f2?.tokenMissing === true, why === '欠落')
   })
 }
+
+test('recover-implement: 読了トークンの欠落は再取得で一致すれば採用して Review へ進む', async () => {
+  const CONTINUE = { decision: 'continue', branch: 'feat/2-x', wipCommitted: true, worktreeMissing: false, brief: { done: 'd', remaining: 'r', broken: '' } }
+  const hashes = { 2: m.sha256Hex(m.canonicalJson(noNote(WITH_BOTH))) }
+  const keysSha = m.sha256Hex(m.canonicalJson(['2']))
+  const { calls, result } = await runScript({
+    args: BASE_ARGS,
+    override: (label) => {
+      if (label === 'state:load') return { ok: true, fileExisted: true, items: { 2: WITH_BOTH }, highWaterBytes: 0, highWaterVersion: 0 }
+      if (label === 'state:load-verify') return { fileExists: true, hashes, keysSha256: keysSha, keysCount: 1, highWaterBytes: 0, highWaterVersion: 0 }
+      if (label === 'recover:#2') return CONTINUE
+      if (label === 'state:cleanup:#2') return { ok: true, retained: false }
+      if (label === 'token-recheck:recover-implement:#2') return { promptToken: promptFileToken('recover-implement') }
+      if (label === 'impl:#2') return { branch: 'feat/2-x', summary: 's', worktreePath: '/repo/wt/2', promptToken: undefined }
+      return undefined
+    },
+  })
+  assert.ok(labels(calls).includes('impl:#2'))
+  assert.ok(labels(calls).includes('review:#2'))
+  assert.equal((result.failures ?? []).some((f) => /読了トークン/.test(String(f.reason))), false)
+})
 
 test('recover-prep.sh は SCRIPT_SHA256 に載り（生成物には 64 桁のハッシュが埋まる）、recoverPrompt は SCRIPT_SHA256 経由で起動する', () => {
   assert.match(source, /'recover-prep\.sh': '@@SCRIPT_SHA256:recover-prep\.sh@@'/)

@@ -16,7 +16,7 @@ import { trackTmp } from './tmp-track.mjs'
 import { externalChecksReply, hashPrecheckReply, rateLimitReply, humanResultReply, skipLabelsReply, stateVerifyReply, wrapSkipLabelsReply, wrapTreeReply, toFetchForm } from './signed-output.mjs'
 import { requestedNumbersOf } from './declared-deps-prompt.mjs'
 import { embedPromptHashes } from '../../scripts/build-workflow.mjs'
-import { expandPromptCall, withPromptToken, PROMPTS_DIR } from './prompt-expand.mjs'
+import { expandPromptCall, withPromptToken, promptFileToken, PROMPTS_DIR } from './prompt-expand.mjs'
 
 export const SCRIPT_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'scripts', 'implement-issue-tree.src.js')
 // 配布する生成物（コメント・空白除去と識別子短縮済み）。ランナーが評価する対象で、runScript の target: 'dist' で選べる。
@@ -94,6 +94,8 @@ export function makeDefaultReply({ args, nodes }) {
     if (label === 'notify-blocked') return { ok: true }
     if (label === 'worktree:orphan-scan') return { entries: [{ path: '/repo', branch: 'main', isMain: true }] }
     if (label === 'worktree:record-count') return { count: 1 }
+    // 読了トークン欠落時の再取得。既定は取得に成功して正しい値を返す
+    if (label.startsWith('token-recheck:')) return { promptToken: promptFileToken(label.split(':')[1]) }
     if (label.startsWith('plan:#')) return { plan: 'p', summary: 's' }
     if (label.startsWith('impl:#')) return { branch: `feat/${n}-x`, summary: 's', worktreePath: `/repo/wt/${n}` }
     // セキュリティ専用の Review（args.securityReview）も既定は ok（通常の Review と同じスキーマ）

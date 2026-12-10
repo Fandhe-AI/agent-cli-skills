@@ -114,6 +114,7 @@ volta run --node 22 node dev/implement-issue-tree/tests/tools/mutate.mjs --run a
 - `node --test` の中から実行器を呼ぶと環境変数 `NODE_TEST_CONTEXT` が子の `node --test` へ引き継がれ、赤でも exit 0 を
   返す。実行器は子へ渡す環境からこれを外している（外さないと全変異が `SURVIVED` になる）。
 
+- 読了トークン欠落時の再取得（Issue #1217）の変異は `TR1`（再取得しない）・`TR2`（照合せず採用）・`TR3`（不一致でも再取得）・`TR4`（再取得も欠落を halt に数える）・`TR5`（Review fix）・`TR6`（回復 Implement。`recover-prep-host.test.mjs`）で、`token-recheck.test.mjs` が殺す。
 - プロンプトの取得（Issue #1186・#1187・#1188・#1189・#1190・#1191）の変異は `PFL1`・`PFL2`（plan）・`PFC1`（close）・`PFT1`・`PFT2`（tree-fetch）・`PFD1`・`PFD2`（declared-deps）・`PFQ1`・`PFQ2`（prereq-probe）・`PFK1`（recover）・`PFI1`・`PFI2`（recover-implement。読了トークンの照合と値の区画。`remaining-prompt-files.test.mjs`・`recover-prep-host.test.mjs`）のほか、 `PF1`〜`PF10` と `PFM1`・`PFM2`・`PFF1`〜`PFF4`・`PFR1`〜`PFR3`（review の通常・専用の読了トークンの照合と値の区画）・`PFP1`〜`PFP3`（pr-create の読了トークンの照合・値の区画・0d の置き場所）（PF9・PF10 は implement、PFM1・PFM2 は monitor、PFF1・PFF2 は fix の読了トークンの照合〔Review・Merge の順〕、PFF3・PFF4 は fix の値の区画と Review の番兵。`run-verified.sh --prompt` の照合・symlink・欠落、ビルダーの集合の一致・トークン検証・埋め込む sha256、ホストの `promptTokenOk`）。`--run PF1-prompt-hash-mismatch-emits` のように id を指定する。変異 K29〜K32（3e・状態 1 の文）は対象が `prompts/monitor.md`、P23（fix の push が非 0 終了のときの返却）は `prompts/fix.md` に変わった（md は再ビルド不要）。RH4 は fix の `historyStep` の区画の行を対象にする。P14・P15・P24・P25（pr-create の再利用経路の `-R`・milestone 警告の位置・0e の区画）は対象が `prompts/pr-create.md` に変わった。
 
 ## opt-in テスト記録ゲートの観測（Issue #603）

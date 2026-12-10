@@ -128,3 +128,22 @@ for (const [label, name] of [['plan:#2', 'plan'], ['plan:issue-tree', 'tree-fetc
     assert.equal(JSON.parse(r.text).promptToken, promptFileToken(name))
   })
 }
+
+test('偽 codex: 欠落時の再取得コマンド（| tail -n 1）も hook に拒否されず exit 0 で、出力はトークン行 1 行（Issue #1217）', async () => {
+  const { calls } = await runScript({
+    args: { ...BASE_ARGS, skillDir: SKILL_DIR },
+    target: 'dist',
+    override: (label) => (label === 'impl:#2' ? { branch: 'feat/2-x', summary: 's', worktreePath: '/repo/wt/2', promptToken: undefined } : undefined),
+  })
+  const raw = calls.find((c) => c.opts.label === 'token-recheck:implement:#2').rawPrompt
+  const cmd = /^bash '[^'\n]+\/scripts\/run-verified\.sh' --prompt [0-9a-f]{64} implement \| tail -n 1$/m.exec(raw)?.[0]
+  assert.ok(cmd, '再取得コマンドの行が無い')
+  const t = setup([{ threadId: '11111111-1111-4111-8111-111111111111', toolCalls: [cmd], run: true, message: '{"promptToken":"{{lastToken}}"}' }], 'token-recheck:implement:#2')
+  const r = await t.adapter.run(t.req)
+  const item = readFileSync(join(t.runDir, 'agents', 'a1', 'events-t1.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+    .find((e) => e.type === 'item.completed' && e.item.type === 'command_execution').item
+  assert.equal(item.status, 'completed', 'hook が再取得コマンドを拒否した')
+  assert.equal(item.exit_code, 0)
+  assert.equal(item.aggregated_output, `読了トークン（promptToken に返す値）: ${promptFileToken('implement')}\n`)
+  assert.equal(JSON.parse(r.text).promptToken, promptFileToken('implement'))
+})

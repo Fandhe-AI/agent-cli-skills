@@ -60,7 +60,7 @@ for (const [name, v] of [['欠落', undefined], ['不一致', '0'.repeat(16)], [
     const r = await runScript({
       args: BASE_ARGS,
       target: 'dist',
-      override: (label) => (label === 'impl:#2' ? { branch: 'feat/2-x', summary: 's', worktreePath: '/repo/wt/2', promptToken: v } : undefined),
+      override: (label) => (label === 'impl:#2' ? { branch: 'feat/2-x', summary: 's', worktreePath: '/repo/wt/2', promptToken: v } : label.startsWith('token-recheck:') ? {} : undefined),
     })
     const d = stageOf(r)
     assert.equal(d.status, 'failed', JSON.stringify(d))
