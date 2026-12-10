@@ -4338,6 +4338,17 @@ function promptCallText(files, name, vars = {}) {
 function promptTokenOk(files, name, got) {
   return /^[0-9a-f]{16}$/.test(got) && Object.hasOwn(files, name) && got === files[name].token
 }
+// 照合結果の 3 値。'missing' は既知のプロンプトで promptToken が undefined・null・空文字（返し忘れ）、'mismatch' は値があって一致しない・型や形式の違い・未知のプロンプト（版ずれ。fail-closed）。'missing' の失敗だけ halt の連続失敗に数えない。
+function promptTokenState(files, name, got) {
+  if (Object.hasOwn(files, name) && (got == null || got === '')) return 'missing'
+  return promptTokenOk(files, name, got) ? 'ok' : 'mismatch'
+}
+// 失敗理由の文（値は書かない）。欠落は返し忘れ、不一致は版ずれ・取得失敗
+function tokenFailReason(state, who, file) {
+  return state === 'missing'
+    ? `${who} prompts/${file}.md の読了トークンを返さなかった（欠落。版ずれではなく返し忘れ。halt の連続失敗には数えない）`
+    : `${who} prompts/${file}.md の読了トークンと一致しない値を返した（版ずれ・取得失敗）`
+}
 
 // 人の作業の結果の判定（Issue #932）。反映の issue の前提のうち owner:human の issue から、assignee が書いた「結果:」のコメントを scripts/human-result.sh の規則（lib/human-result-lib.sh。エンジン非依存・fail-closed）で読む。判定は本文の文章ではなくスクリプトとホストの決まった処理で行い、LLM の言い換えを経由しない。成功以外は着手せず、failed ではなく待ち（blocked・halt 非カウント）にする。封筒は転記ミスの検出であって信頼境界ではない（script-trust-model.md）。
 const HUMAN_RESULT_VERDICTS = new Set(['success', 'failure', 'not-done', 'malformed', 'missing', 'open', 'no-assignee', 'not-human', 'fetch-failed'])
@@ -7673,9 +7684,9 @@ if (baseRedGateEnabled && !dryRunEnabled) {
 // ============================================================================ セクション 7: per-issue ドライバ（1 イシューの実行フロー。セクション 8 から呼ばれる） ============================================================================
 
 // 状態を failed へ更新して失敗を記録し false を返す（per-issue ドライバの終端で共通）。
-async function failItem(item, reason) {
+async function failItem(item, reason, tokenMissing = false) {
   await updateState(item.number, { status: 'failed', note: reason })
-  recordFailure({ issue: item.number, reason })
+  recordFailure({ issue: item.number, reason, tokenMissing })
   return false
 }
 
@@ -7724,6 +7735,11 @@ function recordFailure(failure) {
     log(`#${failure.issue} を blocked として記録し次へ進む（halt 非カウント）: ${failure.reason}`)
     return
   }
+  // 読了トークンの欠落（返し忘れ）は failed として残すが halt の連続失敗には数えない。
+  if (failure.tokenMissing === true) {
+    log(`#${failure.issue} を読了トークンの欠落で failed として記録し次へ進む（halt 非カウント）: ${failure.reason}`)
+    return
+  }
   consecutiveFailures++
   log(`#${failure.issue} を完了できず次へ進む（${consecutiveFailures} 連続）: ${failure.reason}`)
   if (consecutiveFailures >= 3 && !halted) {
@@ -7731,7 +7747,7 @@ function recordFailure(failure) {
       reason: '3 イシュー連続で完了できなかったため新規着手を停止する。ユーザーの判断を待つこと',
       // 停滞イシューの報告も blocked を除外した直近 3 件の 'failed' から取る（真因でない blocked
       // の誤表示防止）。
-      issues: failures.filter((f) => f.status !== 'blocked').slice(-3).map((f) => f.issue),
+      issues: failures.filter((f) => f.status !== 'blocked' && !f.tokenMissing).slice(-3).map((f) => f.issue),
     }
   }
 }
@@ -7747,7 +7763,8 @@ async function runVerifyClose(item) {
   } catch (e) {
     warnItem(item, `クローズ検証${agentThrew(e)}`)
   }
-  if (v && !promptTokenOk(PROMPT_FILES, 'close', v.promptToken)) v = { closed: false, summary: '読了トークン不一致' }
+  let closeTk = 'ok'
+  if (v && !promptTokenOk(PROMPT_FILES, 'close', v.promptToken)) { closeTk = promptTokenState(PROMPT_FILES, 'close', v.promptToken); v = { closed: false, summary: tokenFailReason(closeTk, 'クローズ検証エージェントが', 'close') } }
   if (v?.closed) {
     results.push({ issue: item.number, status: 'closed', note: v.summary })
     consecutiveFailures = 0
@@ -7762,7 +7779,7 @@ async function runVerifyClose(item) {
       ? 'クローズ検証エージェントが StructuredOutput を返さず終了した。verify-close は pr/worktree を持たない冪等な検証のため、次回実行時に素のまま再実行する'
       : `親イシューのクローズ検証に失敗した: ${sanitize(v?.summary ?? 'agent error')}`
   await updateState(item.number, { status: verifyCloseStatus, note: reason })
-  recordFailure({ issue: item.number, reason, status: verifyCloseStatus })
+  recordFailure({ issue: item.number, reason, status: verifyCloseStatus, tokenMissing: closeTk === 'missing' })
   return false
 }
 
@@ -8012,7 +8029,7 @@ async function runImplement(item) {
         // 実装 worktree の物理増分を成否判定より前に記録する（ランタイムはエージェントの応答内容と無関係に worktree を作成済みのため。残置上限ゲートの実測に反映される）。
         recordEphemeralWorktree(item.number, impl?.worktreePath, 'implement')
 
-        if (impl && !promptTokenOk(PROMPT_FILES, 'recover-implement', impl.promptToken)) return await failItem(item, '回復 Implement が prompts/recover-implement.md の読了トークンを返さなかった、または一致しない（未読・取得失敗・版ずれ）')
+        if (impl && !promptTokenOk(PROMPT_FILES, 'recover-implement', impl.promptToken)) { const tk = promptTokenState(PROMPT_FILES, 'recover-implement', impl.promptToken); return await failItem(item, tokenFailReason(tk, '回復 Implement が', 'recover-implement'), tk === 'missing') }
         // impl の成否判定（通常 Implement と同じ検証）
         if (!impl || !impl.branch) {
           const reason = sanitize(impl?.summary ?? '回復 Implement エージェントが異常終了した')
@@ -8185,7 +8202,7 @@ async function runImplement(item) {
         effort: 'high',
         schema: PLAN_SCHEMA,
       })
-      if (planResult && !promptTokenOk(PROMPT_FILES, 'plan', planResult.promptToken)) return await failItem(item, 'Plan が prompts/plan.md の読了トークンを返さなかった、または一致しない（未読・取得失敗・版ずれ）')
+      if (planResult && !promptTokenOk(PROMPT_FILES, 'plan', planResult.promptToken)) { const tk = promptTokenState(PROMPT_FILES, 'plan', planResult.promptToken); return await failItem(item, tokenFailReason(tk, 'Plan が', 'plan'), tk === 'missing') }
       // plan が無効（null / plan 空）なら failed として記録し終了する
       if (!planResult || !planResult.plan || planResult.plan.trim() === '') {
         const reason = sanitize(planResult?.summary ?? '計画エージェントが異常終了した、または計画本文が空だった')
@@ -8209,7 +8226,7 @@ async function runImplement(item) {
       // 実装 worktree の物理増分を成否判定より前に記録する（ランタイムはエージェントの応答内容と無関係に worktree を作成済みのため。残置上限ゲートの実測に反映される）。
       recordEphemeralWorktree(item.number, impl?.worktreePath, 'implement')
       // 読了トークンの照合（未読・取得失敗・版ずれ）。値は理由に出さない
-      if (impl && !promptTokenOk(PROMPT_FILES, 'implement', impl.promptToken)) return await failItem(item, 'Implement が prompts/implement.md の読了トークンを返さなかった、または一致しない（未読・取得失敗・版ずれ）')
+      if (impl && !promptTokenOk(PROMPT_FILES, 'implement', impl.promptToken)) { const tk = promptTokenState(PROMPT_FILES, 'implement', impl.promptToken); return await failItem(item, tokenFailReason(tk, 'Implement が', 'implement'), tk === 'missing') }
       // 成否判定は branch の有無で行う（push 前 review フローでは prNumber は存在しない）。
       if (!impl || !impl.branch) {
         const reason = sanitize(impl?.summary ?? '実装エージェントが異常終了した')
@@ -8333,10 +8350,12 @@ async function runImplement(item) {
       // 読了トークンの不一致（未読・取得失敗・版ずれ）は結果を読む前に、通常と専用を別々に照合する（combineReviews が promptToken を落とすため合成前）。null にすると needs-fix として fix を誘発するため、Review fix の不一致と同じ failed で終える（fixCount は進めない）。理由に値は書かない
       const reviewTokenSide = rMain != null && !promptTokenOk(PROMPT_FILES, 'review', rMain.promptToken) ? '通常の Review' : securityReviewEnabled && rSec != null && !promptTokenOk(PROMPT_FILES, 'review', rSec.promptToken) ? 'セキュリティ専用の Review' : ''
       if (reviewTokenSide) {
-        const reviewFailReason = `${reviewTokenSide}エージェントが prompts/review.md の読了トークンを返さなかった、または一致しない（未読・取得失敗・版ずれ）`
+        const rtBad = [['通常の Review', rMain], ['セキュリティ専用の Review', securityReviewEnabled ? rSec : null]].filter(([, x]) => x != null).map(([side, x]) => [side, promptTokenState(PROMPT_FILES, 'review', x.promptToken)]).filter(([, st]) => st !== 'ok')
+        const rtPick = rtBad.find(([, st]) => st === 'mismatch') ?? rtBad[0] ?? [reviewTokenSide, 'mismatch']
+        const reviewFailReason = tokenFailReason(rtPick[1], `${rtPick[0]} エージェントが`, 'review')
         warnIssue(item, reviewFailReason)
         await updateState(item.number, { status: 'failed', pr: 0, fixCount, note: reviewFailReason })
-        recordFailure({ issue: item.number, reason: reviewFailReason })
+        recordFailure({ issue: item.number, reason: reviewFailReason, tokenMissing: rtBad.length > 0 && rtBad.every(([, st]) => st === 'missing') })
         return false
       }
       let r = rMain
@@ -8398,10 +8417,11 @@ async function runImplement(item) {
       })
       // 読了トークンの不一致（未読・取得失敗・版ずれ）は pushed などを読む前に無効な結果と同じ行き先へ送る。未読の pushed: false を「修正済み・push 不要」の no-push ラウンドとして消費させない（fixCount は進めない）
       if (fReview != null && !promptTokenOk(PROMPT_FILES, 'fix', fReview.promptToken)) {
-        const fixFailReason = 'Review fix エージェントが prompts/fix.md の読了トークンを返さなかった、または一致しない（未読・取得失敗・版ずれ）'
+        const fixTk = promptTokenState(PROMPT_FILES, 'fix', fReview.promptToken)
+        const fixFailReason = tokenFailReason(fixTk, 'Review fix エージェントが', 'fix')
         warnIssue(item, fixFailReason)
         await updateState(item.number, { status: 'failed', pr: 0, fixCount, note: fixFailReason })
-        recordFailure({ issue: item.number, reason: fixFailReason })
+        recordFailure({ issue: item.number, reason: fixFailReason, tokenMissing: fixTk === 'missing' })
         return false
       }
       const newWorktreePathReview = sanitizeWorktreePath(fReview?.worktreePath ?? '')
@@ -8484,9 +8504,10 @@ async function runImplement(item) {
     // 読了トークンの不一致（未読・取得失敗・版ずれ）は prNumber などを読む前に無効な結果と同じ行き先へ送る。未読のエージェントが返した prNumber を unverifiedPr・monitoring へ上げない（次回ランは Recover → 回復 Implement が reused 検出で回復する）。再試行はしない
     if (prCreateResult != null && !promptTokenOk(PROMPT_FILES, 'pr-create', prCreateResult.promptToken)) {
       const pn = prCreateResult.prNumber
-      const tokenReason = `push・PR 作成エージェントが prompts/pr-create.md の読了トークンを返さなかった、または一致しない（未読・取得失敗・版ずれ）${isInt(pn) && pn > 0 ? `。PR #${pn} が作られた可能性がある（手動確認）` : ''}。push が成功した可能性あり。再実行時は Recover → 回復 Implement が push 済みコミットを引き継いで回復する`
+      const prTk = promptTokenState(PROMPT_FILES, 'pr-create', prCreateResult.promptToken)
+      const tokenReason = `${tokenFailReason(prTk, 'push・PR 作成エージェントが', 'pr-create')}${isInt(pn) && pn > 0 ? `。PR #${pn} が作られた可能性がある（手動確認）` : ''}。push が成功した可能性あり。再実行時は Recover → 回復 Implement が push 済みコミットを引き継いで回復する`
       await updateState(item.number, { status: 'failed', pr: 0, branch: impl.branch, fixCount, note: tokenReason })
-      recordFailure({ issue: item.number, reason: tokenReason })
+      recordFailure({ issue: item.number, reason: tokenReason, tokenMissing: prTk === 'missing' })
       return false
     }
     if (!prCreateResult || !isInt(prCreateResult.prNumber) || prCreateResult.prNumber <= 0) {
@@ -10353,6 +10374,7 @@ async function probePrereqCompletion(targets) {
       // 'failed' 除去時は consecutiveFailures を対称に戻す（0 未満にしない。レビュー指摘: 据え置くと回復済み失敗で不当 halt し得る）。ただし streakEpoch === failureEpoch の世代のみ減算（codex。詳細は failureEpoch 宣言部）。
       if (
         removedFailure?.status !== 'blocked' &&
+        !removedFailure?.tokenMissing &&
         removedFailure?.streakEpoch === failureEpoch &&
         consecutiveFailures > 0
       ) {

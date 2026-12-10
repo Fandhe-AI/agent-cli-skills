@@ -115,10 +115,10 @@ export function makeDefaultReply({ args, nodes }) {
  *   override が undefined 以外を返したらその値を応答にする。
  * @returns {Promise<{ result: any, calls: Array<{ prompt: string, opts: object }>, logs: string[] }>}
  */
-export async function runScript({ args, leaves = [2], scriptText = source, target = 'src', override = () => undefined }) {
+export async function runScript({ args, leaves = [2], scriptText = source, target = 'src', override = () => undefined, tree = null }) {
   if (target !== 'src' && target !== 'dist') throw new Error(`target は src か dist: ${target}`)
   if (target === 'dist') scriptText = readFileSync(DIST_PATH, 'utf8')
-  const nodes = buildTree(leaves)
+  const nodes = tree ?? buildTree(leaves)
   const calls = []
   const logs = []
   const defaultReply = makeDefaultReply({ args, nodes })
