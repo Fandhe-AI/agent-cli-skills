@@ -2017,3 +2017,50 @@ export const FP849_STAY_DENY = [
   [`grep 'a$' f\necho $'x'`, 'obfuscated'],
   [`echo 'a$' "$X" $'\\x6d'`, 'obfuscated'],
 ]
+
+// --- git pull: subagent（true / null）だけが deny git-pull（main = false は allow） ---
+// 判定は小文字へ寄せ、引用符・バックスラッシュを空白にした形と削除した形の両方へのコマンド全体の文字列照合。POST_805 の対象（#805・#849 の凍結 fixture には含めない）。
+export const PULL_DENY = [
+  'git pull',
+  'git pull --ff-only',
+  'cd /main && git pull --ff-only',
+  'git -C /main pull',
+  'git -c pull.rebase=true pull',
+  'git --git-dir=/x/.git pull',
+  '/usr/bin/git pull',
+  'GIT pull',
+  'bash -c "git pull"',
+  "bash -c 'git-pull'",
+  'sh -c /usr/lib/git-core/git-pull',
+  'env git pull',
+  'x=$(git pull)',
+  '/usr/lib/git-core/git-pull',
+  'git fetch origin main && git pull origin main',
+  // 引用符・バックスラッシュ・行継続で語を割る形と、空白を含む -C / -c の値
+  "g''it pull",
+  'git p""ull',
+  'g\\it pull',
+  'git pu\\\nll',
+  "g''it-pull",
+  'git -C "/tmp/my repo" pull',
+  "git -c 'a=b c' pull --ff-only",
+  // 意図した過検知: 引数・引用符内・コミット本文に書いただけでも止める（言い換えるか本文をファイルで渡す）
+  'grep -n "git pull" file',
+  'env grep -n git-pull file',
+  'bash -c true "git pull"',
+  'git commit -m "fix: git pull を止める"',
+  'git -c a=b log --grep pull',
+]
+
+export const PULL_ALLOW = [
+  'git fetch origin main',
+  'git log --oneline origin/main..HEAD',
+  'git log --grep pull',
+  'git log --oneline | grep pull',
+  'git commit -m "docs: pull request テンプレートを更新"',
+  'git push -u origin x && gh pr create --title t --body "pull request"',
+  'gh api repos/o/r/pulls/12',
+  'git -c pull.rebase=true fetch',
+  'git -c pull.ff=only status',
+  'git --no-pager log --oneline | grep pull',
+]

@@ -54,12 +54,13 @@ const SHELLS = [...BASHES, ...(existsSync(ZSH) ? [ZSH] : [])]
 const SUBAGENTS = [false, true, null]
 const FULL = process.env.AGENT_GUARD_849_FULL === '1'
 
-const corpus = [...new Set(Object.values(cases).filter(Array.isArray).flatMap((arr) => arr.map((e) => (Array.isArray(e) ? e[0] : e))))]
+// PULL_DENY・PULL_ALLOW は凍結（36ecad6）より後の判定で、$' と無関係なので差分の対象に入れない。
+const corpus = [...new Set(Object.entries(cases).filter(([k, v]) => Array.isArray(v) && !k.startsWith('PULL_')).map(([, v]) => v).flatMap((arr) => arr.map((e) => (Array.isArray(e) ? e[0] : e))))]
 const FLIP = new Set(cases.FP849_FLIP)
 const TIGHTEN = new Set(cases.FP849_TIGHTEN)
 const flat = (arr) => arr.map((e) => (Array.isArray(e) ? e[0] : e))
 // agent-guard-805.test.mjs が 805 の凍結と完全一致させるコマンド（同ファイルの POST_805 と同じ表を除き、805 の fixture にあるもの）
-const POST_805 = new Set(['CRED_DENY', 'CRED_ALLOW', 'ENQUEUE_DENY', 'HOOKCONF_DENY', 'HOOKCONF_ALLOW', 'FP849_FLIP', 'FP849_TIGHTEN', 'FP849_STAY_DENY'])
+const POST_805 = new Set(['CRED_DENY', 'CRED_ALLOW', 'ENQUEUE_DENY', 'HOOKCONF_DENY', 'HOOKCONF_ALLOW', 'FP849_FLIP', 'FP849_TIGHTEN', 'FP849_STAY_DENY', 'PULL_DENY', 'PULL_ALLOW'])
 const BASELINE_805 = JSON.parse(readFileSync(join(here, 'fixtures', 'agent-guard-baseline-805.json'), 'utf8')).verdicts
 const PINNED_BY_805 = new Set(Object.entries(cases).filter(([k, v]) => Array.isArray(v) && !POST_805.has(k)).flatMap(([, v]) => flat(v)).filter((c) => BASELINE_805[c] !== undefined))
 

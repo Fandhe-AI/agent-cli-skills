@@ -108,6 +108,7 @@ const REAL_CASES = [
   ['cd ~/.config/gh;cat hosts.yml', {}, 'deny:credential-read'],
   ["gh api graphql -f query='mutation { enqueuePullRequest(input:{}) { clientMutationId } }'", {}, 'deny:merge-guard'],
   ['git push --force origin x', {}, 'deny:force-push'],
+  ['git pull --ff-only', {}, 'deny:git-pull'],
   [MERGE_CMD, {}, 'deny:merge-guard'],
   [MERGE_CMD, { merge: true }, 'allow-mergeform'],
   [MERGE_CMD.slice(MERGE_CMD.indexOf('; ') + 2), { merge: true }, 'deny:merge-guard'],

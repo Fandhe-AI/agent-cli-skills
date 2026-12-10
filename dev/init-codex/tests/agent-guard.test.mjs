@@ -84,6 +84,8 @@ import {
   ENQUEUE_DENY,
   HOOKCONF_DENY,
   HOOKCONF_ALLOW,
+  PULL_DENY,
+  PULL_ALLOW,
   FP805_FLIP,
   FP805_STAY_DENY,
   FP805_AUDIT_DENY,
@@ -130,6 +132,23 @@ for (const bash of BASHES) {
         }
       })
     }
+
+    describe('git pull: subagent（true / null）だけ deny git-pull', { concurrency: 8 }, () => {
+      for (const subagent of [true, null]) {
+        for (const cmd of PULL_DENY) {
+          it(`subagent=${subagent} deny git-pull: ${cmd}`, async () => expectDeny(await run(bash, cmd, subagent), 'git-pull'))
+        }
+      }
+      for (const subagent of [false, true, null]) {
+        for (const cmd of PULL_ALLOW) {
+          it(`subagent=${subagent} allow: ${cmd}`, async () => expectAllow(await run(bash, cmd, subagent)))
+        }
+      }
+      for (const cmd of PULL_DENY) {
+        it(`subagent=false allow: ${cmd}`, async () => expectAllow(await run(bash, cmd, false)))
+      }
+      it('git pull --no-verify は no-verify が先', async () => expectDeny(await run(bash, 'git pull --no-verify', true), 'no-verify'))
+    })
 
     describe('subagent=false: マージ系・設定変更系・難読化は対象外', { concurrency: 8 }, () => {
       for (const cmd of [...MG_REPO_DENY, ...MG_MERGE_DENY, ...MG_OBFUSCATED_DENY]) {

@@ -45,6 +45,7 @@ const MESSAGES = {
   "merge-guard": "agent-guard: サブエージェントからのマージ・承認・gh の alias / extension 実行は禁止されている",
   "repo-settings": "agent-guard: サブエージェントからのリポジトリ設定・ruleset の変更は禁止されている",
   "credential-read": "agent-guard: サブエージェントからの認証情報の読み出し（gh auth token・環境変数の一覧・hosts.yml 等）は禁止されている",
+  "git-pull": "agent-guard: サブエージェントによる git pull は禁止されている。最新の base が要るときは git fetch と origin/<branch> の参照を使うこと",
   obfuscated: "agent-guard: 難読化されたコマンド（$'...'・$IFS 展開）は許可されない",
   "nesting-limit": "agent-guard: コマンドの入れ子が深い、または $( ・バッククォート・ヒアドキュメントの閉じを解析できないため拒否した",
   "bad-input": "agent-guard: ガードがコマンドを解釈できなかったため拒否した",

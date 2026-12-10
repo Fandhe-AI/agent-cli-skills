@@ -46,7 +46,7 @@ const SUBAGENTS = [false, true, null]
 
 // 認証情報・マージキュー投入・git config のフック差し替えの表と Issue #849 の表は #805 の凍結後に足した判定で、旧版との差分テストの
 // 対象ではない（#849 の表は agent-guard-sq-dollar-849.test.mjs が 36ecad6 の凍結と比べる）。
-const POST_805 = new Set(['CRED_DENY', 'CRED_ALLOW', 'ENQUEUE_DENY', 'HOOKCONF_DENY', 'HOOKCONF_ALLOW', 'FP849_FLIP', 'FP849_TIGHTEN', 'FP849_STAY_DENY'])
+const POST_805 = new Set(['CRED_DENY', 'CRED_ALLOW', 'ENQUEUE_DENY', 'HOOKCONF_DENY', 'HOOKCONF_ALLOW', 'FP849_FLIP', 'FP849_TIGHTEN', 'FP849_STAY_DENY', 'PULL_DENY', 'PULL_ALLOW'])
 const corpus = [...new Set(Object.entries(cases).filter(([k, v]) => Array.isArray(v) && !POST_805.has(k)).map(([, v]) => v).flatMap((arr) => arr.map((e) => (Array.isArray(e) ? e[0] : e))))]
 
 const SUBSET = [...new Set([
