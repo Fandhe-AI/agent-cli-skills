@@ -38,6 +38,7 @@ test('新規 Implement: 再取得が不一致なら failed（欠落の語なし�
     const r = await runScript({ args: BASE_ARGS, target: 'dist', override: implOverride(undefined, reply) })
     assert.equal(stageOf(r).status, 'failed')
     assert.match(JSON.stringify(stageOf(r)), /欠落/)
+    assert.match(JSON.stringify(stageOf(r)), /取得し直すエージェントでも/)
     assert.equal(r.result.failures.find((f) => f.issue === 2)?.tokenMissing, true, '欠落は halt に数えない')
     assert.equal(r.calls.some((c) => /^review:#2/.test(c.opts.label)), false)
     noValue(r)
@@ -61,6 +62,8 @@ test('branch が空なら再取得しない', async () => {
   const r = await runScript({ args: BASE_ARGS, target: 'dist', override: (l) => (l === 'impl:#2' ? { branch: '', summary: 's', worktreePath: '/repo/wt/2', promptToken: undefined } : undefined) })
   assert.equal(rechecks(r).length, 0)
   assert.equal(stageOf(r).status, 'failed')
+  assert.match(JSON.stringify(stageOf(r)), /欠落/)
+  assert.equal(JSON.stringify(stageOf(r)).includes('取得し直すエージェントでも'), false, '再取得していないのに再取得の語を書かない')
 })
 
 const reviewFlow = (recheckReply, fixReply) => runScript({

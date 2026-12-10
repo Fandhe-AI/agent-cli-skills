@@ -4344,9 +4344,9 @@ function promptTokenState(files, name, got) {
   return promptTokenOk(files, name, got) ? 'ok' : 'mismatch'
 }
 // 失敗理由の文（値は書かない）。欠落は返し忘れ、不一致は版ずれ・取得失敗
-function tokenFailReason(state, who, file) {
+function tokenFailReason(state, who, file, rechecked = false) {
   return state === 'missing'
-    ? `${who} prompts/${file}.md の読了トークンを返さなかった（欠落。成果を残したまま取得し直すエージェントでも読了トークンを得られなかった。版ずれではなく返し忘れ。halt の連続失敗には数えない）`
+    ? `${who} prompts/${file}.md の読了トークンを返さなかった（欠落。${rechecked ? '成果を残したまま取得し直すエージェントでも読了トークンを得られなかった。' : ''}版ずれではなく返し忘れ。halt の連続失敗には数えない）`
     : `${who} prompts/${file}.md の読了トークンと一致しない値を返した（版ずれ・取得失敗）`
 }
 
@@ -4372,13 +4372,13 @@ async function recheckPromptToken(item, name) {
   }
   return promptTokenState(PROMPT_FILES, name, r?.promptToken)
 }
-// 元の回の照合結果の 3 値。再取得するのは 'missing' で結果が使えるとき（usable）だけ。'mismatch' は再取得しない
+// 元の回の照合結果 [3 値, 再取得を実施したか]。再取得するのは 'missing' で結果が使えるとき（usable）だけ。'mismatch' は再取得しない
 async function tokenRecheck(item, name, got, usable = true) {
   const st = promptTokenState(PROMPT_FILES, name, got)
-  if (st !== 'missing' || !usable) return st
+  if (st !== 'missing' || !usable) return [st, false]
   const re = await recheckPromptToken(item, name)
   if (re === 'ok') logItem(item, `読了トークンの欠落を再取得で確かめ、一致したため元の回の成果を採用する（${name}）`)
-  return re
+  return [re, true]
 }
 
 // 人の作業の結果の判定（Issue #932）。反映の issue の前提のうち owner:human の issue から、assignee が書いた「結果:」のコメントを scripts/human-result.sh の規則（lib/human-result-lib.sh。エンジン非依存・fail-closed）で読む。判定は本文の文章ではなくスクリプトとホストの決まった処理で行い、LLM の言い換えを経由しない。成功以外は着手せず、failed ではなく待ち（blocked・halt 非カウント）にする。封筒は転記ミスの検出であって信頼境界ではない（script-trust-model.md）。
@@ -8061,7 +8061,7 @@ async function runImplement(item) {
         // 実装 worktree の物理増分を成否判定より前に記録する（ランタイムはエージェントの応答内容と無関係に worktree を作成済みのため。残置上限ゲートの実測に反映される）。
         recordEphemeralWorktree(item.number, impl?.worktreePath, 'implement')
 
-        if (impl && !promptTokenOk(PROMPT_FILES, 'recover-implement', impl.promptToken)) { const tk = await tokenRecheck(item, 'recover-implement', impl.promptToken, !!impl.branch); if (tk !== 'ok') return await failItem(item, tokenFailReason(tk, '回復 Implement が', 'recover-implement'), tk === 'missing') }
+        if (impl && !promptTokenOk(PROMPT_FILES, 'recover-implement', impl.promptToken)) { const [tk, rc] = await tokenRecheck(item, 'recover-implement', impl.promptToken, impl.branch != null && impl.branch !== ''); if (tk !== 'ok') return await failItem(item, tokenFailReason(tk, '回復 Implement が', 'recover-implement', rc), tk === 'missing') }
         // impl の成否判定（通常 Implement と同じ検証）
         if (!impl || !impl.branch) {
           const reason = sanitize(impl?.summary ?? '回復 Implement エージェントが異常終了した')
@@ -8258,7 +8258,7 @@ async function runImplement(item) {
       // 実装 worktree の物理増分を成否判定より前に記録する（ランタイムはエージェントの応答内容と無関係に worktree を作成済みのため。残置上限ゲートの実測に反映される）。
       recordEphemeralWorktree(item.number, impl?.worktreePath, 'implement')
       // 読了トークンの照合（未読・取得失敗・版ずれ）。値は理由に出さない
-      if (impl && !promptTokenOk(PROMPT_FILES, 'implement', impl.promptToken)) { const tk = await tokenRecheck(item, 'implement', impl.promptToken, !!impl.branch); if (tk !== 'ok') return await failItem(item, tokenFailReason(tk, 'Implement が', 'implement'), tk === 'missing') }
+      if (impl && !promptTokenOk(PROMPT_FILES, 'implement', impl.promptToken)) { const [tk, rc] = await tokenRecheck(item, 'implement', impl.promptToken, impl.branch != null && impl.branch !== ''); if (tk !== 'ok') return await failItem(item, tokenFailReason(tk, 'Implement が', 'implement', rc), tk === 'missing') }
       // 成否判定は branch の有無で行う（push 前 review フローでは prNumber は存在しない）。
       if (!impl || !impl.branch) {
         const reason = sanitize(impl?.summary ?? '実装エージェントが異常終了した')
@@ -8448,9 +8448,9 @@ async function runImplement(item) {
         isolation: 'worktree',
       })
       // 読了トークンの不一致（未読・取得失敗・版ずれ）は pushed などを読む前に無効な結果と同じ行き先へ送る。未読の pushed: false を「修正済み・push 不要」の no-push ラウンドとして消費させない（fixCount は進めない）
-      const fixTk = fReview != null && !promptTokenOk(PROMPT_FILES, 'fix', fReview.promptToken) ? await tokenRecheck(item, 'fix', fReview.promptToken, typeof fReview.pushed === 'boolean') : 'ok'
+      const [fixTk, fixRc] = fReview != null && !promptTokenOk(PROMPT_FILES, 'fix', fReview.promptToken) ? await tokenRecheck(item, 'fix', fReview.promptToken, typeof fReview.pushed === 'boolean') : ['ok', false]
       if (fixTk !== 'ok') {
-        const fixFailReason = tokenFailReason(fixTk, 'Review fix エージェントが', 'fix')
+        const fixFailReason = tokenFailReason(fixTk, 'Review fix エージェントが', 'fix', fixRc)
         warnIssue(item, fixFailReason)
         await updateState(item.number, { status: 'failed', pr: 0, fixCount, note: fixFailReason })
         recordFailure({ issue: item.number, reason: fixFailReason, tokenMissing: fixTk === 'missing' })

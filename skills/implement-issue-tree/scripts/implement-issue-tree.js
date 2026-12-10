@@ -4344,9 +4344,9 @@ if(Object.hasOwn(a,b)&&(c==null||c===''))return'missing'
 return DA(a,b,c)?'ok':'mismatch'
 }
 
-function MM(a,b,c){
+function MM(a,b,c,d=false){
 return a==='missing'
-?`${b} prompts/${c}.md の読了トークンを返さなかった（欠落。成果を残したまま取得し直すエージェントでも読了トークンを得られなかった。版ずれではなく返し忘れ。halt の連続失敗には数えない）`
+?`${b} prompts/${c}.md の読了トークンを返さなかった（欠落。${d ? '成果を残したまま取得し直すエージェントでも読了トークンを得られなかった。' : ''}版ずれではなく返し忘れ。halt の連続失敗には数えない）`
 :`${b} prompts/${c}.md の読了トークンと一致しない値を返した（版ずれ・取得失敗）`
 }
 
@@ -4375,10 +4375,10 @@ return rb(Ea,b,r?.promptToken)
 
 async function aD(a,b,c,d=true){
 const e=rb(Ea,b,c)
-if(e!=='missing'|| !d)return e
+if(e!=='missing'|| !d)return[e,false]
 const f=await Ry(a,b)
 if(f==='ok')BV(a,`読了トークンの欠落を再取得で確かめ、一致したため元の回の成果を採用する（${b}）`)
-return f
+return[f,true]
 }
 
 
@@ -8061,7 +8061,7 @@ isolation:'worktree',
 
 Ej(a.number,h?.worktreePath,'implement')
 
-if(h&& !DA(Ea,'recover-implement',h.promptToken)){const b=await aD(a,'recover-implement',h.promptToken,!!h.branch);if(b!=='ok')return await Jt(a,MM(b,'回復 Implement が','recover-implement'),b==='missing')}
+if(h&& !DA(Ea,'recover-implement',h.promptToken)){const[b,c]=await aD(a,'recover-implement',h.promptToken,h.branch!=null&&h.branch!=='');if(b!=='ok')return await Jt(a,MM(b,'回復 Implement が','recover-implement',c),b==='missing')}
 
 if(!h|| !h.branch){
 const b=c0(h?.summary??'回復 Implement エージェントが異常終了した')
@@ -8258,7 +8258,7 @@ isolation:'worktree',
 
 Ej(a.number,h?.worktreePath,'implement')
 
-if(h&& !DA(Ea,'implement',h.promptToken)){const b=await aD(a,'implement',h.promptToken,!!h.branch);if(b!=='ok')return await Jt(a,MM(b,'Implement が','implement'),b==='missing')}
+if(h&& !DA(Ea,'implement',h.promptToken)){const[b,c]=await aD(a,'implement',h.promptToken,h.branch!=null&&h.branch!=='');if(b!=='ok')return await Jt(a,MM(b,'Implement が','implement',c),b==='missing')}
 
 if(!h|| !h.branch){
 const b=c0(h?.summary??'実装エージェントが異常終了した')
@@ -8448,17 +8448,17 @@ schema:Zo,
 isolation:'worktree',
 })
 
-const q=p!=null&& !DA(Ea,'fix',p.promptToken)?await aD(a,'fix',p.promptToken,typeof p.pushed==='boolean'):'ok'
+const[q,s]=p!=null&& !DA(Ea,'fix',p.promptToken)?await aD(a,'fix',p.promptToken,typeof p.pushed==='boolean'):['ok',false]
 if(q!=='ok'){
-const b=MM(q,'Review fix エージェントが','fix')
+const b=MM(q,'Review fix エージェントが','fix',s)
 zB(a,b)
 await eS(a.number,{status:'failed',pr:0,fixCount:g,note:b})
 v_({issue:a.number,reason:b,tokenMissing:q==='missing'})
 return false
 }
-const s=B7(p?.worktreePath??'')
-const t=p!==null&&p!==undefined&&typeof p.pushed==='boolean'
-if(!t){
+const t=B7(p?.worktreePath??'')
+const u=p!==null&&p!==undefined&&typeof p.pushed==='boolean'
+if(!u){
 const b=`Review fix エージェントが無効な結果を返した（${g + 1} 回目）`
 zB(a,b)
 
@@ -8480,27 +8480,27 @@ if(p.commitFailed===true){
 const b=`Review fix がコミットを作成できず修正未反映: ${c0(p.summary ?? '')}`
 zB(a,b)
 
-if(!s)Ej(a.number,'','fix-terminal')
+if(!t)Ej(a.number,'','fix-terminal')
 
 const c=(p)=>p.replace(/\/+/g, '/').replace(/\/$/, '')
 
-const d=s&&c(s)!==c(o)
-const u=await hc(a.number,{status:'failed',pr:0,fixCount:g,note:b,worktree:s||o},
+const d=t&&c(t)!==c(o)
+const u=await hc(a.number,{status:'failed',pr:0,fixCount:g,note:b,worktree:t||o},
 d
-?{cleanupWorktree:o,cleanupMode:'discard',expectBranch:h.branch,replacementWorktree:s}
+?{cleanupWorktree:o,cleanupMode:'discard',expectBranch:h.branch,replacementWorktree:t}
 :{})
 
 const e=B7(o)
 const f=d&&Boolean(e)&&(!u.mergeOk||u.retained)
-const i=[!u.mergeOk?`状態の書込みに失敗（状態の worktree は旧のまま・${s ? 'fix コミットは新にある' : 'fix コミットの所在は不明（HEAD の sha を手掛かりに探す）'}）`:'',f?'旧 worktree がブランチを保持している（削除未実施または確認不能。先に worktree-remove.sh の確認つき経路で旧を片づけてから、状態の worktree を新へ直して再実行すると Recover が新を引き取る）':''].filter(Boolean).join('。さらに')
+const i=[!u.mergeOk?`状態の書込みに失敗（状態の worktree は旧のまま・${t ? 'fix コミットは新にある' : 'fix コミットの所在は不明（HEAD の sha を手掛かりに探す）'}）`:'',f?'旧 worktree がブランチを保持している（削除未実施または確認不能。先に worktree-remove.sh の確認つき経路で旧を片づけてから、状態の worktree を新へ直して再実行すると Recover が新を引き取る）':''].filter(Boolean).join('。さらに')
 const j= /\b[0-9a-f]{40}\b/.exec(p.summary ?? '')
-const k=i?`。${i}: 新 ${s || '不明'}・旧 ${e || '不明'}・ブランチ ${h.branch}・HEAD ${j ? j[0] : '不明'}`:''
+const k=i?`。${i}: 新 ${t || '不明'}・旧 ${e || '不明'}・ブランチ ${h.branch}・HEAD ${j ? j[0] : '不明'}`:''
 if(k)zB(a,k.slice(1))
 v_({issue:a.number,reason:b+k})
 return false
 }
 g++
-i=s
+i=t
 if(!i){
 zB(a,`Review fix worktree パスを取得できず追跡不能`)
 }
