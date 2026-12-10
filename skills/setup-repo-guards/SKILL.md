@@ -32,7 +32,7 @@ setup-repo-guards Fandhe-AI/repo-a public Fandhe-AI/repo-b private
 ```
 
 - 第 1 引数: 対象リポジトリ名（`owner/repo`）。許容形式は `^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$` のみ（Step 0 で検証する）
-- 第 2 引数: visibility（`public` / `private` の完全一致のみ。Step 0 で検証する）。runner 方針の分岐に使う（public は ubuntu ホステッド、private は self-hosted。ai-review の review ジョブのみ self-hosted の専用 runner の例外。AI レビューの gate / preflight / post_feedback は別枠で、後述の runner 方針を参照）
+- 第 2 引数: visibility（`public` / `private` の完全一致のみ。Step 0 で検証する）。runner 方針の分岐に使う（public は ubuntu ホステッド、private は self-hosted。ai-review の review ジョブのみ self-hosted の専用 runner の例外。AI レビューの gate / preflight / post_feedback と、本 org の public repo の軽量の job は別枠で、後述の runner 方針を参照）
 - 複数リポジトリへ一括適用する場合はリポジトリと visibility の組を列挙する。各リポジトリのセッション（または並列 agent）で順次消化する
 
 ## 前提条件
@@ -283,7 +283,7 @@ echo "取得元: Fandhe-AI/actions@${sha}"
 
 - 書き方・適用条件（fork PR 拒否・sudo なし runner 等）は Fandhe-AI/actions の `ai-review/README.md` と
   `ai-review/docs/runner-exception.md`、既存導入リポジトリ（fandhe-frontend 等）の wrapper を参照して揃える
-- runner 方針: CI ジョブは public なら ubuntu ホステッド、private なら self-hosted。
+- runner 方針: CI ジョブは public なら ubuntu ホステッド、private なら self-hosted（本 org の public repo の軽量の job だけは下記の別枠で `gha-light-public` 可）。
   ai-review の provider ごとの review ジョブのみ専用 runner の例外（self-hosted。ラベルは provider 名で、
   `ai-review-multi.yml` が指定するため wrapper では指定しない）。
   `preflight` / `post_feedback`（`post-feedback-runner`）と `ai-review-gate`（`gate-runner`）は資格情報に触れず、
@@ -292,7 +292,9 @@ echo "取得元: Fandhe-AI/actions@${sha}"
   本 org（Fandhe-AI）の public repo は、AI レビューの gate / preflight / post_feedback に限り軽量ランナーの
   public 用（`gha-light-public`）を明示してよい（承認済み 2026-12-09。wrapper に書く値は
   `post-feedback-runner: gha-light-public` と `gate-runner: gha-light-public` だけで、`runner` など他の runner 宣言は
-  許可しない）。条件は Fandhe-AI/actions の `docs/runner-policy.md` §3 に従い、ここには書き写さない
+  許可しない）。これとは別に、本 org の public repo の軽量の CI ジョブは `runs-on: gha-light-public`（単独のラベル）
+  にしてよい（承認済み 2026-12-10。wrapper の検査の対象外）。いずれも条件は Fandhe-AI/actions の
+  `docs/runner-policy.md` §3 に従い、ここには書き写さない。`self-hosted` などほかのセルフホストのラベルの禁止は変わらない
 - 資格情報: 各 provider の review ジョブはランナー内の決まったパスから読む（`ai-review-multi.yml` が
   `fixed-home-dir: true` で呼ぶ）。リポジトリ・org の Actions variable（`CODEX_HOME_DIR` 等）や secret の設定は要らない
 - `update-external` の日次同期 PR（`chore/skills-update-*` / `chore/submodule-update-*`）がある場合は

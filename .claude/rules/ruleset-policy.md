@@ -150,7 +150,9 @@ self-hosted の例外（review ジョブに閉じる）の適用条件は
 [Fandhe-AI/actions `ai-review/docs/runner-exception.md`](https://github.com/Fandhe-AI/actions/blob/main/ai-review/docs/runner-exception.md)
 を正とし、ここには書き写さない。`preflight`・`post_feedback`・`ai-review-gate` はこの例外の対象外で、別枠の限定的な許可として
 wrapper の `post-feedback-runner`・`gate-runner` に軽量ランナーの public 用（`gha-light-public`）を明示してよい
-（承認済み 2026-12-09。条件は Fandhe-AI/actions の `docs/runner-policy.md` §3 を正とする）。
+（承認済み 2026-12-09。条件は Fandhe-AI/actions の `docs/runner-policy.md` §3 を正とする）。同じ別枠で、軽量の job
+（条件は同 §3）は `runs-on: gha-light-public`（単独のラベル）にしてよい（承認済み 2026-12-10）。いずれも review ジョブの
+例外とは別で、`self-hosted` などほかのセルフホストのラベルの禁止は変わらない。
 
 - **必須にするのは `ai-review / ai-review-gate`（`integration_id` 15368）の 1 本だけ**（オーナー決定
   2026-12-06・12-07）。provider 別の `ai-review / codex|antigravity|local-llm / *` は required に入れない。
