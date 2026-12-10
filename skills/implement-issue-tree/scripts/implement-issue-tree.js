@@ -7763,7 +7763,8 @@ v=await agent(vC(a),{label:`close:#${a.number}`,phase:'Merge',model:'sonnet',eff
 }catch(e){
 Cn(a,`クローズ検証${FI(e)}`)
 }
-if(v&& !DA(Ea,'close',v.promptToken))v={closed:false,summary:'読了トークン不一致'}
+let b='ok'
+if(v&& !DA(Ea,'close',v.promptToken)){b=rb(Ea,'close',v.promptToken);v={closed:false,summary:MM(b,'クローズ検証エージェントが','close')}}
 if(v?.closed){
 w1.push({issue:a.number,status:'closed',note:v.summary})
 Jo=0
@@ -7772,13 +7773,13 @@ dI++
 await eS(a.number,{status:'closed',note:String(v.summary??'')})
 return true
 }
-const b=Bb(v)
-const c=
-b==='blocked'
+const c=Bb(v)
+const d=
+c==='blocked'
 ?'クローズ検証エージェントが StructuredOutput を返さず終了した。verify-close は pr/worktree を持たない冪等な検証のため、次回実行時に素のまま再実行する'
 :`親イシューのクローズ検証に失敗した: ${c0(v?.summary ?? 'agent error')}`
-await eS(a.number,{status:b,note:c})
-v_({issue:a.number,reason:c,status:b})
+await eS(a.number,{status:c,note:d})
+v_({issue:a.number,reason:d,status:c,tokenMissing:b==='missing'})
 return false
 }
 

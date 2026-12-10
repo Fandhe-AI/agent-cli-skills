@@ -7763,7 +7763,8 @@ async function runVerifyClose(item) {
   } catch (e) {
     warnItem(item, `クローズ検証${agentThrew(e)}`)
   }
-  if (v && !promptTokenOk(PROMPT_FILES, 'close', v.promptToken)) v = { closed: false, summary: '読了トークン不一致' }
+  let closeTk = 'ok'
+  if (v && !promptTokenOk(PROMPT_FILES, 'close', v.promptToken)) { closeTk = promptTokenState(PROMPT_FILES, 'close', v.promptToken); v = { closed: false, summary: tokenFailReason(closeTk, 'クローズ検証エージェントが', 'close') } }
   if (v?.closed) {
     results.push({ issue: item.number, status: 'closed', note: v.summary })
     consecutiveFailures = 0
@@ -7778,7 +7779,7 @@ async function runVerifyClose(item) {
       ? 'クローズ検証エージェントが StructuredOutput を返さず終了した。verify-close は pr/worktree を持たない冪等な検証のため、次回実行時に素のまま再実行する'
       : `親イシューのクローズ検証に失敗した: ${sanitize(v?.summary ?? 'agent error')}`
   await updateState(item.number, { status: verifyCloseStatus, note: reason })
-  recordFailure({ issue: item.number, reason, status: verifyCloseStatus })
+  recordFailure({ issue: item.number, reason, status: verifyCloseStatus, tokenMissing: closeTk === 'missing' })
   return false
 }
 

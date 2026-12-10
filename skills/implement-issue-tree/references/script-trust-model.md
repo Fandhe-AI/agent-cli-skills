@@ -680,7 +680,7 @@ worktree の中で git を呼ぶ前に、git を使わずファイルの読み�
 
 - 各ファイルの最終行は `読了トークン（promptToken に返す値）: <16 桁の小文字 16 進>` で、改行 1 つで終える。値は `sha256("iit-prompt-token\n" + トークン行より前のバイト列)` の先頭 16 桁。定義はビルダーの `promptToken(body)` の 1 か所で、`run-verified.sh` は計算しない。コマンド行に出るのはファイル全体の sha256 だけなので、そこからトークンは逆算できない。呼び出し文にトークンの値は書かない。
 - ビルダー（`embedPromptHashes`）は、`prompts/*.md` の sha256 とトークンの期待値を目印 `@@PROMPT_SHA256:<name>@@` / `@@PROMPT_TOKEN:<name>@@` の置換として生成物へ埋め込む。トークン行が本文と合わなければ期待値を表示して止める。`prompts/` に置けるのは名前・UTF-8・NUL なし・CR なし・64 KiB 以下・通常ファイルを満たす `.md` だけで、参照とファイルの集合が一致しなければ止める（ファイルの追加・変更は `--check` の鮮度ゲートが検出する）。
-- ホストの `promptTokenOk(files, name, got)` は、`got` が 16 桁の 16 進で期待値と完全一致するときだけ真にする。ビルド前の目印の文字列とは決して一致しない（fail-closed）。偽は schema 不適合と同じく「その段の失敗」として扱う。`promptTokenState` は欠落（既知のプロンプトで `undefined`・`null`・空文字。返し忘れ）・不一致（値はあるが一致しない・型や形式の違い・未知のプロンプト）・一致の 3 値で、理由の文を分ける（値は書かない）。欠落の失敗は failed として記録するが halt の連続失敗には数えず（`tokenMissing`。`halted.issues` にも含めない）、不一致（版ずれ）は従来どおり数える。数えるのは failItem・recordFailure に流れる plan・implement・recover-implement・Review・Review fix・pr-create の 6 か所で、blocked や他の経路は変えない。
+- ホストの `promptTokenOk(files, name, got)` は、`got` が 16 桁の 16 進で期待値と完全一致するときだけ真にする。ビルド前の目印の文字列とは決して一致しない（fail-closed）。偽は schema 不適合と同じく「その段の失敗」として扱う。`promptTokenState` は欠落（既知のプロンプトで `undefined`・`null`・空文字。返し忘れ）・不一致（値はあるが一致しない・型や形式の違い・未知のプロンプト）・一致の 3 値で、理由の文を分ける（値は書かない）。欠落の失敗は failed として記録するが halt の連続失敗には数えず（`tokenMissing`。`halted.issues` にも含めない）、不一致（版ずれ）は従来どおり数える。数えるのは failItem・recordFailure に流れる plan・implement・recover-implement・Review・Review fix・pr-create・close の 7 か所で、blocked や他の経路は変えない。
 
 ### 検知するもの・しないもの
 

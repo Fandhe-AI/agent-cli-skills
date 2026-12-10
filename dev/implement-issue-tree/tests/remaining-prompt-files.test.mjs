@@ -193,3 +193,18 @@ test('prereq-probe: 読了トークンの照合は遷移の適用より前にあ
   const apply = source.indexOf('applyPrereqTransitions(probe, targets', check)
   assert.ok(check > 0 && apply > check)
 })
+
+// close（親のクローズ検証）も欠落と不一致を分ける。欠落は failed として残すが halt に数えず、不一致は数える（Issue #1215）
+for (const [why, tokenField, missing] of [['欠落', { promptToken: undefined }, true], ['不一致', { promptToken: BAD }, false]]) {
+  test(`close: 読了トークンの${why}は理由が分かれ、${missing ? 'halt に数えない' : 'halt に数える'}`, async () => {
+    const r = await runScript({ args: BASE_ARGS, tree: [
+      { number: 1, title: 'root', state: 'open', parent: 0, siblingIndex: 0, dependsOn: [], subIssuesTotal: 1 },
+      { number: 2, title: 'issue 2', state: 'closed', parent: 1, siblingIndex: 0, dependsOn: [], subIssuesTotal: 0 },
+    ], override: (label) => (label === 'close:#1' ? { closed: true, summary: 's', ...tokenField } : undefined) })
+    const f = (r.result.failures ?? []).find((x) => x.issue === 1)
+    assert.ok(f, 'close の失敗が記録される')
+    assert.match(String(f.reason), missing ? /クローズ検証エージェントが prompts\/close\.md の読了トークンを返さなかった（欠落/ : /クローズ検証エージェントが prompts\/close\.md の読了トークンと一致しない値を返した/)
+    assert.equal(f.tokenMissing === true, missing)
+    assert.equal(String(f.reason).includes(promptFileToken('close')), false, '理由に値を出さない')
+  })
+}

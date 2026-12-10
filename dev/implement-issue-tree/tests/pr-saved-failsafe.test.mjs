@@ -218,7 +218,7 @@ test('monitor 呼び出しは try/catch で包まれ、例外は m = null とし
   const before = driverPart.slice(Math.max(0, callIdx - 1500), callIdx)
   assert.match(before, /let m = null/, 'm の let 宣言が呼び出し直前にない')
   assert.match(before, /try\s*\{/, 'try ブロックで包まれていない')
-  const after = driverPart.slice(callIdx, callIdx + 1200)
+  const after = driverPart.slice(callIdx, callIdx + 1800)
   assert.match(after, /catch \(e\)/, 'catch 節が見つからない')
   // lastState の sentinel 分岐（m == null → 'agent-output-missing'）が捕捉直後にある。
   const lastStateIdx = driverPart.indexOf('lastState = m == null', callIdx)
@@ -291,11 +291,11 @@ test('runVerifyClose の close 呼び出しは try/catch で包まれ、v == nul
   const before = driverPart.slice(Math.max(0, callIdx - 300), callIdx)
   assert.match(before, /let v = null/, 'v の let 宣言が呼び出し直前にない')
   assert.match(before, /try\s*\{/, 'try ブロックで包まれていない')
-  const after = driverPart.slice(callIdx, callIdx + 1200)
+  const after = driverPart.slice(callIdx, callIdx + 1800)
   assert.match(after, /catch \(e\)/, 'catch 節が見つからない')
   assert.match(after, /classifyVerifyCloseStatus\(v\)/, 'classifyVerifyCloseStatus の呼び出しが見つからない')
   assert.match(after, /status: verifyCloseStatus/, 'status への配線が見つからない')
-  assert.match(after, /recordFailure\(\{ issue: item\.number, reason, status: verifyCloseStatus \}\)/, 'recordFailure への status 配線が見つからない')
+  assert.match(after, /recordFailure\(\{ issue: item\.number, reason, status: verifyCloseStatus, tokenMissing: closeTk === 'missing' \}\)/, 'recordFailure への status 配線が見つからない')
 })
 
 test('__MERGE_MONITOR_LOOP_START__ / __MERGE_MONITOR_LOOP_END__ マーカーは引き続き 1 か所ずつ存在する（既存テストの前提を壊していないこと）', () => {
