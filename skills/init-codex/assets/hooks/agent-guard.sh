@@ -24,7 +24,7 @@
 #   git-pull       subagent（true / null）の git pull。小文字へ寄せ、引用符・バックスラッシュを空白にした形と削除した形の両方で、
 #                  コマンド区切りをまたがずに git（- 始まりのオプションの後は任意の語を挟む）pull の並び、または git-pull の語が
 #                  あれば止める（引数・引用符内・コミット本文に書いただけでも止める意図した過検知。git -c a=b log --grep pull も
-#                  止まる。変数・alias・コマンド置換などの間接実行は見逃す）。
+#                  止まる。変数・alias・コマンド置換などの間接実行と、引用符内に区切り文字を含む値〔git -C "/tmp/a;b" pull〕は見逃す）。
 #   no-verify      git の commit / push / merge / rebase / cherry-pick / am / revert / pull の
 #                  --no-verify（略記を含む）、または commit の -n。フックの無効化・差し替えも同じ
 #                  コードで止める: -c / --config-env の core.hooksPath、git config での
@@ -1849,11 +1849,12 @@ fi
 # git pull（subagent が true / null のときだけ）。メインの checkout の HEAD を動かし、スキルのスクリプトの版を変え得る。
 # 判定は merge-guard-hook.sh と同じ: 小文字へ寄せたコマンドを、引用符・バックスラッシュを空白にした pull_sp と削除した
 # pull_del（行継続も削除）の 2 通りに正規化し、; & | ( ) 改行は区切りの ; として残して PULL_RE を当てる。引数・引用符内に
-# 書いただけでも止める意図した過検知。cwd は見ないので worktree 内の pull も止める。
+# 書いただけでも止める意図した過検知。cwd は見ないので worktree 内の pull も止める。パイプのどの段の失敗も deny する
+# （コマンド置換の中だけ pipefail）。
 PULL_RE='(^|[^a-z0-9_.-])(git-pull|git([[:space:]]+-[^[:space:];]*([[:space:]]+[^[:space:];]+)*)?[[:space:]]+pull)([^a-z0-9_.=-]|$)'
 pull_bsnl=$'\\\n'
-pull_sp=$(printf '%s' "$cmd" | LC_ALL=C tr "'\"\`<>{}\$"$'\t\r\\\\' ' ' | LC_ALL=C tr '&|()\n' ';' | LC_ALL=C tr 'A-Z' 'a-z') || finish deny internal-error
-pull_del=$(printf '%s' "${cmd//"$pull_bsnl"/}" | LC_ALL=C tr -d "'\"\`"'\\' | LC_ALL=C tr "<>{}\$"$'\t\r' ' ' | LC_ALL=C tr '&|()\n' ';' | LC_ALL=C tr 'A-Z' 'a-z') || finish deny internal-error
+pull_sp=$(set -o pipefail; printf '%s' "$cmd" | LC_ALL=C tr "'\"\`<>{}\$"$'\t\r\\\\' ' ' | LC_ALL=C tr '&|()\n' ';' | LC_ALL=C tr 'A-Z' 'a-z') || finish deny internal-error
+pull_del=$(set -o pipefail; printf '%s' "${cmd//"$pull_bsnl"/}" | LC_ALL=C tr -d "'\"\`"'\\' | LC_ALL=C tr "<>{}\$"$'\t\r' ' ' | LC_ALL=C tr '&|()\n' ';' | LC_ALL=C tr 'A-Z' 'a-z') || finish deny internal-error
 if match_ere "$pull_sp" "$PULL_RE" || match_ere "$pull_del" "$PULL_RE"; then
   finish deny git-pull
 fi

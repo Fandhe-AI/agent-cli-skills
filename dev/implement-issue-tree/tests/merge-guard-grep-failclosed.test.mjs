@@ -44,6 +44,12 @@ const REAL_TR = which('tr')
 
 const GREP_REASON = 'implement-issue-tree-merge-guard: 判定の照合（grep）に失敗したため deny（fail-closed）'
 const TR_REASON = 'implement-issue-tree-merge-guard: 判定の分割（tr）に失敗したため deny（fail-closed）'
+const PULL_TR_REASON = 'implement-issue-tree-merge-guard: 判定の正規化（tr）に失敗したため deny（fail-closed）'
+// git pull の正規化（pull_sp・pull_del）のパイプの途中の段。最後の段が成功しても途中の失敗で deny になることを確かめる
+const PULL_TR_STAGES = [
+  ['pull_sp・pull_del の区切りの段', '&|()\\n'],
+  ['pull_del の空白化の段', '<>{}$\t\r'],
+]
 
 function writeExe(path, body) {
   writeFileSync(path, body)
@@ -106,12 +112,14 @@ for (const bash of BASHES) {
     let alwaysDir
     let selectiveDir
     let trDir
+    let trPullDir
     before(() => {
       dir = mkdtempSync(join(tmpdir(), 'mg-grepfail-'))
       alwaysDir = join(dir, 'always')
       selectiveDir = join(dir, 'selective')
       trDir = join(dir, 'tr')
-      for (const d of [alwaysDir, selectiveDir, trDir]) mkdirSync(d)
+      trPullDir = join(dir, 'tr-pull')
+      for (const d of [alwaysDir, selectiveDir, trDir, trPullDir]) mkdirSync(d)
       writeExe(join(alwaysDir, 'grep'), '#!/bin/sh\nexit 2\n')
       writeExe(join(selectiveDir, 'grep'), [
         '#!/bin/sh',
@@ -126,6 +134,13 @@ for (const bash of BASHES) {
       writeExe(join(trDir, 'tr'), [
         '#!/bin/sh',
         `if [ "$#" -eq 2 ] && [ "$1" = ' ' ] && [ "$2" = '\\n' ]; then exit 2; fi`,
+        `exec '${REAL_TR}' "$@"`,
+        '',
+      ].join('\n'))
+      // git pull の正規化のパイプの途中の段だけを失敗させる（第 1 引数が TR_FAIL_ARG に一致する呼び出しだけ exit 2）。他の tr は本物へ渡す
+      writeExe(join(trPullDir, 'tr'), [
+        '#!/bin/sh',
+        'if [ -n "${TR_FAIL_ARG-}" ] && [ "$1" = "$TR_FAIL_ARG" ]; then exit 2; fi',
         `exec '${REAL_TR}' "$@"`,
         '',
       ].join('\n'))
@@ -176,6 +191,21 @@ for (const bash of BASHES) {
       })
       it('分割を使わない入力は本物の tr と同じ判定（許可）', async () => {
         assert.equal((await run(bash, 'gh pr view 5', { pathPrefix: trDir })).decision, 'allow')
+      })
+    })
+
+    describe('git pull の正規化のパイプの途中の tr の失敗', { concurrency: 8 }, () => {
+      for (const [name, arg] of PULL_TR_STAGES) {
+        it(`${name}が失敗したら deny`, async () => {
+          const r = await run(bash, 'git fetch origin main', { pathPrefix: trPullDir, env: { TR_FAIL_ARG: arg } })
+          assert.equal(r.decision, 'deny')
+          assert.equal(r.reason, PULL_TR_REASON)
+        })
+      }
+      it('素通しの対照: 鍵が一致しなければ本物の tr と同じ判定', async () => {
+        const env = { TR_FAIL_ARG: 'ZZ_NEVER_MATCH_ZZ' }
+        assert.equal((await run(bash, 'git fetch origin main', { pathPrefix: trPullDir, env })).decision, 'allow')
+        assert.equal((await run(bash, 'git pull', { pathPrefix: trPullDir, env })).decision, 'deny')
       })
     })
   })
