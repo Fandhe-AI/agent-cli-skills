@@ -1,7 +1,7 @@
 // merge-guard-hook.sh の git pull deny の回帰テスト。
 //
 // 契約: subagent（agent_id あり）の git pull は deny、main スレッド（agent_id なし）は許可（出力なし）。
-// 判定はサブコマンドの位置で行い、引用符内の本文にある語の並びは止めない。cwd は見ないので worktree 内の pull も止める。
+// 判定は引用符・メタ文字を外して小文字へ寄せたコマンド全体への文字列照合で、cwd は見ない（worktree 内の pull も止める）。
 // /bin/bash（3.2）と PATH の bash の両方で流す。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -30,19 +30,27 @@ const DENY = [
   'git --git-dir=/x/.git pull',
   '/usr/bin/git pull',
   'GIT pull',
-  'git -C "$(git rev-parse --show-toplevel)" pull',
   'bash -c "git pull"',
+  "bash -c 'git-pull'",
+  'sh -c /usr/lib/git-core/git-pull',
+  'env git pull',
   'x=$(git pull)',
   '/usr/lib/git-core/git-pull',
   'git fetch origin main && git pull origin main',
-  'git -C "/tmp/my repo" pull',
-  "git -c 'a=b c' pull --ff-only",
-  "bash -c 'git pull'",
   "bash -c 'cd x && git pull'",
   'sudo git pull',
   'eval git pull',
   'env X=1 git pull',
   'FOO=1 git pull',
+  'git \\\npull',
+  // 意図した過検知: 引数・引用符内・コミット本文に書いただけでも止める（言い換えるか本文をファイルで渡す）
+  'grep -n "git pull" file',
+  'env grep -n git-pull file',
+  'bash -c true "git pull"',
+  'git commit -m "fix: git pull を止める"',
+  'gh pr create --title t --body "git pull"',
+  "echo 'git pull'",
+  'ls /usr/lib/git-core/git-pull',
 ]
 
 const ALLOW = [
@@ -52,17 +60,10 @@ const ALLOW = [
   'git log --oneline | grep pull',
   'git commit -m "docs: pull request テンプレートを更新"',
   'git push -u origin x && gh pr create --title t --body "pull request"',
+  'gh api repos/o/r/pulls/12',
   'git -C /main log --oneline',
-  'grep -n "git pull" file',
-  'git commit -m "docs: git pull の注意"',
-  'gh pr create --title t --body "git pull"',
-  "echo 'git pull'",
   'git -C "/tmp/my repo" log --oneline',
-  'grep -n git-pull file',
-  'ls /usr/lib/git-core/git-pull',
-  "bash -c 'echo git pull'",
   'bash -c "grep -n pull file"',
-  'echo git-pull',
 ]
 
 for (const bash of BASHES) {
@@ -74,7 +75,7 @@ for (const bash of BASHES) {
     }
   })
 
-  test(`サブコマンドの位置でない pull の語は許可（${bash}）`, () => {
+  test(`git と pull の並びが無いコマンドは許可（${bash}）`, () => {
     for (const cmd of ALLOW) assert.equal(run(bash, cmd).decision, 'allow', cmd)
   })
 

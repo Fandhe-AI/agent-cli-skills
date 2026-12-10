@@ -21,7 +21,9 @@
 #   AGENT_GUARD_RESULT allow
 #   AGENT_GUARD_RESULT deny <理由コード>
 # 理由コード（固定語彙）:
-#   git-pull       subagent（true / null）の git pull（サブコマンドの位置で判定。パス付き・git-pull 形も止める）。
+#   git-pull       subagent（true / null）の git pull。引用符・メタ文字を外して小文字へ寄せたコマンド全体に git（オプション
+#                  だけを挟む）pull の並び、または git-pull の語があれば止める（引数・引用符内・コミット本文に書いただけでも止める
+#                  意図した過検知。変数・alias・コマンド置換などの間接実行と、空白を含む -C の値は見逃す）。
 #   no-verify      git の commit / push / merge / rebase / cherry-pick / am / revert / pull の
 #                  --no-verify（略記を含む）、または commit の -n。フックの無効化・差し替えも同じ
 #                  コードで止める: -c / --config-env の core.hooksPath、git config での
@@ -540,7 +542,6 @@ function analyze(   i, m, t, lt, p, v, seg_h, seg_s, noecho, wr, vl, hk, st, cap
   for (i = 1; i <= ntok; i++) {
     t = tok[i]; lt = tolower(t)
     if (lt == "git" || lt ~ /\/git$/) git_args(i + 1, hk)
-    else if (lt ~ /(^|\/)git-pull$/ && (i == p || wr != "")) pull_hit = 1
     else if (lt == "eval") enqueue(join_from(i + 1), hk)
     else if (lt ~ /(^|\/)(bash|sh|zsh|dash|ksh)$/) {
       st = shell_args(i + 1, hk)
@@ -629,7 +630,6 @@ function git_scan(j, hk,   scmd, k, a, hooked, dd, eq, nm) {
   scmd = tok[j]
   hooked = git_hooked(scmd)
   if (hk && hooked) setv("no-verify")
-  if (scmd == "pull") pull_hit = 1
   dd = 0
   for (k = j + 1; k <= ntok; k++) {
     a = tok[k]
@@ -1057,21 +1057,16 @@ END {
   for (qi = 1; qi <= nq && verdict == ""; qi++) scan(qs[qi], qd[qi], qh[qi])
   if (verdict == "" && limit) verdict = "nesting-limit"
   if (verdict == "" && (cred_hit || (cred_aj && cred_cx) || (cred_env && cred_proc))) verdict = "ok-cred"
-  if (verdict == "ok-cred" && pull_hit) verdict = "ok-cred-pull"
-  else if (verdict == "" && pull_hit) verdict = "ok-pull"
   printf "%s\n", (verdict == "") ? "ok" : verdict
 }
 AWK
 
 cred_pending=0
-pull_pending=0
 # awk は LC_ALL=C で動かす。UTF-8 ロケールの macOS awk は、マルチバイト文字の 1 バイトに正規表現を当てると異常終了するため。
 git_verdict=$(printf '%s\n' "$cmd" | LC_ALL=C awk "$GIT_AWK") || finish deny internal-error
 case "$git_verdict" in
   ok) : ;;
   ok-cred) cred_pending=1 ;;
-  ok-pull) pull_pending=1 ;;
-  ok-cred-pull) cred_pending=1; pull_pending=1 ;;
   no-verify) finish deny no-verify ;;
   force-push) finish deny force-push ;;
   nesting-limit) finish deny nesting-limit ;;
@@ -1087,7 +1082,7 @@ esac
 # -a の normal / flat 走査も同じ）。違いは入出力（hook JSON ではなく上記契約）と deny の出し方
 # （理由コード）、および Issue #805 の 2 つの例外（下の `$'` と `gh pr create|comment` の値）。この 2 つの例外は
 # このファイルだけにあり、merge-guard-hook.sh には無い。ほかの判定を直すときは両方を同じ内容に保つ。
-# git pull の判定は、どちらも引用符を追うトークン化でコマンドの位置の起動語だけを見る（このファイルは GIT_AWK。merge-guard-hook.sh は shell_tokens strip で、置換・異常時のみ tokenized の全体走査）。
+# git pull の判定も同じ（引用符・メタ文字を外したコマンド全体への文字列照合）。
 # 行番号では対応づけない（どちらのファイルも編集で行がずれる）。
 
 # 判定に使う基盤コマンドが無いと、証拠照合が黙って不成立（= 許可）になる。不在は deny に倒す。
@@ -1850,8 +1845,13 @@ fi
 # gh が内部で hosts.yml を読むのはコマンド文字列に現れないので、スクリプト経由の gh 利用は止めない。
 [ "$cred_pending" -eq 1 ] && finish deny credential-read
 
-# git pull（subagent が true / null のときだけ。判定は GIT_AWK の pull_hit。cwd は見ないので worktree 内の pull も止める）。
-# メインの checkout の HEAD を動かし、スキルのスクリプトの版を変え得る。最新の base は git fetch と origin/<branch> の参照で読む。
-[ "$pull_pending" -eq 1 ] && finish deny git-pull
+# git pull（subagent が true / null のときだけ）。メインの checkout の HEAD を動かし、スキルのスクリプトの版を変え得る。
+# 引用符・バックスラッシュ・メタ文字を空白にして小文字へ寄せたコマンド全体を照合する。トークン化・実行位置・bash -c の
+# 解析はしない（引数・引用符内に書いただけでも止める意図した過検知）。cwd は見ないので worktree 内の pull も止める。
+pull_norm=$(printf '%s' "$cmd" | LC_ALL=C tr "'\"\`;&|()<>{}\$"$'\n\t\r\\\\' ' ' | LC_ALL=C tr 'A-Z' 'a-z') || finish deny internal-error
+if match_ere "$pull_norm" '(^|[^a-z0-9_.-])git-pull([^a-z0-9_-]|$)' \
+  || match_ere "$pull_norm" '(^|[^a-z0-9_.-])git([[:space:]]+-[^[:space:]]*([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+pull([^a-z0-9_-]|$)'; then
+  finish deny git-pull
+fi
 
 finish allow

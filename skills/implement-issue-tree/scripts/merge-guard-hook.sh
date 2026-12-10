@@ -11,7 +11,7 @@
 #     reviews API の承認（pulls/<n>/reviews・pulls/<n>/reviews/<id>/events への event=APPROVE と、本文を判定できない --input・@file・変数・COMMENT / REQUEST_CHANGES 以外の event。--jq 等の値は対象外。明示の GET でも event を検査する）/
 #     GraphQL の承認（addPullRequestReview / submitPullRequestReview は event が COMMENT / REQUEST_CHANGES のリテラルのときだけ許可。APPROVE・変数・@file・event なしは deny。addPullRequestReviewThreadReply は対象外）/ gh alias / gh extension
 #   - リポジトリ設定変更も無条件 deny（読み取りは許可）: gh api による rulesets・branches/<b>/protection への書き込み（明示の PUT/PATCH/POST/DELETE、またはフィールド指定による暗黙の POST）/ repos/<o>/<r> 本体への明示の書き込み / GraphQL の ruleset・branch protection・updateRepository・deleteRepository・(un)archiveRepository mutation / gh repo edit・rename・archive・unarchive・delete。
-#   - subagent の `git pull`（サブコマンドの位置で判定。パス付き・大文字小文字違い・`git-pull` 形・`-C <dir>` / `-c <k=v>` を挟む形を含む）も deny する。cwd は見ないので worktree 内の pull も止める（メインの checkout の HEAD を動かし、実行中のスキルのスクリプトの版を変える事故の防止）
+#   - subagent の `git pull` も deny する: 引用符・メタ文字を外して小文字へ寄せたコマンド全体に `git`（オプションだけを挟む）`pull` の並び、または `git-pull` の語があれば止める。cwd は見ないので worktree 内の pull も止める（メインの checkout の HEAD を動かし、実行中のスキルのスクリプトの版を変える事故の防止）
 #     機械的に deny するのはここまで。variables・secrets・actions permissions・collaborators・hooks・environments 等の設定変更はプロンプト（REPO_SETTINGS_POLICY）上の禁止のみ
 #   - jq 不在・stdin パース失敗等の異常時は deny（fail-closed）。ただし stdin に文字列 "agent_id" が現れない入力（main スレッド）は jq 不在でも許可する（jq 不在環境で main スレッドをロックアウトしないための入口判定）
 #   - 上記以外（gh pr comment <番号> --body "<定型の報告>"・読み取り系等）は許可（出力なし exit 0）
@@ -24,7 +24,7 @@
 #   basename 化は部分削除をしない（同一トークン内の `query={mergePullRequest(...)};/x/gh` のような glued トークンで deny 証拠が消えるのを防ぐ。`gh-helper`・`ghcr.io/foo` は対象外）。deny 証拠の部分文字列照合（pulls/<n>/merge・mergePullRequest 等）は、メタ文字を保持した norm とメタ文字分割済みの tokenized の両方に対して行い、どちらかで成立すれば deny する（片方の正規化で証拠が変形しても他方で検出する over-deny 合成）
 # この設計が安全な理由: tokenized は norm に対して (a) トークン区切りを増やす置換、(b) トークン全体一致時のみの "gh" への置換、しか行わず、(a) は判定のトークン列を細分化する方向、(b) は検知語への一致を増やす方向にしか働かない。証拠照合は変換を受けない norm にも常に並行して行うので、deny 判定が減る方向には働かない。GraphQL クエリの文字列引数中のリテラルや `echo 'gh pr merge のことです'` のような説明文が偶然語順を構成して deny されるのは意図した over-deny（実害は subagent が言い換えて再実行する手間だけ）
 # 受容する残存ギャップ（best-effort の範囲内。実強制はサーバー側 ruleset と、人間が承認・マージする運用）:
-#   - git pull の判定: 引用符内の本文に `git pull` の語の並び（コミット本文・`gh pr create --body`・`grep "git pull"` 等）があっても、サブコマンドの位置でなければ止めない。間接実行・alias は防げない
+#   - git pull の判定の過検知と見逃し: 引数・引用符内・コミット本文に書いただけでも deny する（`grep "git pull"`・`git commit -m "... git pull ..."` 等。言い換えるか本文をファイルで渡す）。変数・alias・コマンド置換などの間接実行と、空白を含む `-C` の値は見逃す
 #   - 難読化: ブレース展開（`m{erge,}` 等）・glob 展開（`[m]erge`・`me?ge` 等）は実行時にしか語が復元されず追えない。raw 段階の構文検知は、この Workflow の正当な読み取りコマンド（`gh api graphql -f query='...{...,...}...'` の GraphQL 引数リストや `--jq '{a, b}'`）と構文上区別できず、クォート状態を追わない検知は正当なコマンドを大量に誤 deny してスキルを機能不全にする。クォート追跡によるセグメント分割は P0 回帰を出したため採らない。eval・base64 復元・変数間接呼び出し・コマンド置換と同じ残存リスククラスとして受容する
 #   - レビュー承認の判定の過検知: パイプ後段の jq 式（`... | jq '.[] | select(.event=="APPROVE")'`）・本文に書いた `event=APPROVE`・ヒアドキュメント本文の `-la` のような語・引用符内のコマンドを全体走査で見直す際の別コマンドの `-a`・`GET ... -f event=APPROVE`（GET の免除は置かない）は deny になりうる。言い換えて再実行すれば足りる
 #   - 見逃し: curl 等での API 直接呼び出し、変数・コマンド置換・eval・base64 復元による間接実行（`$GH pr review 5 -a` 等）。引用符を追う走査（shell_tokens）は、引用符が閉じないまま終わる（コメント中のアポストロフィ等）場合と、gh pr review が引用符の外で見えた回数よりコマンド全体に多く現れる場合に、全体走査へ倒す
@@ -241,7 +241,7 @@ evidence() {
 # $1 が keep のとき ( ) { } ` $ < > をトークン文字として残し、それ以外は空白と同じ扱いにする。分割するのは -a の走査だけで、他の判定はコマンド全体を見る（冒頭の例外）。
 SEP_MARK=$'\001SEP'
 shell_tokens() {
-  printf '%s\n' "${2-$cmd}" | awk -v keep="$1" '
+  printf '%s\n' "$cmd" | awk -v keep="$1" '
     function flush() { if (have) print cur; cur = ""; have = 0 }
     { text = text $0 "\n" }
     END {
@@ -458,75 +458,14 @@ for sub in edit rename archive unarchive delete; do
   fi
 done
 
-# git pull の判定。引用符を追うトークン化（shell_tokens strip。引用符内の空白は \002）で、コマンドの位置（セグメントの先頭。
-# 代入・then / do 等・env / sudo 等のラッパーの後ろを含む）にある git・git-pull だけを起動語として見る。引数の位置の語
-# （grep -n git-pull file・ls /usr/lib/git-core/git-pull・commit -m の本文）は止めない。
-# git の後ろは `-C <値>`・`-c <値>` を 1 引数として読み飛ばしてサブコマンドを決める。
-# bash -c / sh -c / eval の引用符内の文字列は再トークン化して同じ規則で見る（深さ 4 を超えたら deny 側）。
-# 置換・引用符の閉じ忘れ・分割失敗のときは全トークンを実行位置として走査する（over-deny）。cwd は見ない。
-git_pull_hit() { git_pull_in "$cmd" 0; }
-git_pull_in() {
-  local src="$1" depth="$2"
-  local -a w
-  local n i k s j rt flat=0 inshell=0 pos=1 end t
-  [ "$depth" -le 3 ] || return 0
-  if match_ere "$src" '[$][(]|`|<[(]|>[(]'; then flat=1; fi
-  if [ "$flat" -eq 0 ]; then
-    rt=$(LC_ALL=C shell_tokens strip "$src") || flat=1
-  fi
-  if [ "$flat" -eq 1 ]; then
-    if [ "$depth" -eq 0 ]; then t="$tokenized"; else t="$src"; fi
-    rt=$(printf '%s' "$t" | tr -s '[:space:]' '\n') || deny "判定の分割（tr）に失敗したため deny（fail-closed）"
-    pos=2
-  fi
-  w=()
-  while IFS= read -r t; do w+=("$t"); done <<EOF_GP
-$rt
-EOF_GP
-  n=${#w[@]}
-  for ((i = 0; i < n; i++)); do
-    s="${w[$i]}"
-    if [ "$s" = "$SEP_MARK" ]; then inshell=0; [ "$flat" -eq 1 ] || pos=1; continue; fi
-    if [ "$inshell" -eq 1 ]; then
-      case "$s" in
-        *$'\002'*|*' '*)
-          t=${s//$'\002'/ }
-          git_pull_in "$t" $((depth + 1)) && return 0
-          continue ;;
-      esac
-    fi
-    [ "$pos" -ne 0 ] || continue
-    case "$s" in
-      [A-Za-z_]*=*) [ "$pos" -eq 1 ] && continue ;;
-      '{'|then|do|else|elif|if|while|until|'!'|time) [ "$pos" -eq 1 ] && continue ;;
-      -*) [ "$pos" -eq 2 ] && continue ;;
-    esac
-    case "$s" in
-      [Ee][Nn][Vv]|*/[Ee][Nn][Vv]|sudo|*/sudo|doas|nice|nohup|command|exec|builtin|xargs|*/xargs|timeout|setsid|stdbuf|ionice)
-        pos=2; continue ;;
-      eval) inshell=1; pos=2; continue ;;
-      [Bb][Aa][Ss][Hh]|[Ss][Hh]|[Zz][Ss][Hh]|[Dd][Aa][Ss][Hh]|[Kk][Ss][Hh]|*/[Bb][Aa][Ss][Hh]|*/[Ss][Hh]|*/[Zz][Ss][Hh]|*/[Dd][Aa][Ss][Hh]|*/[Kk][Ss][Hh])
-        inshell=1; [ "$pos" -eq 1 ] && pos=0; continue ;;
-      [Gg][Ii][Tt]-[Pp][Uu][Ll][Ll]|*/[Gg][Ii][Tt]-[Pp][Uu][Ll][Ll]) return 0 ;;
-      [Gg][Ii][Tt]|*/[Gg][Ii][Tt]) ;;
-      *) [ "$pos" -eq 1 ] && pos=0; continue ;;
-    esac
-    end=$n
-    for ((j = i + 1; j < n; j++)); do [ "${w[$j]}" = "$SEP_MARK" ] && { end=$j; break; }; done
-    k=$((i + 1))
-    if [ "$flat" -eq 0 ]; then
-      while [ $((k + 1)) -lt "$end" ] && { [ "${w[$k]}" = "-C" ] || [ "${w[$k]}" = "-c" ]; }; do k=$((k + 2)); done
-    fi
-    [ "$flat" -eq 1 ] || pos=0
-    [ "$k" -lt "$end" ] || continue
-    case "${w[$k]}" in
-      pull) return 0 ;;
-      -*) for ((j = k + 1; j < end; j++)); do [ "${w[$j]}" = "pull" ] && return 0; done ;;
-    esac
-  done
-  return 1
-}
-if git_pull_hit; then
+# git pull の判定。引用符・バックスラッシュ・メタ文字を空白にして小文字へ寄せたコマンド全体に、`git`（git のオプションと
+# その値 1 つだけを挟む）`pull` の並び、または `git-pull` の語があれば deny する。トークン化・実行位置・bash -c の解析は
+# しないので、引数・引用符内・コミット本文に書いただけでも止まる（意図した過検知。言い換えるか本文をファイルで渡す）。
+# 変数・alias・コマンド置換による間接実行と、空白を含む -C の値は見逃す。cwd は見ない。
+pull_norm=$(printf '%s' "$cmd" | LC_ALL=C tr "'\"\`;&|()<>{}\$"$'\n\t\r\\\\' ' ' | LC_ALL=C tr 'A-Z' 'a-z') \
+  || deny "判定の正規化（tr）に失敗したため deny（fail-closed）"
+if match_ere "$pull_norm" '(^|[^a-z0-9_.-])git-pull([^a-z0-9_-]|$)' \
+  || match_ere "$pull_norm" '(^|[^a-z0-9_.-])git([[:space:]]+-[^[:space:]]*([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+pull([^a-z0-9_-]|$)'; then
   deny "subagent からの git pull は禁止（メインの checkout の HEAD を動かし得る。最新の base は git fetch と origin/<branch> の参照で読むこと）"
 fi
 

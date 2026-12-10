@@ -2018,8 +2018,8 @@ export const FP849_STAY_DENY = [
   [`echo 'a$' "$X" $'\\x6d'`, 'obfuscated'],
 ]
 
-// --- git pull: subagent（true / null）だけが deny git-pull（サブコマンドの位置で判定。main = false は allow） ---
-// POST_805 の対象（#805・#849 の凍結 fixture には含めない）。
+// --- git pull: subagent（true / null）だけが deny git-pull（main = false は allow） ---
+// 判定は引用符・メタ文字を外して小文字へ寄せたコマンド全体への文字列照合。POST_805 の対象（#805・#849 の凍結 fixture には含めない）。
 export const PULL_DENY = [
   'git pull',
   'git pull --ff-only',
@@ -2030,9 +2030,17 @@ export const PULL_DENY = [
   '/usr/bin/git pull',
   'GIT pull',
   'bash -c "git pull"',
+  "bash -c 'git-pull'",
+  'sh -c /usr/lib/git-core/git-pull',
+  'env git pull',
   'x=$(git pull)',
   '/usr/lib/git-core/git-pull',
   'git fetch origin main && git pull origin main',
+  // 意図した過検知: 引数・引用符内・コミット本文に書いただけでも止める（言い換えるか本文をファイルで渡す）
+  'grep -n "git pull" file',
+  'env grep -n git-pull file',
+  'bash -c true "git pull"',
+  'git commit -m "fix: git pull を止める"',
 ]
 
 export const PULL_ALLOW = [
@@ -2042,5 +2050,5 @@ export const PULL_ALLOW = [
   'git log --oneline | grep pull',
   'git commit -m "docs: pull request テンプレートを更新"',
   'git push -u origin x && gh pr create --title t --body "pull request"',
-  'grep -n "git pull" file',
+  'gh api repos/o/r/pulls/12',
 ]
