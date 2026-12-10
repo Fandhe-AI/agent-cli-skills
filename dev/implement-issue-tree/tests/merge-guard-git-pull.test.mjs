@@ -35,6 +35,9 @@ const DENY = [
   'x=$(git pull)',
   '/usr/lib/git-core/git-pull',
   'git fetch origin main && git pull origin main',
+  'git -C "/tmp/my repo" pull',
+  "git -c 'a=b c' pull --ff-only",
+  "bash -c 'git pull'",
 ]
 
 const ALLOW = [
@@ -45,6 +48,11 @@ const ALLOW = [
   'git commit -m "docs: pull request テンプレートを更新"',
   'git push -u origin x && gh pr create --title t --body "pull request"',
   'git -C /main log --oneline',
+  'grep -n "git pull" file',
+  'git commit -m "docs: git pull の注意"',
+  'gh pr create --title t --body "git pull"',
+  "echo 'git pull'",
+  'git -C "/tmp/my repo" log --oneline',
 ]
 
 for (const bash of BASHES) {

@@ -458,29 +458,50 @@ for sub in edit rename archive unarchive delete; do
   fi
 done
 
-# git pull の判定（tokenized が対象。起動語は大文字小文字を区別せず basename で見る）。
-# サブコマンドの位置は直後の `-C <値>`・`-c <値>` を読み飛ばして決め、その語が option なら後ろの語のどれかが pull のとき hit とする（over-deny）。
-# 置換（$( か バッククォート）があると値の語数が変わるので読み飛ばさない。git-pull（dashed 形式）の起動語も hit。cwd は見ない。
+# git pull の判定。引用符を追うトークン化（shell_tokens strip。引用符内の空白は \002）で、起動語（git・パス付き・git-pull）の
+# 直後の `-C <値>`・`-c <値>` を 1 引数として読み飛ばしてサブコマンドを決める。引用符内の語（grep "git pull"・commit -m の本文）は止めない。
+# 置換・引用符の閉じ忘れ・分割失敗のときは tokenized の全体走査（option の後ろのどれかが pull なら hit。over-deny）へ倒す。
+# bash -c / eval の引用符内の git pull は中身の字面で見る。cwd は見ない。
 git_pull_hit() {
   local -a w
-  local n i k s base
-  read -r -a w <<<"$tokenized" || true
+  local n i k s j rt flat=0 inshell=0 end t
+  if match_ere "$cmd" '[$][(]|`|<[(]|>[(]'; then flat=1; fi
+  if [ "$flat" -eq 0 ]; then
+    rt=$(LC_ALL=C shell_tokens strip) || flat=1
+  fi
+  if [ "$flat" -eq 1 ]; then
+    rt=$(printf '%s' "$tokenized" | tr ' ' '\n') || deny "判定の分割（tr）に失敗したため deny（fail-closed）"
+  fi
+  w=()
+  while IFS= read -r t; do w+=("$t"); done <<EOF_GP
+$rt
+EOF_GP
   n=${#w[@]}
   for ((i = 0; i < n; i++)); do
-    case "${w[$i]}" in
+    s="${w[$i]}"
+    if [ "$s" = "$SEP_MARK" ]; then inshell=0; continue; fi
+    case "$s" in
+      *$'\002'*)
+        if [ "$inshell" -eq 1 ]; then
+          t=${s//$'\002'/ }
+          match_ere "$t" '(^|[^A-Za-z0-9_-])([^[:space:]]*/)?[Gg][Ii][Tt]([[:space:]]+[^[:space:]]+)*[[:space:]]+pull([^A-Za-z0-9_-]|$)|[Gg][Ii][Tt]-[Pp][Uu][Ll][Ll]' && return 0
+        fi
+        continue ;;
+      [Bb][Aa][Ss][Hh]|[Ss][Hh]|[Zz][Ss][Hh]|[Dd][Aa][Ss][Hh]|[Kk][Ss][Hh]|eval|*/[Bb][Aa][Ss][Hh]|*/[Ss][Hh]|*/[Zz][Ss][Hh]|*/[Dd][Aa][Ss][Hh]|*/[Kk][Ss][Hh]) inshell=1; continue ;;
       [Gg][Ii][Tt]-[Pp][Uu][Ll][Ll]|*/[Gg][Ii][Tt]-[Pp][Uu][Ll][Ll]) return 0 ;;
       [Gg][Ii][Tt]|*/[Gg][Ii][Tt]) ;;
       *) continue ;;
     esac
+    end=$n
+    for ((j = i + 1; j < n; j++)); do [ "${w[$j]}" = "$SEP_MARK" ] && { end=$j; break; }; done
     k=$((i + 1))
-    if ! match_ere "$norm" '[$][(]|`'; then
-      while [ $((k + 1)) -lt "$n" ] && { [ "${w[$k]}" = "-C" ] || [ "${w[$k]}" = "-c" ]; }; do k=$((k + 2)); done
+    if [ "$flat" -eq 0 ]; then
+      while [ $((k + 1)) -lt "$end" ] && { [ "${w[$k]}" = "-C" ] || [ "${w[$k]}" = "-c" ]; }; do k=$((k + 2)); done
     fi
-    [ "$k" -lt "$n" ] || continue
-    s="${w[$k]}"
-    case "$s" in
+    [ "$k" -lt "$end" ] || continue
+    case "${w[$k]}" in
       pull) return 0 ;;
-      -*) for ((base = k + 1; base < n; base++)); do [ "${w[$base]}" = "pull" ] && return 0; done ;;
+      -*) for ((j = k + 1; j < end; j++)); do [ "${w[$j]}" = "pull" ] && return 0; done ;;
     esac
   done
   return 1
