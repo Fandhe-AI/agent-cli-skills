@@ -208,3 +208,14 @@ for (const [why, tokenField, missing] of [['欠落', { promptToken: undefined },
     assert.equal(String(f.reason).includes(promptFileToken('close')), false, '理由に値を出さない')
   })
 }
+
+for (const name of ['implement', 'fix', 'recover-implement']) {
+  test(`${name}: 返却の直前に取得コマンドを再実行してトークンを取り直す手順が promptToken の行より前にある`, () => {
+    const s = md(name)
+    const at = s.indexOf('返却の直前（StructuredOutput を呼ぶ直前）に、このプロンプトを読んだときの取得コマンド')
+    assert.ok(at > 0, '再取得の手順が無い')
+    assert.ok(s.includes('もう一度 Bash で一字一句そのまま実行し'))
+    assert.ok(s.includes('値を推測せず'))
+    assert.ok(at < s.indexOf('返却フィールド promptToken には'))
+  })
+}

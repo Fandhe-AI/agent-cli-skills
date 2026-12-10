@@ -120,7 +120,8 @@ test('fixPrompt(pushAfterFix=false): Review ループは引き続き resolve を
   const prompt = expandPromptCall(fixPrompt(item, impl, finding, false)).text
   assert.ok(!prompt.includes('resolveReviewThread'), 'push 前の Review ループ fix に resolve mutation の指示が混入している')
   // Issue #759: 生の mutation 文字列は fixPrompt から消えたため、上の否定だけでは空振りになる。reply-resolve.sh の不在も確かめる
-  assert.ok(!prompt.includes('run-verified.sh') && !prompt.includes('reply-resolve.sh --pr'), 'push 前の Review ループ fix に reply-resolve.sh の指示が混入している')
+  // run-verified.sh は読了トークンの再取得（Issue #1214）でも出るため、resolve の実行コマンドだけを見る
+  assert.ok(!prompt.includes('reply-resolve.sh --pr'), 'push 前の Review ループ fix に reply-resolve.sh の指示が混入している')
   assert.ok(prompt.includes('レビュースレッドの resolve は行わない'), 'Review ループの resolve 禁止文言がない')
 })
 
