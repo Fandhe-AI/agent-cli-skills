@@ -103,10 +103,43 @@ test('値の区画の囲みを含む文字列は throw する（tree-fetch の�
 const failed = (r) => (r.result.failures ?? []).concat(r.result.done ?? [])
 const reasonOf = (r, n) => String((r.result.failures ?? []).find((f) => f.issue === n)?.reason ?? '')
 
+// 欠落（返し忘れ）は failed として残すが halt の連続失敗に数えない。不一致（版ずれ）は数える（Issue #1215）
+const planOverride = (kinds) => (label) => {
+  const n = Number(label.match(/^plan:#(\d+)$/)?.[1])
+  const k = kinds[n]
+  if (!k) return undefined
+  if (k === 'missing') return { plan: 'p', summary: 's', promptToken: undefined }
+  if (k === 'mismatch') return { plan: 'p', summary: 's', promptToken: BAD }
+  return { plan: '', summary: 'x', promptToken: promptFileToken('plan') }
+}
+const startedPlan = (r, n) => r.calls.some((c) => c.opts.label === `plan:#${n}`)
+
+test('halt: 欠落 1 件 + 通常の失敗 2 件は 3 連続に数えず、次のイシューへ着手する。欠落は failures に残る', async () => {
+  const r = await runScript({ args: BASE_ARGS, leaves: [2, 3, 4, 5], override: planOverride({ 2: 'missing', 3: 'empty', 4: 'empty' }) })
+  assert.equal(r.result.halted ?? null, null)
+  assert.ok(startedPlan(r, 5))
+  assert.ok((r.result.failures ?? []).some((f) => f.issue === 2 && f.tokenMissing === true))
+})
+
+test('halt: 不一致 3 件は 3 連続に数えて halted になり、後続へ着手しない', async () => {
+  const r = await runScript({ args: BASE_ARGS, leaves: [2, 3, 4, 5], override: planOverride({ 2: 'mismatch', 3: 'mismatch', 4: 'mismatch' }) })
+  assert.ok(r.result.halted)
+  assert.deepEqual(r.result.halted.issues, [2, 3, 4])
+  assert.equal(startedPlan(r, 5), false)
+})
+
+test('halt: 欠落は halted.issues（停滞イシュー）に含めない', async () => {
+  const r = await runScript({ args: BASE_ARGS, leaves: [2, 3, 4, 5, 6], override: planOverride({ 2: 'missing', 3: 'mismatch', 4: 'mismatch', 5: 'mismatch' }) })
+  assert.ok(r.result.halted)
+  assert.deepEqual(r.result.halted.issues, [3, 4, 5])
+  assert.equal(startedPlan(r, 6), false)
+})
+
 for (const [why, tokenField] of [['不一致', { promptToken: BAD }], ['欠落', { promptToken: undefined }]]) {
   test(`plan: 読了トークンの${why}は failed（Implement へ進まない）`, async () => {
     const r = await runScript({ args: BASE_ARGS, leaves: [2], override: (label) => (label === 'plan:#2' ? { plan: 'p', summary: 's', ...tokenField } : undefined) })
-    assert.match(reasonOf(r, 2), /Plan が prompts\/plan\.md の読了トークンを返さなかった/)
+    assert.match(reasonOf(r, 2), why === '欠落' ? /Plan が prompts\/plan\.md の読了トークンを返さなかった（欠落/ : /Plan が prompts\/plan\.md の読了トークンと一致しない値を返した/)
+    assert.equal(reasonOf(r, 2).includes(promptFileToken('plan')), false, '理由に値を出さない')
     assert.ok(!r.calls.some((c) => c.opts.label === 'impl:#2'))
   })
 

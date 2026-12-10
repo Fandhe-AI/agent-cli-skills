@@ -4339,6 +4339,17 @@ function DA(a,b,c){
 return /^[0-9a-f]{16}$/.test(c) && Object.hasOwn(a, b) && c === a[b].token
 }
 
+function rb(a,b,c){
+if(Object.hasOwn(a,b)&&(c==null||c===''))return'missing'
+return DA(a,b,c)?'ok':'mismatch'
+}
+
+function MM(a,b,c){
+return a==='missing'
+?`${b} prompts/${c}.md の読了トークンを返さなかった（欠落。版ずれではなく返し忘れ。halt の連続失敗には数えない）`
+:`${b} prompts/${c}.md の読了トークンと一致しない値を返した（版ずれ・取得失敗）`
+}
+
 
 const gO=new Set(['success','failure','not-done','malformed','missing','open','no-assignee','not-human','fetch-failed'])
 const p2=20
@@ -7673,9 +7684,9 @@ log(`前のランの base 側の失敗の記録（${b.join(', ')}）を base で
 
 
 
-async function Jt(a,b){
+async function Jt(a,b,c=false){
 await eS(a.number,{status:'failed',note:b})
-v_({issue:a.number,reason:b})
+v_({issue:a.number,reason:b,tokenMissing:c})
 return false
 }
 
@@ -7724,6 +7735,11 @@ if(a.status==='blocked'){
 log(`#${a.issue} を blocked として記録し次へ進む（halt 非カウント）: ${a.reason}`)
 return
 }
+
+if(a.tokenMissing===true){
+log(`#${a.issue} を読了トークンの欠落で failed として記録し次へ進む（halt 非カウント）: ${a.reason}`)
+return
+}
 Jo++
 log(`#${a.issue} を完了できず次へ進む（${Jo} 連続）: ${a.reason}`)
 if(Jo>=3&& !_$){
@@ -7731,7 +7747,7 @@ _$={
 reason:'3 イシュー連続で完了できなかったため新規着手を停止する。ユーザーの判断を待つこと',
 
 
-issues:cp.filter((f)=>f.status!=='blocked').slice(-3).map((f)=>f.issue),
+issues:cp.filter((f)=>f.status!=='blocked'&& !f.tokenMissing).slice(-3).map((f)=>f.issue),
 }
 }
 }
@@ -8012,7 +8028,7 @@ isolation:'worktree',
 
 Ej(a.number,h?.worktreePath,'implement')
 
-if(h&& !DA(Ea,'recover-implement',h.promptToken))return await Jt(a,'回復 Implement が prompts/recover-implement.md の読了トークンを返さなかった、または一致しない（未読・取得失敗・版ずれ）')
+if(h&& !DA(Ea,'recover-implement',h.promptToken)){const b=rb(Ea,'recover-implement',h.promptToken);return await Jt(a,MM(b,'回復 Implement が','recover-implement'),b==='missing')}
 
 if(!h|| !h.branch){
 const b=c0(h?.summary??'回復 Implement エージェントが異常終了した')
@@ -8185,7 +8201,7 @@ phase:'Plan',
 effort:'high',
 schema:iF,
 })
-if(b&& !DA(Ea,'plan',b.promptToken))return await Jt(a,'Plan が prompts/plan.md の読了トークンを返さなかった、または一致しない（未読・取得失敗・版ずれ）')
+if(b&& !DA(Ea,'plan',b.promptToken)){const c=rb(Ea,'plan',b.promptToken);return await Jt(a,MM(c,'Plan が','plan'),c==='missing')}
 
 if(!b|| !b.plan||b.plan.trim()===''){
 const c=c0(b?.summary??'計画エージェントが異常終了した、または計画本文が空だった')
@@ -8209,7 +8225,7 @@ isolation:'worktree',
 
 Ej(a.number,h?.worktreePath,'implement')
 
-if(h&& !DA(Ea,'implement',h.promptToken))return await Jt(a,'Implement が prompts/implement.md の読了トークンを返さなかった、または一致しない（未読・取得失敗・版ずれ）')
+if(h&& !DA(Ea,'implement',h.promptToken)){const b=rb(Ea,'implement',h.promptToken);return await Jt(a,MM(b,'Implement が','implement'),b==='missing')}
 
 if(!h|| !h.branch){
 const b=c0(h?.summary??'実装エージェントが異常終了した')
@@ -8333,10 +8349,12 @@ throw e.reason
 
 const n=c!=null&& !DA(Ea,'review',c.promptToken)?'通常の Review':wH&&d!=null&& !DA(Ea,'review',d.promptToken)?'セキュリティ専用の Review':''
 if(n){
-const b=`${n}エージェントが prompts/review.md の読了トークンを返さなかった、または一致しない（未読・取得失敗・版ずれ）`
-zB(a,b)
-await eS(a.number,{status:'failed',pr:0,fixCount:g,note:b})
-v_({issue:a.number,reason:b})
+const b=[['通常の Review',c],['セキュリティ専用の Review',wH?d:null]].filter(([,x])=>x!=null).map(([a,x])=>[a,rb(Ea,'review',x.promptToken)]).filter(([,a])=>a!=='ok')
+const e=b.find(([,a])=>a==='mismatch')??b[0]??[n,'mismatch']
+const f=MM(e[1],`${e[0]} エージェントが`,'review')
+zB(a,f)
+await eS(a.number,{status:'failed',pr:0,fixCount:g,note:f})
+v_({issue:a.number,reason:f,tokenMissing:b.length>0&&b.every(([,a])=>a==='missing')})
 return false
 }
 let r=c
@@ -8398,10 +8416,11 @@ isolation:'worktree',
 })
 
 if(p!=null&& !DA(Ea,'fix',p.promptToken)){
-const b='Review fix エージェントが prompts/fix.md の読了トークンを返さなかった、または一致しない（未読・取得失敗・版ずれ）'
-zB(a,b)
-await eS(a.number,{status:'failed',pr:0,fixCount:g,note:b})
-v_({issue:a.number,reason:b})
+const b=rb(Ea,'fix',p.promptToken)
+const c=MM(b,'Review fix エージェントが','fix')
+zB(a,c)
+await eS(a.number,{status:'failed',pr:0,fixCount:g,note:c})
+v_({issue:a.number,reason:c,tokenMissing:b==='missing'})
 return false
 }
 const q=B7(p?.worktreePath??'')
@@ -8484,9 +8503,10 @@ Ej(a.number,o?.worktreePath,'pr-create')
 
 if(o!=null&& !DA(Ea,'pr-create',o.promptToken)){
 const b=o.prNumber
-const c=`push・PR 作成エージェントが prompts/pr-create.md の読了トークンを返さなかった、または一致しない（未読・取得失敗・版ずれ）${M1(b) && b > 0 ? `。PR #${b} が作られた可能性がある（手動確認）` : ''}。push が成功した可能性あり。再実行時は Recover → 回復 Implement が push 済みコミットを引き継いで回復する`
-await eS(a.number,{status:'failed',pr:0,branch:h.branch,fixCount:g,note:c})
-v_({issue:a.number,reason:c})
+const c=rb(Ea,'pr-create',o.promptToken)
+const d=`${MM(c, 'push・PR 作成エージェントが', 'pr-create')}${M1(b) && b > 0 ? `。PR #${b} が作られた可能性がある（手動確認）` : ''}。push が成功した可能性あり。再実行時は Recover → 回復 Implement が push 済みコミットを引き継いで回復する`
+await eS(a.number,{status:'failed',pr:0,branch:h.branch,fixCount:g,note:d})
+v_({issue:a.number,reason:d,tokenMissing:c==='missing'})
 return false
 }
 if(!o|| !M1(o.prNumber)||o.prNumber<=0){
@@ -10353,6 +10373,7 @@ const[a]=cp.splice(g,1)
 
 if(
 a?.status!=='blocked'&&
+!a?.tokenMissing&&
 a?.streakEpoch===dI&&
 Jo>0
 ){

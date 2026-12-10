@@ -95,6 +95,7 @@ for (const [name, v] of [['欠落', undefined], ['不一致', '0'.repeat(16)], [
     const d = stageOf(r)
     assert.equal(d.status, 'failed', JSON.stringify(d))
     assert.match(JSON.stringify(d), /読了トークン/)
+    assert.equal(JSON.stringify(d).includes('欠落'), name === '欠落', '欠落と不一致で理由が分かれる')
     assert.match(JSON.stringify(d), /PR #1003 が作られた可能性/)
     assert.equal(JSON.stringify(d).includes(promptFileToken('pr-create')), false)
     assert.equal(r.calls.some((c) => /^(merge|pr-bind|merge-exec):#3/.test(c.opts.label)), false, '監視・マージへ進まない')

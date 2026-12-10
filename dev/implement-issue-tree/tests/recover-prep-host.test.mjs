@@ -117,7 +117,9 @@ for (const [why, field] of [['不一致', { promptToken: 'f'.repeat(16) }], ['�
     })
     assert.ok(labels(calls).includes('impl:#2'))
     assert.ok(!labels(calls).includes('review:#2'))
-    assert.match((result.failures ?? []).find((f) => f.issue === 2)?.reason ?? '', /読了トークンを返さなかった/)
+    const f2 = (result.failures ?? []).find((f) => f.issue === 2)
+    assert.match(f2?.reason ?? '', why === '欠落' ? /読了トークンを返さなかった（欠落/ : /読了トークンと一致しない値を返した/)
+    assert.equal(f2?.tokenMissing === true, why === '欠落')
   })
 }
 

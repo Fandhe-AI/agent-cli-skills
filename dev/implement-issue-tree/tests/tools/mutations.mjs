@@ -951,4 +951,6 @@ export const MUTATIONS = [
   { id: "PFK1-recover-token-check-skipped", file: SRC, from: "recoverReply != null && promptTokenOk(PROMPT_FILES, 'recover', recoverReply.promptToken) ? recoverReply : null", to: "recoverReply", tests: ['recover-prep-host.test.mjs'], note: "Issue #1191: 回復の読了トークンを照合しない（未読の返却で破棄・継続へ進む）" },
   { id: "PFI1-recover-implement-token-check-skipped", file: SRC, from: "impl && !promptTokenOk(PROMPT_FILES, 'recover-implement', impl.promptToken)", to: "false", tests: ['recover-prep-host.test.mjs'], note: "Issue #1191: 回復 Implement の読了トークンを照合しない" },
   { id: "PFI2-recover-implement-var-missing", file: SRC, from: "      mrg: MRG,\n", to: "", tests: ['remaining-prompt-files.test.mjs'], note: "Issue #1191: recover-implement の値の区画から mrg を抜く" },
+  { id: "TM1-token-missing-counted-in-halt", file: SRC, from: "if (failure.tokenMissing === true) {", to: "if (false) {", tests: ['remaining-prompt-files.test.mjs'], note: "Issue #1215: 読了トークンの欠落も halt の連続失敗に数える" },
+  { id: "TM2-token-state-always-mismatch", file: SRC, from: "if (Object.hasOwn(files, name) && (got == null || got === '')) return 'missing'", to: "if (false) return 'missing'", tests: ['remaining-prompt-files.test.mjs'], note: "Issue #1215: 欠落と不一致を区別しない（欠落を常に不一致として数える）" },
 ]

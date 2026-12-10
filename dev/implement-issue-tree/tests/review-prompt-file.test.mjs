@@ -96,6 +96,7 @@ for (const [name, v] of [['欠落', undefined], ['不一致', '0'.repeat(16)], [
       assert.equal(d.status, 'failed', JSON.stringify(d))
       assert.match(JSON.stringify(d), side === 'review' ? /通常の Review/ : /セキュリティ専用の Review/)
       assert.match(JSON.stringify(d), /読了トークン/)
+      assert.equal(JSON.stringify(d).includes('欠落'), name === '欠落', '欠落と不一致で理由が分かれる')
       assert.equal(JSON.stringify(d).includes(promptFileToken('review')), false)
       assert.equal(r.calls.some((c) => /^(fix|pr-create):#3/.test(c.opts.label)), false)
       assert.equal(r.calls.filter((c) => c.opts.label === 'review:#3').length, 1, '再試行しない')
