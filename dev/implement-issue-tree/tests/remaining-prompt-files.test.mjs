@@ -219,3 +219,23 @@ for (const name of ['implement', 'fix', 'recover-implement']) {
     assert.ok(at < s.indexOf('返却フィールド promptToken には'))
   })
 }
+
+// 隔離 worktree を持たないエージェントのプロンプトは、手順の前にメインの checkout の git の状態を変えないと書く（Issue #1216）。
+const MAIN_CHECKOUT_RULE = 'メインの checkout で git の状態を変えるコマンド（git pull・git merge・git checkout・git switch・git reset・git rebase・git stash・git commit 等）を実行しない'
+for (const name of ['close', 'monitor', 'plan', 'recover', 'tree-fetch', 'declared-deps', 'prereq-probe']) {
+  test(`${name}: メインの checkout の git の状態を変えない規則が手順と promptToken の行より前にある`, () => {
+    const s = md(name)
+    const at = s.indexOf(MAIN_CHECKOUT_RULE)
+    assert.ok(at > 0, '規則が無い')
+    assert.ok(s.includes('origin/<branch>'))
+    const steps = s.indexOf('\n手順:')
+    assert.ok(steps < 0 || at < steps, '手順より前に置く')
+    assert.ok(at < s.indexOf('返却フィールド promptToken には'))
+    if (name === 'recover') {
+      assert.ok(s.includes('git fetch も自分では実行せず'))
+      assert.ok(!s.includes('git fetch だけを行い'), '手順 1 の禁止と矛盾させない')
+    } else {
+      assert.ok(s.includes('git fetch だけを行い'))
+    }
+  })
+}
