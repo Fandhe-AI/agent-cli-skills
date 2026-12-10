@@ -1,7 +1,8 @@
 // merge-guard-hook.sh の git pull deny の回帰テスト。
 //
 // 契約: subagent（agent_id あり）の git pull は deny、main スレッド（agent_id なし）は許可（出力なし）。
-// 判定は引用符・メタ文字を外して小文字へ寄せたコマンド全体への文字列照合で、cwd は見ない（worktree 内の pull も止める）。
+// 判定は小文字へ寄せ、引用符・バックスラッシュを空白にした形と削除した形の両方へのコマンド全体の文字列照合で、
+// cwd は見ない（worktree 内の pull も止める）。
 // /bin/bash（3.2）と PATH の bash の両方で流す。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -43,6 +44,14 @@ const DENY = [
   'env X=1 git pull',
   'FOO=1 git pull',
   'git \\\npull',
+  // 引用符・バックスラッシュ・行継続で語を割る形と、空白を含む -C / -c の値
+  "g''it pull",
+  'git p""ull',
+  'g\\it pull',
+  'git pu\\\nll',
+  "g''it-pull",
+  'git -C "/tmp/my repo" pull',
+  "git -c 'a=b c' pull --ff-only",
   // 意図した過検知: 引数・引用符内・コミット本文に書いただけでも止める（言い換えるか本文をファイルで渡す）
   'grep -n "git pull" file',
   'env grep -n git-pull file',
@@ -51,6 +60,7 @@ const DENY = [
   'gh pr create --title t --body "git pull"',
   "echo 'git pull'",
   'ls /usr/lib/git-core/git-pull',
+  'git -c a=b log --grep pull',
 ]
 
 const ALLOW = [
@@ -64,6 +74,9 @@ const ALLOW = [
   'git -C /main log --oneline',
   'git -C "/tmp/my repo" log --oneline',
   'bash -c "grep -n pull file"',
+  'git -c pull.rebase=true fetch',
+  'git -c pull.ff=only status',
+  'git --no-pager log --oneline | grep pull',
 ]
 
 for (const bash of BASHES) {

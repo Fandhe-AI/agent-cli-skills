@@ -21,9 +21,10 @@
 #   AGENT_GUARD_RESULT allow
 #   AGENT_GUARD_RESULT deny <理由コード>
 # 理由コード（固定語彙）:
-#   git-pull       subagent（true / null）の git pull。引用符・メタ文字を外して小文字へ寄せたコマンド全体に git（オプション
-#                  だけを挟む）pull の並び、または git-pull の語があれば止める（引数・引用符内・コミット本文に書いただけでも止める
-#                  意図した過検知。変数・alias・コマンド置換などの間接実行と、空白を含む -C の値は見逃す）。
+#   git-pull       subagent（true / null）の git pull。小文字へ寄せ、引用符・バックスラッシュを空白にした形と削除した形の両方で、
+#                  コマンド区切りをまたがずに git（- 始まりのオプションの後は任意の語を挟む）pull の並び、または git-pull の語が
+#                  あれば止める（引数・引用符内・コミット本文に書いただけでも止める意図した過検知。git -c a=b log --grep pull も
+#                  止まる。変数・alias・コマンド置換などの間接実行は見逃す）。
 #   no-verify      git の commit / push / merge / rebase / cherry-pick / am / revert / pull の
 #                  --no-verify（略記を含む）、または commit の -n。フックの無効化・差し替えも同じ
 #                  コードで止める: -c / --config-env の core.hooksPath、git config での
@@ -1082,7 +1083,7 @@ esac
 # -a の normal / flat 走査も同じ）。違いは入出力（hook JSON ではなく上記契約）と deny の出し方
 # （理由コード）、および Issue #805 の 2 つの例外（下の `$'` と `gh pr create|comment` の値）。この 2 つの例外は
 # このファイルだけにあり、merge-guard-hook.sh には無い。ほかの判定を直すときは両方を同じ内容に保つ。
-# git pull の判定も同じ（引用符・メタ文字を外したコマンド全体への文字列照合）。
+# git pull の判定も同じ（2 通りに正規化したコマンド全体への文字列照合）。
 # 行番号では対応づけない（どちらのファイルも編集で行がずれる）。
 
 # 判定に使う基盤コマンドが無いと、証拠照合が黙って不成立（= 許可）になる。不在は deny に倒す。
@@ -1846,11 +1847,14 @@ fi
 [ "$cred_pending" -eq 1 ] && finish deny credential-read
 
 # git pull（subagent が true / null のときだけ）。メインの checkout の HEAD を動かし、スキルのスクリプトの版を変え得る。
-# 引用符・バックスラッシュ・メタ文字を空白にして小文字へ寄せたコマンド全体を照合する。トークン化・実行位置・bash -c の
-# 解析はしない（引数・引用符内に書いただけでも止める意図した過検知）。cwd は見ないので worktree 内の pull も止める。
-pull_norm=$(printf '%s' "$cmd" | LC_ALL=C tr "'\"\`;&|()<>{}\$"$'\n\t\r\\\\' ' ' | LC_ALL=C tr 'A-Z' 'a-z') || finish deny internal-error
-if match_ere "$pull_norm" '(^|[^a-z0-9_.-])git-pull([^a-z0-9_-]|$)' \
-  || match_ere "$pull_norm" '(^|[^a-z0-9_.-])git([[:space:]]+-[^[:space:]]*([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+pull([^a-z0-9_-]|$)'; then
+# 判定は merge-guard-hook.sh と同じ: 小文字へ寄せたコマンドを、引用符・バックスラッシュを空白にした pull_sp と削除した
+# pull_del（行継続も削除）の 2 通りに正規化し、; & | ( ) 改行は区切りの ; として残して PULL_RE を当てる。引数・引用符内に
+# 書いただけでも止める意図した過検知。cwd は見ないので worktree 内の pull も止める。
+PULL_RE='(^|[^a-z0-9_.-])(git-pull|git([[:space:]]+-[^[:space:];]*([[:space:]]+[^[:space:];]+)*)?[[:space:]]+pull)([^a-z0-9_.=-]|$)'
+pull_bsnl=$'\\\n'
+pull_sp=$(printf '%s' "$cmd" | LC_ALL=C tr "'\"\`<>{}\$"$'\t\r\\\\' ' ' | LC_ALL=C tr '&|()\n' ';' | LC_ALL=C tr 'A-Z' 'a-z') || finish deny internal-error
+pull_del=$(printf '%s' "${cmd//"$pull_bsnl"/}" | LC_ALL=C tr -d "'\"\`"'\\' | LC_ALL=C tr "<>{}\$"$'\t\r' ' ' | LC_ALL=C tr '&|()\n' ';' | LC_ALL=C tr 'A-Z' 'a-z') || finish deny internal-error
+if match_ere "$pull_sp" "$PULL_RE" || match_ere "$pull_del" "$PULL_RE"; then
   finish deny git-pull
 fi
 
