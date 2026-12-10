@@ -17,12 +17,13 @@ paths:
 ワークフローにキャッシュ（`actions/cache`、`actions/setup-node` / `actions/setup-python` の
 `cache:` 入力など）を追加・変更・削除するときに従う。
 
-### 現状（2026-10-11 時点）
+### 現状（2026-10-11 時点。軽量ランナーへ移した job は 2026-12-10 時点）
 
 - 現在 GitHub Actions のキャッシュは使っていない（0 件・0 B）。追加する場合はこの節に従う。
-- `ci.yml` の `structure` / `js-tests`（matrix 3 shard）/ `js-tests-complete` / `py-tests` と
-  `update-external-drift.yml` の `drift` は GitHub ホステッドの `ubuntu-latest` で動く
-  （`js-tests` の 3 shard 化と `js-tests-complete` は 2026-11-28 時点）。
+- `ci.yml` の `js-tests`（matrix 3 shard）/ `py-tests` と `update-external-drift.yml` の `drift` は
+  GitHub ホステッドの `ubuntu-latest` で動く（`js-tests` の 3 shard 化は 2026-11-28 時点）。
+  `ci.yml` の `structure` / `js-tests-complete` と `main-red-notify.yml` の `notify` は軽量ランナーの
+  public 用（`gha-light-public`）で動く（2026-12-10 に移した）。
   `setup-node` / `setup-python` に `cache:` は指定しておらず、ルートに lockfile も無い。
   依存のインストールは `py-tests` / `drift` の `pip install 'PyYAML==6.0.2'` だけ。
 - 呼び出している `Fandhe-AI/actions` の reusable workflow（`lint-docs.yml` / `ai-review.yml` /
