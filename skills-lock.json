@@ -5,13 +5,13 @@
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/anthropic-claude-code/SKILL.md",
-      "computedHash": "cd71b1039d5ae7b620978e550bbdfa542cb926d616f705cbd0bdbfe3b5351aaa"
+      "computedHash": "2562c8fe70d88ec9fa5f0809dd2ab636a93950a7583a71a93e67b3d6cd570814"
     },
     "anthropic-claude-code-extend": {
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/anthropic-claude-code-extend/SKILL.md",
-      "computedHash": "be8c4fe97b2f2383675e28979735a98dfe86761d24c47909bd845c364218a01c"
+      "computedHash": "e0735f19f21f1d171270b05e38ae84933505dcb06c2416949a9d643ca8c90ba1"
     },
     "github-docs": {
       "source": "Fandhe-AI/agent-reference-skills",
@@ -23,13 +23,13 @@
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/openai-codex/SKILL.md",
-      "computedHash": "e99be6d9af3234bfd5c55a660844961ebb995c039df6fe4689e8231c82cd0fb0"
+      "computedHash": "76d1d53d005e6f8a1a67809f537239e739ffe77159072c5f58bf95aa0637b947"
     },
     "opencode-build": {
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/opencode-build/SKILL.md",
-      "computedHash": "02d2742f6f62d9b0926069dc72b74a623279e0050d7974cd21f8eec110adc107"
+      "computedHash": "5011dc75f1197732eb77df6292ea75b137748a5d491acf1a757c96fb673110e5"
     },
     "opencode-usage": {
       "source": "Fandhe-AI/agent-reference-skills",
