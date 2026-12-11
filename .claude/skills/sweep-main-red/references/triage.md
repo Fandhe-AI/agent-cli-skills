@@ -14,9 +14,15 @@ REST を続けて呼ぶ前は `api-budget.md` 2 の残量ゲートを通す。�
      ```
      通知の workflow のファイル名がリポで違うときは、`.github/workflows/` の `main-red-issue@` を含むファイルを探す。未完了なら、完了を待って Step 1 の 2 を取り直す（`SKILL.md` Step 6 の周回）。
   2. 通知の run が失敗していたら、そのログで原因を確かめる（rate limit・API の一時エラーなら rerun を 1 回。`gh run rerun <通知の run> -R "Fandhe-AI/$r"`）。通知の run の rerun は同じ起動元の run を見直すだけで、副作用は close か何もしないかのどちらか。
-  3. 通知の run が成功しているのに open のままなら、反映の遅れを疑って 1 周待つ。それでも残るなら、通知の workflow の `workflow-id` がラベルの ID と一致しているか（`gh api repos/Fandhe-AI/$r/contents/.github/workflows/main-red-notify.yml` の本文）を確かめ、一致しなければ「HEAD に run なし・孤児」と同じに扱う。
-  4. 1 の一覧に、緑の push run の完了より後の通知の run が無いなら、通知の workflow が無効・削除・起動条件の不一致（`workflows:` の名前の変更など）を疑い、報告する。`notify=` が空なことだけでは異常と判断しない。手で close しない。
-- → 判断基準: 緑なのに open の issue は、通知の経路の問題。issue を手で close せず、通知の run を直す・待つ。
+  3. 通知の run が `cancelled` で終わっていたら、監視ブランチの HEAD の push run が成功していても issue は close されない。HEAD の sha の通知の run を確かめる（起動が緑の push run の完了より前でもよい。HEAD の sha に無ければ 1 の一覧から探す）。
+     ```bash
+     gh run list -R "Fandhe-AI/$r" --workflow main-red-notify.yml -L 3 --json databaseId,event,status,conclusion,headSha
+     ```
+     HEAD の sha で `event` が `workflow_run` の run が `cancelled` なら、その run を 1 回だけ再実行する（`gh run rerun <id> -R "Fandhe-AI/$r"`。承認不要の通知の run の rerun）。停止ルール 4（`SKILL.md` Step 6）と同じく、その run が再実行済み（`gh run view <id> -R "Fandhe-AI/$r" --json attempt --jq .attempt` が 2 以上）なら再実行しない。
+     - 事例: 2026-12-11 の actions#546。HEAD の run は 12:04 に成功したが、12:03 の通知の run が cancelled だった。再実行したら success になり、12:23 に close された。
+  4. 通知の run が成功しているのに open のままなら、反映の遅れを疑って 1 周待つ。それでも残るなら、通知の workflow の `workflow-id` がラベルの ID と一致しているか（`gh api repos/Fandhe-AI/$r/contents/.github/workflows/main-red-notify.yml` の本文）を確かめ、一致しなければ「HEAD に run なし・孤児」と同じに扱う。
+  5. 1 の一覧に、緑の push run の完了より後の通知の run が無く、3 の cancelled の run も無いなら、通知の workflow が無効・削除・起動条件の不一致（`workflows:` の名前の変更など）を疑い、報告する。`notify=` が空なことだけでは異常と判断しない。手で close しない。
+- → 判断基準: 緑なのに open の issue は、通知の経路の問題。issue を手で close せず、通知の run を直す・待つ。push run が緑でも、通知の run が cancelled のままなら issue は閉じない。
 
 ## 実行中
 
@@ -30,7 +36,7 @@ REST を続けて呼ぶ前は `api-budget.md` 2 の残量ゲートを通す。�
   - `judge` が「未検証」（`CANCELLED`・`TIMED_OUT`・`STARTUP_FAILURE` など）。
   - または「失敗」で、ログが runner・ホステッド環境・ネットワークの一時的な失敗を示す。例:
     - runner との通信の喪失・shutdown signal・`The operation was canceled.` が job の途中で出る
-    - `No space left on device`（runner のディスク枯渇）・OOM（signal 9）・`ETXTBSY`
+    - `No space left on device`（runner のディスク枯渇）・OOM（signal 9）・`ETXTBSY`（1 回だけなら。繰り返すなら対処の 4）
     - パッケージレジストリ・ダウンロード元・GitHub API の 5xx・接続のタイムアウト・DNS の失敗
     - ホステッド runner の割り当て待ちのまま時間切れ、`startup_failure`
 - 対処:
@@ -41,10 +47,17 @@ REST を続けて呼ぶ前は `api-budget.md` 2 の残量ゲートを通す。�
      `--failed` で再実行できない形（`startup_failure` など）は `gh run rerun <run> -R "Fandhe-AI/$r"`。失敗ジョブだけの再実行は、reusable workflow を前の試行と同じ sha で動かす（「上流 actions 起因」）。rerun は 1 つの run につき 1 回（`SKILL.md` Step 6 の停止ルール 4）。
   2. `api-budget.md` 3 の `cond_get` で run の完了を見届ける。成功すれば通知の run が issue を close する（「緑に戻った・close 待ち」へ）。
   3. 同じ失敗が再現したら一時障害ではない。ログを読み直して他の類型へ移る。
+  4. 1 回の rerun で緑に戻っても、直近 10 回の push run の履歴で慢性かを確かめる。
+     ```bash
+     gh run list -R "Fandhe-AI/$r" --workflow <ID> --branch <ブランチ> --event push -L 10 --json databaseId,conclusion,attempt,createdAt,headSha
+     ```
+     `conclusion` は最新の試行の結果なので、`attempt` が 2 以上の success も失敗に数える。同じジョブの失敗が繰り返していれば、慢性的に不安定なテストとして、根本の修正 PR の対象にする（「コードの失敗（どの OS でも再現）」と同じく `SKILL.md` Step 3）。毎回違うテストが落ちていても、ログから共通の署名を探す（例: `os error 26`・`ExecutableFileBusy`）。rerun は 1 つの run につき 1 回のままで、慢性かどうかは rerun の回数でなく履歴で判断する。
+     - 事例 1: 2026-12-11 の creative-ai-app#224。10 回中 4 回、毎回違うテストが落ちていた。原因はモックのスクリプトを spawn するときの ETXTBSY 競合で、#225 で spawn に再試行を入れた。
+     - 事例 2: fandhe-browser#2024。同じテストが、遅い runner で 30 秒の期限を超えていた。失敗はいつもテスト開始から 30.5 秒で、#2025 で別の test binary に分けた。
 - 注意:
   - workflow の `timeout-minutes` に毎回かかる `TIMED_OUT` は一時障害ではない（ジョブが遅くなった原因を調べる）。時間切れの上限を延ばすのは修正だが、テストを減らして間に合わせる変更は `SKILL.md` Step 3 の 5（承認一覧）に当たる。
   - 多くのリポで同時に起きていたら、GitHub status で障害を確かめ、復旧してからまとめて rerun する（`SKILL.md` 注意事項の広域失敗）。
-- → 判断基準: 成功・失敗以外の結論と、コードと無関係な失敗は rerun を 1 回。2 回目は原因の調査。
+- → 判断基準: 成功・失敗以外の結論と、コードと無関係な失敗は rerun を 1 回。2 回目は原因の調査。1 回で緑に戻っても、履歴で失敗が繰り返していれば一時障害として閉じない。
 
 ## OS 固有の本当の失敗
 
