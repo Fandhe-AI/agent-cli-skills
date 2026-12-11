@@ -14,11 +14,11 @@ REST を続けて呼ぶ前は `api-budget.md` 2 の残量ゲートを通す。�
      ```
      通知の workflow のファイル名がリポで違うときは、`.github/workflows/` の `main-red-issue@` を含むファイルを探す。未完了なら、完了を待って Step 1 の 2 を取り直す（`SKILL.md` Step 6 の周回）。
   2. 通知の run が失敗していたら、そのログで原因を確かめる（rate limit・API の一時エラーなら rerun を 1 回。`gh run rerun <通知の run> -R "Fandhe-AI/$r"`）。通知の run の rerun は同じ起動元の run を見直すだけで、副作用は close か何もしないかのどちらか。
-  3. 通知の run が `cancelled` で終わっていたら、監視ブランチの HEAD の push run が成功していても issue は close されない。1 の一覧から、緑の push run に対応する通知の run を選ぶ（`headSha` が HEAD のものを優先し、無ければ `createdAt` が緑の push run の完了の前後のもの。起動が完了より前のこともある）。その run の `conclusion` が `cancelled` なら、1 回だけ再実行する（`gh run rerun <id> -R "Fandhe-AI/$r"`。承認不要の通知の run の rerun）。`attempt` が 2 以上なら、停止ルール 4（`SKILL.md` Step 6）と同じく再実行しない。同じ時期に cancelled の通知の run が複数あり、どれが対象の push run のものか確かめられないときは、`headSha` が HEAD のものから 1 つずつ再実行し、そのつど Step 6 の周回で issue が閉じるかを見る（2 のとおり通知の run の rerun は副作用が無く、別の通知を再実行しても害は無い）。閉じなければ次の run へ進み、全部再実行しても閉じなければ、通知の経路の問題として報告する（手で close しない）。
+  3. 監視の push run が成功しているのに issue が開いたままなら、1 の一覧で `conclusion` が `cancelled` の通知の run を探す。`createdAt` の新しい順に 1 つずつ再実行し（`gh run rerun <id> -R "Fandhe-AI/$r"`。承認不要の通知の run の rerun）、そのつど Step 6 の周回で issue が閉じたかを確かめる。1 つの run の再実行は 1 回まで（`attempt` が 2 以上なら飛ばす。停止ルール 4〔`SKILL.md` Step 6〕と同じ）。通知の run の rerun は副作用が無い（2 のとおり）ので、対象の push run との対応は確かめなくてよい。直近の `cancelled` をすべて試しても閉じなければ、手で close せず、通知の経路の問題として報告する。
      - 事例: HEAD の push run が 12:04 に成功したが、12:03 の通知の run が cancelled だった。再実行したら success になり、約 20 分後に issue が close された。
   4. 通知の run が成功しているのに open のままなら、反映の遅れを疑って 1 周待つ。それでも残るなら、通知の workflow の `workflow-id` がラベルの ID と一致しているか（`gh api repos/Fandhe-AI/$r/contents/.github/workflows/main-red-notify.yml` の本文）を確かめ、一致しなければ「HEAD に run なし・孤児」と同じに扱う。
   5. 1 の一覧に、緑の push run の完了より後の通知の run が無く、3 の cancelled の run も無いなら、通知の workflow が無効・削除・起動条件の不一致（`workflows:` の名前の変更など）を疑い、報告する。`notify=` が空なことだけでは異常と判断しない。手で close しない。
-- → 判断基準: 緑なのに open の issue は、通知の経路の問題。issue を手で close せず、通知の run を直す・待つ。push run が緑でも、通知の run が cancelled のままなら issue は閉じない。
+- → 判断基準: 緑なのに open の issue は、通知の経路の問題。issue を手で close せず、通知の run を直す・待つ。通知の run が cancelled のままなら、push run が緑でも issue は閉じない。
 
 ## 実行中
 
