@@ -209,7 +209,7 @@ for (const [why, tokenField, missing] of [['欠落', { promptToken: undefined },
   })
 }
 
-for (const name of ['implement', 'fix', 'recover-implement']) {
+for (const name of ['implement', 'fix', 'recover-implement', 'review']) {
   test(`${name}: 返却の直前に取得コマンドを再実行してトークンを取り直す手順が promptToken の行より前にある`, () => {
     const s = md(name)
     const at = s.indexOf('返却の直前（StructuredOutput を呼ぶ直前）に、このプロンプトを読んだときの取得コマンド')

@@ -99,10 +99,51 @@ for (const [name, v] of [['欠落', undefined], ['不一致', '0'.repeat(16)], [
       assert.equal(JSON.stringify(d).includes('欠落'), name === '欠落', '欠落と不一致で理由が分かれる')
       assert.equal(JSON.stringify(d).includes(promptFileToken('review')), false)
       assert.equal(r.calls.some((c) => /^(fix|pr-create):#3/.test(c.opts.label)), false)
-      assert.equal(r.calls.filter((c) => c.opts.label === 'review:#3').length, 1, '再試行しない')
+      assert.equal(r.calls.filter((c) => c.opts.label === 'review:#3').length, name === '欠落' ? 2 : 1, '欠落だけ 1 回呼び直し、なお欠落なら failed。不一致は呼び直さない')
     })
   }
 }
+
+for (const side of ['review', 'security-review']) {
+  test(`Review の読了トークン: ${side} の欠落は同じラウンドを 1 回だけ呼び直し、取り直しで一致すれば従来どおり進む（Review の残り回数を消費しない）`, async () => {
+    let n = 0
+    const r = await runScript({
+      args: { ...BASE_ARGS, securityReview: true },
+      leaves: [3],
+      target: 'dist',
+      override: (label) => {
+        if (label === `${side}:#3` && n++ === 0) return { ...NF, state: 'ok', highestSeverity: 'none', promptToken: undefined }
+        return undefined
+      },
+    })
+    const d = stageOf(r)
+    assert.notEqual(d.status, 'failed', JSON.stringify(d))
+    assert.equal(r.calls.filter((c) => c.opts.label === 'review:#3').length, 2)
+    assert.equal(r.calls.filter((c) => c.opts.label === 'security-review:#3').length, 2)
+    assert.equal(r.calls.some((c) => /^pr-create:#3/.test(c.opts.label)), true)
+  })
+}
+
+test('欠落の呼び直しは issue 内で 1 回まで: 2 ラウンド目でも欠落なら failed', async () => {
+  let reviews = 0
+  const r = await runScript({
+    args: BASE_ARGS,
+    leaves: [3],
+    target: 'dist',
+    override: (label) => {
+      if (label === 'review:#3') {
+        reviews += 1
+        if (reviews === 1) return { ...NF, promptToken: undefined }
+        if (reviews === 2) return NF
+        return { ...NF, promptToken: undefined }
+      }
+      if (label === 'fix:#3') return { pushed: false, summary: 'fix', worktreePath: '/repo/wt/f1' }
+      return undefined
+    },
+  })
+  assert.equal(stageOf(r).status, 'failed')
+  assert.equal(reviews, 3)
+})
 
 test('照合は Review の実呼び出しの後・combineReviews の前（結果の他のフィールドを読む前）の 1 か所にある', () => {
   const needle = "promptTokenOk(PROMPT_FILES, 'review'"
