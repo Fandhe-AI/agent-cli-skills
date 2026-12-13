@@ -36,7 +36,7 @@
 #   retained-broken = git の対象が worktree 自身でない（.git の破損・wr_gitlink_check の不一致・toplevel の不一致・管理ディレクトリのシンボリックリンク）。決定的な状態なのでホストは記録する側（rev-parse の一過性の失敗と区別できないときもこちらへ倒す）。retained-dirty / retained-head-mismatch / retained-broken は観測した結果の保持で、retained-unobservable は観測できなかったという別の語
 #   branchSha は消す前（または消さなかった）ブランチの先頭 sha で、ブランチの削除に失敗したとき（failed）は空。
 #   check-absent: remove と同じ形で mode が check-absent、worktree が上の語、branch は none、dirty は 0、retained は absent・prunable 以外で true
-#   remove: {"ok":bool,"mode":"…","worktree":"removed|not-registered|skipped|main|cwd|retained-dirty|retained-broken|retained-submodule|retained-locked|retained-branch-mismatch|retained-head-mismatch|retained-detached|retained-unregistered|retained-unobservable|failed",
+#   remove: {"ok":bool,"mode":"…","worktree":"removed|not-registered|skipped|main|cwd|retained-dirty|retained-broken|retained-submodule|retained-locked|retained-branch-mismatch|retained-head-mismatch|retained-branch|retained-detached|retained-unregistered|retained-unobservable|failed",
 #            "branch":"none|deleted|absent|keep-base|keep|failed","branchSha":"<40 桁 | 空>","dirty":N,"unlocked":bool,"retained":bool[,"holder":"removed|retained-…|failed"][,"pruneSkipped":N]}
 #   sweep:  {"ok":true,"mode":"sweep","removed":["…"],"retained":N,"skipped":N,"failed":N,"reason":"…"[,"pruneSkipped":N]}（reason は空 / state-unreadable / invalid-input。後 2 者では何も消さない）
 # 終了コード: 0 結果の行を出力した / 2 使い方の誤り（結果の行なし）/ 3 git・jq が無い。互換: macOS（BSD userland・bash 3.2）と Linux（GNU・busybox）
