@@ -7083,7 +7083,13 @@ if(e.length>f.length){
 for(const d of e.slice(vZ))IM.add(d)
 log(`⚠️ ツリー内の closed な前提が上限 ${vZ} 件を超えるため、超過分は state を取得せず完了と扱わない（fail-closed）`)
 }
-let g=null
+const g=[...b, ...f]
+if(g.length>0&& !Km){
+const a='前提イシューの state を取得する対象リポジトリを特定できないため、ノードごとの処理の前に停止した（cwd のリポジトリへは倒さない）。args.repo を owner/repo 形式で指定して再実行すること'
+log(`⚠️ ${a}`)
+return{stoppedBeforeStart:true,dryRun:ML,parent:_0,baseBranch:I$,reason:'out-of-tree-repo-unresolved',message:a}
+}
+let h=null
 if(b.length>0){
 
 let a=_0
@@ -7108,18 +7114,12 @@ break
 }
 a=d.truncatedAt
 }
-g=b
-if(!g)log('⚠️ ルートの祖先チェーンを取得・照合できないため、祖先を除外せず判定する（待つ側へ倒す）')
+h=b
+if(!h)log('⚠️ ルートの祖先チェーンを取得・照合できないため、祖先を除外せず判定する（待つ側へ倒す）')
 }
-const h=[...b, ...f]
-if(h.length>0&& !Km){
-const a='前提イシューの state を取得する対象リポジトリを特定できないため、ノードごとの処理の前に停止した（cwd のリポジトリへは倒さない）。args.repo を owner/repo 形式で指定して再実行すること'
-log(`⚠️ ${a}`)
-return{stoppedBeforeStart:true,dryRun:ML,parent:_0,baseBranch:I$,reason:'out-of-tree-repo-unresolved',message:a}
-}
-if(h.length>0){
+if(g.length>0){
 const a=[]
-for(let i=0;i<h.length;i+=dH)a.push(h.slice(i,i+dH))
+for(let i=0;i<g.length;i+=dH)a.push(g.slice(i,i+dH))
 await Promise.all(a.map(async(a,b)=>{
 let e=a
 for(let a=1;a<=2&&e.length>0;a++){
@@ -7135,7 +7135,7 @@ log(`⚠️ ツリー外前提の state 取得（チャンク ${b + 1}・${a} �
 }
 }))
 }
-Object.assign(H3,V2(a,c,g,d))
+Object.assign(H3,V2(a,c,h,d))
 const i=Jw(f,c,d)
 for(const d of[...H3.rejected, ...i.rejected, ...i.unknown])IM.add(d)
 if(IM.size>0)log(`closed の前提のうち not planned / duplicate で閉じた（または理由不明の）ものは完了と扱わない: ${[...IM].sort((a, b) => a - b).map((d) => `#${d}`).join(', ')}`)

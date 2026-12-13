@@ -7083,6 +7083,12 @@ const rejectedPrereqs = new Set()
     for (const d of closedAll.slice(OUT_OF_TREE_DEPS_MAX)) rejectedPrereqs.add(d)
     log(`⚠️ ツリー内の closed な前提が上限 ${OUT_OF_TREE_DEPS_MAX} 件を超えるため、超過分は state を取得せず完了と扱わない（fail-closed）`)
   }
+  const stateTargets = [...fetchable, ...closedInTree]
+  if (stateTargets.length > 0 && !scanRepo) {
+    const message = '前提イシューの state を取得する対象リポジトリを特定できないため、ノードごとの処理の前に停止した（cwd のリポジトリへは倒さない）。args.repo を owner/repo 形式で指定して再実行すること'
+    log(`⚠️ ${message}`)
+    return { stoppedBeforeStart: true, dryRun: dryRunEnabled, parent, baseBranch, reason: 'out-of-tree-repo-unresolved', message }
+  }
   let ancestors = null
   if (fetchable.length > 0) {
     // ROOT_ANCESTOR_DEPTH 段では祖先チェーンを掘り切れない場合（ルートから 9 階層以上離れた祖先が実在する場合）、打ち切り位置を起点に追加ラウンドを発行して継ぎ足す（Issue #529）。各ラウンドは前ラウンドまでの蓄積を collectRootAncestorsChunk で個別に連鎖検証してから mergeRootAncestorChunk で合流するため、途中の不整合・循環は蓄積分ごと破棄できる。
@@ -7110,12 +7116,6 @@ const rejectedPrereqs = new Set()
     }
     ancestors = acc
     if (!ancestors) log('⚠️ ルートの祖先チェーンを取得・照合できないため、祖先を除外せず判定する（待つ側へ倒す）')
-  }
-  const stateTargets = [...fetchable, ...closedInTree]
-  if (stateTargets.length > 0 && !scanRepo) {
-    const message = '前提イシューの state を取得する対象リポジトリを特定できないため、ノードごとの処理の前に停止した（cwd のリポジトリへは倒さない）。args.repo を owner/repo 形式で指定して再実行すること'
-    log(`⚠️ ${message}`)
-    return { stoppedBeforeStart: true, dryRun: dryRunEnabled, parent, baseBranch, reason: 'out-of-tree-repo-unresolved', message }
   }
   if (stateTargets.length > 0) {
     const chunks = []
