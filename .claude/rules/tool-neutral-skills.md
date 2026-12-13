@@ -1,12 +1,12 @@
 ---
-description: 配布スキルを Claude Code / Codex / OpenCode のどれで読まれても同じ手順で動く書き方にする規約
+description: 配布スキルを Claude Code / Codex / OpenCode / Hermes Agent / Gemini CLI / Muse Code のどれで読まれても同じ手順で動く書き方にする規約
 paths:
   - "skills/**"
 ---
 
-# スキルの 3 ツール中立規約
+# スキルの 6 ツール中立規約
 
-配布スキル（`skills/<name>/SKILL.md` と `references/`）を、Claude Code・Codex・OpenCode のどれで読まれても同じ手順で実行できる書き方にする。ツール固有の名前・置換変数・固定表記を本文に持ち込まない。
+配布スキル（`skills/<name>/SKILL.md` と `references/`）を、Claude Code・Codex・OpenCode・Hermes Agent・Gemini CLI・Muse Code のどれで読まれても同じ手順で実行できる書き方にする。ツール固有の名前・置換変数・固定表記を本文に持ち込まない。
 
 ## 適用範囲と例外
 
@@ -15,12 +15,15 @@ paths:
 | 適用対象 | `skills/` の全スキル（下記の適用外を除く） | 本規約に従う |
 | 適用外（Claude Code 専用） | implement-issue-tree・init-claude・update-claude | 本規約の対象外。implement-issue-tree は Codex では専用のランナー（`skills/implement-issue-tree/references/runners.md`）で動かし、SKILL.md 本文は中立化しない（OpenCode は未対応・#853） |
 | 適用対象（ツール名を書いてよい） | init-codex・update-codex・init-opencode・update-opencode | Codex / OpenCode のツール名・固有の仕様を書いてよい。それ以外（Claude Code 専用の記述〔`$ARGUMENTS`・`AskUserQuestion` 等〕の禁止・sandbox 節の必須）は適用対象と同じで、静的検査の対象 |
+| 対象外（作らない） | Hermes Agent・Gemini CLI・Muse Code 用のセットアップスキル（init / update 系） | セットアップスキルは Claude Code・Codex・OpenCode だけに置く。Hermes・Gemini・Muse へは `-a codex` で `.agents/skills` に入れるだけで読める（README の「Hermes Agent・Gemini CLI・Muse Code での使い方」）ので、専用の体系は作らない |
 
 ## 決定: 手順はツール固有の機構に依存させない
 
-**Why:** 実機で確かめたのは Codex 0.164.0 と OpenCode v2.2.7 の 2 つで、下記の書き方どおりに引数・確認・委譲が意図どおり動いた。Claude Code は従来どおりの挙動を前提にしており、本規約の文面での実機確認はスキル修正時に行う。逆にツール固有の名前（委譲ツール名・確認ツール名）や置換変数は、他ツールでは解釈されずそのまま文字列として渡る。
+**Why:** 実機で確かめたのは Codex 0.164.0 と OpenCode v2.2.7 で、下記の書き方どおりに引数・確認・委譲が意図どおり動いた。Claude Code は従来どおりの挙動を前提にしており、本規約の文面での実機確認はスキル修正時に行う。Hermes Agent・Gemini CLI は 2026-12-14 に一覧への載り方と同名重複だけを実測した（引数・委譲・確認の動作は未実測）。Muse Code は未導入で、公式 docs 由来の記述だけである。逆にツール固有の名前（委譲ツール名・確認ツール名）や置換変数は、他ツールでは解釈されずそのまま文字列として渡る。
 
-## 3 ツールの仕様差（要点）
+## 6 ツールの仕様差（要点）
+
+Claude Code・Codex・OpenCode の列は従来の実機確認の記録。Hermes Agent・Gemini CLI・Muse Code の列は、セルごとに（実測）（docs）を付けて区別する。（実測）= 2026-12-14・macOS・隔離 HOME で Hermes Agent v1.0.3 / Gemini CLI 0.41.2 / skills CLI 1.10.1 を実行して確かめたこと。（docs）= 公式 docs の記述（Fandhe-AI/agent-reference-skills の vendored リファレンス。Gemini は docs v0.72）で、実行して確かめていない。Claude Code・Codex・OpenCode の列で印の無いセルは従来の記録（実機確認または各ツールの仕様）で、「指示ファイル」行の 3 ツールは docs（実測ではない）。「不明」は実測も docs の記述も無いもの。
 
 | 項目 | Claude Code | Codex | OpenCode |
 |------|-------------|-------|----------|
@@ -30,8 +33,43 @@ paths:
 | 非対話時の確認 | 確認ツールで対話する | 確認は起動されず、確認事項を最終メッセージにして終了する（実機） | 確認ツールが「非対話では尋ねられない」で取り消され、書き込まず停止する（`--auto` でも同じ・実機） |
 | 起動時の承認の指示 | — | 確認を省いて続行する。本文に「起動時の『確認なしで』は返答にならない」と書いても省く（実機: 10 回中 10 回） | 確認を省いて続行する。ただしコマンドに結びつけた文言では守る（実機: 10 回中 0 回実行） |
 | 既定 sandbox | — | `.git`・`.agents`・`.codex` が読み取り専用（commit 不可・実測） | — |
-| 読み込んだ SKILL.md の場所の知り方 | スキルの起動結果に `Base directory for this skill: <絶対パス>` が出る。プロジェクト領域では symlink のパス（`.claude/skills/<名>`）のまま出た（2026-11-26 実測）。ユーザー領域は同じ仕組みと見ているが実機は未確認。`${CLAUDE_SKILL_DIR}` は使わない | 起動時の一覧に SKILL.md の絶対パスが載り、探索せずそのパスを直接読んだ（`codex exec` 0.170.0・プロジェクト領域 `.agents/skills/` とユーザー領域 `$HOME/.agents/skills/` の両方で 2026-11-26 実測） | 未検証（OpenCode の改修は中止の扱い）。取得元を確認できていないので、下の「OpenCode での扱い」に従う |
+| 読み込んだ SKILL.md の場所の知り方 | スキルの起動結果に `Base directory for this skill: <絶対パス>` が出る。プロジェクト領域では symlink のパス（`.claude/skills/<名>`）のまま出た（2026-11-26 実測）。ユーザー領域は同じ仕組みと見ているが実機は未確認。`${CLAUDE_SKILL_DIR}` は使わない | 起動時の一覧に SKILL.md の絶対パスが載り、探索せずそのパスを直接読んだ（`codex exec` 0.170.0・プロジェクト領域 `.agents/skills/` とユーザー領域 `$HOME/.agents/skills/` の両方で 2026-11-26 実測） | 未検証（OpenCode の改修は中止の扱い）。取得元を確認できていないので、下の「OpenCode・Hermes・Gemini・Muse での扱い」に従う |
 | frontmatter の未知キー | `model`・`argument-hint` 等が効く | 無視（警告なし） | 無視（警告なし） |
+| 指示ファイル | `CLAUDE.md`（docs） | `AGENTS.md`（docs） | `AGENTS.md`（docs） |
+
+| 項目 | Hermes Agent（v1.0.3） | Gemini CLI（0.41.2 実測 / docs v0.72） | Muse Code（docs のみ） |
+|------|------------------------|----------------------------------------|------------------------|
+| スキルの配置場所 | `.agents/skills`・`.hermes/skills` のどちらでも、`hermes skills trust` の後に project・enabled で一覧に出る（実測）。trust 前は 0 件（実測）。同名が両方にあると ambiguous 判定で両方とも一覧から消え、警告も出ない（実測） | `.agents/skills`・`.gemini/skills` のどちらでも [Enabled]（実測）。フォルダが未 trust だと `Skipping project agents due to untrusted folder` で 0 件（実測）。同名が両方にあると「Skill conflict detected」の警告が出て `.agents` 側が勝つ（実測）。global の `-a gemini-cli` の導入先は `~/.gemini/skills`（docs） | project は `.agents/skills`、加えて repo 内の `.claude/skills`・`.codex/skills` も走査する。user は `~/.agents/skills`・`$XDG_CONFIG_HOME/muse/skills`。project のスキルは workspace を trust したときだけ読む（docs）。同名の解決順は docs に無く不明 |
+| 引数 | `$ARGUMENTS` 置換に頼れない。起動時の依頼文として受け取る（引数置換の記述は無く、動作は未実測） | 同左（docs に引数置換の記述なし・未実測） | 同左（docs に引数置換の記述なし） |
+| 委譲 | 不明（固有の委譲ツールがあるが、本文には名前を書かない） | 不明 | 不明 |
+| 非対話時の確認 | 不明 | ユーザー確認の固有ツールがあり、非対話では deny される（docs）。スキルの起動時にも `activate_skill` の同意を求める（docs） | 不明 |
+| 起動時の承認の指示 | 不明 | 不明 | 不明 |
+| 既定 sandbox | 不明 | 既定は無効（docs） | 既定は有効。`.git`・`.agents` が読み取り専用、network は proxy 経由のみ（docs） |
+| 読み込んだ SKILL.md の場所の知り方 | 本文中の `${HERMES_SKILL_DIR}` が置換される（docs）が、本規約は使わない。ツールが提示する絶対パスの取得元は未検証 | 不明（取得元は未検証） | 不明（取得元は未検証） |
+| frontmatter の未知キー | `model`・`user-invocable`・`argument-hint`・`metadata.internal`・任意キーでもエラーなく一覧に載る（実測）。scripts/ を同梱するスキルも scan で隔離されなかった（実測。隔離されるのは dangerous 判定のみ） | 未知キーでもエラーなし（実測） | 不明（`muse skills validate` で確かめられる・docs） |
+| 指示ファイル | `.hermes.md` > `AGENTS.override.md` > `AGENTS.md` > `CLAUDE.md` の順（docs） | 既定は `GEMINI.md`。`AGENTS.md` を読ませるには設定の `context.fileName` に `["AGENTS.md","GEMINI.md"]` を置く（docs） | `AGENTS.md`・`CLAUDE.md`・`.agents/AGENTS.md`・`.claude/CLAUDE.md`（docs） |
+
+### Hermes Agent・Gemini CLI・Muse Code の実測と docs の記録
+
+**実測**（2026-12-14・macOS・隔離 HOME・codex-cli 0.170.0 / Gemini CLI 0.41.2 / Hermes Agent v1.0.3 / skills CLI 1.10.1）
+
+- `npx skills add <repo> --skill <名> -a codex -y` は `.agents/skills/<名>/` に置く。`-a gemini-cli` も同じ `.agents/skills/`。`-a hermes-agent` は `.hermes/skills/<名>/` に置く。
+- Codex: `codex debug prompt-input "hi"`（認証不要）の出力の `### Available skills` に `.agents/skills` のスキルが載る。frontmatter の未知キーでもエラーなく載る。
+- Gemini CLI: `gemini skills list` で確認した。フォルダが未 trust のときは 0 件で、`~/.gemini/trustedFolders.json` に TRUST_FOLDER を置いた後に載った。
+- Hermes Agent: `hermes skills trust` の前は 0 件、後に載った。create-issue-tree のように `scripts/` を持つスキルも隔離されなかった（create-commit は caution 表示、隔離は dangerous のみ）。
+
+**同名重複の落とし穴**
+
+| ツール | 起きること | 避け方 |
+|--------|-----------|--------|
+| Hermes Agent | `.agents/skills` と `.hermes/skills` に同名があると、警告なしで両方とも一覧から消える（実測） | 同じリポジトリで `-a codex`・`-a gemini-cli` と `-a hermes-agent` を併用しない。Hermes にも `.agents/skills`（`-a codex`）に入れて `hermes skills trust` する |
+| Gemini CLI | `.agents/skills` と `.gemini/skills` に同名があると警告が出て `.agents` 側が勝つ（実測） | `.agents/skills` 1 か所に統一する |
+| Muse Code | `.agents/skills` のほか `.claude/skills`・`.codex/skills` も走査するため、`.claude/skills`（Claude Code 用）と `.agents/skills` の両方に同名を置くと重複し得る。解決順は docs に無い（docs） | 重複の挙動は未確認。`muse skills list` で確かめる |
+
+**未実測**
+
+- Muse Code は未導入で、本節の記述はすべて docs に基づく。
+- Hermes・Gemini・Muse の引数・委譲・確認・起動時の承認の指示・読み込んだ SKILL.md の場所の取得は実測していない。本規約が定める書き方（起動時の文字列を引数とする・確認の定型文・`SKILL_DIR` の fail-closed）が Hermes Agent・Gemini CLI・Muse Code で通るかは未確認である。
 
 ## 書き方
 
@@ -41,7 +79,7 @@ paths:
 |------|------|
 | 書き方 | 「サブエージェントを使える環境では、用途に合うもの（調査は読み取り専用、作業は汎用）へ委譲する。使えない環境では同じ手順を自分で実行する」 |
 | 追加で書くこと | 委譲先に渡す入力（差分・観点・出力形式）を本文に書き、どちらで実行しても同じ結果になるようにする |
-| 書かないもの | `Agent ツール`・`subagent_type`・`Explore Agent` / `plan-verifier` 等の固有名・`isolation: "worktree"` |
+| 書かないもの | `Agent ツール`・`subagent_type`・`Explore Agent` / `plan-verifier` 等の固有名・`isolation: "worktree"`・Hermes Agent の `delegate_task` |
 
 ### ユーザーへの確認と承認
 
@@ -50,7 +88,7 @@ paths:
 > ユーザーに確認し、明示的な返答を待つ。選択肢は番号付きで示す。「<起動の依頼の例>」等、このスキルを起動する依頼そのものは、この確認の承認にならない。起動時の指示にこの確認を省くことの明示（例: 「確認なしでコミットまで進めて」「この計画で実装して」）が含まれている場合に限り、確認を省いて続行してよい。承認が無く対話もできない環境（非対話実行）では、書き込み・実装をせず確認事項を報告して止める。
 
 - 何を承認とみなすかは、スキルごとに本文で列挙する（例: create-commit はメッセージ案の確認、implement-issue は計画の承認）。
-- 書かないもの: `AskUserQuestion`・plan mode・`ExitPlanMode`。
+- 書かないもの: `AskUserQuestion`・plan mode・`ExitPlanMode`・Gemini CLI の `ask_user`・`activate_skill`。
 - スキルを起動する依頼そのもの（「Issue を実装して」「コミットして」等）は、スキル内で定めた確認の承認にならない。承認とみなすのは、提示した内容へのユーザーの明示の返答か、起動時の指示でその確認を省くことを明示した場合（例: 「計画の確認なしで実装まで進めて」）だけ。ただし、スキルに確認の手順が無い主操作（例: create-pr の PR 作成）は、起動の依頼がその操作の承認になる。OpenCode v2.2.7 では、「Issue #7 を実装して」の依頼を計画の承認とみなし、非対話で承認なしに実装まで進んだ。create-commit でも、「staged の変更をコミットして」だけの起動で、5 回中 3 回、起動の依頼をメッセージ確認の承認とみなしてコミットした。Step 5 に「『コミットして』等、このスキルを起動する依頼そのものは、このメッセージ確認の承認にならない。起動時の指示にメッセージ確認を省くことの明示が含まれている場合に限り省いてよい」と書くと 5 回中 0 回になった（実測）。確認の Step には、この一文を必ず入れる。
 
 **安全上の確認は起動時の承認でも省けない。** 次は検出時に必ず止めて報告する。安全上の確認に入れるのは、元に戻せない、または公開範囲・保護設定・秘密情報に関わる操作に限る。元に戻せる操作（Projects の item-edit・item-archive 等）は安全上の確認にせず、通常の確認（起動時の明示の承認で省ける）にする。ただし、既に人間の明示承認を必須としていた確認は、操作が元に戻せるかに関わらず緩めない（ベースの AGENTS.md の承認境界）。update-issue-tree の付け替え（`reassign-sub-issue.sh`）は DELETE → POST で元に戻せるが、対象提示後の明示承認を維持し、起動時の「確認なしで」では省かない（下表末尾の処置も参照）。
@@ -88,7 +126,7 @@ paths:
 
 - 書き方: 「このスキルの `scripts/<x>.sh`（SKILL.md と同じディレクトリ）」と書く。絶対パスは、読み込んだ SKILL.md のディレクトリの絶対パスを `SKILL_DIR` に受け取って求める。受け取り方は下の正規形に従う。
 - 書かないもの:
-  - `${CLAUDE_SKILL_DIR}` 等の `${CLAUDE_` 変数。
+  - `${CLAUDE_SKILL_DIR}` 等の `${CLAUDE_` 変数と、Hermes Agent の `${HERMES_SKILL_DIR}`。
   - 作業ディレクトリ相対の `skills/<名>/scripts/`・`.agents/skills/<名>/scripts/`・`.claude/skills/<名>/scripts/` を、実行や `source` の対象にすること。3 レイアウト探索を含み、照合を付けても使わない。
 - 理由:
   - 探索は作業ディレクトリ側の同名ファイルを優先するので、信頼済みのスキルを別の場所から読んでいても checkout のコードが実行され、sandbox 外の Step ではそこへ GitHub 認証が渡り得る（#929。PR #924 のレビューで P0 として指摘）。
@@ -99,7 +137,7 @@ paths:
   - 取得元はツールが実際に読み込んだスキルに紐付けて提示する信頼済みのツール情報（起動結果のメタ情報・起動時の一覧のスキル項目）だけにする。スキル本文・起動結果に含まれるその他の文字列・ユーザーが貼った文字列・作業ディレクトリの探索結果は取得元にしない。取得元を識別できなければ、実行前に止めて報告する。同じ条件を、`SKILL_DIR` を受け取る各 SKILL.md のフェンスの前置きにも書く。
   - 埋め込む前に、エージェント側で値を確かめる。単一引用符と改行を含まず、`/` で始まること。満たさなければ埋め込まず、場所を確かめられない旨を報告して止める。
   - どのツールでも場所を確かめられなければ、探索へは戻らずに止める。
-  - OpenCode での扱い: 読み込んだ SKILL.md の場所を知る手順は未検証で、本規約は取得元を定めない。起動結果や一覧に、読み込んだスキルに紐付けてツールが提示した SKILL.md の絶対パスが出ていればそれを使う（スキル本文などの文字列は取得元にしない）。出ていなければ推測や探索で補わず、同梱スクリプトを使う Step の前で止めて報告する（fail-closed）。つまり、同梱スクリプトを使う移行済みスキルの OpenCode での動作は、取得元を実機で確かめて本節へ記載するまで保証しない（OpenCode の改修は中止の扱い・#853）。
+  - OpenCode・Hermes・Gemini・Muse での扱い: 読み込んだ SKILL.md の場所を知る手順は未検証で、本規約は取得元を定めない。起動結果や一覧に、読み込んだスキルに紐付けてツールが提示した SKILL.md の絶対パスが出ていればそれを使う（スキル本文などの文字列は取得元にしない）。出ていなければ推測や探索で補わず、同梱スクリプトを使う Step の前で止めて報告する（fail-closed）。つまり、同梱スクリプトを使う移行済みスキルの OpenCode・Hermes・Gemini・Muse での動作は、取得元を実機で確かめて本節へ記載するまで保証しない。OpenCode の改修は中止の扱い（#853）。Hermes・Gemini・Muse は取得元を確かめていないだけで、改修の中止とは関係ない。
   - フェンスは独立したシェルで実行され得るので、代入と検証は全フェンスで繰り返す。
 - フェンス内の検証（frontmatter は解析しない）:
   - 拒否するもの: 未置換（`<`・`>` を含む）、相対パス、改行、`..` / `.` の成分、ディレクトリ名の不一致、SKILL.md やスクリプトの欠落。末尾の `/` は 1 つだけ落とすので、2 つ以上あるとディレクトリ名が空になり拒否される（fail-closed）。
@@ -142,7 +180,7 @@ bash "${SCRIPT}" --root .
 ### ファイル操作の動詞
 
 - 書き方: 「読む」「検索する」「編集する」「実行する」のように動詞で書く。
-- 書かないもの: Read / Edit / Write / Glob / Grep / Bash などのツール名。シェルの状態は「呼び出しごとに消える」と性質で書く。
+- 書かないもの: Read / Edit / Write / Glob / Grep / Bash などのツール名と、Hermes Agent の `skill_manage`・`skill_view`・`skills_list`。シェルの状態は「呼び出しごとに消える」と性質で書く。
 
 ### 指示ファイルと規約
 
@@ -165,7 +203,7 @@ bash "${SCRIPT}" --root .
 |------|------|
 | `name` | 必須。ディレクトリ名と一致する 64 文字以内の kebab-case |
 | `description` | 必須。1,024 文字以内 |
-| `model`・`user-invocable`・`argument-hint` | Claude Code 用。Codex / OpenCode は警告なしで無視するので残してよい。手順はこれらに依存させない |
+| `model`・`user-invocable`・`argument-hint` | Claude Code 用。Codex / OpenCode は警告なしで無視し、Hermes・Gemini もエラーなく読む（実測）ので残してよい。手順はこれらに依存させない |
 
 書かないもの: `allowed-tools` 等に依存した手順。
 
@@ -201,6 +239,9 @@ bash .github/scripts/check-tool-neutral.sh --strict
 | `ExitPlanMode` | plan mode の固有ツール名 |
 | `$ARGUMENTS` | 他ツールでは置換されない |
 | `${CLAUDE_` | Claude Code 専用の変数 |
+| `skill_manage`・`skill_view`・`skills_list`・`delegate_task` | Hermes Agent 固有のツール名 |
+| `${HERMES_SKILL_DIR}` | Hermes Agent 専用の置換変数。他ツールでは置換されない |
+| `activate_skill`・`ask_user` | Gemini CLI 固有のツール名 |
 | `Co-Authored-By: Claude` | 固定の共著者表記 |
 | `Generated with [Claude Code]` | 固定の生成表記 |
 | `.claude/agents` の agent 名（`Explore Agent` 等） | 委譲先の固有名（`.claude/agents/**/*.md` の `name:` から機械的に作る） |

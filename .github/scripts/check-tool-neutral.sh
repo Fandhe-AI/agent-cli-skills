@@ -6,7 +6,8 @@
 #   3 リポ共通の統一版 check-skill-structure.sh とは別に持ち、そちらは変えない。
 # 検査内容:
 #   1. 検出語（固定文字列）の混入。Claude Code 固有のツール名・変数・生成表記
-#      （Agent ツール・Bash ツール・isolation: "worktree" 等）、特定ツールを主語にした
+#      （Agent ツール・Bash ツール・isolation: "worktree" 等）、Hermes Agent・Gemini CLI の
+#      固有名（skill_manage・delegate_task・${HERMES_SKILL_DIR}・activate_skill・ask_user 等）、特定ツールを主語にした
 #      「Claude が」「Claude は」（「Claude Code が／は」には一致しない）と、
 #      <root>/.claude/agents/**/*.md の frontmatter name: の値（委譲先の固有名）、
 #      Explore Agent。固有名は語として一致させる（部分一致では拾わない）。
@@ -86,6 +87,11 @@ for t in 'Agent ツール' 'subagent_type' 'AskUserQuestion' 'ExitPlanMode' '$AR
   add_term F "${t}"
 done
 add_term W 'Explore Agent'
+# Hermes Agent・Gemini CLI 固有のツール名・置換変数（他ツールでは解釈されない）。
+for t in 'skill_manage' 'skill_view' 'skills_list' 'delegate_task' 'activate_skill' 'ask_user'; do
+  add_term W "${t}"
+done
+add_term F '${HERMES_SKILL_DIR}'
 
 # 委譲先の固有名: frontmatter（先頭の --- から次の ---）の name: の値だけを拾う。
 if [ -d .claude/agents ]; then

@@ -23,10 +23,10 @@ tools: [Bash, Read, Write]     # 使用するツールを明示する場合（�
 ---
 ```
 
-### 3 ツールでの frontmatter キーの扱い
+### 6 ツールでの frontmatter キーの扱い
 
-- `name`・`description` は Claude Code・Codex・OpenCode の 3 ツール共通で効く必須キー。`name` はディレクトリ名と一致する 64 文字以内の kebab-case、`description` は 1,024 文字以内にする。
-- `model`・`user-invocable`・`argument-hint` は Claude Code 用のキー。Codex / OpenCode は警告なしで無視する。残してよいが、手順をこれらのキーに依存させない（詳細は `./tool-neutral-skills.md`）。
+- `name`・`description` は Claude Code・Codex・OpenCode で効く必須キー（Hermes Agent・Gemini CLI も読める・実測。Muse Code は docs のみ）。`name` はディレクトリ名と一致する 64 文字以内の kebab-case、`description` は 1,024 文字以内にする。
+- `model`・`user-invocable`・`argument-hint` は Claude Code 用のキー。Codex / OpenCode は警告なしで無視し、Hermes・Gemini もエラーなく読む（実測）。残してよいが、手順をこれらのキーに依存させない（詳細は `./tool-neutral-skills.md`）。
 
 ### user-invocable の既定値
 
@@ -216,7 +216,7 @@ SKILL.md を作成・編集した後、以下を確認する（詳細は `./secu
 
 | ファイル | 概要 |
 |---------|------|
-| `./tool-neutral-skills.md` | スキル本文の 3 ツール中立の書き方・静的検査の検出語 |
+| `./tool-neutral-skills.md` | スキル本文の 6 ツール中立の書き方・静的検査の検出語 |
 | `./verification.md` | 完了ゲート規約。`## 検証` セクションの記述基準 |
 | `./debugging.md` | 根本原因デバッグ規約。実装系スキルのデバッグ手順 |
 | `./description-style.md` | description フィールドの書き方・発火率最適化 |

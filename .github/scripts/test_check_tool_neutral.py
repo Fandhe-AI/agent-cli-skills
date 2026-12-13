@@ -134,6 +134,33 @@ class CheckToolNeutralTest(unittest.TestCase):
         self.assertEqual(counts(ok), (0, 0, 0))
 
     # --- cwd 相対の同梱スクリプトパス（#951）---
+    def test_6b_hermes_gemini_names(self) -> None:
+        # Hermes Agent・Gemini CLI の固有名は 1 行ずつ書くと 1 件ずつ検出される。
+        terms = (
+            "skill_manage", "skill_view", "skills_list", "delegate_task",
+            "${HERMES_SKILL_DIR}", "activate_skill", "ask_user",
+        )
+        self.skill("a", CLEAN_BODY + "".join(f"{t} を呼ぶ\n" for t in terms))
+        proc = run(self.root, "--strict")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(counts(proc), (len(terms), 0, 0))
+        for term in terms:
+            self.assertIn(f": {term}\n", proc.stdout)
+
+    def test_6c_hermes_gemini_names_allow_marker(self) -> None:
+        self.skill("a", CLEAN_BODY + f"例: delegate_task {MARKER}\n例: activate_skill {MARKER}\n")
+        proc = run(self.root, "--strict")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertEqual(counts(proc), (0, 0, 2))
+
+    def test_6d_hermes_gemini_names_in_references_and_unrelated_words(self) -> None:
+        # references/ でも検出する。近い語（skill / ask）は検出しない。
+        self.skill("a", CLEAN_BODY + "skill を読む。ask する。task_user と skill_viewer は別の語。\n", ref="ask_user\n")
+        proc = run(self.root, "--strict")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(counts(proc), (1, 0, 0))
+        self.assertIn("skills/a/references/r.md:1: ask_user", proc.stdout)
+
     def test_7_cwd_script_positive(self) -> None:
         body = (
             "skills/x/scripts/a.sh\n"

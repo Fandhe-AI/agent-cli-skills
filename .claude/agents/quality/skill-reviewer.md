@@ -83,12 +83,13 @@ tools:
 - 見出し構成（`# スキル名`、`## フロー`、`### Step N`）が既存スキルと揃っているか
 - 新スキルの機能が既存スキルと大きく重複していないか（重複する場合は差別化の説明があるか）
 
-### H. 3 ツール中立（Claude Code / Codex / OpenCode）
+### H. 6 ツール中立（Claude Code / Codex / OpenCode / Hermes Agent / Gemini CLI / Muse Code）
 
 判定基準は `../../rules/tool-neutral-skills.md`（存在する場合は先に読み込む）。
 
 - 本文が Claude Code 専用の前提に依存していないか
   - Agent ツール・`subagent_type`・`AskUserQuestion`・`ExitPlanMode`・`$ARGUMENTS`・`${CLAUDE_SKILL_DIR}`
+  - Hermes Agent・Gemini CLI の固有名（`skill_manage`・`skill_view`・`skills_list`・`delegate_task`・`${HERMES_SKILL_DIR}`・`activate_skill`・`ask_user`）
   - Read / Edit / Glob / Grep / Bash などのツール名、`.claude/agents` の固有名
   - 「Claude が…」という主語、固定の共著者 / 生成表記
 - 委譲が「使える環境では委譲、使えなければ自分で実行」になっており、入力・出力形式が本文に書かれているか
@@ -188,7 +189,7 @@ Grep: pattern="^name:|^model:|^description:" filePattern="skills/*/SKILL.md"
 | 見出し構成の統一 | ✅ / ⚠️ | |
 | 機能重複チェック | ✅ / ⚠️ | {重複スキル名} |
 
-### H. 3 ツール中立
+### H. 6 ツール中立
 
 | 項目 | 状態 | 詳細 |
 |------|------|------|
