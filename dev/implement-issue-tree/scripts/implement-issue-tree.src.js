@@ -8311,6 +8311,8 @@ async function runImplement(item) {
     let lastReviewSummary = '不明'
     // 最終 Review ラウンドで Low のみだった場合に通過させ、その Low 指摘を PR 作成後にコメントとして追加するため保持する（Medium 以上が残った場合は空のまま blocked になる）。
     let deferredLowFindings = ''
+    // 読了トークンの欠落（返し忘れ）だけは、同じラウンドの Review を 1 回だけ呼び直す（issue 内で 1 回まで。不一致〔版ずれ〕は呼び直さない）。
+    let reviewTokenRetried = false
     while (!reviewPassed && reviewsLeft > 0) {
       reviewsLeft--
       const reviewCall = agent(reviewPrompt(item, impl), {
@@ -8353,6 +8355,12 @@ async function runImplement(item) {
         const rtBad = [['通常の Review', rMain], ['セキュリティ専用の Review', securityReviewEnabled ? rSec : null]].filter(([, x]) => x != null).map(([side, x]) => [side, promptTokenState(PROMPT_FILES, 'review', x.promptToken)]).filter(([, st]) => st !== 'ok')
         const rtPick = rtBad.find(([, st]) => st === 'mismatch') ?? rtBad[0] ?? [reviewTokenSide, 'mismatch']
         const reviewFailReason = tokenFailReason(rtPick[1], `${rtPick[0]} エージェントが`, 'review')
+        if (!reviewTokenRetried && rtBad.length > 0 && rtBad.every(([, st]) => st === 'missing')) {
+          reviewTokenRetried = true
+          reviewsLeft++
+          warnIssue(item, `${reviewFailReason}。同じラウンドの Review を 1 回だけ呼び直す`)
+          continue
+        }
         warnIssue(item, reviewFailReason)
         await updateState(item.number, { status: 'failed', pr: 0, fixCount, note: reviewFailReason })
         recordFailure({ issue: item.number, reason: reviewFailReason, tokenMissing: rtBad.length > 0 && rtBad.every(([, st]) => st === 'missing') })
