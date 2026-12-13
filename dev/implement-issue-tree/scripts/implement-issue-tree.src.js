@@ -3262,7 +3262,7 @@ function observedExternalApps(reply, nonce, repo) {
   return ok ? { apps: a, errs: s.payload.errs } : null
 }
 
-// カレントのリポジトリと args.repo の照合（scripts/repo-scan.sh --mode cwd-repo の封筒。Issue #1236）。メイン作業ディレクトリと隔離 worktree は cwd のリポジトリで動くため、args.repo が違えば dryRun 以外は着手前に止める
+// カレントのリポジトリと args.repo の照合（scripts/repo-scan.sh --mode cwd-repo の封筒。Issue #1236）。メイン作業ディレクトリと隔離 worktree は cwd のリポジトリで動くため、gh の解決先と origin の URL のどちらかが args.repo と違えば dryRun 以外は着手前に止める
 const CWD_REPO_SCHEMA = signedOutputSchema(obj(['err', 'inputSha256', 'match'], { err: SV_INT, inputSha256: SV_STR, match: SV_INT }))
 function cwdRepoPrompt(nonce, repo) {
   return repoScanSpecLine('cwd-repo', nonce, repo) + [

@@ -7,7 +7,9 @@
 // 実行した結果と新スクリプトの結果を突き合わせる（意味を変えていないことの確認。差が出る入力は『意図した差』として明示する）。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { trackTmp } from './tmp-track.mjs'
 import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -36,9 +38,9 @@ const haveJq = toolExists('jq')
 
 const H = await importDefinitions(['verifySignedOutput', 'repoScanInputSha256', 'observedExternalApps', 'collectSkipLabelEntries'], 'repo-scan-suite')
 
-export function run(bash, stub, args, { launcher = false, env = {} } = {}) {
+export function run(bash, stub, args, { launcher = false, env = {}, cwd } = {}) {
   const argv = launcher ? [RUN_VERIFIED, bundleSha256(SCRIPTS, 'repo-scan.sh'), 'repo-scan.sh', ...args] : [SCRIPT, ...args]
-  const r = spawnSync(bash, argv, { env: { ...stub.env(), ...env }, encoding: 'utf8' })
+  const r = spawnSync(bash, argv, { env: { ...stub.env(), ...env }, encoding: 'utf8', cwd })
   return { status: r.status, stdout: r.stdout, stderr: r.stderr }
 }
 
@@ -65,6 +67,25 @@ function installFake(stub, name, argsLine, action) {
 const FAIL_STATUS = 'cat >/dev/null; echo "${0##*/}: boom secret-token" >&2; exit 2' // 標準エラーへ本文を出して失敗
 const EMPTY_SUCCESS = 'cat >/dev/null; exit 0' // 何も出さずに成功（入力があるのに空の結果）
 
+// cwd-repo 用: origin を制御できる一時 git リポジトリ。利用者の git 設定から隔離する（GIT_CONFIG_GLOBAL・GIT_CONFIG_NOSYSTEM・GIT_CEILING_DIRECTORIES）。
+// opts: { origin: URL（省略時 https://github.com/o/r.git）, none: true で origin 無し, pushUrl, addUrl, pushInsteadOf: [[prefix, instead]], notGit: true で git リポジトリにしない }
+const GIT_ISOLATE = (dir) => ({ GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_CEILING_DIRECTORIES: dirname(dir), HOME: dir })
+function makeOriginRepo({ origin = 'https://github.com/o/r.git', none = false, pushUrl, addUrl, pushInsteadOf = [], notGit = false } = {}) {
+  const dir = realpathSync(trackTmp(mkdtempSync(join(tmpdir(), 'iit-cwd-repo-'))))
+  const env = GIT_ISOLATE(dir)
+  if (notGit) return { dir, env }
+  const g = (...a) => {
+    const r = spawnSync('git', a, { cwd: dir, env: { ...process.env, ...env }, encoding: 'utf8' })
+    assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`)
+  }
+  g('init', '-q')
+  if (!none) g('remote', 'add', 'origin', origin)
+  if (pushUrl) g('remote', 'set-url', '--push', 'origin', pushUrl)
+  if (addUrl) g('remote', 'set-url', '--add', 'origin', addUrl)
+  for (const [prefix, instead] of pushInsteadOf) g('config', `url.${prefix}.pushInsteadOf`, instead)
+  return { dir, env }
+}
+
 export function registerRepoScanTests(bash) {
   const T = (name, fn, o = {}) => test(`[${bash}] ${name}`, { skip: !haveJq && 'jq が無い', ...o }, fn)
   // --repo は必須（Issue #808）。extra に --repo が無ければ既定の REPO を付ける
@@ -76,7 +97,15 @@ export function registerRepoScanTests(bash) {
 
   // ---------------- cwd-repo ----------------
 
-  const cwd = (stub, extra = ['--repo', REPO], opts = {}) => run(bash, stub, ['--mode', 'cwd-repo', '--nonce', NONCE, ...extra], opts)
+  // 既定のカレントは origin が https://github.com/o/r.git の一時リポジトリ。repoOpts でその origin を変える
+  const cwd = (stub, extra = ['--repo', REPO], opts = {}, repoOpts = {}) => {
+    const { dir, env } = makeOriginRepo(repoOpts)
+    return run(bash, stub, ['--mode', 'cwd-repo', '--nonce', NONCE, ...extra], { ...opts, cwd: dir, env: { ...env, ...(opts.env ?? {}) } })
+  }
+  const cwdCfg = (repoOpts) => {
+    const e = makeOriginRepo(repoOpts)
+    return { ...e, cfg: () => (readFileSync(join(e.dir, '.git', 'config'), 'utf8')) }
+  }
 
   T('cwd-repo: カレントが --repo と一致すれば match 1・err 0。カレントの名前は出さず、封筒はホストの照合を通る', () => {
     const e = envelopeOf(cwd(makeGhRepoScanStub()))
@@ -100,6 +129,63 @@ export function registerRepoScanTests(bash) {
       assert.equal(e.payload.match, 0)
       assert.deepEqual(stub.calls(), ['repo view --json nameWithOwner --jq .nameWithOwner'])
     }
+  })
+
+  T('cwd-repo: GH_REPO を --repo に合わせても、origin が別リポジトリの checkout は match 0（gh の解決先だけでは一致にしない）', () => {
+    const stub = makeGhRepoScanStub({ repoView: { nameWithOwner: 'o/r' } })
+    const r = cwd(stub, ['--repo', REPO], { env: { GH_REPO: 'o/r' } }, { origin: 'https://github.com/other-org/other-repo.git' })
+    const e = envelopeOf(r)
+    assert.deepEqual(e.payload, { err: 0, inputSha256: repoScanInputSha256('cwd-repo', REPO), match: 0 })
+    assert.ok(!r.stdout.includes('other-org') && !r.stderr.includes('other-org'))
+  })
+
+  T('cwd-repo: origin の各形（https・大文字・scp・ssh://）は match 1', () => {
+    for (const origin of ['https://github.com/O/R', 'git@github.com:o/r.git', 'ssh://git@github.com/o/r.git', 'https://x-access-token:tok@github.com/o/r.git']) {
+      const e = envelopeOf(cwd(makeGhRepoScanStub(), ['--repo', REPO], {}, { origin }))
+      assert.deepEqual([e.payload.err, e.payload.match], [0, 1], origin)
+    }
+  })
+
+  T('cwd-repo: push URL だけ別・fetch URL の追加・pushInsteadOf・github.com 以外のホストは match 0', () => {
+    const cases = [
+      { pushUrl: 'https://github.com/evil/repo.git' },
+      { addUrl: 'https://github.com/evil/repo.git' },
+      { pushInsteadOf: [['https://github.com/evil/', 'https://github.com/o/']] },
+      { origin: 'https://gitlab.com/o/r.git' },
+    ]
+    for (const c of cases) {
+      const r = cwd(makeGhRepoScanStub(), ['--repo', REPO], {}, c)
+      const e = envelopeOf(r)
+      assert.deepEqual([e.payload.err, e.payload.match], [0, 0], JSON.stringify(c))
+      assert.equal(r.stderr, '')
+      assert.ok(!r.stdout.includes('evil'))
+    }
+  })
+
+  T('cwd-repo: origin が無い・git リポジトリでないときは gh が一致していても err 1・match 0。gh が失敗なら origin が一致でも err 1', () => {
+    for (const repoOpts of [{ none: true }, { notGit: true }]) {
+      const e = envelopeOf(cwd(makeGhRepoScanStub(), ['--repo', REPO], {}, repoOpts))
+      assert.deepEqual([e.payload.err, e.payload.match], [1, 0], JSON.stringify(repoOpts))
+    }
+    const f = envelopeOf(cwd(makeGhRepoScanStub({ repoView: { exit: 1 } })))
+    assert.deepEqual([f.payload.err, f.payload.match], [1, 0])
+    // gh が不一致で origin が取れない: 判定不能が不一致に優先する
+    const u = envelopeOf(cwd(makeGhRepoScanStub({ repoView: { nameWithOwner: 'x/y' } }), ['--repo', REPO], {}, { none: true }))
+    assert.deepEqual([u.payload.err, u.payload.match], [1, 0])
+    // gh が一致で origin が不一致: 不一致（err 0）
+    const m = envelopeOf(cwd(makeGhRepoScanStub(), ['--repo', REPO], {}, { origin: 'https://github.com/x/y.git' }))
+    assert.deepEqual([m.payload.err, m.payload.match], [0, 0])
+  })
+
+  T('cwd-repo: 呼び出しは gh repo view の 1 回だけ・標準エラーは空・.git/config は変わらない', () => {
+    const stub = makeGhRepoScanStub()
+    const e = cwdCfg({ pushUrl: 'https://github.com/evil/repo.git' })
+    const before = e.cfg()
+    const r = run(bash, stub, ['--mode', 'cwd-repo', '--nonce', NONCE, '--repo', REPO], { cwd: e.dir, env: e.env })
+    assert.equal(envelopeOf(r).payload.match, 0)
+    assert.equal(r.stderr, '')
+    assert.deepEqual(stub.calls(), ['repo view --json nameWithOwner --jq .nameWithOwner'])
+    assert.equal(e.cfg(), before)
   })
 
   T('cwd-repo: --repo の省略・不正・ラベル・--numbers は使い方の誤り（exit 2・gh を呼ばない）', () => {
