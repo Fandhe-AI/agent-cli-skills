@@ -1031,7 +1031,7 @@ test('駆動部: probe の返却値代入先変数名が `v` ではない（pr-s
   const firstVAssignIdx = driverPart.indexOf('v = await agent(mergeVerifyPrompt(')
   assert.ok(firstVAssignIdx >= 0, '既存の merge-verify 呼び出し（v = await agent(mergeVerifyPrompt(...)）が見つからない')
   const recoveryIdx = driverPart.indexOf('const recoveryOnly')
-  assert.ok(recoveryIdx < firstVAssignIdx, 'v = await agent(mergeVerifyPrompt(の最初の出現は既存の merge-verify 呼び出しのままである必要がある')
+  assert.ok(recoveryIdx < firstVAssignIdx, 'v = await agent(mergeVerifyPrompt( の最初の出現は既存の merge-verify 呼び出しのままである必要がある')
 })
 
 test('駆動部: Tree ループで parseOptinTestDeclarations が承認一覧 optinTestCommandsInput 付きで呼ばれる（PR #503 codex P0）', () => {
@@ -1059,7 +1059,7 @@ test('駆動部: runImplement 冒頭で optinTestsInvalid を参照する', () =
 
 test('駆動部: runImplement の blocked 理由が実挙動（承認一覧との完全一致・ランナー別サブコマンド制限・".." と "//"・絶対パス）を明記する（Issue #502）', () => {
   const implIdx = driverPart.indexOf('async function runImplement')
-  const section = driverPart.slice(implIdx, driverPart.indexOf('await updateState(item.number, { status: \'blocked\', note: reason })', implIdx), undefined, 'o/r')
+  const section = driverPart.slice(implIdx, driverPart.indexOf('await updateState(item.number, { status: \'blocked\', note: reason })', implIdx))
   assert.match(section, /承認一覧に無い宣言/)
   assert.match(section, /invalid になる/)
   assert.match(section, /ランナー別のサブコマンド制限/)
