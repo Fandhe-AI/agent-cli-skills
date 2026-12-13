@@ -2419,17 +2419,19 @@ return[...s].sort((a,b)=>a-b)
 }
 
 
-function dd(a){
+
+function dd(a,b){
 for(const n of a)Ix(n,'outOfTreeStatePrompt number')
+if(!gk(b))throw new Error('outOfTreeStatePrompt: repo が owner/repo 形式ではない')
 
 const q=`{number: .number, state: .state, stateReason: (.stateReason // "")} | ${mw}`
-const b=`{number: .number, state: .state, stateReason: ""} | ${mw}`
+const c=`{number: .number, state: .state, stateReason: ""} | ${mw}`
 return[
 'ツリー外の前提イシューの state を機械取得するタスク（判断・補完はしない）。',
 fy,
 Zs,
 '本文・タイトル・コメントは取得しない。次のコマンドを 1 回だけそのまま実行する:',
-`for n in ${a.join(' ')}; do out=$(gh issue view "$n" --json number,state,stateReason --jq '${q}' 2>/dev/null || gh pr view "$n" --json number,state --jq '${b}') && printf '%s\\n' "$out" || echo "FAILED #$n" >&2; done`,
+`for n in ${a.join(' ')}; do out=$(gh issue view "$n" --repo ${b} --json number,state,stateReason --jq '${q}' 2>/dev/null || gh pr view "$n" --repo ${b} --json number,state --jq '${c}') && printf '%s\\n' "$out" || echo "FAILED #$n" >&2; done`,
 '標準出力の全行を entries 配列へそのまま転記して返す（number・state・stateReason・sig を出力どおりに写す。推測で追加・変更しない。sig はホストが state との整合を検査する値）。標準エラーに FAILED と出た番号は含めない。',
 ].join('\n')
 }
@@ -7110,6 +7112,11 @@ g=b
 if(!g)log('⚠️ ルートの祖先チェーンを取得・照合できないため、祖先を除外せず判定する（待つ側へ倒す）')
 }
 const h=[...b, ...f]
+if(h.length>0&& !Km){
+const a='前提イシューの state を取得する対象リポジトリを特定できないため、ノードごとの処理の前に停止した（cwd のリポジトリへは倒さない）。args.repo を owner/repo 形式で指定して再実行すること'
+log(`⚠️ ${a}`)
+return{stoppedBeforeStart:true,dryRun:ML,parent:_0,baseBranch:I$,reason:'out-of-tree-repo-unresolved',message:a}
+}
 if(h.length>0){
 const a=[]
 for(let i=0;i<h.length;i+=dH)a.push(h.slice(i,i+dH))
@@ -7117,7 +7124,7 @@ await Promise.all(a.map(async(a,b)=>{
 let e=a
 for(let a=1;a<=2&&e.length>0;a++){
 try{
-const r=jP(e,await agent(dd(e),{label:`plan:out-of-tree-deps-${b + 1}${a > 1 ? '-retry' : ''}`,phase:'Tree',model:'haiku',effort:'low',schema:aK}))
+const r=jP(e,await agent(dd(e,Km),{label:`plan:out-of-tree-deps-${b + 1}${a > 1 ? '-retry' : ''}`,phase:'Tree',model:'haiku',effort:'low',schema:aK}))
 for(const[n,s]of r.byNumber)c.set(n,s)
 for(const[n,s]of r.reasonByNumber)d.set(n,s)
 e=r.missing

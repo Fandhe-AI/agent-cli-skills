@@ -2419,8 +2419,10 @@ function collectClosedInTreeDeps(nodes) {
 }
 
 // state 取得エージェントのプロンプト。numbers は assertInt 済みの整数のみ（本文・タイトルは取得させない）。
-function outOfTreeStatePrompt(numbers) {
+// --repo は args.repo、無ければ封筒の repo（isValidRepoSlug 済みのみ埋め込む）。cwd のリポジトリへ倒さない。
+function outOfTreeStatePrompt(numbers, repo) {
   for (const n of numbers) assertInt(n, 'outOfTreeStatePrompt number')
+  if (!isValidRepoSlug(repo)) throw new Error('outOfTreeStatePrompt: repo が owner/repo 形式ではない')
   // gh issue view で取れない番号（gh の版数・環境により PR 番号が issue として解決されない場合）は gh pr view で同じ項目を取り直す。PR の MERGED は OUT_OF_TREE_DONE_STATES で完了扱いになる。
   const q = `{number: .number, state: .state, stateReason: (.stateReason // "")} | ${OUT_OF_TREE_STATE_SIG_JQ}`
   const qPr = `{number: .number, state: .state, stateReason: ""} | ${OUT_OF_TREE_STATE_SIG_JQ}`
@@ -2429,7 +2431,7 @@ function outOfTreeStatePrompt(numbers) {
     MERGE_CONTEXT_COMMON,
     MACHINE_SCOPE_LINE,
     '本文・タイトル・コメントは取得しない。次のコマンドを 1 回だけそのまま実行する:',
-    `for n in ${numbers.join(' ')}; do out=$(gh issue view "$n" --json number,state,stateReason --jq '${q}' 2>/dev/null || gh pr view "$n" --json number,state --jq '${qPr}') && printf '%s\\n' "$out" || echo "FAILED #$n" >&2; done`,
+    `for n in ${numbers.join(' ')}; do out=$(gh issue view "$n" --repo ${repo} --json number,state,stateReason --jq '${q}' 2>/dev/null || gh pr view "$n" --repo ${repo} --json number,state --jq '${qPr}') && printf '%s\\n' "$out" || echo "FAILED #$n" >&2; done`,
     '標準出力の全行を entries 配列へそのまま転記して返す（number・state・stateReason・sig を出力どおりに写す。推測で追加・変更しない。sig はホストが state との整合を検査する値）。標準エラーに FAILED と出た番号は含めない。',
   ].join('\n')
 }
@@ -7110,6 +7112,11 @@ const rejectedPrereqs = new Set()
     if (!ancestors) log('⚠️ ルートの祖先チェーンを取得・照合できないため、祖先を除外せず判定する（待つ側へ倒す）')
   }
   const stateTargets = [...fetchable, ...closedInTree]
+  if (stateTargets.length > 0 && !scanRepo) {
+    const message = '前提イシューの state を取得する対象リポジトリを特定できないため、ノードごとの処理の前に停止した（cwd のリポジトリへは倒さない）。args.repo を owner/repo 形式で指定して再実行すること'
+    log(`⚠️ ${message}`)
+    return { stoppedBeforeStart: true, dryRun: dryRunEnabled, parent, baseBranch, reason: 'out-of-tree-repo-unresolved', message }
+  }
   if (stateTargets.length > 0) {
     const chunks = []
     for (let i = 0; i < stateTargets.length; i += DECLARED_DEPS_CHUNK_SIZE) chunks.push(stateTargets.slice(i, i + DECLARED_DEPS_CHUNK_SIZE))
@@ -7117,7 +7124,7 @@ const rejectedPrereqs = new Set()
       let pending = chunk
       for (let attempt = 1; attempt <= 2 && pending.length > 0; attempt++) {
         try {
-          const r = collectOutOfTreeStates(pending, await agent(outOfTreeStatePrompt(pending), { label: `plan:out-of-tree-deps-${index + 1}${attempt > 1 ? '-retry' : ''}`, phase: 'Tree', model: 'haiku', effort: 'low', schema: OUT_OF_TREE_STATE_SCHEMA }))
+          const r = collectOutOfTreeStates(pending, await agent(outOfTreeStatePrompt(pending, scanRepo), { label: `plan:out-of-tree-deps-${index + 1}${attempt > 1 ? '-retry' : ''}`, phase: 'Tree', model: 'haiku', effort: 'low', schema: OUT_OF_TREE_STATE_SCHEMA }))
           for (const [n, s] of r.byNumber) states.set(n, s)
           for (const [n, s] of r.reasonByNumber) reasons.set(n, s)
           pending = r.missing
