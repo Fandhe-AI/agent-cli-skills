@@ -371,10 +371,11 @@ test('駆動部: 祖先取得は args.repo に束縛し、未指定ならツリ�
   assert.ok(![...c1, ...c2].some((c) => /\{owner\}|\{repo\}/.test(c.prompt)))
 })
 
-test('駆動部: 対象リポジトリを特定できないとき祖先取得のエージェントを起動せず、待つ側へ倒す', async () => {
-  const { calls, logs } = await ancRun({}, 'not a slug')
+test('駆動部: 対象リポジトリを特定できないとき祖先取得のエージェントを起動せず、ノード処理の前に停止する', async () => {
+  const { calls, result } = await ancRun({}, 'not a slug')
   assert.equal(ancCalls(calls).length, 0)
-  assert.ok(logs.some((l) => l.includes('対象リポジトリを特定できない')))
+  assert.equal(result.stoppedBeforeStart, true)
+  assert.equal(result.reason, 'out-of-tree-repo-unresolved')
 })
 
 test('outOfTreeBlockNote: 待ちの理由のツリー外番号と再実行の案内を含む', () => {
@@ -501,7 +502,6 @@ test('駆動部: ツリー外前提の state 取得は本文宣言の和集合�
   assert.match(block, /schema: OUT_OF_TREE_STATE_SCHEMA/)
   assert.match(block, /schema: ROOT_ANCESTORS_SCHEMA \}\), cur\)/, '祖先チェーンはラウンド起点 cur を渡して連鎖の起点を検証する')
   assert.match(block, /rootAncestorsPrompt\(cur, scanRepo\)/, '祖先取得は対象リポジトリ（scanRepo）に束縛する')
-  assert.match(block, /let acc = scanRepo === '' \? null : new Set\(\)/, 'scanRepo が空なら取得しない')
   // 状態ファイルの保存値を使わない（close 後の再実行で必ず再評価される）。
   assert.doesNotMatch(block, /savedItems|loadState/)
 })

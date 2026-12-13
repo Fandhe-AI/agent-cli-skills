@@ -7095,9 +7095,8 @@ const rejectedPrereqs = new Set()
   if (fetchable.length > 0) {
     // ROOT_ANCESTOR_DEPTH 段では祖先チェーンを掘り切れない場合（ルートから 9 階層以上離れた祖先が実在する場合）、打ち切り位置を起点に追加ラウンドを発行して継ぎ足す（Issue #529）。各ラウンドは前ラウンドまでの蓄積を collectRootAncestorsChunk で個別に連鎖検証してから mergeRootAncestorChunk で合流するため、途中の不整合・循環は蓄積分ごと破棄できる。
     let cur = parent
-    let acc = scanRepo === '' ? null : new Set()
-    if (acc === null) log('⚠️ 対象リポジトリを特定できないため、ルートの祖先チェーンは取得しない')
-    for (let round = 1; acc !== null && round <= ROOT_ANCESTOR_MAX_ROUNDS; round++) {
+    let acc = new Set()
+    for (let round = 1; round <= ROOT_ANCESTOR_MAX_ROUNDS; round++) {
       let chunk = null
       try {
         chunk = collectRootAncestorsChunk(await agent(rootAncestorsPrompt(cur, scanRepo), { label: `plan:root-ancestors-${round}`, phase: 'Tree', model: 'haiku', effort: 'low', schema: ROOT_ANCESTORS_SCHEMA }), cur)

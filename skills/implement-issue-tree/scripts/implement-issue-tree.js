@@ -7095,9 +7095,8 @@ let h=null
 if(b.length>0){
 
 let a=_0
-let b=Km===''?null:new Set()
-if(b===null)log('⚠️ 対象リポジトリを特定できないため、ルートの祖先チェーンは取得しない')
-for(let c=1;b!==null&&c<=FL;c++){
+let b=new Set()
+for(let c=1;c<=FL;c++){
 let d=null
 try{
 d=MO(await agent(X_(a,Km),{label:`plan:root-ancestors-${c}`,phase:'Tree',model:'haiku',effort:'low',schema:hv}),a)
