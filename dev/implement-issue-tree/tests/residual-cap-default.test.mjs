@@ -196,10 +196,10 @@ test('バイト測定の呼び出しと OR 判定・latch 保持がスクリプ�
   // 件数軸の途中経過再評価（3b/3c）・monitoring 再開の projected 判定は、比較式そのものは
   // 件数軸単独のまま維持する（可読性・過去の回帰固定のため）。該当行に maxResidualWorktreeBytes
   // が同居しないことを軽量に確認する。
-  assert.match(source, /residualObservedAtStart \+ ephemeralWorktrees\.length > maxResidualWorktrees\b/)
+  assert.match(source, /residualObservedAtStart \+ liveLedgerCount\(ephemeralWorktrees\) > maxResidualWorktrees\b/)
   assert.doesNotMatch(
     source,
-    /residualObservedAtStart \+ ephemeralWorktrees\.length > maxResidualWorktrees.*maxResidualWorktreeBytes/,
+    /residualObservedAtStart \+ liveLedgerCount\(ephemeralWorktrees\) > maxResidualWorktrees.*maxResidualWorktreeBytes/,
   )
 })
 

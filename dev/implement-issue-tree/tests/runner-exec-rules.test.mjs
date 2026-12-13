@@ -67,7 +67,7 @@ globalThis.agent = async (prompt, opts) => {
 }
 
 const m = await importDefinitions(
-  ['ensureBoundaryNonceSeed', 'releaseTreeDir', 'freeHeldBranch', 'confirmWorktreeAbsent', 'sweepClosedWorktrees', 'cleanupClosedMergedWorktree',
+  ['ensureBoundaryNonceSeed', 'worktreeRemoveRest', 'execSpecLine', 'releaseTreeDir', 'freeHeldBranch', 'confirmWorktreeAbsent', 'sweepClosedWorktrees', 'cleanupClosedMergedWorktree',
     'updateStateDetailed', 'persistPerWorktreeByteReserveHighWater', 'setPerWorktreeByteReserveHighWater',
     'observeAddedFileCollisions', 'observePolicyPaths', 'observeFixOverlap', 'observeFailedChecks', 'observeBaseChecks', 'observeOptinRecord'],
   'runner-exec-rules',
@@ -183,4 +183,19 @@ test('許可表と食い違う仕様（script・mode・ret・fail の 1 つ違�
   }
   // 表に無い label の失敗値は仕様の fail ではなく null（LOW-14）
   assert.equal(checkExecRule('plan:#2', { ...base, fail: { ok: true } }).fail, null)
+})
+
+// merged 確定時の使い捨て worktree の削除（Issue #1246）: 実行仕様つきの ephemeral は許可表（state:cleanup:#N → worktree-remove.sh remove）を通り、
+// 実行仕様の無い複合段（cleanup-host の正規表現。discard・superseded だけを読む）は ephemeral を読まない = 状態を書く段を通らない
+test('ephemeral の掃除: 実行仕様は許可表に合い、cleanup-host の複合段（状態を書く段）は ephemeral の行を読まない', async () => {
+  const head = 'a'.repeat(40)
+  const prompt = m.execSpecLine('worktree-remove.sh', m.worktreeRemoveRest('ephemeral', '/repo/wt/r2', '', head), 'line:WORKTREE_REMOVE_RESULT') + 'ephemeral の掃除'
+  const p = parseExecSpec(embedHashes(prompt))
+  assert.equal(p.kind, 'spec', p.reason)
+  assert.deepEqual(p.spec.argv, ['remove', '--mode', 'ephemeral', '--path', '/repo/wt/r2', '--head', head])
+  assert.equal(checkExecRule('state:cleanup:#2', p.spec).ok, true)
+  const { parseCleanupPrompt } = await import('../../../skills/implement-issue-tree/runner/lib/cleanup-host.mjs')
+  const two = `bash '/opt/s/scripts/run-verified.sh' ${'0'.repeat(64)} worktree-remove.sh remove --mode ephemeral --path '/repo/wt/r2' --head '${head}'\nbash '/opt/s/scripts/run-verified.sh' ${'0'.repeat(64)} state.sh --file _/issue-trees/1.json merge <<'STATE_EOF'\n[{"numbers":[2],"patch":{"worktree":""}}]\nSTATE_EOF`
+  const r = parseCleanupPrompt('state:cleanup:#2', two, { skillDir: '/opt/s' })
+  assert.equal(r.ok, false, 'ephemeral を複合段として読まない（読むと worktree の記録を空にする段へ流れる）')
 })

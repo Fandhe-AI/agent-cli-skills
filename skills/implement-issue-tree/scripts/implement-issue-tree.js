@@ -3826,6 +3826,8 @@ return h.sort((a,b)=>a.issue -b.issue)
 async function hc(a,b,c={}){
 Ix(a,'updateState issueNumber')
 
+if(we(b?.worktree))dA(a,b.worktree)
+
 
 const d=
 we(c.cleanupWorktree)
@@ -4530,8 +4532,10 @@ if(b)g.push('--path',I6(b))
 
 if(d){
 if(!/^[0-9a-f]{40}$/.test(d)) throw new Error('worktree-remove.sh の --head は 40 桁の小文字 16 進')
-if(a==='discard'&&b)g.push('--head',I6(d))
+if((a==='discard'||a==='ephemeral')&&b)g.push('--head',I6(d))
 }
+
+if(a==='ephemeral'&&(!b|| !d||c||e||f))throw new Error('worktree-remove.sh の ephemeral は --path と --head のみ（他の結びつけとは併用しない）')
 
 if(e){
 if(!F_(e)||a!=='discard'|| !b||c)throw new Error('worktree-remove.sh の --expect-branch は discard・--path つき・妥当なブランチ名・--branch なしのときだけ')
@@ -5165,17 +5169,17 @@ return
 }
 if(d)Z2(p)
 ix.push({issue:a,kind:c,path:p})
-log(`#${a}: ${c} worktree を記録した（自動削除はしない。${p}）`)
+log(`#${a}: ${c} worktree を記録した（review・pr-create は merged 確定時に照合つきで削除を試みる。それ以外は自動削除しない。${p}）`)
 }
 
 
 function ai(p){
-return p!==''&&(YV.has(p)||tt.has(p)||ix.some((e)=>e.path===p))
+return p!==''&&(YV.has(p)||tt.has(p)||ix.some((e)=>e.path===p&& !e.removed))
 }
 
 
 function Et(a,p){
-if(p===''|| !tt.has(p)||YV.has(p)||ix.some((e)=>e.path===p))return
+if(p===''|| !tt.has(p)||YV.has(p)||ix.some((e)=>e.path===p&& !e.removed))return
 if(!Nh.has(p))Nh.set(p,a)
 }
 
@@ -5188,6 +5192,63 @@ if(ai(p))return false
 ix.push({issue:a,kind:'retained',path:p})
 log(`${a ? `#${a}: ` : ''}消えたと確認できなかった worktree を残置の台帳へ載せた（${p}）`)
 return true
+}
+
+
+const LS=new Set(['review','security-review','pr-create'])
+const g8=(v)=>we(v)&& /^[0-9a-f]{40}$/.test(v)
+
+
+const ja=new Map()
+function dA(a,b){
+const p=B7(we(b)?b:'')
+if(!p)return
+if(!ja.has(a))ja.set(a,new Set())
+ja.get(a).add(p)
+}
+function AL(a){
+const b=new Set()
+for(const[n,c]of ja)if(n!==a)for(const p of c)b.add(p)
+return b
+}
+
+
+function ye({firstVerifiedHead:a='',mergeGateHead:b=''}={}){
+return g8(a)?a:g8(b)?b:''
+}
+
+
+function lJ({issue:a,ledger:b,head:c,otherWorktreePaths:d=new Set(),excludePaths:e=new Set()}){
+if(!g8(c))return[]
+const f=new Set([...d, ...e])
+for(const e of b)if(we(e?.path)&&(e.issue!==a|| !LS.has(e.kind)))f.add(e.path)
+const g=[]
+const h=new Set()
+for(const e of b){
+if(e?.issue!==a|| !LS.has(e.kind)||e.removed)continue
+const p=e.path
+if(!we(p)||p===''||p.startsWith('(検証不可:')||f.has(p)||h.has(p))continue
+h.add(p)
+g.push({path:p,head:c})
+}
+return g
+}
+
+
+function JE(a,b){
+const i=ix.findIndex((e)=>e.issue===a&&LS.has(e.kind)&&e.path===b&& !e.removed)
+if(i<0)return-1
+ix[i].removed=true
+hD.add(b)
+return i
+}
+
+function UB(a){
+return a.filter((e)=> !e.removed).length
+}
+
+function c3(a,b){
+return a.slice(Math.max(0,b)).filter((e)=>e.removed).length
 }
 
 
@@ -5234,7 +5295,7 @@ log(`#${a}: 置換後の worktree のパスを取得できないまま旧 worktr
 return true
 }
 
-if(YV.has(p)||ix.some((e)=>e.path===p))return false
+if(YV.has(p)||ix.some((e)=>e.path===p&& !e.removed))return false
 ix.push({issue:a,kind:'replacement',path:p})
 log(`#${a}: 旧を保持したため置換後の worktree も台帳へ載せた（${p}）`)
 return true
@@ -5347,6 +5408,7 @@ throw new Error(`args.agentCallLimit は ${b}〜${N0} の整数で指定する�
 }
 return a
 }
+
 
 
 
@@ -6695,9 +6757,10 @@ returnSpec:[sQ,kV(a),uS].join('\n'),
 }
 
 
-function EF({baselineBytes:a,ledgerLength:b,baselineLedgerCount:c,reservedUnits:d,extraReserveUnits:e,perWorktreeByteReserve:f}){
-const g=Math.max(0,b-c)
-return a+(g+d+e)*f
+function EF({baselineBytes:a,ledgerLength:b,baselineLedgerCount:c,reservedUnits:d,extraReserveUnits:e,perWorktreeByteReserve:f,removedUnbaselined:g=0}){
+
+const h=Math.max(0,b-c-g)
+return a+(h+d+e)*f
 }
 
 
@@ -6985,6 +7048,7 @@ Gw.terminalVerify=Ac(y_.length)
 
 const m3=new Set(pd)
 log(`状態ファイルを読み込んだ（既存エントリ: ${Object.keys(os).length} 件）`)
+for(const[k,v]of Object.entries(os))dA(Number(k),v?.worktree)
 for(const[k,v]of Object.entries(os))if(Array.isArray(v?.planPolicyPaths))FV.set(Number(k),de(v.planPolicyPaths))
 
 
@@ -7290,6 +7354,8 @@ let cP=0
 let Xy=0
 
 let Qw=0
+
+let p6=false
 
 const Gu=3
 let hR=0
@@ -8705,6 +8771,64 @@ sP(b),
 
 
 
+
+async function ys(a,b,c){
+const n=a.number
+try{
+if(!g8(b)){
+log(`#${n}: merged 確定時の使い捨て worktree の削除を見送った（照合済みの head を得られなかった。review・pr-create の worktree は台帳に残す）`)
+return
+}
+if(!b3||m3.size>0){
+log(`⚠️ #${n}: 状態ファイルの内容照合が全件成立していないため、使い捨て worktree の削除を見送った（ほかのイシューの worktree を判別できない）`)
+return
+}
+const a=new Set([...YV, ...tt])
+for(const b of[c,kr]){
+const q=B7(we(b)?b:'')
+if(q)a.add(q)
+}
+const d=lJ({issue:n,ledger:ix,head:b,otherWorktreePaths:AL(n),excludePaths:a})
+if(d.length===0)return
+if(Gw.limit-Gw.terminalVerify-Gw.used<d.length+l6){
+log(`⚠️ #${n}: エージェント呼び出しの予算に余裕がないため、使い捨て worktree の削除を見送った（${d.length} 件。台帳に残す）`)
+return
+}
+for(const t of d){
+const a=T6('worktree-remove.sh',po('ephemeral',t.path,'',t.head),'line:WORKTREE_REMOVE_RESULT')+[
+`worktree 掃除タスク（イシュー #${n} は merged。review・pr-create の使い捨て worktree を、detached で HEAD が照合済みの sha と一致し汚れが無いときだけ破棄する）。`,
+BO,
+r5,
+`対象は下記コマンドに明記されたパスのみ。他のパス・ブランチには一切触れない。`,
+`${oV}:`,
+'```sh',
+IT('ephemeral',t.path,'',t.head),
+'```',
+ek,
+`返却: ok / retained / branchSha / worktree（上記のとおり）。`,
+].join('\n')
+let b=false
+let c=''
+try{
+const{result:d,outputMissing:e}=await GP(()=>j3(a,{label:`state:cleanup:#${n}`,schema:Iq,isValid:QR}))
+b= !e&&d?.ok===true&&d?.retained===false
+c=e?'結果なし':c0(String(d?.worktree??''))
+}catch(e){
+c=`例外（${As(e)}）`
+}
+if(b){
+const a=JE(n,t.path)
+if(a>=0&&a<Qw)p6=true
+log(`#${n}: merged 確定時に使い捨て worktree を削除した（${t.path}）`)
+}else{
+log(`⚠️ #${n}: 使い捨て worktree を保持した（${t.path}。結果: ${c || '不明'}。台帳に残す。手動で確認すること）`)
+}
+}
+}catch(e){
+log(`⚠️ #${n}: merged 確定時の使い捨て worktree の削除が例外で終わった（${As(e)}）。台帳は変えない`)
+}
+}
+
 async function hQ(a,b,c,d,e=[],f='',g=[],h=[],i=0,j='',k=null,l=[]){
 
 if(M1(b.prNumber)&&b.prNumber>0&& !Gy.has(a.number))Gy.set(a.number,{pr:b.prNumber,resumable:true})
@@ -8717,58 +8841,57 @@ let q=0
 
 let r=''
 let s=''
-let t=0
 
-let u=[]
-let v=Pv(l)
+let t=''
+let u=''
+let v=0
 
-const w=new Set()
+let w=[]
+let x=Pv(l)
 
-let x={head:'',pushHead:'',files:[]}
-let y=false
+const y=new Set()
 
-let z=false
-
+let z={head:'',pushHead:'',files:[]}
 let A=false
 
-let B=''
+let B=false
 
-let C=''
+let C=false
 
-let D=0
+let D=''
 
-let E='unrecoverable'
-const F=(a)=>{({lastState:n,lastBlockedReason:E}=Fa(a,E))}
+let E=''
 
-let G=C8(f)
+let F=0
 
-let H=Za(g)
+let G='unrecoverable'
+const H=(a)=>{({lastState:n,lastBlockedReason:G}=Fa(a,G))}
 
-const I=Array.isArray(e)?[...e]:[]
+let I=C8(f)
 
-const J=new Set(h)
-for(const a of I){
+let J=Za(g)
+
+const K=Array.isArray(e)?[...e]:[]
+
+const L=new Set(h)
+for(const a of K){
 const b= /^threadId: ([A-Za-z0-9_-]{1,100}) \/ reason: /.exec(a)
-if(b)J.add(b[1])
+if(b)L.add(b[1])
 }
 
-let K=d??b.worktreePath??''
+let M=d??b.worktreePath??''
 
-let L=Math.max(7,_I+ 1)
-
-
-
-let M=tD(j)==='CONFLICTING'
+let N=Math.max(7,_I+ 1)
 
 
 
+let O=tD(j)==='CONFLICTING'
 
 
-let N=k
 
-let O=false
 
-let P=false
+
+let P=k
 
 let Q=false
 
@@ -8776,25 +8899,29 @@ let R=false
 
 let S=false
 
-let T=''
+let T=false
 
-let U=0
+let U=false
 
 let V=''
 
+let W=0
 
-async function W(c,d='failed',e='',f={}){
+let X=''
 
-const g=G?`。最終観測時点の未解決コメント: ${G}`:''
+
+async function Y(c,d='failed',e='',f={}){
+
+const g=I?`。最終観測時点の未解決コメント: ${I}`:''
 const h=
-I.length>0
-?`。対象外と判断されたコメント: ${O2(I.join(' / '), 500)}`
+K.length>0
+?`。対象外と判断されたコメント: ${O2(K.join(' / '), 500)}`
 :''
 const i=`${c}${g}${h}`
 
 
 if(e)E1.set(a.number,{kind:e, ...f})
-const j=await eS(a.number,{status:d,pr:b.prNumber,fixCount:o,baseMergeCount:p,note:i,strandedKind:e, ...(e==='base-red'?{baseRedChecks:Pv(f.checks).slice(0,5)}:j5?{baseRedChecks:[]}:{}),outOfScopeLog:I,outOfScopeSeen:[...J].slice(0,fY),lastUnresolvedInfo:G,lastUnresolvedComments:H,pathRounds:{pr:b.prNumber,entries:v},optinFixState:N?{attempted:true,runs:N.runs,headSha:N.headSha,unbound:N.unbound===true}:undefined})
+const j=await eS(a.number,{status:d,pr:b.prNumber,fixCount:o,baseMergeCount:p,note:i,strandedKind:e, ...(e==='base-red'?{baseRedChecks:Pv(f.checks).slice(0,5)}:j5?{baseRedChecks:[]}:{}),outOfScopeLog:K,outOfScopeSeen:[...L].slice(0,fY),lastUnresolvedInfo:I,lastUnresolvedComments:J,pathRounds:{pr:b.prNumber,entries:x},optinFixState:P?{attempted:true,runs:P.runs,headSha:P.headSha,unbound:P.unbound===true}:undefined})
 
 if(!j){
 Cn(a,`終端状態（${d}）の状態ファイル永続化に失敗した（次回は古い状態から再開し得る）`)
@@ -8805,28 +8932,28 @@ issue:a.number,
 pr:b.prNumber,
 reason:i,
 status:d,
-unresolvedComments:H,
-outOfScope:I,
+unresolvedComments:J,
+outOfScope:K,
 strandedKind:e,
 })
 return false
 }
 
-while(!m&&L>0){
-L--
+while(!m&&N>0){
+N--
 
-const c=M
-M=false
-if(c)L++
+const c=O
+O=false
+if(c)N++
 
 if(c){
-R=false
+T=false
 }else{
-R=Q
-Q=false
+T=S
+S=false
 }
 
-V=''
+X=''
 
 
 const d=c
@@ -8846,7 +8973,7 @@ Mh+=1
 const c=[1,2].map((c)=>bL(`monitor-observe:${a.number}:${b.prNumber}:${Mh}:${c}`))
 const d={n:0}
 try{
-g=await uE(P8(a,b,hP,Tm,Gx&&Tm&&mu,O,x.head,c[0],Km),{label:`merge:#${a.number}`,phase:'Merge',model:'sonnet',effort:'medium',schema:$p},__,(p)=>p.split(c[0]).join(c[1]),d)
+g=await uE(P8(a,b,hP,Tm,Gx&&Tm&&mu,Q,z.head,c[0],Km),{label:`merge:#${a.number}`,phase:'Merge',model:'sonnet',effort:'medium',schema:$p},__,(p)=>p.split(c[0]).join(c[1]),d)
 }catch(e){
 Cn(a,`監視${FI(e)}`)
 }
@@ -8860,6 +8987,7 @@ g=null
 const h=VR(g,[c[d.n===2?1:0],`${c[d.n === 2 ? 1 : 0]}w`],UF(FU({mode:'checks',pr:b.prNumber})))
 g=h.result
 s=h.head
+if(t===''&&g8(h.head))t=h.head
 e=h.reason==='fetch-error'
 if(h.reason&&h.claimed!==undefined){
 Cn(a,`監視エージェントの checksTotal（${String(h.claimed).slice(0, 12)}）を採用しない（checksObservation: ${h.reason}）。checksTotal を省略する`)
@@ -8877,88 +9005,88 @@ n='conflicting'
 }
 
 if(!c){
-x=hs(x,{headSha:g?.headSha,compareStatus:g?.compareStatus,changedFiles:g?.changedFiles},y)
+z=hs(z,{headSha:g?.headSha,compareStatus:g?.compareStatus,changedFiles:g?.changedFiles},A)
 
-y=false
+A=false
 }
 
-if(O&&(n==='unresolved-comments'||n==='ready'))O=false
+if(Q&&(n==='unresolved-comments'||n==='ready'))Q=false
 
 let h=g
 
 let i=''
 
 if(n==='agent-output-missing'){
-B=f
+D=f
 ?`監視エージェントが prompts/monitor.md の読了トークンを返さなかった、または一致しない（未読・取得失敗・版ずれ。${DE(b)}）`
 :`監視エージェントが StructuredOutput を返さず終了した（${DE(b)}）`
-Cn(a,B)
+Cn(a,D)
 }else if(n==='unresolved-comments'){
 const a=
 Array.isArray(g?.unresolvedComments)&&g.unresolvedComments.length>0
 ?g.unresolvedComments.map(qZ).join(' / ')
 :c0(g?.summary??'')
-G=O2(a)
+I=O2(a)
 
 if(Array.isArray(g?.unresolvedComments)&&g.unresolvedComments.length>0){
-H=UT(g.unresolvedComments)
+J=UT(g.unresolvedComments)
 }
 }else if(n==='blocked'){
 
 const c=wQ(g?.blockedReason)==='quality'&&(g?.observeFailed===true||e)
-if(c&&D<E8){
-D++
-BV(a,`監視が観測の失敗で blocked を返した。${OM} 秒待って監視し直す（${D}/${E8} 回目）`)
+if(c&&F<E8){
+F++
+BV(a,`監視が観測の失敗で blocked を返した。${OM} 秒待って監視し直す（${F}/${E8} 回目）`)
 if(OM>0&&typeof setTimeout==='function')await new Promise((r)=>setTimeout(r,OM*1000))
-L++
+N++
 
-if(R)Q=true
+if(T)S=true
 continue
 }
 
-E=wQ(g?.blockedReason)
-BV(a,`監視エージェントが blocked と判定（blockedReason: ${E}）`)
+G=wQ(g?.blockedReason)
+BV(a,`監視エージェントが blocked と判定（blockedReason: ${G}）`)
 
-if(E==='unbound'){
+if(G==='unbound'){
 m3.add(a.number)
 v_({issue:a.number,reason:`state-unverified: monitor の PR #${b.prNumber} 照合不成立。状態ファイルは変更していない`,status:'blocked'})
 return false
 }
 if(Array.isArray(g?.unresolvedComments)&&g.unresolvedComments.length>0){
-G=O2(g.unresolvedComments.map(qZ).join(' / '))
-H=UT(g.unresolvedComments)
+I=O2(g.unresolvedComments.map(qZ).join(' / '))
+J=UT(g.unresolvedComments)
 }
 
-B=O2(`監視エージェントが blocked と判定: ${c0(g?.summary ?? '')}`)
+D=O2(`監視エージェントが blocked と判定: ${c0(g?.summary ?? '')}`)
 if(c){
-C='observe-failed'
-B=O2(`${B}（観測の失敗で ${E8} 回監視し直しても解消しなかった）`)
+E='observe-failed'
+D=O2(`${D}（観測の失敗で ${E8} 回監視し直しても解消しなかった）`)
 }
 
 if(!Tm){
-B=`${B}。${DN}`
+D=`${D}。${DN}`
 }else if(Gx&& !mu){
-B=`${B}。${qQ}`
+D=`${D}。${qQ}`
 }
 
 }else if(n==='needs-fix'||n==='conflicting'){
 
 if(Array.isArray(g?.unresolvedComments)&&g.unresolvedComments.length>0){
-G=O2(g.unresolvedComments.map(qZ).join(' / '))
-H=UT(g.unresolvedComments)
+I=O2(g.unresolvedComments.map(qZ).join(' / '))
+J=UT(g.unresolvedComments)
 }
 }
 
 const j=(n==='ready'||n==='unresolved-comments')&& !c
 if(j&&l2)await cW('signal',a.number,b.prNumber)
 
-if(!c&&qn(n,g?.unresolvedComments))u=$l(u,g?.unresolvedComments,o)
+if(!c&&qn(n,g?.unresolvedComments))w=$l(w,g?.unresolvedComments,o)
 
 if(n==='ready'&&o>0){
 const c=KX(b.prNumber,await lj(a,b.prNumber))
 if(c){
 Cn(a,c)
-return await W(O2(c),'blocked')
+return await Y(O2(c),'blocked')
 }
 }
 
@@ -8973,19 +9101,19 @@ Cn(a,`ファイル 100 件超の PR が ${d.truncated} 本あり、追加ファ�
 if(d.kind==='path'){
 const c=LP(b.prNumber,d)
 Cn(a,c)
-return await W(O2(c),'blocked')
+return await Y(O2(c),'blocked')
 }
 if(d.kind==='seq'){
-if(U>=kL){
+if(W>=kL){
 const c=`PR #${b.prNumber} の新規追加ファイルの連番の衝突が fix ${kL} 回で解消しなかった（base と ${d.seqBase} 件・先行 PR ${aJ(d.seqPeers) || 'なし'} と ${d.seqPeer} 件）。未使用の番号へ改番してから同じ args で再実行する`
 Cn(a,c)
-return await W(O2(c),'blocked')
+return await Y(O2(c),'blocked')
 }
-U++
-BV(a,`新規追加ファイルの連番が衝突している（base と ${d.seqBase} 件・先行 PR ${aJ(d.seqPeers) || 'なし'} と ${d.seqPeer} 件）。改番の fix へ回す（${U}/${kL} 回目）`)
+W++
+BV(a,`新規追加ファイルの連番が衝突している（base と ${d.seqBase} 件・先行 PR ${aJ(d.seqPeers) || 'なし'} と ${d.seqPeer} 件）。改番の fix へ回す（${W}/${kL} 回目）`)
 n='needs-fix'
 h={summary:dk(b.prNumber,d),unresolvedComments:[]}
-if(L<1)L=1
+if(N<1)N=1
 }
 }
 
@@ -9024,7 +9152,7 @@ Cn(a,`マージ済み独立確認（opt-in ゲート前）${FI(e)}`)
 
 const e=yz(a.number,b.branch,d)
 if(e){
-return await W(O2(`PR #${b.prNumber} を本イシューに結び付けられないため停止した（${c0(e)}）`),'blocked')
+return await Y(O2(`PR #${b.prNumber} を本イシューに結び付けられないため停止した（${c0(e)}）`),'blocked')
 }
 c=d?.state==='MERGED'
 if(c){
@@ -9045,24 +9173,24 @@ if(!d)Cn(a,`opt-in テスト記録の観測に失敗した（${c.reason}）`)
 e=xa(d?.headRefOid)
 
 
-const f=rI(Lh(a.optinTests,d),N,e)
+const f=rI(Lh(a.optinTests,d),P,e)
 if(!f.ok){
 const d=f.missing.map((i)=>c0(a.optinTests[i]??'')).join(' / ')
 
 
 const g=
-N&&Array.isArray(N.runs)&&N.runs.length>0
-&&(N.unbound===true
-||(xa(N.headSha)&&xa(N.headSha)===e))
+P&&Array.isArray(P.runs)&&P.runs.length>0
+&&(P.unbound===true
+||(xa(P.headSha)&&xa(P.headSha)===e))
 const h=g
-?N.runs
+?P.runs
 :(Pv(b.optinTestRuns))
 const i=h.length
 ?`。${g ? 'post-push fix' : '実装エージェント'}の報告: ${h.map((r) => `${r.command}: ${r.result}${r.detail ? `（${r.detail}）` : ''}`).join(' / ')}`
 :''
 
 
-const j=BU(N,e)
+const j=BU(P,e)
 const k=O2(
 j
 ?`イシューで宣言された opt-in テストの実行記録が opt-in 記録 latch（過去の post-push fix が現在の HEAD に対して非 pass、または対象 HEAD を確定できなかった実測）により不合格に固定化されている（不足: ${d}）${i}。latch は意図した fail-closed で、fix エージェントの自己申告テスト実行をホストが観測できない以上、自己申告のみでは解除しない。解消するには (a) 宣言テストが実際に pass する新しいコミットを push する（post-push fix が新 HEAD の sha に束縛された pass 記録へ置き換える）、または (b) 人間が内容を確認して GitHub 上で手動マージする。状態ファイルの optinFixState を削除・書き換えて迂回することはしないこと`
@@ -9070,7 +9198,7 @@ j
 :`イシューで宣言された opt-in テストの実行記録（pass、かつ現在の HEAD sha に束縛された記録）が PR 本文に確認できないためマージを停止した（不足: ${d}）${i}。テストを実行し、現在の HEAD に対する opt-in テスト実行記録節のマーカー行を pass で更新してから同じ args で再実行すれば monitoring 再開で継続する`,
 )
 Cn(a,k)
-return await W(k,'blocked')
+return await Y(k,'blocked')
 }
 }
 if(n==='ready'){
@@ -9128,18 +9256,18 @@ if(!(c&&g&& !h&&k.ok)){
 const b=['MERGED','OPEN','CLOSED','UNKNOWN'].includes(v?.state)?v.state:'無効応答'
 const c=d||'取得不能'
 n='blocked'
-E='quality'
-B=O2(
+G='quality'
+D=O2(
 `merge-exec の merged 自己申告（reason: ${j}）を独立確認で裏付けられなかったためマージを確定しなかった（独立確認の観測 state: ${b} / headRefOid: ${c}${m ? ` / merge-exec 申告 HEAD: ${m}` : ' / merge-exec の headSha 申告なし'}${h ? ` / PR 照合: ${c0(h)}` : ''}${k.ok ? '' : ` / 検証スクリプトの封筒: ${k.reason}`}）。次回ランの monitoring 再開（blocked + pr は再開対象）で、実際にマージ済みなら already-merged 経路で回復する`,
 )
 
 if(!Tm){
-B=O2(`${B}。${DN}`)
+D=O2(`${D}。${DN}`)
 }else if(Gx&& !mu){
-B=O2(`${B}。${qQ}`)
+D=O2(`${D}。${qQ}`)
 }
 
-Cn(a,B)
+Cn(a,D)
 }else{
 
 i=O2(
@@ -9147,17 +9275,18 @@ i=O2(
 )
 
 if(x?.issueClosed!==true){
-A=true
+C=true
 Gj.set(a.number,'MERGED')
 n='timeout'
 Cn(a,`PR はマージ済みだがイシューのクローズを確認できなかった。再試行する`)
 continue
 }
-A=false
+C=false
 n='merged'
+u=j==='merged'?m:''
 
-G=''
-H=[]
+I=''
+J=[]
 }
 }else if(x?.merged===true){
 
@@ -9181,99 +9310,99 @@ const b=[
 ].join('。')||'回復専用経路で停止した'
 
 const d=j==='head-moved'?'PR は未マージのままだった':`PR はマージ済みではなかった: ${l}`
-return await W(O2(`${b}（PR のマージ済みクローズ回復のみ試行したが${d}）`),'blocked')
+return await Y(O2(`${b}（PR のマージ済みクローズ回復のみ試行したが${d}）`),'blocked')
 }else if(j==='unresolved-threads'){
 
-F(j)
+H(j)
 const b=`マージ実行エージェントが未解決スレッドを検出（監視エージェントの ready 判定と不一致）: ${l}`
 h={
 summary:b,
 unresolvedComments:Array.isArray(g?.unresolvedComments)?g.unresolvedComments:[],
 }
 
-if(H.length===0)G=O2(b)
+if(J.length===0)I=O2(b)
 if(h.unresolvedComments.length===0){
 
-O=true
+Q=true
 
-const b=R9(L,P)
-L=b.monitorsLeft
-P=b.rescueUsed
+const b=R9(N,R)
+N=b.monitorsLeft
+R=b.rescueUsed
 
-if(b.granted)Q=true
+if(b.granted)S=true
 BV(a,`マージ実行エージェントが未解決スレッドを検出したが内容が未取得のため、次ラウンドの監視で再走査する${b.granted ? '（監視枠を 1 回延長した）' : ''}`)
 continue
 }
 BV(a,`マージ実行エージェントが未解決スレッドを検出したため fix ループへ回す`)
 }else if(j==='not-mergeable'){
 
-F(j)
+H(j)
 BV(a,`マージ実行エージェントがマージ不可（コンフリクト等）を検出、base 取り込み経路へ回す: ${l}`)
 }else if(j==='wrong-target'){
 
-F(j)
-B=O2(
+H(j)
+D=O2(
 `PR のマージ先が想定と異なる（base ブランチ不一致）か draft のままのためマージを停止した。GitHub 上で base ブランチの修正または draft 解除を行ってから再実行すれば monitoring 再開で継続する: ${l}`,
 )
-Cn(a,B)
+Cn(a,D)
 }else if(j==='external-review-missing'){
 
-F(j)
+H(j)
 
 const b=hP.length
 ?`${hP.map(c0).join(', ')} の合格条件は check-run の合格 conclusion（success / neutral / skipped）で、check-run 0 件時のみ APPROVED レビューへフォールバックする（check-run が合格でも、その App の bot が HEAD に CHANGES_REQUESTED を付けていれば止める）。`
 :''
-B=O2(
+D=O2(
 `HEAD sha に対する外部チェック（確定済み: ${hP.map(c0).join(', ') || 'なし'}）が起動していない、または合格を確認できないためマージを停止した（監視エージェントの ready 判定と不一致）。`
 +b
 +`チェック到着後に再実行すれば monitoring 再開で継続する。再実行しても解消しない場合は args.externalChecks の slug 誤記、または当該 App が本リポジトリで動作していない可能性があるため、App の導入状況を確認するか args.externalChecks から当該 slug を除外して再実行する: ${l}`,
 )
-Cn(a,B)
+Cn(a,D)
 }else if(j==='pr-closed'){
 
-F(j)
+H(j)
 Gj.set(a.number,'CLOSED')
-G=G||O2(`PR が未マージのままクローズされている: ${l}`)
+I=I||O2(`PR が未マージのままクローズされている: ${l}`)
 }else if(j==='server-enforcement-missing'){
 
-F(j)
-B=O2(
+H(j)
+D=O2(
 `ベースブランチのサーバー側強制（required status checks の bypass 不能性・レビュースレッド解消の必須化・合格判定対象チェック context の required 化（client-only チェックの不在）・外部チェック App の宣言 context + App ID 組束縛の required 化）を確認できないためクライアント側自動マージを停止した（G0 ゲート）。対象ブランチへ ruleset で required status checks（1 件以上・bypass actor なし。PR で実行される全チェックの context を含める。strict は並列ランを止めるため false）と required_review_thread_resolution を構成し、args.externalChecks で App を確定している場合は宣言した context の required check を当該 App の integration_id 束縛付きで追加して再実行するか、autoMerge を外して人間がマージする（全 PR で起動する集約ジョブを required にしている場合は args.aggregateChecks に名前と workflow の path・blob sha を宣言する。required の集約 gate が代表する context を required にしていない場合は args.coveredChecks に gate と covers を宣言する。組織の ruleset が workflows 規則だけの場合は args.orgWorkflows に path と sha を宣言する。いずれも検証して通す。それ以外の org 継承 ruleset のリポジトリはサーバー側 auto-merge workflow へ委譲する）: ${l}`,
 )
-Cn(a,B)
+Cn(a,D)
 }else if(j==='classic-unsupported'){
 
-F(j)
-B=O2(
+H(j)
+D=O2(
 `ruleset の required status checks を確認できないため、classic branch protection 経路はクライアント側自動マージ非対応として停止した（G0 (ii)。classic の bypass 不能性は write 権限のトークンから証明できず fail-closed で辞退する）。ruleset ベースの branch protection（bypass_actors 空 + 宣言 context の integration_id 束縛）へ移行するか、サーバー側 auto-merge workflow（docs/implement-issue-tree/auto-merge-sample.yml）へ委譲するか、autoMerge を外して人間がマージする: ${l}`,
 )
-Cn(a,B)
+Cn(a,D)
 }else if(j==='issuer-unbound'){
 
-F(j)
-B=O2(
+H(j)
+D=O2(
 `ベースブランチの required status checks の発行元束縛を検証できないためクライアント側自動マージを停止した（G0 (v-b)。integration_id 未設定の required check は同名 commit status で偽装可能なため fail-closed で辞退する）。required checks を GitHub App 発行の check-run に統一し、ruleset の全エントリへ integration_id を設定して再実行するか、autoMerge を外して人間がマージする（またはサーバー側 auto-merge workflow へ委譲する）: ${l}`,
 )
-Cn(a,B)
+Cn(a,D)
 }else if(j==='head-moved'||j==='checks-not-green'||j==='merge-failed'){
 
-T=O2(
+V=O2(
 `マージ実行エージェントの直近の見送り理由（${j}）: ${l}`
 +(j==='merge-failed'
 ?'。resolve されていないレビュースレッドが残っていないか確認すること（bot のレビュー指摘は resolve 漏れしやすい）'
 :''),
 )
 BV(a,`マージ実行エージェントがマージを見送った（${j}）。再監視する: ${l}`)
-F(j)
+H(j)
 
-V=j
+X=j
 }else{
 
 if(x==null){
-B=`マージ実行エージェントが StructuredOutput を返さず終了した（${DE(b)}）`
+D=`マージ実行エージェントが StructuredOutput を返さず終了した（${DE(b)}）`
 }
 Cn(a,`マージ実行エージェントが無効な結果を返した`)
-;({lastState:n,lastBlockedReason:E}=Fa(j,E,x==null))
+;({lastState:n,lastBlockedReason:G}=Fa(j,G,x==null))
 }
 }
 }
@@ -9281,15 +9410,15 @@ if(n==='merged'){
 m=true
 
 const c=
-I.length>0
-?`。対象外と判断されたコメント: ${O2(I.join(' / '), 500)}`
+K.length>0
+?`。対象外と判断されたコメント: ${O2(K.join(' / '), 500)}`
 :''
 
 const d=i?`。マージ実行時の検証: ${i}`:''
 const e={issue:a.number,status:'merged',pr:b.prNumber,note:`${O2(c0(g?.summary ?? ''))}${d}${c}`}
 
-if(I.length>0){
-e.outOfScope=I
+if(K.length>0){
+e.outOfScope=K
 }
 w1.push(e)
 Jo=0
@@ -9297,8 +9426,8 @@ dI++
 
 {
 
-const c={status:'merged',pr:b.prNumber,fixCount:o,baseMergeCount:p,worktree:K,note:e.note,outOfScopeLog:I,lastUnresolvedInfo:G,lastUnresolvedComments:H}
-const d={cleanupWorktree:K}
+const c={status:'merged',pr:b.prNumber,fixCount:o,baseMergeCount:p,worktree:M,note:e.note,outOfScopeLog:K,lastUnresolvedInfo:I,lastUnresolvedComments:J}
+const d={cleanupWorktree:M}
 const f=await eS(a.number,c,d)
 if(!f){
 zB(a,`merged 状態のリトライ書き込みを試みる`)
@@ -9310,22 +9439,24 @@ e.note=`${e.note}（注意: merged 終端の状態ファイル更新または wo
 }
 }
 
+await ys(a,ye({firstVerifiedHead:t,mergeGateHead:u}),M)
+
 if(l2)await cW('signal',a.number,b.prNumber)
 }else if(n==='conflicting'){
 
 if(sF===''){
 
-E='quality'
+G='quality'
 n='blocked'
-B=O2('args.repo 未指定のため期待リポジトリを確定できず base 取り込みを起動しなかった。args.repo を "owner/repo" 形式で指定して再実行するか、人間が base をブランチへ直接取り込み push する。次回も monitoring 再開で同じ PR を再監視する')
+D=O2('args.repo 未指定のため期待リポジトリを確定できず base 取り込みを起動しなかった。args.repo を "owner/repo" 形式で指定して再実行するか、人間が base をブランチへ直接取り込み push する。次回も monitoring 再開で同じ PR を再監視する')
 break
 }
 if(p>=RD){
 
-E='quality'
+G='quality'
 n='blocked'
 
-B=RD===0
+D=RD===0
 ?O2('自動 base 取り込みは maxBaseMerges: 0 により無効化されている。次回実行も monitoring 再開（Recover / PR Create は通らない）で同じ PR を再監視するが、base 取り込みは常時無効のため実行されない。人間が PR ブランチへ base を直接取り込んで push する必要がある')
 :O2(`base 取り込み上限（${RD} 回）到達。次回実行も monitoring 再開（Recover / PR Create は通らない）で同じ PR を再監視するが、baseMergeCount は到達値のまま引き継がれるため base 取り込みは自動では再実行されない。人間が PR ブランチへ base を直接取り込んで push すると、次回 monitor が mergeable: CONFLICTING を検出しなくなり解消する`)
 break
@@ -9347,27 +9478,27 @@ if(d){
 
 const c=`base 取り込みエージェントが例外終了した（${p + 1} 回目。${DE(b)}。${c0(String(d?.message ?? d))}）`
 zB(a,c)
-return await W(c,'blocked')
+return await Y(c,'blocked')
 }
 if(c==null){
 
 const c=`base 取り込みエージェントが StructuredOutput を返さなかった（${p + 1} 回目。${DE(b)}）`
 zB(a,c)
-return await W(c,'blocked')
+return await Y(c,'blocked')
 }
 const e=typeof c.pushed==='boolean'
 if(!e){
 
 const b=`base 取り込みエージェントが無効な結果を返した（${p + 1} 回目）`
 zB(a,b)
-return await W(b)
+return await Y(b)
 }
 if(c.routingError){
-z=true
+B=true
 log(`PR #${b.prNumber} の base 取り込みエージェントが worktree routing error を報告、即 failed 終端（halt カウント対象）とする`)
 
 n='blocked'
-E='unrecoverable'
+G='unrecoverable'
 break
 }
 if(c.commitFailed===true&&(c.conflict===true||c.hookRejected===true)){
@@ -9382,24 +9513,24 @@ summary:a
 :`base 取り込みの host 固定 subject が commit-msg hook に拒否された。push 前 base 最新化ゲートで base ブランチを merge し、commitlint 設定に適合する subject でマージコミットを作成・検証してから push する必要がある: ${c0(c.summary ?? '')}`,
 unresolvedComments:[],
 }
-if(L<1)L=1
+if(N<1)N=1
 }else if(c.commitFailed===true){
 
 const b=`base 取り込みがコミットを作成できず未反映: ${c0(c.summary ?? '')}`
 zB(a,b)
 
-return await W(b)
+return await Y(b)
 }else{
 p++
-y=c.pushed===true
+A=c.pushed===true
 
 q=lN(q,c.pushed===true,0)
 
-await eS(a.number,{baseMergeCount:p,outOfScopeLog:I,outOfScopeSeen:[...J].slice(0,fY),lastUnresolvedInfo:G,lastUnresolvedComments:H})
+await eS(a.number,{baseMergeCount:p,outOfScopeLog:K,outOfScopeSeen:[...L].slice(0,fY),lastUnresolvedInfo:I,lastUnresolvedComments:J})
 if(!c.pushed){
 log(`PR #${b.prNumber} の base 取り込みエージェントは push 不要と判断（Already up to date 等）、マージ条件を再判定する`)
 }
-if(L<1)L=1
+if(N<1)N=1
 }
 }
 
@@ -9425,32 +9556,32 @@ YC()
 if(d.red.length>0){
 const e=ZW(b.prNumber,d,c.baseSha)
 Cn(a,e)
-return await W(O2(e),'blocked','base-red',{checks:d.red})
+return await Y(O2(e),'blocked','base-red',{checks:d.red})
 }
 }
 }
 
-const c=h===g?Rx(n,g?.unresolvedComments,J):null
+const c=h===g?Rx(n,g?.unresolvedComments,L):null
 if(c){
-const d=rT(c,g?.unresolvedComments,I)
+const d=rT(c,g?.unresolvedComments,K)
 const e=wU(b.prNumber,d)
 Cn(a,e)
-return await W(O2(e),'blocked','out-of-scope-threads',{threads:d})
+return await Y(O2(e),'blocked','out-of-scope-threads',{threads:d})
 }
 const d=h
-h=zU(h,J)
+h=zU(h,L)
 
 if(n==='unresolved-comments'&&h!==d&&Pv(h.unresolvedComments).length===0){
-const c=rT(h.skippedOutOfScope,g?.unresolvedComments,I)
+const c=rT(h.skippedOutOfScope,g?.unresolvedComments,K)
 const d=wU(b.prNumber,c,true)
 Cn(a,d)
-return await W(O2(d),'blocked','out-of-scope-threads',{threads:c})
+return await Y(O2(d),'blocked','out-of-scope-threads',{threads:c})
 }
 if(o>=_I){
 
-C='fix-budget-exhausted'
+E='fix-budget-exhausted'
 
-E=n==='unresolved-comments'?'quality':'unrecoverable'
+G=n==='unresolved-comments'?'quality':'unrecoverable'
 n='blocked'
 break
 }
@@ -9460,27 +9591,27 @@ const c=r
 r=''
 const d=await Q5(a,b.prNumber,c)
 if(d.kind==='skip')Cn(a,`直前の fix が変更した行への新しい指摘を確かめられなかった（${d.reason}）。判定を飛ばして続行する`)
-t=b5(t,d.kind)
-if(d.kind==='hit')BV(a,`直前の fix が変更した行に新しい指摘が付いた（${d.overlap} 件・連続 ${t}/${pa} 回）`)
-if(t>=pa){
-const c=mT(b.prNumber,t,d.threadIds??[],h?.unresolvedComments)
+v=b5(v,d.kind)
+if(d.kind==='hit')BV(a,`直前の fix が変更した行に新しい指摘が付いた（${d.overlap} 件・連続 ${v}/${pa} 回）`)
+if(v>=pa){
+const c=mT(b.prNumber,v,d.threadIds??[],h?.unresolvedComments)
 Cn(a,c)
-return await W(O2(c),'blocked')
+return await Y(O2(c),'blocked')
 }
 }
 log(`PR #${b.prNumber} に修正が必要（${n}）、修正エージェントを起動する（${o + 1}/${_I} 回目）`)
-const e=K
+const e=M
 
-const f=bB(x,h?.unresolvedComments)
+const f=bB(z,h?.unresolvedComments)
 
-u=jf(u,h?.unresolvedComments,o+ 1,s)
+w=jf(w,h?.unresolvedComments,o+ 1,s)
 
-const i=sD(v,h?.unresolvedComments)
+const i=sD(x,h?.unresolvedComments)
 
 let j=null
 let k=null
 try{
-j=await agent(BW(a,b,h,true,f,{history:u,pathRounds:i.entries}),{label:`fix:#${a.number}`,phase:'Implement', ...LF('fix','sonnet'),effort:'medium',schema:Zo,isolation:'worktree'})
+j=await agent(BW(a,b,h,true,f,{history:w,pathRounds:i.entries}),{label:`fix:#${a.number}`,phase:'Implement', ...LF('fix','sonnet'),effort:'medium',schema:Zo,isolation:'worktree'})
 }catch(e){
 k=e
 }
@@ -9489,21 +9620,21 @@ if(k){
 Ej(a.number,j?.worktreePath,'fix-terminal')
 const c=`fix エージェントが例外終了した（${o + 1} 回目。${DE(b)}。${c0(String(k?.message ?? k))}）`
 zB(a,c)
-return await W(c,'blocked')
+return await Y(c,'blocked')
 }
 if(j==null){
 
 Ej(a.number,j?.worktreePath,'fix-terminal')
 const c=`fix エージェントが StructuredOutput を返さなかった（${o + 1} 回目。${DE(b)}）`
 zB(a,c)
-return await W(c,'blocked')
+return await Y(c,'blocked')
 }
 
 if(!DA(Ea,'fix',j.promptToken)){
 Ej(a.number,j?.worktreePath,'fix-terminal')
 const c=`fix エージェントが prompts/fix.md の読了トークンを返さなかった、または一致しない（未読・取得失敗・版ずれ。${o + 1} 回目。${DE(b)}）`
 Cn(a,c)
-return await W(c,'blocked')
+return await Y(c,'blocked')
 }
 const l=B7(j?.worktreePath??'')
 const m=typeof j.pushed==='boolean'
@@ -9511,17 +9642,17 @@ if(!m){
 
 const b=`fix エージェントが無効な結果を返した（${o + 1} 回目）`
 zB(a,b)
-return await W(b)
+return await Y(b)
 }
 if(j.routingError){
 
-z=true
+B=true
 log(`PR #${b.prNumber} の修正エージェントが worktree routing error を報告、即 failed 終端（halt カウント対象）とする`)
 Ej(a.number,j?.worktreePath,'fix-terminal')
 await eS(a.number,{worktree:e})
 n='blocked'
 
-E='unrecoverable'
+G='unrecoverable'
 break
 }
 if(j.commitFailed===true){
@@ -9529,34 +9660,34 @@ if(j.commitFailed===true){
 const b=`fix がコミットを作成できず修正未反映: ${c0(j.summary ?? '')}`
 zB(a,b)
 Ej(a.number,j?.worktreePath,'fix-terminal')
-return await W(b)
+return await Y(b)
 }
-v=i.entries
+x=i.entries
 if(i.dropped>0)BV(a,`箇所ごとの巡回数の保存上限（${tY}）を超えた path ${i.dropped} 件は数えない`)
 o++
 
-y=j.pushed===true
+A=j.pushed===true
 
 r=j.pushed===true?s:''
 
-const A=j.checksStarted===true
-const B=tD(j.mergeableAfterPush)
-M=j.pushed===true&&B==='CONFLICTING'
-BV(a,`fix の push 直後 CI 起動確認 pushed=${j.pushed === true} checksStarted=${A} mergeableAfterPush=${B}`)
+const t=j.checksStarted===true
+const u=tD(j.mergeableAfterPush)
+O=j.pushed===true&&u==='CONFLICTING'
+BV(a,`fix の push 直後 CI 起動確認 pushed=${j.pushed === true} checksStarted=${t} mergeableAfterPush=${u}`)
 
 
 
 
 
 
-let D
+let C
 if(h2(a)){
 const b=q9(j.optinTestRuns,a.optinTests)
 if(j.pushed===true){
 const c=xa(j.optinHeadSha)
 if(c){
-N={runs:b,headSha:c,unbound:false}
-D={attempted:true,runs:b,headSha:c,unbound:false}
+P={runs:b,headSha:c,unbound:false}
+C={attempted:true,runs:b,headSha:c,unbound:false}
 }else{
 
 
@@ -9565,8 +9696,8 @@ command:a,
 result:'not-run',
 detail:'post-push fix が対象 HEAD sha（optinHeadSha）を報告しなかった、または不正な値だった（fail-closed）',
 }))
-N={runs:b,headSha:'',unbound:true}
-D={attempted:true,runs:b,headSha:'',unbound:true}
+P={runs:b,headSha:'',unbound:true}
+C={attempted:true,runs:b,headSha:'',unbound:true}
 Cn(a,`post-push fix が optinHeadSha（40 桁 sha）を報告しなかった。次回のマージ前ゲートは不合格とする（fail-closed）`)
 }
 }
@@ -9575,7 +9706,7 @@ Cn(a,`post-push fix の opt-in テスト再実行に pass 以外の結果あり�
 }
 }
 
-let F=0
+let D=0
 if(Array.isArray(j.resolvedThreadIds)){
 const b=j.resolvedThreadIds
 .slice(0,20)
@@ -9587,10 +9718,10 @@ const d=j.pushed===true?[]:b.filter((v)=> !f.includes(v))
 if(d.length>0){
 Cn(a,`push なしラウンドで許可リスト外の resolve 申告を無視した（threadId: ${d.join(', ')}）`)
 }
-F=nh(
+D=nh(
 c,
 h?.unresolvedComments,
-w,
+y,
 )
 if(c.length>0){
 log(Vg(a.number,j.pushed===true,c))
@@ -9605,73 +9736,73 @@ const d=O2(c0(c?.reason??''),300)
 if(!d)continue
 const e=X7(c?.threadId??'')
 if(e){
-if(J.has(e)){
+if(L.has(e)){
 BV(a,`fix エージェントの対象外コメント（threadId: ${e}）は記録済みのためスキップした`)
 continue
 }
-J.add(e)
+L.add(e)
 }
 b.push(`threadId: ${e || '(不明・形式不正)'} / reason: ${d}`)
 }
 
 for(let i=0;i<b.length;i++){
-if(I.length>=D8){
+if(K.length>=D8){
 
 const c=b.length-i
-const d=I.findIndex(
+const d=K.findIndex(
 (v)=>we(v)&&yN.test(v),
 )
 const e=
-d>=0?Number(yN.exec(I[d])[1]):0
+d>=0?Number(yN.exec(K[d])[1]):0
 const f=`（他 ${e + c} 件省略）`
-if(d>=0)I[d]=f
-else I.push(f)
+if(d>=0)K[d]=f
+else K.push(f)
 BV(a,`fix エージェントの対象外コメント記録が上限（${D8}）を超えたため以降を省略した`)
 break
 }
 const c=b[i]
-I.push(c)
+K.push(c)
 BV(a,`fix エージェントが対象外と判断したコメント（${c}。resolve せず記録のみ）`)
 }
 }
 
-K=l
+M=l
 if(!l){
 zB(a,`fix worktree パスを取得できず追跡不能。git worktree prune での手動掃除が必要な場合あり`)
 }
 
 
-const O={fixCount:o,baseMergeCount:p,worktree:K,outOfScopeLog:I,outOfScopeSeen:[...J].slice(0,fY),lastUnresolvedInfo:G,lastUnresolvedComments:H,pathRounds:{pr:b.prNumber,entries:v},pushChecksStarted:A,pushMergeable:B,optinFixState:D}
-const P=await eS(a.number,O,{cleanupWorktree:e,replacementWorktree:K})
+const F={fixCount:o,baseMergeCount:p,worktree:M,outOfScopeLog:K,outOfScopeSeen:[...L].slice(0,fY),lastUnresolvedInfo:I,lastUnresolvedComments:J,pathRounds:{pr:b.prNumber,entries:x},pushChecksStarted:t,pushMergeable:u,optinFixState:C}
+const H=await eS(a.number,F,{cleanupWorktree:e,replacementWorktree:M})
 
 
 
-if(D!==undefined&& !P){
+if(C!==undefined&& !H){
 Cn(a,`optinFixState を含む状態ファイル更新が失敗した。cleanupWorktree なしで 1 回再試行する`)
-const b=await eS(a.number,O)
+const b=await eS(a.number,F)
 if(!b){
 const b='post-push fix の opt-in テスト実測（optinFixState）を状態ファイルへ永続化できなかった（再試行後も失敗）。次回 monitoring 再開時に復元できないと、PR 本文更新の失敗・省略時に古い記録だけでマージ前ゲートを通過し得るため、fail-closed で終端する'
 
 Ej(a.number,j?.worktreePath,'fix-terminal',{revive:EY(j?.worktreePath,e)})
-return await W(b,'blocked')
+return await Y(b,'blocked')
 }
 }
 
-q=lN(q,j.pushed===true,F)
+q=lN(q,j.pushed===true,D)
 if(!j.pushed){
-if(F>0){
-log(`PR #${b.prNumber} の修正エージェントは push 不要だが新規スレッド resolve（${F} 件）を報告、マージ条件を再判定する`)
+if(D>0){
+log(`PR #${b.prNumber} の修正エージェントは push 不要だが新規スレッド resolve（${D} 件）を報告、マージ条件を再判定する`)
 }else if(q>=2){
 
 n='blocked'
 
-E='quality'
+G='quality'
 break
 }else{
 log(`PR #${b.prNumber} の修正エージェントは push 不要と判断、マージ条件を再判定する`)
 }
 }
-if(L<1)L=1
+if(N<1)N=1
 }else if(n==='blocked'||n==='invalid-monitor-result'||n==='agent-output-missing'){
 
 break
@@ -9681,31 +9812,31 @@ break
 
 if(!m){
 
-const b=z
+const b=B
 ?'worktree routing error: fix worktree が別リポに誤配置（修正不能）。実装リポの worktree への再配置が必要'
-:A
+:C
 ?'PR はマージ済みだがイシューのクローズを確認できなかった（手動クローズ、または再実行時の monitoring 再開で回復する）'
 
-:B
-||`マージに到達できなかった（最終状態: ${n}）${T ? `。${T}` : ''}`
+:D
+||`マージに到達できなかった（最終状態: ${n}）${V ? `。${V}` : ''}`
 
 
-const c=fx(n,R,V)
+const c=fx(n,T,X)
 
-R=c.rescuePending
+T=c.rescuePending
 
-if(c.terminate&& !A){
-S=c.qualityBlock
+if(c.terminate&& !C){
+U=c.qualityBlock
 BV(a,`救済ラウンドがスレッド内容を観測できないまま timeout した。品質ブロックとして終端する（次回 monitoring 再開の対象）`)
-}else if(c.timeoutOrigin==='merge-exec'&& !A){
+}else if(c.timeoutOrigin==='merge-exec'&& !C){
 
-BV(a,`救済ラウンドの再走査後に merge-exec が見送った（${V}）。failed（halt カウント対象）で終端する`)
+BV(a,`救済ラウンドの再走査後に merge-exec が見送った（${X}）。failed（halt カウント対象）で終端する`)
 }
-const d=zc({lastState:n,lastBlockedReason:E,routingErrorDetected:z,mergedButIssueOpen:A,rescueTimeoutQualityBlock:S})
+const d=zc({lastState:n,lastBlockedReason:G,routingErrorDetected:B,mergedButIssueOpen:C,rescueTimeoutQualityBlock:U})
 if(n==='blocked'){
-BV(a,`blocked 終端の分類 — blockedReason: ${E} → status: ${d}（${d === 'blocked' ? '次回実行で monitoring 再開' : '再開対象外。halt カウント対象'}）`)
+BV(a,`blocked 終端の分類 — blockedReason: ${G} → status: ${d}（${d === 'blocked' ? '次回実行で monitoring 再開' : '再開対象外。halt カウント対象'}）`)
 }
-return await W(b,d,C)
+return await Y(b,d,E)
 }
 return true
 }
@@ -10135,7 +10266,7 @@ await Z8(b)
 
 
 async function nn(){
-if(ix.length-hR<Gu)return
+if(!p6&&ix.length-hR<Gu)return
 await Dp()
 }
 
@@ -10198,6 +10329,7 @@ log(`残置 worktree ディスク使用量を実測し直した: ${Mi(g)} MiB（
 
 aX=g
 Qw=ix.length
+p6=false
 
 
 const h=g>Co
@@ -10526,10 +10658,10 @@ continue
 if(b.kind==='implement'&&pM>0&&Wa){
 const a=hq()
 const b=
-DR+ix.length+a+Vf
+DR+UB(ix)+a+Vf
 if(b>pM){
 const b=
-`残置 worktree が予約込みで上限 ${pM} 件を超過する見込みのため monitoring 再開を defer した（開始時 ${DR}＋本ラン ${ix.length}＋実行中の残余予約 ${a}＋再開候補の最大増分 ${Vf}）。`+
+`残置 worktree が予約込みで上限 ${pM} 件を超過する見込みのため monitoring 再開を defer した（開始時 ${DR}＋本ラン ${UB(ix)}＋実行中の残余予約 ${a}＋再開候補の最大増分 ${Vf}）。`+
 lP
 MV(n,b)
 continue
@@ -10564,6 +10696,7 @@ const c=EF({
 baselineBytes:aX,
 ledgerLength:ix.length,
 baselineLedgerCount:Qw,
+removedUnbaselined:c3(ix,Qw),
 reservedUnits:b,
 extraReserveUnits:Vf,
 perWorktreeByteReserve:Xy,
@@ -10614,10 +10747,10 @@ if(l2&&b.kind==='implement')continue
 if(pM>0&&Wa){
 
 
-if(DR+ix.length>pM){
+if(DR+UB(ix)>pM){
 ZX({
 reason:
-`残置 worktree がラン中の積み増しで上限 ${pM} 件を超過（開始時 ${DR} 件＋本ラン積み増し ${ix.length} 件）。`+
+`残置 worktree がラン中の積み増しで上限 ${pM} 件を超過（開始時 ${DR} 件＋本ラン積み増し ${UB(ix)} 件）。`+
 g1 +
 lP,
 paths:oI,
@@ -10629,12 +10762,12 @@ continue
 if(b.kind==='implement'){
 const a=hq()
 const b=
-DR+ix.length+a+qt
+DR+UB(ix)+a+qt
 if(b>pM){
 if(a>0)continue
 ZX({
 reason:
-`残置 worktree が予約込みで上限 ${pM} 件を超過する見込み（開始時 ${DR} 件＋本ラン積み増し ${ix.length} 件＋着手候補の最大増分 ${qt} 件）。`+
+`残置 worktree が予約込みで上限 ${pM} 件を超過する見込み（開始時 ${DR} 件＋本ラン積み増し ${UB(ix)} 件＋着手候補の最大増分 ${qt} 件）。`+
 g1 +
 lP,
 paths:oI,
@@ -10665,6 +10798,7 @@ const a=EF({
 baselineBytes:aX,
 ledgerLength:ix.length,
 baselineLedgerCount:Qw,
+removedUnbaselined:c3(ix,Qw),
 reservedUnits:0,
 extraReserveUnits:0,
 perWorktreeByteReserve:Xy,
@@ -10687,6 +10821,7 @@ const b=EF({
 baselineBytes:aX,
 ledgerLength:ix.length,
 baselineLedgerCount:Qw,
+removedUnbaselined:c3(ix,Qw),
 reservedUnits:a,
 extraReserveUnits:qt,
 perWorktreeByteReserve:Xy,
@@ -10917,9 +11052,9 @@ log(`⚠️ 待機中の issue のコメントに失敗した（非致命）: ${
 
 const YO=[...Gy].map(([a,e])=>({issue:a,pr:e.pr,resumable:e.resumable}))
 
-const c3=(a)=>YO.filter((e)=>e.resumable===a).map((e)=>`#${e.issue}→PR #${e.pr}`).join(', ')
-if(c3(true))log(`⚠️ PR 作成済みで未監視（状態ファイルに pr 保存済み）: ${c3(true)}。再実行すると monitor からの再開を試みる（状態ファイルに再開情報がある）`)
-if(c3(false))log(`⚠️ PR 作成済みで未監視（状態ファイルに pr が無い／照合未了）: ${c3(false)}。再実行では monitor から再開しない。GitHub 上で PR を手動確認すること`)
+const c4=(a)=>YO.filter((e)=>e.resumable===a).map((e)=>`#${e.issue}→PR #${e.pr}`).join(', ')
+if(c4(true))log(`⚠️ PR 作成済みで未監視（状態ファイルに pr 保存済み）: ${c4(true)}。再実行すると monitor からの再開を試みる（状態ファイルに再開情報がある）`)
+if(c4(false))log(`⚠️ PR 作成済みで未監視（状態ファイルに pr が無い／照合未了）: ${c4(false)}。再実行では monitor から再開しない。GitHub 上で PR を手動確認すること`)
 log(`エージェント呼び出し数: ${Gw.used}/${Gw.limit}（新規着手停止時点 ${Gw.stoppedDispatchAt ?? 'なし'}）`)
 if(Gw.starved)log(`⚠️ 予算不足で 1 件も着手していない。${vv(SH, Gw.limit, Gw.starts)}`)
 
@@ -10985,9 +11120,11 @@ await eS(e.number,{worktree:p})
 const Cj=await I4(Wx)
 
 
-const ak=ix.filter((e)=>e.kind!=='implement'&&e.kind!=='replacement'&&e.kind!=='retained')
+const ak=ix.filter((e)=>e.kind!=='implement'&&e.kind!=='replacement'&&e.kind!=='retained'&& !e.removed)
+const n9=ix.filter((e)=>e.removed).length
+if(n9>0)log(`merged 確定時に削除した使い捨て worktree: ${n9} 件`)
 if(ak.length>0){
-log(`使い捨て worktree（review / pr-create / fix-routing-error）を ${ak.length} 件記録した（自動削除しない。不要なら git worktree remove）:`)
+log(`使い捨て worktree（review / pr-create / fix-routing-error）を ${ak.length} 件記録した（merged 確定時に照合つきで削除を試みたが消えなかったもの、または merged 前のもの。不要なら git worktree remove）:`)
 for(const e of ak)log(`  ${e.issue ? `#${e.issue}` : '(スイープ)'} (${e.kind}): ${e.path || '（パス不明。git worktree list で確認すること）'}`)
 }
 
@@ -11002,7 +11139,8 @@ for(const e of _s)log(`  ${e.issue ? `#${e.issue}` : '(スイープ)'} (${e.kind
 }
 
 
-const qk=ix.length
+const qk=UB(ix)
+const Vb=n9
 const VM=DR+qk
 const ed=pM>0&&VM>pM
 
@@ -11080,4 +11218,4 @@ if(a)log(a)
 
 
 
-return{parent:_0,baseBranch:I$,parallel:hg,phaseGate:xU,phaseOrder:UO,models:iO,securityReview:{enabled:wH,model:Vh},autoMerge:Gx&&Tm&&mu,autoMergeRequested:Gx,externalChecks:hP,externalCheckContexts:Vq.map((e)=>({app:e.app,contexts:e.contexts})),externalChecksConfirmed:Tm,externalChecksContextsConfirmed:mu,externalChecksObserved:xK,mergeGuard:{hookDenyOnly:true},residualWorktrees:{observed:Wa,observedAtStart:DR,addedThisRun:qk,limit:pM,overLimit:nw,suppressed:Cz!==null,paths:oI,bytesObserved:I9,bytesAtStart:cP,bytesLastMeasured:aX,bytesAtEnd:cc,bytesEndObserved:S9,bytesLimit:Co,perWorktreeByteReserve:Xy},treeFetch:{attempts:vT.attempts,pages:vT.pages,foldedDuplicates:vT.folded,titleMismatch:vT.titleMismatch},total:om.length,done:w1,closedCleanup:CK,failures:cp,outOfTreeDeps:H3,notStarted:Fl,interrupted:Iu,halted:_$,blockedStateWrite:Du,agentBudget:{ ...Gw,reached:Gw.used>=Gw.limit},apiRate:Fv(),unmonitoredPrs:YO,strandedPrs:nD,baseRed:b0.checks.size>0?{checks:[...b0.checks].sort(),prs:[...b0.prs].sort((a,b)=>a-b),active:l2!==null,baseSha:PZ,released:[...OG].sort()}:null,sweptWorktrees:Cj,ephemeralWorktrees:ak,retainedWorktrees:_s,prereqTransitions:eo,mainWorktreeUntracked:{observed:Yw.observed,baselineCount:Yw.baselineCount,added:Yw.added.slice(0,50).map((p)=>c0(p))},mainWorktreeHead:{observed:k2.observed,changed:k2.changed,shaChanged:k2.shaChanged,baselineRef:c0(k2.baselineRef??''),endRef:c0(k2.endRef??'')}, ...(RL?{skippedLabels:Ud}:{}), ...(Ka?{blockedWaiting:AC}:{})}
+return{parent:_0,baseBranch:I$,parallel:hg,phaseGate:xU,phaseOrder:UO,models:iO,securityReview:{enabled:wH,model:Vh},autoMerge:Gx&&Tm&&mu,autoMergeRequested:Gx,externalChecks:hP,externalCheckContexts:Vq.map((e)=>({app:e.app,contexts:e.contexts})),externalChecksConfirmed:Tm,externalChecksContextsConfirmed:mu,externalChecksObserved:xK,mergeGuard:{hookDenyOnly:true},residualWorktrees:{observed:Wa,observedAtStart:DR,addedThisRun:qk,removedThisRun:Vb,limit:pM,overLimit:nw,suppressed:Cz!==null,paths:oI,bytesObserved:I9,bytesAtStart:cP,bytesLastMeasured:aX,bytesAtEnd:cc,bytesEndObserved:S9,bytesLimit:Co,perWorktreeByteReserve:Xy},treeFetch:{attempts:vT.attempts,pages:vT.pages,foldedDuplicates:vT.folded,titleMismatch:vT.titleMismatch},total:om.length,done:w1,closedCleanup:CK,failures:cp,outOfTreeDeps:H3,notStarted:Fl,interrupted:Iu,halted:_$,blockedStateWrite:Du,agentBudget:{ ...Gw,reached:Gw.used>=Gw.limit},apiRate:Fv(),unmonitoredPrs:YO,strandedPrs:nD,baseRed:b0.checks.size>0?{checks:[...b0.checks].sort(),prs:[...b0.prs].sort((a,b)=>a-b),active:l2!==null,baseSha:PZ,released:[...OG].sort()}:null,sweptWorktrees:Cj,ephemeralWorktrees:ak,retainedWorktrees:_s,prereqTransitions:eo,mainWorktreeUntracked:{observed:Yw.observed,baselineCount:Yw.baselineCount,added:Yw.added.slice(0,50).map((p)=>c0(p))},mainWorktreeHead:{observed:k2.observed,changed:k2.changed,shaChanged:k2.shaChanged,baselineRef:c0(k2.baselineRef??''),endRef:c0(k2.endRef??'')}, ...(RL?{skippedLabels:Ud}:{}), ...(Ka?{blockedWaiting:AC}:{})}

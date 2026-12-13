@@ -575,9 +575,9 @@ test('verifyDiscardSafety / DISCARD_SAFETY_SCHEMA / discard-safety は残って�
 
 // ---- closed 後始末（Issue #632）の呼び出し形 ----
 
-test('--head つきの呼び出し形は closed 後始末の 1 か所だけ。updateStateDetailed の掃除（superseded・discard・Recover）は --head を付けない', async () => {
+test('--head つきの呼び出し形は closed 後始末（discard）と merged 確定時の使い捨ての削除（ephemeral）の 2 か所だけ。updateStateDetailed の掃除（superseded・discard・Recover）は --head を付けない', async () => {
   const calls = [...source.matchAll(/worktreeRemoveCommand\(([^\n]*)\)/g)].map((x) => x[1]).filter((a) => !a.startsWith('mode, path'))
-  assert.deepEqual(calls, ['cleanupMode, cleanupWorktreePath, deleteBranchName, \'\', expectBranchName, requireMissing', "'discard', w, '', head"])
+  assert.deepEqual(calls, ['cleanupMode, cleanupWorktreePath, deleteBranchName, \'\', expectBranchName, requireMissing', "'discard', w, '', head", "'ephemeral', t.path, '', t.head"])
   // updateStateDetailed の経路は head を渡さないので、どのモードでも --head は付かない
   for (const [o, label] of [[{ cleanupWorktree: '/tmp/wt-40' }, 'superseded'], [{ cleanupWorktree: '/tmp/wt-40', cleanupMode: 'discard' }, 'discard'], [{ cleanupWorktree: '/tmp/wt-40', deleteBranch: true }, 'discard+branch']]) {
     const c = stub(() => ({ ok: true, retained: false }))
