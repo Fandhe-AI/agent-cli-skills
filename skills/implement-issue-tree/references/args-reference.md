@@ -55,7 +55,7 @@ base 側の失敗のゲート（既定は無効の opt-in）。`true` のとき�
 
 メイン作業ディレクトリ（隔離なし）で動く gh（plan・close・recover・prereq:probe・pr-bind / merged-probe / merge-verify・merge-exec・merge・low-comment・notify-blocked）は、`args.repo`（無ければツリー取得の封筒の repo）へ `--repo` / `-R` / `repos/<repo>/…` で束縛する。カレントの `{owner}/{repo}` の解決には頼らない（Issue #1236）。例外は 2 つ: `gh pr merge` の形（ガードが完全一致で照合し、`--match-head-commit` が sha に束縛する）と、worktree の routing ガードの `gh issue view`（worktree が想定のリポジトリかをカレントの解決で確かめるのが役目）。
 
-隔離 worktree はカレントの checkout から切られるため、`args.repo` がカレントと違う通常ランは成立しない。そこで `args.repo` を指定したランは、着手の前に `detect:cwd-repo`（`repo-scan.sh --mode cwd-repo`）でカレントのリポジトリ（`gh repo view`）と照合し、`dryRun` 以外で一致しなければ `cwd-repo-mismatch`、判定できなければ `cwd-repo-unverified` で停止する（返却は report-format.md）。対処は `args.repo` の checkout から起動し直すこと。照合は `gh repo view` の解決先（`GH_REPO`・`gh repo set-default` を含む）だけを見て、checkout の `origin` URL までは確かめない（保証しないこと: script-trust-model.md の `repo-scan.sh` の行）。`dryRun` は束縛済みの読み取りだけなので止めず、返却の `cwdRepoCheck` に結果を載せる。
+隔離 worktree はカレントの checkout から切られるため、`args.repo` がカレントと違う通常ランは成立しない。そこで `args.repo` を指定したランは、着手の前に `detect:cwd-repo`（`repo-scan.sh --mode cwd-repo`）でカレントのリポジトリ（`gh repo view`）と照合し、`dryRun` 以外で一致しなければ `cwd-repo-mismatch`、判定できなければ `cwd-repo-unverified` で停止する（返却は report-format.md）。対処は `args.repo` の checkout から起動し直すこと。照合は `gh repo view` の解決先（`GH_REPO`・`gh repo set-default` を含む）と checkout の `origin` の fetch・push の全 URL の両方が `args.repo` と一致したときだけ一致と読む（範囲と保証しないこと: script-trust-model.md の `repo-scan.sh` の行）。`dryRun` は束縛済みの読み取りだけなので止めず、返却の `cwdRepoCheck` に結果を載せる。
 
 ## `agentCallLimit`
 

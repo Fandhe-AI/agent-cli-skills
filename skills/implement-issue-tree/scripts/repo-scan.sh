@@ -14,10 +14,10 @@
 #     entries = 取得できたラベルごとの open issue の番号のうち --numbers にあるもの（昇順・重複なし・PR を除く。0 件でも行は出る。リポジトリ全体の番号は形式を全行検査してから交わりへ絞る）/ absent = リポジトリにラベルが存在しない添字（ラベル一覧を取得できなければ判定しない）/
 #     failed = 取得に失敗した添字（ホストが再取得し、それでも取れなければ全 open ノードを待たせる）/ rateLimited = failed があるとき gh api rate_limit を 1 回だけ引き core の残りが 0 なら 1（それ以外は 0。secondary rate limit は検出できない）/ resetAt = core 枠の復帰時刻（ISO 8601 UTC。rateLimited が 0 なら印の -）/ waitSeconds = 復帰までの秒数（0〜86400）/
 #     inputSha256 = sha256("repo-scan\nskip-labels\n" + repo + "\n" + numbers + 各ラベルを "\n" で連結)（ノード番号の集合とラベルの並びを束縛する）
-#   cwd-repo payload {"err":0|1,"inputSha256":"…","match":0|1}: カレントのリポジトリ（gh repo view。{owner}/{repo} の展開と同じ解決で GH_REPO も効く）が --repo と一致するか（大文字小文字は区別しない）。
-#     err = 解決できない・owner/repo の形でない（このとき match は 0）。カレントの名前は出力しない。inputSha256 = sha256("repo-scan\ncwd-repo\n" + repo)
+#   cwd-repo payload {"err":0|1,"inputSha256":"…","match":0|1}: カレントのリポジトリ（gh repo view。GH_REPO も効く）と checkout の origin の fetch・push 全 URL の両方が --repo と一致するか（大文字小文字は区別しない）。
+#     err = gh を解決できない・owner/repo の形でない・origin の URL を取得できない（このとき match は 0）。カレントの名前は出力しない。inputSha256 = sha256("repo-scan\ncwd-repo\n" + repo)
 # 終了コード: 0 封筒を出力した（個々の gh の失敗は payload の errs / failed）/ 2 使い方の誤り / 3 gh・jq・sha256sum / shasum が無い、または封筒を作れない / 7 出力が大きすぎる（封筒が 1 回の Bash 出力に収まらない。ホストは取得できなかったものとして扱う）。標準エラーは固定語彙と添字だけ（ラベル名・slug は出さない）
-# 自衛: gh pr list・gh repo view と gh api の GET（REST）だけ。書き込み・マージ・設定変更は含まない。ファイルを作らない。互換: macOS（bash 3.2）と Linux
+# 自衛: gh pr list・gh repo view と gh api の GET（REST）、git remote get-url（読み取り）だけ。書き込み・マージ・設定変更は含まない。ファイルを作らない。互換: macOS（bash 3.2）と Linux
 
 set -u
 unset POSIXLY_CORRECT
@@ -98,19 +98,25 @@ emit() {
 nl='
 '
 if [ "${mode}" = cwd-repo ]; then
-  # gh repo view は {owner}/{repo} の展開と同じ解決規則（git remote・gh repo set-default・GH_REPO。origin URL までは照合しない限界は references/script-trust-model.md）。失敗・形の崩れは err 1（match 0）で、ホストが fail-closed に扱う
+  # 一致 = gh の解決先と origin の fetch・push 全 URL の両方が --repo（範囲と限界は references/script-trust-model.md）。どちらかが判定不能なら err 1（match 0）で、ホストが fail-closed に扱う
   err=0
   match=0
+  gh_match=0
   cur=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null </dev/null) || { err=1; cur=""; }
   if [ "${err}" -eq 0 ]; then
     if valid_repo "${cur}"; then
-      a=$(printf '%s' "${cur}" | tr '[:upper:]' '[:lower:]')
-      b=$(printf '%s' "${repo}" | tr '[:upper:]' '[:lower:]')
-      [ "${a}" != "${b}" ] || match=1
+      [ "$(lower "${cur}")" != "$(lower "${repo}")" ] || gh_match=1
     else
       err=1
     fi
   fi
+  rc=0
+  routing_check_remotes "$(lower "${repo}")" 2>/dev/null </dev/null || rc=$?
+  case "${rc}" in
+    0) [ "${err}" -ne 0 ] || match=${gh_match} ;;
+    1) ;;
+    *) err=1 ;;
+  esac
   emit "$(printf '{"err":%d,"inputSha256":"%s","match":%d}' "${err}" "${input_sha}" "${match}")"
   exit 0
 fi
