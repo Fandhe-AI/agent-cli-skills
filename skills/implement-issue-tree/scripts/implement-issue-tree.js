@@ -4326,7 +4326,7 @@ const aG={
 'reply-resolve.sh':'d264d2613d83e7a66cf0d2df197c3c0ffc0d3e58ae733693c961dc0a9d21bc40',
 'state.sh':'4a1b4dab1d2104b0a02f2661836888b0155597bdd0d2fd40da870f387388f969',
 'merge-gate.sh':'fb62183119d53189d16d3025a4d6470050ae9f68c71296e391c7e6ebaaf840ce',
-'worktree-remove.sh':'09fee1b76ba96c8c41ea5d37cc1ba7af7a0671be6d77a8611ef79575bac8cca1',
+'worktree-remove.sh':'1f61608e1d742cf65c37204298f77195ff5fd944932834bc7b6d6e057d176b05',
 'recover-prep.sh':'f2e07e6b0a17a993c0318cde48f600015c5a397ecbb283ec322edc85604d781e',
 'fetch-tree.sh':'0f4803199e5b3badf26371b294a305b6c85f5ebd3790f98a60e6cd5d7ac8d1a1',
 'declared-deps.sh':'cb64e04b037da104d01c150b72a30d1f737b3d22ff7a367187964d67e1fbd39d',
@@ -4523,34 +4523,39 @@ function I6(v){
 if(!we(v)|| !/^[A-Za-z0-9._/ -]+$/.test(v)) throw new Error('worktree-remove.sh の引数に使えない文字が含まれる')
 return`'${v}'`
 }
-function IT(a,b,c,d='',e='',f=false){
-return pI('worktree-remove.sh',undefined,po(a,b,c,d,e,f))
+function IT(a,b,c,d='',e='',f=false,g=[]){
+return pI('worktree-remove.sh',undefined,po(a,b,c,d,e,f,g))
 }
-function po(a,b,c,d='',e='',f=false){
-const g=['remove','--mode',a]
-if(b)g.push('--path',I6(b))
+function po(a,b,c,d='',e='',f=false,g=[]){
+const h=['remove','--mode',a]
+if(b)h.push('--path',I6(b))
 
 if(d){
 if(!/^[0-9a-f]{40}$/.test(d)) throw new Error('worktree-remove.sh の --head は 40 桁の小文字 16 進')
-if((a==='discard'||a==='ephemeral')&&b)g.push('--head',I6(d))
+if((a==='discard'||a==='ephemeral')&&b)h.push('--head',I6(d))
 }
 
-if(a==='ephemeral'&&(!b|| !d||c||e||f))throw new Error('worktree-remove.sh の ephemeral は --path と --head のみ（他の結びつけとは併用しない）')
+if(a==='ephemeral'&&(!b|| !d||c||e||f))throw new Error('worktree-remove.sh の ephemeral は --path と --head と --exclude のみ（他の結びつけとは併用しない）')
+
+if(g.length>0){
+if(a!=='ephemeral')throw new Error('worktree-remove.sh の --exclude は ephemeral 専用')
+for(const x of g)h.push('--exclude',I6(x))
+}
 
 if(e){
 if(!F_(e)||a!=='discard'|| !b||c)throw new Error('worktree-remove.sh の --expect-branch は discard・--path つき・妥当なブランチ名・--branch なしのときだけ')
-g.push('--expect-branch',I6(e))
+h.push('--expect-branch',I6(e))
 }
 
 if(f){
 if(a!=='discard'|| !b||c||d||e)throw new Error('worktree-remove.sh の --require-missing は discard・--path つき・他の結びつけなしのときだけ')
-g.push('--require-missing')
+h.push('--require-missing')
 }
 if(c){
-g.push('--branch',I6(c))
-if(F_(I$))g.push('--base',I6(I$))
+h.push('--branch',I6(c))
+if(F_(I$))h.push('--base',I6(I$))
 }
-return` ${g.join(' ')}`
+return` ${h.join(' ')}`
 }
 const ek='標準出力の最後の行 WORKTREE_REMOVE_RESULT {json} の ok・retained・branchSha をそのまま返す（branchSha が無ければ空文字）。結果の行の worktree の語は worktree に返す（無ければ空文字）。非 0 終了・結果の行なしは ok: false・retained: true・worktree: 空文字で返し（'+e$+'）、git worktree remove / unlock・git branch -D・rm を自分で実行して代替しない。'
 const Iq=kQ(['ok','retained'],{
@@ -5237,7 +5242,7 @@ if(!we(e.path)||e.path===''||e.path.startsWith('(検証不可:'))continue
 const p=q8(e.path)
 if(p===''||f.has(p)||h.has(p))continue
 h.add(p)
-g.push({path:p,head:c})
+g.push({path:p,head:c,exclude:[...f].filter((x)=>x!==''&&x!==p)})
 }
 return g
 }
@@ -8805,14 +8810,14 @@ log(`⚠️ #${n}: エージェント呼び出しの予算に余裕がないた�
 return
 }
 for(const t of d){
-const a=T6('worktree-remove.sh',po('ephemeral',t.path,'',t.head),'line:WORKTREE_REMOVE_RESULT')+[
+const a=T6('worktree-remove.sh',po('ephemeral',t.path,'',t.head,'',false,t.exclude),'line:WORKTREE_REMOVE_RESULT')+[
 `worktree 掃除タスク（イシュー #${n} は merged。review・pr-create の使い捨て worktree を、detached で HEAD が照合済みの sha と一致し汚れが無いときだけ破棄する）。`,
 BO,
 r5,
 `対象は下記コマンドに明記されたパスのみ。他のパス・ブランチには一切触れない。`,
 `${oV}:`,
 '```sh',
-IT('ephemeral',t.path,'',t.head),
+IT('ephemeral',t.path,'',t.head,'',false,t.exclude),
 '```',
 ek,
 `返却: ok / retained / branchSha / worktree（上記のとおり）。`,

@@ -38,7 +38,8 @@ test('pickEphemeralHead: 最初に照合した checks の head を優先し、�
 })
 
 const L = (issue, kind, path, extra = {}) => ({ issue, kind, path, ...extra })
-const sel = (f, over = {}) => f.selectEphemeralRemovalTargets({ issue: 2, head: H1, ledger: [], ...over })
+const selFull = (f, over = {}) => f.selectEphemeralRemovalTargets({ issue: 2, head: H1, ledger: [], ...over })
+const sel = (f, over = {}) => selFull(f, over).map(({ path, head }) => ({ path, head }))
 
 test('selectEphemeralRemovalTargets: review・security-review・pr-create だけを記録順・重複なしで選ぶ', async () => {
   const f = await fresh('eph-sel-1')
@@ -112,6 +113,22 @@ test('countRemovedSince と projectResidualBytes: 基準以降に足して消え
   assert.equal(f.projectResidualBytes(base), 1200)
   assert.equal(f.projectResidualBytes({ ...base, removedUnbaselined: f.countRemovedSince(f.ephemeralWorktrees, 1) }), 1100)
   assert.equal(f.projectResidualBytes({ ...base, removedUnbaselined: 99 }), 1000, '負にはならない')
+})
+
+test('selectEphemeralRemovalTargets: 各対象は自分以外の保護パス（ほかのイシュー・除外・ほかの kind）を exclude に持ち、削除プロセスが実体のパスで照合できる', async () => {
+  const f = await fresh('eph-sel-excl')
+  const ledger = [L(2, 'review', '/w/r'), L(2, 'pr-create', '/w/p'), L(3, 'review', '/w/o3'), L(2, 'implement', '/w/i')]
+  const out = selFull(f, { ledger, otherWorktreePaths: new Set(['/w/st3']), excludePaths: new Set(['/w/start/']) })
+  assert.deepEqual(out.map((t) => t.path), ['/w/r', '/w/p'])
+  for (const t of out) assert.deepEqual([...t.exclude].sort(), ['/w/i', '/w/o3', '/w/st3', '/w/start'])
+})
+
+test('worktreeRemoveRest: --exclude は ephemeral だけ・保護パスを 1 つずつ引用して渡す。引用できないパスは例外（保護を落とさない）', async () => {
+  const f = await fresh('eph-rest-excl')
+  assert.equal(f.worktreeRemoveRest('ephemeral', '/w/r', '', H1, '', false, ['/w/a', '/w/b c']), ` remove --mode ephemeral --path '/w/r' --head '${H1}' --exclude '/w/a' --exclude '/w/b c'`)
+  assert.equal(f.worktreeRemoveRest('ephemeral', '/w/r', '', H1, '', false, []), ` remove --mode ephemeral --path '/w/r' --head '${H1}'`)
+  assert.throws(() => f.worktreeRemoveRest('discard', '/w/r', '', H1, '', false, ['/w/a']), /ephemeral/)
+  assert.throws(() => f.worktreeRemoveRest('ephemeral', '/w/r', '', H1, '', false, ["/w/a'; x"]), /使えない文字/)
 })
 
 test('worktreeRemoveRest: ephemeral は --path と --head だけ。足りない・ほかの結びつけとの併用・不正な sha は例外で、discard の出力は変えない', async () => {

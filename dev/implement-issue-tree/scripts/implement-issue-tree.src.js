@@ -4523,10 +4523,10 @@ function worktreeQuote(v) {
   if (!isStr(v) || !/^[A-Za-z0-9._/ -]+$/.test(v)) throw new Error('worktree-remove.sh の引数に使えない文字が含まれる')
   return `'${v}'`
 }
-function worktreeRemoveCommand(mode, path, branch, head = '', expectBranch = '', requireMissing = false) {
-  return scriptInvocation('worktree-remove.sh', undefined, worktreeRemoveRest(mode, path, branch, head, expectBranch, requireMissing))
+function worktreeRemoveCommand(mode, path, branch, head = '', expectBranch = '', requireMissing = false, exclude = []) {
+  return scriptInvocation('worktree-remove.sh', undefined, worktreeRemoveRest(mode, path, branch, head, expectBranch, requireMissing, exclude))
 }
-function worktreeRemoveRest(mode, path, branch, head = '', expectBranch = '', requireMissing = false) {
+function worktreeRemoveRest(mode, path, branch, head = '', expectBranch = '', requireMissing = false, exclude = []) {
   const parts = ['remove', '--mode', mode]
   if (path) parts.push('--path', worktreeQuote(path))
   // --head: マージ済み PR の head。worktree の HEAD が違えば・detached なら（未 push のコミットがあり得る）スクリプトが保持する。discard で --path があるときだけ空は『指定なし』。空でないのに形式が違うものは黙って落とさず例外にする（落とすと HEAD の照合なしで消す呼び出しになる）
@@ -4535,7 +4535,12 @@ function worktreeRemoveRest(mode, path, branch, head = '', expectBranch = '', re
     if ((mode === 'discard' || mode === 'ephemeral') && path) parts.push('--head', worktreeQuote(head))
   }
   // ephemeral は --path と照合済みの --head が揃ったときだけ組む（HEAD の照合なしで消すコマンドを作らない）。他の結びつけとは併用しない
-  if (mode === 'ephemeral' && (!path || !head || branch || expectBranch || requireMissing)) throw new Error('worktree-remove.sh の ephemeral は --path と --head のみ（他の結びつけとは併用しない）')
+  if (mode === 'ephemeral' && (!path || !head || branch || expectBranch || requireMissing)) throw new Error('worktree-remove.sh の ephemeral は --path と --head と --exclude のみ（他の結びつけとは併用しない）')
+  // --exclude: 保護パス（ephemeral 専用）。スクリプトが実体のパスでも照合して保持する（ホストの字面の照合は祖先のシンボリックリンク経由の別名を見分けられない）。引用できないパスは落とさず例外にする（落とすと保護が抜ける）
+  if (exclude.length > 0) {
+    if (mode !== 'ephemeral') throw new Error('worktree-remove.sh の --exclude は ephemeral 専用')
+    for (const x of exclude) parts.push('--exclude', worktreeQuote(x))
+  }
   // --expect-branch: ブランチは消さず、worktree の HEAD がそのブランチ上にあるときだけ消させる。--branch とは併用しない。形式が違うものは落とさず例外にする（落とすと HEAD の照合なしで消す呼び出しになる）
   if (expectBranch) {
     if (!isValidBranchName(expectBranch) || mode !== 'discard' || !path || branch) throw new Error('worktree-remove.sh の --expect-branch は discard・--path つき・妥当なブランチ名・--branch なしのときだけ')
@@ -5237,7 +5242,7 @@ function selectEphemeralRemovalTargets({ issue, ledger, head, otherWorktreePaths
     const p = canonWorktreePath(e.path)
     if (p === '' || blocked.has(p) || seen.has(p)) continue
     seen.add(p)
-    out.push({ path: p, head })
+    out.push({ path: p, head, exclude: [...blocked].filter((x) => x !== '' && x !== p) })
   }
   return out
 }
@@ -8805,14 +8810,14 @@ async function removeMergedEphemeralWorktrees(item, head, ownWorktreePath) {
       return
     }
     for (const t of targets) {
-      const prompt = execSpecLine('worktree-remove.sh', worktreeRemoveRest('ephemeral', t.path, '', t.head), 'line:WORKTREE_REMOVE_RESULT') + [
+      const prompt = execSpecLine('worktree-remove.sh', worktreeRemoveRest('ephemeral', t.path, '', t.head, '', false, t.exclude), 'line:WORKTREE_REMOVE_RESULT') + [
         `worktree 掃除タスク（イシュー #${n} は merged。review・pr-create の使い捨て worktree を、detached で HEAD が照合済みの sha と一致し汚れが無いときだけ破棄する）。`,
         UNTRUSTED_POLICY,
         TEMP_FILE_POLICY,
         `対象は下記コマンドに明記されたパスのみ。他のパス・ブランチには一切触れない。`,
         `${RUN_VERBATIM}:`,
         '```sh',
-        worktreeRemoveCommand('ephemeral', t.path, '', t.head),
+        worktreeRemoveCommand('ephemeral', t.path, '', t.head, '', false, t.exclude),
         '```',
         WORKTREE_NOTE,
         `返却: ok / retained / branchSha / worktree（上記のとおり）。`,
