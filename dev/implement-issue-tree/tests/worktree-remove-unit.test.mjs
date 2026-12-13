@@ -153,6 +153,32 @@ check(
   (g, r, i) => assert.equal(g.out, ['ok', 'ok', 'ok', 'ok', 'retain', 'retain-unobservable', 'retain', 'retain', 'retain-detached', 'retain', 'retain-unobservable', 'retain', 'retain-unobservable', 'ok'][i], JSON.stringify(r)),
 )
 
+// wr_ephemeral_check EXPECT_SHA WT_SHA SYM_RC
+check(
+  'wr_ephemeral_check: ブランチ上（rc 0）は sha が一致しても retain-branch / 観測不能（0・1 以外）と空のコミットは retain-unobservable / 不一致・EXPECT 空・大文字・39 桁は retain-head-mismatch / detached（rc 1）で一致だけ ok',
+  [
+    ['wr_ephemeral_check', H, H, '0'], ['wr_ephemeral_check', H, 'b'.repeat(40), '0'], ['wr_ephemeral_check', H, '', '0'],
+    ['wr_ephemeral_check', H, H, '128'], ['wr_ephemeral_check', H, H, ''], ['wr_ephemeral_check', H, H, '2'],
+    ['wr_ephemeral_check', H, '', '1'], ['wr_ephemeral_check', H, 'b'.repeat(40), '1'], ['wr_ephemeral_check', '', H, '1'],
+    ['wr_ephemeral_check', H, 'A'.repeat(40), '1'], ['wr_ephemeral_check', H, 'a'.repeat(39), '1'], ['wr_ephemeral_check', H, H, '1'],
+  ],
+  (g, r, i) => assert.equal(g.out, ['retain-branch', 'retain-branch', 'retain-branch', 'retain-unobservable', 'retain-unobservable', 'retain-unobservable', 'retain-unobservable', 'retain-head-mismatch', 'retain-head-mismatch', 'retain-head-mismatch', 'retain-head-mismatch', 'ok'][i], JSON.stringify(r)),
+)
+
+check(
+  'wr_plan / wr_ok: ephemeral は discard と同じ判定（force を返さない）・保持は ok にしない',
+  [
+    ['wr_plan', 'ephemeral', '0', '0', '0'], ['wr_plan', 'ephemeral', '1', '0', '0'], ['wr_plan', 'ephemeral', '0', '0', '1'],
+    ['wr_plan', 'ephemeral', '-1', '0', '0'], ['wr_plan', 'ephemeral', '-2', '0', '0'],
+    ['wr_ok', 'ephemeral', 'removed', 'none'], ['wr_ok', 'ephemeral', 'not-registered', 'none'], ['wr_ok', 'ephemeral', 'retained-branch', 'none'],
+    ['wr_ok', 'ephemeral', 'retained-dirty', 'none'], ['wr_ok', 'ephemeral', 'main', 'none'], ['wr_ok', 'ephemeral', 'cwd', 'none'],
+  ],
+  (g, r, i) => {
+    if (r[0] === 'wr_plan') assert.equal(g.out, ['plain', 'retain-dirty', 'retain-submodule', 'retain-unobservable', 'retain-broken'][i], JSON.stringify(r))
+    else assert.equal(g.rc, [true, true, false, false, false, false][i - 5] ? OK : NG, JSON.stringify(r))
+  },
+)
+
 check(
   'wr_valid_file: _/issue-trees/<正の整数>.json だけ',
   [
