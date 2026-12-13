@@ -87,7 +87,7 @@ tools:
 
 判定基準は `../../rules/tool-neutral-skills.md`（存在する場合は先に読み込む）。
 
-- 本文が Claude Code 専用の前提に依存していないか
+- 本文が特定ツール専用の前提に依存していないか
   - Agent ツール・`subagent_type`・`AskUserQuestion`・`ExitPlanMode`・`$ARGUMENTS`・`${CLAUDE_SKILL_DIR}`
   - Hermes Agent・Gemini CLI の固有名（`skill_manage`・`skill_view`・`skills_list`・`delegate_task`・`${HERMES_SKILL_DIR}`・`activate_skill`・`ask_user`）
   - Read / Edit / Glob / Grep / Bash などのツール名、`.claude/agents` の固有名
@@ -193,7 +193,7 @@ Grep: pattern="^name:|^model:|^description:" filePattern="skills/*/SKILL.md"
 
 | 項目 | 状態 | 詳細 |
 |------|------|------|
-| Claude Code 専用の前提への依存なし | ✅ / ⚠️ / N/A | {該当語と行番号} |
+| 特定ツール専用の前提への依存なし | ✅ / ⚠️ / N/A | {該当語と行番号} |
 | 委譲のフォールバックと入出力形式 | ✅ / ⚠️ / N/A | |
 | ユーザー確認（安全上の確認は省略不可） | ✅ / ⚠️ / N/A | |
 | sandbox 環境での実行節 | ✅ / ⚠️ / N/A | |

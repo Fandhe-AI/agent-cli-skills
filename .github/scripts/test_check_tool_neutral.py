@@ -133,7 +133,6 @@ class CheckToolNeutralTest(unittest.TestCase):
         self.assertEqual(ok.returncode, 0, ok.stdout)
         self.assertEqual(counts(ok), (0, 0, 0))
 
-    # --- cwd 相対の同梱スクリプトパス（#951）---
     def test_6b_hermes_gemini_names(self) -> None:
         # Hermes Agent・Gemini CLI の固有名は 1 行ずつ書くと 1 件ずつ検出される。
         terms = (
@@ -161,6 +160,7 @@ class CheckToolNeutralTest(unittest.TestCase):
         self.assertEqual(counts(proc), (1, 0, 0))
         self.assertIn("skills/a/references/r.md:1: ask_user", proc.stdout)
 
+    # --- cwd 相対の同梱スクリプトパス（#951）---
     def test_7_cwd_script_positive(self) -> None:
         body = (
             "skills/x/scripts/a.sh\n"
