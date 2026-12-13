@@ -4314,7 +4314,7 @@ const Ea={
 implement:{sha256:'a6a965b57a96dc7edf89e853a116cc56844fd96036120e787a2f567af6f8d4ed',token:'4491d3d45b0addb8'},
 monitor:{sha256:'237604ff9fd7cdf40fc81f5927fc72534a3be22ba9fa178a50e7148db10d4628',token:'80b30003501bc33e'},
 fix:{sha256:'a8c0e8e193bd74e3e5912bfa19ba497f3d0ce69bd88c39a3667304b7cf16b854',token:'6f430b9fc3cc0fe6'},
-review:{sha256:'fc8cacb5f84bfa20b1bacb15c1829ba131a37956051921fc94131401f73722f7',token:'76354dce5c1c68c8'},
+review:{sha256:'5dfeed50114fa8f3b3fffebafc17e334b482e569a4a2d768a7ffc4b9279e2e67',token:'75074fc2be5911fe'},
 'pr-create':{sha256:'0cb3c7b96b04b468e41ddf7a420a3136ac3bb9da8ea5811de265872fdc048408',token:'fd4d8a4f98643e2f'},
 plan:{sha256:'459036c6629b226719b98dc4ee4dd26eac5c829846a8d891444539660394aea0',token:'082de235f609fd4a'},
 'tree-fetch':{sha256:'0ba89ca7dbd30102d8114a703fb0f40191915f7427b58912e545042cc5ffcbbf',token:'dc6d05a808b69e91'},
@@ -8311,6 +8311,8 @@ let k=3
 let l='不明'
 
 let m=''
+
+let n=false
 while(!j&&k>0){
 k--
 const b=agent(aV(a,h),{
@@ -8348,11 +8350,17 @@ BV(a,`セキュリティ専用の Review も異常終了した: ${O2(c0(f.reason
 throw e.reason
 }
 
-const n=c!=null&& !DA(Ea,'review',c.promptToken)?'通常の Review':wH&&d!=null&& !DA(Ea,'review',d.promptToken)?'セキュリティ専用の Review':''
-if(n){
+const o=c!=null&& !DA(Ea,'review',c.promptToken)?'通常の Review':wH&&d!=null&& !DA(Ea,'review',d.promptToken)?'セキュリティ専用の Review':''
+if(o){
 const b=[['通常の Review',c],['セキュリティ専用の Review',wH?d:null]].filter(([,x])=>x!=null).map(([a,x])=>[a,rb(Ea,'review',x.promptToken)]).filter(([,a])=>a!=='ok')
-const e=b.find(([,a])=>a==='mismatch')??b[0]??[n,'mismatch']
+const e=b.find(([,a])=>a==='mismatch')??b[0]??[o,'mismatch']
 const f=MM(e[1],`${e[0]} エージェントが`,'review')
+if(!n&&b.length>0&&b.every(([,a])=>a==='missing')){
+n=true
+k++
+zB(a,`${f}。同じラウンドの Review を 1 回だけ呼び直す`)
+continue
+}
 zB(a,f)
 await eS(a.number,{status:'failed',pr:0,fixCount:g,note:f})
 v_({issue:a.number,reason:f,tokenMissing:b.length>0&&b.every(([,a])=>a==='missing')})
@@ -8405,9 +8413,9 @@ v_({issue:a.number,reason:b})
 return false
 }
 
-const o=i
+const p=i
 if(g===0)await Of(a,h.branch)
-const p=await agent(BW(a,h,{summary:l},false),{
+const q=await agent(BW(a,h,{summary:l},false),{
 label:`fix:#${a.number}`,
 phase:'Implement',
 ...LF('fix','sonnet'),
@@ -8416,17 +8424,17 @@ schema:Zo,
 isolation:'worktree',
 })
 
-if(p!=null&& !DA(Ea,'fix',p.promptToken)){
-const b=rb(Ea,'fix',p.promptToken)
+if(q!=null&& !DA(Ea,'fix',q.promptToken)){
+const b=rb(Ea,'fix',q.promptToken)
 const c=MM(b,'Review fix エージェントが','fix')
 zB(a,c)
 await eS(a.number,{status:'failed',pr:0,fixCount:g,note:c})
 v_({issue:a.number,reason:c,tokenMissing:b==='missing'})
 return false
 }
-const q=B7(p?.worktreePath??'')
-const s=p!==null&&p!==undefined&&typeof p.pushed==='boolean'
-if(!s){
+const s=B7(q?.worktreePath??'')
+const t=q!==null&&q!==undefined&&typeof q.pushed==='boolean'
+if(!t){
 const b=`Review fix エージェントが無効な結果を返した（${g + 1} 回目）`
 zB(a,b)
 
@@ -8434,45 +8442,45 @@ await eS(a.number,{status:'failed',pr:0,fixCount:g,note:b})
 v_({issue:a.number,reason:b})
 return false
 }
-if(p.routingError){
+if(q.routingError){
 
 const b='worktree routing error: Review fix worktree が別リポに誤配置（修正不能）。実装リポの worktree への再配置が必要'
 log(`イシュー #${a.number} の Review 修正エージェントが worktree routing error を報告、即停止する`)
-Ej(a.number,p?.worktreePath,'fix-terminal')
-await eS(a.number,{status:'failed',pr:0,fixCount:g,note:b,worktree:o})
+Ej(a.number,q?.worktreePath,'fix-terminal')
+await eS(a.number,{status:'failed',pr:0,fixCount:g,note:b,worktree:p})
 v_({issue:a.number,reason:b})
 return false
 }
-if(p.commitFailed===true){
+if(q.commitFailed===true){
 
-const b=`Review fix がコミットを作成できず修正未反映: ${c0(p.summary ?? '')}`
+const b=`Review fix がコミットを作成できず修正未反映: ${c0(q.summary ?? '')}`
 zB(a,b)
 
-if(!q)Ej(a.number,'','fix-terminal')
+if(!s)Ej(a.number,'','fix-terminal')
 
 const c=(p)=>p.replace(/\/+/g, '/').replace(/\/$/, '')
 
-const d=q&&c(q)!==c(o)
-const u=await hc(a.number,{status:'failed',pr:0,fixCount:g,note:b,worktree:q||o},
+const d=s&&c(s)!==c(p)
+const u=await hc(a.number,{status:'failed',pr:0,fixCount:g,note:b,worktree:s||p},
 d
-?{cleanupWorktree:o,cleanupMode:'discard',expectBranch:h.branch,replacementWorktree:q}
+?{cleanupWorktree:p,cleanupMode:'discard',expectBranch:h.branch,replacementWorktree:s}
 :{})
 
-const e=B7(o)
-const f=d&&Boolean(e)&&(!u.mergeOk||u.retained)
-const i=[!u.mergeOk?`状態の書込みに失敗（状態の worktree は旧のまま・${q ? 'fix コミットは新にある' : 'fix コミットの所在は不明（HEAD の sha を手掛かりに探す）'}）`:'',f?'旧 worktree がブランチを保持している（削除未実施または確認不能。先に worktree-remove.sh の確認つき経路で旧を片づけてから、状態の worktree を新へ直して再実行すると Recover が新を引き取る）':''].filter(Boolean).join('。さらに')
-const j= /\b[0-9a-f]{40}\b/.exec(p.summary ?? '')
-const k=i?`。${i}: 新 ${q || '不明'}・旧 ${e || '不明'}・ブランチ ${h.branch}・HEAD ${j ? j[0] : '不明'}`:''
-if(k)zB(a,k.slice(1))
-v_({issue:a.number,reason:b+k})
+const o=B7(p)
+const e=d&&Boolean(o)&&(!u.mergeOk||u.retained)
+const f=[!u.mergeOk?`状態の書込みに失敗（状態の worktree は旧のまま・${s ? 'fix コミットは新にある' : 'fix コミットの所在は不明（HEAD の sha を手掛かりに探す）'}）`:'',e?'旧 worktree がブランチを保持している（削除未実施または確認不能。先に worktree-remove.sh の確認つき経路で旧を片づけてから、状態の worktree を新へ直して再実行すると Recover が新を引き取る）':''].filter(Boolean).join('。さらに')
+const i= /\b[0-9a-f]{40}\b/.exec(q.summary ?? '')
+const j=f?`。${f}: 新 ${s || '不明'}・旧 ${o || '不明'}・ブランチ ${h.branch}・HEAD ${i ? i[0] : '不明'}`:''
+if(j)zB(a,j.slice(1))
+v_({issue:a.number,reason:b+j})
 return false
 }
 g++
-i=q
+i=s
 if(!i){
 zB(a,`Review fix worktree パスを取得できず追跡不能`)
 }
-await eS(a.number,{fixCount:g,worktree:i},{cleanupWorktree:o,replacementWorktree:i})
+await eS(a.number,{fixCount:g,worktree:i},{cleanupWorktree:p,replacementWorktree:i})
 }
 if(!j){
 
@@ -8490,8 +8498,8 @@ return false
 }
 
 
-const n=Pv(h.outOfScope)
-const o=await agent(e6(a,h,n),{
+const o=Pv(h.outOfScope)
+const p=await agent(e6(a,h,o),{
 label:`pr-create:#${a.number}`,
 phase:'Implement',
 ...LF('prCreate','sonnet'),
@@ -8500,22 +8508,22 @@ schema:IJ,
 isolation:'worktree',
 })
 
-Ej(a.number,o?.worktreePath,'pr-create')
+Ej(a.number,p?.worktreePath,'pr-create')
 
-if(o!=null&& !DA(Ea,'pr-create',o.promptToken)){
-const b=o.prNumber
-const c=rb(Ea,'pr-create',o.promptToken)
+if(p!=null&& !DA(Ea,'pr-create',p.promptToken)){
+const b=p.prNumber
+const c=rb(Ea,'pr-create',p.promptToken)
 const d=`${MM(c, 'push・PR 作成エージェントが', 'pr-create')}${M1(b) && b > 0 ? `。PR #${b} が作られた可能性がある（手動確認）` : ''}。push が成功した可能性あり。再実行時は Recover → 回復 Implement が push 済みコミットを引き継いで回復する`
 await eS(a.number,{status:'failed',pr:0,branch:h.branch,fixCount:g,note:d})
 v_({issue:a.number,reason:d,tokenMissing:c==='missing'})
 return false
 }
-if(!o|| !M1(o.prNumber)||o.prNumber<=0){
-const b=c0(o?.summary??'push・PR 作成エージェントが異常終了した、または prNumber が不正')
+if(!p|| !M1(p.prNumber)||p.prNumber<=0){
+const b=c0(p?.summary??'push・PR 作成エージェントが異常終了した、または prNumber が不正')
 
 const c=`${b}。push が成功した可能性あり。再実行時は Recover → 回復 Implement が push 済みコミットを引き継いで回復する`
 
-const d=Array.isArray(o?.divergedShas)?o.divergedShas.map(xa):[]
+const d=Array.isArray(p?.divergedShas)?p.divergedShas.map(xa):[]
 if(d.length===2&&d[0]&&d[1]&&d[0]!==d[1]){
 const b=`pr-create の prepare が diverged（local ${d[0]} / remote ${d[1]}）。再実行時は回復 Implement が merge で取り込む。治らなければ人がどちらを正とするか決める`
 await eS(a.number,{status:'blocked',pr:0,branch:h.branch,fixCount:g,note:b})
@@ -8527,20 +8535,20 @@ v_({issue:a.number,reason:b})
 return false
 }
 
-h={ ...h,prNumber:o.prNumber}
+h={ ...h,prNumber:p.prNumber}
 
 Gy.set(a.number,{pr:h.prNumber,resumable:false})
 
 
-const p={status:'blocked',pr:0,unverifiedPr:h.prNumber,branch:h.branch}
-if(!(await eS(a.number,p))&& !(await eS(a.number,p))){
+const q={status:'blocked',pr:0,unverifiedPr:h.prNumber,branch:h.branch}
+if(!(await eS(a.number,q))&& !(await eS(a.number,q))){
 m3.add(a.number)
 v_({issue:a.number,reason:`state-unverified: Failed to save to the state file. PR #${h.prNumber} may exist; verify it manually before re-running.`,status:'blocked'})
 return false
 }
-const q=await fj(a,h.prNumber,h.branch)
-if(q){
-v_({issue:a.number,reason:`pr-create の PR #${h.prNumber} を本イシューに結び付けられない（${c0(q)}）`,status:'blocked'})
+const r=await fj(a,h.prNumber,h.branch)
+if(r){
+v_({issue:a.number,reason:`pr-create の PR #${h.prNumber} を本イシューに結び付けられない（${c0(r)}）`,status:'blocked'})
 return false
 }
 
@@ -8548,13 +8556,13 @@ wC.set(a.number,h.prNumber)
 kR.set(a.number,h.branch)
 BV(a,`push + PR 作成完了 — PR #${h.prNumber}`)
 
-const r=o.checksStarted===true
-const s=tD(o.mergeableAfterPush)
-BV(a,`push 直後の CI 起動確認 checksStarted=${r} mergeableAfterPush=${s}`)
+const s=p.checksStarted===true
+const t=tD(p.mergeableAfterPush)
+BV(a,`push 直後の CI 起動確認 checksStarted=${s} mergeableAfterPush=${t}`)
 
 {
 
-const b={status:'monitoring',pr:h.prNumber,unverifiedPr:0,strandedKind:'',pushChecksStarted:r,pushMergeable:s}
+const b={status:'monitoring',pr:h.prNumber,unverifiedPr:0,strandedKind:'',pushChecksStarted:s,pushMergeable:t}
 const c=await hc(a.number,b)
 const d=c.ok?c:await hc(a.number,b)
 const e=Y4(c,d)
@@ -8609,7 +8617,7 @@ BV(a,`最終 Review の Low 指摘を PR #${h.prNumber} にコメント追加し
 Cn(a,`最終 Review の Low 指摘コメント投稿に失敗した（非致命）: ${c0(e?.message ?? String(e))}`)
 }
 }
-return await hQ(a,h,g,i,[],'',[],[],0,s)
+return await hQ(a,h,g,i,[],'',[],[],0,t)
 }
 
 
