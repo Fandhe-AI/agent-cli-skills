@@ -639,6 +639,168 @@ export function registerWorktreeRemoveTests(bash) {
 
   // detached HEAD 上の未 push コミットは worktree を消すと含む ref が 0 件になり失われる。--head が一致していても detached なら保持する
   // （実装 worktree は常にブランチ上。PR の head の自己申告が HEAD と一致しても守る）。--head なしの discard / superseded は従来どおり消える
+  // ---- ephemeral（merged 確定後の review・pr-create の worktree。detached・HEAD 一致・汚れなしだけ消す） ----
+  const eph = (repo, path, head, extra = []) => run(repo, ['remove', '--mode', 'ephemeral', '--path', path, '--head', head, ...extra])
+  const detach = (repo, name) => {
+    const w = repo.addWorktree(name)
+    repo.git(w.path, 'checkout', '-q', '--detach')
+    return w
+  }
+
+  test(`${tag} ephemeral: clean な detached で HEAD 一致は消える（ブランチは触らない・主 worktree は無傷）`, () => {
+    const repo = makeRepo()
+    const w = detach(repo, 'e1')
+    const r = eph(repo, w.path, repo.head(w.path))
+    assert.deepEqual([r.status, r.result.ok, r.result.worktree, r.result.retained, r.result.branch], [0, true, 'removed', false, 'none'], JSON.stringify(r.result))
+    assert.ok(!existsSync(w.path))
+    assert.ok(!repo.worktrees().includes(w.path))
+    assert.ok(existsSync(repo.main))
+    assert.ok(repo.branches().includes(w.branch), 'ブランチは消さない')
+  })
+
+  test(`${tag} ephemeral: ブランチ上の worktree は --head が一致しても不一致でも retained-branch で残る`, () => {
+    const repo = makeRepo()
+    const a = repo.addWorktree('e2')
+    for (const h of [repo.head(a.path), 'e'.repeat(40)]) {
+      const r = eph(repo, a.path, h)
+      assert.deepEqual([r.status, r.result.ok, r.result.worktree, r.result.retained], [0, false, 'retained-branch', true], JSON.stringify(r.result))
+      assert.ok(existsSync(a.path))
+    }
+    assert.ok(repo.branches().includes(a.branch))
+  })
+
+  test(`${tag} ephemeral: detached で HEAD 不一致は retained-head-mismatch`, () => {
+    const repo = makeRepo()
+    const w = detach(repo, 'e3')
+    const r = eph(repo, w.path, 'f'.repeat(40))
+    assert.equal(r.result.worktree, 'retained-head-mismatch', JSON.stringify(r.result))
+    assert.ok(existsSync(w.path))
+  })
+
+  const EPH_DIRTY = [
+    ['追跡ファイルの変更', (r, w) => r.write(w, 'a.txt', 'changed\n')],
+    ['staged', (r, w) => { r.write(w, 'c.txt', 'c\n'); r.git(w, 'add', 'c.txt') }],
+    ['未追跡', (r, w) => r.write(w, 'u.txt', 'u\n')],
+  ]
+  for (const [name, setup] of EPH_DIRTY) {
+    test(`${tag} ephemeral: ${name}は retained-dirty で残る（--force を使わない）`, () => {
+      const repo = makeRepo()
+      const w = detach(repo, 'e4')
+      setup(repo, w.path)
+      const r = eph(repo, w.path, repo.head(w.path))
+      assert.deepEqual([r.result.ok, r.result.worktree], [false, 'retained-dirty'], JSON.stringify(r.result))
+      assert.ok(existsSync(w.path))
+    })
+  }
+
+  test(`${tag} ephemeral: 汚れとブランチ上の複合は汚れの語（観測不能・汚れ・submodule が branch より先）`, () => {
+    const repo = makeRepo()
+    const a = repo.addWorktree('e5')
+    repo.write(a.path, 'u.txt', 'u\n')
+    assert.equal(eph(repo, a.path, repo.head(a.path)).result.worktree, 'retained-dirty')
+  })
+
+  test(`${tag} ephemeral: 初期化済み submodule は retained-submodule`, () => {
+    const repo = makeRepo({ submodule: true })
+    const w = detach(repo, 'e6')
+    repo.initSubmodule(w.path)
+    const r = eph(repo, w.path, repo.head(w.path))
+    assert.equal(r.result.worktree, 'retained-submodule', JSON.stringify(r.result))
+    assert.ok(existsSync(w.path))
+  })
+
+  test(`${tag} ephemeral: lock は死んだ pid の agent の形だけ外して消す。生きている pid・手動・理由なしは retained-locked`, () => {
+    const repo = makeRepo()
+    const dead = detach(repo, 'e7a')
+    repo.git(repo.main, 'worktree', 'lock', '--reason', lockReason(deadPid()), dead.path)
+    const r = eph(repo, dead.path, repo.head(dead.path))
+    assert.deepEqual([r.result.worktree, r.result.unlocked], ['removed', true], JSON.stringify(r.result))
+    for (const [n, args] of [['e7b', ['--reason', lockReason(process.pid)]], ['e7c', ['--reason', 'manual']], ['e7d', []]]) {
+      const w = detach(repo, n)
+      repo.git(repo.main, 'worktree', 'lock', ...args, w.path)
+      const x = eph(repo, w.path, repo.head(w.path))
+      assert.equal(x.result.worktree, 'retained-locked', JSON.stringify(x.result))
+      assert.ok(existsSync(w.path))
+    }
+  })
+
+  test(`${tag} ephemeral: main・cwd・登録の無い実体・何も無いパス`, () => {
+    const repo = makeRepo()
+    const w = detach(repo, 'e8')
+    assert.equal(eph(repo, repo.main, repo.head(repo.main)).result.worktree, 'main')
+    assert.equal(run(repo, ['remove', '--mode', 'ephemeral', '--path', w.path, '--head', repo.head(w.path)], { cwd: w.path }).result.worktree, 'cwd')
+    assert.ok(existsSync(w.path))
+    const un = join(repo.root, 'unreg')
+    mkdirSync(un)
+    const u = eph(repo, un, 'a'.repeat(40))
+    assert.deepEqual([u.result.ok, u.result.worktree], [false, 'retained-unregistered'])
+    assert.ok(existsSync(un))
+    const none = eph(repo, join(repo.root, 'nothing'), 'a'.repeat(40))
+    assert.deepEqual([none.result.ok, none.result.worktree], [true, 'not-registered'])
+  })
+
+  test(`${tag} ephemeral: 実体の無い登録は detached なら retained-detached・ブランチ上なら retained-branch（登録が残る）`, () => {
+    const repo = makeRepo()
+    const d = detach(repo, 'e9a')
+    const b = repo.addWorktree('e9b')
+    const sha = repo.head(d.path)
+    renameSync(d.path, `${d.path}.gone`)
+    renameSync(b.path, `${b.path}.gone`)
+    assert.equal(eph(repo, d.path, sha).result.worktree, 'retained-detached')
+    assert.equal(eph(repo, b.path, sha).result.worktree, 'retained-branch')
+    assert.ok(repo.worktrees().includes(b.path) && repo.worktrees().includes(d.path))
+  })
+
+  test(`${tag} ephemeral: .git が壊れた worktree は retained-broken`, () => {
+    const repo = makeRepo()
+    const w = detach(repo, 'e10')
+    writeFileSync(join(w.path, '.git'), 'gitdir: /nonexistent\n')
+    const r = eph(repo, w.path, 'a'.repeat(40))
+    assert.equal(r.result.worktree, 'retained-broken', JSON.stringify(r.result))
+    assert.ok(existsSync(w.path))
+  })
+
+  test(`${tag} ephemeral: 空白を含むパス・末尾 / でも同じ結果`, () => {
+    const repo = makeRepo()
+    const dir = join(repo.root, 'wts', 'with space')
+    repo.git(repo.main, 'worktree', 'add', '-q', '--detach', dir)
+    const r = eph(repo, `${dir}/`, repo.head(dir))
+    assert.equal(r.result.worktree, 'removed', JSON.stringify(r.result))
+    assert.ok(!existsSync(dir))
+  })
+
+  test(`${tag} ephemeral: symbolic-ref が一過性に失敗（終了コード 1 以外）したら detached と扱わず retained-unobservable`, () => {
+    const repo = makeRepo()
+    const w = detach(repo, 'e12')
+    const env = failingGit(repo, 'shim-symref', 'case "$*" in *symbolic-ref*) echo boom >&2; exit 128 ;; esac')
+    const r = run(repo, ['remove', '--mode', 'ephemeral', '--path', w.path, '--head', repo.head(w.path)], { env })
+    assert.deepEqual([r.result.worktree, r.result.retained], ['retained-unobservable', true], JSON.stringify(r.result))
+    assert.ok(existsSync(w.path))
+  })
+
+  test(`${tag} ephemeral: 使い方の誤りは exit 2・結果の行なし・何も消さない`, () => {
+    const repo = makeRepo()
+    const w = detach(repo, 'e11')
+    const h = repo.head(w.path)
+    const bad = [
+      ['--mode', 'ephemeral', '--path', w.path],
+      ['--mode', 'ephemeral', '--head', h],
+      ['--mode', 'ephemeral', '--path', w.path, '--head', 'ABC'],
+      ['--mode', 'ephemeral', '--path', w.path, '--head', h, '--branch', 'x'],
+      ['--mode', 'ephemeral', '--path', w.path, '--head', h, '--base', 'main'],
+      ['--mode', 'ephemeral', '--path', w.path, '--head', h, '--expect-branch', 'x'],
+      ['--mode', 'ephemeral', '--path', w.path, '--head', h, '--require-missing'],
+      ['--mode', 'ephemeral', '--path', w.path, '--head', h, '--file', '_/issue-trees/1.json'],
+      ['--mode', 'superseded', '--path', w.path, '--head', h],
+    ]
+    for (const a of bad) {
+      const r = run(repo, ['remove', ...a])
+      assert.equal(r.status, 2, a.join(' '))
+      assert.equal(r.result, null)
+    }
+    assert.ok(existsSync(w.path))
+  })
+
   test(`${tag} --head: detached HEAD は sha が一致していても retained-detached で保持する（違えば retained-head-mismatch）。--head なしは従来どおり`, () => {
     const repo = makeRepo()
     const a = repo.addWorktree('a')

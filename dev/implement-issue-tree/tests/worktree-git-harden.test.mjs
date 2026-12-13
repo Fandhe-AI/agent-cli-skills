@@ -143,17 +143,19 @@ for (const bash of availableBashes()) {
   }
 
   for (const [name, plant] of Object.entries(ATTACKS)) {
-    test(`${tag} worktree-remove.sh: ${name} の仕込みでも git にコマンドを実行させず、worktree を消さない（superseded・discard・sweep）`, () => {
-      for (const mode of ['superseded', 'discard', 'sweep']) {
+    test(`${tag} worktree-remove.sh: ${name} の仕込みでも git にコマンドを実行させず、worktree を消さない（superseded・discard・ephemeral・sweep）`, () => {
+      for (const mode of ['superseded', 'discard', 'ephemeral', 'sweep']) {
         const repo = makeRepo()
         const w = repo.addWorktree(`w-${mode}`)
+        if (mode === 'ephemeral') repo.git(w.path, 'checkout', '-q', '--detach')
+        const headSha = repo.head(w.path)
         repo.write(w.path, 'u.txt', 'u\n')
         const marker = join(repo.root, 'PWNED')
         plant(repo, w.path, marker)
         if (mode === 'sweep') repo.write(repo.main, '_/issue-trees/1.json', JSON.stringify({ items: {} }))
         const r = mode === 'sweep'
           ? runWR(repo, ['sweep', '--file', '_/issue-trees/1.json'], { input: JSON.stringify([w.path]) })
-          : runWR(repo, ['remove', '--mode', mode, '--path', w.path, ...(mode === 'discard' ? ['--branch', w.branch, '--base', 'main'] : [])])
+          : runWR(repo, ['remove', '--mode', mode, '--path', w.path, ...(mode === 'discard' ? ['--branch', w.branch, '--base', 'main'] : []), ...(mode === 'ephemeral' ? ['--head', headSha] : [])])
         assert.equal(r.status, 0, `${mode}: ${r.stderr}`)
         assert.ok(!existsSync(marker), `${name}/${mode}: スクリプトが偽の config のコマンドを実行した`)
         assert.ok(existsSync(join(w.path, 'u.txt')), `${name}/${mode}: worktree の中身が消えた`)
