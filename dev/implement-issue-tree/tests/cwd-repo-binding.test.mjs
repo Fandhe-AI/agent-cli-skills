@@ -99,7 +99,7 @@ test('駆動部: 不一致で dryRun でなければ、状態を書かず plan �
   assert.equal(result.stoppedBeforeStart, true)
   assert.equal(result.reason, 'cwd-repo-mismatch')
   assert.equal(result.dryRun, false)
-  assert.match(result.message, /gh repo set-default other-org\/other-repo/)
+  assert.match(result.message, /args\.repo のリポジトリの checkout から起動し直す/)
   assert.match(result.message, /dryRun: true/)
   const ls = labelsOf(calls)
   assert.ok(!ls.some((l) => l.startsWith('plan:#') || l.startsWith('state:init-all') || l.startsWith('impl:#')), ls.join(','))

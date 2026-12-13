@@ -4328,7 +4328,7 @@ const aG={
 'recover-prep.sh':'9df8cb0cdbf37454d8536621d8113e8f7f87564c01e57c988d0fab9b4885b3d3',
 'fetch-tree.sh':'98b7ed07f23d6590313d3a9cf11432485c6061a21770e324f2a954762c94efce',
 'declared-deps.sh':'491f06576e2acec534acd247429ed934cbdc665326979e9926dace9601a87661',
-'repo-scan.sh':'336adefbe35a73c9886a400610fa1af1bb8e54c3f8e9c5d66e1949af3b343ba5',
+'repo-scan.sh':'4abc73ad55921939c34b1192edaf6f01229cfa2c8e929daf8b84309370fbf000',
 'human-result.sh':'9249a67882a8fbb74fdc4436821c61a8ebc0092ff4cf2217a9898d6b9fc02e68',
 }
 
@@ -7005,7 +7005,7 @@ if(!Aq)Aq='unverified'
 if(Aq!=='match')log(`⚠️ カレントのリポジトリが args.repo（${$X}）と ${Aq === 'mismatch' ? '一致しない' : '照合できない'}`)
 }
 if(!ML&&(Aq==='mismatch'||Aq==='unverified')){
-const a=`${Aq === 'mismatch' ? 'カレントのリポジトリが args.repo と一致しない' : 'カレントのリポジトリを args.repo と照合できなかった'}ため、着手前に停止した（メインの gh と隔離 worktree はカレントのリポジトリで動く）。メインの checkout で gh repo set-default ${$X} を実行する、または args.repo のリポジトリの checkout から起動し直すこと。見積りだけなら dryRun: true で実行できる`
+const a=`${Aq === 'mismatch' ? 'カレントのリポジトリが args.repo と一致しない' : 'カレントのリポジトリを args.repo と照合できなかった'}ため、着手前に停止した（メインの gh と隔離 worktree はカレントのリポジトリで動く）。args.repo のリポジトリの checkout から起動し直すこと。見積りだけなら dryRun: true で実行できる`
 log(`⚠️ ${a}`)
 return{stoppedBeforeStart:true,dryRun:false,parent:_0,baseBranch:I$,reason:Aq==='mismatch'?'cwd-repo-mismatch':'cwd-repo-unverified',message:a}
 }

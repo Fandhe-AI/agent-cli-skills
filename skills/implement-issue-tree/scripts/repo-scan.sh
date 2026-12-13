@@ -98,7 +98,7 @@ emit() {
 nl='
 '
 if [ "${mode}" = cwd-repo ]; then
-  # gh repo view は {owner}/{repo} の展開と同じ解決規則（git remote・gh repo set-default・GH_REPO）。失敗・形の崩れは err 1（match 0）で、ホストが fail-closed に扱う
+  # gh repo view は {owner}/{repo} の展開と同じ解決規則（git remote・gh repo set-default・GH_REPO。origin URL までは照合しない限界は references/script-trust-model.md）。失敗・形の崩れは err 1（match 0）で、ホストが fail-closed に扱う
   err=0
   match=0
   cur=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null </dev/null) || { err=1; cur=""; }

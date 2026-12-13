@@ -7005,7 +7005,7 @@ if (repoArg) {
   if (cwdRepoCheck !== 'match') log(`⚠️ カレントのリポジトリが args.repo（${repoArg}）と ${cwdRepoCheck === 'mismatch' ? '一致しない' : '照合できない'}`)
 }
 if (!dryRunEnabled && (cwdRepoCheck === 'mismatch' || cwdRepoCheck === 'unverified')) {
-  const message = `${cwdRepoCheck === 'mismatch' ? 'カレントのリポジトリが args.repo と一致しない' : 'カレントのリポジトリを args.repo と照合できなかった'}ため、着手前に停止した（メインの gh と隔離 worktree はカレントのリポジトリで動く）。メインの checkout で gh repo set-default ${repoArg} を実行する、または args.repo のリポジトリの checkout から起動し直すこと。見積りだけなら dryRun: true で実行できる`
+  const message = `${cwdRepoCheck === 'mismatch' ? 'カレントのリポジトリが args.repo と一致しない' : 'カレントのリポジトリを args.repo と照合できなかった'}ため、着手前に停止した（メインの gh と隔離 worktree はカレントのリポジトリで動く）。args.repo のリポジトリの checkout から起動し直すこと。見積りだけなら dryRun: true で実行できる`
   log(`⚠️ ${message}`)
   return { stoppedBeforeStart: true, dryRun: false, parent, baseBranch, reason: cwdRepoCheck === 'mismatch' ? 'cwd-repo-mismatch' : 'cwd-repo-unverified', message }
 }
