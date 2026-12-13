@@ -286,7 +286,7 @@ test('fix 呼び出しは base-merge と対称に try/catch で包まれ、例�
 })
 
 test('runVerifyClose の close 呼び出しは try/catch で包まれ、v == null 分岐は status: blocked を書き込み recordFailure へ status: blocked を渡す', () => {
-  const callIdx = driverPart.indexOf('v = await agent(closePrompt(item)')
+  const callIdx = driverPart.indexOf('v = await agent(closePrompt(item, scanRepo)')
   assert.notEqual(callIdx, -1, 'runVerifyClose の close 呼び出しが見つからない')
   const before = driverPart.slice(Math.max(0, callIdx - 300), callIdx)
   assert.match(before, /let v = null/, 'v の let 宣言が呼び出し直前にない')

@@ -75,7 +75,7 @@ test('policyPathsBlockedReason: 件数と固定文だけで理由を作り、パ
 })
 
 test('プロンプト: plan に policyPaths の指示がある。fix に範囲の固定文があり UNTRUSTED 境界より前（push / no-push 共通の 1 か所）', () => {
-  const p = expandPromptCall(planPrompt({ number: 5, title: 't' })).text
+  const p = expandPromptCall(planPrompt({ number: 5, title: 't' }, 'o/r')).text
   assert.match(p, /policyPaths/)
   assert.ok(PLAN_SCHEMA.properties.policyPaths && !PLAN_SCHEMA.required.includes('policyPaths'), '任意フィールド')
   const at = definitionPart.indexOf('fixScopePolicy(item),')

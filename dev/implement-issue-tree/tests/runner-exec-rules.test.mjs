@@ -85,7 +85,7 @@ const SRC_STAGES = [
     const bind = { state: 'MERGED', headRefOid: 'c'.repeat(40), headRefName: 'feat/2-x', baseRefName: 'main', isCrossRepository: false, closingIssues: [2] }
     const prev = reply
     reply = (p, o) => (o.label.startsWith('pr-bind:') ? bind : prev(p, o))
-    try { await m.cleanupClosedMergedWorktree({ number: 2, title: 't' }, { pr: 77, worktree: '/repo/wt/old', branch: 'feat/2-x' }) } finally { reply = prev }
+    try { await m.cleanupClosedMergedWorktree({ number: 2, title: 't' }, { pr: 77, worktree: '/repo/wt/old', branch: 'feat/2-x' }, {}, 'o/r') } finally { reply = prev }
   }],
   ['state:cleanup（使い捨て worktree の掃除）', async () => {
     // 掃除は状態の書き込みが成功した後にだけ走る
@@ -120,7 +120,7 @@ test('層 1: 生成物を複数の args で流し、出てきた仕様行がす�
   const refused = flowSpecs.map((s) => ({ s, r: checkExecRule(s.label, s.parsed.spec) })).filter((x) => !x.r.ok).map((x) => `${x.s.source} ${x.s.label}: ${x.r.reason}`)
   assert.deepEqual(refused, [], '許可表に合わない仕様')
   // 空の集合で通らないよう件数を固定する（生成物・既定応答表が変わったら数え直す）
-  assert.equal(flowSpecs.length, 76)
+  assert.equal(flowSpecs.length, 77)
 })
 
 test('層 2: 流れで届かない段を src の関数で作り、仕様行がすべて読め、許可表に合う', async () => {

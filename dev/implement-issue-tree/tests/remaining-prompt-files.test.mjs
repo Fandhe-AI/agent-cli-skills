@@ -20,12 +20,12 @@ const placeholdersOf = (name) => new Set([...md(name).matchAll(/\{\{([a-z][a-zA-
 const BAD = 'f'.repeat(16)
 
 const RAWS = {
-  plan: () => H.planPrompt(item),
-  close: () => H.closePrompt(item),
+  plan: () => H.planPrompt(item, 'o/r'),
+  close: () => H.closePrompt(item, 'o/r'),
   'tree-fetch': () => H.treeFetchPrompt(H.scriptInvocation('fetch-tree.sh', 'n0nce5', ' --root 1'), 0),
   'declared-deps': () => H.declaredDepsPrompt([2, 3]),
-  'prereq-probe': () => H.prereqProbePrompt([7, 8], { 7: 100 }),
-  recover: () => H.recoverPrompt(item, 'feat/42-x', '/repo/wt/old'),
+  'prereq-probe': () => H.prereqProbePrompt([7, 8], { 7: 100 }, 'o/r'),
+  recover: () => H.recoverPrompt(item, 'feat/42-x', '/repo/wt/old', 'o/r'),
   'recover-implement': () => H.recoverImplementPrompt(item, { done: 'd', remaining: 'r', broken: '' }, 'feat/42-x'),
 }
 
@@ -57,7 +57,7 @@ test('plan: 担当文・COMMON・読み取りのみ・HEAD を動かさない規
 })
 
 test('plan: 人の作業の結果の節は非信頼の扱いとともに呼び出し文より前にある（値の区画に入れない）', () => {
-  const raw = H.planPrompt({ ...item, humanResults: [{ n: 9, comment: 123 }], humanResultRepo: 'o/r' })
+  const raw = H.planPrompt({ ...item, humanResults: [{ n: 9, comment: 123 }], humanResultRepo: 'o/r' }, 'o/r')
   const call = raw.indexOf('【プロンプト取得】')
   const at = raw.indexOf('gh api repos/o/r/issues/comments/123')
   assert.ok(at > 0 && at < call)

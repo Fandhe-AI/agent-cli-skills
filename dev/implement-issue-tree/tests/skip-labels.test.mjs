@@ -165,16 +165,16 @@ test('estimateDispatch: skippedLabel は preBlocked に入らず blocked.skipped
 })
 
 test('notifyBlockedPrompt: 本文は整数と固定の文言だけ。多数の番号は件数 + 先頭に切る', () => {
-  const p = D.notifyBlockedPrompt(7, { outOfTree: [11, 12], skippedLabel: [3], waitingOn: [99] })
-  assert.ok(p.includes("gh issue comment 7 --body \"$(cat <<'NBEOF'"))
+  const p = D.notifyBlockedPrompt(7, { outOfTree: [11, 12], skippedLabel: [3], waitingOn: [99] }, [], 'o/r')
+  assert.ok(p.includes("gh issue comment 7 -R o/r --body \"$(cat <<'NBEOF'"))
   assert.ok(p.includes('- ツリー外の前提で待機中: #11, #12'))
   assert.ok(p.includes('- 対象外ラベルで待機中: #3'))
   assert.ok(p.includes('- 待たれている前提: #99'))
-  const many = D.notifyBlockedPrompt(7, { outOfTree: [], skippedLabel: Array.from({ length: 100 }, (_, k) => k + 2), waitingOn: [] })
+  const many = D.notifyBlockedPrompt(7, { outOfTree: [], skippedLabel: Array.from({ length: 100 }, (_, k) => k + 2), waitingOn: [] }, [], 'o/r')
   assert.ok(many.includes('100 件（先頭 30 件: #2, #3'))
   assert.ok(!many.includes('ツリー外の前提で待機中'), '空の行は出さない')
-  assert.throws(() => D.notifyBlockedPrompt(7, { outOfTree: ['1; rm -rf /'], skippedLabel: [], waitingOn: [] }))
-  assert.throws(() => D.notifyBlockedPrompt('7; x', { outOfTree: [], skippedLabel: [], waitingOn: [] }))
+  assert.throws(() => D.notifyBlockedPrompt(7, { outOfTree: ['1; rm -rf /'], skippedLabel: [], waitingOn: [] }, [], 'o/r'))
+  assert.throws(() => D.notifyBlockedPrompt('7; x', { outOfTree: [], skippedLabel: [], waitingOn: [] }, [], 'o/r'))
 })
 
 // --- 起動時の検証（agent を呼ぶ前に止まる） ---
@@ -442,7 +442,7 @@ test('notifyBlocked: 待ちがあれば、ルート issue へのコメントが 
   const notify = calls.filter((c) => c.opts.label === 'notify-blocked')
   assert.equal(notify.length, 1)
   const p = notify[0].prompt
-  assert.ok(p.includes("gh issue comment 1 --body \"$(cat <<'NBEOF'"))
+  assert.ok(p.includes("gh issue comment 1 -R o/r --body \"$(cat <<'NBEOF'"))
   assert.ok(p.includes('- 対象外ラベルで待機中: #2'))
   assert.ok(!p.includes('INJECT-TITLE') && !p.includes('owner:human'), '外部由来の文字列（タイトル・ラベル名）が本文に入った')
   assert.deepEqual(result.blockedWaiting, { outOfTree: [], skippedLabel: [2], humanResult: [], waitingOn: [] })
@@ -627,7 +627,7 @@ test('起動行の --repo は呼び出し側が渡すリポジトリ（args.repo
   // ノード番号の集合は repo の次の固定位置（Issue #807）
   assert.equal(D.repoScanInputSha256('skip-labels', 'Fandhe-AI/tree', ['3,4', 'a']), D.sha256Hex('repo-scan\nskip-labels\nFandhe-AI/tree\n3,4\na'))
   // 通知コメントは args.repo だけに束縛する（ツリーの repo へは広げない）
-  assert.ok(D.notifyBlockedPrompt(7, { outOfTree: [1], skippedLabel: [], waitingOn: [] }).includes('gh issue comment 7 --body'))
+  assert.ok(D.notifyBlockedPrompt(7, { outOfTree: [1], skippedLabel: [], waitingOn: [] }, [], 'o/r').includes('gh issue comment 7 -R o/r --body'))
 })
 
 // --- 存在しないラベル（typo・未作成）は fail-closed にせず警告と absent で知らせる ---

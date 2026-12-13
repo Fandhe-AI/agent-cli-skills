@@ -696,11 +696,11 @@ test('観測の入力: コマンドは --optin-cmd の単一引用符つきで�
 })
 
 test('mergeExecutePrompt に optin 関連文字列と --json body が含まれない（分離契約の非退行。expectedHeadSha 指定時も同様）', () => {
-  const p1 = mergeExecutePrompt(item, impl, false, [])
+  const p1 = mergeExecutePrompt(item, impl, false, [], '', '', 'o/r')
   assert.doesNotMatch(p1, /optin/i)
   assert.doesNotMatch(p1, /--json body/)
   // PR #503 3 巡目 codex P1: 期待 HEAD sha（TOCTOU 対策）を渡しても分離契約は退行しない。
-  const p2 = mergeExecutePrompt(item, impl, true, [], SHA_A)
+  const p2 = mergeExecutePrompt(item, impl, true, [], SHA_A, '', 'o/r')
   assert.doesNotMatch(p2, /optin/i)
   assert.doesNotMatch(p2, /--json body/)
   assert.match(p2, new RegExp(SHA_A))
@@ -708,8 +708,8 @@ test('mergeExecutePrompt に optin 関連文字列と --json body が含まれ�
 })
 
 test('mergeExecutePrompt: expectedHeadSha 省略時は一致チェック文言を含まない（既存 R3 契約）', () => {
-  const withDefault = mergeExecutePrompt(item, impl, true, [])
-  const withEmpty = mergeExecutePrompt(item, impl, true, [], '')
+  const withDefault = mergeExecutePrompt(item, impl, true, [], '', '', 'o/r')
+  const withEmpty = mergeExecutePrompt(item, impl, true, [], '', '', 'o/r')
   assert.equal(withDefault, withEmpty)
 })
 
@@ -1120,7 +1120,7 @@ test('駆動部: runMergeLoop の lastFixOptin 初期値は initialFixOptin を�
 })
 
 test('駆動部: merge-exec 呼び出しに optinGateHeadSha（TOCTOU 対策の期待 HEAD sha）が渡される（PR #503 3 巡目 codex P1）', () => {
-  assert.match(driverPart, /mergeExecutePrompt\(item, impl, allowMerge, externalCheckEntries, optinGateHeadSha, gateNonce\)/)
+  assert.match(driverPart, /mergeExecutePrompt\(item, impl, allowMerge, externalCheckEntries, optinGateHeadSha, gateNonce, scanRepo\)/)
   assert.match(driverPart, /optinGateHeadSha = sanitizeSha\(optinVerify\?\.headRefOid\)/)
 })
 

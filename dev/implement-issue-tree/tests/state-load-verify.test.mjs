@@ -507,14 +507,14 @@ test('検証プロンプトは state.sh verify の固定コマンドだけを実
 })
 
 test('mergeVerifyPrompt は headRefName・baseRefName・closingIssuesReferences を取得させる', () => {
-  const p = mergeVerifyPrompt({ number: 365 }, { prNumber: 1371 })
-  assert.ok(p.includes('gh pr view 1371 --json state,headRefOid,mergeCommit,headRefName,baseRefName,closingIssuesReferences,isCrossRepository'))
+  const p = mergeVerifyPrompt({ number: 365 }, { prNumber: 1371 }, 'o/r')
+  assert.ok(p.includes('gh pr view 1371 --repo o/r --json state,headRefOid,mergeCommit,headRefName,baseRefName,closingIssuesReferences,isCrossRepository'))
   assert.ok(p.includes('closingIssues'))
   assert.match(p, /返却: state \/ headRefOid \/ mergeCommitOid \/ headRefName \/ baseRefName \//)
 })
 
 test('monitorPrompt 手順 1 は PR 照合不一致で MERGED でも ready にせず blocked / unbound を返させる', () => {
-  const p = expandPromptCall(monitorPrompt({ number: 365 }, { prNumber: 1366, branch: 'feat/365-bar' }, [], true, false)).text
+  const p = expandPromptCall(monitorPrompt({ number: 365 }, { prNumber: 1366, branch: 'feat/365-bar' }, [], true, false, false, '', '', 'o/r')).text
   // #603 第 2 弾: 手順 1 の gh pr view は observe-pr.sh --mode pr へ移った（取得項目 headRefName・baseRefName・
   // closingIssuesReferences・isCrossRepository の照合は observe-pr.test.mjs の 'pr:' テスト群が bound として固定する）
   const step1 = p.slice(p.indexOf('\n1. ') + 1, p.indexOf('\n1c. '))
@@ -531,7 +531,7 @@ test('monitorPrompt 手順 1 は PR 照合不一致で MERGED でも ready に�
 
 test('mergeExecutePrompt 手順 1 は PR 照合不一致で close せず wrong-target を返させ、MERGED 分岐より先に置く', () => {
   for (const allowMerge of [false, true]) {
-    const p = mergeExecutePrompt({ number: 365 }, { prNumber: 1366, branch: 'feat/365-bar' }, allowMerge, [])
+    const p = mergeExecutePrompt({ number: 365 }, { prNumber: 1366, branch: 'feat/365-bar' }, allowMerge, [], '', '', 'o/r')
     const bindIdx = p.indexOf('イシューを close せず merged: false / reason: wrong-target を返す')
     const mergedIdx = p.indexOf('state が MERGED: マージ済み')
     assert.ok(bindIdx > 0, `allowMerge=${allowMerge}: PR 照合の分岐がない`)
@@ -565,6 +565,7 @@ async function runResumeGuard({ number = 365, saved, active = true, bind = '' })
   const ctx = { failures: [], stateWrites: [], bindCalls: [], savedItems, unverifiedIssues }
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
   const fn = new AsyncFunction('item', 'saved', 'ctx', [
+    "const scanRepo = 'o/r'",
     'const recordFailure = (f) => ctx.failures.push(f)',
     'const updateState = async (...a) => { ctx.stateWrites.push(a); return true }',
     "const branchMatchesIssue = (b, n) => new RegExp(`^[a-z]+/${n}-`).test(b)",
@@ -585,7 +586,7 @@ test('runImplement: 再開前の PR 照合が不一致・取得失敗なら状�
   for (const bind of ['PR not found', 'headRefName feat/359-foo']) {
     const r = await runResumeGuard({ saved, bind })
     assert.equal(r.ret, false, bind)
-    assert.deepEqual(r.bindCalls, [[{ number: 365 }, 1366, 'feat/365-bar']])
+    assert.deepEqual(r.bindCalls, [[{ number: 365 }, 1366, 'feat/365-bar', 'o/r']])
     assert.equal(r.stateWrites.length, 0, '照合失敗で状態ファイルを書き換えてはならない')
     assert.equal(r.failures.length, 1)
     assert.equal(r.failures[0].status, 'blocked')
@@ -630,7 +631,7 @@ test('駆動部: runImplement の照合ガードは再開判定・Recover より
   const writes = body.split('savedItems[String(item.number)] = ').length - 1
   assert.equal(writes, 1)
   const promote = body.indexOf('savedItems[String(item.number)] = saved')
-  assert.ok(promote > body.indexOf('const why = await checkPrBinding(item, saved.unverifiedPr, saved.branch)'))
+  assert.ok(promote > body.indexOf('const why = await checkPrBinding(item, saved.unverifiedPr, saved.branch, scanRepo)'))
   assert.doesNotMatch(body, /dropForeignBranchEntry/)
 })
 
@@ -642,7 +643,7 @@ test('runImplement: unverifiedPr だけを残した項目は照合が成立す�
   assert.equal(r.saved.pr, 1380)
   assert.equal(r.savedItems['365'].pr, 1380)
   // 照合は 1 回だけ（昇格後の再開前照合を重ねない）
-  assert.deepEqual(r.bindCalls, [[{ number: 365 }, 1380, 'feat/365-bar']])
+  assert.deepEqual(r.bindCalls, [[{ number: 365 }, 1380, 'feat/365-bar', 'o/r']])
   assert.equal(r.stateWrites.length, 0, '昇格の永続化は再開時の状態同期書き込みが担う')
   assert.equal(r.failures.length, 0)
 })
@@ -718,7 +719,7 @@ test('駆動部: opt-in 前の MERGED 確認で PR 照合が不一致なら stat
 test('駆動部: 新規 PR は pr-create 直後・Merge ループ投入前に PR 照合し、不一致なら blocked で終端する', () => {
   const created = driverPart.indexOf('impl = { ...impl, prNumber: prCreateResult.prNumber }')
   const save = driverPart.indexOf("const unverifiedPatch = { status: 'blocked', pr: 0, unverifiedPr: impl.prNumber, branch: impl.branch }", created)
-  const check = driverPart.indexOf('const newPrBindIssue = await checkPrBinding(item, impl.prNumber, impl.branch)')
+  const check = driverPart.indexOf('const newPrBindIssue = await checkPrBinding(item, impl.prNumber, impl.branch, scanRepo)')
   const known = driverPart.indexOf('knownPrByIssue.set(item.number, impl.prNumber)', created)
   const loop = driverPart.indexOf('runMergeLoop(item, impl', created)
   // 照合より先に未照合の番号を unverifiedPr として保存する（照合中のクラッシュで番号を失わない。レビュー指摘）
@@ -748,15 +749,15 @@ test('checkPrBinding: 例外・未返却・fork の PR は問題ありを返し�
   const calls = []
   globalThis.log = () => {}
   globalThis.agent = async (_prompt, opts) => { calls.push(opts.label); throw new Error('boom') }
-  assert.equal(await checkPrBinding({ number: 365 }, 1371, 'feat/365-bar'), 'PR not found')
+  assert.equal(await checkPrBinding({ number: 365 }, 1371, 'feat/365-bar', 'o/r'), 'PR not found')
   globalThis.agent = async () => ({ state: 'OPEN', isCrossRepository: true, baseRefName: 'main', headRefName: 'feat/365-bar', closingIssues: [] })
-  assert.equal(await checkPrBinding({ number: 365 }, 1371, 'feat/365-bar'), 'cross-repository')
+  assert.equal(await checkPrBinding({ number: 365 }, 1371, 'feat/365-bar', 'o/r'), 'cross-repository')
   globalThis.agent = async (prompt, opts) => {
     calls.push(opts.label)
-    assert.ok(prompt.includes('gh pr view 1371 --json'))
+    assert.ok(prompt.includes('gh pr view 1371 --repo o/r --json'))
     return { state: 'OPEN', isCrossRepository: false, baseRefName: 'main', headRefName: 'feat/365-bar', closingIssues: [365] }
   }
-  assert.equal(await checkPrBinding({ number: 365 }, 1371, 'feat/365-bar'), '')
+  assert.equal(await checkPrBinding({ number: 365 }, 1371, 'feat/365-bar', 'o/r'), '')
   assert.deepEqual(calls, ['pr-bind:#365', 'pr-bind:#365'])
 })
 
@@ -839,13 +840,14 @@ test('駆動部: state:load-verify の isValid は isValidStateVerifyResult を�
 // pr-create 直後の PR 照合失敗ブロックを切り出して実行する（Codex P1: unverifiedPr 保存の成否確認）。
 async function runNewPrBindFailure(writeResults, bind = 'PR not found') {
   const from = driverPart.indexOf('    const unverifiedPatch = { status: ')
-  const bindAt = driverPart.indexOf('    const newPrBindIssue = await checkPrBinding(item, impl.prNumber, impl.branch)', from)
+  const bindAt = driverPart.indexOf('    const newPrBindIssue = await checkPrBinding(item, impl.prNumber, impl.branch, scanRepo)', from)
   const to = driverPart.indexOf('\n    }\n', bindAt) + 6
   assert.ok(from > 0 && bindAt > from && to > bindAt)
   const ctx = { writes: [], failures: [], unverifiedIssues: new Set(), bindCalls: 0 }
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
   const fn = new AsyncFunction('item', 'impl', 'ctx', [
     'const { unverifiedIssues } = ctx',
+    "const scanRepo = 'o/r'",
     `const checkPrBinding = async () => { ctx.bindCalls++; return ${JSON.stringify(bind)} }`,
     'const sanitize = (x) => x',
     'const log = () => {}',
@@ -983,7 +985,7 @@ test('駆動部: monitor の PR 照合不成立（blockedReason: unbound）は�
 // "unrecoverable" だけを挙げていると、monitor はそちらに従って unbound を返さず、ホスト側の
 // unbound 経路（状態を書き換えない state-unverified の blocked）が動かない。
 test('monitorPrompt: blockedReason の値を列挙する文面（手順 7・返却）は "unbound" を手順 1 の照合不成立に限って明示する', () => {
-  const p = expandPromptCall(monitorPrompt({ number: 365 }, { prNumber: 1366, branch: 'feat/365-bar' }, [], true, false)).text
+  const p = expandPromptCall(monitorPrompt({ number: 365 }, { prNumber: 1366, branch: 'feat/365-bar' }, [], true, false, false, '', '', 'o/r')).text
   const lines = p.split('\n')
   const step7 = lines.find((l) => l.startsWith('7. '))
   const ret = lines.find((l) => l.startsWith('返却: '))
@@ -1056,7 +1058,7 @@ test('prBindingProblem: 各項目の取得失敗値（プロンプトが指示�
 })
 
 test('mergeVerifyPrompt: 4 項目の取得・返却と各失敗値を明示し、スキーマの description と一致する', () => {
-  const p = mergeVerifyPrompt({ number: 365 }, { prNumber: 1366 })
+  const p = mergeVerifyPrompt({ number: 365 }, { prNumber: 1366 }, 'o/r')
   const ret = p.split('\n').find((l) => l.startsWith('返却: '))
   assert.ok(ret, '返却行が見つからない')
   for (const f of MERGE_VERIFY_SCHEMA.required) assert.ok(ret.includes(f), `返却に ${f} がない`)

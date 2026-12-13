@@ -15,7 +15,7 @@ const monitorMd = readFileSync(join(PROMPTS_DIR, 'monitor.md'), 'utf8')
 const item = { number: 42, title: 'サンプル' }
 const NONCE = 'zq9x1'
 const PREV = 'abcdef0123456789abcdef0123456789abcdef01'
-const mp = (impl, apps, conf, cma, fr = false, prev = '', nonce = NONCE) => H.monitorPrompt(item, impl, apps, conf, cma, fr, prev, nonce)
+const mp = (impl, apps, conf, cma, fr = false, prev = '', nonce = NONCE) => H.monitorPrompt(item, impl, apps, conf, cma, fr, prev, nonce, 'o/r')
 const good = { prNumber: 7, branch: 'feat/42-x' }
 const bad = { prNumber: 7, branch: 'bad branch;' }
 const placeholders = new Set([...monitorMd.matchAll(/\{\{([a-z][a-zA-Z0-9]*)\}\}/g)].map((m) => m[1]))

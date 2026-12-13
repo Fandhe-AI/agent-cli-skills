@@ -103,7 +103,7 @@ const keyForLabel = (label) => `issues_${uriEncode(label).replace(/%/g, '=')}`
  * @param {{ prs?: any, checkRuns?: Record<string, any>, labels?: any, issues?: Record<string, any> }} routes
  *   prs = pr list の応答（[{headRefOid}] など）、checkRuns = sha → 応答、labels = ラベル一覧の応答、issues = ラベル名 → 応答
  */
-export function makeGhRepoScanStub({ prs, checkRuns = {}, labels, rateLimit, issues = {}, repoView = { owner: { login: 'o' }, name: 'r' } } = {}) {
+export function makeGhRepoScanStub({ prs, checkRuns = {}, labels, rateLimit, issues = {}, repoView = { owner: { login: 'o' }, name: 'r', nameWithOwner: 'o/r' } } = {}) {
   const dir = trackTmp(mkdtempSync(join(tmpdir(), 'iit-gh-scan-')))
   const bin = join(dir, 'bin')
   mkdirSync(bin)

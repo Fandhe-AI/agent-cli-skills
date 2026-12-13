@@ -120,7 +120,7 @@ test('(f) Tree 取得プロンプトは fetch-tree.sh を launcher 経由で 1 �
 })
 
 test('(g) クローズ検証プロンプトは直下だけでなく子孫を再帰確認する', () => {
-  const p = expandPromptCall(closePrompt({ number: 10, title: 'parent' })).text
+  const p = expandPromptCall(closePrompt({ number: 10, title: 'parent' }, 'o/r')).text
   assert.match(p, /再帰的に辿り/)
   assert.match(p, /孫・ひ孫以下を最下層まで/)
   assert.match(p, /sub_issues_summary\.total/)

@@ -13,7 +13,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { stripMetaExport } from './workflow-script-contract.mjs'
 import { trackTmp } from './tmp-track.mjs'
-import { externalChecksReply, hashPrecheckReply, rateLimitReply, humanResultReply, skipLabelsReply, stateVerifyReply, wrapSkipLabelsReply, wrapTreeReply, toFetchForm } from './signed-output.mjs'
+import { cwdRepoReply, externalChecksReply, hashPrecheckReply, rateLimitReply, humanResultReply, skipLabelsReply, stateVerifyReply, wrapSkipLabelsReply, wrapTreeReply, toFetchForm } from './signed-output.mjs'
 import { requestedNumbersOf } from './declared-deps-prompt.mjs'
 import { embedPromptHashes } from '../../scripts/build-workflow.mjs'
 import { expandPromptCall, withPromptToken, PROMPTS_DIR } from './prompt-expand.mjs'
@@ -80,6 +80,7 @@ export function makeDefaultReply({ args, nodes }) {
     if (label === 'state:load-verify') return stateVerifyReply(prompt, { fileExists: false, hashes: {}, keysSha256: '', keysCount: 0, highWaterBytes: 0, highWaterVersion: 0 })
     if (label === 'plan:issue-tree') return toFetchForm(wrapTreeReply(prompt, { nodes: structuredClone(nodes) }))
     if (label === 'detect:external-checks') return externalChecksReply(prompt)
+    if (label === 'detect:cwd-repo') return cwdRepoReply(prompt)
     if (label.startsWith('plan:declared-deps')) {
             return { entries: requestedNumbersOf(prompt).map((x) => ({ number: x, deps: [], sig: declaredDepsChecksum(x, []) })) }
     }

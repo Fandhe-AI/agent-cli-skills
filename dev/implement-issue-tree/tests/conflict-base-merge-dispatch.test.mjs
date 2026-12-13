@@ -327,7 +327,7 @@ test('baseMergePrompt: PR 番号が正の整数でない・ブランチ名が不
 // ---------------------------------------------------------------------------
 
 test('monitorPrompt: 手順 1c の CONFLICTING 経路は state: conflicting を返す', () => {
-  const prompt = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
+  const prompt = expandPromptCall(monitorPrompt(item, impl, [], true, true, false, '', '', 'o/r')).text
   const idx1c = prompt.indexOf('1c. state が OPEN の場合のみ判定する')
   assert.ok(idx1c >= 0, '手順 1c の記述が見つからない')
   const idx2 = prompt.indexOf('2. gh pr checks', idx1c)
