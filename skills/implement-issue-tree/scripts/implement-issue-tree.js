@@ -2437,15 +2437,17 @@ Zs,
 }
 
 
-function X_(a){
+function X_(a,b){
 Ix(a,'rootAncestorsPrompt root')
-let b='number'
-for(let i=0;i<CV;i++)b=`number parent{${b}}`
+if(!gk(b))throw new Error('rootAncestorsPrompt repo は owner/repo 形式で指定すること')
+const[c,d]=b.split('/')
+let e='number'
+for(let i=0;i<CV;i++)e=`number parent{${e}}`
 return[
 'イシューの親チェーン（sub-issues の祖先）を機械取得するタスク（判断・補完はしない）。',
 fy,
 '次のコマンドを 1 回だけそのまま実行する:',
-`gh api graphql -F owner='{owner}' -F name='{repo}' -F n=${a} -f query='query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issue(number:$n){${b}}}}' --jq '[.data.repository.issue | recurse(.parent // empty) | {number: .number, parent: (if has("parent") then (.parent.number // 0) else -1 end)}]'`,
+`gh api graphql -f owner='${c}' -f name='${d}' -F n=${a} -f query='query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issue(number:$n){${e}}}}' --jq '[.data.repository.issue | recurse(.parent // empty) | {number: .number, parent: (if has("parent") then (.parent.number // 0) else -1 end)}]'`,
 '終了コード 0 なら fetched: true・chain に出力の配列をそのまま転記する（要素の順序・number・parent を出力どおりに写す。parent が -1 はこのコマンドの掘り下げ段数が尽きて親の有無を確認できなかったことを示す機械的な値であり、推測で 0 や具体的な番号に置き換えない）。非 0 なら fetched: false・chain: [] を返す。',
 ].join('\n')
 }
@@ -7097,7 +7099,7 @@ let b=new Set()
 for(let c=1;c<=FL;c++){
 let d=null
 try{
-d=MO(await agent(X_(a),{label:`plan:root-ancestors-${c}`,phase:'Tree',model:'haiku',effort:'low',schema:hv}),a)
+d=MO(await agent(X_(a,Km),{label:`plan:root-ancestors-${c}`,phase:'Tree',model:'haiku',effort:'low',schema:hv}),a)
 }catch(e){
 log(`⚠️ ルートの祖先チェーン取得（ラウンド ${c}）が失敗した: ${As(e)}`)
 }

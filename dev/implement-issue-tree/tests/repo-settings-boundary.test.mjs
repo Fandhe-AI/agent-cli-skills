@@ -109,7 +109,7 @@ const prompts = {
   externalChecksPrompt: () => m.externalChecksPrompt('n'),
   skipLabelsPrompt: () => m.skipLabelsPrompt(['a'], 'n'),
   outOfTreeStatePrompt: () => m.outOfTreeStatePrompt([7], 'o/r'),
-  rootAncestorsPrompt: () => m.rootAncestorsPrompt(4),
+  rootAncestorsPrompt: () => m.rootAncestorsPrompt(4, 'o/r'),
 }
 for (const [name, build] of Object.entries(prompts)) {
   test(`${name}: 組み立てたプロンプトがリポジトリ設定の変更禁止を含む`, () => {
