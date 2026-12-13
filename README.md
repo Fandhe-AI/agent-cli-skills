@@ -1,6 +1,6 @@
 # Agent CLI Skills
 
-Claude Code・Codex・OpenCode 向けの CLI ワークフロースキル集です。コミット作成、PR 作成、Issue 管理、コードレビューなど、日常的な開発ワークフローを Conventional Commits 準拠で自動化します。
+Claude Code・Codex・OpenCode・Hermes Agent・Gemini CLI・Muse Code 向けの CLI ワークフロースキル集です。コミット作成、PR 作成、Issue 管理、コードレビューなど、日常的な開発ワークフローを Conventional Commits 準拠で自動化します。
 
 インストールには [vercel-labs/skills](https://github.com/vercel-labs/skills) CLI を使用します。
 
@@ -20,11 +20,11 @@ npx skills add Fandhe-AI/agent-cli-skills --skill create-commit --skill create-p
 npx skills add Fandhe-AI/agent-cli-skills --all
 ```
 
-デフォルトではシンボリックリンクとして `.claude/skills/`（Claude Code 向け）に追加されます。Codex・OpenCode 向けの配置は次節を参照してください。`--copy` でファイルコピー、`-g` でグローバル (`~/.claude/skills/`) にインストールできます。
+デフォルトではシンボリックリンクとして `.claude/skills/`（Claude Code 向け）に追加されます。Codex・OpenCode・Hermes Agent・Gemini CLI・Muse Code 向けの配置は次節を参照してください。`--copy` でファイルコピー、`-g` でグローバル (`~/.claude/skills/`) にインストールできます。
 
-## Claude Code・Codex・OpenCode での使い方
+## Claude Code・Codex・OpenCode・Hermes Agent・Gemini CLI・Muse Code での使い方
 
-スキルは 3 ツールのどれで読んでも同じ手順で動くように書いている（規約は [tool-neutral-skills.md](./.claude/rules/tool-neutral-skills.md)）。違うのは配置場所・起動の仕方・引数の渡し方・承認の書き方だけである。ただし同梱スクリプトを使うスキルのうち、規約の正規形へ移行済みのものは、読み込んだ SKILL.md があるディレクトリ（SKILL.md ファイル自体ではなくその親ディレクトリ）の絶対パス（`SKILL_DIR`）を、ツールが読み込んだスキルに紐付けて提示する情報から取得できることが前提になる。Codex は取得できる。Claude Code はプロジェクト領域では起動結果のベースディレクトリで確かめた。ユーザー領域（`-g`）は実機で未確認で、場所を確かめられない場合は同梱スクリプトを使う Step の前で止まる。OpenCode は取得元が未検証のため、絶対パスが出ていれば使い、出ていなければ推測せず、同梱スクリプトを実行する Step の前で停止して報告する（移行前のスキルには適用しない）。
+スキルは 6 ツール（Claude Code・Codex・OpenCode・Hermes Agent・Gemini CLI・Muse Code）のどれで読んでも同じ手順で動くように書いている（規約は [tool-neutral-skills.md](./.claude/rules/tool-neutral-skills.md)）。違うのは配置場所・起動の仕方・引数の渡し方・承認の書き方だけである。ただし同梱スクリプトを使うスキルのうち、規約の正規形へ移行済みのものは、読み込んだ SKILL.md があるディレクトリ（SKILL.md ファイル自体ではなくその親ディレクトリ）の絶対パス（`SKILL_DIR`）を、ツールが読み込んだスキルに紐付けて提示する情報から取得できることが前提になる。Codex は取得できる。Claude Code はプロジェクト領域では起動結果のベースディレクトリで確かめた。ユーザー領域（`-g`）は実機で未確認で、場所を確かめられない場合は同梱スクリプトを使う Step の前で止まる。OpenCode・Hermes Agent・Gemini CLI・Muse Code は取得元が未検証のため、絶対パスが出ていれば使い、出ていなければ推測せず、同梱スクリプトを実行する Step の前で停止して報告する（移行前のスキルには適用しない）。
 
 | 項目 | Claude Code | Codex | OpenCode |
 |------|-------------|-------|----------|
@@ -77,6 +77,26 @@ claude -p '/create-commit staged の変更を、確認なしでコミットま�
 `implement-issue-tree` は Codex ではスキルから直接ではなく同梱のランナーで動かす（OpenCode は未対応）。起動方法と制約は [runners.md](./skills/implement-issue-tree/references/runners.md) を参照。
 
 Codex の既定 sandbox は `.git`・`.agents`・`.codex` を読み取り専用にする。`codex exec` では昇格の要求が出ないため、`.git` に書くスキルは上の permissions で実行する。サブエージェントへ委譲するスキルは、Codex では `--ephemeral` を付けると委譲せず自分で実行する。
+
+### Hermes Agent・Gemini CLI・Muse Code での使い方
+
+`-a codex` で `.agents/skills` に入れれば、Codex・OpenCode に加えて Gemini CLI・Hermes Agent・Muse Code も同じ場所から読む。専用のセットアップスキル（init / update 系）は Claude Code・Codex・OpenCode にだけ用意しており、Hermes Agent・Gemini CLI・Muse Code 用は作らない。
+
+```bash
+# 1 回で Codex・OpenCode・Gemini CLI・Hermes Agent・Muse Code に入れる（project の .agents/skills）
+npx skills add Fandhe-AI/agent-cli-skills --skill create-commit -a codex -y
+```
+
+| ツール | 導入後に必要なこと | 根拠 |
+|--------|--------------------|------|
+| Gemini CLI | フォルダを trust する（未 trust だと project のスキルは 0 件）。AGENTS.md を読ませるなら設定の `context.fileName` に `["AGENTS.md","GEMINI.md"]` を置く。`gemini skills list` で確認する | trust と一覧は実測（0.41.2）。`context.fileName` は docs |
+| Hermes Agent | `hermes skills trust` を実行する（実行前は 0 件）。`-a hermes-agent`（`.hermes/skills`）と併用しない。同名が両方にあると警告なしで両方とも一覧から消える | 実測（v1.0.3） |
+| Muse Code | project のスキルは workspace を trust したときだけ読まれる。skills CLI に agent ID が無いので `-a codex` で入れる。`.claude/skills` も走査するため同名を両方に置くと重複し得る。`muse skills list` で確認する | docs のみ（未導入・未実測） |
+
+- global に入れるとき、`-a codex -g` の `~/.agents/skills` は Codex・Gemini CLI・Muse Code が読む（出典は skills CLI と各ツールの docs で、実測ではない）。Hermes Agent は `-a hermes-agent -g`（`~/.hermes/skills`）で入れる。
+- 引数は Hermes Agent・Gemini CLI・Muse Code とも `$ARGUMENTS` 置換に頼れない。起動時の依頼文として渡す（Gemini・Muse は docs に引数置換の記述が無く、いずれも未実測）。
+- 指示ファイルは Hermes が `.hermes.md` > `AGENTS.override.md` > `AGENTS.md` > `CLAUDE.md`、Gemini が `GEMINI.md`、Muse が `AGENTS.md` / `CLAUDE.md` 等（いずれも docs）。
+- 非対話での実行例は実測していないので載せない。スキルの起動の書き方・承認・sandbox の挙動も Hermes Agent・Gemini CLI・Muse Code では未確認である。規約と実測・docs の区別は [tool-neutral-skills.md](./.claude/rules/tool-neutral-skills.md) を参照。
 
 ## リポジトリ構成
 
