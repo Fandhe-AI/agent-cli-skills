@@ -533,7 +533,7 @@ check-runs・commit statuses・reviews は、observe-pr.sh と同じ読み取り
 - 引用できない保護パス（`isWorktreeQuotable` を通らない値）は `--exclude` に渡せない。ホスト側の選定では除外しているが、スクリプト側の実体のパスでの照合には載らない。
 - 別ホストと共有する worktree は想定しない（pid 判定の前提と同じ）。
 
-**削除しないもの（容量は回収されない）**: HEAD がマージ済み head と違うもの（前のラウンドの review・base 取り込みの後の review・base 取り込みを挟んだ pr-create。`retained-head-mismatch`）、`retained-dirty`・`retained-submodule`・`retained-locked`、`autoMerge: false` の経路、前のランの分、`fix-terminal`・`base-merge`。これらは残置の件数・バイトに数え続ける（fail-closed）。
+**削除しないもの（容量は回収されない）**: HEAD がマージ済み head と違うもの（前のラウンドの review・base 取り込みの前の review・base 取り込みを挟んだ pr-create。`retained-head-mismatch`）、`retained-dirty`・`retained-submodule`・`retained-locked`、`autoMerge: false` の経路、前のランの分、`fix-terminal`・`base-merge`。これらは残置の件数・バイトに数え続ける（fail-closed）。
 
 ### 静的ガード
 

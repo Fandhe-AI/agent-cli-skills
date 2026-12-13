@@ -206,7 +206,7 @@ Recover の機械的な部分 — 対象ブランチの解決・WIP commit（フ
 - **見送り**: 状態ファイルの内容照合が全件成立していない（ほかのイシューの worktree を判別できない）、エージェント呼び出しの予算に余裕がない、パスを引用できない（`(検証不可:` の記録・空パス）ときは削除を試みない。
 - **保持・結果なし・例外は非致命**: イシューの状態と結果は変えず、台帳に残して警告ログを出す。`updateState` の `cleanupWorktree` を経由しないので、最終スイープ（`sweepClosedWorktrees`）の削除対象にも入らない。
 
-**手動で消すものが残る場合**: 次は消えずに残る。前のラウンドの review・base 取り込みの後の review・base 取り込みを挟んだ pr-create（HEAD がマージ済み head と違い `retained-head-mismatch`）、汚れ・初期化済み submodule・生きている lock があるもの（`retained-dirty`・`retained-submodule`・`retained-locked`）、上の「走らない」経路で残ったもの、`fix-terminal`・`base-merge`、前のランのもの。これらはラン終了時のログ一覧と返却値 `ephemeralWorktrees`（`removed` の印が無い使い捨て）に載るので、中身を確かめてから `git worktree remove -- <パス>` で手動削除する。
+**手動で消すものが残る場合**: 次は消えずに残る。前のラウンドの review・base 取り込みの前の review・base 取り込みを挟んだ pr-create（HEAD がマージ済み head と違い `retained-head-mismatch`）、汚れ・初期化済み submodule・生きている lock があるもの（`retained-dirty`・`retained-submodule`・`retained-locked`）、上の「走らない」経路で残ったもの、`fix-terminal`・`base-merge`、前のランのもの。これらはラン終了時のログ一覧と返却値 `ephemeralWorktrees`（`removed` の印が無い使い捨て）に載るので、中身を確かめてから `git worktree remove -- <パス>` で手動削除する。
 
 今回の方式は、下の不採用案（nonce 案）とは別物である。自己申告のパスに所持証明を求めない代わりに、ホストが観測したマージ済み head との一致・detached・汚れなし・保護パスの除外を、削除と同じプロセスで確かめる。
 
