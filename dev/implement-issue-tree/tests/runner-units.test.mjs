@@ -143,7 +143,7 @@ const READ_COMMANDS = [
   'gh api repos/o/r/issues/7',
   "gh api graphql -F owner='{owner}' -F name='{repo}' -F n=7 -f query='query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issue(number:$n){number parent{number}}}}' --jq '.data'",
   "gh api graphql -F owner='{owner}' -F name='{repo}' -F n=12 -f query='query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){reviewThreads(first:100){nodes{id isResolved path comments(first:1){nodes{body url}}}}}}}'",
-  'gh pr view 12 --json state,headRefOid,mergeCommit',
+  'gh pr view 12 --repo o/r --json state,headRefOid,mergeCommit',
   'gh pr view 12 --json state,mergeable',
   'gh pr view 12 --json files',
   'gh pr checks 12',
@@ -566,10 +566,10 @@ test('mergePrNumberOf（MEDIUM-8）: src の実物の mergeExecutePrompt（allow
   const { mergeExecutePrompt } = await import(pathToFileURL(sliced).href)
   const entries = [{ app: 'example-app', contexts: ['Example Review'] }]
   for (const [pr, issue] of [[123, 42], [7, 7], [1, 999]]) {
-    assert.equal(mergePrNumberOf(mergeExecutePrompt({ number: issue }, { prNumber: pr }, true, entries, 'a'.repeat(40), 'n1')), pr, `PR ${pr}`)
-    assert.equal(mergePrNumberOf(mergeExecutePrompt({ number: issue }, { prNumber: pr }, false, [])), null, `PR ${pr}（回復専用）`)
+    assert.equal(mergePrNumberOf(mergeExecutePrompt({ number: issue }, { prNumber: pr }, true, entries, 'a'.repeat(40), 'n1', 'o/r')), pr, `PR ${pr}`)
+    assert.equal(mergePrNumberOf(mergeExecutePrompt({ number: issue }, { prNumber: pr }, false, [], '', '', 'o/r')), null, `PR ${pr}（回復専用）`)
     // 回復専用の全文は gh pr merge <N> を 1 つも含まない（agent-host が警告を出さない条件）。新規マージの全文は 1 種類
-    assert.equal(mergeNumberKinds(mergeExecutePrompt({ number: issue }, { prNumber: pr }, false, [])), 0, `PR ${pr}（回復専用の種類数）`)
-    assert.equal(mergeNumberKinds(mergeExecutePrompt({ number: issue }, { prNumber: pr }, true, entries, 'a'.repeat(40), 'n1')), 1, `PR ${pr}（種類数）`)
+    assert.equal(mergeNumberKinds(mergeExecutePrompt({ number: issue }, { prNumber: pr }, false, [], '', '', 'o/r')), 0, `PR ${pr}（回復専用の種類数）`)
+    assert.equal(mergeNumberKinds(mergeExecutePrompt({ number: issue }, { prNumber: pr }, true, entries, 'a'.repeat(40), 'n1', 'o/r')), 1, `PR ${pr}（種類数）`)
   }
 })

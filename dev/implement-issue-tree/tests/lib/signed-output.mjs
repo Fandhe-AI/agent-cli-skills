@@ -117,7 +117,7 @@ export function skipLabelsInputSha256(repo, numbers, labels) {
 
 // プロンプトの起動行 `... repo-scan.sh --mode M --nonce N [--repo R] [--numbers 1,2] [-- 'ラベル' ...]` を解釈する（単一引用符内の '\'' は ' に戻す）
 export function parseRepoScanCommand(prompt) {
-  const m = /repo-scan\.sh --mode (external-checks|skip-labels) --nonce (\S+?)(?: --repo (\S+?))?(?: --numbers ([0-9,]+))?(?: -- (.*))?$/m.exec(String(prompt))
+  const m = /repo-scan\.sh --mode (external-checks|skip-labels|cwd-repo) --nonce (\S+?)(?: --repo (\S+?))?(?: --numbers ([0-9,]+))?(?: -- (.*))?$/m.exec(String(prompt))
   if (m === null) throw new Error('プロンプトに repo-scan.sh の起動行が無い')
   const labels = []
   if (m[5] !== undefined) {
@@ -126,6 +126,12 @@ export function parseRepoScanCommand(prompt) {
     while ((t = re.exec(m[5])) !== null) labels.push(t[1].replace(/'\\''/g, "'"))
   }
   return { mode: m[1], nonce: m[2], repo: m[3] ?? '', numbers: m[4] ?? '', labels }
+}
+
+// カレントのリポジトリの照合（mode cwd-repo）の正直な応答。既定は一致
+export function cwdRepoReply(prompt, over = {}) {
+  const c = parseRepoScanCommand(prompt)
+  return makeEnvelope(c.nonce, { err: 0, inputSha256: repoScanInputSha256('cwd-repo', c.repo), match: 1, ...over })
 }
 
 // 外部チェック観測（mode external-checks）の正直な応答。payload の既定は apps なし・失敗なし

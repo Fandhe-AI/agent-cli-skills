@@ -130,7 +130,7 @@ test('#591: COMMON・MERGE_CONTEXT_COMMON・BASE_MERGE_CONTEXT_COMMON はいず�
 })
 
 test('#591: planPrompt は共通規則を含み、origin/<base> は git show / ls-tree / diff / log で読むよう明記する（base を直書きしない）', () => {
-  const out = expandPromptCall(planPrompt({ number: 591, title: 't' })).text
+  const out = expandPromptCall(planPrompt({ number: 591, title: 't' }, 'o/r')).text
   assert.ok(out.includes(TEMP_FILE_POLICY))
   assert.match(out, /git show origin\/develop:<path>/)
   assert.match(out, /git ls-tree/)
@@ -227,7 +227,7 @@ test('#591: 全 agent / runStateAgent 呼び出しのプロンプトに共通規
 })
 
 test('#591: plan:#N の起動は隔離しない（isolation 追加は worktree 作成コストと容量ゲートに影響する）', () => {
-  const idx = driverPart.indexOf('agent(planPrompt(item), {')
+  const idx = driverPart.indexOf('agent(planPrompt(item, scanRepo), {')
   assert.ok(idx >= 0)
   const block = driverPart.slice(idx, driverPart.indexOf('})', idx))
   assert.doesNotMatch(block, /isolation/)

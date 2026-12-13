@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { stripMetaExport } from './lib/workflow-script-contract.mjs'
-import { externalChecksReply, hashPrecheckReply, stateVerifyReply, wrapTreeReply } from './lib/signed-output.mjs'
+import { cwdRepoReply, externalChecksReply, hashPrecheckReply, stateVerifyReply, wrapTreeReply } from './lib/signed-output.mjs'
 import { requestedNumbersOf } from './lib/declared-deps-prompt.mjs'
 import { embedPromptHashes } from '../scripts/build-workflow.mjs'
 import { PROMPTS_DIR, promptFileToken, withPromptToken, expandPromptCall } from './lib/prompt-expand.mjs'
@@ -59,6 +59,7 @@ async function run(baseMergeReply, { monitorReply = () => ({ state: 'conflicting
     if (label === 'state:load-verify') return stateVerifyReply(prompt, { fileExists: false, hashes: {}, keysSha256: '', keysCount: 0, highWaterBytes: 0, highWaterVersion: 0 })
     if (label === 'plan:issue-tree') return wrapTreeReply(prompt, { nodes: structuredClone(nodes) })
     if (label === 'detect:external-checks') return externalChecksReply(prompt)
+    if (label === 'detect:cwd-repo') return cwdRepoReply(prompt)
     if (label.startsWith('plan:declared-deps')) {
       const nums = requestedNumbersOf(prompt)
       return { entries: nums.map((x) => ({ number: x, deps: [], sig: declaredDepsChecksum(x, []) })) }

@@ -180,15 +180,15 @@ test('parseExternalChecks: 形式不正はフォールバックせず throw す�
 
 test('mergeExecutePrompt: allowMerge=true かつ contexts 空の宣言が混入したら throw する（多層防御ガード）', () => {
   assert.throws(
-    () => mergeExecutePrompt(item, impl, true, [{ app: 'example-app', contexts: [] }]),
+    () => mergeExecutePrompt(item, impl, true, [{ app: 'example-app', contexts: [] }], '', '', 'o/r'),
     /externalChecksContextsConfirmed/,
   )
   // 回復専用経路（allowMerge=false）は新規マージを出力しないため、同じ入力でも throw しない。
-  assert.doesNotThrow(() => mergeExecutePrompt(item, impl, false, [{ app: 'example-app', contexts: [] }]))
+  assert.doesNotThrow(() => mergeExecutePrompt(item, impl, false, [{ app: 'example-app', contexts: [] }], '', '', 'o/r'))
 })
 
 test('mergeExecutePrompt: 回復専用経路（allowMerge=false）はマージ実行コマンド形も検証スクリプトの起動も含まない', () => {
-  const prompt = mergeExecutePrompt(item, impl, false, [])
+  const prompt = mergeExecutePrompt(item, impl, false, [], '', '', 'o/r')
   assert.ok(!prompt.includes(MERGE_COMMAND))
   assert.ok(!prompt.includes('--match-head-commit'))
   // G0（サーバー側強制の実測）は新規マージ経路専用の手順であり、回復専用経路には現れない。
@@ -202,7 +202,7 @@ test('mergeExecutePrompt: 回復専用経路（allowMerge=false）はマージ�
 // 判定の中身（bypass_actors・integration_id・client-only など）は merge-gate-unit.test.mjs / merge-gate.test.mjs が検査する。
 test('mergeExecutePrompt: 新規マージ経路（allowMerge=true）は検証スクリプトの起動とマージのコマンド形を含み、gh api / jq の検証手順を含まない', () => {
   const entries = [{ app: 'example-app', contexts: ['Example Review'] }]
-  const prompt = mergeExecutePrompt(item, impl, true, entries, '', 'noncex1')
+  const prompt = mergeExecutePrompt(item, impl, true, entries, '', 'noncex1', 'o/r')
   // 手順 3 のコマンド形（--match-head-commit による TOCTOU 防止付き squash merge）。
   assert.ok(prompt.includes(MERGE_COMMAND))
   // 手順 2 のスクリプト起動（run-verified.sh 経由・nonce・PR・base・外部チェックの宣言）。
@@ -221,9 +221,9 @@ test('mergeExecutePrompt: 新規マージ経路（allowMerge=true）は検証ス
 
 test('mergeExecutePrompt: 期待 HEAD sha（opt-in ゲートの確認値）は --expect-sha としてコマンドに束縛され、無ければ付かない', () => {
   const SHA = 'c'.repeat(40)
-  assert.ok(mergeExecutePrompt(item, impl, true, [], SHA, 'n1').includes(`--expect-sha ${SHA}`))
-  assert.ok(!mergeExecutePrompt(item, impl, true, [], '', 'n1').includes('--expect-sha'))
-  assert.throws(() => mergeExecutePrompt(item, impl, true, [], 'not-a-sha', 'n1'), /expect-sha/)
+  assert.ok(mergeExecutePrompt(item, impl, true, [], SHA, 'n1', 'o/r').includes(`--expect-sha ${SHA}`))
+  assert.ok(!mergeExecutePrompt(item, impl, true, [], '', 'n1', 'o/r').includes('--expect-sha'))
+  assert.throws(() => mergeExecutePrompt(item, impl, true, [], 'not-a-sha', 'n1', 'o/r'), /expect-sha/)
 })
 
 test('G0 は strict 適用を要件にしない（並列ランを止めるため意図的な非要件）', () => {
@@ -247,7 +247,7 @@ test('mergeExecutePrompt: 複数 App 宣言は --external の JSON 1 つにそ�
     { app: 'sonarqubecloud', contexts: ['SonarQubeCloud Code Analysis', "it's a 'quote' check"] },
     { app: 'my-check-app', contexts: ['my check'] },
   ]
-  const prompt = mergeExecutePrompt(item, impl, true, entries, '', 'n1')
+  const prompt = mergeExecutePrompt(item, impl, true, entries, '', 'n1', 'o/r')
   const line = prompt.split('\n').find((l) => l.includes('merge-gate.sh'))
   // シェルの単一引用符（' は '\'' に置換）を戻して JSON を取り出す。
   const m = /--external ((?:'(?:[^']|'\\'')*')+)/.exec(line)
@@ -257,7 +257,7 @@ test('mergeExecutePrompt: 複数 App 宣言は --external の JSON 1 つにそ�
 })
 
 test('mergeExecutePrompt: externalChecks なし確定（[]）の新規マージ経路は --external を付けない', () => {
-  const prompt = mergeExecutePrompt(item, impl, true, [], '', 'n1')
+  const prompt = mergeExecutePrompt(item, impl, true, [], '', 'n1', 'o/r')
   assert.ok(!prompt.includes('--external'))
   assert.ok(prompt.includes(MERGE_COMMAND))
 })
@@ -536,10 +536,10 @@ test('fixPrompt: pushAfterFix=false（Review ループ）は resolveReviewThread
 })
 
 test('monitorPrompt / mergeExecutePrompt / mergeVerifyPrompt は resolve 実行指示を含まない（実行主体は fix のみ）', () => {
-  const monitor = expandPromptCall(monitorPrompt(item, impl, [], true, true)).text
-  const execAllow = mergeExecutePrompt(item, impl, true, [{ app: 'example-app', contexts: ['Example Review'] }])
-  const execRecover = mergeExecutePrompt(item, impl, false, [])
-  const verify = mergeVerifyPrompt(item, impl)
+  const monitor = expandPromptCall(monitorPrompt(item, impl, [], true, true, false, '', '', 'o/r')).text
+  const execAllow = mergeExecutePrompt(item, impl, true, [{ app: 'example-app', contexts: ['Example Review'] }], '', '', 'o/r')
+  const execRecover = mergeExecutePrompt(item, impl, false, [], '', '', 'o/r')
+  const verify = mergeVerifyPrompt(item, impl, 'o/r')
   for (const [name, prompt] of [
     ['monitorPrompt', monitor],
     ['mergeExecutePrompt(allowMerge=true)', execAllow],

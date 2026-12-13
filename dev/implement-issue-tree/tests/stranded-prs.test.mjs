@@ -69,13 +69,13 @@ test('mirrorStatePatch: status / pr / strandedKind だけを写し、前の値�
 
 test('notifyBlockedPrompt: 残った PR は番号と固定語彙だけ。多数は先頭 30 件', () => {
   const w = { outOfTree: [], skippedLabel: [], humanResult: [], waitingOn: [] }
-  const p = m.notifyBlockedPrompt(7, w, [{ issue: 2, pr: 1002, kind: 'base-red', checks: ['INJECT-CHECK'] }, { issue: 3, pr: 1003, kind: 'weird' }])
+  const p = m.notifyBlockedPrompt(7, w, [{ issue: 2, pr: 1002, kind: 'base-red', checks: ['INJECT-CHECK'] }, { issue: 3, pr: 1003, kind: 'weird' }], 'o/r')
   assert.ok(p.includes('- 止まった PR（2 件）:\n  - #2 → PR #1002: base 側の失敗\n  - #3 → PR #1003: その他'))
   assert.ok(!p.includes('INJECT-CHECK'))
-  const many = m.notifyBlockedPrompt(7, w, Array.from({ length: 40 }, (_, i) => ({ issue: i + 2, pr: i + 100, kind: 'other' })))
+  const many = m.notifyBlockedPrompt(7, w, Array.from({ length: 40 }, (_, i) => ({ issue: i + 2, pr: i + 100, kind: 'other' })), 'o/r')
   assert.match(many, /（40 件・先頭 30 件）/)
   assert.equal(many.split('\n').filter((l) => l.startsWith('  - #')).length, 30)
-  assert.throws(() => m.notifyBlockedPrompt(7, w, [{ issue: '2; x', pr: 1, kind: 'other' }]))
+  assert.throws(() => m.notifyBlockedPrompt(7, w, [{ issue: '2; x', pr: 1, kind: 'other' }], 'o/r'))
 })
 
 test('結合: 状態ファイルに残った strandedKind は次のランの読込（照合・採用）を通り、このランで触れない PR の分類として返る', async () => {
@@ -90,7 +90,7 @@ test('駆動部: 終端の patch に strandedKind を書き、再開時の同期
   assert.match(driverPart, /\{ status: 'monitoring', pr: impl\.prNumber, unverifiedPr: 0, strandedKind: '' \}/)
   assert.match(driverPart, /const monitoringPatch = \{ status: 'monitoring', pr: impl\.prNumber, unverifiedPr: 0, strandedKind: '',/)
   assert.match(driverPart, /unmonitoredPrs: unmonitoredPrList, strandedPrs, /)
-  assert.match(driverPart, /notifyBlockedPrompt\(parent, blockedWaiting, strandedPrs\)/)
+  assert.match(driverPart, /notifyBlockedPrompt\(parent, blockedWaiting, strandedPrs, scanRepo\)/)
 })
 
 // --- 結合: このランで PR の state を観測した issue は strandedPrs に入らない ---

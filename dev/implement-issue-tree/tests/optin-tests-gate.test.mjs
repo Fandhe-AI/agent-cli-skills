@@ -696,11 +696,11 @@ test('観測の入力: コマンドは --optin-cmd の単一引用符つきで�
 })
 
 test('mergeExecutePrompt に optin 関連文字列と --json body が含まれない（分離契約の非退行。expectedHeadSha 指定時も同様）', () => {
-  const p1 = mergeExecutePrompt(item, impl, false, [])
+  const p1 = mergeExecutePrompt(item, impl, false, [], '', '', 'o/r')
   assert.doesNotMatch(p1, /optin/i)
   assert.doesNotMatch(p1, /--json body/)
   // PR #503 3 巡目 codex P1: 期待 HEAD sha（TOCTOU 対策）を渡しても分離契約は退行しない。
-  const p2 = mergeExecutePrompt(item, impl, true, [], SHA_A)
+  const p2 = mergeExecutePrompt(item, impl, true, [], SHA_A, '', 'o/r')
   assert.doesNotMatch(p2, /optin/i)
   assert.doesNotMatch(p2, /--json body/)
   assert.match(p2, new RegExp(SHA_A))
@@ -708,8 +708,8 @@ test('mergeExecutePrompt に optin 関連文字列と --json body が含まれ�
 })
 
 test('mergeExecutePrompt: expectedHeadSha 省略時は一致チェック文言を含まない（既存 R3 契約）', () => {
-  const withDefault = mergeExecutePrompt(item, impl, true, [])
-  const withEmpty = mergeExecutePrompt(item, impl, true, [], '')
+  const withDefault = mergeExecutePrompt(item, impl, true, [], '', '', 'o/r')
+  const withEmpty = mergeExecutePrompt(item, impl, true, [], '', '', 'o/r')
   assert.equal(withDefault, withEmpty)
 })
 
@@ -1031,7 +1031,7 @@ test('駆動部: probe の返却値代入先変数名が `v` ではない（pr-s
   const firstVAssignIdx = driverPart.indexOf('v = await agent(mergeVerifyPrompt(')
   assert.ok(firstVAssignIdx >= 0, '既存の merge-verify 呼び出し（v = await agent(mergeVerifyPrompt(...)）が見つからない')
   const recoveryIdx = driverPart.indexOf('const recoveryOnly')
-  assert.ok(recoveryIdx < firstVAssignIdx, 'v = await agent(mergeVerifyPrompt( の最初の出現は既存の merge-verify 呼び出しのままである必要がある')
+  assert.ok(recoveryIdx < firstVAssignIdx, 'v = await agent(mergeVerifyPrompt(の最初の出現は既存の merge-verify 呼び出しのままである必要がある')
 })
 
 test('駆動部: Tree ループで parseOptinTestDeclarations が承認一覧 optinTestCommandsInput 付きで呼ばれる（PR #503 codex P0）', () => {
@@ -1059,7 +1059,7 @@ test('駆動部: runImplement 冒頭で optinTestsInvalid を参照する', () =
 
 test('駆動部: runImplement の blocked 理由が実挙動（承認一覧との完全一致・ランナー別サブコマンド制限・".." と "//"・絶対パス）を明記する（Issue #502）', () => {
   const implIdx = driverPart.indexOf('async function runImplement')
-  const section = driverPart.slice(implIdx, driverPart.indexOf('await updateState(item.number, { status: \'blocked\', note: reason })', implIdx))
+  const section = driverPart.slice(implIdx, driverPart.indexOf('await updateState(item.number, { status: \'blocked\', note: reason })', implIdx), undefined, 'o/r')
   assert.match(section, /承認一覧に無い宣言/)
   assert.match(section, /invalid になる/)
   assert.match(section, /ランナー別のサブコマンド制限/)
@@ -1120,7 +1120,7 @@ test('駆動部: runMergeLoop の lastFixOptin 初期値は initialFixOptin を�
 })
 
 test('駆動部: merge-exec 呼び出しに optinGateHeadSha（TOCTOU 対策の期待 HEAD sha）が渡される（PR #503 3 巡目 codex P1）', () => {
-  assert.match(driverPart, /mergeExecutePrompt\(item, impl, allowMerge, externalCheckEntries, optinGateHeadSha, gateNonce\)/)
+  assert.match(driverPart, /mergeExecutePrompt\(item, impl, allowMerge, externalCheckEntries, optinGateHeadSha, gateNonce, scanRepo\)/)
   assert.match(driverPart, /optinGateHeadSha = sanitizeSha\(optinVerify\?\.headRefOid\)/)
 })
 

@@ -151,7 +151,7 @@ test('MERGED かつ結び付き成立: --head つきの discard で掃除し、�
     if (opts.label.startsWith('state:cleanup')) return { ok: true, retained: false }
     return { ok: true }
   })
-  const note = await m.cleanupClosedMergedWorktree(impl, { pr: 77, worktree: WT, branch: 'feat/2-x' })
+  const note = await m.cleanupClosedMergedWorktree(impl, { pr: 77, worktree: WT, branch: 'feat/2-x' }, {}, 'o/r')
   assert.match(note, /worktree を破棄して状態を merged/)
   const labels = labelsOf(s.calls)
   assert.deepEqual(labels.filter((l) => l !== 'state:update:#2:fallback-sonnet'), ['pr-bind:#2', 'state:cleanup:#2', 'state:update:#2'])
@@ -202,7 +202,7 @@ for (const [name, bindBehavior, expected, reason] of NO_CHANGE) {
       if (opts.label.startsWith('pr-bind:')) return bindOk
       return { ok: true, retained: false }
     })
-    const note = await m.cleanupClosedMergedWorktree(impl, { pr: 77, worktree: WT, branch: 'feat/2-x' })
+    const note = await m.cleanupClosedMergedWorktree(impl, { pr: 77, worktree: WT, branch: 'feat/2-x' }, {}, 'o/r')
     assert.match(note, expected)
     assert.equal(labelsOf(s.calls).filter((l) => l.startsWith('state:cleanup')).length, 0, '掃除は起動しない')
     const w = triedWrites(s.calls)
@@ -240,7 +240,7 @@ for (const [name, cleanupBehavior, decisive = true] of RETAINED) {
       if (opts.label.startsWith('state:cleanup')) return cleanupBehavior()
       return { ok: true }
     })
-    const note = await m.cleanupClosedMergedWorktree(impl, { pr: 77, worktree: '/repo/wt/keep', branch: 'feat/2-x' })
+    const note = await m.cleanupClosedMergedWorktree(impl, { pr: 77, worktree: '/repo/wt/keep', branch: 'feat/2-x' }, {}, 'o/r')
     assert.match(note, /worktree を保持した。status は変更しない/)
     assert.equal(mergedWrites(s.calls).length, 0, 'merged を書かない')
     assert.equal(anyStatusWrite(s.calls).length, 0, 'status・worktree・pr を書かない')
@@ -260,7 +260,7 @@ test('掃除のあとの状態更新が失敗しても例外にしない（次�
     if (opts.label.startsWith('state:cleanup')) return { ok: true, retained: false }
     return { ok: false }
   })
-  const note = await m.cleanupClosedMergedWorktree(impl, { pr: 77, worktree: '/repo/wt/other', branch: 'feat/2-x' })
+  const note = await m.cleanupClosedMergedWorktree(impl, { pr: 77, worktree: '/repo/wt/other', branch: 'feat/2-x' }, {}, 'o/r')
   assert.match(note, /状態の更新に失敗/)
 })
 
@@ -575,7 +575,7 @@ test('settled: 試行済みの記録（closedCleanupTried）の書き込みが�
       return { ok: writeOk }
     })
     const outcome = { settled: false }
-    await m.cleanupClosedMergedWorktree(impl, { pr: 77, worktree: WT, branch: 'feat/2-x' }, outcome)
+    await m.cleanupClosedMergedWorktree(impl, { pr: 77, worktree: WT, branch: 'feat/2-x' }, outcome, 'o/r')
     assert.equal(outcome.settled, expected, `記録の書き込み ok=${writeOk}`)
   }
 })
@@ -588,7 +588,7 @@ test('settled: merged への更新が成功したときだけ立つ。失敗（w
       return { ok: writeOk }
     })
     const outcome = { settled: false }
-    await m.cleanupClosedMergedWorktree(impl, { pr: 77, worktree: '/repo/wt/y-merged', branch: 'feat/2-x' }, outcome)
+    await m.cleanupClosedMergedWorktree(impl, { pr: 77, worktree: '/repo/wt/y-merged', branch: 'feat/2-x' }, outcome, 'o/r')
     assert.equal(outcome.settled, expected, `merged の書き込み ok=${writeOk}`)
   }
 })

@@ -380,15 +380,15 @@ test('受入条件: 多段依存（81→80→67）で 67 merged 後も 81 は 80
 const ALLOWED_VIEW_FIELDS = ['state', 'stateReason', 'headRefName', 'baseRefName', 'isCrossRepository', 'closingIssuesReferences']
 
 test('prereqProbePrompt: 対象の issue view / pr view を含み、書き込み系コマンドは含まない', () => {
-  const prompt = expandPromptCall(prereqProbePrompt([67], { 67: 212 }, BH)).text
-  assert.ok(prompt.includes('gh issue view <N> --json state,stateReason'))
-  assert.ok(prompt.includes('gh pr view <prNum> --json state'))
+  const prompt = expandPromptCall(prereqProbePrompt([67], { 67: 212 }, 'o/r')).text
+  assert.ok(prompt.includes('gh issue view <N> --repo o/r --json state,stateReason'))
+  assert.ok(prompt.includes('gh pr view <prNum> --repo o/r --json state'))
   assert.ok(prompt.includes('#67: 212'), '対象ごとのホスト提示の PR 番号')
   // 権限境界の説明文自体が「--json body」等を禁止語として言及するため、単純な文字列不在検査
   // では自己言及に誤反応する。実コマンド呼び出しの行（`gh issue view <N> --json ...` /
   // `gh pr view <N> --json ...`）を抽出し、state 以外のフィールドを含まないことを確認する。
-  const issueViewCalls = [...prompt.matchAll(/gh issue view \S+ --json (\S+)/g)].map((m) => m[1])
-  const prViewCalls = [...prompt.matchAll(/gh pr view \S+ --json (\S+)/g)].map((m) => m[1])
+  const issueViewCalls = [...prompt.matchAll(/gh issue view \S+ --repo \S+ --json (\S+)/g)].map((m) => m[1])
+  const prViewCalls = [...prompt.matchAll(/gh pr view \S+ --repo \S+ --json (\S+)/g)].map((m) => m[1])
   assert.ok(issueViewCalls.length > 0, 'gh issue view コマンドが見つからない')
   assert.ok(prViewCalls.length > 0, 'gh pr view コマンドが見つからない')
   for (const fields of [...issueViewCalls, ...prViewCalls]) {
@@ -410,8 +410,8 @@ test('PREREQ_PROBE_SCHEMA: 結び付け照合の 4 項目が required（欠落�
 })
 
 test('prereqProbePrompt: 非整数 target は throw する', () => {
-  assert.throws(() => prereqProbePrompt([1.5], {}))
-  assert.throws(() => prereqProbePrompt(['67'], {}))
+  assert.throws(() => prereqProbePrompt([1.5], {}, 'o/r'))
+  assert.throws(() => prereqProbePrompt(['67'], {}, 'o/r'))
 })
 
 // ---------------------------------------------------------------------------

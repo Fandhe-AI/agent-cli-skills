@@ -195,7 +195,10 @@ test('args.repo 未指定: 観測・対象外ラベルの起動行の --repo と
   assert.deepEqual(result.skippedLabels.matched, [3])
   // args.repo の束縛先（base-merge・merge-gate・fetch-tree の --repo）にはツリーの repo を入れない
   const others = calls.filter((c) => !scans.includes(c))
-  assert.ok(others.every((c) => !c.prompt.includes(treeRepo)), others.filter((c) => c.prompt.includes(treeRepo)).map((c) => c.opts.label).join(','))
+  // メインの gh（plan・pr-bind・merge・prereq など）は scanRepo に束縛されるので含んでよい。base-merge・merge-gate・fetch-tree の束縛は広げない
+  const hit = others.filter((c) => c.prompt.includes(treeRepo)).map((c) => c.opts.label)
+  assert.ok(hit.every((l) => /^(plan:#|pr-bind:#|merge:#|merge-exec:#|merge-verify:#|merged-probe:#|close:#|recover:#|prereq:probe|low-comment:#|notify-blocked)/.test(l)), hit.join(','))
+  assert.ok(!others.some((c) => /^(base-merge:#|plan:issue-tree)/.test(c.opts.label) && c.prompt.includes(treeRepo)))
 })
 
 test('args.repo 未指定: 別の repo（空の repo を含む）で作った封筒は入力の束縛で拒否される', async () => {

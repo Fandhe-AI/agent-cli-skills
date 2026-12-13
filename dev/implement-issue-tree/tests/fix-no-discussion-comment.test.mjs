@@ -68,16 +68,16 @@ test('MONITOR_NO_REBUTTAL_POLICY: P0/P1 の対応案を修正案に限り反論�
 })
 
 test('monitorPrompt: 外部チェックなし・外部 App あり双方で固定文を含み、example-app を宣言しても催促の手順を出さない', () => {
-  const none = expandPromptCall(m.monitorPrompt(item, impl, [], true, false)).text
+  const none = expandPromptCall(m.monitorPrompt(item, impl, [], true, false, false, '', '', 'o/r')).text
   assert.ok(none.includes(m.MONITOR_NO_REBUTTAL_POLICY))
-  const sonar = expandPromptCall(m.monitorPrompt(item, impl, ['sonarcloud'], true, false)).text
+  const sonar = expandPromptCall(m.monitorPrompt(item, impl, ['sonarcloud'], true, false, false, '', '', 'o/r')).text
   assert.ok(sonar.includes(m.MONITOR_NO_REBUTTAL_POLICY))
   assert.ok(!/@[a-z0-9-]+ review/.test(sonar))
   // 固定文は既存の権限境界行の直後にある
   const boundaryAt = sonar.indexOf('権限境界: 本エージェントはマージ・クローズの実行権限を持たない')
   assert.ok(boundaryAt >= 0 && sonar.indexOf(m.MONITOR_NO_REBUTTAL_POLICY) > boundaryAt)
   // example-app も他の App と同じ起動確認の経路で、レビュー到着の待機・レビュー起動のコメントでの催促は出さない
-  const exampleApp = expandPromptCall(m.monitorPrompt(item, impl, ['example-app'], true, false)).text
+  const exampleApp = expandPromptCall(m.monitorPrompt(item, impl, ['example-app'], true, false, false, '', '', 'o/r')).text
   assert.ok(exampleApp.includes(m.MONITOR_NO_REBUTTAL_POLICY))
   assert.ok(!/@[a-z0-9-]+ review/.test(exampleApp))
   assert.ok(!exampleApp.includes('--until review'))

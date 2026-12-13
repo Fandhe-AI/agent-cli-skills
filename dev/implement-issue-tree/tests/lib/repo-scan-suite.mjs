@@ -74,6 +74,42 @@ export function registerRepoScanTests(bash) {
   const withNums = (extra) => (extra.includes('--numbers') ? extra : [...extra, '--numbers', NUMS])
   const skip = (stub, labels, extra = [], opts = {}) => run(bash, stub, ['--mode', 'skip-labels', '--nonce', NONCE, ...withNums(withRepo(extra)), '--', ...labels], opts)
 
+  // ---------------- cwd-repo ----------------
+
+  const cwd = (stub, extra = ['--repo', REPO], opts = {}) => run(bash, stub, ['--mode', 'cwd-repo', '--nonce', NONCE, ...extra], opts)
+
+  T('cwd-repo: カレントが --repo と一致すれば match 1・err 0。カレントの名前は出さず、封筒はホストの照合を通る', () => {
+    const e = envelopeOf(cwd(makeGhRepoScanStub()))
+    assert.deepEqual(e.payload, { err: 0, inputSha256: repoScanInputSha256('cwd-repo', REPO), match: 1 })
+    assert.equal(H.verifySignedOutput(e, NONCE, H.repoScanInputSha256('cwd-repo', REPO)).ok, true)
+  })
+
+  T('cwd-repo: 大文字小文字は区別せず、別のリポジトリは match 0・err 0（--repo の名前だけが入力の束縛に入る）', () => {
+    const upper = envelopeOf(cwd(makeGhRepoScanStub({ repoView: { nameWithOwner: 'O/R' } })))
+    assert.equal(upper.payload.match, 1)
+    const e = envelopeOf(cwd(makeGhRepoScanStub(), ['--repo', 'Fandhe-AI/target']))
+    assert.deepEqual(e.payload, { err: 0, inputSha256: repoScanInputSha256('cwd-repo', 'Fandhe-AI/target'), match: 0 })
+    assert.ok(!JSON.stringify(e).includes('o/r'))
+  })
+
+  T('cwd-repo: gh repo view の失敗・形の崩れは err 1・match 0。呼び出しは gh repo view の 1 回だけ（書き込みなし）', () => {
+    for (const repoView of [{ exit: 1 }, { raw: 'not a slug', exit: 0 }, { raw: '', exit: 0 }, { raw: 'a/b/c', exit: 0 }]) {
+      const stub = makeGhRepoScanStub({ repoView })
+      const e = envelopeOf(cwd(stub))
+      assert.equal(e.payload.err, 1, JSON.stringify(repoView))
+      assert.equal(e.payload.match, 0)
+      assert.deepEqual(stub.calls(), ['repo view --json nameWithOwner --jq .nameWithOwner'])
+    }
+  })
+
+  T('cwd-repo: --repo の省略・不正・ラベル・--numbers は使い方の誤り（exit 2・gh を呼ばない）', () => {
+    for (const extra of [[], ['--repo', 'bad repo'], ['--repo', REPO, '--numbers', '1'], ['--repo', REPO, '--', 'x']]) {
+      const stub = makeGhRepoScanStub()
+      assert.equal(cwd(stub, extra).status, 2, JSON.stringify(extra))
+      assert.equal(stub.calls().length, 0)
+    }
+  })
+
   // ---------------- external-checks ----------------
 
   T('external-checks: GitHub Actions 以外の App の slug を昇順・重複なしで返し、封筒はホストの照合を通る', () => {
