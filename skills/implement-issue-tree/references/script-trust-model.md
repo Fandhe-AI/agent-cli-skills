@@ -514,6 +514,27 @@ check-runs・commit statuses・reviews は、observe-pr.sh と同じ読み取り
 - **結果語の `main` と `cwd`**: `main` はメイン worktree を指していたとき、`cwd` はカレントディレクトリが対象の worktree の中にあったとき（消さない）。どちらも `ok: false`・`retained: true` だが、原因が違うので語を分けた（ホストが読むのは `retained` だけで、語の分類はしない）。`branchSha` は、ブランチの削除に失敗したとき（`branch: failed`）は空にする（「削除前の先頭 sha」ではなく「消えずに残った先頭」なので、復元の手がかりとして出さない）。
 - ok の定義: `superseded` は worktree が残っても非致命（`retained: true` で区別する。メイン worktree を指していた場合・カレントがその中だった場合だけ異常で `ok: false`）。`discard` は worktree が無くなり、ブランチも（指定があれば）消えた（または元から無い・base と同名）ときだけ `ok: true`。保持は `ok: false`・`retained: true`・StructuredOutput は返っているので、ホストの終端は `blocked` ではなく `failed`（旧「安全確認が dirty → 保全して failed」と同じ）。
 
+### `ephemeral` モードが防ぐもの・防がないもの
+
+**防ぐもの**
+
+- インジェクション等で、並列実装中の別イシューの worktree のパスを返させて消させること。実装 worktree は常にブランチ上なので `retained-branch` になり、ほかのイシューの状態・台帳・開始時の残置・引き継ぎ・現行の実装・メインは `--exclude` で字面と実体のパスの両方で照合する（`retained-protected`）。
+- 未コミットの変更・初期化済み submodule の喪失（`--force` なしで保持）。
+- 生きている lock を持つ worktree の削除（lock の規則。lock が外れていれば削除でき、外れていなければ保持される）。
+- 照合していない sha での削除。`--head` はホストが merge-gate の封筒と merge-verify で裏付けた head だけで、checks 封筒の head・申告値は使わない。
+- ホストの選定から削除までの間の状態の変化（同じプロセスで確かめる）。
+- 状態ファイルの照合が不成立のまま削除すること（見送る）。
+
+**防がないもの**
+
+- `--exclude` に載らない第三者の worktree（人が手で作ったもの・別のランのもの）が、detached・clean で HEAD がマージ済み head と一致し、エージェントがそのパスを返した場合は消える。
+- detached の worktree を消すと、その HEAD の reflog が消える。
+- リポジトリの `.gitignore`・`.git/info/exclude` に載ったファイル（無視している `.env` など）と `skip-worktree` / `assume-unchanged` の変更は汚れに見えず、消える（`superseded`・`discard` と同じ限界。上の「汚れの確認」の箇条を参照）。
+- 引用できない保護パス（`isWorktreeQuotable` を通らない値）は `--exclude` に渡せない。ホスト側の選定では除外しているが、スクリプト側の実体のパスでの照合には載らない。
+- 別ホストと共有する worktree は想定しない（pid 判定の前提と同じ）。
+
+**削除しないもの（容量は回収されない）**: HEAD がマージ済み head と違うもの（前のラウンドの review・base 取り込みの前の review・base 取り込みを挟んだ pr-create。`retained-head-mismatch`）、`retained-dirty`・`retained-submodule`・`retained-locked`、`autoMerge: false` の経路、前のランの分、`fix-terminal`・`base-merge`。これらは残置の件数・バイトに数え続ける（fail-closed）。
+
 ### 静的ガード
 
 `script-static-guard` は `git worktree remove` / `unlock` を `git push` と同じ**行単位の許可形**で扱う: `git -c core.fsmonitor=false worktree remove -- "${path}"`・`git -c core.fsmonitor=false worktree remove --force -- "${path}"`・`git -c core.fsmonitor=false worktree unlock -- "${path}"`（後ろに `>/dev/null 2>&1 || rc=$?`。`-c core.fsmonitor=false` は下の「付属 worktree の中の git の照合」の補助策で、欠けた形・値の違う形・別の `-c` を足した形は拒否する）だけを許し、`git worktree move` は常に拒否する。`git branch` の削除・上書き・改名（`-d` / `-D` / `-f` / `-M` / `-m` / `-C` / `--delete` / `--force` / `--move`。短縮の連結・長いオプションの省略形・引用符つきを含む）は禁止し、`git branch -D -- "${branch}"` の 1 形だけ許す。`git update-ref` は `git branch` の検査をすり抜ける経路なので、`base-merge.sh` と `pr-push.sh` が作業用 ref を片付ける `git update-ref -d "${base_ref}"` / `"${branch_ref}"` の 2 形（変数は `refs/worktree/…` の固定値だけを持つことを専用テストが固定）以外を拒否する。テストが固定する事実: 許可形が `worktree-remove.sh` にしか無く決まった行（remove 2 形・unlock 1 形・branch -D 1 形）だけが存在すること、`rm` の再帰削除の禁止、`worktree-remove.sh` に `rm`・`git clean`・`git reset`・`git checkout`・`git stash` が無いこと。除外リストと `merge-guard-hook.sh` は変えていない。
