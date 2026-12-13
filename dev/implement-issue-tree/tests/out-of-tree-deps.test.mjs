@@ -255,15 +255,29 @@ test('classifyOutOfTreeDeps: 祖先チェーン取得失敗（null）では祖�
 })
 
 test('outOfTreeStatePrompt: state のみを取得する固定コマンドで、本文・書き込み系を含まない', () => {
-  const p = outOfTreeStatePrompt([5, 12])
+  const p = outOfTreeStatePrompt([5, 12], 'o/r')
   assert.ok(p.includes('for n in 5 12; do'))
   const q = `{number: .number, state: .state, stateReason: (.stateReason // "")} | ${OUT_OF_TREE_STATE_SIG_JQ}`
   const qPr = `{number: .number, state: .state, stateReason: ""} | ${OUT_OF_TREE_STATE_SIG_JQ}`
   // issue として取れない番号（PR 番号）は gh pr view へフォールバックし、MERGED を取得できる（PR には close の理由が無いため空）。
-  assert.ok(p.includes(`out=$(gh issue view "$n" --json number,state,stateReason --jq '${q}' 2>/dev/null || gh pr view "$n" --json number,state --jq '${qPr}')`))
+  assert.ok(p.includes(`out=$(gh issue view "$n" --repo o/r --json number,state,stateReason --jq '${q}' 2>/dev/null || gh pr view "$n" --repo o/r --json number,state --jq '${qPr}')`))
   assert.ok(p.includes(MERGE_CONTEXT_COMMON))
   assert.doesNotMatch(p, /--json [^\n]*body|gh issue close|gh pr merge|--method/)
-  assert.throws(() => outOfTreeStatePrompt([5, '6; rm -rf /']), /正の整数/)
+  assert.throws(() => outOfTreeStatePrompt([5, '6; rm -rf /'], 'o/r'), /正の整数/)
+})
+
+test('outOfTreeStatePrompt: gh issue view / gh pr view の両方を検証済みの repo へ束縛する（Issue #1234）', () => {
+  const p = outOfTreeStatePrompt([5, 12], 'Fandhe-AI/other')
+  assert.ok(p.includes('for n in 5 12; do'))
+  assert.ok(p.includes('gh issue view "$n" --repo Fandhe-AI/other --json'))
+  assert.ok(p.includes('gh pr view "$n" --repo Fandhe-AI/other --json'))
+  assert.doesNotMatch(p, /gh (issue|pr) view "\$n" --json/)
+})
+
+test('outOfTreeStatePrompt: repo が空・未定義・不正形式なら組み立てずに throw する（cwd へ倒さない）', () => {
+  for (const bad of ['', undefined, null, 'x', 'o/r; rm -rf /', 'o/r extra', '../r', 'o/..', '$(id)/r']) {
+    assert.throws(() => outOfTreeStatePrompt([5], bad), /owner\/repo/, String(bad))
+  }
 })
 
 const ANC_REPO = 'other-org/other-repo'
@@ -677,4 +691,65 @@ test('collectOutOfTreeStates: 依頼外エントリは throw せず無視する 
   const only = collectOutOfTreeStates([5], { entries: [ent(6, 'OPEN')] })
   assert.deepEqual(only.missing, [5])
   assert.throws(() => collectOutOfTreeStates([5], { entries: [{ number: 5, state: 'CLOSED', sig: outOfTreeStateChecksum(6, 'CLOSED') }] }), /sig/)
+})
+
+// ---- Issue #1234: 前提 state の取得は args.repo（無ければ封筒の repo）へ束縛する
+
+const n1234 = (number, state, parent, dependsOn = []) => ({ number, title: `issue ${number}`, state, parent, siblingIndex: number, dependsOn, subIssuesTotal: 0 })
+const root1234 = { number: 1, title: 'root', state: 'open', parent: 0, siblingIndex: 0, dependsOn: [], subIssuesTotal: 1 }
+const withOptin = (ns) => ns.map((n) => ({ ...n, optinTests: [] }))
+const statePrompts = (calls) => calls.filter((c) => c.opts.label.startsWith('plan:out-of-tree-deps')).map((c) => c.prompt)
+
+test('受入条件(#1234): args.repo があれば state 取得の gh は両方その repo を指す', async () => {
+  const { calls } = await runScript({ args: { ...BASE_ARGS, repo: 'Fandhe-AI/target' }, override: (label) => (label.startsWith('plan:issue-tree') ? { nodes: [root1234, n1234(2, 'open', 1, [99])] } : undefined) })
+  const ps = statePrompts(calls)
+  assert.equal(ps.length, 1)
+  assert.ok(ps[0].includes('gh issue view "$n" --repo Fandhe-AI/target --json'))
+  assert.ok(ps[0].includes('gh pr view "$n" --repo Fandhe-AI/target --json'))
+})
+
+test('受入条件(#1234): args.repo が無ければ封筒の repo を使う', async () => {
+  const { calls } = await runScript({
+    args: { ...BASE_ARGS },
+    override: (label, opts, prompt) => (label.startsWith('plan:issue-tree') ? treeFetchReply(prompt, withOptin([root1234, n1234(2, 'open', 1, [99])]), { payload: { repo: 'Fandhe-AI/envelope' } }) : undefined),
+  })
+  assert.ok(statePrompts(calls)[0].includes('--repo Fandhe-AI/envelope --json'))
+})
+
+test('受入条件(#1234): ツリー内の閉じた前提だけのランでも --repo が入る', async () => {
+  const tree = [{ ...root1234, subIssuesTotal: 2 }, n1234(2, 'closed', 1), n1234(3, 'open', 1, [2])]
+  const { calls } = await runScript({ args: { ...BASE_ARGS, repo: 'Fandhe-AI/target' }, override: (label) => (label.startsWith('plan:issue-tree') ? { nodes: tree } : undefined) })
+  const ps = statePrompts(calls)
+  assert.equal(ps.length, 1)
+  assert.ok(ps[0].includes('for n in 2; do'))
+  assert.ok(ps[0].includes('--repo Fandhe-AI/target --json'))
+})
+
+test('受入条件(#1234): repo が決まらず前提の取得が要るランは、エージェントを起動せず停止する（dryRun でも）', async () => {
+  for (const dryRun of [false, true]) {
+    const tree = [root1234, n1234(2, 'open', 1, [99])]
+    const { result, calls } = await runScript({
+      args: { ...BASE_ARGS, dryRun },
+        override: (label, opts, prompt) => (label.startsWith('plan:issue-tree') ? treeFetchReply(prompt, withOptin(tree), { payload: { repo: '-' } }) : undefined),
+    })
+    assert.equal(result.stoppedBeforeStart, true, `dryRun=${dryRun}`)
+    assert.equal(result.reason, 'out-of-tree-repo-unresolved')
+    assert.equal(result.dryRun, dryRun)
+    assert.match(result.message, /args\.repo/)
+    for (const l of ['plan:out-of-tree-deps', 'plan:#', 'impl:#', 'state:update']) assert.equal(calls.some((c) => c.opts.label.startsWith(l)), false, l)
+  }
+})
+
+test('受入条件(#1234): 前提の取得が要らないランは repo が決まらなくても止まらない', async () => {
+  const tree = [root1234, n1234(2, 'open', 1)]
+  const { result } = await runScript({
+    args: { ...BASE_ARGS },
+    override: (label, opts, prompt) => (label.startsWith('plan:issue-tree') ? treeFetchReply(prompt, withOptin(tree), { payload: { repo: '-' } }) : undefined),
+  })
+  assert.notEqual(result.reason, 'out-of-tree-repo-unresolved')
+})
+
+test('駆動部(#1234): state 取得の呼び出しは scanRepo を渡し、空なら停止する', () => {
+  assert.match(driverPart, /outOfTreeStatePrompt\(pending, scanRepo\)/)
+  assert.match(driverPart, /stateTargets\.length > 0 && !scanRepo/)
 })

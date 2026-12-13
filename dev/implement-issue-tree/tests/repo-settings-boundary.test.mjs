@@ -108,7 +108,7 @@ const prompts = {
   declaredDepsPrompt: () => expandPromptCall(m.declaredDepsPrompt([7])).text,
   externalChecksPrompt: () => m.externalChecksPrompt('n'),
   skipLabelsPrompt: () => m.skipLabelsPrompt(['a'], 'n'),
-  outOfTreeStatePrompt: () => m.outOfTreeStatePrompt([7]),
+  outOfTreeStatePrompt: () => m.outOfTreeStatePrompt([7], 'o/r'),
   rootAncestorsPrompt: () => m.rootAncestorsPrompt(4, 'o/r'),
 }
 for (const [name, build] of Object.entries(prompts)) {
