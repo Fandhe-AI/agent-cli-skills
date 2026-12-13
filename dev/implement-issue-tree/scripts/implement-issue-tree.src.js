@@ -2434,16 +2434,18 @@ function outOfTreeStatePrompt(numbers) {
   ].join('\n')
 }
 
-// ルートの祖先チェーン取得エージェントのプロンプト（Issue.parent を ROOT_ANCESTOR_DEPTH 段まで辿る）。 owner・name は -F（--field）で渡す。-F の値の `{owner}`・`{repo}` は gh がカレントリポジトリの値へ展開する（`gh api --help` の -F/--field 節。-f/--raw-field は展開しないため -f へ置き換えない）。
-function rootAncestorsPrompt(root) {
+// ルートの祖先チェーン取得エージェントのプロンプト（Issue.parent を ROOT_ANCESTOR_DEPTH 段まで辿る）。repo は isValidRepoSlug 済みの対象リポジトリで、owner・name へ分けて -f（raw-field）で渡す（-F は数字・true 等を型変換し、{owner}・{repo} はカレントへ展開されるため使わない）。
+function rootAncestorsPrompt(root, repo) {
   assertInt(root, 'rootAncestorsPrompt root')
+  if (!isValidRepoSlug(repo)) throw new Error('rootAncestorsPrompt repo は owner/repo 形式で指定すること')
+  const [owner, name] = repo.split('/')
   let sel = 'number'
   for (let i = 0; i < ROOT_ANCESTOR_DEPTH; i++) sel = `number parent{${sel}}`
   return [
     'イシューの親チェーン（sub-issues の祖先）を機械取得するタスク（判断・補完はしない）。',
     MERGE_CONTEXT_COMMON,
     '次のコマンドを 1 回だけそのまま実行する:',
-    `gh api graphql -F owner='{owner}' -F name='{repo}' -F n=${root} -f query='query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issue(number:$n){${sel}}}}' --jq '[.data.repository.issue | recurse(.parent // empty) | {number: .number, parent: (if has("parent") then (.parent.number // 0) else -1 end)}]'`,
+    `gh api graphql -f owner='${owner}' -f name='${name}' -F n=${root} -f query='query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issue(number:$n){${sel}}}}' --jq '[.data.repository.issue | recurse(.parent // empty) | {number: .number, parent: (if has("parent") then (.parent.number // 0) else -1 end)}]'`,
     '終了コード 0 なら fetched: true・chain に出力の配列をそのまま転記する（要素の順序・number・parent を出力どおりに写す。parent が -1 はこのコマンドの掘り下げ段数が尽きて親の有無を確認できなかったことを示す機械的な値であり、推測で 0 や具体的な番号に置き換えない）。非 0 なら fetched: false・chain: [] を返す。',
   ].join('\n')
 }
@@ -7085,11 +7087,12 @@ const rejectedPrereqs = new Set()
   if (fetchable.length > 0) {
     // ROOT_ANCESTOR_DEPTH 段では祖先チェーンを掘り切れない場合（ルートから 9 階層以上離れた祖先が実在する場合）、打ち切り位置を起点に追加ラウンドを発行して継ぎ足す（Issue #529）。各ラウンドは前ラウンドまでの蓄積を collectRootAncestorsChunk で個別に連鎖検証してから mergeRootAncestorChunk で合流するため、途中の不整合・循環は蓄積分ごと破棄できる。
     let cur = parent
-    let acc = new Set()
-    for (let round = 1; round <= ROOT_ANCESTOR_MAX_ROUNDS; round++) {
+    let acc = scanRepo === '' ? null : new Set()
+    if (acc === null) log('⚠️ 対象リポジトリを特定できないため、ルートの祖先チェーンは取得しない')
+    for (let round = 1; acc !== null && round <= ROOT_ANCESTOR_MAX_ROUNDS; round++) {
       let chunk = null
       try {
-        chunk = collectRootAncestorsChunk(await agent(rootAncestorsPrompt(cur), { label: `plan:root-ancestors-${round}`, phase: 'Tree', model: 'haiku', effort: 'low', schema: ROOT_ANCESTORS_SCHEMA }), cur)
+        chunk = collectRootAncestorsChunk(await agent(rootAncestorsPrompt(cur, scanRepo), { label: `plan:root-ancestors-${round}`, phase: 'Tree', model: 'haiku', effort: 'low', schema: ROOT_ANCESTORS_SCHEMA }), cur)
       } catch (e) {
         log(`⚠️ ルートの祖先チェーン取得（ラウンド ${round}）が失敗した: ${errText(e)}`)
       }

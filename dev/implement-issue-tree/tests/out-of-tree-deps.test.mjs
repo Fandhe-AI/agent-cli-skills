@@ -15,12 +15,14 @@
 // 下）はソース走査で配線を固定する。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { readFileSync, writeFileSync, mkdtempSync, chmodSync, existsSync } from 'node:fs'
 import { trackTmp } from './lib/tmp-track.mjs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { runScript, BASE_ARGS } from './lib/stub-run.mjs'
+import { treeFetchReply } from './lib/signed-output.mjs'
 
 const SCRIPT_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -264,22 +266,59 @@ test('outOfTreeStatePrompt: state のみを取得する固定コマンドで、�
   assert.throws(() => outOfTreeStatePrompt([5, '6; rm -rf /']), /正の整数/)
 })
 
+const ANC_REPO = 'other-org/other-repo'
+const ancCmd = (p) => p.split('\n').find((l) => l.startsWith('gh api graphql '))
+
 test('rootAncestorsPrompt: parent を ROOT_ANCESTOR_DEPTH 段辿る読み取り専用 GraphQL クエリを含み、has("parent") で打ち切りを区別する', () => {
-  const p = rootAncestorsPrompt(4)
+  const p = rootAncestorsPrompt(4, ANC_REPO)
   assert.equal((p.match(/parent\{/g) ?? []).length, ROOT_ANCESTOR_DEPTH)
   assert.ok(p.includes('-F n=4 '))
   assert.ok(p.includes('recurse(.parent // empty) | {number: .number, parent: (if has("parent") then (.parent.number // 0) else -1 end)}'))
   assert.ok(p.includes('-1'), '打ち切りマーカー -1 の意味を説明文に含む')
   // 実行コマンド行は読み取り専用の query のみ（共通指示の禁止事項の説明文は対象外）。
-  const cmd = p.split('\n').find((l) => l.startsWith('gh api graphql '))
+  const cmd = ancCmd(p)
   assert.ok(cmd)
   assert.doesNotMatch(cmd, /mutation/)
-  assert.throws(() => rootAncestorsPrompt(0), /正の整数/)
+  assert.throws(() => rootAncestorsPrompt(0, ANC_REPO), /正の整数/)
+})
+
+test('rootAncestorsPrompt: owner・name は検証済みの repo を -f で渡し、{owner}・{repo} の展開に頼らない', () => {
+  const cmd = ancCmd(rootAncestorsPrompt(4, ANC_REPO))
+  assert.ok(cmd.includes("-f owner='other-org' -f name='other-repo' -F n=4 "))
+  assert.doesNotMatch(cmd, /\{owner\}|\{repo\}|-F owner|-F name/)
+})
+
+test('rootAncestorsPrompt: owner/repo 形式でない repo は throw する（プロンプトを作らない）', () => {
+  for (const bad of ['', undefined, null, 'a', 'a/b/c', "o/r'; rm -rf /", 'o/..', 'o/r r', '/r', 'o/']) {
+    assert.throws(() => rootAncestorsPrompt(4, bad), /owner\/repo/, String(bad))
+  }
+})
+
+test('rootAncestorsPrompt 実行: カレントが別リポジトリでも、生成コマンドは args.repo の owner・name をそのまま gh へ渡す（数字・true も文字列のまま）', () => {
+  const dir = trackTmp(mkdtempSync(join(tmpdir(), 'iit-anc-gh-')))
+  const rec = join(dir, 'argv.txt')
+  const gh = join(dir, 'gh')
+  writeFileSync(gh, `#!/bin/bash\nprintf '%s\\n' "$@" > '${rec}'\necho '[]'\n`)
+  chmodSync(gh, 0o755)
+  for (const repo of [ANC_REPO, '123/true']) {
+    const cmd = ancCmd(rootAncestorsPrompt(4, repo))
+    // カレントを別リポジトリ（{owner}・{repo} の展開元になりうる側）に見立てた空ディレクトリで実行する。
+    const r = spawnSync('bash', ['-c', cmd], { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    assert.ok(existsSync(rec))
+    const argv = readFileSync(rec, 'utf8').split('\n')
+    const [owner, name] = repo.split('/')
+    const pairs = argv.flatMap((a, i) => (a === '-f' ? [argv[i + 1]] : []))
+    assert.ok(pairs.includes(`owner=${owner}`), `-f owner: ${pairs}`)
+    assert.ok(pairs.includes(`name=${name}`), `-f name: ${pairs}`)
+    assert.ok(!argv.some((a) => a.includes('{owner}') || a.includes('{repo}')))
+    assert.ok(argv.includes('n=4'))
+  }
 })
 
 test('rootAncestorsPrompt jq 実行: 深さ以内の null（真の終端）と深さが尽きたキー不在（打ち切り）を -1 で区別する', () => {
-  const p = rootAncestorsPrompt(4)
-  const cmd = p.split('\n').find((l) => l.startsWith('gh api graphql '))
+  const p = rootAncestorsPrompt(4, ANC_REPO)
+  const cmd = ancCmd(p)
   const m = cmd.match(/--jq '(.+)'$/)
   assert.ok(m, 'gh api graphql コマンド行から --jq 式を抽出できる')
   const jqExpr = m[1]
@@ -293,6 +332,35 @@ test('rootAncestorsPrompt jq 実行: 深さ以内の null（真の終端）と�
     input: JSON.stringify({ data: { repository: { issue: { number: 4, parent: { number: 3 } } } } }),
   }).toString())
   assert.deepEqual(truncated, [{ number: 4, parent: 3 }, { number: 3, parent: -1 }])
+})
+
+// 駆動部の配線: ツリー外の前提（#99）があるツリーで、祖先取得のプロンプトがどの repo に束縛されるかを見る。
+const ancTree = () => [
+  { number: 1, title: 'root', state: 'open', parent: 0, siblingIndex: 0, dependsOn: [], subIssuesTotal: 1, optinTests: [] },
+  { number: 2, title: 'issue 2', state: 'open', parent: 1, siblingIndex: 0, dependsOn: [99], subIssuesTotal: 0, optinTests: [] },
+]
+const ancRun = async (extraArgs, treeRepo) => runScript({
+  args: { ...BASE_ARGS, ...extraArgs },
+  override: (label, _o, prompt) => (label === 'plan:issue-tree' && treeRepo !== undefined ? treeFetchReply(prompt, ancTree(), { payload: { repo: treeRepo } }) : undefined),
+})
+const ancCalls = (calls) => calls.filter((c) => c.opts.label.startsWith('plan:root-ancestors'))
+
+test('駆動部: 祖先取得は args.repo に束縛し、未指定ならツリー取得の封筒の repo に束縛する', async () => {
+  const withArg = await ancRun({ repo: ANC_REPO }, 'o/r')
+  const c1 = ancCalls(withArg.calls)
+  assert.ok(c1.length >= 1)
+  assert.ok(c1[0].prompt.includes("-f owner='other-org' -f name='other-repo'"))
+  const noArg = await ancRun({}, 'tree-org/tree-repo')
+  const c2 = ancCalls(noArg.calls)
+  assert.ok(c2.length >= 1)
+  assert.ok(c2[0].prompt.includes("-f owner='tree-org' -f name='tree-repo'"))
+  assert.ok(![...c1, ...c2].some((c) => /\{owner\}|\{repo\}/.test(c.prompt)))
+})
+
+test('駆動部: 対象リポジトリを特定できないとき祖先取得のエージェントを起動せず、待つ側へ倒す', async () => {
+  const { calls, logs } = await ancRun({}, 'not a slug')
+  assert.equal(ancCalls(calls).length, 0)
+  assert.ok(logs.some((l) => l.includes('対象リポジトリを特定できない')))
 })
 
 test('outOfTreeBlockNote: 待ちの理由のツリー外番号と再実行の案内を含む', () => {
@@ -418,6 +486,8 @@ test('駆動部: ツリー外前提の state 取得は本文宣言の和集合�
   assert.match(block, /collectOutOfTreeDeps\(tree\.nodes,/)
   assert.match(block, /schema: OUT_OF_TREE_STATE_SCHEMA/)
   assert.match(block, /schema: ROOT_ANCESTORS_SCHEMA \}\), cur\)/, '祖先チェーンはラウンド起点 cur を渡して連鎖の起点を検証する')
+  assert.match(block, /rootAncestorsPrompt\(cur, scanRepo\)/, '祖先取得は対象リポジトリ（scanRepo）に束縛する')
+  assert.match(block, /let acc = scanRepo === '' \? null : new Set\(\)/, 'scanRepo が空なら取得しない')
   // 状態ファイルの保存値を使わない（close 後の再実行で必ず再評価される）。
   assert.doesNotMatch(block, /savedItems|loadState/)
 })
