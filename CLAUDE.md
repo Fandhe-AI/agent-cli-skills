@@ -141,6 +141,9 @@ dev/                                  -- 開発専用（配布物 skills/ の外
     anthropic-claude-code             -- 参照スキル（symlink）
     anthropic-claude-code-extend      -- 参照スキル（symlink）
     openai-codex                      -- 参照スキル（symlink）
+    hermes-agent                      -- 参照スキル（symlink）
+    google-gemini-cli                 -- 参照スキル（symlink）
+    meta-muse-code                    -- 参照スキル（symlink）
     opencode-usage                    -- 参照スキル（symlink）
     opencode-build                    -- 参照スキル（symlink）
     (他 create-commit 等は skills/ への symlink)
@@ -253,7 +256,7 @@ create-skill, create-agent, sweep-sync-prs, sweep-main-red
 
 ### 参照スキル（.claude/skills/ に配置）
 
-github-docs, anthropic-claude-code, anthropic-claude-code-extend, openai-codex, opencode-usage, opencode-build
+github-docs, anthropic-claude-code, anthropic-claude-code-extend, openai-codex, hermes-agent, google-gemini-cli, meta-muse-code, opencode-usage, opencode-build
 
 ## Conventions
 

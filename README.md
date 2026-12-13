@@ -80,7 +80,7 @@ Codex の既定 sandbox は `.git`・`.agents`・`.codex` を読み取り専用�
 
 ## リポジトリ構成
 
-Claude Code では、スキルは原則として `skills/` 配下に実体があり、`.claude/skills/` からシンボリックリンクで参照されます。例外が 2 種あります: リポジトリ管理スキル（create-skill / create-agent / sweep-sync-prs / sweep-main-red）は `.claude/skills/` 内の実ディレクトリで `skills/` 側に対応物を持たず、参照スキル（github-docs / anthropic-claude-code / anthropic-claude-code-extend / openai-codex / opencode-usage / opencode-build）は `.agents/skills/` に実体を持ちます。Codex・OpenCode へは `init-codex` / `init-opencode`（既存体系は `update-codex` / `update-opencode`）で `.agents/skills/` に導入します。Agents・Rules・その他ディレクトリツリーの詳細は [CLAUDE.md](./CLAUDE.md) を参照してください。
+Claude Code では、スキルは原則として `skills/` 配下に実体があり、`.claude/skills/` からシンボリックリンクで参照されます。例外が 2 種あります: リポジトリ管理スキル（create-skill / create-agent / sweep-sync-prs / sweep-main-red）は `.claude/skills/` 内の実ディレクトリで `skills/` 側に対応物を持たず、参照スキル（github-docs / anthropic-claude-code / anthropic-claude-code-extend / openai-codex / hermes-agent / google-gemini-cli / meta-muse-code / opencode-usage / opencode-build）は `.agents/skills/` に実体を持ちます。Codex・OpenCode へは `init-codex` / `init-opencode`（既存体系は `update-codex` / `update-opencode`）で `.agents/skills/` に導入します。Agents・Rules・その他ディレクトリツリーの詳細は [CLAUDE.md](./CLAUDE.md) を参照してください。
 
 ## スキル一覧
 
@@ -151,6 +151,9 @@ Claude Code では、スキルは原則として `skills/` 配下に実体があ
 | **anthropic-claude-code** | Claude Code CLI 本体のリファレンス（settings・env-vars・cli-reference・sessions 等） |
 | **anthropic-claude-code-extend** | Claude Code 拡張リファレンス（Agent Skills・slash commands・subagents・hooks・plugins・MCP 設定等） |
 | **openai-codex** | OpenAI Codex リファレンス（AGENTS.md・config.toml・hooks・subagents・sandbox・Codex skills 等） |
+| **hermes-agent** | Hermes Agent v1.0 リファレンス（CLI・Config・Tools・Skills・Hooks・Messaging Gateway 等） |
+| **google-gemini-cli** | Google Gemini CLI リファレンス（GEMINI.md・settings.json・headless mode・hooks・extensions・MCP 等） |
+| **meta-muse-code** | Meta Muse Code リファレンス（muse exec・permission profiles・settings.json・hooks・MCP 等） |
 | **opencode-usage** | OpenCode v2 利用リファレンス（opencode.jsonc・agents・permissions・skills・commands・MCP 等） |
 | **opencode-build** | OpenCode v2 拡張開発リファレンス（server plugin hooks・@opencode/plugin・SDK・HTTP API 等） |
 
