@@ -13,7 +13,7 @@ import { savedStateOverride } from './lib/saved-state.mjs'
 
 globalThis.args = { parent: 1, skillDir: '/opt/skills/implement-issue-tree' }
 
-const names = ['pickEphemeralHead', 'selectEphemeralRemovalTargets', 'liveLedgerCount', 'countRemovedSince', 'markEphemeralRemoved', 'noteStateWorktree', 'otherIssuesWorktreePaths', 'stateWorktreeByIssue', 'projectResidualBytes', 'worktreeRemoveRest', 'ephemeralWorktrees', 'confirmedRemovedPaths', 'sweepEligiblePaths']
+const names = ['canonWorktreePath', 'pickEphemeralHead', 'selectEphemeralRemovalTargets', 'liveLedgerCount', 'countRemovedSince', 'markEphemeralRemoved', 'noteStateWorktree', 'otherIssuesWorktreePaths', 'stateWorktreeByIssue', 'projectResidualBytes', 'worktreeRemoveRest', 'ephemeralWorktrees', 'confirmedRemovedPaths', 'sweepEligiblePaths']
 async function fresh(tag) {
   globalThis.agent = async (_p, opts) => (opts.label === 'nonce:seed' ? { seedHex: '0'.repeat(64) } : null)
   globalThis.log = () => {}
@@ -55,6 +55,18 @@ test('selectEphemeralRemovalTargets: ほかのイシューの状態・台帳の�
   ]
   const out = sel(f, { ledger, otherWorktreePaths: new Set(['/w/other-state']), excludePaths: new Set(['/w/start', '/w/slot', '/w/cur', '/w/main']) })
   assert.deepEqual(out, [{ path: '/w/ok', head: H1 }])
+})
+
+test('selectEphemeralRemovalTargets: パスの別表記（/./・連続スラッシュ・末尾スラッシュ）でも除外が効き、選ぶパスは正規形', async () => {
+  const f = await fresh('eph-sel-canon')
+  const ledger = [
+    L(2, 'review', '/w/./start'), L(2, 'review', '/w//slot/'), L(2, 'review', '/w/other-state/.'), L(2, 'review', '/w//other-ledger'), L(3, 'implement', '/w/other-ledger/'),
+    L(2, 'review', '/w/./ok//'), L(2, 'pr-create', '/w/ok'),
+  ]
+  const out = sel(f, { ledger, otherWorktreePaths: new Set(['/w/other-state']), excludePaths: new Set(['/w/start/', '/w//slot']) })
+  assert.deepEqual(out, [{ path: '/w/ok', head: H1 }])
+  const out2 = sel(f, { ledger: [L(2, 'review', '/w/a/')], excludePaths: new Set(['/w/./a']) })
+  assert.deepEqual(out2, [])
 })
 
 test('selectEphemeralRemovalTargets: head が不正なら何も選ばない', async () => {

@@ -5217,17 +5217,25 @@ function pickEphemeralHead({ firstVerifiedHead = '', mergeGateHead = '' } = {}) 
   return isSha40(firstVerifiedHead) ? firstVerifiedHead : isSha40(mergeGateHead) ? mergeGateHead : ''
 }
 
+// 比較用の正規形（純粋関数）。sanitizeWorktreePath は /./・連続スラッシュ・末尾スラッシュを許し、削除スクリプトはそれらを正規化して扱うため、文字列一致の除外判定は別表記で迂回される。候補と全除外パスを同じ規則で正規化してから比べる。'..' は sanitize で拒否済み
+function canonWorktreePath(p) {
+  if (!isStr(p)) return ''
+  const segs = p.split('/').filter((x) => x !== '' && x !== '.')
+  return p.startsWith('/') && segs.length > 0 ? '/' + segs.join('/') : p
+}
+
 // 削除を試みるパスの選定（純粋関数）。台帳のうち、本イシューの review・security-review・pr-create の記録だけを対象にし、ほかのイシューの状態・台帳にあるパス、本イシューのそれ以外の kind のパス、excludePaths（開始時の残置・引き継ぎ済み・現行の実装 worktree・メイン）を除く。head が 40 桁の小文字 16 進でなければ空
 function selectEphemeralRemovalTargets({ issue, ledger, head, otherWorktreePaths = new Set(), excludePaths = new Set() }) {
   if (!isSha40(head)) return []
-  const blocked = new Set([...otherWorktreePaths, ...excludePaths])
-  for (const e of ledger) if (isStr(e?.path) && (e.issue !== issue || !EPHEMERAL_REMOVABLE_KINDS.has(e.kind))) blocked.add(e.path)
+  const blocked = new Set([...otherWorktreePaths, ...excludePaths].map(canonWorktreePath))
+  for (const e of ledger) if (isStr(e?.path) && (e.issue !== issue || !EPHEMERAL_REMOVABLE_KINDS.has(e.kind))) blocked.add(canonWorktreePath(e.path))
   const out = []
   const seen = new Set()
   for (const e of ledger) {
     if (e?.issue !== issue || !EPHEMERAL_REMOVABLE_KINDS.has(e.kind) || e.removed) continue
-    const p = e.path
-    if (!isStr(p) || p === '' || p.startsWith('(検証不可:') || blocked.has(p) || seen.has(p)) continue
+    if (!isStr(e.path) || e.path === '' || e.path.startsWith('(検証不可:')) continue
+    const p = canonWorktreePath(e.path)
+    if (p === '' || blocked.has(p) || seen.has(p)) continue
     seen.add(p)
     out.push({ path: p, head })
   }
@@ -5236,10 +5244,12 @@ function selectEphemeralRemovalTargets({ issue, ledger, head, otherWorktreePaths
 
 // 台帳は追記専用（長さがオフセットとして使われる）なので、削除を確認したエントリには removed の印を付けるだけで消さない。印のあるエントリは件数に数えない。戻り値は印を付けた添字（なければ -1。同じパスの 2 回目以降は何もしない）
 function markEphemeralRemoved(issue, path) {
-  const i = ephemeralWorktrees.findIndex((e) => e.issue === issue && EPHEMERAL_REMOVABLE_KINDS.has(e.kind) && e.path === path && !e.removed)
+  const cp = canonWorktreePath(path)
+  const i = ephemeralWorktrees.findIndex((e) => e.issue === issue && EPHEMERAL_REMOVABLE_KINDS.has(e.kind) && canonWorktreePath(e.path) === cp && !e.removed)
   if (i < 0) return -1
   ephemeralWorktrees[i].removed = true
   confirmedRemovedPaths.add(path)
+  confirmedRemovedPaths.add(ephemeralWorktrees[i].path)
   return i
 }
 // 件数軸が数える生きているエントリの数（印のないもの）

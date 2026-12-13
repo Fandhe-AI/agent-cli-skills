@@ -5218,16 +5218,24 @@ return g8(a)?a:g8(b)?b:''
 }
 
 
+function q8(p){
+if(!we(p))return''
+const a=p.split('/').filter((x)=>x!==''&&x!=='.')
+return p.startsWith('/')&&a.length>0?'/'+a.join('/'):p
+}
+
+
 function lJ({issue:a,ledger:b,head:c,otherWorktreePaths:d=new Set(),excludePaths:e=new Set()}){
 if(!g8(c))return[]
-const f=new Set([...d, ...e])
-for(const e of b)if(we(e?.path)&&(e.issue!==a|| !LS.has(e.kind)))f.add(e.path)
+const f=new Set([...d, ...e].map(q8))
+for(const e of b)if(we(e?.path)&&(e.issue!==a|| !LS.has(e.kind)))f.add(q8(e.path))
 const g=[]
 const h=new Set()
 for(const e of b){
 if(e?.issue!==a|| !LS.has(e.kind)||e.removed)continue
-const p=e.path
-if(!we(p)||p===''||p.startsWith('(検証不可:')||f.has(p)||h.has(p))continue
+if(!we(e.path)||e.path===''||e.path.startsWith('(検証不可:'))continue
+const p=q8(e.path)
+if(p===''||f.has(p)||h.has(p))continue
 h.add(p)
 g.push({path:p,head:c})
 }
@@ -5236,10 +5244,12 @@ return g
 
 
 function JE(a,b){
-const i=ix.findIndex((e)=>e.issue===a&&LS.has(e.kind)&&e.path===b&& !e.removed)
+const c=q8(b)
+const i=ix.findIndex((e)=>e.issue===a&&LS.has(e.kind)&&q8(e.path)===c&& !e.removed)
 if(i<0)return-1
 ix[i].removed=true
 hD.add(b)
+hD.add(ix[i].path)
 return i
 }
 
