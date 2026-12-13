@@ -658,6 +658,45 @@ export function registerWorktreeRemoveTests(bash) {
     assert.ok(repo.branches().includes(w.branch), 'ブランチは消さない')
   })
 
+  test(`${tag} ephemeral: --exclude の保護パスは、祖先のシンボリックリンク経由の別名で指されても retained-protected で残る（実体のパスで照合）`, () => {
+    const repo = makeRepo()
+    const w = detach(repo, 'e1x')
+    const alias = join(repo.root, 'alias-x')
+    symlinkSync(join(repo.root, 'wts'), alias)
+    const via = join(alias, 'e1x')
+    const h = repo.head(w.path)
+    // 保護パスを実体で渡し、削除対象を別名で渡す
+    let r = eph(repo, via, h, ['--exclude', w.path])
+    assert.deepEqual([r.status, r.result.ok, r.result.worktree, r.result.retained], [0, false, 'retained-protected', true], JSON.stringify(r.result))
+    assert.ok(existsSync(w.path))
+    // 逆向き（保護パスを別名・対象を実体）と、字面の別表記
+    r = eph(repo, w.path, h, ['--exclude', via])
+    assert.equal(r.result.worktree, 'retained-protected')
+    r = eph(repo, w.path, h, ['--exclude', `${w.path}/./`])
+    assert.equal(r.result.worktree, 'retained-protected')
+    assert.ok(existsSync(w.path))
+    // 無関係な保護パスは削除を妨げない
+    r = eph(repo, via, h, ['--exclude', join(repo.root, 'wts', 'other'), '--exclude', repo.main])
+    assert.deepEqual([r.result.ok, r.result.worktree], [true, 'removed'], JSON.stringify(r.result))
+    assert.ok(!existsSync(w.path))
+  })
+
+  test(`${tag} ephemeral: --exclude は ephemeral 専用で、形が不正なら exit 2・結果の行なし`, () => {
+    const repo = makeRepo()
+    const w = detach(repo, 'e1y')
+    const h = repo.head(w.path)
+    for (const args of [
+      ['remove', '--mode', 'discard', '--path', w.path, '--exclude', '/x/y'],
+      ['remove', '--mode', 'ephemeral', '--path', w.path, '--head', h, '--exclude', 'rel/x'],
+      ['remove', '--mode', 'ephemeral', '--path', w.path, '--head', h, '--exclude', '/x/../y'],
+    ]) {
+      const r = run(repo, args)
+      assert.equal(r.status, 2, args.join(' '))
+      assert.ok(r.result == null)
+    }
+    assert.ok(existsSync(w.path))
+  })
+
   test(`${tag} ephemeral: ブランチ上の worktree は --head が一致しても不一致でも retained-branch で残る`, () => {
     const repo = makeRepo()
     const a = repo.addWorktree('e2')

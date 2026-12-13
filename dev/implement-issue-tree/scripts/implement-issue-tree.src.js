@@ -3825,6 +3825,8 @@ function buildStrandedPrs(issues, saved, mirror, done, unmonitored, detail = new
 // よう、単純な boolean だけでなく mergeOk / cleanupOk / outputMissing を個別に返す。既存呼び出し元（約 60 箇所）は下の updateState（boolean ラッパー）を使い続けられる。
 async function updateStateDetailed(issueNumber, patch, options = {}) {
   assertInt(issueNumber, 'updateState issueNumber')
+  // 状態へ worktree を書く経路はここだけ。書き込みの成否に依らず記録する（ほかのイシューの worktree を削除の対象にしないため）
+  if (isStr(patch?.worktree)) noteStateWorktree(issueNumber, patch.worktree)
 
   // worktreePath はホワイトリスト検証を通過したものだけを削除対象にする
   const rawCleanupPath =
@@ -4517,20 +4519,28 @@ function stateWritePrompt(title, mode, rest, body, seed) {
 
 // worktree の破棄・掃除（scripts/worktree-remove.sh。Issue #603 第 7 弾）。登録の確認・lock の扱い・汚れの確認・削除・ブランチ削除を同じプロセスで行い、エージェントはコマンドを 1 回実行して結果の行を返すだけにする（確認と削除の間に状態が変わる余地を無くす）。封筒は使わない: ホストが読む値は従来の掃除エージェントの返却値（ok）に retained / branchSha を足したもので、判定はスクリプト内で閉じる
 // （references/script-trust-model.md）。引数は sanitizeWorktreePath / isValidBranchName を通した値だけで、単一引用符で包む。
+const isWorktreeQuotable = (v) => isStr(v) && /^[A-Za-z0-9._/ -]+$/.test(v)
 function worktreeQuote(v) {
-  if (!isStr(v) || !/^[A-Za-z0-9._/ -]+$/.test(v)) throw new Error('worktree-remove.sh の引数に使えない文字が含まれる')
+  if (!isWorktreeQuotable(v)) throw new Error('worktree-remove.sh の引数に使えない文字が含まれる')
   return `'${v}'`
 }
-function worktreeRemoveCommand(mode, path, branch, head = '', expectBranch = '', requireMissing = false) {
-  return scriptInvocation('worktree-remove.sh', undefined, worktreeRemoveRest(mode, path, branch, head, expectBranch, requireMissing))
+function worktreeRemoveCommand(mode, path, branch, head = '', expectBranch = '', requireMissing = false, exclude = []) {
+  return scriptInvocation('worktree-remove.sh', undefined, worktreeRemoveRest(mode, path, branch, head, expectBranch, requireMissing, exclude))
 }
-function worktreeRemoveRest(mode, path, branch, head = '', expectBranch = '', requireMissing = false) {
+function worktreeRemoveRest(mode, path, branch, head = '', expectBranch = '', requireMissing = false, exclude = []) {
   const parts = ['remove', '--mode', mode]
   if (path) parts.push('--path', worktreeQuote(path))
   // --head: マージ済み PR の head。worktree の HEAD が違えば・detached なら（未 push のコミットがあり得る）スクリプトが保持する。discard で --path があるときだけ空は『指定なし』。空でないのに形式が違うものは黙って落とさず例外にする（落とすと HEAD の照合なしで消す呼び出しになる）
   if (head) {
     if (!/^[0-9a-f]{40}$/.test(head)) throw new Error('worktree-remove.sh の --head は 40 桁の小文字 16 進')
-    if (mode === 'discard' && path) parts.push('--head', worktreeQuote(head))
+    if ((mode === 'discard' || mode === 'ephemeral') && path) parts.push('--head', worktreeQuote(head))
+  }
+  // ephemeral は --path と照合済みの --head が揃ったときだけ組む（HEAD の照合なしで消すコマンドを作らない）。他の結びつけとは併用しない
+  if (mode === 'ephemeral' && (!path || !head || branch || expectBranch || requireMissing)) throw new Error('worktree-remove.sh の ephemeral は --path と --head と --exclude のみ（他の結びつけとは併用しない）')
+  // --exclude: 保護パス（ephemeral 専用）。スクリプトが実体のパスでも照合して保持する（ホストの字面の照合は祖先のシンボリックリンク経由の別名を見分けられない）。引用できないパスは落とさず例外にする（落とすと保護が抜ける）
+  if (exclude.length > 0) {
+    if (mode !== 'ephemeral') throw new Error('worktree-remove.sh の --exclude は ephemeral 専用')
+    for (const x of exclude) parts.push('--exclude', worktreeQuote(x))
   }
   // --expect-branch: ブランチは消さず、worktree の HEAD がそのブランチ上にあるときだけ消させる。--branch とは併用しない。形式が違うものは落とさず例外にする（落とすと HEAD の照合なしで消す呼び出しになる）
   if (expectBranch) {
@@ -5144,7 +5154,7 @@ function markWorktreeLive(p) {
   sweepEligiblePaths.delete(p)
 }
 
-// 使い捨て worktree・fix-terminal・実装 worktree を記録する。**この関数は削除をしない** （Issue #142）。worktreePath は照合できない自己申告値のため自動削除しない。第 4 引数 { revive: false } は『同じ呼び出しの流れで直前に updateState が削除を確認したパス』の記録で使う（post-push fix の optinFixState 再試行失敗の終端が該当。reviveAfterCleanup が決める）。既定は live に戻す（Z）。false は削除済み・スイープ候補の記録を残す（台帳には載せる）
+// 使い捨て worktree・fix-terminal・実装 worktree を記録する。**この関数は削除をしない** （Issue #142）。worktreePath は照合できない自己申告値のため、ここでは消さない（review・pr-create は merged 確定時に removeMergedEphemeralWorktrees が照合つきで削除を試みる）。第 4 引数 { revive: false } は『同じ呼び出しの流れで直前に updateState が削除を確認したパス』の記録で使う（post-push fix の optinFixState 再試行失敗の終端が該当。reviveAfterCleanup が決める）。既定は live に戻す（Z）。false は削除済み・スイープ候補の記録を残す（台帳には載せる）
 // recordEphemeralWorktree の revive 引数を決める。直前の updateState（cleanupWorktree: oldRawPath）が rawPath と同じパスの削除を確認した（confirmedRemovedPaths にある）ときだけ false（live に戻さない）。別のパス・削除を確認できなかったパスは実体が生きているので true（AE。AD と同じ不変条件）
 function reviveAfterCleanup(rawPath, oldRawPath) {
   const p = sanitizeWorktreePath(rawPath ?? '')
@@ -5165,17 +5175,17 @@ function recordEphemeralWorktree(issueNumber, rawPath, kind, { revive = true } =
   }
   if (revive) markWorktreeLive(p)
   ephemeralWorktrees.push({ issue: issueNumber, kind, path: p })
-  log(`#${issueNumber}: ${kind} worktree を記録した（自動削除はしない。${p}）`)
+  log(`#${issueNumber}: ${kind} worktree を記録した（review・pr-create は merged 確定時に照合つきで削除を試みる。それ以外は自動削除しない。${p}）`)
 }
 
 // 件数軸で既に数えられているパスか（開始時の観測・引き継ぎ済み・台帳のどれか）。重複排除の判定はここ 1 つに集約する
 function isWorktreeCounted(p) {
-  return p !== '' && (residualStartPathSet.has(p) || slotInheritedPaths.has(p) || ephemeralWorktrees.some((e) => e.path === p))
+  return p !== '' && (residualStartPathSet.has(p) || slotInheritedPaths.has(p) || ephemeralWorktrees.some((e) => e.path === p && !e.removed))
 }
 
 // 引き継ぎ済み（slotInheritedPaths）のパスが保持されたら、件数は動かさず案内用に覚える（台帳・開始時の観測にあるものは台帳側が案内に出る）
 function noteSlotRetained(issueNumber, p) {
-  if (p === '' || !slotInheritedPaths.has(p) || residualStartPathSet.has(p) || ephemeralWorktrees.some((e) => e.path === p)) return
+  if (p === '' || !slotInheritedPaths.has(p) || residualStartPathSet.has(p) || ephemeralWorktrees.some((e) => e.path === p && !e.removed)) return
   if (!slotRetainedPaths.has(p)) slotRetainedPaths.set(p, issueNumber)
 }
 
@@ -5188,6 +5198,74 @@ function recordRetainedWorktree(issueNumber, rawPath) {
   ephemeralWorktrees.push({ issue: issueNumber, kind: 'retained', path: p })
   log(`${issueNumber ? `#${issueNumber}: ` : ''}消えたと確認できなかった worktree を残置の台帳へ載せた（${p}）`)
   return true
+}
+
+// --- merged 確定時の使い捨て worktree の削除 --- review・pr-create の worktree は、エージェントが返す自己申告のパスなので、無条件には消さない。merged 確定時に、台帳へ記録した本イシューのものだけを worktree-remove.sh remove --mode ephemeral（detached・HEAD 一致・汚れなし・submodule なし・lock 規則を同じプロセスで確かめる）で消す。--head に渡すのは merge-gate の封筒と merge-verify の独立観測で裏付けた head だけ（checks 封筒の head・エージェントの申告値は使わない）。
+const EPHEMERAL_REMOVABLE_KINDS = new Set(['review', 'security-review', 'pr-create'])
+const isSha40 = (v) => isStr(v) && /^[0-9a-f]{40}$/.test(v)
+
+// 状態ファイルのイシューごとの worktree の記録（開始時の保存値と、ラン中に書こうとした patch の値の和集合。書き込みの成否は問わない = 過大側 = 安全側）。ほかのイシューの worktree を削除の対象にしないために使う
+const stateWorktreeByIssue = new Map()
+function noteStateWorktree(issue, raw) {
+  const p = sanitizeWorktreePath(isStr(raw) ? raw : '')
+  if (!p) return
+  if (!stateWorktreeByIssue.has(issue)) stateWorktreeByIssue.set(issue, new Set())
+  stateWorktreeByIssue.get(issue).add(p)
+}
+function otherIssuesWorktreePaths(issue) {
+  const out = new Set()
+  for (const [n, set] of stateWorktreeByIssue) if (n !== issue) for (const p of set) out.add(p)
+  return out
+}
+
+// --head に使う sha。新規マージを merge-gate と独立観測で裏付けた head だけ。無ければ ''（削除を呼ばない）。checks 封筒の head は monitor が作れる（鍵なし）ため使わない。純粋関数
+function pickEphemeralHead({ mergeGateHead = '' } = {}) {
+  return isSha40(mergeGateHead) ? mergeGateHead : ''
+}
+
+// 比較用の正規形（純粋関数）。sanitizeWorktreePath は /./・連続スラッシュ・末尾スラッシュを許し、削除スクリプトはそれらを正規化して扱うため、文字列一致の除外判定は別表記で迂回される。候補と全除外パスを同じ規則で正規化してから比べる。'..' は sanitize で拒否済み
+function canonWorktreePath(p) {
+  if (!isStr(p)) return ''
+  const segs = p.split('/').filter((x) => x !== '' && x !== '.')
+  return p.startsWith('/') && segs.length > 0 ? '/' + segs.join('/') : p
+}
+
+// 削除を試みるパスの選定（純粋関数）。台帳のうち、本イシューの review・security-review・pr-create の記録だけを対象にし、ほかのイシューの状態・台帳にあるパス、本イシューのそれ以外の kind のパス、excludePaths（開始時の残置・引き継ぎ済み・現行の実装 worktree・メイン）を除く。head が 40 桁の小文字 16 進でなければ空
+function selectEphemeralRemovalTargets({ issue, ledger, head, otherWorktreePaths = new Set(), excludePaths = new Set() }) {
+  if (!isSha40(head)) return []
+  const blocked = new Set([...otherWorktreePaths, ...excludePaths].map(canonWorktreePath))
+  for (const e of ledger) if (isStr(e?.path) && (e.issue !== issue || !EPHEMERAL_REMOVABLE_KINDS.has(e.kind))) blocked.add(canonWorktreePath(e.path))
+  const out = []
+  const seen = new Set()
+  for (const e of ledger) {
+    if (e?.issue !== issue || !EPHEMERAL_REMOVABLE_KINDS.has(e.kind) || e.removed) continue
+    if (!isStr(e.path) || e.path === '' || e.path.startsWith('(検証不可:')) continue
+    const p = canonWorktreePath(e.path)
+    if (!isWorktreeQuotable(p) || blocked.has(p) || seen.has(p)) continue
+    seen.add(p)
+    // パスでない値（検証不可の記録など）は --exclude に引用できないので渡さない。blocked には残し、対象の選定からは外したまま
+    out.push({ path: p, head, exclude: [...blocked].filter((x) => isWorktreeQuotable(x) && x !== p) })
+  }
+  return out
+}
+
+// 台帳は追記専用（長さがオフセットとして使われる）なので、削除を確認したエントリには removed の印を付けるだけで消さない。印のあるエントリは件数に数えない。戻り値は印を付けた添字（なければ -1。同じパスの 2 回目以降は何もしない）
+function markEphemeralRemoved(issue, path) {
+  const cp = canonWorktreePath(path)
+  const i = ephemeralWorktrees.findIndex((e) => e.issue === issue && EPHEMERAL_REMOVABLE_KINDS.has(e.kind) && canonWorktreePath(e.path) === cp && !e.removed)
+  if (i < 0) return -1
+  ephemeralWorktrees[i].removed = true
+  confirmedRemovedPaths.add(path)
+  confirmedRemovedPaths.add(ephemeralWorktrees[i].path)
+  return i
+}
+// 件数軸が数える生きているエントリの数（印のないもの）
+function liveLedgerCount(ledger) {
+  return ledger.filter((e) => !e.removed).length
+}
+// 台帳のうち、添字 from 以降で印のある件数（projectResidualBytes の基準以降の差し引き用）
+function countRemovedSince(ledger, from) {
+  return ledger.slice(Math.max(0, from)).filter((e) => e.removed).length
 }
 
 // 置換（fix が旧 worktree を消して新しい worktree に置き換える経路）の計上規則。件数軸は「開始時の観測 + 台帳」が物理的に存在しうる worktree を重複なく 1 件ずつ数える。イシューごとの現行の worktree 1 本は、実装の記録（implement）またはラン開始時の観測が 1 件として数えている（パスが古くなっても台帳の 1 件は残る）。置換 1 回で物理的に増える本数は、旧が消えたことを確認できれば 0、確認できなければ（保持・結果なし・例外・旧のパスが空）1。
@@ -5234,7 +5312,7 @@ function recordReplacementWorktree(issueNumber, rawPath) {
     return true
   }
   // live への戻しは呼び出し元の applyReplacementAccounting が新旧の同一判定つきで行う（ここで戻すと、同じ呼び出しで削除を確認した旧と同じパスの新を live にしてしまう）
-  if (residualStartPathSet.has(p) || ephemeralWorktrees.some((e) => e.path === p)) return false
+  if (residualStartPathSet.has(p) || ephemeralWorktrees.some((e) => e.path === p && !e.removed)) return false
   ephemeralWorktrees.push({ issue: issueNumber, kind: 'replacement', path: p })
   log(`#${issueNumber}: 旧を保持したため置換後の worktree も台帳へ載せた（${p}）`)
   return true
@@ -5350,6 +5428,7 @@ function parseAgentCallLimit(raw) {
 // 1 件を最後まで終えるのに要るエージェント呼び出し数の目安。implement は 1 issue の通常経路: 状態書込み 約 8（開始・実装後・Review 後・unverifiedPr・monitoring・終端・cleanup。1 回のフォールバックで +1）+ plan 1 + implement 1 + Review 2 と fix 1（1 往復）+ pr-create 1 + PR 照合 1 + monitor 3 + fix 1 と再 monitor 1 + merge-exec/merge-verify 2 = 約 22。
 // 上限は fix 6 回・monitor 7 回・Review 往復で 60 を超えるが、実行中の issue は既にその一部を使っているため、残り全量を最悪値で見積もると着手を止めすぎる。これに 8 を足して 30 とする。 resume は monitoring 再開（Review までを省く。monitor 3 + fix/再 monitor 2 + 状態書込み 4 + merge 2 に余裕）、close は verify-close（close 1 + 状態書込み 2 + 余裕）。
 // セキュリティ専用の Review を有効にしたランは、見積りの Review 2 回ぶん（各ラウンド 1 体）を足す。
+// merged 確定時の使い捨て worktree の削除（review・pr-create 各 1 回。通常 2 回）は上の余裕 8 に収める。最悪の場合は removeMergedEphemeralWorktrees が残り予算で打ち切る。
 const AGENT_CALLS_PER_ISSUE = { implement: 30 + (securityReviewEnabled ? 2 : 0), resume: 12, close: 6 }
 // 終了処理の予備の固定分。ループ後に走るのは writeBlockedStateBatch（下の chunks 分を別に加える）、 scanOrphanWorktrees、終了時 loadState、容量の終了時実測、スイープ、メイン worktree の未追跡検査と HEAD 検査（worktree:head-scan。開始時 1 回は使用済みに入り、終了時 1 回がここ）で、再測定の再試行を含めても約 20 に収まる。いずれも予算ゲートの対象ではなく無条件に実行される。終了時 loadState の照合は 1 ページ目だけがこの固定分の内で、2 ページ目以降は terminalVerifyReserve が別に見積もる。
 const AGENT_CALLS_TERMINAL_BASE = 20
@@ -6695,8 +6774,9 @@ function recoverImplementPrompt(item, brief, branch) {
 }
 
 // 残置 worktree バイト軸の projection 計算（PR #390）。baselineBytes は実測基準、 baselineLedgerCount は基準確定時点の台帳長。floor 予約は基準以降の増分にのみ課す（そのまま使うと基準確定済み分の二重計上で恒久停止し得る）。reservedUnits は実行中タスクの残余予約件数換算、extraReserveUnits は判定対象自身の最大増分。
-function projectResidualBytes({ baselineBytes, ledgerLength, baselineLedgerCount, reservedUnits, extraReserveUnits, perWorktreeByteReserve }) {
-  const unbaselinedLedgerCount = Math.max(0, ledgerLength - baselineLedgerCount)
+function projectResidualBytes({ baselineBytes, ledgerLength, baselineLedgerCount, reservedUnits, extraReserveUnits, perWorktreeByteReserve, removedUnbaselined = 0 }) {
+  // removedUnbaselined: 基準以降に足され、その後に削除を確認した件数（基準以前の分は実測し直しで下がる）
+  const unbaselinedLedgerCount = Math.max(0, ledgerLength - baselineLedgerCount - removedUnbaselined)
   return baselineBytes + (unbaselinedLedgerCount + reservedUnits + extraReserveUnits) * perWorktreeByteReserve
 }
 
@@ -6985,6 +7065,7 @@ agentBudget.terminalVerify = terminalVerifyReserve(stateKeys.length)
 // state-unverified で止めた issue の集合（dispatch 前の内容照合不一致 + runImplement の stopUnverified）。これらの issue の保存済み pr は未照合のため、前提完了プローブのホスト既知 PR（prHints）に渡さない（照合に失敗した MERGED PR を根拠に前提を done にして後続を解放しないため。High のレビュー指摘）。
 const unverifiedIssues = new Set(stateUnverified)
 log(`状態ファイルを読み込んだ（既存エントリ: ${Object.keys(savedItems).length} 件）`)
+for (const [k, v] of Object.entries(savedItems)) noteStateWorktree(Number(k), v?.worktree)
 for (const [k, v] of Object.entries(savedItems)) if (Array.isArray(v?.planPolicyPaths)) planPolicyPathsByIssue.set(Number(k), sanitizePolicyPaths(v.planPolicyPaths))
 
 // Tree フェーズ: ツリー取得 → 外部チェック観測・構成確定の順で実行する。
@@ -7290,6 +7371,8 @@ let residualBytesAtRunStart = 0 // ラン開始時に確定した不変の観測
 let perWorktreeByteReserve = 0 // 新規 1 worktree あたりの安全側容量予約（バイト）。0 は未確定
 // byteBaselineLedgerCount: residualBytesAtStart を確定した時点の台帳長。projection はこの差分にのみ予約を掛ける。実測基準と台帳オフセットは必ず同一代入文で atomically に更新すること（片方だけ更新すると二重計上または過小評価に振れる。PR #390）。
 let byteBaselineLedgerCount = 0
+// 実測の基準に含まれていた台帳のエントリが merged 確定時の削除で消えたとき true（次の実測し直しを間引きに関係なく行い、基準を下げる）。実測し直しで false に戻す
+let byteBaselineStale = false
 // floor 予約はラン中の worktree 成長を過小評価し得るため、台帳増分ごと + 新規着手直前に du で実測し直す（同一 dispatch 周回内は 1 回の間引きで有界化）。
 const BYTE_REMEASURE_LEDGER_INTERVAL = 3 // 使い捨て worktree がこの件数積み増されるごとに実測
 let byteRemeasureAtLedgerCount = 0 // 直近の実測時点の ephemeralWorktrees.length（間引き用）
@@ -8705,6 +8788,64 @@ async function runImplement(item) {
 // initialBaseMergeCount: base 取り込み消費済み回数（独立予算軸。Issue #441）。
 // initialPushMergeable: pr-create の push 直後 CI 起動確認が返した mergeableAfterPush（Issue #479。'CONFLICTING' のときだけ最初のラウンドを monitor 非起動の seed ラウンドにする）。 monitoring 再開パスからは渡さない（永続値は stale であり、再開時は monitor が実観測する）。
 // initialFixOptin: monitoring 再開パスのみ restoreOptinFixState(saved, item.optinTests) の復元結果（{ runs, headSha } | null）を渡す（PR #503 2 巡目 codex P0 → 3 巡目で headSha を追加）。新規 impl パスは常に既定の null（新規コミット列のためこの PR での post-push fix 実測は存在しない）。
+// merged 確定時に、そのイシューの review・pr-create の worktree を照合つきで削除する（非致命。イシューの状態・結果は変えない）。対象は台帳に記録した本イシューの分だけで、ほかのイシューの状態に記録されたパス・開始時の残置・メインは除く。--head は呼び出し側が merge-gate と独立観測で裏付けた head だけを渡す。削除を確認できたものだけ台帳から差し引く（markEphemeralRemoved）。保持・結果なし・例外は台帳に残し、updateState を使わない（cleanupWorktree を渡すと最終スイープが --force で消すため）。
+async function removeMergedEphemeralWorktrees(item, head, ownWorktreePath) {
+  const n = item.number
+  try {
+    if (!isSha40(head)) {
+      log(`#${n}: merged 確定時の使い捨て worktree の削除を見送った（照合済みの head を得られなかった。review・pr-create の worktree は台帳に残す）`)
+      return
+    }
+    if (!savedItemsVerified || unverifiedIssues.size > 0) {
+      log(`⚠️ #${n}: 状態ファイルの内容照合が全件成立していないため、使い捨て worktree の削除を見送った（ほかのイシューの worktree を判別できない）`)
+      return
+    }
+    const excludePaths = new Set([...residualStartPathSet, ...slotInheritedPaths])
+    for (const raw of [ownWorktreePath, mainWorktreePath]) {
+      const q = sanitizeWorktreePath(isStr(raw) ? raw : '')
+      if (q) excludePaths.add(q)
+    }
+    const targets = selectEphemeralRemovalTargets({ issue: n, ledger: ephemeralWorktrees, head, otherWorktreePaths: otherIssuesWorktreePaths(n), excludePaths })
+    if (targets.length === 0) return
+    if (agentBudget.limit - agentBudget.terminalVerify - agentBudget.used < targets.length + AGENT_CALLS_TERMINAL_BASE) {
+      log(`⚠️ #${n}: エージェント呼び出しの予算に余裕がないため、使い捨て worktree の削除を見送った（${targets.length} 件。台帳に残す）`)
+      return
+    }
+    for (const t of targets) {
+      const prompt = execSpecLine('worktree-remove.sh', worktreeRemoveRest('ephemeral', t.path, '', t.head, '', false, t.exclude), 'line:WORKTREE_REMOVE_RESULT') + [
+        `worktree 掃除タスク（イシュー #${n} は merged。review・pr-create の使い捨て worktree を、detached で HEAD が照合済みの sha と一致し汚れが無いときだけ破棄する）。`,
+        UNTRUSTED_POLICY,
+        TEMP_FILE_POLICY,
+        `対象は下記コマンドに明記されたパスのみ。他のパス・ブランチには一切触れない。`,
+        `${RUN_VERBATIM}:`,
+        '```sh',
+        worktreeRemoveCommand('ephemeral', t.path, '', t.head, '', false, t.exclude),
+        '```',
+        WORKTREE_NOTE,
+        `返却: ok / retained / branchSha / worktree（上記のとおり）。`,
+      ].join('\n')
+      let removed = false
+      let word = ''
+      try {
+        const { result, outputMissing } = await enqueueStateWrite(() => runStateAgent(prompt, { label: `state:cleanup:#${n}`, schema: WORKTREE_CLEANUP_SCHEMA, isValid: isWorktreeCleanupValid }))
+        removed = !outputMissing && result?.ok === true && result?.retained === false
+        word = outputMissing ? '結果なし' : sanitize(String(result?.worktree ?? ''))
+      } catch (e) {
+        word = `例外（${errText(e)}）`
+      }
+      if (removed) {
+        const idx = markEphemeralRemoved(n, t.path)
+        if (idx >= 0 && idx < byteBaselineLedgerCount) byteBaselineStale = true
+        log(`#${n}: merged 確定時に使い捨て worktree を削除した（${t.path}）`)
+      } else {
+        log(`⚠️ #${n}: 使い捨て worktree を保持した（${t.path}。結果: ${word || '不明'}。台帳に残す。手動で確認すること）`)
+      }
+    }
+  } catch (e) {
+    log(`⚠️ #${n}: merged 確定時の使い捨て worktree の削除が例外で終わった（${errText(e)}）。台帳は変えない`)
+  }
+}
+
 async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, initialOutOfScopeLog = [], initialUnresolvedInfo = '', initialUnresolvedComments = [], initialOutOfScopeSeen = [], initialBaseMergeCount = 0, initialPushMergeable = '', initialFixOptin = null, initialPathRounds = []) {
   // monitoring 再開経路（isActiveMonitoring を通った保存済みの pr から来る）は未登録なので、ここで再開可能として登録する。新規作成経路は上の markPrResumable が登録・更新済みのため上書きしない。
   if (isInt(impl.prNumber) && impl.prNumber > 0 && !unmonitoredPrs.has(item.number)) unmonitoredPrs.set(item.number, { pr: impl.prNumber, resumable: true })
@@ -8717,6 +8858,8 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
   // 同じ行への指摘の連鎖ゲート（Issue #910。根拠は SAME_LINE_STOP 付近のコメント）。fixRangeFrom = 直前の fix（pushed）の起点（その fix を起動したラウンドの、照合済み checks 封筒の headSha）で、次の fix の直前に 1 回だけ観測して消す。lastObservedHead = 今ラウンドの照合済み headSha（無ければ ''）。sameLineStreak = 重なりの連続回数（プロセス内だけ）。
   let fixRangeFrom = ''
   let lastObservedHead = ''
+  // 使い捨て worktree の削除に渡す sha。新規マージを merge-gate の封筒と merge-verify の独立観測で裏付けたときの head だけ
+  let mergeGateHead = ''
   let sameLineStreak = 0
   // fix へ渡すレビュー履歴の台帳（プロセス内だけ）と path ごとの巡回数（状態ファイルへ永続化。Issue #986）。
   let reviewHistory = []
@@ -9155,6 +9298,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
             }
             mergedButIssueOpen = false
             lastState = 'merged'
+            mergeGateHead = execReason === 'merged' ? verifyHeadSha : ''
             // マージ成立時のみ未解決コメント情報を破棄できる（merge-exec が 0 件を再確認済みのため）。
             lastUnresolvedInfo = ''
             lastUnresolvedComments = []
@@ -9309,6 +9453,8 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
           }
         }
       }
+      // merged 確定: review・pr-create の使い捨て worktree を、独立観測で裏付けたマージ済み head と一致するものだけ非致命で削除する
+      await removeMergedEphemeralWorktrees(item, pickEphemeralHead({ mergeGateHead }), currentWorktreePath)
       // マージの成功は base の最新コミットが変わった合図なので、控えているチェックの解除を base で再観測する
       if (baseRedHold) await recheckBaseRed('signal', item.number, impl.prNumber)
     } else if (lastState === 'conflicting') {
@@ -10135,7 +10281,7 @@ async function raiseAndPersistHighWater(candidateBytes) {
 
 // バイト軸のラン中実測し直し（間引き付き）。perWorktreeByteReserve は開始時 floor 値のため projection だけでは floor 超過の成長を検知できない。既に newStartSuppressed が立っていれば追加の抑止はしない（projection 経路で既に停止済み）。
 async function remeasureResidualBytesIfDue() {
-  if (ephemeralWorktrees.length - byteRemeasureAtLedgerCount < BYTE_REMEASURE_LEDGER_INTERVAL) return
+  if (!byteBaselineStale && ephemeralWorktrees.length - byteRemeasureAtLedgerCount < BYTE_REMEASURE_LEDGER_INTERVAL) return
   await remeasureResidualBytesNow()
 }
 // 実測本体（間引きは「同一 dispatch 周回内 1 回」のみ）。台帳増分による間引きは remeasureResidualBytesIfDue 側が担い、新規着手直前はこちらを直接使う（PR #390 P1）。
@@ -10198,6 +10344,7 @@ async function remeasureResidualBytesNow() {
   // 実測値を以後の projection の基準へ反映する（破棄すると容量超過の新規着手を許す fail-open。 PR #390）。residualBytesAtStart と byteBaselineLedgerCount は必ず同時に更新する。
   residualBytesAtStart = actualBytes
   byteBaselineLedgerCount = ephemeralWorktrees.length
+  byteBaselineStale = false
   // 全件測定（kib）が成功した時点で容量超過の有無を確定し、以下の rawPerWorktreeByteReserve 更新（implement 限定 latch）より先に全 kind latch を立てる（Issue #475 4 巡目 Medium のレビュー指摘）。旧実装は予約更新失敗の 2 経路（未解決 implement パス残存・implement 限定 du 失敗）が { failed: true, exceeded: false } で早期 return するため、既に容量上限を
   // 超過している総量があっても verify-close を止める全 kind latch へ到達しなかった。ここで先に latch すれば、escalateNewStartSuppressed が適用範囲を狭める上書きを許さないため、後段で implementOnly 版を latch しようとしても既に立った全 kind latch は保たれる。
   const exceededAtActualMeasurement = actualBytes > maxResidualWorktreeBytes
@@ -10526,10 +10673,10 @@ while (true) {
         if (item.kind === 'implement' && maxResidualWorktrees > 0 && residualObserved) {
           const reservedTotal = reservedUnitsNow()
           const projected =
-            residualObservedAtStart + ephemeralWorktrees.length + reservedTotal + EPHEMERAL_RESERVE_PER_MONITORING_RESUME
+            residualObservedAtStart + liveLedgerCount(ephemeralWorktrees) + reservedTotal + EPHEMERAL_RESERVE_PER_MONITORING_RESUME
           if (projected > maxResidualWorktrees) {
             const deferReason =
-              `残置 worktree が予約込みで上限 ${maxResidualWorktrees} 件を超過する見込みのため monitoring 再開を defer した（開始時 ${residualObservedAtStart}＋本ラン ${ephemeralWorktrees.length}＋実行中の残余予約 ${reservedTotal}＋再開候補の最大増分 ${EPHEMERAL_RESERVE_PER_MONITORING_RESUME}）。` +
+              `残置 worktree が予約込みで上限 ${maxResidualWorktrees} 件を超過する見込みのため monitoring 再開を defer した（開始時 ${residualObservedAtStart}＋本ラン ${liveLedgerCount(ephemeralWorktrees)}＋実行中の残余予約 ${reservedTotal}＋再開候補の最大増分 ${EPHEMERAL_RESERVE_PER_MONITORING_RESUME}）。` +
               WT_RM_NOTE
             deferResume(n, deferReason)
             continue
@@ -10564,6 +10711,7 @@ while (true) {
             baselineBytes: residualBytesAtStart,
             ledgerLength: ephemeralWorktrees.length,
             baselineLedgerCount: byteBaselineLedgerCount,
+            removedUnbaselined: countRemovedSince(ephemeralWorktrees, byteBaselineLedgerCount),
             reservedUnits,
             extraReserveUnits: EPHEMERAL_RESERVE_PER_MONITORING_RESUME,
             perWorktreeByteReserve,
@@ -10614,10 +10762,10 @@ while (true) {
       if (maxResidualWorktrees > 0 && residualObserved) {
         // (a) 実測超過 → 恒久停止（台帳は単調増加のため latch でよい。掃除分は差し引かず
         //     実測は物理増分の上界＝過大停止側で安全）
-        if (residualObservedAtStart + ephemeralWorktrees.length > maxResidualWorktrees) {
+        if (residualObservedAtStart + liveLedgerCount(ephemeralWorktrees) > maxResidualWorktrees) {
           latchNewStartSuppressed({
             reason:
-              `残置 worktree がラン中の積み増しで上限 ${maxResidualWorktrees} 件を超過（開始時 ${residualObservedAtStart} 件＋本ラン積み増し ${ephemeralWorktrees.length} 件）。` +
+              `残置 worktree がラン中の積み増しで上限 ${maxResidualWorktrees} 件を超過（開始時 ${residualObservedAtStart} 件＋本ラン積み増し ${liveLedgerCount(ephemeralWorktrees)} 件）。` +
               DISK_HALT_NOTE +
               WT_RM_NOTE,
             paths: residualPathsAtStart,
@@ -10629,12 +10777,12 @@ while (true) {
         if (item.kind === 'implement') {
           const reservedTotal = reservedUnitsNow()
           const projected =
-            residualObservedAtStart + ephemeralWorktrees.length + reservedTotal + EPHEMERAL_RESERVE_PER_NEW_START
+            residualObservedAtStart + liveLedgerCount(ephemeralWorktrees) + reservedTotal + EPHEMERAL_RESERVE_PER_NEW_START
           if (projected > maxResidualWorktrees) {
             if (reservedTotal > 0) continue // 実行中タスクの予約解放を待つ（次周回で再評価）
             latchNewStartSuppressed({
               reason:
-                `残置 worktree が予約込みで上限 ${maxResidualWorktrees} 件を超過する見込み（開始時 ${residualObservedAtStart} 件＋本ラン積み増し ${ephemeralWorktrees.length} 件＋着手候補の最大増分 ${EPHEMERAL_RESERVE_PER_NEW_START} 件）。` +
+                `残置 worktree が予約込みで上限 ${maxResidualWorktrees} 件を超過する見込み（開始時 ${residualObservedAtStart} 件＋本ラン積み増し ${liveLedgerCount(ephemeralWorktrees)} 件＋着手候補の最大増分 ${EPHEMERAL_RESERVE_PER_NEW_START} 件）。` +
                 DISK_HALT_NOTE +
                 WT_RM_NOTE,
               paths: residualPathsAtStart,
@@ -10665,6 +10813,7 @@ while (true) {
           baselineBytes: residualBytesAtStart,
           ledgerLength: ephemeralWorktrees.length,
           baselineLedgerCount: byteBaselineLedgerCount,
+          removedUnbaselined: countRemovedSince(ephemeralWorktrees, byteBaselineLedgerCount),
           reservedUnits: 0,
           extraReserveUnits: 0,
           perWorktreeByteReserve,
@@ -10687,6 +10836,7 @@ while (true) {
             baselineBytes: residualBytesAtStart,
             ledgerLength: ephemeralWorktrees.length,
             baselineLedgerCount: byteBaselineLedgerCount,
+            removedUnbaselined: countRemovedSince(ephemeralWorktrees, byteBaselineLedgerCount),
             reservedUnits,
             extraReserveUnits: EPHEMERAL_RESERVE_PER_NEW_START,
             perWorktreeByteReserve,
@@ -10985,9 +11135,11 @@ if (orphanEntriesAtEnd.length > 0) {
 const sweptWorktrees = await sweepClosedWorktrees(orphanDeleteCandidates)
 
 // --- 使い捨て worktree の一覧報告 --- 自動削除しない（Issue #142）ため、残骸の存在を利用者が把握できるよう記録簿を出力する。 implement は一覧から除く（案内に載せると failed イシューの未マージ成果を誤削除しかねない）。
-const disposableWorktrees = ephemeralWorktrees.filter((e) => e.kind !== 'implement' && e.kind !== 'replacement' && e.kind !== 'retained')
+const disposableWorktrees = ephemeralWorktrees.filter((e) => e.kind !== 'implement' && e.kind !== 'replacement' && e.kind !== 'retained' && !e.removed)
+const removedAtMerge = ephemeralWorktrees.filter((e) => e.removed).length
+if (removedAtMerge > 0) log(`merged 確定時に削除した使い捨て worktree: ${removedAtMerge} 件`)
 if (disposableWorktrees.length > 0) {
-  log(`使い捨て worktree（review / pr-create / fix-routing-error）を ${disposableWorktrees.length} 件記録した（自動削除しない。不要なら git worktree remove）:`)
+  log(`使い捨て worktree（review / pr-create / fix-routing-error）を ${disposableWorktrees.length} 件記録した（merged 確定時に照合つきで削除を試みたが消えなかったもの、または merged 前のもの。不要なら git worktree remove）:`)
   for (const e of disposableWorktrees) log(`  ${e.issue ? `#${e.issue}` : '(スイープ)'} (${e.kind}): ${e.path || '（パス不明。git worktree list で確認すること）'}`)
 }
 // 掃除が削除せず保持した（またはスイープでも消せなかった）worktree。使い捨てとは別: 未コミットの変更や submodule の記録されていない変更を持つ
@@ -11002,7 +11154,8 @@ if (retainedLedger.length > 0) {
 }
 
 // --- 残置 worktree 総数のサマリ報告 --- 開始時観測＋本ランの新規作成台帳を合算し上限に対する充足状況を報告する。合算値は次ラン開始時観測の上界の見積もり（掃除分を差し引かず過大側 = fail-closed 方向）。8 割で早期警告。
-const residualAddedThisRun = ephemeralWorktrees.length
+const residualAddedThisRun = liveLedgerCount(ephemeralWorktrees)
+const residualRemovedThisRun = removedAtMerge
 const residualTotalAtEnd = residualObservedAtStart + residualAddedThisRun
 const residualCountOverLimit = maxResidualWorktrees > 0 && residualTotalAtEnd > maxResidualWorktrees
 // バイト軸のラン終了時判定は projection でなく終了時点の実測で行う（PR #390 P1: 基準確定後の worktree 増大は台帳にも projection にも現れない）。件数軸だけの overLimit はバイト超過時に誤シグナルになる（PR #390）。実測失敗は true 側へ倒し bytesAtEndObserved: false で非超過と区別する。
@@ -11080,4 +11233,4 @@ if (!mainHeadDiff.observed) {
 // residualWorktrees: 残置上限ゲート観測。prereqTransitions: 前提の外部完了遷移（Issue #442）。
 // mainWorktreeUntracked: メイン worktree への一時ファイル残置検出（Issue #497 AC2。削除はしない）。
 // mainWorktreeHead: メイン worktree の HEAD 変化検出（Issue #591。警告のみで戻さない）。
-return { parent, baseBranch, parallel: concurrency, phaseGate: phaseGateEnabled, phaseOrder, models: agentModels, securityReview: { enabled: securityReviewEnabled, model: securityReviewModel }, autoMerge: autoMergeEnabled && externalChecksConfirmed && externalChecksContextsConfirmed, autoMergeRequested: autoMergeEnabled, externalChecks: externalCheckApps, externalCheckContexts: externalCheckEntries.map((e) => ({ app: e.app, contexts: e.contexts })), externalChecksConfirmed, externalChecksContextsConfirmed, externalChecksObserved: observedCheckApps, mergeGuard: { hookDenyOnly: true }, residualWorktrees: { observed: residualObserved, observedAtStart: residualObservedAtStart, addedThisRun: residualAddedThisRun, limit: maxResidualWorktrees, overLimit: residualOverLimit, suppressed: newStartSuppressed !== null, paths: residualPathsAtStart, bytesObserved: residualBytesObserved, bytesAtStart: residualBytesAtRunStart, bytesLastMeasured: residualBytesAtStart, bytesAtEnd: residualBytesAtEnd, bytesEndObserved: residualBytesEndObserved, bytesLimit: maxResidualWorktreeBytes, perWorktreeByteReserve }, treeFetch: { attempts: treeFetch.attempts, pages: treeFetch.pages, foldedDuplicates: treeFetch.folded, titleMismatch: treeFetch.titleMismatch }, total: queue.length, done: results, closedCleanup: closedCleanupRun, failures, outOfTreeDeps, notStarted, interrupted, halted, blockedStateWrite, agentBudget: { ...agentBudget, reached: agentBudget.used >= agentBudget.limit }, apiRate: rateSummary(), unmonitoredPrs: unmonitoredPrList, strandedPrs, baseRed: baseRedEver.checks.size > 0 ? { checks: [...baseRedEver.checks].sort(), prs: [...baseRedEver.prs].sort((a, b) => a - b), active: baseRedHold !== null, baseSha: baseRedBaseSha, released: [...baseRedReleased].sort() } : null, sweptWorktrees, ephemeralWorktrees: disposableWorktrees, retainedWorktrees: retainedLedger, prereqTransitions, mainWorktreeUntracked: { observed: mainUntrackedDiff.observed, baselineCount: mainUntrackedDiff.baselineCount, added: mainUntrackedDiff.added.slice(0, 50).map((p) => sanitize(p)) }, mainWorktreeHead: { observed: mainHeadDiff.observed, changed: mainHeadDiff.changed, shaChanged: mainHeadDiff.shaChanged, baselineRef: sanitize(mainHeadDiff.baselineRef ?? ''), endRef: sanitize(mainHeadDiff.endRef ?? '') }, ...(skipLabelsInput ? { skippedLabels } : {}), ...(notifyBlockedEnabled ? { blockedWaiting } : {}) }
+return { parent, baseBranch, parallel: concurrency, phaseGate: phaseGateEnabled, phaseOrder, models: agentModels, securityReview: { enabled: securityReviewEnabled, model: securityReviewModel }, autoMerge: autoMergeEnabled && externalChecksConfirmed && externalChecksContextsConfirmed, autoMergeRequested: autoMergeEnabled, externalChecks: externalCheckApps, externalCheckContexts: externalCheckEntries.map((e) => ({ app: e.app, contexts: e.contexts })), externalChecksConfirmed, externalChecksContextsConfirmed, externalChecksObserved: observedCheckApps, mergeGuard: { hookDenyOnly: true }, residualWorktrees: { observed: residualObserved, observedAtStart: residualObservedAtStart, addedThisRun: residualAddedThisRun, removedThisRun: residualRemovedThisRun, limit: maxResidualWorktrees, overLimit: residualOverLimit, suppressed: newStartSuppressed !== null, paths: residualPathsAtStart, bytesObserved: residualBytesObserved, bytesAtStart: residualBytesAtRunStart, bytesLastMeasured: residualBytesAtStart, bytesAtEnd: residualBytesAtEnd, bytesEndObserved: residualBytesEndObserved, bytesLimit: maxResidualWorktreeBytes, perWorktreeByteReserve }, treeFetch: { attempts: treeFetch.attempts, pages: treeFetch.pages, foldedDuplicates: treeFetch.folded, titleMismatch: treeFetch.titleMismatch }, total: queue.length, done: results, closedCleanup: closedCleanupRun, failures, outOfTreeDeps, notStarted, interrupted, halted, blockedStateWrite, agentBudget: { ...agentBudget, reached: agentBudget.used >= agentBudget.limit }, apiRate: rateSummary(), unmonitoredPrs: unmonitoredPrList, strandedPrs, baseRed: baseRedEver.checks.size > 0 ? { checks: [...baseRedEver.checks].sort(), prs: [...baseRedEver.prs].sort((a, b) => a - b), active: baseRedHold !== null, baseSha: baseRedBaseSha, released: [...baseRedReleased].sort() } : null, sweptWorktrees, ephemeralWorktrees: disposableWorktrees, retainedWorktrees: retainedLedger, prereqTransitions, mainWorktreeUntracked: { observed: mainUntrackedDiff.observed, baselineCount: mainUntrackedDiff.baselineCount, added: mainUntrackedDiff.added.slice(0, 50).map((p) => sanitize(p)) }, mainWorktreeHead: { observed: mainHeadDiff.observed, changed: mainHeadDiff.changed, shaChanged: mainHeadDiff.shaChanged, baselineRef: sanitize(mainHeadDiff.baselineRef ?? ''), endRef: sanitize(mainHeadDiff.endRef ?? '') }, ...(skipLabelsInput ? { skippedLabels } : {}), ...(notifyBlockedEnabled ? { blockedWaiting } : {}) }
