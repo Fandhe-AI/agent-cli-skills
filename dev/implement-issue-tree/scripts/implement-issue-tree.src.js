@@ -4519,8 +4519,9 @@ function stateWritePrompt(title, mode, rest, body, seed) {
 
 // worktree の破棄・掃除（scripts/worktree-remove.sh。Issue #603 第 7 弾）。登録の確認・lock の扱い・汚れの確認・削除・ブランチ削除を同じプロセスで行い、エージェントはコマンドを 1 回実行して結果の行を返すだけにする（確認と削除の間に状態が変わる余地を無くす）。封筒は使わない: ホストが読む値は従来の掃除エージェントの返却値（ok）に retained / branchSha を足したもので、判定はスクリプト内で閉じる
 // （references/script-trust-model.md）。引数は sanitizeWorktreePath / isValidBranchName を通した値だけで、単一引用符で包む。
+const isWorktreeQuotable = (v) => isStr(v) && /^[A-Za-z0-9._/ -]+$/.test(v)
 function worktreeQuote(v) {
-  if (!isStr(v) || !/^[A-Za-z0-9._/ -]+$/.test(v)) throw new Error('worktree-remove.sh の引数に使えない文字が含まれる')
+  if (!isWorktreeQuotable(v)) throw new Error('worktree-remove.sh の引数に使えない文字が含まれる')
   return `'${v}'`
 }
 function worktreeRemoveCommand(mode, path, branch, head = '', expectBranch = '', requireMissing = false, exclude = []) {
@@ -5199,7 +5200,7 @@ function recordRetainedWorktree(issueNumber, rawPath) {
   return true
 }
 
-// --- merged 確定時の使い捨て worktree の削除 --- review・pr-create の worktree は、エージェントが返す自己申告のパスなので、無条件には消さない。merged 確定時に、台帳へ記録した本イシューのものだけを worktree-remove.sh remove --mode ephemeral（detached・HEAD 一致・汚れなし・submodule なし・lock 規則を同じプロセスで確かめる）で消す。--head に渡すのはホストが署名つきの封筒で照合した sha だけ（エージェントの申告値は使わない）。
+// --- merged 確定時の使い捨て worktree の削除 --- review・pr-create の worktree は、エージェントが返す自己申告のパスなので、無条件には消さない。merged 確定時に、台帳へ記録した本イシューのものだけを worktree-remove.sh remove --mode ephemeral（detached・HEAD 一致・汚れなし・submodule なし・lock 規則を同じプロセスで確かめる）で消す。--head に渡すのは merge-gate の封筒と merge-verify の独立観測で裏付けた head だけ（checks 封筒の head・エージェントの申告値は使わない）。
 const EPHEMERAL_REMOVABLE_KINDS = new Set(['review', 'security-review', 'pr-create'])
 const isSha40 = (v) => isStr(v) && /^[0-9a-f]{40}$/.test(v)
 
@@ -5217,9 +5218,9 @@ function otherIssuesWorktreePaths(issue) {
   return out
 }
 
-// --head に使う sha。最初に照合を通った checks 封筒の head を優先し、無ければ新規マージの merge-gate で裏付けた head。どちらも無ければ ''（削除を呼ばない）。純粋関数
-function pickEphemeralHead({ firstVerifiedHead = '', mergeGateHead = '' } = {}) {
-  return isSha40(firstVerifiedHead) ? firstVerifiedHead : isSha40(mergeGateHead) ? mergeGateHead : ''
+// --head に使う sha。新規マージを merge-gate と独立観測で裏付けた head だけ。無ければ ''（削除を呼ばない）。checks 封筒の head は monitor が作れる（鍵なし）ため使わない。純粋関数
+function pickEphemeralHead({ mergeGateHead = '' } = {}) {
+  return isSha40(mergeGateHead) ? mergeGateHead : ''
 }
 
 // 比較用の正規形（純粋関数）。sanitizeWorktreePath は /./・連続スラッシュ・末尾スラッシュを許し、削除スクリプトはそれらを正規化して扱うため、文字列一致の除外判定は別表記で迂回される。候補と全除外パスを同じ規則で正規化してから比べる。'..' は sanitize で拒否済み
@@ -5240,9 +5241,10 @@ function selectEphemeralRemovalTargets({ issue, ledger, head, otherWorktreePaths
     if (e?.issue !== issue || !EPHEMERAL_REMOVABLE_KINDS.has(e.kind) || e.removed) continue
     if (!isStr(e.path) || e.path === '' || e.path.startsWith('(検証不可:')) continue
     const p = canonWorktreePath(e.path)
-    if (p === '' || blocked.has(p) || seen.has(p)) continue
+    if (!isWorktreeQuotable(p) || blocked.has(p) || seen.has(p)) continue
     seen.add(p)
-    out.push({ path: p, head, exclude: [...blocked].filter((x) => x !== '' && x !== p) })
+    // パスでない値（検証不可の記録など）は --exclude に引用できないので渡さない。blocked には残し、対象の選定からは外したまま
+    out.push({ path: p, head, exclude: [...blocked].filter((x) => isWorktreeQuotable(x) && x !== p) })
   }
   return out
 }
@@ -8786,7 +8788,7 @@ async function runImplement(item) {
 // initialBaseMergeCount: base 取り込み消費済み回数（独立予算軸。Issue #441）。
 // initialPushMergeable: pr-create の push 直後 CI 起動確認が返した mergeableAfterPush（Issue #479。'CONFLICTING' のときだけ最初のラウンドを monitor 非起動の seed ラウンドにする）。 monitoring 再開パスからは渡さない（永続値は stale であり、再開時は monitor が実観測する）。
 // initialFixOptin: monitoring 再開パスのみ restoreOptinFixState(saved, item.optinTests) の復元結果（{ runs, headSha } | null）を渡す（PR #503 2 巡目 codex P0 → 3 巡目で headSha を追加）。新規 impl パスは常に既定の null（新規コミット列のためこの PR での post-push fix 実測は存在しない）。
-// merged 確定時に、そのイシューの review・pr-create の worktree を照合つきで削除する（非致命。イシューの状態・結果は変えない）。対象は台帳に記録した本イシューの分だけで、ほかのイシューの状態に記録されたパス・開始時の残置・メインは除く。--head は呼び出し側がホストの照合で得た sha だけを渡す。削除を確認できたものだけ台帳から差し引く（markEphemeralRemoved）。保持・結果なし・例外は台帳に残し、updateState を使わない（cleanupWorktree を渡すと最終スイープが --force で消すため）。
+// merged 確定時に、そのイシューの review・pr-create の worktree を照合つきで削除する（非致命。イシューの状態・結果は変えない）。対象は台帳に記録した本イシューの分だけで、ほかのイシューの状態に記録されたパス・開始時の残置・メインは除く。--head は呼び出し側が merge-gate と独立観測で裏付けた head だけを渡す。削除を確認できたものだけ台帳から差し引く（markEphemeralRemoved）。保持・結果なし・例外は台帳に残し、updateState を使わない（cleanupWorktree を渡すと最終スイープが --force で消すため）。
 async function removeMergedEphemeralWorktrees(item, head, ownWorktreePath) {
   const n = item.number
   try {
@@ -8856,8 +8858,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
   // 同じ行への指摘の連鎖ゲート（Issue #910。根拠は SAME_LINE_STOP 付近のコメント）。fixRangeFrom = 直前の fix（pushed）の起点（その fix を起動したラウンドの、照合済み checks 封筒の headSha）で、次の fix の直前に 1 回だけ観測して消す。lastObservedHead = 今ラウンドの照合済み headSha（無ければ ''）。sameLineStreak = 重なりの連続回数（プロセス内だけ）。
   let fixRangeFrom = ''
   let lastObservedHead = ''
-  // 使い捨て worktree の削除に渡す sha の元（ホストが照合した値だけ）。firstVerifiedHead = 最初に照合を通った checks 封筒の head（pr-create の push 直後・review の先端に最も一致しやすい）、mergeGateHead = 新規マージを merge-gate の封筒と独立観測で裏付けたときの head
-  let firstVerifiedHead = ''
+  // 使い捨て worktree の削除に渡す sha。新規マージを merge-gate の封筒と merge-verify の独立観測で裏付けたときの head だけ
   let mergeGateHead = ''
   let sameLineStreak = 0
   // fix へ渡すレビュー履歴の台帳（プロセス内だけ）と path ごとの巡回数（状態ファイルへ永続化。Issue #986）。
@@ -9002,7 +9003,6 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
       const checksApplied = applyChecksObservation(m, [observeNonces[monitorAttempt.n === 2 ? 1 : 0], `${observeNonces[monitorAttempt.n === 2 ? 1 : 0]}w`], sha256Hex(observeInputText({ mode: 'checks', pr: impl.prNumber })))
       m = checksApplied.result
       lastObservedHead = checksApplied.head
-      if (firstVerifiedHead === '' && isSha40(checksApplied.head)) firstVerifiedHead = checksApplied.head
       checksFetchError = checksApplied.reason === 'fetch-error'
       if (checksApplied.reason && checksApplied.claimed !== undefined) {
         warnItem(item, `監視エージェントの checksTotal（${String(checksApplied.claimed).slice(0, 12)}）を採用しない（checksObservation: ${checksApplied.reason}）。checksTotal を省略する`)
@@ -9298,7 +9298,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
             }
             mergedButIssueOpen = false
             lastState = 'merged'
-            mergeGateHead = execReason === 'merged' ? execHeadSha : ''
+            mergeGateHead = execReason === 'merged' ? verifyHeadSha : ''
             // マージ成立時のみ未解決コメント情報を破棄できる（merge-exec が 0 件を再確認済みのため）。
             lastUnresolvedInfo = ''
             lastUnresolvedComments = []
@@ -9453,8 +9453,8 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
           }
         }
       }
-      // merged 確定: review・pr-create の使い捨て worktree を、ホストが照合した sha と一致するものだけ非致命で削除する
-      await removeMergedEphemeralWorktrees(item, pickEphemeralHead({ firstVerifiedHead, mergeGateHead }), currentWorktreePath)
+      // merged 確定: review・pr-create の使い捨て worktree を、独立観測で裏付けたマージ済み head と一致するものだけ非致命で削除する
+      await removeMergedEphemeralWorktrees(item, pickEphemeralHead({ mergeGateHead }), currentWorktreePath)
       // マージの成功は base の最新コミットが変わった合図なので、控えているチェックの解除を base で再観測する
       if (baseRedHold) await recheckBaseRed('signal', item.number, impl.prNumber)
     } else if (lastState === 'conflicting') {

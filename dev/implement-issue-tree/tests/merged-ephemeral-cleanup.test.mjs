@@ -1,7 +1,7 @@
 // merged 確定時に、そのイシューの review・pr-create の worktree を照合つきで削除する配線の回帰テスト（Issue #1246）。
 //
-// 契約: 対象は本ランの台帳に記録した本イシューの review / security-review / pr-create のパスだけ。--head にはホストが署名つきの封筒で
-// 照合した sha だけを渡し、エージェントの自己申告の sha・ほかのイシューの状態に記録されたパスは渡さない。削除を確認できた分だけ台帳の
+// 契約: 対象は本ランの台帳に記録した本イシューの review / security-review / pr-create のパスだけ。--head には merge-gate の封筒と独立観測で
+// 裏付けたマージ済み head だけを渡し（checks 封筒の head は使わない）、エージェントの自己申告の sha・ほかのイシューの状態に記録されたパスは渡さない。削除を確認できた分だけ台帳の
 // 件数・バイトから差し引き（追記専用のまま removed の印）、保持・失敗はイシューの状態を変えず台帳に残す。
 //
 // 二層: 1. 定義部の純粋関数・台帳  2. 実装スクリプト全体（stub agent）
@@ -26,14 +26,14 @@ const HF = 'f'.repeat(40)
 
 // ---- 1. 純粋関数 ----
 
-test('pickEphemeralHead: 最初に照合した checks の head を優先し、無ければ merge-gate の head。40 桁の小文字 16 進以外は無いものとして扱う', async () => {
+test('pickEphemeralHead: merge-gate と独立観測で裏付けた head だけを使う。checks 封筒の head は渡されても使わない', async () => {
   const f = await fresh('eph-pick')
-  assert.equal(f.pickEphemeralHead({ firstVerifiedHead: H1, mergeGateHead: H2 }), H1)
-  assert.equal(f.pickEphemeralHead({ firstVerifiedHead: '', mergeGateHead: H2 }), H2)
+  assert.equal(f.pickEphemeralHead({ firstVerifiedHead: H1, mergeGateHead: H2 }), H2)
+  assert.equal(f.pickEphemeralHead({ firstVerifiedHead: H1, mergeGateHead: '' }), '', 'checks 封筒の head だけでは削除しない')
+  assert.equal(f.pickEphemeralHead({ mergeGateHead: H2 }), H2)
   assert.equal(f.pickEphemeralHead({}), '')
   for (const bad of ['A'.repeat(40), 'abc', '1'.repeat(39), '1'.repeat(41), 'g'.repeat(40), null, 5]) {
-    assert.equal(f.pickEphemeralHead({ firstVerifiedHead: bad, mergeGateHead: '' }), '', String(bad))
-    assert.equal(f.pickEphemeralHead({ firstVerifiedHead: bad, mergeGateHead: H2 }), H2, String(bad))
+    assert.equal(f.pickEphemeralHead({ mergeGateHead: bad }), '', String(bad))
   }
 })
 
@@ -123,6 +123,20 @@ test('selectEphemeralRemovalTargets: 各対象は自分以外の保護パス（�
   for (const t of out) assert.deepEqual([...t.exclude].sort(), ['/w/i', '/w/o3', '/w/st3', '/w/start'])
 })
 
+test('selectEphemeralRemovalTargets: パスでない値（検証不可の記録など）は exclude に渡さず、対象にもしない。本物の保護パスは exclude に残る', async () => {
+  const f = await fresh('eph-sel-nonpath')
+  const NP = '(検証不可: 日本)'
+  const ledger = [L(2, 'review', '/w/r'), L(2, 'review', NP), L(2, 'pr-create', '/w/日本'), L(3, 'review', '(検証不可: x)'), L(3, 'review', '/w/o3'), L(2, 'implement', '(検証不可: y)')]
+  const out = selFull(f, { ledger, otherWorktreePaths: new Set(['/w/st3', '(検証不可: z)']), excludePaths: new Set([NP, '/w/start', '/w/日本2']) })
+  assert.deepEqual(out.map((t) => t.path), ['/w/r'])
+  for (const t of out) {
+    assert.deepEqual([...t.exclude].sort(), ['/w/o3', '/w/st3', '/w/start'])
+    assert.doesNotThrow(() => f.worktreeRemoveRest('ephemeral', t.path, '', H1, '', false, t.exclude))
+  }
+  // 非パス値と同じ字面の記録は対象にならない（除外から外しても削除側へ回らない）
+  assert.deepEqual(sel(f, { ledger: [L(2, 'review', '(検証不可: z)')], excludePaths: new Set(['(検証不可: z)']) }), [])
+})
+
 test('worktreeRemoveRest: --exclude は ephemeral だけ・保護パスを 1 つずつ引用して渡す。引用できないパスは例外（保護を落とさない）', async () => {
   const f = await fresh('eph-rest-excl')
   assert.equal(f.worktreeRemoveRest('ephemeral', '/w/r', '', H1, '', false, ['/w/a', '/w/b c']), ` remove --mode ephemeral --path '/w/r' --head '${H1}' --exclude '/w/a' --exclude '/w/b c'`)
@@ -208,7 +222,7 @@ test('結合: merged 確定で review・pr-create の worktree を ephemeral で
   for (const c of calls.filter((x) => x.opts.label === 'worktree:sweep')) assert.ok(!c.prompt.includes(REVIEW) && !c.prompt.includes(PRC))
 })
 
-test('結合: 最初に照合を通った checks 封筒の head を優先して --head に使う（merge-gate の head より先）', async () => {
+test('結合: checks 封筒の head（monitor が作れる）は --head に使わず、merge-gate と独立観測で裏付けた head を使う', async () => {
   const { result, calls } = await runScript({
     args: ARGS,
     override: mergedOverride({ monitor: (prompt) => ({ state: 'ready', summary: 'ok', headSha: HEAD, checksObservation: checksEnv(prompt, H1) }) }),
@@ -216,7 +230,10 @@ test('結合: 最初に照合を通った checks 封筒の head を優先して 
   assert.equal(doneOf(result).status, 'merged', doneOf(result).note)
   const eph = ephCalls(calls)
   assert.equal(eph.length, 2)
-  for (const c of eph) assert.equal(headOf(c.prompt), H1)
+  for (const c of eph) {
+    assert.equal(headOf(c.prompt), HEAD)
+    assert.ok(!c.prompt.includes(H1), 'checks 封筒の head を渡さない')
+  }
 })
 
 test('結合: エージェントの summary にある別の sha・別のイシューの状態に記録されたパスは削除に渡さない', async () => {
@@ -264,4 +281,22 @@ test('結合: 状態ファイルの内容照合が全件成立していないラ
   assert.equal(ephCalls(calls).length, 0)
   assert.deepEqual(result.ephemeralWorktrees.map((e) => e.path).sort(), [PRC, REVIEW].sort())
   assert.ok(logs.some((l) => l.includes('内容照合が全件成立していないため、使い捨て worktree の削除を見送った')), logs.join('\n'))
+})
+
+test('結合: 開始時の残置に検証できないパスがあっても、そのイシューの削除は中断せず、正しいパスの使い捨てを削除する', async () => {
+  const base = mergedOverride()
+  const entries = [{ path: '/repo', branch: 'main', isMain: true }, { path: '/w/日本', branch: '', isMain: false }]
+  const override = (label, opts, prompt) => {
+    if (label === 'worktree:orphan-scan') return { entries }
+    if (label === 'worktree:record-count') return { count: entries.length }
+    return base(label, opts, prompt)
+  }
+  const { result, calls, logs } = await runScript({ args: ARGS, override })
+  assert.equal(doneOf(result).status, 'merged', doneOf(result).note)
+  assert.ok(result.residualWorktrees.paths.some((p) => p.startsWith('(検証不可:')), JSON.stringify(result.residualWorktrees.paths))
+  assert.ok(!logs.some((l) => l.includes('削除が例外で終わった')), logs.join('\n'))
+  const eph = ephCalls(calls)
+  assert.deepEqual(eph.map((c) => pathOf(c.prompt)), [REVIEW, PRC])
+  for (const c of eph) assert.ok(!c.prompt.includes('検証不可'), 'パスでない値を --exclude に渡さない')
+  assert.equal(result.residualWorktrees.removedThisRun, 2)
 })
