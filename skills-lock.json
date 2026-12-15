@@ -23,19 +23,19 @@
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/google-gemini-cli/SKILL.md",
-      "computedHash": "c3933083929ebc1054840483f3ef6db1976fd11040d2e92bed8b1baecea8a31d"
+      "computedHash": "1fc2f0ead7991c1ac11bb6b234a6e3e5d7599e404bb3be1a8d39ac4da52236f6"
     },
     "hermes-agent": {
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/hermes-agent/SKILL.md",
-      "computedHash": "146c6c021e5d149785d64ef52c384f4baaf24c50cb6f156b40d9d5e01f0baf17"
+      "computedHash": "850e71b498382af9c4b28b9ccddf69a8fc7cafa46cadfdc06cdd8cf9e0b4b18b"
     },
     "meta-muse-code": {
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/meta-muse-code/SKILL.md",
-      "computedHash": "706b38d51325beaf704485f829badcb93909a2d4dcc417908ce808df02528ffe"
+      "computedHash": "2f50b876234f60167fb79ae60f4d55513383de24ad71ad99efb7a68ff7a2e302"
     },
     "openai-codex": {
       "source": "Fandhe-AI/agent-reference-skills",
