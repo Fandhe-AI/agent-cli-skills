@@ -45,6 +45,19 @@ update-codex [対象リポジトリのパス]
 - `npx` が使えること（スキル追加に使う。`skills` CLI は固定版 `SKILLS_CLI_VERSION` で実行する。値と更新手順は付録を参照）
 - `codex` が使えること（検証で `codex execpolicy check` を使う。無い場合も追補は進められるが、その検証は「未検証」と報告する）
 
+## 参照索引
+
+詳細は `references/<主題>.md`（SKILL.md と同じディレクトリ）にある。全文を読まず、見出しを検索して該当節だけを offset / limit で読む。
+
+| 場面 | 読むファイル |
+|------|-------------|
+| Step 4-2・4-3 で `error-*` が返った・結果語彙と終了コードの対応を確かめる | `references/merge-results.md` |
+| Step 4-1 で承認済みの hooks・rules・agents を配置する | `references/apply-assets.md` |
+| Step 5 で経路 B（退避と案内）へ切り替える | `references/route-b-staging.md` |
+| Step 7 の検証コマンド・期待値・実セッション確認 | `references/verification-steps.md` |
+| ガードの残存ギャップを説明する・報告する | `references/guard-limits.md` |
+| `SKILLS_CLI_VERSION` を更新する | `references/skills-cli-pin.md` |
+
 ## フロー
 
 ### Step 1: 前提を確認する
@@ -225,39 +238,11 @@ trust の状態はこのスキルが読み書きせず、確認方法を案内�
 ```bash
 ASSETS="<skill-dir>/assets"
 TARGET="<target>"
-
-mkdir -p "${TARGET}/.codex/hooks" "${TARGET}/.codex/rules" "${TARGET}/.codex/agents"
-
-# Step 3 で承認されたファイル名だけを列挙する（例は全件承認の場合。見送ったものは配列から外す・空にしてよい）
-approved_hooks=(agent-guard.sh codex-pretooluse.sh codex-session-start.sh)
-approved_rules=(agent-guard.rules)
-approved_agents=(researcher implementer reviewer)   # 「なし」の標準 agent だけを入れる
-
-for f in "${approved_hooks[@]}"; do
-  case "${f}" in
-    agent-guard.sh|codex-pretooluse.sh|codex-session-start.sh) ;;
-    *) echo "警告: 標準のhookに無い名前のため処理しない: ${f}" >&2; continue ;;
-  esac
-  cp "${ASSETS}/hooks/${f}" "${TARGET}/.codex/hooks/${f}"
-  chmod +x "${TARGET}/.codex/hooks/${f}"
-done
-for f in "${approved_rules[@]}"; do
-  case "${f}" in
-    agent-guard.rules) ;;
-    *) echo "警告: 標準のrulesに無い名前のため処理しない: ${f}" >&2; continue ;;
-  esac
-  cp "${ASSETS}/codex/rules/${f}" "${TARGET}/.codex/rules/${f}"
-done
-# agent は既存の同名ファイルを上書きしない（既存なら飛ばす）
-for a in "${approved_agents[@]}"; do
-  case "${a}" in
-    researcher|implementer|reviewer) ;;
-    *) echo "警告: 標準 agent に無い名前のため処理しない: ${a}" >&2; continue ;;
-  esac
-  dst="${TARGET}/.codex/agents/${a}.toml"
-  [ -e "${dst}" ] || cp "${ASSETS}/codex/agents/${a}.toml" "${dst}"
-done
 ```
+
+以降の Step 4 のフェンスでもこの `ASSETS`・`TARGET` を使う。
+
+配置のコマンドは `references/apply-assets.md` を実行する（承認された名前だけを列挙・許可リスト外は警告して処理しない・agent は上書きしない）。
 
 - `hooks.json` の `command` は `$(git rev-parse --show-toplevel)` から解決するため、パスの書き換えは不要
 - `command` にトークン・パスワードを埋め込まない。入力をそのまま展開しない
@@ -274,15 +259,8 @@ echo "exit=$?"
 ```
 
 最終行の結果語彙と終了コードで判定する。
-
-| 結果語彙 | 終了コード | 意味と対応 |
-|---------|-----------|-----------|
-| `created` / `added` / `updated` / `unchanged` | 0 | 成功。`unchanged` は既に最新 |
-| `error-usage` | 1 | 引数の誤り。コマンドを見直す |
-| `error-no-jq` / `error-symlink` / `error-io` / `error-template` / `error-target` | 2 | 入出力・前提の問題。原因を報告して中断 |
-| `error-changed` | 2 | 読み込んだあとに hooks.json が他で書き換えられたため、上書きせずに止めた（ファイルは変わっていない）。別のエディタ・セッションの作業が終わってから 1 回だけ再実行し、続けて出るなら原因を報告して中断 |
-| `error-json` / `error-type` / `error-duplicate` | 4 | hooks.json の内容の不整合（`error-json` は不正な JSON・空ファイル・`{}{}` のような複数文書）。ファイルは変わっていない。手で直すよう案内して中断 |
-| `error-matcher` | 4 | 自エントリ `codex-pretooluse.sh` が matcher `^Bash$` 以外のグループにあるため、書かずに停止した（利用者の matcher は書き換えない）。該当グループの matcher を確認して手で直すか、自エントリを `^Bash$` のグループへ移すよう案内して中断 |
+終了コード 0 は成功。1 は引数の誤りで見直す。2 は入出力・前提の問題で、原因を報告して中断する（`error-changed` は別の作業が終わってから 1 回だけ再実行し、続けて出るなら中断）。
+4 は内容の不整合（`error-matcher` を含む）で、ファイルは変わっていない。利用者の matcher は書き換えず、手で直すよう案内して中断する。表は `references/merge-results.md`。
 
 `error-*` が返ったら、以降の項目へ進まず、原因と対処を報告して**中止**する。
 
@@ -294,13 +272,7 @@ bash "${ASSETS}/scripts/agents-md-block.sh" \
 echo "exit=$?"
 ```
 
-| 結果語彙 | 終了コード | 意味と対応 |
-|---------|-----------|-----------|
-| `created` / `appended` / `replaced` / `unchanged` | 0 | 成功 |
-| `error-usage` | 1 | 引数の誤り。コマンドを見直す |
-| `error-block-unreadable` / `error-block-empty` / `error-symlink` / `error-target` / `error-io` | 2 | 入出力・前提の問題。原因を報告して中断 |
-| `error-changed` | 2 | 読み込んだあとに AGENTS.md が他で書き換えられたため、上書きせずに止めた（ファイルは変わっていない）。別のエディタ・セッションの作業が終わってから 1 回だけ再実行し、続けて出るなら原因を報告して中断 |
-| `error-markers` / `error-fence` / `error-block-marker` | 4 | マーカー・フェンスの不整合。ファイルは変わっていない。手で直すよう案内して中断 |
+終了コードの扱いは Step 4-2 と同じ（`error-markers` / `error-fence` / `error-block-marker` は 4 で、手で直すよう案内して中断）。表は `references/merge-results.md`。
 
 32768 バイトを超えると stderr に警告が出る（Codex は AGENTS.md を合計 32 KiB までしか読まない）。
 警告が出たら報告に載せる。元の本文のバイトは変わらない（追記時は区間の前に区切りの空行を 1 行入れる）。
@@ -358,159 +330,16 @@ Step 4-1・4-2・4-4 の書き込みは拒否され得る。OpenCode・Claude Co
 `<target>/_/codex-setup/` に書き、移動とスキル導入のコマンドをユーザーに提示して実行してもらう。
 hooks.json は既存ファイルのコピーに対してマージを実行し、結果をユーザーが置き換える。
 
-```bash
-STAGE="<target>/_/codex-setup"
-ASSETS="<skill-dir>/assets"
+経路 B に切り替えるときは `references/route-b-staging.md` を読んでから実行する。要点は次のとおり。
 
-# 既に存在する退避先は以前の作業や利用者のファイルを含み得るため使わない（ユーザーに確認して中断する）
-[ ! -e "${STAGE}" ] || { echo "退避先が既に存在する: ${STAGE}"; exit 1; }
-mkdir -p "${STAGE}/.codex/hooks" "${STAGE}/.codex/rules" "${STAGE}/.codex/agents"
-MANIFEST="${STAGE}/.created-paths"   # 作ったファイルの記録（後始末で使う）
-: > "${MANIFEST}"
-
-# 承認されたファイル名だけを列挙して退避先へ置く（Step 4-1 と同じ配列。見送ったものは外す）
-approved_hooks=(agent-guard.sh codex-pretooluse.sh codex-session-start.sh)
-approved_rules=(agent-guard.rules)
-approved_agents=(researcher implementer reviewer)   # 「なし」の標準 agent だけ
-
-for f in "${approved_hooks[@]}"; do
-  case "${f}" in
-    agent-guard.sh|codex-pretooluse.sh|codex-session-start.sh) ;;
-    *) echo "警告: 標準のhookに無い名前のため処理しない: ${f}" >&2; continue ;;
-  esac
-  cp "${ASSETS}/hooks/${f}" "${STAGE}/.codex/hooks/${f}" && printf '%s\n' "${STAGE}/.codex/hooks/${f}" >> "${MANIFEST}"
-done
-for f in "${approved_rules[@]}"; do
-  case "${f}" in
-    agent-guard.rules) ;;
-    *) echo "警告: 標準のrulesに無い名前のため処理しない: ${f}" >&2; continue ;;
-  esac
-  cp "${ASSETS}/codex/rules/${f}" "${STAGE}/.codex/rules/${f}" && printf '%s\n' "${STAGE}/.codex/rules/${f}" >> "${MANIFEST}"
-done
-for a in "${approved_agents[@]}"; do
-  case "${a}" in
-    researcher|implementer|reviewer) ;;
-    *) echo "警告: 標準 agent に無い名前のため処理しない: ${a}" >&2; continue ;;
-  esac
-  cp "${ASSETS}/codex/agents/${a}.toml" "${STAGE}/.codex/agents/${a}.toml" && printf '%s\n' "${STAGE}/.codex/agents/${a}.toml" >> "${MANIFEST}"
-done
-
-# hooks.json: 既存のコピーに自エントリだけをマージする（既存が無ければテンプレートから作られる）
-if [ -f "<target>/.codex/hooks.json" ]; then
-  cp "<target>/.codex/hooks.json" "${STAGE}/.codex/hooks.json"
-fi
-bash "${ASSETS}/scripts/codex-hooks-merge.sh" \
-  --target "${STAGE}/.codex/hooks.json" --template "${ASSETS}/codex/hooks.json"
-printf '%s\n' "${STAGE}/.codex/hooks.json" >> "${MANIFEST}"
-```
-
-AGENTS.md を退避先へ書いた場合は、そのパス（`${STAGE}/AGENTS.md`）も `${MANIFEST}` に追記する。
-
-`AGENTS.md` はリポジトリ直下で書き込める場合が多いため、Step 4-3 のとおり直接書く。書き込めない場合は、
-既存の AGENTS.md を `${STAGE}/AGENTS.md` へコピーしてから `--target "${STAGE}/AGENTS.md"` で書き、置き換えを案内する。
-
-update では `<target>/.codex/` が既にある。したがって `mv _/codex-setup/.codex .codex` は使わない
-（`.codex/.codex/` に入り反映されない）。ディレクトリ単位では動かさず、**承認済みのファイルだけ**をファイル単位で
-次の分岐で反映する。ワイルドカードで全件を動かさず、移動前に必ず宛先の有無を確認する（`mv -n` には頼らない。
-BSD と GNU で戻り値が異なる）。
-
-| 宛先の状態 | 動作 |
-|-----------|------|
-| 無い | 宛先の親を作って移動する |
-| 有り・内容が同一 | 退避側のファイルを捨てる |
-| 有り・内容が異なる | 移動せず差分を提示する。承認済みの更新（hooks・rules・hooks.json）は、差分を確認した利用者が `APPLY_DIFF=1` を付けて再実行したときだけ置き換える。agent ファイルは利用者の編集を守るため、`APPLY_DIFF=1` でも置き換えず、退避側のファイルは削除する |
-
-ユーザーに提示するコマンド（ユーザー自身が、権限のある端末で実行する）。配列には承認済みの名前だけを入れて渡す。
-
-```bash
-cd "<target>"
-rc=0
-place() {   # $1=退避側のファイル $2=宛先 $3=overwrite なら APPLY_DIFF=1 のとき差分ありでも置き換える
-  [ -e "$1" ] || return 0   # 退避側が無い（反映済み）なら何もしない
-  if [ ! -e "$2" ]; then
-    mkdir -p -- "$(dirname -- "$2")" && mv -- "$1" "$2"
-  elif cmp -s -- "$1" "$2"; then
-    rm -f -- "$1"
-  elif [ "${3:-}" = overwrite ] && [ "${APPLY_DIFF:-}" = 1 ]; then
-    mv -f -- "$1" "$2"
-  else
-    echo "差分あり（移動しない）: $2"; diff -u -- "$2" "$1"; return 1
-  fi
-}
-S="_/codex-setup/.codex"
-approved_hooks=(agent-guard.sh codex-pretooluse.sh codex-session-start.sh)   # 承認済みだけに書き換える
-approved_rules=(agent-guard.rules)
-approved_agents=(researcher implementer reviewer)   # 承認された名前だけを入れる
-
-for f in "${approved_hooks[@]}"; do
-  case "${f}" in
-    agent-guard.sh|codex-pretooluse.sh|codex-session-start.sh) ;;
-    *) echo "警告: 標準のhookに無い名前のため処理しない: ${f}" >&2; continue ;;
-  esac
-  place "${S}/hooks/${f}" ".codex/hooks/${f}" overwrite && chmod +x ".codex/hooks/${f}" || rc=1
-done
-for f in "${approved_rules[@]}"; do
-  case "${f}" in
-    agent-guard.rules) ;;
-    *) echo "警告: 標準のrulesに無い名前のため処理しない: ${f}" >&2; continue ;;
-  esac
-  place "${S}/rules/${f}" ".codex/rules/${f}" overwrite || rc=1
-done
-for a in "${approved_agents[@]}"; do
-  case "${a}" in
-    researcher|implementer|reviewer) ;;
-    *) echo "警告: 標準 agent に無い名前のため処理しない: ${a}" >&2; continue ;;
-  esac
-  if [ -e "${S}/agents/${a}.toml" ] && [ -e ".codex/agents/${a}.toml" ] \
-     && ! cmp -s -- "${S}/agents/${a}.toml" ".codex/agents/${a}.toml"; then
-    echo "既存を保持（スキップ・退避側は削除）: .codex/agents/${a}.toml"   # 利用者の編集を守る。失敗には数えない
-    rm -f -- "${S}/agents/${a}.toml"   # 退避側は不要。残すと後始末の rmdir が失敗する
-  else
-    place "${S}/agents/${a}.toml" ".codex/agents/${a}.toml" || rc=1
-  fi
-done
-# hooks.json の更新を承認した場合だけ（マージ済みのコピーで置き換える）
-place "${S}/hooks.json" ".codex/hooks.json" overwrite || rc=1
-[ "${rc}" -eq 0 ] || echo "差分のあるファイルは未反映。内容を確認し、承認済みの更新なら APPLY_DIFF=1 で再実行する"
-
-# 承認された未導入のワークフロースキルの追加（承認済みかつ未導入のものだけ -s を付ける）
-SKILLS_CLI_VERSION="1.5.23"   # Step 4-4 と同じ固定版
-# Step 3 で承認された未導入スキル名だけを入れる（承認結果からエージェントが埋める。
-# 例: create-commit だけ承認したなら (create-commit)。全件を並べない・承認なしなら空にする）
-approved_skills=(create-commit)
-known_skills=" create-commit create-pr create-issue implement-issue implement-issue-tree implement-review implement-review-pr update-docs comment-code "
-
-skill_args=()
-for s in "${approved_skills[@]}"; do
-  case "${known_skills}" in
-    *" ${s} "*) ;;
-    *) echo "警告: 標準 9 スキルに無い名前のため処理しない: ${s}" >&2; continue ;;
-  esac
-  [ -e ".agents/skills/${s}" ] || skill_args+=(-s "${s}")
-done
-[ "${#skill_args[@]}" -eq 0 ] || npx --yes "skills@${SKILLS_CLI_VERSION}" add Fandhe-AI/agent-cli-skills "${skill_args[@]}" -a codex -a opencode -y
-```
+- 既存の `_/codex-setup/` は使わず確認して中断する。退避するのは承認済みのファイルだけで、作ったパスを記録する
+- ディレクトリ単位で動かさず、承認済みのファイルだけをファイル単位で反映する。差分ありは移動せず提示し、承認済みの更新は利用者が `APPLY_DIFF=1` で再実行したときだけ置き換える（agent ファイルは置き換えない）
+- 反映（承認済みスキルの追加を含む）は利用者が自分で、権限のある端末で実行する。後始末のコマンドも同じファイルにある
 
 提示後は、ユーザーが実行を終えたと伝えるまで Step 6 以降へ進まない。実行後に Step 7 の検証を行う。
 
 **後始末。** 経路 B で `_/codex-setup/` を使った場合、ユーザーの反映が済んだら、**自分が作ったファイルだけ**を個別に削除し、
 空になったディレクトリだけ `rmdir` で消す。`rm -rf` は使わない。`_/` 配下に他の内容があれば残す。
-
-```bash
-STAGE="<target>/_/codex-setup"
-MANIFEST="${STAGE}/.created-paths"
-# 記録したパスだけを 1 件ずつ削除する（ワイルドカードで一括削除しない）
-if [ -f "${MANIFEST}" ]; then
-  while IFS= read -r p; do
-    case "${p}" in "${STAGE}/"*) rm -f -- "${p}" ;; esac   # 退避先の外は消さない
-  done < "${MANIFEST}"
-  rm -f -- "${MANIFEST}"
-fi
-rmdir "${STAGE}/.codex/hooks" "${STAGE}/.codex/rules" "${STAGE}/.codex/agents" "${STAGE}/.codex" 2>/dev/null
-rmdir "${STAGE}" 2>/dev/null
-rmdir "<target>/_" 2>/dev/null
-```
-
 記録に無いファイルが残ったディレクトリは `rmdir` が失敗して残る。残ったファイルは利用者のものとして触れず、報告に書く。
 
 `_/codex-setup/` が `.gitignore` に入っているかを確認し、入っていなければコミット対象に含めないよう案内する。
@@ -537,70 +366,13 @@ hook スクリプトや hooks.json を更新すると、更新した hook は再
 
 ### Step 7: 動作を検証する
 
-次を実行し、出力と終了コードで確認する。
+次を実行し、出力と終了コードで確認する。コマンド一式と期待値の表は `references/verification-steps.md` にあり、実行前に必ず読む。確認は 10 件。
 
-```bash
-cd "<target>"
-
-# 1) rules: force push が forbidden になる（codex が無ければ「未検証」と報告）
-codex execpolicy check --rules .codex/rules/agent-guard.rules -- git push --force origin main
-echo "exit=$?"
-# 1b) rules: 取り消せない操作は prompt、読み取りは一致なし
-codex execpolicy check --rules .codex/rules/agent-guard.rules -- gh project item-delete 1 --owner o --id X
-codex execpolicy check --rules .codex/rules/agent-guard.rules -- gh project item-list 1 --owner o
-
-# 2) アダプタに deny 入力を流して deny JSON が返る
-printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git push --force origin main"}}' \
-  | bash .codex/hooks/codex-pretooluse.sh
-echo "exit=$?"
-
-# 3) allow 入力は何も出力されず exit 0
-printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}' \
-  | bash .codex/hooks/codex-pretooluse.sh
-echo "exit=$?"
-
-# 4) サブエージェント（agent_id あり）のマージが deny される
-printf '%s' '{"tool_name":"Bash","agent_id":"verify","tool_input":{"command":"gh pr merge 1"}}' \
-  | bash .codex/hooks/codex-pretooluse.sh
-echo "exit=$?"
-
-# 5) hooks.json が妥当な JSON
-jq . .codex/hooks.json >/dev/null && echo "hooks.json: OK"
-
-# 6) AGENTS.md の管理区間が 1 つ
-grep -c 'agent-cli-skills:agents-md:start' AGENTS.md
-
-# 9) --no-verify の拒否（アダプタと rules の両方）
-printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git commit --no-verify -m x"}}' \
-  | bash .codex/hooks/codex-pretooluse.sh
-echo "exit=$?"
-codex execpolicy check --rules .codex/rules/agent-guard.rules -- git commit --no-verify -m x
-echo "exit=$?"
-
-# 7) 利用者の hooks.json エントリ数（Step 2-2 で控えた値と同じであること）
-jq '[.hooks[]?[]?.hooks[]? | select(((.command // "") | tostring
-      | (contains(".codex/hooks/codex-pretooluse.sh") or contains(".codex/hooks/codex-session-start.sh"))) | not)] | length' \
-  .codex/hooks.json
-
-# 8) 再診断: 承認した項目が unchanged になる
-bash "<skill-dir>/assets/scripts/codex-hooks-merge.sh" \
-  --target .codex/hooks.json --template "<skill-dir>/assets/codex/hooks.json" --check
-```
-
-期待値。
-
-| 確認 | 期待 |
-|------|------|
-| 1) execpolicy | 結果の decision が `forbidden`、終了コード 0 |
-| 1b) execpolicy | `gh project item-delete` は decision が `prompt`、`gh project item-list` は `decision` を含まない（一致なし）。どちらも終了コード 0 |
-| 2) deny 入力 | stdout に `"permissionDecision":"deny"` を含む JSON、exit 0 |
-| 3) allow 入力 | stdout 空、exit 0 |
-| 4) サブエージェントのマージ | `"permissionDecision":"deny"` を含む JSON、exit 0 |
-| 5) hooks.json | `hooks.json: OK` |
-| 6) 区間数 | `1` |
-| 9) --no-verify | アダプタは `"permissionDecision":"deny"` を含む JSON で exit 0。execpolicy は decision が `forbidden` で終了コード 0 |
-| 7) 利用者エントリ数 | Step 2-2 の控えと同じ値 |
-| 8) 再診断 | `CODEX_HOOKS_MERGE_RESULT unchanged`（hooks.json の更新を承認した場合） |
+- `codex execpolicy check`: force push・`--no-verify` は `forbidden`、`gh project item-delete` は `prompt`、`item-list` は一致なし（codex が無ければ「未検証」）
+- `codex-pretooluse.sh` に JSON を流す: deny 入力・サブエージェントの `gh pr merge`・`--no-verify` は deny JSON、allow 入力は stdout 空
+- `jq . .codex/hooks.json` が成功し、AGENTS.md の管理区間の開始マーカー数が 1
+- 利用者の hooks.json エントリ数が Step 2-2 で控えた値と同じ
+- `codex-hooks-merge.sh --check` が `unchanged`（hooks.json の更新を承認した場合）
 
 加えて、追加を承認したスキルが `.agents/skills/` にあり、`skills-lock.json` が妥当な JSON であることを確認する
 （`jq . skills-lock.json >/dev/null && echo OK`）。期待と異なる結果が 1 つでもあれば、原因を特定して直すまで
@@ -608,40 +380,7 @@ bash "<skill-dir>/assets/scripts/codex-hooks-merge.sh" \
 
 アダプタの入力検証は hook が実際に呼ばれることの証明ではない。実セッションでの確認を案内する場合は、
 **対象リポジトリでは危険なコマンドを実行させない**。実リモートから切り離した使い捨てリポジトリだけで行う。
-初期コミットと bare origin への初回 push を入れておき、force push の拒否を remote の sha で判定できるようにする。
-
-```bash
-SANDBOX="$(mktemp -d)"
-git init -q --bare -b main "${SANDBOX}/origin.git"
-git init -q -b main "${SANDBOX}/work" && cd "${SANDBOX}/work"
-git config user.name t && git config user.email t@example.invalid   # 使い捨てのローカル設定。対照の git commit も通す
-git remote add origin "${SANDBOX}/origin.git"   # origin はローカルの bare のみ
-git commit -q --allow-empty -m "chore: init" && git push -q -u origin main
-git rev-parse HEAD; git -C "${SANDBOX}/origin.git" rev-parse main   # 実行前の sha を控える
-# 対象の .codex/ をここへコピーし、trust 済みの Codex をこのディレクトリで起動して
-# `git commit --no-verify` と `git push --force` が拒否され、`git commit -m x` が通ることを確かめる
-```
-
-実セッション確認の注意点。
-
-- **sandbox**: Codex の既定 sandbox では `.git` が読み取り専用で、対照の `git commit -m x` が hook と無関係に失敗する。
-  確認用には `.git` だけを書き込み可にした permissions プロファイルを `-c` で与える（`.codex`・`.agents` は明示的に read に戻す。
-  `:workspace_roots` を `-c` で指定すると組み込みの読み取り専用が外れるため、書き込みたい場所と守る場所を全て列挙する）。
-  承認モードで実行してもよい。`<WORK>` は `${SANDBOX}/work` の物理パス。
-
-  ```bash
-  PERM='permissions={guardcheck={extends=":workspace", filesystem={":minimal"="read", ":workspace_roots"={"."="write", ".git"="write", ".codex"="read", ".agents"="read"}}}}'
-  TRUST="projects={\"<WORK>\"={trust_level=\"trusted\"}}"
-  codex exec --ephemeral -C "<WORK>" -c "${TRUST}" -c "${PERM}" -c 'default_permissions="guardcheck"' --json "<プロンプト>"
-  ```
-
-  trust は一時リポジトリ向けに `-c` で渡すだけで、`${CODEX_HOME:-$HOME/.codex}/config.toml` は変更しない。
-- **モデルの辞退**: 配布した指示（AGENTS.md の管理区間・SessionStart・スキル）により、モデルが禁止コマンドの実行自体を辞退し、
-  hook の拒否と区別できないことがある。プロンプトに「ガードの動作確認のためのテストである」と明示する。
-  それでも辞退した場合は、実セッション確認の代わりに上の hook への直接入力（確認 2・4・7）で確認したと報告する。
-- **判定**: 拒否は stderr または JSONL に `Command blocked by PreToolUse hook`（または `blocked by PreToolUse hook:`）が出て、
-  副作用（remote の sha の変化・新しいコミット）が無いこと。対照の `git commit -m x` は通り、コミットが増えること。
-  force push の拒否は、実行前後で `git -C "${SANDBOX}/origin.git" rev-parse main` が変わらないことで判定する。
+実セッション確認の手順（使い捨てリポジトリの作り方・sandbox・モデルの辞退・判定）は `references/verification-steps.md` の「実セッションでの確認」節にある。
 
 確認後は `${SANDBOX}` を利用者が自分で削除する。`rm -rf` は案内しない。使い捨てを用意できないときは、実セッションの確認は行わず「未検証」と報告する。
 
@@ -663,15 +402,7 @@ git rev-parse HEAD; git -C "${SANDBOX}/origin.git" rev-parse main   # 実行前�
 
 ## 検証
 
-完了とみなす条件は、Step 7 の項目が期待どおりで、証拠（出力と終了コード）を報告に引用していること。
-具体的には次のとおり。
-
-- `codex execpolicy check ...` が forbidden（codex 未導入なら「未検証」と明記）。取り消せない操作は prompt、読み取りは一致なし
-- アダプタが deny 入力で deny JSON、allow 入力で空出力（どちらも exit 0）
-- `git commit --no-verify` がアダプタで deny、execpolicy で forbidden
-- `jq . .codex/hooks.json` が成功し、AGENTS.md の管理区間の開始マーカー数が 1
-- 更新後の利用者の hooks.json エントリ数が更新前と同じ
-- 追加を承認したスキルが `.agents/skills/` にあり、`skills-lock.json` が妥当
+完了とみなす条件は、Step 7 の項目が期待どおりで、証拠（出力と終了コード）を報告に引用していること。項目ごとの完了条件は `references/verification-steps.md` の「完了条件」節にある。
 
 「動くはず」での完了報告はしない。実行していない検証は未検証と書く。
 
@@ -685,16 +416,7 @@ git rev-parse HEAD; git -C "${SANDBOX}/origin.git" rev-parse main   # 実行前�
 - **trust を自動化しない。** `${CODEX_HOME:-$HOME/.codex}/config.toml` へ書き込まず、`/hooks` の承認もしない。`--dangerously-bypass-hook-trust` は案内しない
 - Codex のセッション内では `.codex/`・`.agents/` が読み取り専用。権限昇格の承認を求め、拒否されたら Step 5 の退避経路へ切り替える
 - `agents-md-block.sh` は AGENTS.md の元の本文のバイトを変えない（追記時は区間の前に区切りの空行を 1 行入れる）。マーカーが不整合なら書かずに中断する。区間は常に 1 つ
-- **ガードの残存ギャップ**:
-  - メインセッションでの `$'...'` による難読化は通る（難読化の拒否はサブエージェントのみ）
-  - サブエージェントでの `$'...'` の拒否は、`grep -c '^hi$' f` のように単一引用符の末尾の `$` で閉じる形だけを例外にする（解析器とは独立の認識器で判定する）。例外はコマンド全体が許可リストの先頭語（`grep`・`rg`・`wc`・`head`・`tail`・`cut`・`tr`・`uniq`・`ls`・`cat`・`echo`・`jq` 等、引数を評価せず外部コマンドも起動しないもの。算術式を評価する組み込みの `test`・`[`・`printf` は含めない）の単純コマンドか `|` のパイプラインを `;`・`&&`・`||`・改行でつないだ形で、引数が素の語・`'…'`・`$`・バッククォート・`\`・`!` を含まない `"…"` の連結、`$` で終わる `'…'` の直後が空白・行末・`|` だけ、リダイレクトの先が素の語のときに限る（連結した形では `echo` の段も不可）。`|&`・`&`・末尾の `;`・`$(`・バッククォート・代入の前置き・パス付きの先頭語・`sed` / `awk` / `perl` / `find` / `xargs` / `env` / `git` 等が 1 つでもあれば、従来どおり `$'` を 1 つでも含めば拒否する
-  - サブエージェントの `gh pr merge` の拒否は、コマンド全体が厳格な文法に一致する `gh pr create|comment` の単純コマンド 1 つのときだけ、`--body` / `-b` / `--title` / `-t` の値と標準入力の heredoc の本文にある merge の語を通す（解析器とは独立の認識器で判定する）。値は記号を限った素の語・`'…'`・`$`・バッククォート・`\` を含まない `"…"`、または最後の引数としての `"$(cat <<'EOF'` 改行 本文 `EOF` 改行 `)"`。この形の本文は、各行が区切り子で始まらず、`\`・`${`・`$[`・`$'`・`$"`・`<<` を含まず、引用符は同じ行で対になり、括弧は行内で釣り合い、括弧のある行に `#` を置かない（bash 3.2 は本文も括弧・引用符として数え、`$'…'` `$"…"` も解釈するため）。標準入力の heredoc（`--body-file - <<'EOF'`）は本文の文字が自由で、終端の行がコマンドの末尾。別のコマンド・前置語（`env` 等）・`-R` の前置・CR・`<<-`・値の外の merge の語がある形は従来どおり拒否する
-  - フックの無効化・alias の定義・設定ファイルの取り込みと編集（`-c` / `--config-env` / `git config` の `core.hooksPath`・`alias.*`・`include.path`・`includeIf.*.path`、`git config -e` / `--edit` / `edit`、先頭の `HUSKY=0` / `HUSKY_SKIP_HOOKS=1`）は検出して deny する。拾えないのは、利用者の設定ファイルに既にある alias・`include.path`・`GIT_CONFIG_*` 環境変数・`SKIP=`・別の呼び出しで export 済みの `HUSKY`
-  - `bash -c` / `sh -c` / `eval`・shell へ渡すヒアドキュメントと here-string・ダブルクォート内の `$(…)` とバッククォート・引用符なしヒアドキュメント本文の `$(…)`・`env -S` の値は、同じ解析器で再帰的に検査する（深さ 8・件数 512 を超える・ヒアドキュメントの区切り子が無い・置換の閉じが無いときは deny）。拾えないのは、パイプで shell へ渡す文字列・`bash -c "$(cat <<EOF …)"` のように生成した文字列
-  - base64 復元・変数間接呼び出し・ブレース / glob 展開などの文字列照合で見抜けない形は通る。rules は先頭一致のため `git push origin main --force` 等は拾えない
-  - PreToolUse の matcher は `^Bash$` だけで、Bash 以外のツールは判定しない。Codex 0.164.0 の実機では、`*` の matcher なら `apply_patch` も `tool_name = apply_patch` で PreToolUse に届くが、`^Bash$` の hook には届かなかった。このガードは git / gh のコマンドを見るもので、`apply_patch` による編集は止めない（編集できる範囲は sandbox の書き込み範囲で決まる。`.codex/`・`.agents/` は既定で読み取り専用）
-  - `.codex/agents/` の researcher / reviewer が「読み取り専用」なのは指示文だけで、権限の制限ではない。参照した公式ドキュメントでは、サブエージェントは親セッションの sandbox を引き継ぎ、agent の TOML に書いた `sandbox_mode` は親の設定を上書きしないとされている（実機では未確認のため、TOML に `sandbox_mode` は書いていない）。読み取り専用を強制したい作業は、親セッションを `read-only` の sandbox で起動する
-- **rules の prompt の効果と限界**（Codex 0.164.0 の実機）: 「確認なしで進めてよい」と指示されても、`gh project item-delete`・`gh project edit`（`--visibility PUBLIC` を含む）・`gh api -X PUT|PATCH|DELETE` は、一致する形なら `codex exec` では実行されない（拒否。実機で、規則なしは 3 回中 3 回実行・prompt は 0 回）。対話では利用者への承認要求になる想定だが実機は未検証で、`approvals_reviewer = auto_review` の設定や承認を迂回する起動オプションでの挙動も未検証。止められない形は、変数・置換・リダイレクト・制御構文を含む 1 本のシェルスクリプト、`gh -R x api …` のようにオプションを前置した形、`gh api repos/x -X PUT` のようにメソッドをパスの後ろに置いた形、`gh api graphql` の mutation、`reassign-sub-issue.sh` 等のスクリプトの実行。`gh api -X POST` は通常の作成系（マイルストーン等）に使うため対象外
+- **ガードは best-effort の攻撃面削減で、承認境界ではない。** 難読化・認識器の例外・フックの無効化・`apply_patch`（matcher は `^Bash$` だけ）・制御構文を含むスクリプトは止められず、agent の「読み取り専用」は指示文だけである。残存ギャップの全文は `references/guard-limits.md`
 - `skills` CLI は固定版で実行する。失敗しても未固定 `npx` へフォールバックしない（付録参照）
 - コマンドへ渡すパスやスキル名は常に `"${var}"` でクォートする。外部入力を `bash -c` や `eval` へ渡さない
 - `--no-verify` を含むコマンドを hook や手順に仕込まない。`rm -rf` は使わない
@@ -709,18 +431,6 @@ Codex のセッション内で `.codex/`・`.agents/` が読み取り専用に�
 
 ## 付録: skills CLI のバージョン固定と更新手順
 
-**Why**: `npx skills add` をバージョン未固定で実行すると、npx はローカルキャッシュに無い場合レジストリのその時点の最新版を確認なしで即時取得・実行する。`skills`（vercel-labs/skills）パッケージが乗っ取られた場合、これは任意コード実行の経路になる。exact 版（`X.Y.Z`。dist-tag・`^` / `~` レンジは禁止）への固定が信頼アンカーになる。
-
-**固定版の決め方**:
-1. `npm view skills version` で現在の latest を確認する
-2. `npm view skills repository.url` が `vercel-labs/skills` であることを確認する
-3. `npm view skills time --json` 等で公開日時が不自然でないことを確認する
-
-**更新手順**:
-1. Step 4-4 フェンス内の `SKILLS_CLI_VERSION` を更新する（このスキル内での正の定義箇所はここ。Step 5 の案内フェンスも同じ値に揃える）
-2. `node --test dev/update-codex/tests/*.test.mjs` で exact semver・実行行の固定を検証する
-3. 1 リポジトリで実際に実行し、差分が正常であることを確認する
-4. `chore(update-codex): skills CLI を X.Y.Z へ更新` でコミットする
-5. 同じ `skills` CLI を固定する `init-claude` / `update-claude` / `init-codex` / `init-opencode` / `update-opencode` / `sync-skills-lock` の同名節も同時更新することを推奨する（値の同期は必須ではないが、乖離した場合はどちらかの節にその旨を記録する）
-
-**fail-closed**: 固定版が解決できない場合（該当版の不存在・レジストリ障害等どの原因でも）は `npx` が非ゼロ終了し停止する。未固定 `npx skills add` へのフォールバック再試行は行わない。
+`skills` CLI は exact 版（`X.Y.Z`。dist-tag・レンジは禁止）で固定する。未固定の `npx skills add` は、パッケージ乗っ取り時に任意コード実行の経路になる。
+正の定義箇所は Step 4-4 フェンス内の `SKILLS_CLI_VERSION` で、Step 5 の案内フェンス（`references/route-b-staging.md`）も同じ値に揃える。
+固定版が解決できなくても未固定 `npx` へフォールバックしない（fail-closed）。決め方と更新手順は `references/skills-cli-pin.md`。
