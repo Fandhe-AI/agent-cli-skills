@@ -1,21 +1,21 @@
 # 系統 B の分類（B1〜B4）と抽出関数
 
-SKILL.md の Step 3「Current Skills の更新」から参照する。B2・B3 の節を更新するとき、または系統 B の件数整合を確かめるときに読む。全文を読まず、`grep -n '^##' references/skill-classification.md` で見出しを出し、必要な節だけ行範囲を指定して読む。
+SKILL.md の Step 3「Current Skills の更新」から参照する。B2・B3 の節を更新するとき、または系統 B の件数整合を確かめるときに読む。全文を読まず、`grep -n '^##' '<本ファイルの絶対パス>'` で見出しを出し、必要な節だけ行範囲を指定して読む。本ファイルは SKILL.md の「参照索引」のとおり、読み込んだ SKILL.md と同じディレクトリから絶対パスで読む（作業ディレクトリ側の同名ファイルは読まない）。本ファイルを含む `references/<ファイル>` の表記はすべてその絶対パスを指す。前提 CLI は `jq`（無いと判定不能として B4 に倒れる）。
 
-本ファイルは SKILL.md の Step 3 から逐語で移した節である。本文中の「Step 3」は SKILL.md の Step 3、「注意事項」は本ファイル末尾の「注意事項（系統 B の判定）」、「検証」節は `references/classification-verify.md` を指す。逐語でない箇所は、件数整合式の節の末尾にある実測例へのリンク 1 か所だけである（移動に伴い、相対パスを本ファイルから見た `measurement-example.md` に直した）。関数定義ブロック（`resolve`・`classify_b`・`extract_b1`・`extract_b2`・`extract_b3`）は本ファイルにだけあり、検証手順もこれを同じシェルで定義してから呼ぶ。
+本ファイルは SKILL.md の Step 3 から移した節である。本文中の「Step 3」は SKILL.md の Step 3、「注意事項」は本ファイル末尾の「注意事項（系統 B の判定）」、「検証」節は `references/classification-verify.md` を指す。移動で参照先が変わった箇所（「上の」「下記」「後述」などの指示語、件数整合式の節の末尾にある実測例へのリンク）だけ、参照先の節名・ファイル名に書き換えた。関数定義ブロック（`resolve`・`classify_b`・`extract_b1`・`extract_b2`・`extract_b3`）は本ファイルにだけあり、検証手順もこれを同じシェルで定義してから呼ぶ。
 
 ## 系統 A と `.agents/skills/` だけのリポジトリ（SKILL.md Step 3 の補足）
 
-- `.claude/` が無く `.agents/skills/` だけにスキルがあるリポジトリ（Codex / OpenCode だけを使う構成）でも、`skills/` が無ければ上のコマンドが `.agents/skills/` を列挙するため、系統 A で数える（数え漏れない）。系統 B の `WARN: .claude/skills/<name> から実体へ到達できない` はこの構成では想定内で、同じスキルは系統 A で計上済みのため B2・B3 の節には載せない
+- `.claude/` が無く `.agents/skills/` だけにスキルがあるリポジトリ（Codex / OpenCode だけを使う構成）でも、`skills/` が無ければ SKILL.md の Step 3 系統 A の列挙コマンドが `.agents/skills/` を列挙するため、系統 A で数える（数え漏れない）。系統 B の `WARN: .claude/skills/<name> から実体へ到達できない` はこの構成では想定内で、同じスキルは系統 A で計上済みのため B2・B3 の節には載せない
 
 ## 系統 B の列挙と 3 分類
 
 **系統 B: `.claude/skills/` / `.agents/skills/` 配下のスキルの全列挙（列挙対象。カウントの扱いは内訳による）**
 
-下記の `-L` 付き find は「`.claude/skills/` と `.agents/skills/` から見える全スキル」を
-取りこぼしなく列挙するためのコマンドであり、後述「注意事項」にある `-L` 無しの
+本節の次のコードブロックの `-L` 付き find は「`.claude/skills/` と `.agents/skills/` から見える全スキル」を
+取りこぼしなく列挙するためのコマンドであり、本ファイル末尾の「注意事項（系統 B の判定）」にある `-L` 無しの
 `find .claude/skills ... -type d`（実ディレクトリだけの抽出。用途が異なる）とは別物。
-用途の違いは「注意事項」節を参照。
+用途の違いは同節を参照。
 
 ```bash
 # -L で symlink を追従し、.claude/skills/（symlink）と .agents/skills/（実体）の
@@ -44,7 +44,7 @@ symlink の有無を見る判定はこのレイアウトで成立しない。そ
 物理解決先と一致するか」とする。この方式は親 symlink 型・子 symlink 型（`.claude/skills/<name>`
 自身が symlink）・実ディレクトリ型のいずれでも同じロジックで判定できる。
 
-系統 A の列挙元は `skills/` の有無で切り替わる（Step 3 系統 A 参照）ため、B1/B3 の判定も
+系統 A の列挙元は `skills/` の有無で切り替わる（SKILL.md の Step 3 系統 A 参照）ため、B1/B3 の判定も
 `skills/` ディレクトリ自体の有無で分岐する。**上流レイアウト**（`skills/` あり。系統 A の
 列挙元は `skills/`）と**消費側レイアウト**（`skills/` なし。系統 A の列挙元は `.agents/skills/`）
 の 2 通りがあり、`.agents/skills/<name>` への一致がどちらに分類されるかが変わる。
@@ -64,7 +64,7 @@ B1・B2・B3 の抽出コマンド（シェル関数として定義する。「�
 薄いラッパーとして定義する（Step 3・検証節はこの 3 関数を呼び出す）。
 いずれも「注意事項」のタイブレークを `classify_b` 自体に組み込んだ自己完結スクリプトとし、
 分類ロジックと注意事項の記述が食い違わないようにする。**判定できない・条件を満たさないケースは
-B1/B2/B3 から除外して stderr へ警告する（fail-closed）**。除外分は B4 として扱い、下記の件数整合式で
+B1/B2/B3 から除外して stderr へ警告する（fail-closed）**。除外分は B4 として扱い、本ファイルの「件数整合式」の節で
 回収する:
 
 ```bash
@@ -189,7 +189,7 @@ extract_b3   # 参照スキルの掲載一覧
 分類の原則は**実体の所在を第一基準**とする。`skills-lock.json` の `skills` キーの掲載一覧は
 上流リポジトリでは参照スキルのみ、消費側リポジトリでは配布スキル全件を指し、リポジトリの
 役割によって意味が反転するため、実体の所在だけで判別できない曖昧ケースのタイブレークにのみ
-使う（詳細は「注意事項」の実ディレクトリ型リポジトリの節を参照。上記 B2 コマンドはこの
+使う（詳細は「注意事項（系統 B の判定）」の実ディレクトリ型リポジトリの項を参照。`classify_b` の B2 判定はこの
 タイブレークを実装済みであり、`jq` が無い環境ではタイブレーク判定自体を行わず B4 として
 除外・報告する。フェイルクローズにより、判定できないケースを誤って B2 に含めることはない）。
 
@@ -210,7 +210,7 @@ extract_b3   # 参照スキルの掲載一覧
 （`.claude/skills/<name>` が `skills/<name>` でも `.agents/skills/<name>` でもない
 別ターゲットへの symlink 等）は WARN 自体が出ないため取りこぼす。名前集合の差分であれば
 これらのケースも機械的に B4 として回収でき、`WARN:` はあくまで人間向けの理由説明として
-併用する（下記「検証」節の実行手順を参照）。
+併用する（`references/classification-verify.md` の実行手順を参照）。
 
 | 等式 | 意味 |
 |------|------|
@@ -226,8 +226,8 @@ extract_b3   # 参照スキルの掲載一覧
 
 ## 注意事項（系統 B の判定）
 
-- **`.claude/skills/` の実ディレクトリ抽出（用途が異なる点に注意）**: `find .claude/skills -maxdepth 1 -mindepth 1 -type d`（`-L` を付けない）は「symlink ではない実ディレクトリ = そのリポジトリ固有の管理スキル」を狙った抽出コマンドだが、**`.claude/skills` 自体が `.agents/skills` を指す symlink であるレイアウト（親 symlink 型）では、配下の全エントリが symlink ではなく実ディレクトリに見えるため、このコマンドは常に空を返し B2 判定には使えない。** 系統 B の分類は `classify_b`（`resolve` による物理解決先の比較）を基準とし、`-L` 無し find は用途を持たない。全列挙が必要な場面では必ず `-L` 付きの版（上記 `classify_b` の候補集合構築コマンド）を使う
-- **`github-docs` 等の扱い**: `.claude/skills/github-docs`（子 symlink 型なら symlink、親 symlink 型なら実ディレクトリに見える）の物理解決先が `.agents/skills/github-docs` の物理解決先と一致するため、`classify_b` は本リポジトリ（`skills/` が存在する上流レイアウト）では `github-docs`・`anthropic-claude-code` 等を B3（参照スキル）に分類する。これは B2 からの除外であって指示ファイルからの除外ではなく、「参照スキル（.claude/skills/ に配置）」節に記載する。`skills/` を持たない消費側レイアウトでは同じ一致は B1 として扱われる（上記分類表参照）
+- **`.claude/skills/` の実ディレクトリ抽出（用途が異なる点に注意）**: `find .claude/skills -maxdepth 1 -mindepth 1 -type d`（`-L` を付けない）は「symlink ではない実ディレクトリ = そのリポジトリ固有の管理スキル」を狙った抽出コマンドだが、**`.claude/skills` 自体が `.agents/skills` を指す symlink であるレイアウト（親 symlink 型）では、配下の全エントリが symlink ではなく実ディレクトリに見えるため、このコマンドは常に空を返し B2 判定には使えない。** 系統 B の分類は `classify_b`（`resolve` による物理解決先の比較）を基準とし、`-L` 無し find は用途を持たない。全列挙が必要な場面では必ず `-L` 付きの版（「抽出関数（B1・B2・B3）」の `classify_b` の候補集合構築コマンド）を使う
+- **`github-docs` 等の扱い**: `.claude/skills/github-docs`（子 symlink 型なら symlink、親 symlink 型なら実ディレクトリに見える）の物理解決先が `.agents/skills/github-docs` の物理解決先と一致するため、`classify_b` は本リポジトリ（`skills/` が存在する上流レイアウト）では `github-docs`・`anthropic-claude-code` 等を B3（参照スキル）に分類する。これは B2 からの除外であって指示ファイルからの除外ではなく、「参照スキル（.claude/skills/ に配置）」節に記載する。`skills/` を持たない消費側レイアウトでは同じ一致は B1 として扱われる（「系統 B の列挙と 3 分類」の表を参照）
 - **実ディレクトリ型リポジトリでの振る舞い**: `.claude/skills/<name>` が実ディレクトリで配置されているリポジトリ（`.claude/skills` が実ディレクトリ運用の消費側リポジトリ等）では、実体が `.claude/skills/<name>` 直下にあるかどうかだけで判定すると外部取り込みスキルまで拾ってしまい「リポジトリ管理スキル」節が過大になり得る。`classify_b` は物理解決先の一致を優先することで、実ディレクトリか symlink かに関わらず次の順でタイブレークする:
   1. 物理解決先が `skills/<name>/` の物理解決先と一致する → 配布スキル（系統 A・B1）。リポジトリ管理スキルではない
   2. 物理解決先が `.agents/skills/<name>/` の物理解決先と一致する →
@@ -243,6 +243,6 @@ extract_b3   # 参照スキルの掲載一覧
   symlink ではないため、「symlink であること」は要求条件にしない）。解決先が不一致・
   `.claude/skills/<name>` から実体へ到達できない場合は「参照スキルとして未リンク／誤配置」で
   あり B4 として除外し stderr へ警告する（誤って B3 に含めない）。この B3 判定自体が
-  `skills/` ディレクトリの存在する上流レイアウトに限定される点は上記の分類表・タイブレーク
+  `skills/` ディレクトリの存在する上流レイアウトに限定される点は「系統 B の列挙と 3 分類」の表と、本項目の直前の実ディレクトリ型リポジトリの項のタイブレーク
   一覧を参照（消費側レイアウトでは同じ解決先一致を B1 として扱う）
 - **`.agents/skills/` だけにあるスキル**: `.claude/skills/` が無く `.agents/skills/<name>/SKILL.md` だけがある構成では、`skills/` が無ければ系統 A が `.agents/skills/` を列挙して数えるため `## Current Skills (N)` の N に入る（系統 B では B4 の `WARN:` になるが、系統 A で計上済みなので B2・B3 の節には載せない）。`skills/` がある上流レイアウトで `.agents/skills/<name>` だけが `.claude/skills/` から未リンクの場合は、系統 A の対象外で B4 になり、どの節にも載らない。この構成では `.claude/skills/<name>` へのリンクを作るか別管理にするかを手動で決める（update-docs 自身は構成を変更しない）

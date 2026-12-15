@@ -1,15 +1,15 @@
 # 系統 B の検証手順（名前集合の差分で B4 を求める）
 
-SKILL.md の「検証」節から参照する。系統 B（B2・B3）を更新したときだけ実行する。全文を読まず、`grep -n '^##' references/classification-verify.md` で見出しを出し、必要な節だけ行範囲を指定して読む。
+SKILL.md の「検証」節から参照する。系統 B（B2・B3）を更新したときだけ実行する。全文を読まず、`grep -n '^##' '<本ファイルの絶対パス>'` で見出しを出し、必要な節だけ行範囲を指定して読む。本ファイルは SKILL.md の「参照索引」のとおり、読み込んだ SKILL.md と同じディレクトリから絶対パスで読む（作業ディレクトリ側の同名ファイルは読まない）。本ファイルを含む `references/<ファイル>` の表記はすべてその絶対パスを指す。前提 CLI は `jq`（無いと判定不能として B4 に倒れる）。
 
-本ファイルは SKILL.md の「検証」節から逐語で移した節である。本文中の「Step 3」は SKILL.md の Step 3 を指し、`classify_b` ほかの関数定義ブロックは `references/skill-classification.md` の「抽出関数（B1・B2・B3）」にある。**実行の前に、そのブロックを読み、同じシェルで定義する**（本ファイルには再掲しない）。
+本ファイルは SKILL.md の「検証」節から移した節である。移動で宙に浮く参照だけ書き換えた（`extract_b1`〜`extract_b3` の定義元を Step 3 から `skill-classification.md` へ）。`classify_b` ほかの関数定義ブロックは `references/skill-classification.md` の「抽出関数（B1・B2・B3）」にある。**実行の前に、そのブロックを読み、同じシェルで定義する**（本ファイルには再掲しない）。
 
 ## 手順と確認項目
 
 系統 B（B2・B3）を更新した場合は、以下も**新規実行**して確認する（既存ログ・前回結果の
 流用は不可。対象リポジトリに `.claude/rules/verification.md` が存在する場合はその 5 段階ゲートに従う）。`extract_b1`・`extract_b2`・
-`extract_b3` は「Step 3」で定義した `classify_b` ベースの関数と**同一のもの**を呼び出す
-（コマンドの重複記載による食い違いを避けるため、ここでは関数本体を再掲せず、Step 3 の bash
+`extract_b3` は `skill-classification.md` の「抽出関数（B1・B2・B3）」で定義した `classify_b` ベースの関数と**同一のもの**を呼び出す
+（コマンドの重複記載による食い違いを避けるため、ここでは関数本体を再掲せず、`skill-classification.md` の bash
 ブロックを事前に source またはコピーしてから以下を実行する）。排他性は `classify_b` が
 「名前ごとに 1 回だけ判定する」構造で保証するが、`comm -12` の排他性チェックは実装ミスに
 対する回帰検出として引き続き実行する。stderr（`WARN:` 行）は人間向けの理由説明として
@@ -23,7 +23,7 @@ SKILL.md の「検証」節から参照する。系統 B（B2・B3）を更新�
 
 ```bash
 # B1・B2・B3・全列挙（B）を名前集合として求め、B4 = B − (B1 ∪ B2 ∪ B3) を算出する
-# （extract_b1 / extract_b2 / extract_b3 は Step 3 で定義した関数）
+# （extract_b1 / extract_b2 / extract_b3 は skill-classification.md の「抽出関数」で定義した関数）
 # stderr（WARN:）はリダイレクトしない。ここで 2>/dev/null を付けると
 # 「WARN は人間向けの理由説明として保持する」という方針に反して破棄されてしまう。
 # $(...) はデフォルトで標準出力のみを捕捉するため、変数への代入はこのままで安全であり、
