@@ -1,5 +1,5 @@
-// implement-issue-tree の base CI プローブ（automerge-design.md「補償策の成立確認（base CI
-// プローブ）」節）が、既定ブランチ決め打ちではなく **対象（マージ先）ブランチ** を検査すること
+// implement-issue-tree の base CI プローブ（automerge-design/ の「補償策の成立確認（base CI
+// プローブ）」節。base-ci-probe-rationale.md・base-ci-probe-script.md・base-ci-probe-verdict.md）が、既定ブランチ決め打ちではなく **対象（マージ先）ブランチ** を検査すること
 // の決定的回帰テスト（Issue #362）。
 //
 // 背景: プローブは `args.branch` で任意のマージ先（`release/1.0` 等）を指定できる本スキルの
@@ -29,12 +29,11 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readSkillDetails } from './lib/skill-details.mjs'
+import { readRefSplit } from './lib/ref-split.mjs'
 import { execFileSync } from 'node:child_process'
 
-const DESIGN_DOC_PATH = join(
-  dirname(fileURLToPath(import.meta.url)),
-  '..', '..', '..', 'skills', 'implement-issue-tree', 'references', 'automerge-design.md',
-)
+// automerge-design.md（索引）と automerge-design/*.md（分割ファイル）を、分割前の順に連ねて読む。
+const SKILL_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'implement-issue-tree')
 const SKILL_MD_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
   '..', '..', '..', 'skills', 'implement-issue-tree', 'SKILL.md',
@@ -43,7 +42,7 @@ const SKILL_MD_PATH = join(
 const SECTION_HEADING = '**補償策の成立確認（base CI プローブ）**'
 const NEXT_SECTION_HEADING = '- **不成立時の扱い（3 択・順に推奨）**:'
 
-const doc = readFileSync(DESIGN_DOC_PATH, 'utf8')
+const doc = readRefSplit(SKILL_DIR, 'automerge-design')
 
 const sectionStart = doc.indexOf(SECTION_HEADING)
 const sectionEnd = doc.indexOf(NEXT_SECTION_HEADING, sectionStart)
@@ -556,7 +555,7 @@ test('skill-details*.md（SKILL.md から移した本文。索引と主題別フ
   assert.match(details, /「補償策の成立確認（base CI プローブ）」節/)
 })
 
-test('SKILL.md: 参照節名が automerge-design.md の実在見出しと一致する', () => {
+test('SKILL.md: 参照節名が automerge-design/ の実在見出しと一致する', () => {
   assert.match(
     skillMd,
     /「補償策の成立確認（base CI プローブ）」節/,
@@ -564,6 +563,6 @@ test('SKILL.md: 参照節名が automerge-design.md の実在見出しと一致�
   )
   assert.ok(
     doc.includes('補償策の成立確認（base CI プローブ）'),
-    'automerge-design.md 側に対応する見出しが存在しない',
+    'automerge-design/ 側に対応する見出しが存在しない',
   )
 })

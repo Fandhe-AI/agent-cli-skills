@@ -33,13 +33,13 @@ applies_to: setup-repo-guards, implement-issue-tree, ruleset を変更する全�
 **How to apply:**
 - 作成・更新では `strict_required_status_checks_policy: false` を明示する。
 - PUT は `required_status_checks.parameters` を丸ごと置換する。`required_status_checks` 配列（各エントリの `integration_id` 束縛を含む）を保存して strict だけを変更する。束縛を落とすと G0 (v-b) が `issuer-unbound` で辞退し、自動マージが止まる。
-- strict = false で残るのは、古い base で成功したチェックのままマージされる意味的コンフリクトだけ。**ラン完了後に base の CI が green であることを確認**して補う。**この補償は、マージ先ブランチへの push で CI が起動するリポジトリでのみ成立する**（`automerge-design.md`「補償策の成立確認（base CI プローブ）」）。
+- strict = false で残るのは、古い base で成功したチェックのままマージされる意味的コンフリクトだけ。**ラン完了後に base の CI が green であることを確認**して補う。**この補償は、マージ先ブランチへの push で CI が起動するリポジトリでのみ成立する**（`automerge-design/base-ci-probe-rationale.md`「補償策の成立確認（base CI プローブ）」）。
 - 「古い base で通る」を理由に strict を戻さない。
 - PUT 後は必ず「一括更新後の検証（3 軸 + classic BP）」節を実行し、strict 以外が落ちていないことを実測する。
 
 ### 補償策が成立しないリポジトリ（実測記録）
 
-2026-08-17 に測った 5 リポジトリは、既定ブランチの head に `push` の run が 0 件で補償策不成立だった。`autoMerge: true` は非推奨で、使うなら `automerge-design.md` の「不成立時の扱い（3 択・順に推奨）」の 3. を必須とする。開始・再開のたびに再測する（`compensation-measurements.md`）。
+2026-08-17 に測った 5 リポジトリは、既定ブランチの head に `push` の run が 0 件で補償策不成立だった。`autoMerge: true` は非推奨で、使うなら `automerge-design/base-ci-probe-verdict.md` の「不成立時の扱い（3 択・順に推奨）」の 3. を必須とする。開始・再開のたびに再測する（`compensation-measurements.md`）。
 
 ## strict 以外の必須構成（自動マージ opt-in 時）
 
@@ -92,4 +92,4 @@ required checks を GitHub App 発行の check-run に統一し、`GET` した J
 
 ## 関連
 
-`./verification.md`・`./security.md`・`skills/implement-issue-tree/references/automerge-design.md`（G0 の全判定）・`skills/setup-repo-guards/SKILL.md`（初期構築）
+`./verification.md`・`./security.md`・`skills/implement-issue-tree/references/automerge-design/g0-gate.md`（G0 の全判定）・`skills/setup-repo-guards/SKILL.md`（初期構築）

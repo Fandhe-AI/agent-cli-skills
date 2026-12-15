@@ -69,7 +69,7 @@ jq -rn --slurpfile a "${backup}/ruleset-<ID>.json" --slurpfile b "${backup}/rule
   - **`autoMerge: true`（implement-issue-tree）を使う場合**: 上記の除外は適用しない。
     `implement-issue-tree` の autoMerge G0 は「PR HEAD 上の check-run / commit status のうち
     required_status_checks に含まれない context が 0 件であること」を合格条件にする
-    （`skills/implement-issue-tree/references/automerge-design.md` の G0 (d)/(f)/(g)）。
+    （`skills/implement-issue-tree/references/automerge-design/g0-gate.md` の G0 (d)/(f)/(g)）。
     外部アプリを required から外すと、その context が G0 (f) に「required でない context」として
     検出され `server-enforcement-missing` で辞退し、自動マージが構造的に成立しない。
     `args.externalChecks` で宣言した外部 App の context を含め、**PR HEAD へ報告される全 context**（ai-review を除く）
