@@ -1,4 +1,4 @@
-# 導入・前提条件・skillDir
+# 導入・前提条件・skillDir・Step 2 回復
 
 `skill-details.md` から分けた主題別ファイル。導入・前提条件の詳細・args.skillDir の詳細・Step 2 回復の全文。 逐語で移した原文で、「前掲」「後述」などは移動前の位置関係を指す。
 

@@ -19,8 +19,8 @@ SKILL.md が引く節見出し（`skill-details.md「…」` と書いた名前�
 | Step 1 ツリー取得 | `skill-details-tree-fetch.md` | 「Step 1 ツリー取得と依存グラフ（全文）」 |
 | Step 1 依存グラフの構築ルール | `skill-details-dep-graph.md` | 「Step 1 ツリー取得と依存グラフ（全文・続き）」（実行キューと依存グラフの構築ルール） |
 | Step 4・5・5.5 | `skill-details-implement-review.md` | 「Step 4 実装の手順（全文）」、「Step 5 Review（全文）」、「Step 5.5 PR 作成（全文）」 |
-| Step 6 ゲート・自動マージの契約 | `skill-details-merge-gates.md` | 「Step 6 追加ゲート」、「Step 6 クライアント側自動マージの契約と採らない方式」、「Step 6 監視・マージ実行・独立確認の分離」 |
+| Step 6 ゲート・自動マージの契約・監視の分離 | `skill-details-merge-gates.md` | 「Step 6 追加ゲート」、「Step 6 クライアント側自動マージの契約と採らない方式」、「Step 6 監視・マージ実行・独立確認の分離」 |
 | Step 6 マージ実行・コマンド例 | `skill-details-merge-exec.md` | 「Step 6 マージ実行条件と外部チェック待機」、「Step 6 コマンド例」 |
-| Step 6 マージ不能・fix・上限 | `skill-details-merge-fix.md` | 「Step 6 全チェックが pass に見えるのにマージが進まない場合」、「Step 6 fix と base 取り込み専用ループ」、「Step 6 base 側の失敗のゲート（baseRedGate）」、「Step 6 修正上限到達の分類と StructuredOutput 未返却の fail-safe」、「Step 6 強制スレッド再走査の救済ラウンド」、「Step 6 対象外コメントの扱い」 |
+| Step 6 マージ不能・fix・baseRedGate・上限・再走査・対象外 | `skill-details-merge-fix.md` | 「Step 6 全チェックが pass に見えるのにマージが進まない場合」、「Step 6 fix と base 取り込み専用ループ」、「Step 6 base 側の失敗のゲート（baseRedGate）」、「Step 6 修正上限到達の分類と StructuredOutput 未返却の fail-safe」、「Step 6 強制スレッド再走査の救済ラウンド」、「Step 6 対象外コメントの扱い」 |
 | Step 8・ビルド・失敗例・運用・モデル | `skill-details-report-ops.md` | 「Step 8 最終レポート（全文）」、「検証: 開発ファイルとビルド（全文）」、「よくある失敗（全文）」、「一斉同期・大量 PR 投入時の運用ガード（全文）」、「モデル / effort 割り当て（全文）」 |
 | 注意事項・Step 7・原文 | `skill-details-notes.md` | 「注意事項（全文）」、「Step 7 コマンド例（原文）」、「frontmatter の description（移動前の原文）」、「SKILL.md で言い換えた短い段落の原文」 |
