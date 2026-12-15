@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { execFileSync } from 'node:child_process'
+import { readSkillDetails } from './lib/skill-details.mjs'
 import { PROMPTS_DIR, expandPromptCall, withoutModeSection } from './lib/prompt-expand.mjs'
 
 const SCRIPT_PATH = join(
@@ -102,9 +103,9 @@ test('群B: SKILL.md は旧文言「origin/<base-branch> ではなくローカ�
   assert.doesNotMatch(skillMd, /origin\/<base-branch>\s*ではなくローカルの base ブランチと比較/)
 })
 
-// SKILL.md から逐語で移した本文（references/skill-details.md）も、同じ旧文言・ローカル base 基準の diff を含まない。
+// SKILL.md から逐語で移した本文（references/skill-details*.md。索引と主題別ファイルの合算）も、同じ旧文言・ローカル base 基準の diff を含まない。
 // 外すと SKILL.md だった範囲の検査が移動先で黙って狭くなる。
-const skillDetailsMd = readFileSync(join(dirname(SKILL_MD_PATH), 'references', 'skill-details.md'), 'utf8')
+const skillDetailsMd = readSkillDetails(dirname(SKILL_MD_PATH))
 
 test('群B: skill-details.md（SKILL.md から移した本文）もローカル base 基準の diff・旧文言・「fetch 不要」を含まない', () => {
   assert.doesNotMatch(skillDetailsMd, /`git diff <base-branch>\.\.\.HEAD`/)

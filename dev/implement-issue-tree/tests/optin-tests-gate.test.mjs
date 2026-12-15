@@ -3,6 +3,7 @@
 // import する）で、モデル出力に依存しない純粋関数・プロンプト契約・既定無効（宣言なしイシューは
 // 出力が完全に不変）を検証する。
 import { SKILL_DIR } from './lib/paths.mjs'
+import { skillDetailsRelPaths } from './lib/skill-details.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -1252,17 +1253,17 @@ test('駆動部: latch 終端メッセージ文言に「削除するか」「削
   assert.match(section, /削除・書き換えて迂回することはしないこと/)
 })
 
-test('ドキュメント: recovery.md・automerge-design.md・SKILL.md（と SKILL.md から移した args-reference.md・optin-tests.md・skill-details.md）・state-example.json のいずれにも optinFixState を削除・改変して latch を迂回する実行指示（「削除するか」「エントリごと削除してから」等）が残っていない', () => {
+test('ドキュメント: recovery.md・automerge-design.md・SKILL.md（と SKILL.md から移した args-reference.md・optin-tests.md・skill-details*.md）・state-example.json のいずれにも optinFixState を削除・改変して latch を迂回する実行指示（「削除するか」「エントリごと削除してから」等）が残っていない', () => {
   // dirname(import.meta.url) は dev/implement-issue-tree/tests。'..' で
   // skills/implement-issue-tree/ 相対のパスを組み立てる（SCRIPT_PATH と同じ組み立て方）。
-  // args-reference.md・optin-tests.md・skill-details.md は SKILL.md の本文を移した先。外すと SKILL.md だった範囲の検査が黙って狭くなる。
+  // args-reference.md・optin-tests.md・skill-details*.md（索引と主題別ファイル全部）は SKILL.md の本文を移した先。外すと SKILL.md だった範囲の検査が黙って狭くなる。
   const files = [
     'references/recovery.md',
     'references/automerge-design.md',
     'SKILL.md',
     'references/args-reference.md',
     'references/optin-tests.md',
-    'references/skill-details.md',
+    ...skillDetailsRelPaths(SKILL_DIR),
     'sample/state-example.json',
   ]
   const forbidden = [/削除するか/, /エントリごと削除してから/, /attempted: false へ書き換えてから/]
