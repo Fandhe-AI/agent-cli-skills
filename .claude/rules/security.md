@@ -1,5 +1,5 @@
 ---
-description: スキル・Agent のセキュリティチェックリスト。OWASP Top 10・ハードコード秘密情報・コマンドインジェクション等を定義し、問題発見時はマージ/PR をブロックする。security-auditor Agent が本ファイルを基準とする。
+description: セキュリティチェックリスト。OWASP Top 10・秘密情報・インジェクション・SSRF・フック回避。未解決ならマージ/PR をブロック。
 applies_to: create-pr, implement-issue, implement-review, implement-review-pr, security-auditor
 ---
 
@@ -22,108 +22,25 @@ applies_to: create-pr, implement-issue, implement-review, implement-review-pr, s
 
 ## ハードコード秘密情報
 
-チェック対象:
+チェック対象: `.env` 系ファイルの混入、`GITHUB_TOKEN`・`GH_TOKEN`・API キーの直書き、`password=`・`secret=`・
+`token=` 等への代入、認証情報入りの接続文字列（`scheme://user:pass@host`）・JWT、構造化ファイル
+（`config.yml`・`settings.json`・`*.tf`・k8s manifest 等）に直接書かれた実値。
 
-- `.env`・`.env.local`・`*.env` ファイルのコミット混入
-- `GITHUB_TOKEN`・`GH_TOKEN`・API キーの直書き
-- パスワード・秘密鍵の変数への代入（`password=`・`secret=`・`token=` 等）
-- 認証情報を埋め込んだ接続文字列（`scheme://user:pass@host`）・JWT
-- 構造化ファイル（`config.yml`・`settings.json`・`*.tf`・k8s manifest 等）に直接書かれた実値
+検出は `skills/create-commit/SKILL.md` Step 2 (a) と同じ ERE で、追加行のみを対象にする。マッチ行は出力せず
+`grep -c` の件数と終了コードだけで判定し、終了コード 2 以上は「検出なし」ではなく検査失敗として中止する
+（fail-closed）。検出側・除外側を既知サンプルで自己テストしてから本検査を走らせ、基準パスはリポジトリのトップに固定する。原文は `docs/rules/security/secret-detection.md`。
 
-検出コマンド例（`create-commit` Step 2 と同じ正規表現。ERE で書く）:
+**パターン照合は網羅的な検出ではない**（任意の変数名への代入・規則性の無い自社発行トークン・除外パターンに
+一致する実値は拾えない）。**何も検出しなくても、staged 差分の追加行を秘密情報の観点で目視レビューする**
+（`skills/create-commit/SKILL.md` Step 2 (b)）。
 
-```bash
-# 追加行のみを対象にする。`grep -v '^\+\+\+'` は BRE で `\+` が量指定子と解釈される
-# 実装（GNU grep / ugrep）で構文エラーになり、`|| echo "検出なし"` と組むと fail-open に
-# なるため、必ず `-E` を付けて `grep -vE '^\+\+\+'` と書く。
-# 鍵名は `[a-z_]*token` のように接頭辞を問わない形にする。`access_?token` 等を個別に
-# 列挙すると `GITHUB_TOKEN` / `GH_TOKEN`（上のチェック対象に明記した名前）を取りこぼす
-#
-# マッチ行をそのまま stdout へ出すと、検出した秘密値そのものがセッションログ・レポート・
-# CI ログへ流出する（検出器が漏洩経路になる）。最終段は行を出力せず `grep -c` の件数と
-# 終了コードだけで判定し、内容の確認は `git diff --staged` の目視レビューに委ねる。
-#
-# grep の終了コードは 0（ヒットあり）/ 1（ヒットなし）/ 2 以上（構文エラー・入出力エラー等）。
-# パイプ全体へ `|| true` を付けたり空値を `${hits:-0}` でゼロ扱いすると exit 2 まで
-# 「検出なし」へ倒れる fail-open になるため、段ごとに終了コードを受け取り 0 / 1 のみを
-# 正常とし、2 以上は「検出なし」ではなく検査自体の失敗として中止する（fail-closed）。
-#
-# パスの基準をリポジトリのトップに固定する。サブディレクトリで実行され diff.relative=true だと
-# git diff が cwd 相対の追加行しか返さず、外側の変更を見落として「検出なし」になる（fail-open）。
-TOP="$(git rev-parse --show-toplevel)" \
-  || { echo "検査失敗: リポジトリのトップを取れない。検出なしと扱わず原因を調査せよ"; exit 1; }
-cd "${TOP}" \
-  || { echo "検査失敗: リポジトリのトップへ移動できない。検出なしと扱わず原因を調査せよ"; exit 1; }
-
-staged_diff="$(git diff --staged --no-relative --diff-filter=ACMR)" \
-  || { echo "検査失敗: git diff が異常終了（exit $?）。検出なしと扱わず原因を調査せよ"; exit 1; }
-
-rc=0; added="$(printf '%s\n' "${staged_diff}" | grep -E '^\+')" || rc=$?
-[ "${rc}" -le 1 ] || { echo "検査失敗: 追加行抽出の grep が exit ${rc}。検出なしと扱わず原因を調査せよ"; exit 1; }
-
-rc=0; added="$(printf '%s\n' "${added}" | grep -vE '^\+\+\+')" || rc=$?
-[ "${rc}" -le 1 ] || { echo "検査失敗: diff ヘッダ除外の grep が exit ${rc}。検出なしと扱わず原因を調査せよ"; exit 1; }
-
-rc=0; hits="$(printf '%s\n' "${added}" \
-  | grep -ciE '(password|passwd|secret|client_secret|api_?key|[a-z_]*token|aws_secret_access_key|private_?key)[[:space:]]*[:=][[:space:]]*[^[:space:]]{8,}')" || rc=$?
-[ "${rc}" -le 1 ] || { echo "検査失敗: 秘密情報パターンの grep が exit ${rc}。検出なしと扱わず原因を調査せよ"; exit 1; }
-
-if [ "${hits}" -gt 0 ]; then
-  echo "秘密情報の可能性がある追加行を ${hits} 件検出（内容は表示しない）。git diff --staged を目視確認せよ"
-else
-  echo "検出なし（件数 0・grep exit ${rc}）。目視レビューへ進む"
-fi
-
-git status --short | grep -E '\.env'
-```
-
-除外パターン（`grep -vE` によるプレースホルダ・環境変数参照の除去）も同じ経路で fail-open する。
-除外側が構文エラーになると、検出済みの行が消えたうえで非ゼロ終了し「検出なし」になる。
-**検出側・除外側の双方を既知サンプルで自己テストしてから本検査を走らせる**（実装は
-`skills/create-commit/SKILL.md` Step 2 (a)。パターンは変数へ一度だけ定義し、自己テストと
-本検査で同じ文字列を共有する）。自己テストの期待値もマッチ行の出力ではなく、
-**件数（`grep -c`）と終了コード**で確認する（検出ありサンプルで件数 >= 1・終了コード 0、
-検出なしサンプルで件数 0・終了コード 1。マッチ行そのものを期待出力にしない）。加えて
-パターンを意図的に壊した構文エラーサンプル（exit 2）で、結果が「検出なし」ではなく
-「検査失敗」（中止・要調査）へ倒れることも確認する（fail-closed の実測）。
-
-**パターン照合は網羅的な検出ではない。** 任意の変数名に代入された認証情報、値の形式に規則性が
-無い自社発行トークン、除外パターンに偶然一致する実値は原理的に拾えない。したがって
-**パターンが何も検出しなかった場合でも、staged 差分の追加行を秘密情報の観点で目視レビューする**
-（手順の詳細は `skills/create-commit/SKILL.md` の Step 2 (b)）。
-
-GitHub の secret scanning / push protection を有効化している場合、それは push 時点の**追加の**
-防御線であり、この手順の代替にはならない（ローカルコミット時点では働かない）。
-
-発見した場合は**コミット・PR 作成を中止**し、ユーザーに警告する。
-
-検出結果の報告・ユーザー確認では、一致した行や値を出力・転載しない。示すのは件数・ファイル名・
-行番号（`ファイル:行`）だけで、値の確認はユーザーにローカルで行ってもらう。目視レビューで読んだ値も、
-報告・コミットメッセージ・PR 本文へ書かない。
+発見した場合は**コミット・PR 作成を中止**してユーザーに警告する。報告・確認では一致した行や値を出力・転載しない（示すのは件数・ファイル名・`ファイル:行`
+だけ。値の確認はユーザーにローカルで行ってもらう）。目視で読んだ値も報告・コミット・PR 本文へ書かない。
 
 ## コマンドインジェクション
 
-`gh`・`git`・シェルコマンドへ外部入力を渡す場合:
-
-- 変数は `"${var}"` でクォートする
-- ユーザー入力をそのままコマンドに展開しない
-- HEREDOC（`<<'EOF'`）でシングルクォートをエスケープなしに使用する
-
-悪い例:
-```bash
-git commit -m $user_input                # 未クォート展開。単語分割・グロブ展開が起き、オプション注入が可能
-bash -c "git commit -m '$user_input'"    # コマンド文字列の組み立て。シングルクォートを閉じる入力で任意コマンドを注入可能
-```
-
-なお、クォート済み展開（`git commit -m "$user_input"`）は単一引数として渡されシェルで再評価されないためコマンドインジェクションにはならないが、信頼できない内容をそのまま受け入れないための妥当性検証は別論点として必要になる。
-
-良い例:
-```bash
-git commit -m "$(cat <<'EOF'
-feat: ユーザー提供のタイトル
-EOF
-)"
-```
+`gh`・`git`・シェルコマンドへ外部入力を渡す場合は、変数を `"${var}"` でクォートし、ユーザー入力をそのままコマンドに
+展開せず、シングルクォートを含む文字列は HEREDOC（`<<'EOF'`）で渡す。例は `docs/rules/security/command-injection-examples.md`。
 
 ## SSRF（Server-Side Request Forgery）
 
@@ -131,21 +48,14 @@ EOF
 
 - 許可ドメインを明示する（例: `github.com`・`docs.github.com`）
 - ユーザー入力の URL をそのまま `WebFetch` に渡さない
-- 内部ネットワーク・特殊用途アドレスへのアクセスを禁止する:
-  - プライベート IP（RFC 1918 全域: `10.0.0.0/8`・`172.16.0.0/12`・`192.168.0.0/16`）
-  - loopback（`localhost`・`127.0.0.0/8`・IPv6 `::1`）
-  - link-local（`169.254.0.0/16`・IPv6 `fe80::/10`）・IPv6 ULA（`fc00::/7`）
-  - クラウドメタデータエンドポイント（`169.254.169.254`・`metadata.google.internal` 等）
-- 上記の拒否はホスト名の字面だけでなく、**名前解決後の IP とリダイレクト先の URL** にも同じ基準で適用する（DNS リバインディング・リダイレクト経由の迂回を防ぐ）
+- 内部ネットワーク・特殊用途アドレス（RFC 1918・loopback・link-local・IPv6 ULA・クラウドメタデータ）への
+  アクセスを禁止する（一覧は `docs/rules/security/ssrf-denylist.md`）
+- 拒否はホスト名の字面だけでなく、**名前解決後の IP とリダイレクト先の URL** にも適用する（DNS リバインディング対策）
 
 ## フック回避禁止
 
-```bash
-git commit --no-verify   # 禁止
-git push --no-verify     # 禁止
-```
-
-pre-commit フックはセキュリティ・品質ゲートの役割を担うため、**いかなる理由があっても迂回しない**。フックが失敗した場合は原因を調査・修正してから再実行する（詳細は `./conventional-commits.md`）。
+`git commit --no-verify`・`git push --no-verify` は、いかなる理由でも禁止。
+失敗時は原因を調査・修正して再実行する（`./conventional-commits.md`・原文は `docs/rules/security/hook-bypass.md`）。
 
 ## 問題発見時のアクション
 
