@@ -3,6 +3,7 @@ description: skill/agent の description フィールドの書き方ガイド。
 paths:
   - "skills/**"
   - ".claude/skills/**"
+  - ".agents/skills/**"
   - ".claude/agents/**"
 applies_to: skill-author, agent-author, skill-reviewer, reference-researcher
 ---

@@ -36,5 +36,5 @@ wrapper の `post-feedback-runner`・`gate-runner` に軽量ランナーの publ
 - 除外の根拠は人の判断: gate が `needs` で代表するのは codex・antigravity で、local LLM の結果は gate のステップが
   同じ run からポーリングで読んで判定に含める（`needs` には入れない）ため、local LLM の check-run 自体は gate が代表する。
   gate の `needs` の中身・ポーリングの扱いは呼び出し先（`ai-review-multi.yml@latest`）の版で変わり、G0 は
-  検出できない（残るリスクは `args-reference.md` の `coveredChecks` の R1・R2・R6）。その変更は
+  検出できない（残るリスクは `skills/implement-issue-tree/references/args-reference.md` の `coveredChecks` の R1・R2・R6）。その変更は
   `Fandhe-AI/actions` 側のレビューと `multi-gate.test.mjs` で扱う。

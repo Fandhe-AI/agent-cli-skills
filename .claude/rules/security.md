@@ -1,5 +1,5 @@
 ---
-description: セキュリティチェックリスト。OWASP Top 10・秘密情報・インジェクション・SSRF・フック回避を定め、未解決ならマージ/PR をブロックする。
+description: セキュリティチェックリスト。OWASP Top 10・秘密情報・インジェクション・SSRF・フック回避。未解決ならマージ/PR をブロック。
 applies_to: create-pr, implement-issue, implement-review, implement-review-pr, security-auditor
 ---
 
@@ -28,8 +28,7 @@ applies_to: create-pr, implement-issue, implement-review, implement-review-pr, s
 
 検出は `skills/create-commit/SKILL.md` Step 2 (a) と同じ ERE で、追加行のみを対象にする。マッチ行は出力せず
 `grep -c` の件数と終了コードだけで判定し、終了コード 2 以上は「検出なし」ではなく検査失敗として中止する
-（fail-closed）。検出側・除外側を既知サンプルで自己テストしてから本検査を走らせ、基準パスはリポジトリの
-トップに固定する。原文は `docs/rules/security/secret-detection.md`。
+（fail-closed）。検出側・除外側を既知サンプルで自己テストしてから本検査を走らせ、基準パスはリポジトリのトップに固定する。原文は `docs/rules/security/secret-detection.md`。
 
 **パターン照合は網羅的な検出ではない**（任意の変数名への代入・規則性の無い自社発行トークン・除外パターンに
 一致する実値は拾えない）。**何も検出しなくても、staged 差分の追加行を秘密情報の観点で目視レビューする**
@@ -56,7 +55,7 @@ applies_to: create-pr, implement-issue, implement-review, implement-review-pr, s
 ## フック回避禁止
 
 `git commit --no-verify`・`git push --no-verify` は、いかなる理由でも禁止。
-失敗したら原因を調査・修正してから再実行する（`./conventional-commits.md`）。
+失敗時は原因を調査・修正して再実行する（`./conventional-commits.md`・原文は `docs/rules/security/hook-bypass.md`）。
 
 ## 問題発見時のアクション
 

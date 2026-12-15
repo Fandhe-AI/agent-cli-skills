@@ -20,5 +20,5 @@ strict はセキュリティ要件ではない。「チェックが現在の bas
   **ただしこの補償はマージ先ブランチへの push で CI が起動するリポジトリでのみ成立する**
   （成立確認の手順・判定表は
   `skills/implement-issue-tree/references/automerge-design.md` の
-  「補償策の成立確認（base CI プローブ）」節を参照。下記「補償策が成立しないリポジトリ
-  （実測記録）」も参照）
+  「補償策の成立確認（base CI プローブ）」節を参照。`./compensation-measurements.md` の
+  「補償策が成立しないリポジトリ（実測記録）」も参照）

@@ -59,7 +59,7 @@ $ bash sweep_a.sh Fandhe-AI/fandhe-backend
 `join(",")` で空配列にして両者を混同しない。
 
 参考: `GET /repos/{o}/{r}/rules/branches/{branch}`（effective rules。ブランチ名は `@uri` で
-エンコードする。`automerge-design.md` の G4/G6 が同エンドポイントで `integration_id` を検証
+エンコードする。`skills/implement-issue-tree/references/automerge-design.md` の G4/G6 が同エンドポイントで `integration_id` を検証
 済み）は org 継承分もマージ済みの `required_status_checks` を単一呼び出しで返し、上記スイープの
 `total`/`unbound` のクロスチェックに使える（実測: `agent-cli-skills` で `integration_id` 付き
 10 件を確認）。ただし `bypass_actors` と `enforcement` は ruleset 単位のメタデータであり
