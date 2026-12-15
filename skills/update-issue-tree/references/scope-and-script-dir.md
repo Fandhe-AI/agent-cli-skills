@@ -8,9 +8,9 @@ SKILL.md の「前提条件」「同梱スクリプトの場所」の詳細。
   跨いで紐付けられるが、本スキルは cross-repository sub-issue を**対象外**とする。
   親リポジトリへの書き込みは本スキルの前提条件（対象リポジトリへの書き込み権限）の
   外側にあり、誤ったリポジトリの同番号 issue を操作する事故を構造的に防ぐため。この契約の実装は `scripts/reassign-sub-issue.sh` の **exit 2 による
-  fail-closed**（下記 Step 3 の終了コード表を参照）。exit 2 は gh/jq 不在・未認証・issue
+  fail-closed**（references/reassign-details.md の「終了コードと result= 行」の表を参照）。exit 2 は gh/jq 不在・未認証・issue
   取得失敗（解消可能な前提不備）とも共有するため、このケースだけ stderr に
-  `reason=cross-repository-parent` の安定マーカー行が追加で出る（終了コード表参照）
+  `reason=cross-repository-parent` の安定マーカー行が追加で出る（同じ表を参照）
 
 ## 書き込み前の事前検証
 

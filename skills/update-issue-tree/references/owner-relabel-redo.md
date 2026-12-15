@@ -1,6 +1,6 @@
 # Step 8 の前の owner 判定のやり直し
 
-SKILL.md の Step 2 の詳細。
+SKILL.md の Step 2 の詳細。本文の「上の」は、SKILL.md の Step 2 の「Step 1 のツリー」・(a) と、owner-relabel-judgement.md の「子の件数照合」を指す。
 
 ## 判定のやり直し
 

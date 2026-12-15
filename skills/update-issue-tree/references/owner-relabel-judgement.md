@@ -1,6 +1,6 @@
 # owner ラベルの再判定の細則
 
-SKILL.md の Step 2 の詳細。判定の 5 種類・前提にできる番号の条件・子の件数照合（`same_repo_numbers` / `children_complete`）。
+SKILL.md の Step 2 の詳細。対象の取り方・判定の方針と 5 種類・子の件数照合（`same_repo_numbers` / `children_complete`）。前提にできる番号の条件は owner-relabel-prerequisites.md、Step 8 の前の判定のやり直しは owner-relabel-redo.md にある。
 
 ## 対象の取り方
 
