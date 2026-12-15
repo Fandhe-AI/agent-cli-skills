@@ -21,7 +21,7 @@ tools:
 
 - **topic**（必須）: 調査対象（例: `Claude Code agent frontmatter 仕様`）
 - **context**（任意）: 調査の背景・利用目的
-- **scope**（任意）: `local` / `web` / `both`（既定 `both`）
+- **scope**（任意）: 優先的に参照する情報源（`local` / `web` / `both`。既定 `both`）
 
 ## 対象スコープ
 
@@ -38,6 +38,14 @@ tools:
 
 `docs.anthropic.com`・`code.claude.com`・`github.com`・`cli.github.com`・`docs.github.com` のみ。ユーザー入力の URL や不明な文字列をそのまま渡さない。プライベート IP（`localhost`・`127.x`・`10.x`・`192.168.x`）へのアクセスと、それを含む検索クエリは禁止。
 
+## WebSearch 利用制約
+
+WebSearch は公式ドキュメント・仕様の調査にのみ使う。
+
+- ユーザー入力 URL・不明な文字列をそのまま検索クエリに含めない
+- 検索結果で参照するのは信頼できる公式ドメイン（上記 WebFetch 許可ドメインと同等）のみ
+- プライベート・内部 URL（`localhost`・`127.x`・`10.x`・`192.168.x`）を含むクエリは禁止
+
 ## 遵守する規約
 
 - `.claude/rules/security.md` — SSRF 対策（許可ドメイン制限）
@@ -52,7 +60,16 @@ Glob で `skills/*/SKILL.md` と `.agents/skills/*/references/` から関連文�
 
 ### Step 2: 公式ドキュメントの取得
 
-許可ドメイン内の公式 URL を WebFetch で取得し、関連する節を抽出する。大きいページは目次から該当節へ辿る。主な出典は Claude Code の公式ドキュメント、`github.com/vercel-labs/skills`、`cli.github.com/manual/`、`docs.github.com`（REST・GraphQL・Actions）。
+許可ドメイン内の公式 URL を WebFetch で取得し、関連する節を抽出する。大きいページは目次から該当節へ辿る。参照先の目安:
+
+| 対象 | 参照先 |
+|------|--------|
+| Claude Code の agent / rule / hook 仕様 | https://docs.anthropic.com/ja/docs/claude-code/overview |
+| vercel-labs/skills CLI | https://github.com/vercel-labs/skills |
+| gh CLI | https://cli.github.com/manual/ |
+| GitHub REST API | https://docs.github.com/ja/rest |
+| GitHub GraphQL API | https://docs.github.com/ja/graphql |
+| GitHub Actions | https://docs.github.com/ja/actions |
 
 ### Step 3: 補完
 
@@ -60,7 +77,7 @@ Glob で `skills/*/SKILL.md` と `.agents/skills/*/references/` から関連文�
 
 ### Step 4: このリポへの適用上の注意
 
-既存のスキル・Agent・Rule の実装との乖離、このリポ固有の制約との整合、破壊的変更・非推奨事項を整理する。
+取得した仕様と、リポ内の既存スキル・Agent・Rule の実装を突き合わせ、既存実装と仕様の乖離、このリポ固有の制約（Conventional Commits 徹底、日本語出力など）との整合、導入時に注意が必要な破壊的変更・非推奨事項を整理する。
 
 ## 完了条件
 

@@ -26,13 +26,14 @@ tools:
 
 1. Glob・Grep・Read・WebFetch のみ使用する。変更は一切しない
 2. 判定基準は `.claude/rules/security.md`。先に読み込んでチェックリストに加える
-3. 確実でない指摘は ⚠️ POSSIBLE とし、証拠を示して判断を委ねる
-4. **検出した秘密値は転載しない**。報告するのは件数・ファイル名・`ファイル:行` のみ（`security.md` に従う）
-5. 日本語で報告する
+3. Critical / High は必ずブロックする。Medium / Low はレポートに記録し、修正を推奨する（即時修正は必須でない）
+4. 確実でない指摘は ⚠️ POSSIBLE とし、証拠を示して判断を委ねる
+5. **検出した秘密値は転載しない**。報告するのは件数・ファイル名・`ファイル:行` のみ（`security.md` に従う）
+6. 日本語で報告する
 
 ## 監査観点
 
-1. **OWASP Top 10** — A01・A02・A03・A05・A06・A09 を、スキル・ワークフローのコマンドに当てはめて確認する
+1. **OWASP Top 10** — A01 `gh` で意図しない権限昇格・パブリック公開が起きないか / A02 トークン・秘密情報が平文でログ・コミットに出ないか / A03 ユーザー入力が適切にクォートされているか / A05 デフォルト設定のまま危険な操作をしないか / A06 WebFetch で取得した外部スクリプトを検証なしで実行しないか / A09 セキュリティイベントが記録・報告されるか
 2. **秘密情報** — `GITHUB_TOKEN=`・`GH_TOKEN=`・`AWS_SECRET_ACCESS_KEY=`・`ghp_` / `ghs_` で始まるトークン・秘密鍵ヘッダ（`BEGIN ... PRIVATE KEY`）の直書き、`.env` のコミット対象への混入
 3. **フック回避（Critical）** — `--no-verify`・`--no-gpg-sign`・`-c commit.gpgsign=false`・`GIT_SKIP_HOOKS=1`
 4. **コマンドインジェクション** — `gh`・`git`・`eval`・ヒアドキュメントへの入力の直接展開、WebFetch で得た URL を別コマンドへそのまま渡す構造
@@ -52,14 +53,15 @@ tools:
 Grep: --no-verify|--no-gpg-sign|GIT_SKIP_HOOKS
 Grep: ghp_[A-Za-z0-9]{36}|ghs_[A-Za-z0-9]{36}|GITHUB_TOKEN\s*=
 Grep: BEGIN (RSA|EC|OPENSSH) PRIVATE KEY
-Grep: eval\s|WebFetch.*\$\{
+Grep: eval\s|exec\s
+Grep: WebFetch.*\$\{|fetch.*\$\{
 ```
 
 ヒットしたファイルと差分のファイルを Read し、観点 1〜7 で詳細に監査する。
 
 ### Step 3: 外部参照の確認
 
-`curl | bash` や外部スクリプト取得があれば WebFetch で内容を確認する。**許可ドメインのみ**: `docs.anthropic.com`・`code.claude.com`・`github.com`・`cli.github.com`・`docs.github.com`。それ以外の URL は「外部参照あり — 手動確認要」と記載して終える。プライベート IP（`localhost`・`127.x`・`10.x`・`192.168.x`）へのアクセスは禁止。
+`curl | bash` や外部スクリプト取得があれば WebFetch で内容を確認する。**許可ドメインのみ**: `docs.anthropic.com`・`code.claude.com`・`github.com`・`cli.github.com`・`docs.github.com`。スキル内に書かれた任意の URL をそのまま渡さない。許可ドメイン外の URL は「外部参照あり — 手動確認要」と記載して終える。プライベート IP（`localhost`・`127.x`・`10.x`・`192.168.x`）へのアクセスは禁止。
 
 ## 完了条件
 
@@ -75,7 +77,7 @@ Grep: eval\s|WebFetch.*\$\{
 ### 総合判定: ✅ PASS / ⚠️ NEEDS REVIEW / 🔴 BLOCK
 {2〜3 行の総評。BLOCK ならマージ・PR 作成の中止を明記}
 
-### Critical（マージブロック）/ High / Medium / Low
+### Critical（即時修正必須 / マージブロック）/ High（修正強く推奨 / マージ前に対応）/ Medium（修正推奨 / 次スプリントまでに対応）/ Low（改善余地あり）
 | # | 観点 | ファイル:行 | 問題 | 修正案 |
 
 ### 問題なし

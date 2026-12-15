@@ -23,12 +23,12 @@ tools:
 |------|------|
 | `CLAUDE.md`・`README.md` のスキル一覧・Agent 一覧・Rule 一覧・ツリー | Edit（差分のみ） |
 | `skills/*/SKILL.md`・`.claude/agents/**/*.md`・`.claude/rules/*.md`・`.claude/skills/` | Read（列挙用） |
-| CLAUDE.md の規約本文 | 変更禁止 |
+| CLAUDE.md の規約本文（Conventions・概要・Adding a New Skill 等） | 変更禁止 |
 | `.claude/` 配下のファイル | 変更禁止 |
 
 ## 遵守する規約
 
-- ツリーの各行は 1〜2 行の要約（役割の種類と代表ファイル名）に留める。スクリプト・テストの契約は references に書き、ツリーへ書き足さない。1 行が 3 KB を超えそうなら要約へ縮める
+- ツリーの各行は 1〜2 行の要約（役割の種類と代表ファイル名）に留める。スクリプト・テストの契約は references に書き、ツリーへ書き足さない。ファイル冒頭コメントは役割・契約の要約だけにする。1 行が 3 KB を超えそうなら要約へ縮める
 - `.claude/rules/dotclaude-via-temp.md` — `.claude/` への直接書き込み禁止（Edit するのは `CLAUDE.md` と `README.md` のみ）
 
 ## 手順
@@ -61,7 +61,7 @@ Read して、スキル一覧と件数、Sub-agents 表、Rules 表、ツリー�
 
 ### Step 4: 差分更新
 
-Edit で変更が必要な箇所だけ更新する。カテゴリ分類は既存を踏襲する。
+Edit で変更が必要な箇所だけ更新する。カテゴリ分類は既存を踏襲する。**変更禁止**: Conventions セクション・概要・Adding a New Skill セクション・その他規約本文。
 
 - スキル一覧と件数
 - Sub-agents 表（category・name・model・概要）
@@ -72,9 +72,11 @@ Edit で変更が必要な箇所だけ更新する。カテゴリ分類は既存
 
 ## 完了条件
 
-- スキル・Agent・Rule の実体を全て列挙した
-- スキル一覧と件数、Sub-agents 表、Rules 表、ツリーが実体と一致している
-- 規約本文と `.claude/` 配下のファイルを変更していない
+- `skills/*/SKILL.md`・`.claude/agents/**/*.md`・`.claude/rules/*.md` を全て列挙した
+- CLAUDE.md のスキル一覧と件数・ディレクトリ構造ツリーを実体と一致させた
+- `## Sub-agents` 表と `## Rules` 表が実体と一致している
+- 規約本文（Conventions 等）を変更していないことを確認した
+- `.claude/` 配下のファイルを変更していないことを確認した
 
 ## 報告フォーマット
 
