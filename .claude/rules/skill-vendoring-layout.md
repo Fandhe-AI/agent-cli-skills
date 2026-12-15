@@ -4,11 +4,11 @@ description: >
   実ディレクトリか）の混在を許容する方針。配置差を理由に同期構成やディレクトリ
   構成を変更しないこと、同期を外す場合は対象限定入力で行うことを定める。
 paths:
-  - ".claude/skills/**"
-  - ".agents/skills/**"
   - "skills-lock.json"
-  - ".github/workflows/**"
+  - ".github/workflows/update-external*.yml"
   - ".github/scripts/check-skill-structure.sh"
+  - ".github/scripts/check_update_external_drift.py"
+  - ".claude/skills/sweep-sync-prs/SKILL.md"
   - "docs/rules/skill-vendoring-layout/**"
 applies_to: downstream リポジトリの構成を触る全作業
 ---

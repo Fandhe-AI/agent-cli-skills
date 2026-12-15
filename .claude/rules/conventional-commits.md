@@ -1,96 +1,30 @@
 ---
 description: Conventional Commits 規約の正本。type 一覧・subject 制約・Breaking Change・pre-commit フック必須を定める。
-applies_to: create-commit, create-pr, implement-issue
 ---
 
 # Conventional Commits 規約
 
-## フォーマット
-
-```
-type(scope): subject
-
-[body]
-
-[footer]
-```
-
-## type 一覧
+形式は `type(scope): subject`（任意で body・footer）。scope は任意の小文字のモジュール名。scope・body・footer の書き方とコミット実行パターンは `docs/rules/conventional-commits/details.md`。
 
 | type | 用途 |
 |------|------|
-| `feat` | 新機能の追加 |
-| `fix` | バグ修正 |
-| `docs` | ドキュメントのみの変更 |
-| `refactor` | 機能変更なしのコードリファクタリング |
-| `test` | テストの追加・修正 |
-| `chore` | ビルドプロセス・補助ツール等の変更 |
-| `style` | コードスタイルのみの変更（空白・フォーマット等） |
-| `build` | ビルドシステムや外部依存関係の変更 |
-| `ci` | CI 設定・ワークフローの変更 |
-| `perf` | パフォーマンス改善 |
-
-## scope（任意）
-
-変更対象のモジュール・ディレクトリ名を小文字で記述する。複数にまたがる場合は省略可。
-
-例: `feat(auth):`・`fix(api):`・`chore(skills):`
+| `feat` / `fix` | 新機能 / バグ修正 |
+| `docs` / `test` | ドキュメントのみ / テストの追加・修正 |
+| `refactor` / `perf` | 機能変更なしの整理 / パフォーマンス改善 |
+| `style` | 空白・フォーマット等のみ |
+| `build` / `ci` | ビルド・外部依存 / CI 設定 |
+| `chore` | 補助ツール等の変更 |
 
 ## subject 制約
 
-- **72 文字以下**
-- 命令形・現在形で記述（「追加した」ではなく「追加する」「追加」）
-- 日本語可
-- 末尾にピリオド不要
-
-良い例:
-```
-feat(auth): ソーシャルログイン機能を追加
-fix(api): レスポンスのエラーハンドリングを修正
-docs(skills): create-commit の使い方を更新
-```
-
-## body（任意）
-
-- 変更の背景・理由を記述
-- 件名から1行空けて記述
-- 72 文字/行を目安に折り返す
-
-## footer（任意）
-
-- `Co-Authored-By:` で共同著者を記録
-- `Refs #<issue>` で Issue を参照
+- **72 文字以下**、命令形・現在形（「追加する」「追加」）、日本語可、末尾にピリオド不要
 
 ## Breaking Change
 
-以下のいずれかで表現する:
-
-```
-feat!: 認証 API の仕様を変更
-
-# または
-
-feat(auth): 認証 API を刷新
-
-BREAKING CHANGE: レスポンス形式が v1 と互換性なし。移行手順は docs/ 参照。
-```
-
-- `type!` の `!` 接尾辞、または body に `BREAKING CHANGE:` フッターを記述
-- 両方書いても良い
+`type!`（例: `feat!: 認証 API の仕様を変更`）か、body の `BREAKING CHANGE:` フッターで表す。両方書いてもよい。
 
 ## pre-commit フック
 
-**`--no-verify` の使用は絶対に禁止**。フックが失敗した場合は原因を調査・修正してから再コミットする。フック回避はセキュリティ・品質チェックの迂回につながるため認めない（詳細は `./security.md`）。
+**`--no-verify` の使用は絶対に禁止**。フックが失敗したら原因を調査・修正して再コミットする。フック回避はセキュリティ・品質チェックの迂回になるため認めない（`./security.md`）。
 
-## コミット実行パターン
-
-```bash
-git commit -m "$(cat <<'EOF'
-type(scope): subject
-
-Co-Authored-By: Claude <noreply@anthropic.com>
-EOF
-)"
-```
-
-HEREDOC を使うことでシングルクォート・特殊文字を安全に扱う。
+コミットは HEREDOC（`<<'EOF'`）で渡す。footer は任意（`Co-Authored-By:`・`Refs #<issue>`。`docs/rules/conventional-commits/details.md`）。

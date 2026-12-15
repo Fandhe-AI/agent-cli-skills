@@ -77,6 +77,7 @@ dev/                                  -- 開発専用（配布物の外）。dev
   update-docs/                        -- tests/（select-target・agents-section・SKILL.md のフェンス）
   update-issue-tree/                  -- tests/（付け替え・ルート本文・owner 再判定・人手の待ち行列・ツリー取得）
   update-opencode/                    -- tests/
+docs/rules/                           -- rule 名ごとの詳細（rules を予算内に保つため移した節。rule の索引から参照）
 .claude/
   agents/
     research/
@@ -143,9 +144,9 @@ main の役割は **対話・計画・委譲・報告** に徹する。token を
 
 サブエージェントは `.claude/agents/<category>/<name>.md`（`research/`・`quality/` は読み取り専用、`author/` は作成・編集）。一覧と model は `ls .claude/agents/*/` と各 frontmatter を参照。
 
-ルールは `.claude/rules/*.md`（一覧は各ファイルの冒頭の `description`）。`paths:` を持つルールは該当パスの作業でだけロードされ、`delegation.md`・`security.md`・`verification.md`・`debugging.md`・`conventional-commits.md`・`japanese-style.md`・`context-budget.md`（context の予算。SKILL.md 30 KB・CLAUDE.md 20 KB 等。詳細は `docs/context-budget.md`）は常時ロードされる。
+ルールは `.claude/rules/*.md`（一覧は各ファイルの冒頭の `description`）。`paths:` を持つルールは該当パスの作業でだけロードされ（`tool-neutral-skills.md` は `skills/*/SKILL.md` と `skills/*/references/**` など、`skill-authoring.md` は `skills/*/SKILL.md` など）、`delegation.md`・`security.md`・`verification.md`・`debugging.md`・`conventional-commits.md`・`japanese-style.md`・`context-budget.md`（context の予算。SKILL.md 30 KB・CLAUDE.md 20 KB 等。詳細は `docs/context-budget.md`）は常時ロードされる。
 
-`ruleset-policy.md` は `paths:` 付きだが、ruleset を新規作成・変更する全作業（`setup-repo-guards` の実行、一括適用、required check 名の変更に伴う PUT）の前に**必ず読む**。`paths:` に当たらない作業（他リポの ruleset 操作など）では自動では読まれない。`strict` は必ず false。詳細・実測記録は `docs/rules/ruleset-policy/`。
+`ruleset-policy.md` は `paths:` 付きだが、ruleset を変更する作業は（`gh api` だけの作業でも）変更の前に**必ず読む**（`setup-repo-guards` の実行、一括適用、required check 名の変更に伴う PUT を含む）。`paths:` に当たらない作業（他リポの ruleset 操作など）では自動では読まれない。`strict` は必ず false。詳細・実測記録は `docs/rules/ruleset-policy/`。
 
 ## Current Skills (28)
 
