@@ -10,6 +10,7 @@ import { writeFileSync, mkdirSync, mkdtempSync, rmSync, readFileSync, existsSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readSkillDoc } from './lib/skill-doc.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = join(HERE, '..', '..', '..')
@@ -233,7 +234,7 @@ test('--repo を渡した対象リポジトリだけを読む: gh repo view を�
 
 test('契約: スクリプトのヘッダと SKILL.md の終了コードの内訳が一致する', () => {
   const head = readFileSync(SCRIPT, 'utf8').split('\n').slice(0, 40).join('\n')
-  const md = readFileSync(join(REPO, 'skills', 'create-issue-tree', 'SKILL.md'), 'utf8')
+  const md = readSkillDoc(join(REPO, 'skills', 'create-issue-tree', 'SKILL.md'))
   const i = md.indexOf('終了コードは 0 が成功（0 件を含む）')
   assert.ok(i >= 0, 'SKILL.md に終了コードの文が無い')
   const sentence = md.slice(i, md.indexOf('\n', i))

@@ -29,6 +29,9 @@ import { fileURLToPath } from 'node:url'
 import { trackTmp } from './lib/tmp-track.mjs'
 import { canonicalBlock, fillSkillDir, makeSkillDir, plantDecoys as plantUitDecoys } from './lib/skill-dir.mjs'
 import { skillText } from './lib/skill-text.mjs'
+// create-issue-tree が無い配置では、展開の無い素の読み込みに落とす（その配置では該当のテストが skip になる）
+const SKILL_DOC_LIB = new URL('../../create-issue-tree/tests/lib/skill-doc.mjs', import.meta.url)
+const { readSkillDoc } = existsSync(SKILL_DOC_LIB) ? await import(SKILL_DOC_LIB.href) : { readSkillDoc: (p) => readFileSync(p, 'utf8') }
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = join(HERE, '..', '..', '..')
@@ -623,7 +626,7 @@ contract('報告の雛形に人手の待ち行列があり、前提が済んだ�
   // 列は create-issue-tree の完了レポートの人の作業の表と同じ
   if (!CIT_SKIP) {
     assert.ok(HAS_CIT, `正本の ${CIT_MD} が無い（この配置では列の照合を skip しない）`)
-    assert.ok(readFileSync(CIT_MD, 'utf8').includes(`### 人の作業（前提が済んだものから）\n${HEADER}\n`), 'create-issue-tree の表の列と違う')
+    assert.ok(readSkillDoc(CIT_MD).includes(`### 人の作業（前提が済んだものから）\n${HEADER}\n`), 'create-issue-tree の表の列と違う')
   }
 }, [
   ['- 数えたリポジトリ: <host>/<owner>/<repo>（最終行の repo= の値）\n', ''],
@@ -692,12 +695,12 @@ function assertRegionsMatch(uit, cit) {
 
 test('依存する後続 issue 数の定義の区間が create-issue-tree の Step 7 と逐語で一致する', { skip: CIT_SKIP }, () => {
   assert.ok(HAS_CIT, `正本の ${CIT_MD} が無い（この配置では一致の検査を skip しない）`)
-  assertRegionsMatch(MD, readFileSync(CIT_MD, 'utf8'))
+  assertRegionsMatch(MD, readSkillDoc(CIT_MD))
 })
 
 test('定義の区間はどちらかを崩すと不一致になる（検査が空振りしていない）', { skip: CIT_SKIP }, () => {
   assert.ok(HAS_CIT, `正本の ${CIT_MD} が無い（この配置では一致の検査を skip しない）`)
-  const cit = readFileSync(CIT_MD, 'utf8')
+  const cit = readSkillDoc(CIT_MD)
   for (const [from, to] of [
     ['（推移的な後続）の重複なしの数である。', '（直接の後続）の数である。'],
     ['後続 issue 数には効かない。', '後続 issue 数にも数える。'],
@@ -731,7 +734,7 @@ contract('依存の読み方の説明は同梱のフィルタの挙動（除外�
 
 test('依存の読み方の説明は create-issue-tree の Step 7 の同じ文と一致する', { skip: CIT_SKIP }, () => {
   assert.ok(HAS_CIT, `正本の ${CIT_MD} が無い（この配置では一致の検査を skip しない）`)
-  assert.ok(step(readFileSync(CIT_MD, 'utf8'), 7).includes(DEPS_RULE), 'create-issue-tree の依存の読み方の説明が update-issue-tree と違う')
+  assert.ok(step(readSkillDoc(CIT_MD), 7).includes(DEPS_RULE), 'create-issue-tree の依存の読み方の説明が update-issue-tree と違う')
 })
 
 contract('定義の区間は Step 9 にあり、到達できる後続の数で着手できる数ではないことと dryRun の案内を持つ（create-issue-tree が無い配置でも確かめる）', (md) => {

@@ -12,13 +12,14 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { canonicalBlock, makeSkillDir, fillSkillDir, plantDecoys } from './lib/skill-dir.mjs'
+import { readSkillDoc } from './lib/skill-doc.mjs'
 
 const SKILL_MD = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'create-issue-tree', 'SKILL.md')
 const SCRIPTS = ['create-phase-issues.sh', 'merge-root-body.sh', 'create-root-body.sh', 'human-blockers.sh', 'list-decision-issues.sh']
 
 // SKILL_NAME を持つフェンス（5 本）をスクリプト名で引く
 function fenceFor(script) {
-  const md = readFileSync(SKILL_MD, 'utf8')
+  const md = readSkillDoc(SKILL_MD)
   const all = [...md.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]).filter((b) => b.includes("SKILL_NAME='create-issue-tree'"))
   assert.equal(all.length, 5, `SKILL_DIR 基準のフェンスは 5 本（実際: ${all.length}）`)
   const hit = all.filter((b) => b.includes(`/scripts/${script}"`))
@@ -86,7 +87,7 @@ function sandbox(fn) {
 
 // 最初の書き込みが Step 5 になる経路（--root で milestone 設定済み）と jq 前提が、SKILL.md の事前検証に明記されていること
 test('(e) 事前検証: Step 5 起動が最初の書き込みになる経路と jq の確認を明記する', () => {
-  const md = readFileSync(SKILL_MD, 'utf8')
+  const md = readSkillDoc(SKILL_MD)
   assert.match(md, /Step 5 の起動（Phase 親・子 issue の作成）が最初の書き込みになる/)
   assert.match(md, /`bash -c 'type -P jq'` が成功すること/)
   assert.doesNotMatch(md, /`type -P jq` で/)
@@ -224,7 +225,7 @@ for (const missing of ['tree-lib.sh', 'declared-deps-filter.jq']) {
 }
 
 test('(h) SKILL.md の事前検証は SKILL_DIR/scripts の 7 ファイルを -f・-r・-L で確かめ、ファイル単位の symlink は書き込み前に止めると明記する', () => {
-  const md = readFileSync(SKILL_MD, 'utf8')
+  const md = readSkillDoc(SKILL_MD)
   const line = md.split('\n').find((l) => l.startsWith('- 最初の書き込み（どの Step が最初になる経路でも'))
   assert.ok(line, '事前検証の行が見つからない')
   for (const f of PREFLIGHT_FILES) {

@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeSkillDir, fillSkillDir } from './lib/skill-dir.mjs'
+import { readSkillDoc } from './lib/skill-doc.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = join(HERE, '..', '..', '..')
@@ -329,7 +330,7 @@ for (const script of ['create-root-body.sh', 'merge-root-body.sh']) {
 }
 
 test('(r5c) SKILL.md の Step 1〜3 の gh は {owner}/{repo} の解決や引数なしの gh issue に頼らず、--repo か --hostname で明示する', () => {
-  const md = readFileSync(SKILL_MD, 'utf8')
+  const md = readSkillDoc(SKILL_MD)
   const a = md.indexOf('### Step 1:')
   const b = md.indexOf('### Step 4:')
   assert.ok(a > 0 && b > a)
@@ -343,7 +344,7 @@ test('(r5c) SKILL.md の Step 1〜3 の gh は {owner}/{repo} の解決や引数
 
 // ---- 項目 6: Step 0 の jq の確認（実行する）----
 function step0Fence() {
-  const md = readFileSync(SKILL_MD, 'utf8')
+  const md = readSkillDoc(SKILL_MD)
   const a = md.indexOf('### Step 0:')
   const b = md.indexOf('### Step 1:')
   assert.ok(a > 0 && b > a, 'Step 0 が無い')
@@ -374,7 +375,7 @@ test('(r6) Step 0 のフェンスは、外部の jq が無ければ gh を呼ば
 
 // ---- 項目 7: 検証フェンスで子の相対順序を見る ----
 function verifyFence() {
-  const md = readFileSync(SKILL_MD, 'utf8')
+  const md = readSkillDoc(SKILL_MD)
   const a = md.indexOf('\n## 検証\n')
   const b = md.indexOf('\n## よくある失敗\n')
   const f = [...md.slice(a, b).matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1])
