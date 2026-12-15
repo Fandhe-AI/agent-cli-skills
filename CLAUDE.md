@@ -34,8 +34,10 @@ skills/                               -- スキル本体（各ディレクトリ
   init-claude/
   init-codex/
     assets/                           -- hooks・codex 設定・AGENTS.md 管理区間スクリプト
+    references/                       -- 結果語彙の表・経路 B（退避と案内）・検証コマンド・ガードの限界・skills CLI の固定
   init-opencode/
     assets/                           -- opencode プラグイン・設定・共通ガード・AGENTS.md 管理区間スクリプト
+    references/                       -- 配置の補足・結果語彙の表・検証コマンド・ガードの限界・skills CLI の固定
   update-docs/
     scripts/                          -- 更新対象の選択（claude / agents / none）・AGENTS.md の専用区間の追記と差し替え
   update-issue-tree/
