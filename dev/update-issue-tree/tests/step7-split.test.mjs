@@ -16,9 +16,10 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { trackTmp } from './lib/tmp-track.mjs'
+import { skillText } from './lib/skill-text.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
-const MD = readFileSync(join(ROOT, 'skills', 'update-issue-tree', 'SKILL.md'), 'utf8')
+const MD = skillText()
 
 // 見出し単位で節を切り出す（コードフェンス内の `### ` 行は見出しとみなさない）。
 function step(md, n) {

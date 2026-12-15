@@ -10,9 +10,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { skillText } from './lib/skill-text.mjs';
 
 const SKILL_MD = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'update-issue-tree', 'SKILL.md');
 const text = readFileSync(SKILL_MD, 'utf8');
+// 検証節の詳細は references/ へ移してあるので、その検査だけ参照先を展開した文書で見る
+const textX = skillText();
 
 // `### Step N:` から次の `### ` 見出し（または `## `）までを取り出す
 function section(n) {
@@ -151,9 +154,9 @@ test('Step 2 は付け替えの受け皿としてだけ要る新 Phase 親をス
 });
 
 test('検証節はスキップした付け替え対象の残置を Step 9 の記録と突き合わせる例外にする', () => {
-  const start = text.indexOf('\n## 検証');
+  const start = textX.indexOf('\n## 検証');
   assert.ok(start >= 0, '検証節が無い');
-  const rest = text.slice(start + 1);
+  const rest = textX.slice(start + 1);
   const m = rest.match(/\n## /);
   const v = m ? rest.slice(0, m.index + 1) : rest;
   assert.match(v, /Step 2 の \(b\) により Step 3 \/ Step 4 をスキップした対象は、残置のままになるためこの確認の例外として扱い/);

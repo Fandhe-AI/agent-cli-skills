@@ -20,11 +20,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { trackTmp } from './lib/tmp-track.mjs'
+import { skillText } from './lib/skill-text.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const UIT_MD = join(ROOT, 'skills', 'update-issue-tree', 'SKILL.md')
 const CIT_MD = join(ROOT, 'skills', 'create-issue-tree', 'SKILL.md')
-const MD = readFileSync(UIT_MD, 'utf8')
+const MD = skillText()
 const HAS_CIT = existsSync(CIT_MD)
 const CIT = HAS_CIT ? readFileSync(CIT_MD, 'utf8') : ''
 
