@@ -157,78 +157,11 @@ dev/                                  -- 開発専用（配布物 skills/ の外
 
 main の役割は **対話・計画・委譲・報告** に徹する。token を消費する作業（調査・ファイル作成・編集・レビュー）は専門サブエージェントへ委譲する。
 
-### パスベースの目安
+詳細（パスベースの切り替え・model 配分・並列化）は `.claude/rules/delegation.md` と `.claude/rules/delegation-impl.md` を参照。
 
-| 操作対象パス | モード | 適用ルール |
-|------------|--------|-----------|
-| `_/`・`docs/`・`.claude/` の**閲覧のみ** | 調査・設計モード | `.claude/rules/delegation.md` |
-| `skills/`・`.claude/agents/`・`.claude/rules/`・`CLAUDE.md` の**作成・編集** | 作成・編集モード | `.claude/rules/delegation-impl.md` |
+## Sub-agents / Rules
 
-### model 配分戦略
-
-| 用途 | model |
-|------|-------|
-| 判定・生成（スキル著作・レビュー・調査） | Sonnet |
-| 機械的・集計処理（frontmatter lint・ドキュメント更新） | Haiku |
-| 複雑な計画立案 | Opus |
-
-### 並列化
-
-独立タスクは**同一メッセージ内で複数 Agent を起動**して並列実行する。依存関係がある場合のみ逐次実行。
-
-例: 「skill-explorer で横断調査」と「reference-researcher で外部仕様確認」は並列起動可。
-
-## Sub-agents
-
-サブエージェントは `.claude/agents/` 配下に `subagent_type: <name>` frontmatter を持つ。`subagent_type: <name>` で呼び出す。
-
-### research/ — 調査系（読み取り専用）
-
-| subagent_type | model | 概要 |
-|--------------|-------|------|
-| `skill-explorer` | Sonnet | skills/ 横断調査・仕様把握 |
-| `sub-investigator` | Sonnet | gh/git/CLI/hook 失敗の調査 |
-| `reference-researcher` | Sonnet | 公式ドキュメント・外部仕様の調査 |
-
-### author/ — 作成・編集系
-
-| subagent_type | model | 概要 |
-|--------------|-------|------|
-| `skill-author` | Sonnet | `skills/<name>/SKILL.md` の作成・編集 |
-| `agent-author` | Sonnet | `.claude/agents/` の作成・編集（dotclaude-via-temp 準拠） |
-| `rules-author` | Sonnet | `.claude/rules/` の作成・編集（dotclaude-via-temp 準拠） |
-| `docs-writer` | Haiku | `CLAUDE.md`・`README.md` の一覧・ツリー更新 |
-
-### quality/ — 品質・検証系（読み取り専用）
-
-| subagent_type | model | 概要 |
-|--------------|-------|------|
-| `skill-reviewer` | Sonnet | SKILL.md の品質レビュー |
-| `security-auditor` | Sonnet | OWASP Top 10 セキュリティ監査 |
-| `frontmatter-linter` | Haiku | frontmatter・symlink の機械検証 |
-| `plan-verifier` | Sonnet | 計画ファイルの完了検証 |
-
-## Rules
-
-| ファイル | 対象 | 概要 |
-|---------|------|------|
-| `delegation.md` | main | 調査・設計フェーズの委譲原則 |
-| `delegation-impl.md` | main / author 系 Agent | 作成・編集フェーズの委譲マッピング |
-| `skill-authoring.md` | skill-author / skill-reviewer | スキル著作フォーマット・品質基準 |
-| `agent-authoring.md` | agent-author | エージェント著作フォーマット・品質基準 |
-| `code-comment-style.md` | 実装系スキル / 全 author Agent | コード内コメント・ドキュメンテーションコメント規約（役割・境界・文脈） |
-| `conventional-commits.md` | create-commit / create-pr 等 | Conventional Commits 詳細規約 |
-| `security.md` | security-auditor / create-pr 等 | OWASP Top 10 セキュリティチェック基準 |
-| `japanese-style.md` | 全 Agent | 日本語スタイルガイド |
-| `dotclaude-via-temp.md` | agent-author / rules-author | `.claude/` 操作時の一時ディレクトリルール |
-| `description-style.md` | skill-author / agent-author / skill-reviewer / reference-researcher | description 著作スタイル（発火率・長さ・YAML 落とし穴） |
-| `reference-template.md` | reference-researcher / skill-author | reference 型スキルの reference/*.md と README 索引の書式規約 |
-| `verification.md` | implement-issue / implement-issue-tree / implement-review / implement-review-pr / create-pr | 完了ゲート（証拠なき完了宣言の禁止・5段階検証） |
-| `debugging.md` | implement-issue / implement-issue-tree / sub-investigator | 根本原因デバッグ（修正前の原因調査・3回失敗でエスカレーション） |
-| `ruleset-policy.md` | setup-repo-guards / implement-issue-tree / ruleset を変更する全作業 | ブランチ ruleset 方針（`strict_required_status_checks_policy` は必ず false・required check の `integration_id` 束縛・条件付きチェックを required にしない・一括更新後の 3 軸 + classic BP 検証） |
-| `skill-vendoring-layout.md` | downstream リポジトリの構成を触る全作業 | スキル配置方針（`.claude/skills` の symlink / 実ディレクトリ混在を許容・配置統一の移行はしない・同期除外は対象限定入力で行う） |
-| `github-actions.md` | `.github/workflows/` を変更する作業 / `skills/` の lockfile を変更する作業 | GitHub Actions のキャッシュ方針（容量上限と課金の前提・効果測定・保存は main への push だけ・ルートの lockfile だけをハッシュ・PR チェックリスト・配布物の lockfile が利用側のキャッシュキーに与える影響） |
-| `tool-neutral-skills.md` | skill-author / skill-reviewer / `skills/` を編集する全作業 | 6 ツール中立の書き方（Claude Code / Codex / OpenCode / Hermes Agent / Gemini CLI / Muse Code で同じ手順になる定型文・委譲・確認と承認・引数・sandbox 節・同梱スクリプトは読み込んだ SKILL.md の場所（`SKILL_DIR`）から実行）。`.github/scripts/check-tool-neutral.sh` による静的検査 |
+サブエージェントは `.claude/agents/<category>/<name>.md`（`research/`・`quality/` は読み取り専用、`author/` は作成・編集）。一覧と model は `ls .claude/agents/*/` と各 frontmatter、ルールは `.claude/rules/*.md` の冒頭を参照。
 
 ## Current Skills (28)
 
@@ -284,15 +217,9 @@ implement-issue は計画作成後にユーザー承認を必須とする。承�
 
 全スキルの出力・レポートは日本語で記述する。
 
-## hooks（settings.json）
+## hooks
 
-`.claude/settings.json` に SessionStart hook を設定する。セッション開始時に以下のリマインダーを echo で出力する:
-
-- 日本語でやりとりする
-- 作業は subagent へ委譲し main の token 消費を抑える（delegation.md / delegation-impl.md）
-- `.claude/` 配下の編集は `_/dotclaude/` 経由（dotclaude-via-temp）
-- Conventional Commits 厳守（`--no-verify` 禁止）
-- implement-issue は計画承認後に実装
+SessionStart のリマインダーは `.claude/settings.json` を参照。
 
 ## Skill Anatomy
 
@@ -320,7 +247,7 @@ description: <one-line description>
    または手動で行う場合:
    1. `_/dotclaude/agents/<category>/<name>.md` に frontmatter + 手順を作成
    2. `mv` で `.claude/agents/<category>/<name>.md` に移動
-   3. `update-docs` スキルで CLAUDE.md の Sub-agents 一覧を更新
+   3. `update-docs` スキルで CLAUDE.md の構造ツリーを更新
 
 ## Adding a New Repository
 
