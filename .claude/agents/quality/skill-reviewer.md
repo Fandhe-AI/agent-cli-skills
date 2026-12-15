@@ -206,8 +206,10 @@ Grep: pattern="^name:|^model:|^description:" filePattern="skills/*/SKILL.md"
 
 ## 判定基準
 
-- **✅ PASS**: 全観点で問題なし、または WARNING のみで FAIL なし
-- **⚠️ WARNING**: 軽微な不一致・改善余地あり（マージはブロックしない）
+総合判定は、FAIL が 1 件でもあれば FAIL、FAIL が無く WARNING があれば WARNING、どちらも無ければ PASS とする。
+
+- **✅ PASS**: FAIL も WARNING も無い
+- **⚠️ WARNING**: 軽微な不一致・改善余地あり（FAIL が無い。マージはブロックしない）
 - **❌ FAIL**: 必須項目欠落・規約違反・発見可能性が著しく低い（マージ前に修正必須）
 
 ## 遵守する規約

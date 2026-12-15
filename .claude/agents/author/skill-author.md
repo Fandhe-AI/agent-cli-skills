@@ -115,7 +115,7 @@ ln -s ../../skills/<name> .claude/skills/<name>
 - `skills/<name>/SKILL.md` が存在し内容が空でない
 - frontmatter に `name` / `description` / `model` / `user-invocable` が含まれ、`user-invocable` は `true`（直接呼ぶスキル）または `false`（それ以外）の 1 件だけである
 - 本文に少なくとも1つの Step が存在する
-- セキュリティ自己チェックを実施し問題がない（または報告済み）
+- セキュリティ自己チェックを実施し、問題が解消している（未解決の問題が残るときは完了とせず、停止して要対応として報告する）
 - 新スキルの場合: symlink 作成と `update-docs` 実行をユーザーに案内済み
 
 ## 報告フォーマット
@@ -133,7 +133,7 @@ ln -s ../../skills/<name> .claude/skills/<name>
 - tools: <ツール一覧>
 
 ### セキュリティチェック
-- 結果: ✅ 問題なし / ⚠️ 警告あり（詳細）
+- 結果: ✅ 問題なし / ⚠️ 未解決あり（停止・要対応。完了とはしない。詳細）
 
 ### 次のアクション（新スキルの場合）
 1. `ln -s ../../skills/<name> .claude/skills/<name>` を実行
