@@ -61,7 +61,7 @@ ls skills/
 | `description` | トリガー語（「〜して」「〜スキル」等）を含め 1〜3 文で記述 |
 | `model` | 判定・生成 → `sonnet`、機械的・集計 → `haiku`、複雑な計画 → `opus` |
 | `tools` | 必要最小限のみ列挙 |
-| `user-invocable` | ユーザーが直接呼ぶスキルのみ `true` |
+| `user-invocable` | ユーザーが直接呼ぶスキルのみ `true`。キーは必須（CI の `check-skill-structure.sh` が検査する）で、それ以外のスキルは `false` を書く。値は `true` / `false` のみ・重複不可 |
 | `argument-hint` | 引数を受け取る場合のみ記載 |
 
 ### Step 3: 本文の作成
@@ -113,7 +113,7 @@ ln -s ../../skills/<name> .claude/skills/<name>
 ## 完了条件
 
 - `skills/<name>/SKILL.md` が存在し内容が空でない
-- frontmatter に `name` / `description` / `model` が含まれる
+- frontmatter に `name` / `description` / `model` / `user-invocable` が含まれ、`user-invocable` は `true`（直接呼ぶスキル）または `false`（それ以外）の 1 件だけである
 - 本文に少なくとも1つの Step が存在する
 - セキュリティ自己チェックを実施し問題がない（または報告済み）
 - 新スキルの場合: symlink 作成と `update-docs` 実行をユーザーに案内済み
