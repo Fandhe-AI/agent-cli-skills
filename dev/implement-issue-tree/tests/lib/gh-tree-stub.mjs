@@ -49,6 +49,7 @@ exit 1
 
 
 const GQL_MJS = `import { existsSync, readFileSync } from 'node:fs'
+for (const st of [process.stdout, process.stderr]) st._handle?.setBlocking?.(true)
 const dir = process.env.GH_TREE_STUB_DIR
 const args = process.argv.slice(3)
 const vars = {}

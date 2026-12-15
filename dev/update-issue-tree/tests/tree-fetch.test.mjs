@@ -38,6 +38,7 @@ function verifyFence() {
 
 const FAKE_GH = `
 const fs = require('fs')
+for (const st of [process.stdout, process.stderr]) st._handle?.setBlocking?.(true)
 const fx = JSON.parse(fs.readFileSync(process.env.FX, 'utf8'))
 const args = process.argv.slice(2)
 fs.appendFileSync(process.env.LOG, JSON.stringify(args) + '\\n')

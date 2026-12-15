@@ -563,11 +563,21 @@ test('hook の欠落: resume の turn でもログの増分で数える（前の
 const alive = (pid) => { try { process.kill(pid, 0); return true } catch { return false } }
 
 test('時間切れ: SIGTERM を無視する子と孫のプロセスまで止まり、timeout になる', async () => {
-  const t = setup({ turns: [okTurn({ hang: true, grandchild: join(tmpdir(), `iit-gc-${process.pid}`) })], toolConfig: { killGraceMs: 200 } })
-  const pidFile = join(tmpdir(), `iit-gc-${process.pid}`)
-  trackTmp(pidFile)
-  await assert.rejects(t.adapter.run(t.req({ timeoutMs: 800 })), (e) => e.kind === 'timeout' && e.sessionRef === U1)
-  const gc = Number(readFileSync(pidFile, 'utf8'))
+  // 偽 codex が孫を起動して pid ファイルを書くのは node の起動・stdin の読了・記録の書き込みの後。負荷で起動が timeoutMs（短いまま保つ）を超えると
+  // 孫の起動前に止められ、孫を止める検査が空振りする。pid ファイルが無いまま timeout した試行だけ捨て、作り直して最大 5 回まで試す
+  let gc = null
+  for (let attempt = 0; attempt < 5 && gc === null; attempt++) {
+    const pidFile = join(tmpdir(), `iit-gc-${process.pid}-${attempt}`)
+    trackTmp(pidFile)
+    const t = setup({ turns: [okTurn({ hang: true, grandchild: pidFile })], toolConfig: { killGraceMs: 200 } })
+    const err = await t.adapter.run(t.req({ timeoutMs: 800 })).then(() => null, (e) => e)
+    assert.ok(err instanceof AdapterError && err.kind === 'timeout', `timeout で失敗する（${err?.kind ?? '成功'}）`)
+    if (!existsSync(pidFile)) continue
+    // pid ファイルがあれば、偽 codex は thread.started を出し終え SIGTERM の無視も登録済み（同じ tick）。sessionRef の一致はここで確かめる
+    assert.equal(err.sessionRef, U1)
+    gc = Number(readFileSync(pidFile, 'utf8'))
+  }
+  assert.notEqual(gc, null, '偽 codex が 5 回とも孫の起動前に止められた（起動が極端に遅い）')
   for (let i = 0; i < 30 && alive(gc); i++) await new Promise((r) => setTimeout(r, 100))
   assert.equal(alive(gc), false, '孫の sleep が残っていない')
 })

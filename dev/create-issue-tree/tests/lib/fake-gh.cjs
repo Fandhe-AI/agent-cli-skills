@@ -99,6 +99,8 @@
 'use strict'
 const fs = require('node:fs')
 const { spawnSync } = require('node:child_process')
+// パイプへの write は非同期で、process.exit が未送出の分を捨てて出力が途中で切れる（Linux の 8192 B 級のパイプ）。同期書き込みにする
+for (const st of [process.stdout, process.stderr]) st._handle?.setBlocking?.(true)
 
 const dbPath = process.env.FAKE_DB
 const logPath = process.env.FAKE_LOG

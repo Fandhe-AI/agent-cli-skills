@@ -63,6 +63,7 @@ jq -c "$filter" < "$f"
 // gql.off があれば常に失敗、gql.patch（関数本体の JS。引数 res）があれば合成した応答を書き換える。
 const GQL_MJS = `import { existsSync, readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+for (const st of [process.stdout, process.stderr]) st._handle?.setBlocking?.(true)
 const dir = process.env.GH_STUB_DIR
 const args = process.argv.slice(3)
 const vars = {}

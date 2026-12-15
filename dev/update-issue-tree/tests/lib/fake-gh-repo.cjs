@@ -12,6 +12,8 @@
 'use strict'
 const fs = require('node:fs')
 const path = require('node:path')
+// パイプへの write は非同期で、process.exit が未送出の分を捨てて出力が途中で切れる（Linux の 8192 B 級のパイプ）。同期書き込みにする
+for (const st of [process.stdout, process.stderr]) st._handle?.setBlocking?.(true)
 
 const argv = process.argv.slice(2)
 if (argv.length === 2 && argv[0] === 'api' && argv[1] === 'repos/{owner}/{repo}') {
