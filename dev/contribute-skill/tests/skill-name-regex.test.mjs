@@ -9,7 +9,7 @@
 // 入力検証の段で止める（clone・gh・lock 読み取りに到達しない）。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync, rmSync } from 'node:fs';
+import { readFileSync, readdirSync, mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SKILL_MD = resolve(HERE, '../../../skills/contribute-skill/SKILL.md');
 const SCRIPT = resolve(HERE, '../../../skills/contribute-skill/scripts/skills-contribute.sh');
+const REFS_DIR = resolve(HERE, '../../../skills/contribute-skill/references');
 const EXPECTED = '^[a-z][a-z0-9-]+$';
 
 // 1 か所だけに一致することを確かめてから取り出す（置き場所が増減したら気づけるように）
@@ -36,8 +37,12 @@ test('本文・フェンス・注意事項・スクリプトの正規表現が�
     script: only(sh, /\[\[ ! "\$SKILL_NAME" =~ (\S+) \]\]/g, 'スクリプト'),
   };
   for (const [k, v] of Object.entries(found)) assert.equal(v, EXPECTED, k);
-  // フェンス: Step 1 と Step 5（貢献対象の再代入後）の 2 か所で、どちらも同じ文字列
-  const fences = [...md.matchAll(/\[\[ ! "\$\{SKILL_NAME\}" =~ (\S+) \]\]/g)].map((m) => m[1]);
+  // フェンス: Step 1（references/skill-resolution.md）と Step 5（SKILL.md。貢献対象の再代入後）の 2 か所で、
+  // どちらも同じ文字列。フェンスを references へ移したため、SKILL.md と references/*.md の全体を数える
+  // （本文・注意事項は SKILL.md だけを見る。references の全文コピーは数えない）。
+  const refs = readdirSync(REFS_DIR).filter((f) => f.endsWith('.md')).map((f) => readFileSync(join(REFS_DIR, f), 'utf8'));
+  const all = [md, ...refs].join('\n');
+  const fences = [...all.matchAll(/\[\[ ! "\$\{SKILL_NAME\}" =~ (\S+) \]\]/g)].map((m) => m[1]);
   assert.equal(fences.length, 2, `フェンスの一致数が 2 ではない: ${fences.length}`);
   for (const f of fences) assert.equal(f, EXPECTED, 'fence');
 });
