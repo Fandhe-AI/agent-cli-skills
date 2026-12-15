@@ -75,11 +75,9 @@ dev/                                  -- 開発専用（配布物 skills/ の外
   setup-repo-guards/
     tests/                            -- node:test 回帰テスト（合格形・1 項目ずつの変異で不合格・型付き scalar × 文字列の位置の直積と引用符つきの対照・concurrency の group 必須・実行できる全 bash〔/bin/bash 3.2 と PATH の bash 5〕で結果が一致すること・上流テンプレートの実物 fixture〔fixtures/〕・PyYAML による oracle〔値の型まで str を要求〕・空ファイルとエラー JSON・使い方の誤り・出力に内容を含めないこと）。guards-scan・guards-classify を偽 gh で実行〔fail-closed・バッチ幅・rate〕、SKILL.md の SKILL_DIR フェンス、tools/compare-rest-graphql.sh は REST との新旧突き合わせ・読み取り専用
   sweep-sync-prs/
-    tests/                            -- node:test 回帰テスト（gql-classify.jq の null・エラー分類表、gql-scan.sh を偽 gh で実行〔値は変数渡し・不正名は gh 0 回・失敗は判定不能・/bin/bash 3.2〕）
+    tests/                            -- node:test 回帰テスト（gql-classify.jq の null・エラー分類表、gql-scan.sh を偽 gh で実行〔値は変数渡し・不正名は gh 0 回・失敗は判定不能・/bin/bash 3.2〕、api-budget.md と SKILL.md の関数を偽 gh で実行〔残量ゲート・rate limit の 403/429 を判定不能に・保護ゲートの 4 語・条件付き取得〕）
   sync-skills-lock/
     tests/                            -- node:test 回帰テスト（checker・restore・scope-guard・version-pin 等）
-  sweep-sync-prs/
-    tests/                            -- node:test 回帰テスト（api-budget.md と SKILL.md の関数を偽 gh で実行: 残量ゲート・rate limit の 403/429 を判定不能に・保護ゲートの 4 語・条件付き取得）
   sweep-main-red/
     tests/                            -- node:test 回帰テスト（gql-classify.jq の管理対象の判定〔上流 main-red-issue の目印の形〕・HEAD の push run による状態と判定不能、gql-scan.sh を偽 gh で実行〔値は変数渡し・不正値は gh 0 回・/bin/bash 3.2〕、api-budget.md の関数と sweep-sync-prs のバイト一致、SKILL_DIR フェンス）
   update-claude/
