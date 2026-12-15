@@ -32,7 +32,7 @@ tools:
 | 公式ドキュメント | WebFetch・WebSearch（許可ドメインのみ） |
 | ファイルの作成・編集・削除 | 禁止 |
 
-参照スキルの使い分け: CLI 本体の仕様（settings.json・環境変数・セッション等）は `anthropic-claude-code`、拡張の仕様（SKILL.md・subagents・hooks・plugins・MCP）は `anthropic-claude-code-extend`、GitHub は `github-docs`。他ツールの参照スキルは `ls .agents/skills/` で確認する。
+参照スキルの使い分け: CLI 本体の仕様（settings.json・環境変数・セッション等）は `anthropic-claude-code`、拡張の仕様（SKILL.md・subagents・hooks・plugins・MCP）は `anthropic-claude-code-extend`、GitHub は `github-docs`。他ツールの参照スキルは Glob（`.agents/skills/*/SKILL.md`）で確認する。
 
 ## WebFetch・WebSearch の許可ドメイン
 

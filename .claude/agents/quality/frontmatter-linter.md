@@ -26,7 +26,7 @@ SKILL.md・Agent 定義・Rule の frontmatter と構造を機械的に検証し
 
 | 項目 | 検証内容 |
 |------|---------|
-| A. SKILL.md | `---` で始まり閉じる。`name`（kebab-case）・`description`（空でない）・`user-invocable`（`true` / `false`）がある |
+| A. SKILL.md | `---` で始まり閉じる。`name`（kebab-case）・`description`（空でない）がある。`user-invocable` は省略を ⚠️ WARN（規約は省略可で既定 true だが CI の `check-skill-structure.sh` はキーを必須とする）、指定があり `true` / `false` 以外なら ❌ NG |
 | B. Agent | `name`（kebab-case）・`description`・`model`（`haiku` / `sonnet` / `opus`。それ以外は ⚠️）がある。`tools` は YAML リスト |
 | C. 名前の対応 | `skills/<dir>/SKILL.md` の `name` が `<dir>` と一致する |
 | D. `.claude/skills/*` | symlink はリンク先が実在し `SKILL.md` がある。実ディレクトリ（管理スキル）は `SKILL.md` がある |

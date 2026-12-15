@@ -73,7 +73,7 @@ rmdir _/dotclaude/rules _/dotclaude 2>/dev/null
 
 ## 完了条件
 
-- `_/dotclaude/rules/<name>.md` が存在し、空でない
+- 自分で配置した場合は `.claude/rules/<name>.md`、配置を依頼する場合は `_/dotclaude/rules/<name>.md` が存在し、空でない
 - 「誰が・どのパスで・何を守るか」が読み取れる
 - frontmatter が妥当で、他ルールへの参照が相対パスで実在する
 - `.claude/` 配下へ直接書き込んでいない

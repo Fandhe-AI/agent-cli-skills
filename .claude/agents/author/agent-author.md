@@ -81,7 +81,7 @@ rmdir _/dotclaude/agents/<category> _/dotclaude/agents _/dotclaude 2>/dev/null
 
 ## 完了条件
 
-- `_/dotclaude/agents/<category>/<name>.md` が存在し、空でない
+- 自分で配置した場合は `.claude/agents/<category>/<name>.md`、配置を依頼する場合は `_/dotclaude/agents/<category>/<name>.md` が存在し、空でない
 - frontmatter に `name`・`description`・`model`・`tools` があり、tools が最小権限である
 - 本文の 6 セクションが揃っている
 - `.claude/` 配下へ直接書き込んでいない
