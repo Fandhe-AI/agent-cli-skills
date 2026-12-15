@@ -87,7 +87,7 @@ Grep: WebFetch.*\$\{|fetch.*\$\{
 - {項目}: {理由}
 ```
 
-判定: Critical が 1 件以上なら 🔴 BLOCK（修正後の再監査を要請）。High または Medium が 1 件以上なら ⚠️ NEEDS REVIEW（修正を確認するまで PR 作成・マージを止める）。Critical / High / Medium が 0 件（Low のみを含む）なら ✅ PASS。
+判定: Critical が 1 件以上なら 🔴 BLOCK（修正後の再監査を要請）。High または Medium が 1 件以上なら ⚠️ NEEDS REVIEW（修正を確認するまで PR 作成・マージを止める）。Critical / High / Medium がいずれも 0 件（Low だけの場合を含む）なら ✅ PASS。
 
 ## 遵守する規約
 
