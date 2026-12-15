@@ -235,7 +235,7 @@ Codex には Workflow ランタイムが無いため、同梱のランナー `ru
 0. **worktree routing ガード**（最初）: `git remote get-url origin` とイシュータイトル照合で、正しいリポ・イシューか確認する
 0b. **既存 PR・リモートブランチの確認**（中断再開・重複 PR 防止）: open PR があればそのブランチを取得して続きから作業し、無ければ `<type>/<N>-<short-name>` のリモートブランチを探して再利用する（`origin/<base>` から作り直さない）。どちらも無いときだけ新規ブランチを作る
 1. 隔離 worktree で `git status` が clean か確認し、差分があれば作業せず失敗を返す
-2. 指定ブランチから作業ブランチを作成する（ブランチ名にイシュー番号を含める）
+2. 指定ブランチから作業ブランチを作成する（ブランチ名にイシュー番号を含める。0b で既存ブランチを取得したときはスキップする。`origin/<base>` から `checkout -B` し直すと push 済みコミットを失う）
 3. **渡された計画に従って実装する**。対象リポジトリの delegation ルール・専門サブエージェントがあれば役割単位で委譲する。コメントは役割・契約・理由（コードから読めない why）だけを短く書き、経緯はコミット・PR 本文へ書く（目安は doc 本文 5 行・ファイル冒頭 15 行・関数内 3 行。`.claude/rules/code-comment-style.md` があればそれに従う）
 4. 対象リポジトリの CLAUDE.md・rules・テスト実行規約に従いビルド・lint・テストを通す。失敗したら根本原因を調査してから修正する（同一箇所で 3 回失敗したら `blocked` として記録し報告する）
 4b. **opt-in テスト宣言がある場合のみ**: 宣言コマンドごとに実行前確認 → 単一コマンドとして実行（`sh -c` / `eval` 禁止）→ `pass` / `fail` / `not-run` を報告する。実行していないものを `pass` と報告してはならない
@@ -254,10 +254,10 @@ Implement 完了後・push 前に、worktree 隔離で独立 Review エージェ
 レビュー条件:
 - `git checkout --detach <branch>` でローカルブランチを detached HEAD として取得する（`origin/<branch>` は push 前のため存在しない）
 - レビュー直前に `git fetch origin <base-branch>:refs/remotes/origin/<base-branch>` を **必ず 1 回実行**して比較基準を最新化する（ref の存在有無で分岐しない）。**保存先を明示した refspec を使う**（取得元だけを与えた形は `FETCH_HEAD` を更新するだけで remote-tracking ref の更新を保証せず、解決に失敗して実施可能なレビューを `blocked` で落とす）
-- `git diff origin/<base-branch>...HEAD` でローカル diff を確認する（3 点ドットのため比較点は分岐点に固定される）。fetch に失敗した場合・fetch 後も解決できない場合はレビューを実施せず `state: "blocked"` / `highestSeverity: "none"` で fail-closed 終端する（`needs-fix` は使わない。無関係な修正試行で修正予算を消費させないため）
+- `git diff origin/<base-branch>...HEAD` でローカル diff を確認する（3 点ドットのため比較点は分岐点に固定される）。fetch に失敗した場合・fetch 後も解決できない場合はレビューを実施せず `state: "blocked"` / `highestSeverity: "none"` で fail-closed 終端する（`needs-fix` / `critical` は使わない。無関係な修正試行で修正予算を消費させないため）
 - **Low（要改善）含む指摘が 1 件でも `needs-fix`**。指摘なしなら `ok`
 
-`ok` なら push + PR 作成（Step 5.5）を経て Merge へ進む。`needs-fix` なら fix エージェントで**ローカルに再コミット**し再レビューする（push しない）。**Review は最大 3 回**で、最終回の `needs-fix` では fix を行わず収束失敗とする（fix は実質最大 2 回）。3 回で収束しない場合は**push も PR 作成も行わず** `blocked` として記録して次へ進み、残置 worktree・branch・最終指摘をレポートへ集約する（再実行は Recover → 通常 Implement から。[report-format.md](references/report-format.md)・[recovery.md](references/recovery.md)）。
+`ok` なら push + PR 作成（Step 5.5）を経て Merge へ進む。`needs-fix` なら fix エージェントで**ローカルに再コミット**し再レビューする（push しない）。**Review は最大 3 回**で（読了トークン `promptToken` の欠落〔不一致は除く〕は failed にせず同じラウンドを 1 回だけ呼び直す。回数に数えず 1 issue で 1 回まで）、最終回の `needs-fix` では fix を行わず収束失敗とする（fix は実質最大 2 回）。3 回で収束しない場合は**push も PR 作成も行わず** `blocked` として記録して次へ進み、残置 worktree・branch・最終指摘をレポートへ集約する（再実行は Recover → 通常 Implement から。[report-format.md](references/report-format.md)・[recovery.md](references/recovery.md)）。
 
 Review / Merge の fix は `fixCount`（上限 `args.maxFixes`。既定 6）を共有する。base とのコンフリクト解消は `fixCount` を消費せず、独立予算 `baseMergeCount`（上限 `maxBaseMerges`。既定 3）で管理する。
 
@@ -266,8 +266,20 @@ Review / Merge の fix は `fixCount`（上限 `args.maxFixes`。既定 6）を�
 Review が全通過（`ok`）した後にのみ実行する。この push が CI トリガーになる（push は 1 回のみ）。
 
 ```bash
+# Review 通過後にはじめて push する（CI がここで起動する）
 git push origin <branch>
-gh pr create --base <branch> --title "feat: イシュータイトル" --body "…Closes #<N>"
+
+# PR 作成（Closes でイシューと紐付け）
+gh pr create \
+  --base <branch> \
+  --title "feat: イシュータイトル" \
+  --body "$(cat <<'EOF'
+## Summary
+- 実装内容の要約
+
+Closes #<N>
+EOF
+)"
 ```
 
 - opt-in テスト宣言がある場合は、body に「## opt-in テスト実行記録」節（HEAD sha を束縛したマーカー行）も追記し、この push 前に base 取り込み後の HEAD に対して宣言テストを再実行する（転記しない）。
@@ -283,9 +295,9 @@ gh pr create --base <branch> --title "feat: イシュータイトル" --body "�
 **マージ実行条件:**
 1. **CI 全 green**: 全チェックが success / neutral / skipped で完了し、failure / cancelled / timed_out と pending / queued / in_progress が 0 件、かつ**チェック総数が 1 件以上**（0 件は green とみなさず、監視側は最大 10 分の再確認後に `blocked`〔quality〕、merge-exec 側は `checks-not-green` で辞退する）。**例外**: `OPEN` かつ `mergeable: CONFLICTING` は 0 件でも `conflicting`（base 取り込み専用エージェント）へ回す。`UNKNOWN` は算出待ちで `CONFLICTING` と扱わない。autoMerge ランでは required context が HEAD 上に揃うまで `ready` を返さない（最大 10 分の有界待機の後 `timeout`）。
 2. **外部チェック指摘なし**（または `externalChecks: []` で「なし」を確定）: 構成を確定できない場合・確定済み App について HEAD sha に対する合格の根拠（許容 conclusion の check-run、または APPROVED レビュー）を確認できない場合はマージしない（「緑」ではなく「**存在し**かつ緑」が条件）。
-3. **未解決レビューコメントなし**: GraphQL で全スレッドが resolved 済みであること。
+3. **未解決レビューコメントなし**: GraphQL で全スレッドが resolved 済みであること（`reviewThreads` は 100 件超をページネーションで全件取得する。`pageInfo.hasNextPage` が false になるまで `after: $cursor` で繰り返す）。
 
-**resolve を実行してよいのは Merge ループの fix エージェント（push する版）のみ**: (a) push 成功直後は自分が修正対応したスレッド（monitor 出力由来・host 検証済みの threadId に限る）を、`scripts/reply-resolve.sh`（`run-verified.sh` 経由）で sha とブランチ名だけの定型の対応報告を返したうえで resolve する（返信に失敗したスレッドは未解決のまま残す。反論・議論のコメントは禁止）。(b) push なしラウンドの許可リストは、monitor の自己申告を host が裏取りできないため**現状は常に空（恒久的に不成立）**で、成立するのは (a) のみ。monitor / merge-exec / merge-verify / Review ループの fix は resolve を実行しない。fix 不能・スコープ外と判断したコメントは resolve も Issue 化もせず、[out-of-scope-support.md](references/out-of-scope-support.md) の手順で PR 本文の「対象外（out-of-scope）」節に記録する（未解決のまま残り、人間が resolve しない限り blocked → 最終レポート）。**P0/P1 相当・セキュリティ上の指摘は「対応不要・スコープ外」の記録のみで済ませてはならない**（修正するか、修正不能なら blocked としてユーザー判断へ）。
+**resolve を実行してよいのは Merge ループの fix エージェント（push する版）のみ**: (a) push 成功直後は自分が修正対応したスレッド（monitor 出力由来・host 検証済みの threadId に限る。fix が自分でスレッド一覧を再取得して対象を広げることは禁止）を、`scripts/reply-resolve.sh`（`run-verified.sh` 経由）で sha とブランチ名だけの定型の対応報告を返したうえで resolve する（返信に失敗したスレッドは未解決のまま残す。反論・議論のコメントは禁止）。(b) push なしラウンドの許可リストは、monitor の自己申告を host が裏取りできないため**現状は常に空（恒久的に不成立）**で、成立するのは (a) のみ。monitor / merge-exec / merge-verify / Review ループの fix は resolve を実行しない。fix 不能・スコープ外と判断したコメントは resolve も Issue 化もせず、[out-of-scope-support.md](references/out-of-scope-support.md) の手順で PR 本文の「対象外（out-of-scope）」節に記録する（未解決のまま残り、人間が resolve しない限り blocked → 最終レポート）。**P0/P1 相当・セキュリティ上の指摘は「対応不要・スコープ外」の記録のみで済ませてはならない**（修正するか、修正不能なら blocked としてユーザー判断へ）。
 
 **merge 前の追加ゲート**（観測は `observe-pr.sh --mode …` の封筒をホストが照合する）: opt-in テスト記録ゲート（pass マーカー行を現在の headRefOid に束縛して確認。不足は `blocked`）・方針パスのゲート（`policy-paths`。`fixCount > 0` の PR で `.github/workflows/`・`.github/actions/`・`CODEOWNERS` の変更が計画の許可に無ければ `blocked`。観測できなければ飛ばさず `blocked`）・同じ行への指摘の連鎖ゲート（`fix-overlap`。連続 2 回で fix を止めて `blocked`）・新規追加ファイルの衝突ゲート（`added-files`。観測の失敗は飛ばして進む）。詳細: skill-details.md「Step 6 追加ゲート」。
 
@@ -300,10 +312,11 @@ gh pr create --base <branch> --title "feat: イシュータイトル" --body "�
 
 merge-exec の辞退理由（`head-moved` / `checks-not-green` / `merge-failed` → 再監視、`unresolved-threads` → fix、`not-mergeable` → `conflicting`、`wrong-target` / `pr-closed` / `external-review-missing` / `issuer-unbound` / `server-enforcement-missing` → blocked 等）の全写像: skill-details.md「Step 6 監視・マージ実行・独立確認の分離」。
 
-**外部チェック待機:** `externalChecks` 未指定 → CI にかかわらず `blocked`（既に MERGED の PR のクローズ回復だけ回復専用 merge-exec で可）。`[]` → 待機をスキップ。外部チェック App → HEAD sha に対する check-run の**起動そのもの**を確認し、0 件なら最大 10 分待って再確認、なお 0 件なら `blocked`（フォールバックは「`APPROVED` が 1 件以上、かつ `CHANGES_REQUESTED` / `COMMENTED` / `PENDING` が 0 件」のときだけ）。全文: skill-details.md「Step 6 マージ実行条件と外部チェック待機」「Step 6 コマンド例」。
+**外部チェック待機:** `externalChecks` 未指定 → CI にかかわらず `blocked`（既に MERGED の PR のクローズ回復だけ回復専用 merge-exec で可）。`[]` → 待機をスキップ。外部チェック App → HEAD sha に対する check-run の**起動そのもの**を確認し、0 件なら最大 10 分待って再確認、なお 0 件なら `blocked`（フォールバックは「`APPROVED` が 1 件以上、かつ `CHANGES_REQUESTED` / `COMMENTED` / `PENDING` が 0 件」のときだけ。否定的レビューが `APPROVED` と併存すれば不合格）。取得は `--jq` で件数・状態 enum のみへ正規化し（チェック名・description・本文は取得しない。merge-exec も同様に独立再取得する）、`--paginate` の `--jq` はページごとに適用されるので全ページの件数を合計して判定する。全文: skill-details.md「Step 6 マージ実行条件と外部チェック待機」「Step 6 コマンド例」。
 
 ```bash
 HEAD_SHA=$(gh pr view <pr-number> --json headRefOid -q .headRefOid)
+# CI の完了待ち（monitor が run-verified.sh 経由で実行する。--attempt を 1 から最大 30 回まで増やして再実行 = およそ 40 分。上限はスクリプトが強制する）
 bash "<skillDir>/scripts/run-verified.sh" <sha256> observe-pr.sh --nonce <nonce> --mode checks --pr <pr-number> --until settled --wait --attempt 1
 # マージは merge-exec が条件を自ら再取得して検証したうえで実行する
 gh pr merge <pr-number> --squash --delete-branch --match-head-commit <検証した HEAD sha>
@@ -319,7 +332,7 @@ gh pr merge <pr-number> --squash --delete-branch --match-head-commit <検証し�
 
 **修正上限（`maxFixes`）到達時:** 分類 `fix-budget-exhausted`。`blocked` へ落ちる際、未解決スレッドが実在する `unresolved-comments` は `quality`（monitoring 再開対象）、`needs-fix`（CI 失敗等）は予算切れで `unrecoverable`（`failed` 終端・再開対象外）。base 取り込み上限到達は人間が解消し得るため `quality`。
 
-**StructuredOutput 未返却時:** Merge ループ内（PR が既に存在する）のエージェントが StructuredOutput を返さず終了した場合は、重複 PR を作らないよう `failed` ではなく `blocked`（次回 monitoring 再開）に分類する（monitor だけ 1 回即時再試行。書き込みを伴う fix は再試行しない。halt 防御は弱めない。[recovery.md](references/recovery.md)「StructuredOutput 未返却時の fail-safe」節）。
+**StructuredOutput 未返却時:** Merge ループ内（PR が既に存在する）のエージェントが StructuredOutput を返さず終了した場合は、重複 PR を作らないよう `failed` ではなく `blocked`（次回 monitoring 再開）に分類する（monitor だけ 1 回即時再試行〔`gh run rerun`・レビュー起動のコメント投稿等の書き込みを禁止した観測専用の指示付き〕。書き込みを伴う fix は再試行しない。halt 防御は弱めない。[recovery.md](references/recovery.md)「StructuredOutput 未返却時の fail-safe」節）。
 
 **強制スレッド再走査の救済ラウンド:** merge-exec が件数だけの `unresolved-threads` を返し内容の一覧が無いとき、fix を起動せず `forceThreadRescan` で次ラウンドの monitor に再走査を指示する。監視予算が尽きていても**実行全体で 1 回だけ**枠を延長する（[automerge-design.md](references/automerge-design.md)「救済ラウンドの終端分類」節）。
 
@@ -396,12 +409,13 @@ open のサブイシューが残っている場合、または受入基準が未
 
 | エージェント | model | effort |
 |------------|-------|--------|
-| `recover:#N`・`plan:#N`（計画判断） | セッション継承 | medium / high |
+| `recover:#N`・`plan:#N`（計画判断） | セッション継承 | medium（recover）/ high（plan） |
 | `impl:#N`・`review:#N`・`fix:#N`・`merge:#N`（監視）・`close:#N` | sonnet | medium |
-| `plan:issue-tree`（Tree 取得・依存抽出）・`pr-bind:#N` | sonnet | medium / low |
-| `plan:declared-deps-*`・`plan:out-of-tree-deps-*`・`plan:root-ancestors-<round>`・`plan:human-result:#N`・`plan:skip-labels`・`notify-blocked`・`detect:external-checks`・`state:*`・`nonce:seed` | haiku（`state:*` は未返却時 sonnet へ 1 回フォールバック） | low |
+| `plan:issue-tree`（Tree 取得・依存抽出）・`pr-bind:#N` | sonnet | medium（plan:issue-tree）/ low（pr-bind） |
+| `plan:declared-deps-*`・`plan:out-of-tree-deps-*`・`plan:root-ancestors-<round>`・`plan:skip-labels`・`notify-blocked`・`detect:external-checks`・`state:*`・`nonce:seed` | haiku（`state:*` は未返却時 sonnet へ 1 回フォールバック） | low |
 | `merge:added-files:#N`・`optin-record-verify:#N`・`merge:fix-overlap:#N`・`merge:failed-checks:#N`・`base-red:recheck:#N`・`merge:policy-paths:#N`（観測の封筒の転記） | haiku（転記ミス・例外・取得失敗のときだけ sonnet で 1 回取り直す） | low |
-| `optin-record-reverify:#N`（2 回目の独立観測） | sonnet | low |
+| `plan:human-result:#N`（`-retry`。前提の人の作業の結果の機械取得） | haiku（再試行は sonnet） | low |
+| `optin-record-reverify:#N`（2 回目の独立観測） | sonnet（失敗のとき sonnet で 1 回取り直す） | low |
 
 機械的な agent は封筒の転記だけで判断を持たない（判定はホストの決定的コード）。行ごとの根拠・起動条件は skill-details.md「モデル / effort 割り当て（全文）」。
 
