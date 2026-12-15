@@ -28,6 +28,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeSkillDir, fillSkillDir } from './lib/skill-dir.mjs'
+import { readSkillDoc } from './lib/skill-doc.mjs'
 
 const SKILL_MD = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'create-issue-tree', 'SKILL.md')
 
@@ -419,7 +420,7 @@ test('(m) merge-root-body.sh は PHASE_SECTION を SEC 環境変数として awk
 // 雛形は手で写さず SKILL.md の Step 3 フェンスから抽出する。Step 3 の文言と Step 6 の
 // 追記位置判定が食い違うと、この入力のテストが落ちて気づける。
 function extractStep3Template() {
-  const text = readFileSync(SKILL_MD, 'utf8')
+  const text = readSkillDoc(SKILL_MD)
   const start = text.indexOf('### Step 3')
   const end = text.indexOf('### Step 4')
   assert.ok(start >= 0 && end > start, 'Step 3 / Step 4 見出しが見つからない')
@@ -549,7 +550,7 @@ test('(v) gh が見つからなければ前提不備として exit 2 で止ま�
 // ---- SKILL.md の静的検査（update-issue-tree の Step 8 テストと同型）----
 
 function step6Section() {
-  const text = readFileSync(SKILL_MD, 'utf8')
+  const text = readSkillDoc(SKILL_MD)
   const start = text.indexOf('### Step 6')
   const end = text.indexOf('### Step 7')
   assert.ok(start >= 0 && end > start, 'Step 6 / Step 7 見出しが見つからない')

@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeSkillDir, fillSkillDir } from './lib/skill-dir.mjs'
+import { readSkillDoc } from './lib/skill-doc.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = join(HERE, '..', '..', '..')
@@ -927,7 +928,7 @@ function stepSection(md, n) {
 }
 
 test('(n) SKILL.md の Step 4・Step 5 に題名・本文をシェルへ埋め込む形が残っていない', () => {
-  const md = readFileSync(SKILL_MD, 'utf8')
+  const md = readSkillDoc(SKILL_MD)
   const s45 = stepSection(md, 4) + stepSection(md, 5)
   assert.ok(!s45.includes('gh issue create'), 'gh issue create を直接呼んでいる')
   assert.ok(!/<<-?\s*'?EOF/.test(s45), 'heredoc が残っている')
@@ -968,7 +969,7 @@ test('(n) SKILL.md の Step 4・Step 5 に題名・本文をシェルへ埋め�
 })
 
 function invokeFence() {
-  const md = readFileSync(SKILL_MD, 'utf8')
+  const md = readSkillDoc(SKILL_MD)
   return [...stepSection(md, 5).matchAll(/```bash\n([\s\S]*?)```/g)][0][1]
 }
 
@@ -1741,7 +1742,7 @@ test('(x2) 既存の状態ファイルがグループ・他者に読めれば 06
 })
 
 test('(x3) SKILL.md Step 4 の作業ディレクトリのフェンスは umask 022 でも 0700 を作り、そのパス（_ を含む TMPDIR でも）が Step 5 の検証を通る', () => {
-  const md = readFileSync(SKILL_MD, 'utf8')
+  const md = readSkillDoc(SKILL_MD)
   const fences = [...stepSection(md, 4).matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1])
   assert.equal(fences.length, 1, 'Step 4 の bash フェンスは作業ディレクトリ用の 1 つだけ')
   assert.match(fences[0], /mktemp -d/)
@@ -1849,7 +1850,7 @@ test('(y2) 番号が分からない失敗（番号の抽出・作成の失敗）
 // ---- SKILL.md の検証のフェンス: 子と sub の番号・ラベルを全ページ読んで spec と比べる ----
 
 function verifyFence() {
-  const md = readFileSync(SKILL_MD, 'utf8')
+  const md = readSkillDoc(SKILL_MD)
   const a = md.indexOf('\n## 検証\n')
   const b = md.indexOf('\n## よくある失敗\n')
   assert.ok(a >= 0 && b > a, '検証の節が見つからない')
@@ -2567,7 +2568,7 @@ test('(am4) 途中で止まって状態ファイルが残った後、spec を ow
 })
 
 test('(am3) SKILL.md Step 4 の人の作業の雛形（4 節）と反映の雛形（<host/owner/repo> のままと実値に置き換えた形）を本文にした 3 段は、スクリプトの検証を通って起票され、依存抽出は ## 前提 の番号だけを拾う', () => {
-  const md = readFileSync(SKILL_MD, 'utf8')
+  const md = readSkillDoc(SKILL_MD)
   const tpl = [...stepSection(md, 4).matchAll(/```markdown\n([\s\S]*?)```/g)].map((m) => m[1]).find((b) => /^## 人がやること$/m.test(b))
   assert.ok(tpl, 'Step 4 に人の作業の雛形が無い')
   const ctx = setup()

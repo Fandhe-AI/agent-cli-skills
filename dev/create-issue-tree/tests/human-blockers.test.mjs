@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeSkillDir, fillSkillDir } from './lib/skill-dir.mjs'
+import { readSkillDoc } from './lib/skill-doc.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = join(HERE, '..', '..', '..')
@@ -373,7 +374,7 @@ test('(g2) 別リポジトリの子の下にある対象リポジトリの人手
     assert.deepEqual(r.rows.map((x) => x.number), [801])
     assert.ok(!ghCalls(ctx).some((a) => a.some((x) => /issues\/(820|821)(\/|$)/.test(x))), '別リポジトリの子の配下を読んだ')
   } finally { cleanup(ctx) }
-  const md = readFileSync(SKILL_MD, 'utf8')
+  const md = readSkillDoc(SKILL_MD)
   assert.ok(md.includes('別リポジトリの sub-issue とその配下は辿らず、数えない'))
   assert.ok(md.includes('別リポジトリの sub-issue とその配下は数えていない'))
 })
@@ -817,7 +818,7 @@ test('(o) 一時ファイルを残さない', () => {
 // ---- SKILL.md Step 7 の呼び出しフェンス（状態ファイルのヘッダ・3 レイアウトの探索・終了コードの伝播） ----
 
 function step7Fence() {
-  const md = readFileSync(SKILL_MD, 'utf8')
+  const md = readSkillDoc(SKILL_MD)
   const at = md.indexOf('### Step 7:')
   const end = md.indexOf('\n## ', at)
   const fs = [...md.slice(at, end).matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1])
@@ -846,7 +847,7 @@ function runFence(ctx, script, { path, extraEnv = {}, timeout, bash = BASH_IN_PA
 }
 // Step 7 の終了コード表の exit <code> の行（表と実挙動の一致を確かめる）
 function exitRow(code) {
-  const md = readFileSync(SKILL_MD, 'utf8')
+  const md = readSkillDoc(SKILL_MD)
   const at = md.indexOf('### Step 7:')
   const rows = md.slice(at, md.indexOf('\n## ', at)).split('\n').filter((l) => l.startsWith(`| ${code} | `))
   assert.equal(rows.length, 1, `Step 7 の終了コード表に exit ${code} の行が 1 つでない`)
@@ -1207,7 +1208,7 @@ test('(u) 同梱のフィルタが無いと、フェンス経由でも gh を呼
     assert.match(r.stderr, /exit=2/)
     assert.deepEqual(ghCalls(ctx), [])
     assert.match(exitRow(2), /同梱の `scripts\/declared-deps-filter\.jq` が無い・読めない・空/)
-    const md = readFileSync(SKILL_MD, 'utf8')
+    const md = readSkillDoc(SKILL_MD)
     const at = md.indexOf('### Step 7:')
     assert.equal(md.slice(at, md.indexOf('\n## ', at)).split('\n').filter((l) => l.startsWith('| 4 | ')).length, 0, 'Step 7 の終了コード表に exit 4 の行が残っている')
   } finally { cleanup(ctx) }
@@ -1493,7 +1494,7 @@ for (const [label, sh] of [['bash', BASH_IN_PATH], ['zsh', ZSH]]) {
 
 // SKILL.md のどのフェンスも、zsh で読み取り専用・特殊な意味を持つ変数へ代入しない（Step 5・6 のフェンスも zsh で評価され得る）
 test('(H2) SKILL.md の bash フェンスは zsh の特殊な変数（status・pipestatus・path・argv 等）へ代入しない', () => {
-  const md = readFileSync(SKILL_MD, 'utf8')
+  const md = readSkillDoc(SKILL_MD)
   const fences = [...md.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1])
   assert.ok(fences.length >= 4, 'bash フェンスが見つからない')
   const SPECIAL = /(^|[\s;(&|])(?:local\s+)?(status|pipestatus|path|argv|options|fpath|cdpath|manpath|mailpath|module_path|psvar|signals|parameters|commands|functions|aliases|history|histchars|prompt|watch|zsh_eval_context)(\[[^\]]*\])?\+?=/m

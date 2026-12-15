@@ -13,10 +13,11 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync, readdirSy
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readSkillDoc } from './lib/skill-doc.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SKILL_MD = join(HERE, '..', '..', '..', 'skills', 'create-issue-tree', 'SKILL.md')
-const MD = readFileSync(SKILL_MD, 'utf8')
+const MD = readSkillDoc(SKILL_MD)
 
 function uniqueBashes(paths) {
   const seen = new Set()

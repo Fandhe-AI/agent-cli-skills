@@ -11,9 +11,10 @@ import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { canonicalBlock } from './lib/skill-dir.mjs'
+import { readSkillDoc } from './lib/skill-doc.mjs'
 
 const SKILL_MD = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'create-issue-tree', 'SKILL.md')
-const MD = readFileSync(SKILL_MD, 'utf8')
+const MD = readSkillDoc(SKILL_MD)
 // Step 4・Step 5 の起票は scripts/create-phase-issues.sh へ移した（Issue #918）。owner の許容値と色・`## 前提` の書式は
 // スクリプトの文面も検査する
 const SCRIPT = join(dirname(SKILL_MD), 'scripts', 'create-phase-issues.sh')

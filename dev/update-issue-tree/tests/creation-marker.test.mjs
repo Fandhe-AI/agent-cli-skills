@@ -14,6 +14,9 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createGhStub } from './lib/gh-stub.mjs'
 import { trackTmp } from './lib/tmp-track.mjs'
+// create-issue-tree が無い配置では、展開の無い素の読み込みに落とす（その配置では該当のテストが skip になる）
+const SKILL_DOC_LIB = new URL('../../create-issue-tree/tests/lib/skill-doc.mjs', import.meta.url)
+const { readSkillDoc } = existsSync(SKILL_DOC_LIB) ? await import(SKILL_DOC_LIB.href) : { readSkillDoc: (p) => readFileSync(p, 'utf8') }
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = join(HERE, '..', '..', '..')
@@ -145,7 +148,7 @@ const section = (md) => {
 
 test('(9) 契約区間は両 SKILL.md で逐語一致し、検出文字列とフラグ名を含む', { skip: !HAS_CREATE && '同梱の create-issue-tree が無い' }, () => {
   const u = section(readFileSync(UPDATE_SKILL, 'utf8'))
-  const c = section(readFileSync(CREATE_SKILL, 'utf8'))
+  const c = section(readSkillDoc(CREATE_SKILL))
   assert.equal(u, c, '契約区間が両 SKILL.md で一致しない')
   assert.ok(u.includes('<!-- create-issue-tree:node'), '区間にマーカーのリテラルが無い')
   assert.ok(readFileSync(REASSIGN, 'utf8').includes('<!-- create-issue-tree:node'), '検出文字列がスクリプトに無い')
