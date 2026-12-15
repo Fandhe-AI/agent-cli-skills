@@ -17,6 +17,17 @@ metadata:
 
 本スキルは `.claude/skills/` の実ディレクトリに置くリポジトリ管理スキルで、下流へは配布しない。類型ごとの手順は `references/triage.md`、API の見積りと関数は `references/api-budget.md` にあり、順序規則と停止ルールの正典は本ファイルに置く。
 
+`references/` のファイルは、この SKILL.md があるディレクトリ（Step 1 の `SKILL_DIR`）の絶対パスで読む。作業ディレクトリ側の同名ファイルは読まない。全文は読まず、見出しで該当節だけを読む。
+
+## 参照ファイルの索引
+
+| 読む条件 | ファイルと節 |
+| --- | --- |
+| Step 1 の 2 の `judge` の状態の条件を確かめる | `references/scan-judge.md` |
+| Step 2 で失敗の原因の類型を決める・ログの読解を委譲する | `references/failure-types.md` |
+| Step 2 で状態・類型が決まり、対処の手順・実例が要る | `references/triage.md`（状態・類型名の節） |
+| REST のループ・待機ループ・ログ取得の前（残量ゲート・`cond_get`・見積り） | `references/api-budget.md` |
+
 ## 使い方
 
 ```
@@ -116,19 +127,7 @@ GQL="${SKILL_DIR}/scripts/gql-scan.sh"
    bash "$GQL" runs <"$work/scan.ndjson" >"$work/runs.ndjson"
    bash "$GQL" judge "$work/runs.ndjson" <"$work/scan.ndjson" || echo "judge が失敗。判定不能として報告する"
    ```
-   - `scan` は 1 リポにつき、`main-red:` で名前を検索したラベル（最大 20 件）と、ラベルごとの open issue（最大 20 件）を取り、管理対象かを判定する（本文は出さない）。
-   - `runs` は管理対象の issue がある（リポ, 監視ブランチ）だけについて、ブランチの HEAD のコミットの check suite（最大 50 件）と、失敗した check run の名前（suite ごとに最大 30 件）を取る。
-   - `judge` は gh を呼ばずに、issue ごとに `リポ<TAB>#番号<TAB>状態<TAB>workflow ID<TAB>run ID<TAB>詳細` の行を出す。状態は、HEAD の push run のうち run ID が最大のもの（workflow ID がラベルの ID と一致し、event が `push`、check suite のブランチが監視ブランチと一致）の結論で決まる。
-
-   | 状態 | 条件 |
-   | --- | --- |
-   | 緑・close 待ち | その run が成功。詳細に、HEAD にある event が `workflow_run` の run の結論を `notify=` で出す（手がかり。通知の run が HEAD に無いこともある） |
-   | 実行中 | その run が未完了 |
-   | 失敗 | 結論が `FAILURE`。詳細に失敗した check run の名前（`failing=`）と OS の手がかり（`os=`。表示用） |
-   | 未検証 | 結論が `CANCELLED`・`TIMED_OUT`・`STARTUP_FAILURE`・`ACTION_REQUIRED`・`STALE`・`NEUTRAL`・`SKIPPED` など成功・失敗以外 |
-   | HEAD に run なし | HEAD にその workflow の push run が無い（`paths` で起動しなかった・skip ci・workflow の作り直し）。緑とは数えない |
-   | 管理対象外 | ラベルは付いているが作成者・本文の 1 行目が条件を満たさない |
-   | 判定不能 | リポ・run の取得失敗、打ち切り（ラベル・issue が 20 件、check suite が 50 件に到達）、題名からブランチを読めない、完了しているのに結論が無い |
+   `scan`・`runs`・`judge` の働きと、`judge` が出す状態の条件の表（緑・close 待ち／実行中／失敗／未検証／HEAD に run なし／管理対象外／判定不能）は、`references/scan-judge.md` を読む。状態は HEAD の push run のうち run ID が最大のものの結論で決まる。取得の失敗・打ち切りは判定不能で、緑・0 件に数えない。
 
    判定不能の行は報告に載せ、0 件・緑とは扱わない。`$work` は Step 7 まで残し、最後に `rm -rf "$work"` で消す。別のシェルで実行するときは、同じ `repos` で 2 をもう一度実行する。
 3. 補助: N 日より前から赤のまま push が無いリポの issue は 1 では拾えない。`gh search issues --owner Fandhe-AI --state open --author app/github-actions main-red-issue --limit 100 --json repository,number` の結果のうち `repos` に無いリポを「期間外」として 2 の `scan` に足して判定する。検索の結果だけで「0 件」と判定しない（検索は本文の目印の完全一致を確かめない）。
@@ -146,18 +145,7 @@ GQL="${SKILL_DIR}/scripts/gql-scan.sh"
 | HEAD に run なし | REST で最新の push run と workflow の存在を確かめる（同「HEAD に run なし・孤児」） |
 | 管理対象外・判定不能 | 報告する。判定不能は残量を確かめて 1 回だけ取り直す（同「管理対象外・判定不能」） |
 
-**失敗の原因の類型**（ログを読まないと決まらない。`failing=`・`os=` は手がかりで、類型の根拠にしない）:
-
-| 類型 | 見分け方の要点 | 対処 |
-| --- | --- | --- |
-| 一時障害 | runner・ホステッド環境・ネットワーク・レジストリの一時的な失敗。コードと無関係 | rerun を 1 回 |
-| OS 固有の本当の失敗 | macOS・Windows のジョブだけが、テスト・ビルドの実際のエラーで落ちる | 対象リポで修正 PR |
-| 依存・ツールチェーン更新起因 | コードを変えていないのに、ツールチェーン・依存・runner イメージの更新で落ち始めた | 対象リポで修正 PR（版の固定で逃げない） |
-| 上流 actions 起因 | `Fandhe-AI/actions` の reusable workflow・composite action の中で落ちる。複数リポで同じ署名 | `Fandhe-AI/actions` で修正 PR |
-| コードの失敗 | どの OS でも再現する。直前にマージした変更が原因 | 対象リポで修正 PR |
-| 判定不能 | ログを取れない・原因を絞れない | 報告 |
-
-ログの読解は sonnet のサブエージェント（読み取り専用）に委譲する。渡すもの: リポ・run ID・`failing=` の名前・最新の成功した push run（`gh run list --workflow <ID> --branch <ブランチ> --event push --status success -L 1`）。返させるもの（この形式だけ）: 類型・根拠（ジョブ名・ステップ名・エラーの行を 20 行以内で引用）・最新の成功との差（コミット・runner イメージの版・ツールチェーンの版）・同じ署名が出そうな他のリポ。複数リポのログを続けて取る前に `references/api-budget.md` 2 の残量ゲートを通す（`--log-failed` は 1 件 REST 4）。main は引用された行がログにあることを自分で確かめてから類型を確定する。
+ログを読んで失敗の原因の類型（一時障害・OS 固有の本当の失敗・依存・ツールチェーン更新起因・上流 actions 起因・コードの失敗・判定不能）を決める。見分け方と対処の表、ログの読解を sonnet のサブエージェントへ委譲するときに渡すもの・返させるものは、`references/failure-types.md` を読む。`failing=`・`os=` は手がかりで、類型の根拠にしない。main は引用された行がログにあることを自分で確かめてから類型を確定する。
 
 複数リポで同じ署名なら 1 つにまとめ、根本の 1 か所（多くは上流）を直してから各リポを rerun する（triage.md「横断の失敗」）。
 
