@@ -110,3 +110,4 @@ functionName(param: Type): ReturnType
 
 - `./skill-authoring.md`
 - `./japanese-style.md`
+- `./context-budget.md` — references 1 ファイルは目安 30 KB。超えるなら節ごとに分割し、分割できなければ冒頭に「全文を読まない・見出しを grep して該当節だけ読む」と書く
