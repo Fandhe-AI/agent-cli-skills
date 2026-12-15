@@ -18,7 +18,7 @@
 //                        内容未確認のまま git add で取り込まれてしまう回帰の再現）
 //   - 'new-subdir'   : upstream が新規サブディレクトリごとファイルを追加するケースを再現する
 //                      （git ls-files はファイルパスを個々に返すが、git clean -fdn は親
-//                        ディレクトリをまとめて1行で報告するため、SKILL.md 手動回帰確認の
+//                        ディレクトリをまとめて1行で報告するため、references/manual-regression.md の手動回帰確認の
 //                        照合手順が行単位の完全一致では機能しないことを検証する）
 //   - 'ls-files-fail': `.agents/skills/<skill>/` を git のワークツリー外へ差し替え、
 //                      git ls-files がエラー終了するケースを再現する（プロセス置換の終了コードが
@@ -316,7 +316,7 @@ test('ケース6: upstream が新規サブディレクトリごとファイル�
 
     assert.match(out, /新規（未追跡）ファイル/, '未追跡ファイルの見出しが出力されること')
     // プレビューは git ls-files ベースのため、ディレクトリではなく個々のファイルの
-    // フルパスをそのまま列挙する（SKILL.md の手動回帰確認手順3が要求する挙動）
+    // フルパスをそのまま列挙する（references/manual-regression.md の手順3が要求する挙動）
     assert.match(
       out,
       /references\/new\.md/,
@@ -326,7 +326,7 @@ test('ケース6: upstream が新規サブディレクトリごとファイル�
 
     // git clean -fdn は新規ディレクトリを個々のファイルではなく親ディレクトリ1行で
     // 報告する。行単位の完全一致ではプレビューと照合できないことを実測で示す
-    // （SKILL.md 手順3が「一致」ではなく「前方一致」を要求する根拠）。
+    // （references/manual-regression.md の手順3が「一致」ではなく「前方一致」を要求する根拠）。
     const cleanList = cleanDryRunList(ctx.repoDir)
     assert.deepEqual(cleanList, [`.agents/skills/${SKILL_NAME}/references/`])
     assert.notDeepEqual(cleanList, [`.agents/skills/${SKILL_NAME}/references/new.md`])
