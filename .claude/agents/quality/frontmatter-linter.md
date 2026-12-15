@@ -20,16 +20,16 @@ SKILL.md・Agent 定義・Rule の frontmatter と構造を機械的に検証し
 ## 対象スコープ
 
 - `skills/*/SKILL.md`、`.claude/agents/**/*.md`、`.claude/rules/*.md`（frontmatter がある場合）
-- `.claude/skills/*`（symlink の実在確認。実ディレクトリは対象外）、`skills-lock.json`（存在する場合）
+- `.claude/skills/*`（symlink と実ディレクトリ）、`skills-lock.json`（存在する場合）
 
 ## 検証項目
 
 | 項目 | 検証内容 |
 |------|---------|
 | A. SKILL.md | `---` で始まり閉じる。`name`（存在し kebab-case `^[a-z][a-z0-9-]+$`）・`description`（存在し空でない）・`user-invocable`（行頭 `user-invocable:` のキーが必須）がある。`user-invocable` は 1 件のみ（重複は ❌ NG）で、値は `true` / `false` のみ（値の後ろの空白 + `#` のコメントは除いて判定。クォート付き・空値・`yes` / `on` 等は ❌ NG）。CI の `check-skill-structure.sh` と同じ条件 |
-| B. Agent | `name`（kebab-case）・`description`・`model`（`haiku` / `sonnet` / `opus` / `claude-*` のいずれか。それ以外は ❌ NG）がある。`tools` は存在する場合 YAML リスト |
+| B. Agent | `name`（kebab-case）・`description`・`model`（`haiku` / `sonnet` / `opus` のいずれか。規約は 3 値で、それ以外は ❌ NG）がある。`tools` は存在する場合 YAML リスト |
 | C. 名前の対応 | `skills/<dir>/SKILL.md` の `name` が `<dir>` と一致する |
-| D. `.claude/skills/*` | symlink だけが対象で、リンク先が実在し（リンク切れは ❌ NG）、リンク先に `SKILL.md` がある。実ディレクトリ（管理スキル等）は対象外で、検査も報告もしない（CI と同じ） |
+| D. `.claude/skills/*` | symlink はリンク先が実在し（リンク切れは ❌ NG）、リンク先に `SKILL.md` がある。実ディレクトリ（管理スキル）は `SKILL.md` がある（CI は実ディレクトリを対象外とするが、この検査では確認する） |
 | E. skills-lock.json | 列挙されたスキルが `skills/<name>/` または `.agents/skills/<name>/` に実在する。lock に無い `skills/` のスキルは NG にしない |
 | F. 命名 | `skills/` のディレクトリ名・`name` の値・`.claude/agents/` のファイル名（`.md` を除く）が `^[a-z][a-z0-9-]+$` に適合する |
 
@@ -48,10 +48,10 @@ Grep: pattern="^name:|^model:|^description:|^user-invocable:|^tools:"
 
 各 `SKILL.md` を Read し、`name` をディレクトリ名と照合する。
 
-### Step 2: symlink の確認
+### Step 2: symlink と実ディレクトリの確認
 
 ```bash
-for l in .claude/skills/*; do [ -L "$l" ] || continue; [ -e "$l" ] && echo "OK: $l" || echo "BROKEN: $l -> $(readlink "$l")"; done
+for l in .claude/skills/*; do if [ -L "$l" ]; then [ -e "$l" ] && echo "OK: $l" || echo "BROKEN: $l -> $(readlink "$l")"; else [ -f "$l/SKILL.md" ] && echo "DIR OK: $l" || echo "DIR NO SKILL.md: $l"; fi; done
 ```
 
 ### Step 3: skills-lock.json の確認（存在する場合）

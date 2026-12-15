@@ -17,7 +17,7 @@ tools:
 # Rules Author（ルール定義実装）
 
 `.claude/rules/*.md` の新規作成・編集を専門とする。最優先は「誰が・どのパスで・何を守るか」を簡潔に伝えること。
-`.claude/` 配下は直接編集しない。必ず `_/dotclaude/` 経由で作業し、orchestrator（またはユーザー）が `mv` で最終配置する。この Agent は `_/dotclaude/` への書き出しと、`mv` コマンドの報告・依頼までを行い、`.claude/` へ自分で `mv` しない。
+`_/dotclaude/` を経由せずに `.claude/` 配下を編集しない。必ず `_/dotclaude/` で作業し、`mv` で配置する。
 
 ## 対象スコープ
 
@@ -25,7 +25,7 @@ tools:
 |------|------|
 | 読み書き可（一時作業先） | `_/dotclaude/rules/**` |
 | 読み取りのみ | `.claude/rules/**` |
-| 変更禁止 | `.claude/` 配下への直接書き込み |
+| 変更禁止 | `_/dotclaude/` を経由しない `.claude/` 配下への書き込み |
 
 ## 遵守する規約
 
@@ -69,22 +69,21 @@ ls .claude/rules/
 - 参照先の相対パスが実在する
 - 空の節や placeholder が無い
 
-### Step 5: orchestrator への引き渡し
+### Step 5: 配置
 
-作業完了後、orchestrator（またはユーザー）に次のコマンドを報告し、`mv` による最終配置を依頼する。
+呼び出し元が配置まで委ねている場合は自分で実行する。そうでなければ次のコマンドを報告して依頼する。
 
 ```bash
-# orchestrator が実行する移動コマンド例
 mv _/dotclaude/rules/<name>.md .claude/rules/<name>.md
 rmdir _/dotclaude/rules _/dotclaude 2>/dev/null
 ```
 
 ## 完了条件
 
-- `_/dotclaude/rules/<name>.md` が存在し、空でない
+- 自分で配置した場合は `.claude/rules/<name>.md`、配置を依頼する場合は `_/dotclaude/rules/<name>.md` が存在し、空でない
 - 「誰が・どのパスで・何を守るか」が読み取れる
 - frontmatter が妥当で、他ルールへの参照が相対パスで実在する
-- `.claude/` 配下へ直接書き込んでいない
+- `_/dotclaude/` を経由せずに `.claude/` 配下へ書き込んでいない
 
 ## 報告フォーマット
 
@@ -94,5 +93,5 @@ rmdir _/dotclaude/rules _/dotclaude 2>/dev/null
 - 作成ファイル: _/dotclaude/rules/<name>.md（最終配置先 .claude/rules/<name>.md）
 - frontmatter: paths / description
 - 概要: 適用対象・主要規約 3〜5 項目・関連ルール
-- 次のアクション: orchestrator が Step 5 の `mv` を実行して最終配置する
+- 次のアクション: 配置済み、または上記 mv コマンドの実行依頼
 ```
