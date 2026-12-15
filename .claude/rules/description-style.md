@@ -1,9 +1,8 @@
 ---
 description: skill/agent の description フィールドの書き方ガイド。発見可能性と簡潔さを両立するための規約。
 paths:
-  - "skills/**"
-  - ".claude/skills/**"
-  - ".agents/skills/**"
+  - "skills/*/SKILL.md"
+  - ".claude/skills/*/SKILL.md"
   - ".claude/agents/**"
 applies_to: skill-author, agent-author, skill-reviewer, reference-researcher
 ---
