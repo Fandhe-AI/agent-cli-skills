@@ -15,6 +15,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { expandPromptCall } from './lib/prompt-expand.mjs'
+import { readRefSplit } from './lib/ref-split.mjs'
 
 const SCRIPT_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'implement-issue-tree.src.js')
 const DRIVER_MARKER = '__IMPLEMENT_ISSUE_TREE_DRIVER_START__'
@@ -334,12 +335,12 @@ test('#586 手順 7・返却説明・checksTotal description は状態表を参�
   }
 })
 
-test('#586 references/automerge-design.md は観測状態表（3 状態）と同じ意味になっている', () => {
-  const doc = readFileSync(join(SHIPPED_SCRIPTS, '..', 'references', 'automerge-design.md'), 'utf8')
+test('#586 references/automerge-design/ は観測状態表（3 状態）と同じ意味になっている', () => {
+  const doc = readRefSplit(join(SHIPPED_SCRIPTS, '..'), 'automerge-design')
   const line = doc.split('\n').find((l) => l.startsWith('3. **monitor の 0 件直行と `timeout` の限定**'))
   assert.ok(line, 'monitor の 0 件直行の節がない')
   for (const needle of ['整合', '確定 0 件', '不整合・取得不能', '30 秒間隔で最大 3 回', '`blocked` / `"quality"`', '3 状態は排他', '--until settled', '最大 30 回', '確定値 0 は含まない']) {
-    assert.ok(line.includes(needle), `automerge-design.md に「${needle}」がない`)
+    assert.ok(line.includes(needle), `references/automerge-design/ に「${needle}」がない`)
   }
   assert.ok(!line.includes('確定値で 3g を実行し、3e へは回さない'), '旧: total 0 でも確定値で 3g を走らせる記述が残っている')
 })

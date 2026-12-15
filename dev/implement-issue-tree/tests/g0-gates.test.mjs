@@ -231,7 +231,7 @@ test('G0 は strict 適用を要件にしない（並列ランを止めるため
   // 1 件マージするたびに他の open PR の base が陳腐化し、parallel >= 2 のランが
   // 収束しなくなる（全 PR が BLOCKED のまま相互に進めない）。第 6 弾以降は判定をスクリプトが持つので、
   // スクリプトと判定ライブラリのコード行（コメントを除く）が strict を読まないことで固定する。
-  // 詳細: references/automerge-design.md「strict を G0 の要件にしない理由」節。
+  // 詳細: references/automerge-design/branch-protection-strict.md「strict を G0 の要件にしない理由」節。
   for (const f of ['merge-gate.sh', join('lib', 'merge-gate-lib.sh')]) {
     const code = readFileSync(join(SHIPPED_SCRIPTS, f), 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
     assert.ok(!/strict/i.test(code), `${f} のコード行が strict に触れている`)

@@ -38,7 +38,7 @@
 #         不能性の制御ではなく、G1〜G7 が担う認可の強度は strict の有無で変わらない。
 #         一方 strict = true は 1 件マージするたびに他の open PR を up-to-date でなくし、
 #         implement-issue-tree の並列ランを構造的に停止させるため、要件から外した。
-#         詳細: skills/implement-issue-tree/references/automerge-design.md
+#         詳細: skills/implement-issue-tree/references/automerge-design/server-side-auto-merge.md
 #               「strict を G0 の要件にしない理由」節。
 #     G2. required approving review count >= 1 が構成されている
 #         （GitHub は PR author の自己承認をサーバー側で拒否するため、これが
@@ -430,7 +430,7 @@ jobs:
             # 再実行のループで収束しなくなる。残るリスク（古い base に対して成功した
             # チェック結果のままマージされ base が壊れ得る）は、ラン後にベースブランチの
             # CI が green であることを確認する運用で補う。
-            # 詳細: skills/implement-issue-tree/references/automerge-design.md
+            # 詳細: skills/implement-issue-tree/references/automerge-design/server-side-auto-merge.md
             #       「strict を G0 の要件にしない理由」節。
             # G6: REQUIRED_EXTERNAL_CHECKS（workflow 冒頭の env。「<context>:<App ID>」の
             # カンマ区切り）に列挙した各組が、classic / ruleset の required status checks に

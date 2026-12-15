@@ -15,7 +15,7 @@ argument-hint: "<親イシュー番号> [マージ先ブランチ（省略時 ma
 
 # implement-issue-tree
 
-親イシュー番号を指定し、配下のサブイシュー（孫以下の全子孫を含む）を依存順を保ちつつ worktree で並列に自動実装・ローカル diff レビュー・push + PR 作成・CI 監視・マージ可能状態化まで自動化する Workflow を起動する。squash merge は `autoMerge: true` + `externalChecks` 明示（全 App の信頼済み check context 宣言込み）の opt-in ランでのみクライアント側で実行する（references/automerge-design.md の「クライアント側自動マージの設計」節参照）。既定（`autoMerge` 未指定 / `false`）ではマージせず停止し、マージは GitHub 上で人間が行う。
+親イシュー番号を指定し、配下のサブイシュー（孫以下の全子孫を含む）を依存順を保ちつつ worktree で並列に自動実装・ローカル diff レビュー・push + PR 作成・CI 監視・マージ可能状態化まで自動化する Workflow を起動する。squash merge は `autoMerge: true` + `externalChecks` 明示（全 App の信頼済み check context 宣言込み）の opt-in ランでのみクライアント側で実行する（references/automerge-design/delegation-and-client-design.md・references/automerge-design/g0-gate.md の「クライアント側自動マージの設計」節参照）。既定（`autoMerge` 未指定 / `false`）ではマージせず停止し、マージは GitHub 上で人間が行う。
 
 この SKILL.md は**手順の骨格と安全上の契約の要点**だけを置く。経緯・判定表・設計根拠は `references/` にあり、SKILL.md から移した本文は主題別の `references/skill-details-<主題>.md`（逐語）の同名の節にあり、索引は [references/skill-details.md](references/skill-details.md)。「詳細」と書いた箇所は必要になったときだけそこを読む。
 
@@ -34,8 +34,8 @@ Merge ループの fix（push する fix）は、修正の前に `scripts/observ
 - `awk` CLI がインストールされていること（`command -v awk` で確認）。同節のエージェント実行可能コマンド (A) は `--jq` がページ単位にしか適用できないため、ページ跨ぎの重複を集約する際にシェル側 `awk` へ依存する。未導入の場合はそのコマンドを実行せず `UNDETERMINED`（判定不能）として扱う
 - git working tree が clean であること（`git status` で確認）
 - 測定スクリプトが使う `bash`・`du`・`df`・`awk` と `sha256sum` または `shasum`。無いと測定が失敗し、残置バイト軸が有効なランは新規着手を止める（fail-closed）
-- マージ先ブランチが CI green であること（`autoMerge` 運用ではラン完了後にも確認する。strict = false 前提で、古い base に対して成功したチェックのままマージされ得るため）。**この確認はマージ先ブランチへの push で CI が起動することに依存する**。起動しないリポジトリでは検証不能で、`autoMerge: true` は非推奨。確認手順と不成立時の扱いは references/automerge-design.md の「補償策の成立確認（base CI プローブ）」節
-- （`autoMerge: true` の場合）ベースブランチの ruleset で **required status checks の strict（`strict_required_status_checks_policy`）を `false` にしていること**。`true` だと 1 件マージするたびに他の open PR の base が陳腐化し、並列ランが収束しない（G0 は strict を要件にしない。references/automerge-design.md の「strict を G0 の要件にしない理由」節）
+- マージ先ブランチが CI green であること（`autoMerge` 運用ではラン完了後にも確認する。strict = false 前提で、古い base に対して成功したチェックのままマージされ得るため）。**この確認はマージ先ブランチへの push で CI が起動することに依存する**。起動しないリポジトリでは検証不能で、`autoMerge: true` は非推奨。確認手順と不成立時の扱いは references/automerge-design/base-ci-probe-rationale.md の「補償策の成立確認（base CI プローブ）」節
+- （`autoMerge: true` の場合）ベースブランチの ruleset で **required status checks の strict（`strict_required_status_checks_policy`）を `false` にしていること**。`true` だと 1 件マージするたびに他の open PR の base が陳腐化し、並列ランが収束しない（G0 は strict を要件にしない。references/automerge-design/branch-protection-strict.md の「strict を G0 の要件にしない理由」節）
 - 対象リポジトリへの書き込み権限があること。親と子が sub-issues API で紐付いていること（`create-issue` / `create-issue-tree`）
 
 ## 使い方
@@ -118,7 +118,7 @@ Workflow ツールで `scriptPath` にこのスキルディレクトリ内の `s
 | `treeFetchEpoch` | 任意 | `0` | 取得の検査で止まった run を `resumeFromRunId` で再開するとき、前回より大きい整数（0〜1000）にして取得を呼び直す |
 | `notifyBlocked` | 任意 | `false` | `true` で、待ちまたは止まった PR があるときだけルート issue へ 1 回コメントし、返却値に `blockedWaiting` を足す。通知はメインセッションが Step 8 で行う。再実行のたびにコメントが増える |
 | `externalChecks` | 任意 | 未指定 | 外部チェック宣言（最大 10 件）。**未指定と `[]` は意味が異なる**（下の 5 状態） |
-| `orgWorkflows` / `aggregateChecks` / `coveredChecks` | 任意 | 宣言なし | G0 を通すための**人の宣言**（組織 ruleset の workflows 規則・集約ジョブ・集約 gate が代表する context）。宣言と実測が一致するときだけ通し、不一致・読めない・未宣言は辞退する。PR が `.github` を変えると使えない。詳細は args-reference.md |
+| `orgWorkflows` / `aggregateChecks` / `coveredChecks` | 任意 | 宣言なし | G0 を通すための**人の宣言**（組織 ruleset の workflows 規則・集約ジョブ・集約 gate が代表する context）。宣言と実測が一致するときだけ通し、不一致・読めない・未宣言は辞退する。PR が `.github` を変えると使えない。詳細は args-reference/check-declarations.md・args-reference/covered-checks.md |
 | `optinTestCommands` | 任意 | `[]` | opt-in テストの承認一覧（最大 20 件）。実行許可の**唯一の根拠**。許可形式外は起動時エラー、未指定・`[]` では本文に宣言があっても全件 invalid（fail-closed） |
 | `autoMerge` | 任意 | `false` | `true` + `externalChecks` 確定でクライアント側 squash merge を実行する opt-in（「クライアント側自動マージの設計」）。既定・`externalChecks` 未確定・context 未宣言ではマージせず `blocked`（実装・Review・PR 作成・CI 監視・fix は進む）。merge-guard hook 導入リポでは併用できない。boolean 以外はエラー |
 | `maxResidualWorktrees` / `maxResidualWorktreeBytes` | 任意 | `100` / 50 GiB | 残置 worktree の件数軸・バイト軸（OR）。超過見込み・観測失敗では**新規着手を停止**（fail-closed。走行中は止めない）。`0` はその軸だけ無効（バイト軸を 0 にすると空き容量の検査も止まるので件数軸を明示する） |
@@ -127,7 +127,7 @@ Workflow ツールで `scriptPath` にこのスキルディレクトリ内の `s
 | `observeRetryWaitSeconds` | 任意 | `60` | 観測失敗だけで `blocked` が返ったとき、待って監視し直す秒数（0〜600・2 回まで）。上限で `observe-failed` |
 | `maxBaseMerges` | 任意 | `3` | `CONFLICTING` のとき fix 予算を使わず起動する base 取り込みの上限（0〜10）。**`args.repo` が未指定のランでは値によらず起動しない**。上限到達は `blocked`（quality。halt 非カウント）で、人間が base を取り込んで push する |
 | `repo` | 任意（base 取り込みなら実質必須） | 未指定 | 対象の `owner/repo`。routing ガードが期待する**人間が明示するホスト側入力**（エージェントの自己申告値は使わない）。未指定なら base 取り込みは行わず conflicting は即 `blocked`。カレントのリポジトリと違えば `dryRun` 以外は着手前に停止する |
-| `agentCallLimit` | 任意 | `1000` | 呼び出し数の予算の基準（81〜1000。`securityReview` 有効時は 83〜）。**新規着手・monitoring 再開を止める判断にだけ使い、呼び出しそのものは止めない**（references/agent-call-budget.md） |
+| `agentCallLimit` | 任意 | `1000` | 呼び出し数の予算の基準（81〜1000。`securityReview` 有効時は 83〜）。**新規着手・monitoring 再開を止める判断にだけ使い、呼び出しそのものは止めない**（references/agent-call-budget/counting-and-stop.md） |
 | `rateLimitCoreMin` / `rateLimitGraphqlMin` / `rateLimitMaxWaitSeconds` | 任意 | `500` / `500` / `3600` | API 残量ゲート。残量が下限を割ったら新規着手・monitoring 再開を保留し、有界に待つ。待ちの合計が上限を超えるなら理由と再開可能時刻を返して止める（返却値 `apiRate`。references/api-rate-limit.md） |
 | `models` | 任意 | `{}` | 判断を伴う agent のモデルの段階別上書き。**状態・Tree・monitor・merge-exec・merge-verify・close などの機械的・安全側の agent は対象外**（マージ判定に関わる agent のモデルを呼び出し側が変えられる経路を作らない）。未知のキー・許可外の値はエラー |
 | `securityReview` | 任意 | `false` | opt-in。push 前 Review の各ラウンドにセキュリティ専用の Review を並列に足す。どちらかが `blocked` なら `blocked`、どちらかが `needs-fix` ならそのラウンドは通らず、fix へ指摘のある側の指摘をすべて渡す。有効時は呼び出し数の目安と使い捨て worktree の予約が増える。PR 作成時・Merge の base 取り込みには足さない |
@@ -153,25 +153,25 @@ Workflow ツールで `scriptPath` にこのスキルディレクトリ内の `s
 - マージ前（新規マージ経路のみ）に、現在の headRefOid に束縛した pass マーカー行が宣言コマンドごとに 1 件以上・pass 以外が 0 件であることを、読み取り専用の観測エージェントが `observe-pr.sh --mode optin-record` で確かめ、別エージェント・別 nonce の 2 回目と一致したときだけ合格とする。不足・観測不能は `blocked`（quality）。post-push fix の実測（`optinFixState`）に非 pass が残っていれば不合格で、書込みに失敗すれば `blocked` で fail-closed 終端する。**`optinFixState` を削除・改変して latch を迂回する手順は用意しない。**
 - 検証済みの headRefOid は期待 HEAD sha として merge-exec へ渡し、一致しなければ `head-moved` で辞退する。
 
-詳細: [references/optin-tests.md](references/optin-tests.md)・復旧は [references/recovery.md](references/recovery.md)・全文は skill-details.md「opt-in テストの宣言（全文）」。
+詳細: [references/optin-tests.md](references/optin-tests.md)・復旧は [references/recovery/optin-and-tree-fetch.md](references/recovery/optin-and-tree-fetch.md)・全文は skill-details.md「opt-in テストの宣言（全文）」。
 
 ### 自動マージのサーバー側委譲と merge-guard hook（deny 専用・best-effort）
 
 **クライアント側の自動マージは `autoMerge: true` + `externalChecks` 確定（全 App の信頼済み context 宣言込み）の opt-in ランでのみ実行する**（次節参照。opt-out 既定ではマージしない。auto-merge の予約（arm）は提供しない）。merge-guard hook は deny 専用（承認境界ではなく、迂回可能な best-effort の攻撃面削減）。
 
-詳細: [references/automerge-design.md](references/automerge-design.md)
+詳細: [references/automerge-design/delegation-and-client-design.md](references/automerge-design/delegation-and-client-design.md)
 
 ### クライアント側自動マージの設計（重要）
 
 opt-in ランのクライアント側マージは、未信頼のレビュー本文を読む monitor の虚偽出力による未承認マージ誘導に対して次の 3 層で対処する: (1) monitor 出力のマージ経路からの分離、(2) merge-exec の自己取得再検証、(3) G0 = サーバー側強制の実測。G0 は required checks の bypass 不能性（ruleset の `bypass_actors` 空。classic branch protection のみは `classic-unsupported` で辞退）・レビュースレッド解消の必須化・合格判定対象チェック context の required 化（client-only チェックの不在）・外部チェック App の宣言 context + App ID 組束縛の required 化・required checks 全エントリの発行元 integration_id 束縛（同名 commit status 偽装の遮断。検証できなければ `issuer-unbound`）まで確認し、確認できなければ `server-enforcement-missing` で `blocked` 終端する。これにより共有 gh 認証のどのエージェントが直接マージを試みてもサーバーが同条件で拒否する構成を前提化する。
 
-詳細: [references/automerge-design.md](references/automerge-design.md)
+詳細: [references/automerge-design/delegation-and-client-design.md](references/automerge-design/delegation-and-client-design.md)・[references/automerge-design/g0-gate.md](references/automerge-design/g0-gate.md)
 
 ### branch protection（マージ判定の本体。人間マージ・サーバー側 auto-merge の両運用で必要）
 
 対象ベースブランチには**サーバー側 branch protection / ruleset を設定することを強く推奨**する（ランタイムゲートではなく運用推奨）。compromised なローカルエージェントもサーバー側ルールは迂回できない。
 
-詳細: [references/automerge-design.md](references/automerge-design.md)
+詳細: [references/automerge-design/branch-protection-strict.md](references/automerge-design/branch-protection-strict.md)
 
 ## Codex で実行する
 
@@ -189,7 +189,7 @@ Codex には Workflow ランタイムが無いため、同梱のランナー `ru
 - 続いて直前 3 件の merged PR の check-runs から外部チェック App を観測する（`externalChecks` 明示ランと `dryRun` では観測しない）。**観測結果は参考値であり構成の確定情報ではない**。確定は `args.externalChecks` の明示入力で行い、明示がなければ Merge で自動マージを停止する。
 
 実行キューと依存グラフの構築ルール:
-- 同一親内のサブイシューは `siblingIndex` で並べ、子がすべて完了してから親を処理する（親ノードは verify-close）。closed 済みはスキップし、人手マージで自動 close した `blocked` / `monitoring` の実装ノードは、PR のマージ済みを確認できたときだけ worktree を破棄して `merged` へ更新する（recovery.md の「closed 後始末」）。closed の子の配下に open の子孫があれば、親の verify-close はその完了も待つ
+- 同一親内のサブイシューは `siblingIndex` で並べ、子がすべて完了してから親を処理する（親ノードは verify-close）。closed 済みはスキップし、人手マージで自動 close した `blocked` / `monitoring` の実装ノードは、PR のマージ済みを確認できたときだけ worktree を破棄して `merged` へ更新する（references/recovery/worktree-sweep-recover.md の「closed 後始末」）。closed の子の配下に open の子孫があれば、親の verify-close はその完了も待つ
 - `dependsOn` には「機能的に先行完了が必須」の番号のみを入れる。Tree エージェントの判断に加えて、本文の依存宣言（依存見出し節の行頭の `#N`・`Depends on #N` / `Blocked by #N`・兄弟のタスク ID を指す先行記述）を機械抽出して**和集合**を取る（`plan:declared-deps-*`。取りこぼしの下限）。コードフェンス・引用・インラインコード・HTML コメント内、関連・参考・否定の行は除外する。欠落・契約違反は 1 回だけ再試行し、なお欠落すればラン開始前に停止する（fail-closed）。祖先への `dependsOn` は無視する
 - **ツリー外の前提イシューを待つ（fail-closed・既定で有効）**: ツリー外の番号は毎ラン state だけを機械取得する（本文は読まない）。open の前提を持つイシューは着手せず `blocked`（halt 非カウント）にし、それを `dependsOn` に持つ後続も待たせる。state を取得できなかった番号は open 扱いで待つ。前提を close したあと同じ args で再実行すると着手する
 - **却下・取りやめで閉じた前提は完了と扱わない（fail-closed）**: 前提が closed でも close の理由が `not planned`・`duplicate`（それ以外・取得できない値も）なら解消と扱わず、依存する open ノードを `blocked` にする。`completed`・空と PR の MERGED は解消。親の verify-close が子を待つ辺には使わない
@@ -210,7 +210,7 @@ Codex には Workflow ランタイムが無いため、同梱のランナー `ru
 
 判断軸は Review とは別で、「この途中作業から継続するのが妥当か」を見る（未完成でも方向が妥当なら continue）。未 commit 変更は WIP commit として branch へ退避してから worktree を削除するため、どちらの経路でもデータを失わない。対象ブランチの解決・WIP commit・`origin/<base>` の取得・差分の有無は `scripts/recover-prep.sh` が決定的に行い、エージェントに残るのは判断と回復ブリーフの作成だけ。削除後は reflog に残らないため、`worktree-remove.sh` は消す前のブランチ先頭 sha を結果に出し、ホストがログに残す。
 
-**削除ゲート（continue / discard 共通）**: Recover エージェントの `wipCommitted` は自己申告で騙られ得る。worktree の削除は次の 2 条件を**両方**満たす場合にのみ実行する。(1) **申告ゲート**: `wipCommitted: true` を返している。(2) **事実ゲート**: 削除と同じプロセスで動く `scripts/worktree-remove.sh remove --mode discard` が、未 commit 変更も初期化済み submodule も無いことを確認し、`--force` なしで削除できている（lock した Claude Code のセッションが生きている場合も保持する）。どちらか一方でも満たさない場合、または掃除自体が失敗した場合は worktree / branch を削除せず `failed` で保全する（fail-safe。次回ランの Recover が再判断する。旧 worktree の掃除と状態遷移を戻り値で確認できなければ先へ進まない）。detached worktree の付け直しなどの詳細: skill-details.md「Step 2 回復（全文）」・[references/recovery.md](references/recovery.md)。
+**削除ゲート（continue / discard 共通）**: Recover エージェントの `wipCommitted` は自己申告で騙られ得る。worktree の削除は次の 2 条件を**両方**満たす場合にのみ実行する。(1) **申告ゲート**: `wipCommitted: true` を返している。(2) **事実ゲート**: 削除と同じプロセスで動く `scripts/worktree-remove.sh remove --mode discard` が、未 commit 変更も初期化済み submodule も無いことを確認し、`--force` なしで削除できている（lock した Claude Code のセッションが生きている場合も保持する）。どちらか一方でも満たさない場合、または掃除自体が失敗した場合は worktree / branch を削除せず `failed` で保全する（fail-safe。次回ランの Recover が再判断する。旧 worktree の掃除と状態遷移を戻り値で確認できなければ先へ進まない）。detached worktree の付け直しなどの詳細: skill-details.md「Step 2 回復（全文）」・[references/recovery/state-verify.md](references/recovery/state-verify.md)。
 
 ### Step 3: イシューごとに実装計画を立案する（Plan）
 
@@ -257,7 +257,7 @@ Implement 完了後・push 前に、worktree 隔離で独立 Review エージェ
 - `git diff origin/<base-branch>...HEAD` でローカル diff を確認する（3 点ドットのため比較点は分岐点に固定される）。fetch に失敗した場合・fetch 後も解決できない場合はレビューを実施せず `state: "blocked"` / `highestSeverity: "none"` で fail-closed 終端する（`needs-fix` / `critical` は使わない。無関係な修正試行で修正予算を消費させないため）
 - **Low（要改善）含む指摘が 1 件でも `needs-fix`**。指摘なしなら `ok`
 
-`ok` なら push + PR 作成（Step 5.5）を経て Merge へ進む。`needs-fix` なら fix エージェントで**ローカルに再コミット**し再レビューする（push しない）。**Review は最大 3 回**で（読了トークン `promptToken` の欠落〔不一致は除く〕は failed にせず同じラウンドを 1 回だけ呼び直す。回数に数えず 1 issue で 1 回まで）、最終回の `needs-fix` では fix を行わず収束失敗とする（fix は実質最大 2 回）。3 回で収束しない場合は**push も PR 作成も行わず** `blocked` として記録して次へ進み、残置 worktree・branch・最終指摘をレポートへ集約する（再実行は Recover → 通常 Implement から。[report-format.md](references/report-format.md)・[recovery.md](references/recovery.md)）。
+`ok` なら push + PR 作成（Step 5.5）を経て Merge へ進む。`needs-fix` なら fix エージェントで**ローカルに再コミット**し再レビューする（push しない）。**Review は最大 3 回**で（読了トークン `promptToken` の欠落〔不一致は除く〕は failed にせず同じラウンドを 1 回だけ呼び直す。回数に数えず 1 issue で 1 回まで）、最終回の `needs-fix` では fix を行わず収束失敗とする（fix は実質最大 2 回）。3 回で収束しない場合は**push も PR 作成も行わず** `blocked` として記録して次へ進み、残置 worktree・branch・最終指摘をレポートへ集約する（再実行は Recover → 通常 Implement から。[report-format.md](references/report-format.md)・[recovery/resume-flow.md](references/recovery/resume-flow.md)）。
 
 Review / Merge の fix は `fixCount`（上限 `args.maxFixes`。既定 6）を共有する。base とのコンフリクト解消は `fixCount` を消費せず、独立予算 `baseMergeCount`（上限 `maxBaseMerges`。既定 3）で管理する。
 
@@ -301,7 +301,7 @@ EOF
 
 **merge 前の追加ゲート**（観測は `observe-pr.sh --mode …` の封筒をホストが照合する）: opt-in テスト記録ゲート（pass マーカー行を現在の headRefOid に束縛して確認。不足は `blocked`）・方針パスのゲート（`policy-paths`。`fixCount > 0` の PR で `.github/workflows/`・`.github/actions/`・`CODEOWNERS` の変更が計画の許可に無ければ `blocked`。観測できなければ飛ばさず `blocked`）・同じ行への指摘の連鎖ゲート（`fix-overlap`。連続 2 回で fix を止めて `blocked`）・新規追加ファイルの衝突ゲート（`added-files`。観測の失敗は飛ばして進む）。詳細: skill-details.md「Step 6 追加ゲート」。
 
-**クライアント側の自動マージは opt-in ランでのみ実行する**（automerge-design.md の「クライアント側自動マージの設計」節）: `autoMerge: true` + `externalChecks` 確定のランでは、monitor の `ready` 後に merge-exec が `scripts/merge-gate.sh` で HEAD sha を取得・固定して全条件（checks・未解決スレッド数・外部チェック起動・G0）を独立再検証し、`gh pr merge --squash --delete-branch --match-head-commit <自己取得 sha>` を実行する。さらに merge-verify の独立確認（`state=MERGED` + sha の完全一致）を通ったときだけ `merged` 終端する。**monitor の出力（`ready` / `headSha`）はマージ経路の入力に使われない。** G0 を確認できないリポジトリは `server-enforcement-missing`（classic のみは `classic-unsupported`）で `blocked` 終端する。opt-out（既定）・`externalChecks` 未確定・context 未宣言のランは新規マージを行わず、PR をマージ可能状態のまま `blocked`（quality）+ `pr` 保持で終端し、merge-exec は `gh pr merge` を含まない回復専用経路（recoveryOnly）に固定される。マージ済み PR のクローズ回復（already-merged）は両モードで通る。
+**クライアント側の自動マージは opt-in ランでのみ実行する**（references/automerge-design/delegation-and-client-design.md・references/automerge-design/g0-gate.md の「クライアント側自動マージの設計」節）: `autoMerge: true` + `externalChecks` 確定のランでは、monitor の `ready` 後に merge-exec が `scripts/merge-gate.sh` で HEAD sha を取得・固定して全条件（checks・未解決スレッド数・外部チェック起動・G0）を独立再検証し、`gh pr merge --squash --delete-branch --match-head-commit <自己取得 sha>` を実行する。さらに merge-verify の独立確認（`state=MERGED` + sha の完全一致）を通ったときだけ `merged` 終端する。**monitor の出力（`ready` / `headSha`）はマージ経路の入力に使われない。** G0 を確認できないリポジトリは `server-enforcement-missing`（classic のみは `classic-unsupported`）で `blocked` 終端する。opt-out（既定）・`externalChecks` 未確定・context 未宣言のランは新規マージを行わず、PR をマージ可能状態のまま `blocked`（quality）+ `pr` 保持で終端し、merge-exec は `gh pr merge` を含まない回復専用経路（recoveryOnly）に固定される。マージ済み PR のクローズ回復（already-merged）は両モードで通る。
 
 **採らない方式**: hook で grant を発行して許可する方式は、monitor が未信頼本文を読みつつ merge-exec と同じ gh 認証を共有し grant を自作できる（grant 偽造）ため承認境界を作れず採らない。merge-guard hook は deny 専用（best-effort）で、**実際にマージを止めるのは opt-out 既定の fail-closed とサーバー側 branch protection**。opt-in ランでも G0 が同条件を実測確認できない限りマージしない。詳細: skill-details.md「Step 6 クライアント側自動マージの契約と採らない方式」。
 
@@ -332,9 +332,9 @@ gh pr merge <pr-number> --squash --delete-branch --match-head-commit <検証し�
 
 **修正上限（`maxFixes`）到達時:** 分類 `fix-budget-exhausted`。`blocked` へ落ちる際、未解決スレッドが実在する `unresolved-comments` は `quality`（monitoring 再開対象）、`needs-fix`（CI 失敗等）は予算切れで `unrecoverable`（`failed` 終端・再開対象外）。base 取り込み上限到達は人間が解消し得るため `quality`。
 
-**StructuredOutput 未返却時:** Merge ループ内（PR が既に存在する）のエージェントが StructuredOutput を返さず終了した場合は、重複 PR を作らないよう `failed` ではなく `blocked`（次回 monitoring 再開）に分類する（monitor だけ 1 回即時再試行〔`gh run rerun`・レビュー起動のコメント投稿等の書き込みを禁止した観測専用の指示付き〕。書き込みを伴う fix は再試行しない。halt 防御は弱めない。[recovery.md](references/recovery.md)「StructuredOutput 未返却時の fail-safe」節）。
+**StructuredOutput 未返却時:** Merge ループ内（PR が既に存在する）のエージェントが StructuredOutput を返さず終了した場合は、重複 PR を作らないよう `failed` ではなく `blocked`（次回 monitoring 再開）に分類する（monitor だけ 1 回即時再試行〔`gh run rerun`・レビュー起動のコメント投稿等の書き込みを禁止した観測専用の指示付き〕。書き込みを伴う fix は再試行しない。halt 防御は弱めない。[recovery/resume-flow.md](references/recovery/resume-flow.md)「StructuredOutput 未返却時の fail-safe」節）。
 
-**強制スレッド再走査の救済ラウンド:** merge-exec が件数だけの `unresolved-threads` を返し内容の一覧が無いとき、fix を起動せず `forceThreadRescan` で次ラウンドの monitor に再走査を指示する。監視予算が尽きていても**実行全体で 1 回だけ**枠を延長する（[automerge-design.md](references/automerge-design.md)「救済ラウンドの終端分類」節）。
+**強制スレッド再走査の救済ラウンド:** merge-exec が件数だけの `unresolved-threads` を返し内容の一覧が無いとき、fix を起動せず `forceThreadRescan` で次ラウンドの monitor に再走査を指示する。監視予算が尽きていても**実行全体で 1 回だけ**枠を延長する（[automerge-design/rescue-and-stranded.md](references/automerge-design/rescue-and-stranded.md)「救済ラウンドの終端分類」節）。
 
 **対象外と記録したスレッドだけが残った場合（対象外コメント）:** 未解決スレッドの threadId がすべて対象外として記録済みなら fix を起動せず `blocked`（`out-of-scope-threads`）で止める（記録は fix の自己申告なので止める向きにだけ使う。P0/P1・セキュリティを対象外にしない方針は不変）。詳細: skill-details.md「Step 6 対象外コメントの扱い」。
 
@@ -376,7 +376,7 @@ open のサブイシューが残っている場合、または受入基準が未
 
 詳細: [references/verification.md](references/verification.md)
 
-テストの流し方と、検査が弱くなっていないことを変異で確かめる実行器 `dev/implement-issue-tree/tests/tools/mutate.mjs` の使い方: [references/testing.md](references/testing.md)
+テストの流し方と、検査が弱くなっていないことを変異で確かめる実行器 `dev/implement-issue-tree/tests/tools/mutate.mjs` の使い方: [references/testing/run-and-mutation.md](references/testing/run-and-mutation.md)
 
 ## よくある失敗
 
@@ -392,10 +392,10 @@ open のサブイシューが残っている場合、または受入基準が未
 | P0/P1 相当・セキュリティ指摘を対象外扱いにする | 単独で対象外と判定して記録のみで済ませない。修正するか、承認を得るまで `blocked` |
 | 全チェックが pass に見えるので CI 起因を除外し、PR の差分を疑い続ける | 同名 check-run の重複件数を実測する（Step 6 の該当分岐）。cancel された run の残存 check が BLOCKED の原因になり得る |
 | (A) の出力を検証せず `0` を「重複なし」と読む | 取得失敗・空出力・形式不一致は `UNDETERMINED`。CI 由来を除外せず `blocked`（quality）に倒す |
-| opt-in テスト記録不足で `blocked` のまま再実行を繰り返す | `optinFixState` の非 pass 由来の不合格（latch）は設計上の fail-closed で自動解除しない。解消は (a) 宣言テストが pass する新しいコミットを push する、または (b) 人間が確認して手動マージし同じ args で再実行する。`optinFixState` を削除・改変して迂回する手順は無い。PR 本文だけが原因なら [references/recovery.md](references/recovery.md) の手順 |
+| opt-in テスト記録不足で `blocked` のまま再実行を繰り返す | `optinFixState` の非 pass 由来の不合格（latch）は設計上の fail-closed で自動解除しない。解消は (a) 宣言テストが pass する新しいコミットを push する、または (b) 人間が確認して手動マージし同じ args で再実行する。`optinFixState` を削除・改変して迂回する手順は無い。PR 本文だけが原因なら [references/recovery/optin-and-tree-fetch.md](references/recovery/optin-and-tree-fetch.md) の手順 |
 | 重複の bad を一部の conclusion に限定する / `neutral`・`skipped` を bad とする | `success`・`neutral`・`skipped` 以外は正常扱いしない。pending は別枠 `pend` で検知して待機する |
 | 差分と無関係なテスト失敗を確認せず flaky と決めつけて rerun する | main での同ジョブ green と差分スコープの 2 点を実測してから rerun する（下の運用ガード） |
-| ツリー取得の停止で `nodes: []` を見て、取得エージェントが空で返したと判断する | `pages >= 2` の取得では `nodes: []` が正しい。ジャーナルで封筒の欄名を確かめる（[references/recovery.md](references/recovery.md)「ツリー取得で止まったときの切り分け」節） |
+| ツリー取得の停止で `nodes: []` を見て、取得エージェントが空で返したと判断する | `pages >= 2` の取得では `nodes: []` が正しい。ジャーナルで封筒の欄名を確かめる（[references/recovery/optin-and-tree-fetch.md](references/recovery/optin-and-tree-fetch.md)「ツリー取得で止まったときの切り分け」節） |
 
 各行の全文: skill-details.md「よくある失敗（全文）」。
 
@@ -433,8 +433,8 @@ open のサブイシューが残っている場合、または受入基準が未
 
 ## 注意事項
 
-- **ユーザー承認なしで PR 作成まで自動実行する**ため、事前に親イシュー番号・ブランチ・並列度を慎重に確認する。**クライアント側の自動マージは `autoMerge: true` + `externalChecks` 確定の opt-in ランでのみ実行される**（ユーザーの都度承認なしに squash merge まで進む。automerge-design.md の残存リスク — 特に非 author 承認を必須としない branch protection 構成では人間の追加承認なしにマージが成立すること — を理解のうえ行う）。opt-out（既定）では `blocked` で停止し、マージは人間かサーバー側 auto-merge workflow + branch protection に委ねる。**merge-guard hook と autoMerge opt-in は併用できない**（hook 導入リポでは subagent の `gh pr merge` が deny される）。運用は (a) `autoMerge: true` なら hook を導入せずサーバー側 branch protection（第三者=非 author 承認必須・dismiss stale・通常/force push 禁止・required checks）のみで強制する、(b) hook を導入するなら既定 `autoMerge: false` のまま人間またはサーバー側 workflow がマージする、のいずれか
-- `parallel` は 1〜8 の整数のみ有効（範囲外は既定の 3）。並列度を上げるほど API レート制限・CI キューが逼迫する。大規模ツリー（数百件）はサブ親単位で分けて実行する（1 ワークフローのエージェント上限は 1,000。references/agent-call-budget.md）。並行ランは同じトークンの API 上限を分け合う（返却値 `apiRate`・references/api-rate-limit.md）。着手前に `dryRun: true` で件数を確認できる
+- **ユーザー承認なしで PR 作成まで自動実行する**ため、事前に親イシュー番号・ブランチ・並列度を慎重に確認する。**クライアント側の自動マージは `autoMerge: true` + `externalChecks` 確定の opt-in ランでのみ実行される**（ユーザーの都度承認なしに squash merge まで進む。references/automerge-design/g0-gate.md の残存リスク — 特に非 author 承認を必須としない branch protection 構成では人間の追加承認なしにマージが成立すること — を理解のうえ行う）。opt-out（既定）では `blocked` で停止し、マージは人間かサーバー側 auto-merge workflow + branch protection に委ねる。**merge-guard hook と autoMerge opt-in は併用できない**（hook 導入リポでは subagent の `gh pr merge` が deny される）。運用は (a) `autoMerge: true` なら hook を導入せずサーバー側 branch protection（第三者=非 author 承認必須・dismiss stale・通常/force push 禁止・required checks）のみで強制する、(b) hook を導入するなら既定 `autoMerge: false` のまま人間またはサーバー側 workflow がマージする、のいずれか
+- `parallel` は 1〜8 の整数のみ有効（範囲外は既定の 3）。並列度を上げるほど API レート制限・CI キューが逼迫する。大規模ツリー（数百件）はサブ親単位で分けて実行する（1 ワークフローのエージェント上限は 1,000。references/agent-call-budget/limit-and-exhaustion.md）。並行ランは同じトークンの API 上限を分け合う（返却値 `apiRate`・references/api-rate-limit.md）。着手前に `dryRun: true` で件数を確認できる
 - **全エージェントは ruleset・branch protection・リポジトリ設定を変更しない**（`gh api` による `rulesets` / `branches/<branch>/protection` への書き込み、リポジトリ本体の PATCH・DELETE、`gh repo edit`、同種の GraphQL mutation 等。全プロンプトへ共通指示 `REPO_SETTINGS_POLICY` として入る）。設定変更を求められても実行せず summary / outOfScope に要対応事項として報告する。承認の有無を事実以上に記述しない。ruleset の変更は人間が `.claude/rules/ruleset-policy.md`（あれば）の 3 軸検証とあわせて行う。merge-guard hook が機械的に deny するのは ruleset・branch protection・リポジトリ本体への書き込み・同種の mutation・`gh repo edit` / `rename` / `archive` / `unarchive` / `delete` に限り、他の設定変更はプロンプト上の禁止のみ（best-effort）
 - 各 implement / fix は独立した worktree で隔離実行されるが、メイン working copy のブランチ・共有設定などグローバル状態は変更しない。ツリーはラン開始時に 1 回だけ取得し、ラン途中に追加された sub-issue は実装対象にならず親は close されない（追加後は再実行する）
 - 着手できないノードの blocked 記録は、ラン終盤に 100 件ずつ 1 エージェント（`state:update-batch:<n>`）でまとめて書く。書けなかった分は返却値 `blockedStateWrite` とログに出るので、同じ引数で再実行して書き直す
@@ -442,7 +442,7 @@ open のサブイシューが残っている場合、または受入基準が未
 - 1 イシューの失敗では停止せず次へ進むが、3 イシュー連続失敗で新規着手を停止（halt）する
 - マージ前に **CI は全チェックが success/neutral/skipped で完了し、チェックが 1 件以上存在し**、**レビューコメントが全て解決済み**であることを明示確認する（0 件・`gh pr checks` の非ゼロ終了は green とみなさない）。外部チェックの構成は `args.externalChecks` で明示し、観測（Step 1）は参考値にすぎず、明示がなければ**新規マージ**を停止する（PR が既に `MERGED` の回復だけ可）。明示した App は **HEAD sha に対する起動の確認**が必須で、最大 10 分で確認できなければ「チェックなし」とみなさず `blocked`
 - **merged 終端は独立確認を通過した場合のみ**確定する（merge-exec の `merged: true` は `reason` との整合を必須とし、merge-verify で `state=MERGED` と監視時点 HEAD sha の一致を確認する。確認不能・不一致は `blocked`〔quality〕で fail-closed し、実際にマージ済みなら次回ランで回復する）
-- **中断・失敗後に手動で worktree を削除する必要はない**。再実行時に Recover phase が継続か破棄に振り分け、削除は WIP 退避の完了を検証できた場合のみ実行される（検証できなければ保全して `failed`。データ損失より停滞を選ぶ）。review / pr-create の使い捨て worktree は、本ランで新規にマージしたイシューの分だけ merged 確定時に照合つきで削除を試みる。消えなかったものはラン終了時のログを見て手動で掃除する（`references/recovery.md`）
+- **中断・失敗後に手動で worktree を削除する必要はない**。再実行時に Recover phase が継続か破棄に振り分け、削除は WIP 退避の完了を検証できた場合のみ実行される（検証できなければ保全して `failed`。データ損失より停滞を選ぶ）。review / pr-create の使い捨て worktree は、本ランで新規にマージしたイシューの分だけ merged 確定時に照合つきで削除を試みる。消えなかったものはラン終了時のログを見て手動で掃除する（`references/recovery/worktree-sweep-recover.md`）
 - 各エージェントはメイン worktree（リポジトリルート）とカレントディレクトリへファイルを作らない（例外はホスト指定の状態ファイルとその `mktemp` 一時ファイルのみ）。一時ファイルは `mktemp` の絶対パス、または scratchpad 内に `mktemp -d` で作った自分専用ディレクトリに置き、削除は自作物だけに限る。ラン開始時・終了時の未追跡ファイルの検査で新規出現があれば `mainWorktreeUntracked` とログで警告する（**自動削除はしない**）
 - **ラン中のエージェントは main セッションと scratchpad を共有する**。ラン間で使うファイル（作業契約・ゲート用スクリプト・待機用スクリプト等）は scratchpad に置かず、`~/.cache/<名前>/` など scratchpad の外に置いてエージェントへそのパスを渡す
 - 隔離 worktree を持たないエージェント（計画・監視・マージ・状態書込み等）はメイン worktree で動くため、`git checkout` / `switch` / `reset` / `merge` / `rebase` / `stash` / `pull` / `commit` / `clean` 等でメイン worktree の HEAD・インデックス・作業ツリーを変更しない（`origin/<base>` の内容は `git show` / `git diff` / `git ls-tree` / `git log` で読む）。HEAD に変化があれば `mainWorktreeHead` とログで警告する（**自動では戻さない**）。merge-guard hook 導入リポでは subagent の `git pull` も拒否される（best-effort）

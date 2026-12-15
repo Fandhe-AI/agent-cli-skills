@@ -23,7 +23,7 @@
   2. **pass 以外（fail + not-run）は正規化後の本文への部分一致（`grep -cF`。1 行につき 1 件）で数える**。マーカーの末尾 ` -->` と前の `<sha> fail ` が境界になるので、`make e2e` の検索は `make e2e-x -->` にも `xmake e2e` にも当たらない。`LC_ALL=C` で空白を削れない全角空白・NBSP・U+2028 が付いた fail / not-run 行も数える（行全体一致にすると fail-open になる）。行の途中に埋め込まれたマーカーも数える（止める側にだけ厳しくなる）。人が読む形の行（`- opt-in テスト結果: … => fail`）はマーカーの接頭辞を含まないので数えない。
   3. **pass は行全体の一致**。先頭に NBSP などの削られない空白が付いた pass 行は数えない（pass が減る = 厳しい側。人手の復旧編集でそうした空白が入ると pass 0 件で `blocked` になり、行頭の空白を ASCII にするか削れば解ける）。
   4. `outcome === 'observed'` を必須にする（`err` が 0 でも `outcome` が `error` / `pending` なら採らず skip）。本文はコマンド置換の変数で受けるので NUL と末尾の改行が落ちるが、マーカー行は 1 行の ASCII なので件数に影響しない。正規化のパイプ（`tr | sed`）と件数のパイプ（`printf | grep -c`）は各段の終了コードを見て、0 以外（`grep` は 0 と 1 だけが正常）があれば `err:1` にする（途中の失敗を 0 件へ畳まない）。
-  5. 観測失敗の取り直しは 1 回（haiku → sonnet）。合格の観測には 2 回目の観測（`optin-record-reverify:#N`。sonnet → sonnet。Issue #804）が加わる。不合格・観測失敗のときは 2 回目を起動しない。予算の消費は `agent-call-budget.md`。
+  5. 観測失敗の取り直しは 1 回（haiku → sonnet）。合格の観測には 2 回目の観測（`optin-record-reverify:#N`。sonnet → sonnet。Issue #804）が加わる。不合格・観測失敗のときは 2 回目を起動しない。予算の消費は `agent-call-budget/counting-and-stop.md`。
 - **防がないもの**: 観測エージェント自身の捏造は、1 回の観測の照合では検出できない（封筒の sha256 に鍵は無く nonce もプロンプトにあるため）。Issue #804 から、合格は独立な 2 回目の観測との一致を要求するので、片方だけの捏造は不一致で `blocked` になる。2 回とも同じ値を捏造した場合だけが残る。それでも通った偽の「pass 1 件」を受け止めるのは、post-push fix の実測との AND（`combineOptinRecordGate`）・merge-exec の再検証・サーバー側の強制だが、`combineOptinRecordGate` が働くのは post-push fix の実測があるとき（fix を経た PR）だけである。fix をしていない PR では AND の相手がいないので、偽の pass はこのゲートでは受け止められず、merge-exec の再検証とサーバー側の強制（G0）に任せる。旧版の自己申告（照合なし）より下がらず、転記の誤りは検出できる、という水準である
 
 ## 方針パスのゲート（`observe-pr.sh --mode policy-paths`。Issue #760）

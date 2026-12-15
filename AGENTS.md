@@ -94,7 +94,7 @@ Fandhe-AI/actions の reusable workflow を `@latest` で呼び出す wrapper）
   `sanitizeSha`（40 桁 hex）・`compareStatus` の enum・`sanitizeRepoRelPath` 通過済み
   path のみで自由文は一切通さず、**比較・許可判定はホストの決定的コード**
   （`applyResolveProofObservation` / `computePermittedNoPushResolveIds`。詳細は
-  `skills/implement-issue-tree/references/automerge-design.md`「resolve 前提のホスト側
+  `skills/implement-issue-tree/references/automerge-design/resolve-proof.md`「resolve 前提のホスト側
   決定的照合」）が行う設計とした。
   **(b) 経路の現状（2026-08-21・#430 codex-review P0 再指摘・PR #433 で対応）**:
   上記の緩和策は「値の形式」しか検証できず「値の真偽」は検証できない。ホスト

@@ -2,7 +2,7 @@
 
 ## base 側の失敗のゲート（`observe-pr.sh --mode failed-checks` / `--mode base-checks`）
 
-monitor が needs-fix で失敗したチェックを申告したときだけ、fix の直前に専用の転記エージェント（`merge:failed-checks:#N`）が固定コマンドを実行し、ホストが封筒の nonce・入力のハッシュ（他のモードと同じ 9 行）・sha256 を照合して `classifyFailedChecks` で分類する。止める根拠は、PR の HEAD で不合格のチェックが base の最新コミットでも不合格（結論 3）であることだけで、同じ名前の PR が複数あることではない（判定と控えは `automerge-design.md` の「base 側の失敗のゲート」）。控えている名前の解除の再観測とラン開始時の確認は別の転記エージェント（`base-red:recheck:#N`・`--mode base-checks --all-names`）が行い、`classifyBaseChecks` で分類する。
+monitor が needs-fix で失敗したチェックを申告したときだけ、fix の直前に専用の転記エージェント（`merge:failed-checks:#N`）が固定コマンドを実行し、ホストが封筒の nonce・入力のハッシュ（他のモードと同じ 9 行）・sha256 を照合して `classifyFailedChecks` で分類する。止める根拠は、PR の HEAD で不合格のチェックが base の最新コミットでも不合格（結論 3）であることだけで、同じ名前の PR が複数あることではない（判定と控えは `automerge-design/rescue-and-stranded.md` の「base 側の失敗のゲート」）。控えている名前の解除の再観測とラン開始時の確認は別の転記エージェント（`base-red:recheck:#N`・`--mode base-checks --all-names`）が行い、`classifyBaseChecks` で分類する。
 
 - **観測（failed-checks）**: `gh pr view` で HEAD を固定し、check-run（`--paginate`）と commit status（`--paginate`）を `checks --until settled` と同じ関数（`fetch_latest_checks`）で読み、同じ分類の定義（`CHECKS_CLASSIFY_DEFS`）で不合格のものの名前を集める。取得・解析の失敗は `err:1`（「不合格 0 件」に畳まない）。`--wait` は取らない。`--base` が必須で、`names` が空でなければ base の最新コミットのチェックを GraphQL 1 クエリ（ページング。50 ページまで。ページをまたいだ oid の変化は取得失敗）で読み、名前ごとの結論を `baseVerdict` に出す。base の取得失敗はスクリプトの失敗（`err`）にせず `baseErr:1`・`baseSha:""`・全部 0 の `baseVerdict` で返す（PR 側の名前は使えるため）
 - **観測（base-checks）**: `--base` と `--all-names` を取り、名前は引数で受け取らない（`--all-names` なし・`--check`・他のモードでの `--all-names` は exit 2）。base の最新コミットのチェックを全ページ読み（50 ページまで。ページをまたいだ oid の変化は取得失敗）、ある名前すべての結論を返す。入力のハッシュには固定の 1 行 `all-names` を足し、ホストが同じ定義で再計算して照合する。取得失敗と、重複なしの名前の総数（許可外の名前を含む）が 1000 を超える base は `err:1`（names・verdict は空。切り詰めて返さない）で、ホストはゲートの再観測を飛ばす（控えは変えない）
@@ -43,7 +43,7 @@ monitor の CI 完了待ち（旧 `gh pr checks --watch`）を、第 2 弾の `o
 - **回数の上限はスクリプトが強制する**: `--attempt` は 1 以上 30 以下で、範囲外は exit 2（封筒なし）。既定値は `observe-pr.sh` の `env_int "${OBSERVE_PR_MAX_ATTEMPTS:-}" 30 40 1`（環境変数での引き上げは 40 まで）で、ホストの定数 `OBSERVE_CHECKS_SETTLE_MAX_ATTEMPTS`（プロンプトの「最大 30 回」）と一致することをテストが固定する。プロンプトは回数を書くだけで、書き換えても通らない。
 - **既知の限界（第 2 弾と同じ）**: `--attempt` を進めずに同じコマンドを繰り返すこと、`--attempt 1` から何度でも始め直すことはスクリプトからは止められない（プロンプトの指示だけで強制される）。flaky の rerun（手順 3c の 1 回だけ）の後は `--attempt 1` から再監視する。
 - 通常の `checks --wait`（手順 3e の「総数が 1 件以上になるまで」）の上限は従来どおり 7 回（およそ 10 分）で変えていない。
-- `args.coveredChecks` の宣言があるランでは、手順 3 のコマンドに `--covered '<宣言>'` を足し、成立した gate が代表する check-run（`needs` の外で gate が結果を読む local LLM レビュー等）を合格・未完了・不合格のどれにも数えない。gate が未完了・失敗なら除かない。除外は重複を畳む前のスナップショット全件に当てる。依存ファイルの oid は照合しない（PR が依存ファイルを変えていても除く）。除外は助言的な観測の中だけで、`autoMerge: true` のランのマージ可否は `merge-gate.sh` の G0（`.github` と `pinPaths` の oid の照合を含む）と checks 段が自分で判定し直す。既定のランは merge-gate を通らないため、PR が依存ファイルを変えた場合も monitor の除外のままマージ可能状態で止まり得る（人がマージする前に確かめる。args-reference.md の `coveredChecks` 節）。手順 2・3e の `checks`（`applyChecksObservation` が照合する封筒）には渡さない。
+- `args.coveredChecks` の宣言があるランでは、手順 3 のコマンドに `--covered '<宣言>'` を足し、成立した gate が代表する check-run（`needs` の外で gate が結果を読む local LLM レビュー等）を合格・未完了・不合格のどれにも数えない。gate が未完了・失敗なら除かない。除外は重複を畳む前のスナップショット全件に当てる。依存ファイルの oid は照合しない（PR が依存ファイルを変えていても除く）。除外は助言的な観測の中だけで、`autoMerge: true` のランのマージ可否は `merge-gate.sh` の G0（`.github` と `pinPaths` の oid の照合を含む）と checks 段が自分で判定し直す。既定のランは merge-gate を通らないため、PR が依存ファイルを変えた場合も monitor の除外のままマージ可能状態で止まり得る（人がマージする前に確かめる。`args-reference/covered-checks.md` の `coveredChecks` 節）。手順 2・3e の `checks`（`applyChecksObservation` が照合する封筒）には渡さない。
 
 ### 手順 3 で変えた点（`--watch` 時代との差）
 

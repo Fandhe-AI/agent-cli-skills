@@ -530,7 +530,7 @@ test("駆動部: conflicting 分岐は expectedRepo === '' を baseMergePrompt �
 
 // ---------------------------------------------------------------------------
 // PR #443 codex P1（thread: baseMergePrompt のコンフリクト検出が commitFailed → failed 終端に
-// 直結し、SKILL.md / automerge-design.md の「コンフリクトは検証権限を持つ fix/implement 経路へ
+// 直結し、SKILL.md / automerge-design/branch-protection-strict.md の「コンフリクトは検証権限を持つ fix/implement 経路へ
 // 委譲」という遷移が実装されていない問題）の回帰。分岐 (b) のコンフリクトは conflict: true を
 // 伴う commitFailed として返り、ホストは failMergeTerminal せず lastState = 'needs-fix' へ
 // 委譲する（fixPrompt の push 前 base 最新化ゲートが解消・検証・push を担う）。conflict を
