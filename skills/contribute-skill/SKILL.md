@@ -328,7 +328,7 @@ Draft PR を作成する場合は `--draft` を付けます（デフォルトは
 一部は要約。根拠と限界を含む全文は `references/safety-notes.md`。
 
 - **SKILL_NAME は kebab-case のみ許可**：`..` のような値によるパストラバーサルを防ぐため、空判定の直後・パス解決の前に `^[a-z][a-z0-9-]+$` で検証する（OWASP A03 / A01）
-- **`skills/`・`.agents/skills/`・`.claude/skills/` の複数に実体が存在する場合は中止**：環境変数 silently に `skills/` を優先せず、`LOCAL_SKILL_DIR`（3 パスのみ受理・経路の全要素が symlink でないこと。任意パス指定によるパストラバーサルを防ぐ）で改修対象の指定を求める。Step 5 は `SKILL_DIR` 基準で本スキル自身のスクリプトを起動し、作業ディレクトリの 3 レイアウト探索と環境変数 `CONTRIBUTE_SKILL_DIR` は使わない
+- **`skills/`・`.agents/skills/`・`.claude/skills/` の複数に実体が存在する場合は中止**：silently に `skills/` を優先せず、環境変数 `LOCAL_SKILL_DIR`（3 パスのみ受理・経路の全要素が symlink でないこと。任意パス指定によるパストラバーサルを防ぐ）で改修対象の指定を求める。Step 5 は `SKILL_DIR` 基準で本スキル自身のスクリプトを起動し、作業ディレクトリの 3 レイアウト探索と環境変数 `CONTRIBUTE_SKILL_DIR` は使わない
 - **source が Fandhe-AI org 以外の場合は中止**：前方一致ではなく、正規化（`.git` 除去等）後の `OWNER/REPO` が `^Fandhe-AI/[A-Za-z0-9._-]+$` に完全一致するかで判定し、意図しない外部リポジトリへの push を防ぐ
 - **lock 不在・未登録・`source` 欠落・lock 解析失敗は fail-closed**：clone 前に中止する（照合を省略して続行しない）。新規スキルの初回貢献は本スキルの対象外
 - **セキュリティ問題が見つかった場合は中止**：修正後に再実行
