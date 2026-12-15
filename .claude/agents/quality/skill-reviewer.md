@@ -216,4 +216,4 @@ Grep: pattern="^name:|^model:|^description:" filePattern="skills/*/SKILL.md"
 
 - `.claude/rules/skill-authoring.md`（存在する場合、最優先の判定基準）
 - `.claude/rules/tool-neutral-skills.md`（存在する場合、観点 H の判定基準）
-- `.claude/rules/dotclaude-via-temp.md`（`.claude/` 操作手順）
+- `.claude/rules/description-style.md`（description の判定基準）

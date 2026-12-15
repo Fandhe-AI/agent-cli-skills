@@ -18,10 +18,6 @@ tools:
 
 読み取りのみ: `skills/*/SKILL.md`、`.claude/agents/**/*.md`、`.claude/rules/*.md`、`.claude/skills/`（Glob のみ）、`CLAUDE.md`。
 
-## 遵守する規約
-
-- `.claude/rules/dotclaude-via-temp.md` — `.claude/` への直接書き込み禁止（読み取りのみなので発生しない）
-
 ## 手順
 
 ### Step 1: スキルと Agent の列挙
