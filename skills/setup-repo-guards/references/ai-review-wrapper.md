@@ -22,9 +22,9 @@ SKILL.md の Step 1 から参照する。wrapper の取得元・構造検査の�
   レビューが動かない状態になっている。Fandhe-AI/actions の `ai-review/README.md`「codex-review からの移行」の
   手順（入力名の対応表・required check 名の差し替え順序）に従って置き換える
 - 既存の `ai-review.yml` が単一 provider 形式（`ai-review.yml@latest` を呼び `with:` に `provider` を書く形）の場合は、
-  そのままでは `ai-review / ai-review-gate` が報告されず、下記「検証」の構造検査にも合格しない。Fandhe-AI/actions の `ai-review/README.md`「複数モデルでの同時レビュー」に従って
+  そのままでは `ai-review / ai-review-gate` が報告されず、SKILL.md の Step 1 の構造検査（`verify-ai-review-wrapper.sh`）にも合格しない。Fandhe-AI/actions の `ai-review/README.md`「複数モデルでの同時レビュー」に従って
   multi 形式へ置き換え、必須チェックを `ai-review / ai-review-gate` へ差し替える（チェック名が変わるため、
-  Step 4「チェック名が変わる PR をマージするとき」の順序に従う）
+  SKILL.md の Step 4.3「チェック名が変わる PR をマージするとき」（詳細は `ruleset-apply.md`）の順序に従う）
 
 一括適用では、`latest` の commit SHA 解決・テンプレートの取得と構造検査は run の最初に 1 回だけ行い、
 全リポジトリで同じ SHA とファイルを使う（取得元が同じため。リポジトリごとに繰り返さない）。
@@ -104,4 +104,4 @@ wrapper は複数モデルのテンプレート（`ai-review/templates/ai-review
 - `collaborators-only`（write 未満の actor のイベントでは `preflight` を失敗させる）は既定の `true` のまま使う
 - 資格情報が使えない間は provider の review ジョブが `skipped` または失敗になる。`ai-review-gate` は fail-closed で
   失敗するが、原因は provider ごとのジョブにしか出ない。導入 PR では必ずジョブ単位で各 provider の `review` が
-  実行されたことを確認する（下記「検証」）
+  実行されたことを確認する（SKILL.md「検証」と `verification.md` の Step 1）

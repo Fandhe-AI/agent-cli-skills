@@ -111,6 +111,6 @@ REPOS_EOF_7f3a9c
   `null` のときは `gh api "repos/${repo}" --jq '.permissions.admin'` で補い、`true` と確かめられなければ中止して報告する（通過に倒さない）（ruleset の作成・更新には admin 権限が必要で、
   archived は読み取り専用で変更できないため。満たさなければ後続 Step が必ず失敗する）
 - `status` が `ok` 以外（`unknown` / `limit`）の行は判定不能として中止する。部分エラー・打ち切り・null・HTTP 失敗は
-  `unknown` に倒れる設計で、通過に倒さない。`limit` は REST・GraphQL の残量不足で、下の「一括適用の前の残量ゲート」に従う
+  `unknown` に倒れる設計で、通過に倒さない。`limit` は REST・GraphQL の残量不足で、SKILL.md「一括適用の前の残量ゲート」（`bulk-rate-gate.md`）に従う
 - 以降の Step で使う `repo` / `visibility` は、この検証を通った値だけにする。
   検証に失敗した場合は `gh` を含むコマンドを一切実行せず中止し、理由を報告する

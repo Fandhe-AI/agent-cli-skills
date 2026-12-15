@@ -91,7 +91,7 @@ REPOS_EOF_7f3a9c
 | `status` | `ok` / `unknown` / `limit` | `ok` 以外は判定不能。green と扱わず、理由（`reason`）を報告する |
 | `rulesets` | 全 ruleset の `id`・`name`・`target`・`enforcement`・`source` | 旧 `GET rulesets` の一覧に相当 |
 | `merge` | `allow_squash_merge` 等 5 項目 | 旧 `GET repos/{repo}` のマージ設定に相当 |
-| `sweep` | branch target の Repository ruleset ごとに `name`・`enforcement`・`bypass`・`strict`・`total`・`unbound` | 手順 A の出力と同じ。`strict` は false、`bypass` は 0、`unbound` は空かつ `total >= 1` が green |
+| `sweep` | branch target の Repository ruleset ごとに `name`・`enforcement`・`bypass`・`strict`・`total`・`unbound` | 下の org-ruleset の REST と同じ項目（strict・bypass・unbound）。`strict` は false、`bypass` は 0、`unbound` は空かつ `total >= 1` が green |
 | `rest_fallback` | `org-ruleset`（組織 ruleset）・`unknown-source` | `org-ruleset` は下の REST（完全なコマンド）で読む。`unknown-source` は手動確認 |
 | `classic` | `none` / `present` / `unknown` | `none`（ADMIN で rule なし）は classic BP なし。`unknown`（rule が見えず非 ADMIN。未保護と不可視を区別できない）は green と扱わない。`present` と `unknown` のリポジトリだけ下の REST で読み、200 は内容を判定する。404 は `present` でも `unknown` でも「classic BP なし」と断定せず判定不能として報告する（権限不足と不存在を区別できない。strict・unbound の検査を省略しない）。他の status も判定不能 |
 

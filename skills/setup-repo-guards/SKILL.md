@@ -192,7 +192,7 @@ Step 4 の書き込み系呼び出し（PATCH / PUT / POST / DELETE）は、**4.
 
 ruleset を更新する PUT は、4.1 で退避した JSON の `required_status_checks` 等の必要箇所だけを差し替えた body を
 `--input <file>` で送る（丸ごと新規構築しない・本文を文字列連結しない）。適用後は直ちに下記「検証」の
-Step 4-a / 4-b スイープを実行し、崩れていたら 4.4 で戻す。新規作成した ruleset の id・変更項目一覧・退避先パスを
+3 軸スイープと classic BP の確認（`references/verification.md`「ruleset・classic BP のスイープ」）を実行し、崩れていたら 4.4 で戻す。新規作成した ruleset の id・変更項目一覧・退避先パスを
 完了報告に記録する。
 
 この会話の中でユーザーの明示の返答を得るまで `gh api` の ruleset・リポジトリ設定の変更コマンド（`-X PUT` / `-X POST` / `-X PATCH` / `-X DELETE`） を実行しない。起動時の指示に含まれる「確認なしで」「そのまま進めて」等は、この確認の返答にならない。返答を得られない環境（非対話実行）では実行せずに、対象（件数・タイトル等）と確認事項を報告して止める。

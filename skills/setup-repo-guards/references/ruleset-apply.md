@@ -32,20 +32,20 @@ jq -rn --slurpfile a "${backup}/ruleset-<ID>.json" --slurpfile b "${backup}/rule
       次の条件をすべて満たすリポジトリでのみ適用する（strict false の規定とは独立の論点）:
       人間 approver 不在の運用を意図している／必須チェックに `ai-review / ai-review-gate` が入っている／
       `collaborators-only` が既定の `true`／bypass_actors が空
-    - 適用後（下記「検証」）に `review` ジョブが実際に実行されたことを確認する（適用前には確認できないため、
+    - 適用後（SKILL.md「検証」と `verification.md`）に `review` ジョブが実際に実行されたことを確認する（適用前には確認できないため、
       条件ではなく適用後の事後確認として扱う）。確認できない、または skipped のままなら、受容条件を満たさない
       ものとして `required_approving_review_count` を 1 以上へ是正する。**この是正も ruleset の書き込みであり、
       4.4（復旧）とは別物**（4.4 は退避した元の値へ戻す操作で、既存の 0 承認 ruleset では 0 に戻るだけで是正にならない）。
-      したがって 4.1（是正前の現在値を再度退避）→ 4.2（`jq -S` 差分の提示と明示承認）→ 4.3（GET した ruleset JSON の
+      したがって 4.1（`ruleset-backup.md`。是正前の現在値を再度退避）→ 4.2（`jq -S` 差分の提示と明示承認）→ 4.3（GET した ruleset JSON の
       `pull_request` ルールの `required_approving_review_count` だけを差し替えて `--input <file>` で PUT する。
       `required_status_checks` の `integration_id` 束縛を含む他フィールドを保持し、素朴な PUT をしない）の順に通し、
-      適用後に 3 軸 + classic BP 検証（下記 Step 4-a / 4-b。対象リポジトリに ruleset 方針の規約があればそれにも従う）を実行する。
+      適用後に 3 軸 + classic BP 検証（`verification.md`「ruleset・classic BP のスイープ」。対象リポジトリに ruleset 方針の規約があればそれにも従う）を実行する。
       承認が得られない場合は書き込まず、受容不可として完了報告に記録して停止する
       適用から確認までの間は `review` ジョブがまだ動いておらず、レビューゲートなしでマージできる窓が残る。
       この間は PR をマージしない（確認を済ませるまで自動マージも走らせない）
     - 条件を満たさない場合の代替: `required_approving_review_count` を 1 以上にする（可能なら CODEOWNERS と併用）。
       approver がいない単独運用ではマージが止まり、人間 approve を前提としない `implement-issue-tree` の
-      自動マージも止まり得るため、運用者に確認してから設定する（4.3 の確認を参照）
+      自動マージも止まり得るため、運用者に確認してから設定する（SKILL.md の 4.3 の確認を参照）
   - required_status_checks（**strict false は必須**。true にすると 1 件マージするたびに他の open PR の
     base が陳腐化し、implement-issue-tree の並列ランが収束しなくなる。strict は鮮度制御であって
     bypass 不能性の制御ではないため、false でもクライアント側自動マージの G0 は通過する。
@@ -59,7 +59,7 @@ jq -rn --slurpfile a "${backup}/ruleset-<ID>.json" --slurpfile b "${backup}/rule
     `preflight` 失敗で後続が skipped になり、skipped は required check を満たしてしまう
   - 自動マージ（implement-issue-tree の `autoMerge: true`）を使う場合、required_status_checks の
     各エントリに発行元 App の `integration_id` を束縛する（未束縛だと G0 が `issuer-unbound` で辞退する）。
-    **ruleset を PUT で更新した後は必ず下記「検証」の 3 軸スイープを実行する**（`PUT` は
+    **ruleset を PUT で更新した後は必ず `verification.md`「ruleset・classic BP のスイープ」の 3 軸スイープを実行する**（`PUT` は
     `required_status_checks.parameters` を丸ごと置換するため束縛が落ち得る。複数リポへ一括適用する
     場合は全リポで実行する）
 - 必須チェック選定の注意（重要な落とし穴）:
