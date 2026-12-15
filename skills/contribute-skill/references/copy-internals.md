@@ -21,7 +21,7 @@ SKILL.md の Step 5 から参照される。`skills-contribute.sh` の内部処�
 ```bash
 # upstream のスキル配置はクローンしたリポジトリのレイアウトで判定する
 # （skills-lock.json の skillPath はローカル install パスであり upstream の配置ではないため使わない）
-# 各候補は assert_no_symlink_components（Step 1 で定義した共通判定）で経路の全要素が
+# 各候補は assert_no_symlink_components（Step 1 の `references/skill-resolution.md` のフェンスで定義した共通判定）で経路の全要素が
 # 実体の場合のみ採用する。clone 内に symlink（例: .claude がリポジトリ外を指す）が
 # 含まれていても、その経路をコピー先と数えず fail-closed で次候補へフォールバックする
 if [[ -d "skills/${SKILL_NAME}" ]] && assert_no_symlink_components "skills/${SKILL_NAME}"; then
@@ -98,7 +98,7 @@ fi
 # スクリプトはここで貢献元の対象スキルを再検査する（clone を挟む間の変更を拾うため。
 # 未コミット・未追跡・ignore 対象があれば中止し、コピーしない）
 mkdir -p "${WORKDIR}/upstream/${UPSTREAM_SKILL_PATH}"
-# LOCAL_SKILL_DIR は Step 1 で解決済み（skills/<name>/ または .agents/skills/<name>/）
+# LOCAL_SKILL_DIR は Step 1 で解決済み（skills/<name>・.agents/skills/<name>・.claude/skills/<name> のいずれか）
 # ORIG_DIR は Step 5 で cd する前に捕捉済み（cd - は stdout 汚染のため使用しない）
 cp -R "${ORIG_DIR}/${LOCAL_SKILL_DIR}/." "${WORKDIR}/upstream/${UPSTREAM_SKILL_PATH}/"
 ```

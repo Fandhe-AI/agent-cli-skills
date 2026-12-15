@@ -10,7 +10,7 @@ model: sonnet
 
 ローカルで改修した `skills/<skill-name>/` を、`skills-lock.json` に記録された upstream リポジトリへ PR として投稿します。
 
-詳細は `references/` に分けてある。全文を読まず、`grep -n '^#'` で見出しを出して該当節だけ offset/limit で読む。
+詳細は `references/` に分けてある。各ファイルは 10 KB 未満で、節に分かれていないものが多い。下の索引で場面に合うファイルを選び、全文を読む。
 
 ## 参照索引
 
@@ -152,7 +152,7 @@ cd "${ORIG_DIR}"
 SCRIPT_OUTPUT=$(LOCAL_SKILL_DIR="${LOCAL_SKILL_DIR}" bash "${SCRIPT}" "${SKILL_NAME}" "${REPO_SLUG}" | tee /dev/stderr)
 
 # スクリプトが実際に使った作業 clone・upstream スキルパスを Step 6 以降の唯一の正として採用する。
-# 以下の参考コードで計算され得る UPSTREAM_SKILL_PATH はこの値で上書きする。
+# references/copy-internals.md の参考コードで計算され得る UPSTREAM_SKILL_PATH はこの値で上書きする。
 # 以降 "${WORKDIR}/upstream" は常にスクリプトが cp -R でコピーした clone を、
 # "${UPSTREAM_SKILL_PATH}" は常にスクリプトが実際に反映したパスを指す。
 SCRIPT_UPSTREAM_DIR=$(echo "${SCRIPT_OUTPUT}" | grep '^CONTRIBUTE_SKILL_WORKDIR=' | tail -1 | cut -d= -f2-)
@@ -243,7 +243,7 @@ EOF
 )"
 ```
 
-`--repo` には Step 2 で正規化した `${REPO_SLUG}`（`OWNER/REPO` 形式）を渡します。URL 形式から `OWNER/REPO` への変換は Step 2 の case 文で完了しています。
+`--repo` には Step 2 で正規化した `${REPO_SLUG}`（`OWNER/REPO` 形式）を渡します。URL 形式から `OWNER/REPO` への変換は Step 2 のフェンス（`references/upstream-validation.md` の case 文）で完了しています。
 
 body の `<SRC_REPO>` は上で取得した貢献元リポジトリの `OWNER/REPO`（origin 未設定時はディレクトリ名）に置き換えます（heredoc はクォート済みのため、実値はエージェントが埋める。特定リポジトリ名のハードコード禁止）。
 
