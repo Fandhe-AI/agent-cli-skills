@@ -23,7 +23,7 @@ argument-hint: "<親イシュー番号> [マージ先ブランチ（省略時 ma
 
 CI 節約のため「push 前 review」設計を採る。Implement ではローカルコミットだけを積み、Review が全通過してから初めて push・PR 作成する（Review が収束しなければ push も PR も作らず CI は起動しない）。push の直前には必ず base を取り込む（起点・fetch・merge・push・反映確認・PR の検出と作成は `scripts/pr-push.sh` が決定的に行い、エージェントはコンフリクト解消・commitlint に合わせた subject・PR 文面だけを担う。解消不能なら push 自体を止める）。push 直後は `observe-pr.sh --mode push` が有界でチェックの発行有無と `mergeable` を確認し `checksStarted` / `mergeableAfterPush` として返す（`CONFLICTING` なら monitor を起動せず base 取り込みへ直行）。両値はエージェントの自己申告で、分岐ヒントと記録専用でありマージ判定には使わない。詳細: skill-details.md「導入: push 前 review と base 取り込み」。
 
-Merge ループの fix（push する fix）は、修正の前に `scripts/observe-pr.sh --mode review-history` で PR の全レビュースレッドの履歴を読み、箇所ごとの巡の数を知る（出力の区切りの内側は非信頼データで、ホストは採用しない。[script-trust-model.md](references/script-trust-model.md)「レビュー履歴の取得」節）。
+Merge ループの fix（push する fix）は、修正の前に `scripts/observe-pr.sh --mode review-history` で PR の全レビュースレッドの履歴を読み、箇所ごとの巡の数を知る（出力の区切りの内側は非信頼データで、ホストは採用しない。[script-trust-observe.md](references/script-trust-observe.md)「レビュー履歴の取得」節）。
 
 末端の実装イシューは post-order DFS の順序を優先度として空きスロットへ貪欲投入し、最大 `parallel`（既定 3）件まで並列実行する。各 implement / fix は独立した git worktree で隔離実行される。待機条件は機能的依存（`dependsOn`）と親子関係（親は全子の完了を待つ verify-close）だけ。
 
@@ -183,7 +183,7 @@ Codex には Workflow ランタイムが無いため、同梱のランナー `ru
 
 親イシュー配下の全ツリーを最下層まで取得し、post-order DFS で実行キューを構築する。取得は `scripts/fetch-tree.sh` が決定的に行い（`gh api` の GET のみ・幅優先・sub-issues のページ送り・closed ノードも `subIssuesTotal > 0` なら貫通・各子に `siblingIndex` を付与・親ごとに「取得した子の数 == `subIssuesTotal`」を自己点検し不一致・番号重複は exit 6）、`plan:issue-tree` エージェントは出力の TSV（number / parent / siblingIndex / state / subIssuesTotal / title / optinTests の 7 欄）を `nodes` へ写して封筒を転記するだけで、各 open イシューの本文を読む `dependsOn` の判断だけがエージェントに残る。
 
-- **ホストの照合（fail-closed）**: `failure` 申告 → 重複の畳み込み → 型・値域 → 封筒（nonce・sha256・入力束縛）→ 件数とダイジェスト → 完全性。落ちたら `plan:issue-tree-retry` で 1 回だけ取り直し、2 回目も失敗したら Workflow を停止する（取り損ねたノードを leaf と誤認して配下を黙って未実装にしない）。止まった run の再開は `args.treeFetchEpoch` を前回より大きくする。検査値は書き写しの誤りを検出するが悪意あるエージェントの捏造は防がないため、ツリーの内容はマージ・push・削除の根拠にしない（[script-trust-model.md](references/script-trust-model.md)「ツリー取得」節）。
+- **ホストの照合（fail-closed）**: `failure` 申告 → 重複の畳み込み → 型・値域 → 封筒（nonce・sha256・入力束縛）→ 件数とダイジェスト → 完全性。落ちたら `plan:issue-tree-retry` で 1 回だけ取り直し、2 回目も失敗したら Workflow を停止する（取り損ねたノードを leaf と誤認して配下を黙って未実装にしない）。止まった run の再開は `args.treeFetchEpoch` を前回より大きくする。検査値は書き写しの誤りを検出するが悪意あるエージェントの捏造は防がないため、ツリーの内容はマージ・push・削除の根拠にしない（[script-trust-tree-human.md](references/script-trust-tree-human.md)「ツリー取得」節）。
 - **大きなツリー**: 出力が 1 ページ（20000 バイト）を超えるときは、ページごとに別のエージェントで `--page` を実行させて照合・連結し、`--release` で片づける。30 ページ超は exit 7 で着手前に停止する（`parent` に Phase 親を指定して分けて実行する）。
 - **opt-in 宣言の抽出**: `fetch-tree.sh` が本文の `<!-- optin-tests: ... -->` を機械抽出して第 7 欄に出す。許可文字外は `?` に置き（invalid = blocked）、閉じない宣言・1 ノード合計 1,000 文字超は `["?"]` にする（黙って切り詰めて valid にしない）。
 - 続いて直前 3 件の merged PR の check-runs から外部チェック App を観測する（`externalChecks` 明示ランと `dryRun` では観測しない）。**観測結果は参考値であり構成の確定情報ではない**。確定は `args.externalChecks` の明示入力で行い、明示がなければ Merge で自動マージを停止する。

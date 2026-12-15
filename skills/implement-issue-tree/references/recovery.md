@@ -179,7 +179,7 @@ note・ログ文言の合成にのみ使われる。
 
 **Recover の判断軸は Review とは別**である。Review は「正しいか・マージできるか」を判定するのに対し、Recover は「この途中作業から継続するのが妥当か」を判断する。動かない・未完成でも方向が妥当なら continue（残りは Implement が完成させる）。未 commit 変更は WIP commit として branch へ退避してから worktree を削除するため、continue / discard どちらの経路でもデータを失わない。worktree の削除は continue / discard いずれでも退避完了を申告・実測の 2 段で検証してから行う（Step 2 の削除ゲート参照）。
 
-Recover の機械的な部分 — 対象ブランチの解決・WIP commit（フックを通す。`--no-verify` なし）・`origin/<base>` の取得・base との差分の有無 — は `scripts/recover-prep.sh`（`run-verified.sh` 経由。Issue #603 第 9 弾）が決定的に行い、Recover エージェントは結果の行 `RECOVER_PREP_RESULT {…}` の `branch`・`worktreeMissing`・`wipCommitted` を返却へ写して、継続か破棄かの判断と回復ブリーフの作成だけを行う。退避完了（`wipCommitted: true`）の根拠はコミットの終了コードではなく、コミット後の同じ観測（`git -c core.excludesFile= status --porcelain=v2 -uall --ignore-submodules=none`）が空であること。フックの拒否・フックによる書き換え・submodule 内の未コミットの変更・入れ子の git リポジトリ・コンフリクト中・観測不能は `false` で、`failed` で保全される。メイン worktree・未登録のパス・git がそのパス自身を指さない worktree・detached HEAD・base と同名の HEAD は対象を確定せず（`resolved: false`）、何も書かない。base の取得に失敗したときの差分は `unknown`（空とは見なさない）。詳細は `./script-trust-model.md` の第 9 弾。
+Recover の機械的な部分 — 対象ブランチの解決・WIP commit（フックを通す。`--no-verify` なし）・`origin/<base>` の取得・base との差分の有無 — は `scripts/recover-prep.sh`（`run-verified.sh` 経由。Issue #603 第 9 弾）が決定的に行い、Recover エージェントは結果の行 `RECOVER_PREP_RESULT {…}` の `branch`・`worktreeMissing`・`wipCommitted` を返却へ写して、継続か破棄かの判断と回復ブリーフの作成だけを行う。退避完了（`wipCommitted: true`）の根拠はコミットの終了コードではなく、コミット後の同じ観測（`git -c core.excludesFile= status --porcelain=v2 -uall --ignore-submodules=none`）が空であること。フックの拒否・フックによる書き換え・submodule 内の未コミットの変更・入れ子の git リポジトリ・コンフリクト中・観測不能は `false` で、`failed` で保全される。メイン worktree・未登録のパス・git がそのパス自身を指さない worktree・detached HEAD・base と同名の HEAD は対象を確定せず（`resolved: false`）、何も書かない。base の取得に失敗したときの差分は `unknown`（空とは見なさない）。詳細は `./script-trust-recover.md` の第 9 弾。
 
 **detached の worktree に残った子孫コミット（Issue #731）**: Review の fix が detached HEAD にコミットしたままブランチの ref へ反映されずに終わると、live の worktree が detached になり、対象ブランチを HEAD から確定できない。`recover-prep.sh` は、状態ファイルのブランチ先端が worktree の HEAD の祖先（または同一）で、そのブランチをどの worktree も checkout しておらず、マージ等の途中でもないときだけ、旧値つきの `git update-ref` でブランチを HEAD まで fast-forward し、HEAD の旧値（oid）を指定した `git update-ref --no-deref --stdin` の `symref-update` と付け直し先ブランチ先端（`refs/heads/<branch>` が観測した HEAD の oid のまま）の `verify`（同じ 1 トランザクションで、間に積まれたコミットや競合したブランチ先端の移動があれば全体が拒否され detached のまま保全する。git 2.51 未満では失敗して保全）で worktree をそのブランチへ付け直してから通常の live として進める（結果の行の `detached:"attached"`）。分岐・先行・使用中・途中状態・記録なし・ref の更新失敗は従来どおり `resolved:false`・`reason:detached` で保全する（`detached` に理由の語が入る）。付け直しのあとは `worktree-remove.sh --expect-branch` の照合が通るので、継続・破棄とも自動で進む。
 
@@ -194,7 +194,7 @@ Recover の機械的な部分 — 対象ブランチの解決・WIP commit（フ
 
 ### worktree の自動削除
 
-**merged 確定時**に、状態ファイルの更新に続けて worktree を自動削除する。削除は `scripts/worktree-remove.sh remove --mode superseded` の 1 回の呼び出しで行い（squash merge 済みのため汚れていても `git worktree remove --force` で消す）、登録の確認・lock の扱い・汚れの確認・削除・`git worktree prune` を同じプロセスで行う。削除できた（または元から無い）ときだけ、状態ファイルの `worktree` フィールドを空文字に更新するため、残骸の有無を状態ファイルから判別できる。保持した worktree の記録は消さない。**lock は `claude agent … (pid N)` の形で pid のプロセスが無いときだけ外す**（生きている agent の worktree と手動の lock は外さず保持する）。submodule に未記録の変更がある worktree、メイン worktree、登録されていないパスも消さない。`rm -rf` へのフォールバックは持たず、消せなかったものは保持して報告し、次回ランのスイープか手動に任せる（非致命）。詳細は `./script-trust-model.md` の「第 7 弾」節。
+**merged 確定時**に、状態ファイルの更新に続けて worktree を自動削除する。削除は `scripts/worktree-remove.sh remove --mode superseded` の 1 回の呼び出しで行い（squash merge 済みのため汚れていても `git worktree remove --force` で消す）、登録の確認・lock の扱い・汚れの確認・削除・`git worktree prune` を同じプロセスで行う。削除できた（または元から無い）ときだけ、状態ファイルの `worktree` フィールドを空文字に更新するため、残骸の有無を状態ファイルから判別できる。保持した worktree の記録は消さない。**lock は `claude agent … (pid N)` の形で pid のプロセスが無いときだけ外す**（生きている agent の worktree と手動の lock は外さず保持する）。submodule に未記録の変更がある worktree、メイン worktree、登録されていないパスも消さない。`rm -rf` へのフォールバックは持たず、消せなかったものは保持して報告し、次回ランのスイープか手動に任せる（非致命）。詳細は `./script-trust-worktree.md` の「第 7 弾」節。
 
 **fix のたびに古い worktree は削除され、常に最新の 1 つだけが追跡される**。fix エージェントも `isolation: 'worktree'` で動作するため、fix のたびに新しい worktree が作成される。fix 完了後に旧 worktree を自動削除し、状態ファイルの `worktree` フィールドを新しいパスに更新する。これにより fix を複数回繰り返しても残骸 worktree が蓄積しない。
 
@@ -202,7 +202,7 @@ Recover の機械的な部分 — 対象ブランチの解決・WIP commit（フ
 
 - **走る条件**: 本ランの merge-exec が新規にマージし（`autoMerge: true` の経路）、merge-gate の封筒と merge-verify の独立観測で head を裏付けたとき（`execReason === 'merged'`）だけ。`--head` に渡す sha はこの観測値だけで、checks 封筒の head・エージェントの申告値は使わない。既定の `autoMerge: false`（人手マージ）、closed 後始末（Issue #632）、already-merged の回復経路、初回にマージ済みでクローズを確認できず次のラウンドが already-merged 経路になった場合では走らない（head が空になり、ログに見送りを出す）。台帳（`ephemeralWorktrees`）はラン内のメモリにしか無いため、前のランで作った分（中断後の再実行・monitoring 再開を含む）も対象にならず、ラン開始時の観測として数えられる。
 - **対象**: kind が `review`・`security-review`・`pr-create` の台帳エントリだけ（`EPHEMERAL_REMOVABLE_KINDS`）。`fix-terminal`・`base-merge` などは記録のみ。
-- **削除と同じプロセスでの照合**: `scripts/worktree-remove.sh remove --mode ephemeral` が、保護パス（`--exclude`。ほかのイシューの状態・台帳・開始時の残置・引き継ぎ・現行の実装 worktree・メイン）に当たらない、ブランチ上ではなく detached、HEAD が `--head` と一致、汚れ・初期化済み submodule なし（`--force` は使わない）、lock が外れている（生存する lock なら保持）、登録済み・メインでもカレントの中でもない、をすべて確かめてから消す。詳細は `./script-trust-model.md` の「第 7 弾」節。lock の挙動（Claude Code のサブエージェントの worktree は 2026-12-14 の観測で実行中だけ lock され終了後は外れる）はこの文書では実測済みとせず、外れていれば削除でき、外れていなければ `retained-locked` で保持される。
+- **削除と同じプロセスでの照合**: `scripts/worktree-remove.sh remove --mode ephemeral` が、保護パス（`--exclude`。ほかのイシューの状態・台帳・開始時の残置・引き継ぎ・現行の実装 worktree・メイン）に当たらない、ブランチ上ではなく detached、HEAD が `--head` と一致、汚れ・初期化済み submodule なし（`--force` は使わない）、lock が外れている（生存する lock なら保持）、登録済み・メインでもカレントの中でもない、をすべて確かめてから消す。詳細は `./script-trust-worktree.md` の「第 7 弾」節。lock の挙動（Claude Code のサブエージェントの worktree は 2026-12-14 の観測で実行中だけ lock され終了後は外れる）はこの文書では実測済みとせず、外れていれば削除でき、外れていなければ `retained-locked` で保持される。
 - **見送り**: 状態ファイルの内容照合が全件成立していない（ほかのイシューの worktree を判別できない）、エージェント呼び出しの予算に余裕がない、パスを引用できない（`(検証不可:` の記録・空パス）ときは削除を試みない。
 - **保持・結果なし・例外は非致命**: イシューの状態と結果は変えず、台帳に残して警告ログを出す。`updateState` の `cleanupWorktree` を経由しないので、最終スイープ（`sweepClosedWorktrees`）の削除対象にも入らない。
 
@@ -214,7 +214,7 @@ Recover の機械的な部分 — 対象ブランチの解決・WIP commit（フ
 
 - **件数軸**: ラン開始時に横断スキャン（`scanOrphanWorktrees`）で過去ラン分も含む物理総数（メイン worktree のみ除外。追跡済みも数える）を観測し、`maxResidualWorktrees`（既定 100・`0` で無効）を**超過**していたら新規イシューの着手を fail-closed で停止する（削除はしない。実行中イシューの継続は止めない）。停止時のレポートの残置パス一覧を `git worktree list` で確認し、不要なものを `git worktree remove` で手動削除してから再実行する。
 - **観測失敗は停止側に倒す**: スキャン失敗（ゲート有効時）は `newStartSuppressed` で新規着手を停止する（返却値 `residualWorktrees.observed: false`）。一覧は LLM の転記なので、別エージェントが独立取得した総数（`countWorktreeRecords`）と件数照合し、不一致・取得失敗も観測失敗とする。不一致は最大 3 組まで取り直し、一致した組が得られないときだけ失敗とする（並行ランによる一時的な食い違いで止めないため。Issue #735）。
-- **ラン中の積み増し**: 新規着手と monitoring 再開（`item.kind === 'implement'` のみ）の直前に毎回「開始時観測 + 本ラン積み増し（台帳のうち削除を確認していない件数 `liveLedgerCount`）+ 未到達分の予約」を上限と再評価する（予約起因は defer・実測超過は恒久停止）。予約は新規着手 1 件あたり `EPHEMERAL_RESERVE_PER_NEW_START`（現在 6 = implement 1 + review 3 + pr-create 1 + fix-routing-error 1。`EPHEMERAL_KIND_MAX` の合計）、monitoring 再開 1 件あたり `EPHEMERAL_RESERVE_PER_MONITORING_RESUME`（1）で、実記録数を差し引いて計上する。生成経路を足すときは `EPHEMERAL_KIND_MAX` への宣言が必須（未宣言 kind は警告）。fix は旧 worktree cleanup とのペアで純増しないが、旧が保持されたときは両方を台帳へ載せる（`./script-trust-model.md` の第 7 弾「既知の挙動」）。
+- **ラン中の積み増し**: 新規着手と monitoring 再開（`item.kind === 'implement'` のみ）の直前に毎回「開始時観測 + 本ラン積み増し（台帳のうち削除を確認していない件数 `liveLedgerCount`）+ 未到達分の予約」を上限と再評価する（予約起因は defer・実測超過は恒久停止）。予約は新規着手 1 件あたり `EPHEMERAL_RESERVE_PER_NEW_START`（現在 6 = implement 1 + review 3 + pr-create 1 + fix-routing-error 1。`EPHEMERAL_KIND_MAX` の合計）、monitoring 再開 1 件あたり `EPHEMERAL_RESERVE_PER_MONITORING_RESUME`（1）で、実記録数を差し引いて計上する。生成経路を足すときは `EPHEMERAL_KIND_MAX` への宣言が必須（未宣言 kind は警告）。fix は旧 worktree cleanup とのペアで純増しないが、旧が保持されたときは両方を台帳へ載せる（`./script-trust-worktree.md` の第 7 弾「既知の挙動」）。
 - ラン終了時は残置総数と上限比率をレポートし、8 割接近で早期警告を出す（返却値 `residualWorktrees`）。
 
 **バイト軸**: 件数軸の既定値は 1 リポジトリの実測（≈ 3.4 MB/件）に基づき、配布先ごとの消費差を捉えられないため、第 2 軸として `maxResidualWorktreeBytes`（既定 50 GiB）を併用する。判定は件数軸との OR で、残置パス全件へ `du -sk` を実行して合計する。測定不能（1 件でも失敗）は 0 で補わず観測失敗として fail-closed に倒す。
@@ -473,7 +473,7 @@ fail-closed で停止する」節を参照）。latch が原因で `blocked` の
 | ツリー取得の封筒が不正（封筒の 1 行 JSON（envelopeJson）が…） | `envelopeJson` が空・JSON でない・形が違う（取得の返却を `envelopeJson` で受ける版から出る） |
 | （試行 N）ツリー取得の検査値が一致しない（<理由>） | ルート取得の検査失敗。ページ読みは「（ページ P・試行 N）」が付く。1 回だけ取り直し、2 回目も落ちたら停止する |
 | ツリー取得のページを連結した結果が検査値と一致しない（<理由>） | 各ページの照合を通ったあとの全体照合での失敗。取り直さない |
-| fetch-tree.sh が失敗（exit N: …） | スクリプト自身の失敗。終了コードは `script-trust-model.md` の「ツリー取得」節を参照 |
+| fetch-tree.sh が失敗（exit N: …） | スクリプト自身の失敗。終了コードは `script-trust-tree-human.md` の「ツリー取得」節を参照 |
 | fetch-tree.sh が失敗（exit 4: …）で標準エラーに「--dir に tree.tsv 以外の項目が N 件ある」 | ページ取得役が `--dir` の一時ディレクトリへ作業ファイルを書いた（Issue #1019）。検証は緩めず、そのディレクトリは `--release` でも片づかない。同じ `args` で `treeFetchEpoch` を前回より大きくして再開する（新しいディレクトリが作られる）。残ったディレクトリは OS の一時領域の掃除に任せる。ホストのログに「片づけられず残った（<dir>）」の警告が出る |
 
 **理由の対応表。**
