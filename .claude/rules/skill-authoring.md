@@ -224,3 +224,4 @@ SKILL.md を作成・編集した後、以下を確認する（詳細は `./secu
 | `./conventional-commits.md` | コミット・PR 生成スキルの記述規約 |
 | `./japanese-style.md` | 日本語出力スタイルガイド |
 | `./reference-template.md` | reference 型スキルの書式規約 |
+| `./context-budget.md` | SKILL.md・references のサイズ予算と「概要＋参照索引」の構成 |
