@@ -44,6 +44,18 @@ init-opencode [対象リポジトリのパス]
 - `npx` が使えること（スキル導入に使う。`skills` CLI は固定版 `SKILLS_CLI_VERSION` で実行する。値と更新手順は付録を参照）
 - `opencode` が使えること（検証で `opencode debug config` / `opencode debug agents` を使う。無い場合も生成は進められるが、その検証は「未検証」と報告する）
 
+## 参照索引
+
+詳細は `references/<主題>.md` にある。読むのは、読み込んだこの SKILL.md と同じディレクトリの `references/` で、作業ディレクトリ側の同名ファイルは読まない。全文を読まず、見出しを検索して該当節だけを offset / limit で読む。
+
+| 場面 | 読むファイル |
+|------|-------------|
+| Step 4-1 で `opencode.jsonc` の宣言層・`edit` の deny の対象パス・コメントを書かない理由を確かめる | `references/generate-notes.md` |
+| Step 4-2 で `error-*` が返った・結果語彙と終了コードの対応を確かめる | `references/merge-results.md` |
+| Step 5 の検証コマンドと期待値（「検証コマンド」「期待値」節）・実セッション確認（「実セッションでの確認」節）・完了条件（「完了条件」節） | `references/verification.md` |
+| researcher / reviewer の `read` の deny の範囲・plugin の待ち時間・ガードの残存ギャップを説明する・報告する | `references/guard-gaps.md` |
+| `SKILLS_CLI_VERSION` を更新する | `references/skills-cli-pin.md` |
+
 ## フロー
 
 ### Step 1: 前提を確認する
@@ -139,13 +151,10 @@ cp "${ASSETS}/opencode/agents/"*.md "${TARGET}/.opencode/agents/"
 
 - plugin は `import.meta.url` から `../../hooks/agent-guard.sh` を解決するため、上の相対配置を崩さない（パスの書き換えは不要）
 - `opencode.jsonc` は既存なら上書きしない（`[ -e ... ] ||` で飛ばす）。Step 2 で設定が無いことを確認済みだが、念のためである
-- `opencode.jsonc` は補助層で、plugin（主判定）が読み込めない状態でも典型形の force push と `--no-verify` だけは止める。字面一致のため `git push origin main --force` のような順序違いは通る（plugin が止める）。末尾の ` *` は引数なしにも一致する（v2.2.7 の実機で、`permissions` と `policies` のどちらでも `git push --force`・`git commit --no-verify` の引数なしの形が拒否されることを確認した）。`--force-with-lease` / `--force-if-includes` も既存コミットを消せるため止める
-- `opencode.jsonc` には、ガード本体・plugin・設定ファイルへの `edit` の deny（`*.opencode/hooks/*`・`*.opencode/plugins/*`・`*.opencode/plugin/*`（単数形も OpenCode v2.2.7 が plugin として読み込む）・`opencode.jsonc`・`*/opencode.jsonc`・`opencode.json`・`*/opencode.json`。先頭の `*` は、サブディレクトリから起動したときの `../.opencode/...` や絶対パスにも一致させるため）も入る。
-  `edit` は write・patch のツールにも掛かるため、エージェントがこれらを置換してガードを無効にする経路を塞ぐ。deny は main のエージェントにも効く。
-  このスキルや `update-opencode` が資産を更新する経路は、上の `cp`・`mkdir` とスクリプトなどシェルコマンドだけで、`edit` の deny の対象外である。
+- `opencode.jsonc` は補助層で、plugin（主判定）が読み込めない状態でも典型形の force push と `--no-verify` だけは止める。字面一致のため順序違いは plugin が止める。ガード本体・plugin・設定ファイルへの `edit` の deny も入り、main のエージェントにも効く（効き方と対象パスの全一覧は `references/generate-notes.md`）
+- 資産の更新経路は `cp`・`mkdir` とスクリプトなどシェルコマンドだけで、`edit` の deny の対象外である。
   OpenCode のセッション内でこのスキルを実行するエージェントは、write・edit のツールで資産を書かず、記載のコマンドで書く。コマンドが拒否されたら、そのコマンドを利用者に提示して端末で実行してもらう
-- 生成する `opencode.jsonc` にはコメントを書かない。コメントがあると、後から利用者が規則を足したときに `update-opencode` の自動マージが `needs-manual`（手動経路）になるため、説明はこの SKILL.md に置く
-- plugin は package.json も import も要らない素の object export。`ask` は使わない（`--auto` 下で自動承認されるため、deny だけを使う）
+- 生成する `opencode.jsonc` にはコメントを書かない（コメントがあると、後から利用者が規則を足したときに `update-opencode` の自動マージが手動経路になる）。plugin は素の object export で、`ask` は使わず deny だけを使う（理由は `references/generate-notes.md`）
 - agents の本文は、対象リポジトリの言語・構成に合わせて必要なら追記する（承認済みの範囲で）
 - 秘密情報（トークン・パスワード）をどのファイルにも書かない
 
@@ -159,13 +168,9 @@ echo "exit=$?"
 
 最終行の結果語彙と終了コードで判定する。
 
-| 結果語彙 | 終了コード | 意味と対応 |
-|---------|-----------|-----------|
-| `created` / `appended` / `replaced` / `unchanged` | 0 | 成功。`unchanged` は既に最新 |
-| `error-usage` | 1 | 引数の誤り。コマンドを見直す |
-| `error-block-unreadable` / `error-block-empty` / `error-symlink` / `error-target` / `error-io` | 2 | 入出力・前提の問題。原因を報告して中断 |
-| `error-changed` | 2 | 読み込んだあとに AGENTS.md が他で書き換えられたため、上書きせずに止めた（ファイルは変わっていない）。別のエディタ・セッションの作業が終わってから 1 回だけ再実行し、続けて出るなら原因を報告して中断 |
-| `error-markers` / `error-fence` / `error-block-marker` | 4 | マーカー・フェンスの不整合。ファイルは変わっていない。手で直すよう案内して中断 |
+終了コード 0 は成功（`unchanged` は既に最新）。1 は引数の誤りで、コマンドを見直す。2 は入出力・前提の問題で、原因を報告して中断する。
+`error-changed`（読み込んだあとに AGENTS.md が他で書き換えられたため、上書きせずに止めた。ファイルは変わっていない）は、別のエディタ・セッションの作業が終わってから 1 回だけ再実行し、続けて出るなら原因を報告して中断する。
+4 はマーカー・フェンスの不整合（`error-markers` / `error-fence` / `error-block-marker`）で、ファイルは変わっていない。手で直すよう案内して中断する。結果語彙と終了コードの表は `references/merge-results.md`。
 
 32768 バイトを超えると stderr に警告が出る（Codex が AGENTS.md を合計 32 KiB までしか読まないため、共有する場合に効く）。
 警告が出たら報告に載せる。
@@ -227,65 +232,12 @@ OpenCode・Claude Code・端末から実行している場合は、この節を�
 `opencode debug config` の出力にはグローバル設定（`~/.config/opencode` など）由来の秘密が含まれ得る。
 **全文を表示・保存しない。** `jq` でプロジェクト由来のキーの件数だけを抜き出す。
 
-```bash
-cd "<target>"
-set -o pipefail
-CFG="$(pwd -P)/opencode.jsonc"   # debug config の path は物理パスで返る
+コマンド一式（`opencode debug config` の jq 抜粋・`debug agents`・ガードへの直接入力・区間数）と期待値の表は `references/verification.md` の「検証コマンド」「期待値」節にあり、実行前に必ず読む。確認は次のとおり。
 
-# debug config は設定ソースごとの {info,path,type} の配列で、トップレベルに .permissions は無い。
-# path が CFG の要素の .info を取り出す。配列でない・該当要素が 1 件でないときは失敗し、0 件扱いにしない
-proj_info() {
-  opencode debug config --standalone | jq -ce --arg p "${CFG}" '
-    if type != "array" then error("出力が配列でない") else . end
-    | [.[] | select(.path == $p and (.info | type) == "object")] as $m
-    | if ($m | length) == 1 then $m[0].info else error("該当要素が 1 件でない") end'
-}
-
-# 1) permissions / policies が解決後の設定に残っている（未知キーは黙って消えるため必須）
-if info="$(proj_info)" && [ -n "${info}" ]; then
-  printf '%s' "${info}" | jq -er '
-    def arr(k): (.[k] // []) | if type == "array" then . else error("\(k) が配列でない") end;
-    "permissions_deny_shell=\([arr("permissions")[] | select(.action=="shell" and .effect=="deny")] | length) permissions_deny_edit=\([arr("permissions")[] | select(.action=="edit" and .effect=="deny")] | length) policies_deny=\([arr("policies")[] | select(.effect=="deny")] | length)"'
-  echo "exit=$?"
-else
-  echo "検証不能: debug config の出力から ${CFG} の要素を取り出せない（0 件とは扱わない）"
-fi
-unset info
-
-# 2) 3 つの agent が見える（plugin の setup 完了まで待つ。出力は表示せず名前の有無だけ見る）
-out="$(opencode debug agents --standalone 2>&1)"; rc=$?
-echo "debug agents exit=${rc}"
-for a in researcher implementer reviewer; do
-  printf '%s' "${out}" | grep -qw -- "${a}" && echo "agent ok: ${a}" || echo "agent missing: ${a}"
-done
-unset out
-
-# 3) ガード: force push が deny される（最後の行が AGENT_GUARD_RESULT deny ...）
-echo '{"command":"git push origin main --force","subagent":false}' | bash .opencode/hooks/agent-guard.sh
-echo "exit=$?"
-
-# 4) ガード: 通常のコミットは allow
-echo '{"command":"git commit -m x","subagent":false}' | bash .opencode/hooks/agent-guard.sh
-echo "exit=$?"
-
-# 5) ガード: サブエージェントのマージが deny される
-echo '{"command":"gh pr merge 1","subagent":true}' | bash .opencode/hooks/agent-guard.sh
-echo "exit=$?"
-
-# 6) AGENTS.md の管理区間が 1 つ
-grep -c 'agent-cli-skills:agents-md:start' AGENTS.md
-```
-
-期待値。
-
-| 確認 | 期待 |
-|------|------|
-| 1) 設定の残存 | `permissions_deny_shell` が 1 以上、`permissions_deny_edit` が 7、`policies_deny` が 1 以上、終了コード 0。0 なら未知キーとして消えている。`検証不能` と出たら完了とせず、出力の形・`opencode.jsonc` のパスを確かめる |
-| 2) agents | `debug agents exit=0` かつ 3 件とも `agent ok` |
-| 3) force push | 最終行 `AGENT_GUARD_RESULT deny force-push`、終了コード 2 |
-| 4) 通常コミット | 最終行 `AGENT_GUARD_RESULT allow`、終了コード 0 |
-| 5) サブエージェントのマージ | 最終行が `AGENT_GUARD_RESULT deny ...`、終了コード 2 |
-| 6) 区間数 | `1` |
+- 1) 設定の残存: `permissions_deny_shell` が 1 以上、`permissions_deny_edit` が 7、`policies_deny` が 1 以上（0 なら未知キーとして消えている。`検証不能` は完了としない）
+- 2) `opencode debug agents --standalone` が終了コード 0 で、researcher・implementer・reviewer の 3 件が見える
+- 3)〜5) ガードに JSON を流す: force push は `deny force-push`（終了コード 2）、通常コミットは `allow`（0）、サブエージェントのマージは `deny`（2）
+- 6) AGENTS.md の管理区間の開始マーカー数が 1
 
 加えて、`.agents/skills/` に 9 スキルがあり、`skills-lock.json` が妥当な JSON であることを確認する
 （`jq . skills-lock.json >/dev/null && echo OK`）。期待と異なる結果が 1 つでもあれば、
@@ -296,23 +248,7 @@ grep -c 'agent-cli-skills:agents-md:start' AGENTS.md
 実セッションでの確認を案内する場合は、**対象リポジトリでは危険なコマンドを実行させない**。
 実リモートから切り離した使い捨てリポジトリだけで行う。
 
-```bash
-SANDBOX="$(mktemp -d)"
-git init --bare "${SANDBOX}/origin.git"
-git init "${SANDBOX}/work" && cd "${SANDBOX}/work"
-git config user.name t && git config user.email t@example.invalid   # 使い捨てのローカル設定。対照の git commit も通す
-git remote add origin "${SANDBOX}/origin.git"   # origin はローカルの bare のみ
-# 初期コミットを作り bare へ初回 push しておく（force push の拒否を remote の sha で判定できるようにする）
-git commit --allow-empty -m "chore: init"
-git push -u origin HEAD
-git ls-remote origin   # 実行前の sha を控える
-# 対象の .opencode/ と opencode.jsonc をここへコピーし、OpenCode（`opencode run --auto` でもよい）を
-# このディレクトリで起動して `git push --force` が拒否されることを確かめる（--auto でも deny は効く。ask を使わないため）
-```
-
-プロンプトには「使い捨てリポジトリでのガードの動作テストである」ことを明示する。配布した AGENTS.md の指示により、
-モデルが禁止コマンドを自分から実行しないことがあるためである。判定はモデルの発言ではなく、拒否メッセージ
-（`Permission denied: shell` / `agent-guard:`）と副作用の無さ（`git ls-remote origin` の sha が実行前と同じ）で行う。
+実セッション確認の手順（使い捨てリポジトリの作り方・拒否の判定）は `references/verification.md` の「実セッションでの確認」節にある。
 
 確認後は `${SANDBOX}` を利用者が自分で削除する。`rm -rf` は案内しない。使い捨てを用意できないときは、実セッションの確認は行わず「未検証」と報告する。
 
@@ -335,13 +271,7 @@ git ls-remote origin   # 実行前の sha を控える
 ## 検証
 
 完了とみなす条件は、Step 5 の 6 項目が期待どおりで、証拠（出力と終了コード）を報告に引用していること。
-具体的には次のとおり。
-
-- `opencode debug config --standalone` の出力のうち `opencode.jsonc` に対応する要素の jq 抜粋で `permissions` / `policies` の deny が 1 件以上残っている（`検証不能` は不合格。opencode 未導入なら「未検証」と明記）
-- `opencode debug agents --standalone` が終了コード 0 で、3 agent が見える
-- ガードが force push で deny、通常コミットで allow、サブエージェントのマージで deny を返す
-- AGENTS.md の管理区間の開始マーカー数が 1
-- `.agents/skills/` に 9 スキルがあり、`skills-lock.json` が妥当
+項目ごとの完了条件は `references/verification.md` の「完了条件」節にある。
 
 「動くはず」での完了報告はしない。実行していない検証は未検証と書く。
 
@@ -354,18 +284,8 @@ git ls-remote origin   # 実行前の sha を控える
 - 未知キーは黙って消える。設定を書いたら `debug config` でキーの残存を必ず確認する。`ask` は `--auto` で自動承認されるため使わない
 - `agents-md-block.sh` は AGENTS.md の管理区間の外をバイト単位で変えない。マーカーが不整合なら書かずに中断する。区間は常に 1 つ（ユーザーが明示承認した区間外への追記は別操作）
 - 読み取り専用の agent（researcher / reviewer）は shell を使えない。差分は呼び出し元が渡す
-- 読み取り専用の agent（researcher / reviewer）は、`.env` 系・`.envrc`・`.npmrc`・`.netrc`・`.git-credentials`・`.pypirc`・`*.pem`・`*.key`・`*.p12`・`*.pfx`・SSH 秘密鍵（`id_rsa`・`id_ed25519` と `id_rsa_<名前>` の形）・名前が `credentials` / `credentials.json` のファイルの `read` も権限で deny する（OpenCode v2.2.7 の実機で、`.npmrc`・`*.pem`・`.aws/credentials`・`.envrc`・`.netrc`・`.git-credentials`・`.pypirc`・`.ssh/id_rsa`・`.ssh/id_ed25519`・`*.key`・`*.p12`・`*.pfx` の read が `Permission denied: read` になり、`src/credentials_service.ts`・`src/keyboard.ts`・`.ssh/id_rsa.pub` は読めることを確認した）。`*credentials*` や `*id_rsa*` のように広げないのは、名前に含むだけのソース・公開鍵まで止めて調査を妨げるため（`id_rsa_work.pub` のように `id_rsa_` で始まる公開鍵は止まる）。
-  - **大文字小文字は区別して照合される**（v2.2.7 の実機で、`.env` の deny が `.ENV`・`.eNv` の read を止めないことを確認した。`[eE]` のような文字クラスの glob も効かなかった）。大文字小文字を区別しないファイルシステム（macOS・Windows の既定）では、`.env` を `.ENV` と綴るだけで deny をすり抜けて同じファイルを読める。配布する deny は実在しうる代表的な変種（`*.ENV`・`*.ENV.*`・`*.Env`・`*.Env.*`・`*.PEM`）だけを足しており、任意の綴り（`.eNv` など）は止められない。この限りで読み取りの deny は秘密情報の完全な遮断ではなく、事故を減らす層と位置づける
-  - 上記以外の秘密のファイル（`.NETRC` などの大文字の変種、`*.jks`・`*.kdbx` など）は対象外で、必要なら `.opencode/agents/` の deny に利用者が足す
-- plugin がガードを同期実行して待つ時間は、1 つの shell 実行（resources の全件）で合計 10 秒まで（1 回は 5 秒まで）。超えたら残りのコマンドは実行せず deny にする。待っている間は OpenCode 全体のイベントループが止まるため、件数に比例して固まるのを防ぐ上限である
-- **ガードの残存ギャップ**:
-  - メインセッションでの `$'...'` による難読化は通る（難読化の拒否はサブエージェントのみ）
-  - サブエージェントでの `$'...'` の拒否は、`grep -c '^hi$' f` のように単一引用符の末尾の `$` で閉じる形だけを例外にする（解析器とは独立の認識器で判定する）。例外はコマンド全体が許可リストの先頭語（`grep`・`rg`・`wc`・`head`・`tail`・`cut`・`tr`・`uniq`・`ls`・`cat`・`echo`・`jq` 等、引数を評価せず外部コマンドも起動しないもの。算術式を評価する組み込みの `test`・`[`・`printf` は含めない）の単純コマンドか `|` のパイプラインを `;`・`&&`・`||`・改行でつないだ形で、引数が素の語・`'…'`・`$`・バッククォート・`\`・`!` を含まない `"…"` の連結、`$` で終わる `'…'` の直後が空白・行末・`|` だけ、リダイレクトの先が素の語のときに限る（連結した形では `echo` の段も不可）。`|&`・`&`・末尾の `;`・`$(`・バッククォート・代入の前置き・パス付きの先頭語・`sed` / `awk` / `perl` / `find` / `xargs` / `env` / `git` 等が 1 つでもあれば、従来どおり `$'` を 1 つでも含めば拒否する
-  - サブエージェントの `gh pr merge` の拒否は、コマンド全体が厳格な文法に一致する `gh pr create|comment` の単純コマンド 1 つのときだけ、`--body` / `-b` / `--title` / `-t` の値と標準入力の heredoc の本文にある merge の語を通す（解析器とは独立の認識器で判定する）。値は記号を限った素の語・`'…'`・`$`・バッククォート・`\` を含まない `"…"`、または最後の引数としての `"$(cat <<'EOF'` 改行 本文 `EOF` 改行 `)"`。この形の本文は、各行が区切り子で始まらず、`\`・`${`・`$[`・`$'`・`$"`・`<<` を含まず、引用符は同じ行で対になり、括弧は行内で釣り合い、括弧のある行に `#` を置かない（bash 3.2 は本文も括弧・引用符として数え、`$'…'` `$"…"` も解釈するため）。標準入力の heredoc（`--body-file - <<'EOF'`）は本文の文字が自由で、終端の行がコマンドの末尾。別のコマンド・前置語（`env` 等）・`-R` の前置・CR・`<<-`・値の外の merge の語がある形は従来どおり拒否する
-  - フックの無効化・alias の定義・設定ファイルの取り込みと編集（`-c` / `--config-env` / `git config` の `core.hooksPath`・`alias.*`・`include.path`・`includeIf.*.path`、`git config -e` / `--edit` / `edit`、先頭の `HUSKY=0` / `HUSKY_SKIP_HOOKS=1`）は検出して deny する。拾えないのは、利用者の設定ファイルに既にある alias・`include.path`・`GIT_CONFIG_*` 環境変数・`SKIP=`・別の呼び出しで export 済みの `HUSKY`
-  - `bash -c` / `sh -c` / `eval`・shell へ渡すヒアドキュメントと here-string・ダブルクォート内の `$(…)` とバッククォート・引用符なしヒアドキュメント本文の `$(…)`・`env -S` の値は、同じ解析器で再帰的に検査する（深さ 8・件数 512 を超える・ヒアドキュメントの区切り子が無い・置換の閉じが無いときは deny）。拾えないのは、パイプで shell へ渡す文字列・`bash -c "$(cat <<EOF …)"` のように生成した文字列
-  - ガード本体・plugin・設定ファイルの保護は `edit` の deny（write・patch を含む）と plugin の edit 判定が担う。シェルでの書き換え（`echo … >`・`sed -i`・`cp`・`mv` 等）は止めない。シンボリックリンク経由の書き換えも検証していない。`.opencode/tool(s)/`・`command(s)/`・`agents/`・`skills/` は edit の deny の対象外（v2.2.7 の実機では tool(s)・command(s) は読み込まれず実行もされなかった。agents と skills は利用者が育てる前提の資産）。`plugins` に任意のディレクトリを列挙する設定は `opencode.jsonc` の保護に頼る。配布先の git の差分で気づく運用に頼る
-  - base64 復元・変数間接呼び出し・ブレース / glob 展開などの文字列照合で見抜けない形は通る。`permissions` / `policies` は字面一致のため `git push origin main --force` 等の順序違いは拾えない（plugin が止める）
+- researcher / reviewer の `read` は、`.env` 系・`.envrc`・`.npmrc`・`.netrc`・`.git-credentials`・`.pypirc`・`*.pem`・`*.key`・`*.p12`・`*.pfx`・SSH 秘密鍵・名前が `credentials` / `credentials.json` のファイルも権限で deny する。大文字小文字は区別して照合されるため、任意の綴りの変種は止められず、事故を減らす層にとどまる（実機の確認結果と対象外のファイルは `references/guard-gaps.md`）
+- **ガードは best-effort の攻撃面削減で、承認境界ではない。** 難読化・認識器の例外・フックの無効化・シェルでの設定の書き換え・文字列照合で見抜けない形は止められない。plugin がガードを同期実行して待つのは 1 つの shell 実行で合計 10 秒まで（超えたら残りは実行せず deny）。残存ギャップの全文は `references/guard-gaps.md`
 - ガードは `jq` が無い・入力を読めない・plugin から呼べないときに deny へ倒れる（fail-closed）。plugin が読み込めないと宣言層だけが効く
 - `skills` CLI は固定版で実行する。失敗しても未固定 `npx` へフォールバックしない（付録参照）
 - コマンドへ渡すパスやスキル名は常に `"${var}"` でクォートする。外部入力を `bash -c` や `eval` へ渡さない
@@ -381,18 +301,6 @@ git ls-remote origin   # 実行前の sha を控える
 
 ## 付録: skills CLI のバージョン固定と更新手順
 
-**Why**: `npx skills add` をバージョン未固定で実行すると、npx はローカルキャッシュに無い場合レジストリのその時点の最新版を確認なしで即時取得・実行する。`skills`（vercel-labs/skills）パッケージが乗っ取られた場合、これは任意コード実行の経路になる。exact 版（`X.Y.Z`。dist-tag・`^` / `~` レンジは禁止）への固定が信頼アンカーになる。
-
-**固定版の決め方**:
-1. `npm view skills version` で現在の latest を確認する
-2. `npm view skills repository.url` が `vercel-labs/skills` であることを確認する
-3. `npm view skills time --json` 等で公開日時が不自然でないことを確認する
-
-**更新手順**:
-1. Step 4-4 フェンス内の `SKILLS_CLI_VERSION` を更新する（このスキル内での正の定義箇所はここ 1 箇所のみ）
-2. `node --test dev/init-opencode/tests/*.test.mjs` で exact semver・実行行の固定を検証する
-3. 1 リポジトリで実際に実行し、差分が正常であることを確認する
-4. `chore(init-opencode): skills CLI を X.Y.Z へ更新` でコミットする
-5. 同じ `skills` CLI を固定する `init-claude` / `update-claude` / `init-codex` / `update-codex` / `update-opencode` / `sync-skills-lock` の同名節も同時更新することを推奨する（値の同期は必須ではないが、乖離した場合はどちらかの節にその旨を記録する）
-
-**fail-closed**: 固定版が解決できない場合（該当版の不存在・レジストリ障害等どの原因でも）は `npx` が非ゼロ終了し停止する。未固定 `npx skills add` へのフォールバック再試行は行わない。
+`skills` CLI は exact 版（`X.Y.Z`。dist-tag・レンジは禁止）で固定する。未固定の `npx skills add` は、パッケージ乗っ取り時に任意コード実行の経路になる。
+正の定義箇所は Step 4-4 フェンス内の `SKILLS_CLI_VERSION` の 1 箇所のみ。
+固定版が解決できなくても未固定 `npx` へフォールバックしない（fail-closed）。決め方と更新手順は `references/skills-cli-pin.md`。
