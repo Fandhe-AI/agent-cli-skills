@@ -28,6 +28,7 @@ import { trackTmp } from './lib/tmp-track.mjs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readSkillDetails } from './lib/skill-details.mjs'
 import { execFileSync } from 'node:child_process'
 
 const DESIGN_DOC_PATH = join(
@@ -545,12 +546,12 @@ test('SKILL.md: 旧文言「defaultBranchRef から既定ブランチを解決�
   )
 })
 
-test('skill-details.md（SKILL.md から移した本文）: 旧文言「defaultBranchRef から既定ブランチを解決するプローブ」が残っていない', () => {
-  const details = readFileSync(join(dirname(SKILL_MD_PATH), 'references', 'skill-details.md'), 'utf8')
+test('skill-details*.md（SKILL.md から移した本文。索引と主題別ファイルの合算）: 旧文言「defaultBranchRef から既定ブランチを解決するプローブ」が残っていない', () => {
+  const details = readSkillDetails(dirname(SKILL_MD_PATH))
   assert.doesNotMatch(
     details,
     /defaultBranchRef から既定ブランチを解決するプローブ/,
-    'skill-details.md に既定ブランチ決め打ちの旧文言が残っている',
+    'skill-details*.md に既定ブランチ決め打ちの旧文言が残っている',
   )
   assert.match(details, /「補償策の成立確認（base CI プローブ）」節/)
 })

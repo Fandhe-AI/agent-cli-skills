@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readSkillDetails } from './lib/skill-details.mjs'
 
 const skill = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'implement-issue-tree', 'SKILL.md'), 'utf8')
 const blocks = [...skill.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1])
@@ -27,9 +28,9 @@ test('引数テンプレート: scriptPath と args を持ち、args のキー�
   for (const v of Object.values(parsed.args)) assert.equal(typeof v, 'string', 'プレースホルダは文字列')
 })
 
-// 引数テンプレートのプレースホルダ全文は SKILL.md から references/skill-details.md へ逐語で移した。
+// 引数テンプレートのプレースホルダ全文は SKILL.md から references/skill-details*.md（索引と主題別ファイル）へ逐語で移した。
 // 移動先の json ブロックも同じ強度で検査する（外すと移した範囲の崩れを拾えなくなる）。
-const details = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'implement-issue-tree', 'references', 'skill-details.md'), 'utf8')
+const details = readSkillDetails(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'implement-issue-tree'))
 const detailBlocks = [...details.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1])
 
 test('skill-details.md の ```json ブロックはすべて JSON として解析できる', () => {

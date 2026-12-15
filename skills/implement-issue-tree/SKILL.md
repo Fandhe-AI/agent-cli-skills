@@ -17,9 +17,9 @@ argument-hint: "<親イシュー番号> [マージ先ブランチ（省略時 ma
 
 親イシュー番号を指定し、配下のサブイシュー（孫以下の全子孫を含む）を依存順を保ちつつ worktree で並列に自動実装・ローカル diff レビュー・push + PR 作成・CI 監視・マージ可能状態化まで自動化する Workflow を起動する。squash merge は `autoMerge: true` + `externalChecks` 明示（全 App の信頼済み check context 宣言込み）の opt-in ランでのみクライアント側で実行する（references/automerge-design.md の「クライアント側自動マージの設計」節参照）。既定（`autoMerge` 未指定 / `false`）ではマージせず停止し、マージは GitHub 上で人間が行う。
 
-この SKILL.md は**手順の骨格と安全上の契約の要点**だけを置く。経緯・判定表・設計根拠は `references/` にあり、SKILL.md から移した本文は [references/skill-details.md](references/skill-details.md)（逐語）の同名の節にある。「詳細」と書いた箇所は必要になったときだけそこを読む。
+この SKILL.md は**手順の骨格と安全上の契約の要点**だけを置く。経緯・判定表・設計根拠は `references/` にあり、SKILL.md から移した本文は主題別の `references/skill-details-<主題>.md`（逐語）の同名の節にあり、索引は [references/skill-details.md](references/skill-details.md)。「詳細」と書いた箇所は必要になったときだけそこを読む。
 
-**詳細の読み方:** skill-details.md は 220 KB を超えるので**全文を読まない**。`grep -n '^## ' <skill-details.md の絶対パス>` で必要な節の見出しの行を探し、その節だけを開始行（offset）と行数（limit）を指定して読む（次の `## ` 見出しの手前まで）。行を指定して読めない環境では、該当節の見出し名で検索し、必要な範囲だけを読む。
+**詳細の読み方:** `skill-details.md「…」` と書いた節は、索引 skill-details.md の表で置き場のファイルを引き、**全文を読まない**。`grep -n '^## ' <そのファイルの絶対パス>` で必要な節の見出しの行を探し、その節だけを開始行（offset）と行数（limit）を指定して読む（次の `## ` 見出しの手前まで）。行を指定して読めない環境では、該当節の見出し名で検索し、必要な範囲だけを読む。
 
 CI 節約のため「push 前 review」設計を採る。Implement ではローカルコミットだけを積み、Review が全通過してから初めて push・PR 作成する（Review が収束しなければ push も PR も作らず CI は起動しない）。push の直前には必ず base を取り込む（起点・fetch・merge・push・反映確認・PR の検出と作成は `scripts/pr-push.sh` が決定的に行い、エージェントはコンフリクト解消・commitlint に合わせた subject・PR 文面だけを担う。解消不能なら push 自体を止める）。push 直後は `observe-pr.sh --mode push` が有界でチェックの発行有無と `mergeable` を確認し `checksStarted` / `mergeableAfterPush` として返す（`CONFLICTING` なら monitor を起動せず base 取り込みへ直行）。両値はエージェントの自己申告で、分岐ヒントと記録専用でありマージ判定には使わない。詳細: skill-details.md「導入: push 前 review と base 取り込み」。
 
