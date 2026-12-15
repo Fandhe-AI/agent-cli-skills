@@ -10,15 +10,15 @@ model: sonnet
 
 ローカルで改修した `skills/<skill-name>/` を、`skills-lock.json` に記録された upstream リポジトリへ PR として投稿します。
 
-詳細は `references/` に分けてある。各ファイルは 10 KB 未満で、節に分かれていないものが多い。下の索引で場面に合うファイルを選び、全文を読む。
+詳細・背景は `references/` に分けてある。各ファイルは 10 KB 未満で、節に分かれていないものが多い。下の索引で場面に合うファイルを選び、全文を読む。Step 1・2 の安全弁のフェンスは本文に置いてあり、references を読まなくても実行できる。
 
 ## 参照索引
 
 | 場面 | 読むファイル |
 |------|-------------|
-| Step 1: 引数の検証・ローカルパス解決のフェンスを実行するとき | `references/skill-resolution.md` |
-| Step 2: upstream の特定・`Fandhe-AI/` 安全弁のフェンスを実行するとき | `references/upstream-validation.md` |
-| Step 5: スクリプトの内部処理（配置判定・削除伝搬・symlink 境界検証）と背景を確認するとき | `references/copy-internals.md` |
+| Step 1: 引数が空のときの候補列挙と、検査の背景を確認するとき | `references/skill-resolution.md` |
+| Step 2: `Fandhe-AI/` 安全弁の検査の背景を確認するとき | `references/upstream-validation.md` |
+| Step 5: スクリプトの内部処理（配置判定・削除伝搬・symlink 境界検証）を確認するとき。**Step 5 の実行前に必ず読む** | `references/copy-internals.md` |
 | 安全弁・fail-closed の根拠と限界の全文を確認するとき | `references/safety-notes.md` |
 
 ## 前提条件
@@ -36,26 +36,96 @@ model: sonnet
 
 ### Step 1: 引数を検証する
 
-起動時に渡された文字列を引数（スキル名）とする。空のときは候補一覧を示してユーザーに確認する（非対話で得られなければ書き込まずに報告して止める）。シェルの状態は呼び出しごとに消えることがあるため、後続の Step で `SKILL_NAME` を使うときは再代入する。
+起動時に渡された文字列を引数（スキル名）とする。空のときは `references/skill-resolution.md` の候補列挙のフェンスを実行して一覧をユーザーに示し、選んでもらってから再実行を促す（非対話で得られなければ書き込まずに報告して止める）。シェルの状態は呼び出しごとに消えることがあるため、後続の Step で `SKILL_NAME` を使うときは再代入する。
 
-引数はシェルへ埋め込む前に、エージェント側で `^[a-z][a-z0-9-]+$`（kebab-case のスキル名）に一致するか確かめる。一致しなければフェンスを実行せず、引数の誤りとして報告して止める。空のときだけ空文字を入れる（`$(...)` や引用符を含む値を、検証より前にシェルへ入れない）。
+引数はシェルへ埋め込む前に、エージェント側で `^[a-z][a-z0-9-]+$`（kebab-case のスキル名）に一致するか確かめる。一致しなければ下のフェンスを実行せず、引数の誤りとして報告して止める。空のときだけ空文字を入れる（`$(...)` や引用符を含む値を、検証より前にシェルへ入れない）。
 
-`references/skill-resolution.md` のフェンスを実行し、`SKILL_NAME` と `LOCAL_SKILL_DIR`（貢献対象の実体パス）を確定する。フェンスは空判定・kebab-case 検証・symlink 境界の判定（`assert_no_symlink_components`）・複数配置の検出を行う。
+**下のフェンスは実行前に省略せず必ず実行する。** どれか 1 つでも拒否条件に当たれば即中止し、先へ進まない（fail-closed）。
 
-- 引数が空: 候補一覧（`skills/`・`.agents/skills/`・`.claude/skills/` の実ディレクトリのみ）を表示して終了する。エージェントは一覧をユーザーに提示し、選んでもらってから再実行を促す
-- `skills/`・`.agents/skills/`・`.claude/skills/` の複数に実体がある: 中止し、環境変数 `LOCAL_SKILL_DIR` に改修対象を指定して再実行するよう案内する（silently に `skills/` を優先しない）
-- `LOCAL_SKILL_DIR` は上記 3 パスのいずれかで、経路の全要素が symlink でなく、実在することを検証してから採用する
-- いずれにも存在しなければエラーで中止する
+```bash
+SKILL_NAME='<引数のスキル名。無ければ空文字>'
+if [[ -z "${SKILL_NAME}" ]]; then
+  echo "対象スキルを指定してください（候補は references/skill-resolution.md）"; exit 1
+fi
+# kebab-case 検証（パストラバーサル防止）: パス解決より前に実施する
+if [[ ! "${SKILL_NAME}" =~ ^[a-z][a-z0-9-]+$ ]]; then
+  echo "エラー: SKILL_NAME は小文字 kebab-case のみ許可されています: ${SKILL_NAME}"; exit 1
+fi
+# symlink 境界の共通判定（fail-closed）: 経路の全要素を先頭から累積検査し、いずれかが
+# symlink なら SYMLINK_COMPONENT に設定して 1 を返す（第2引数 base 配下の相対経路も可）
+assert_no_symlink_components() {
+  local rel="$1" prefix="${2:+${2}/}" acc="" part
+  local -a parts
+  SYMLINK_COMPONENT=""
+  IFS='/' read -r -a parts <<< "${rel}"
+  for part in "${parts[@]}"; do
+    acc="${acc:+${acc}/}${part}"
+    if [[ -L "${prefix}${acc}" ]]; then SYMLINK_COMPONENT="${prefix}${acc}"; return 1; fi
+  done
+  return 0
+}
+if [[ -n "${LOCAL_SKILL_DIR:-}" ]]; then
+  case "${LOCAL_SKILL_DIR}" in
+    "skills/${SKILL_NAME}"|".agents/skills/${SKILL_NAME}"|".claude/skills/${SKILL_NAME}") ;;
+    *) echo "エラー: LOCAL_SKILL_DIR は skills/${SKILL_NAME} / .agents/skills/${SKILL_NAME} / .claude/skills/${SKILL_NAME} のいずれかを指定してください: ${LOCAL_SKILL_DIR}"; exit 1 ;;
+  esac
+  if ! assert_no_symlink_components "${LOCAL_SKILL_DIR}"; then
+    echo "エラー: LOCAL_SKILL_DIR の経路に symlink が含まれています。実体側のパスを指定してください: ${SYMLINK_COMPONENT} -> $(readlink "${SYMLINK_COMPONENT}")"; exit 1
+  fi
+  if [[ ! -d "${LOCAL_SKILL_DIR}" ]]; then
+    echo "エラー: 指定された LOCAL_SKILL_DIR が存在しません: ${LOCAL_SKILL_DIR}"; exit 1
+  fi
+else
+  # 各候補は経路の全要素が実体の場合のみ数える（symlink 経由は実体側で検出され、リポジトリ外を指す親も数えない）
+  have_skills=0; have_agents=0; have_claude=0
+  [[ -d "skills/${SKILL_NAME}" ]] && assert_no_symlink_components "skills/${SKILL_NAME}" && have_skills=1
+  [[ -d ".agents/skills/${SKILL_NAME}" ]] && assert_no_symlink_components ".agents/skills/${SKILL_NAME}" && have_agents=1
+  [[ -d ".claude/skills/${SKILL_NAME}" ]] && assert_no_symlink_components ".claude/skills/${SKILL_NAME}" && have_claude=1
+  if (( have_skills + have_agents + have_claude > 1 )); then
+    echo "エラー: ${SKILL_NAME} の実体が skills/ / .agents/skills/ / .claude/skills/ の複数に存在します。"
+    echo "環境変数 LOCAL_SKILL_DIR にどれかを指定して再実行してください（例: LOCAL_SKILL_DIR=.agents/skills/${SKILL_NAME}）。"; exit 1
+  elif [[ "${have_skills}" -eq 1 ]]; then LOCAL_SKILL_DIR="skills/${SKILL_NAME}"
+  elif [[ "${have_agents}" -eq 1 ]]; then LOCAL_SKILL_DIR=".agents/skills/${SKILL_NAME}"
+  elif [[ "${have_claude}" -eq 1 ]]; then LOCAL_SKILL_DIR=".claude/skills/${SKILL_NAME}"
+  else echo "エラー: ローカルスキルが見つかりません: skills/${SKILL_NAME} / .agents/skills/${SKILL_NAME} / .claude/skills/${SKILL_NAME}"; exit 1
+  fi
+fi
+```
 
 後続の Step では `${LOCAL_SKILL_DIR}/` でローカルパスを参照する。
 
 ### Step 2: upstream を特定する
 
-ルートの `skills-lock.json` から `skills.<SKILL_NAME>.source` を取り出し、`references/upstream-validation.md` のフェンスで検証する。結果の `REPO_SLUG`（`OWNER/REPO`）を Step 5・8 で使う。
+ルートの `skills-lock.json` から `skills.<SKILL_NAME>.source` を取り出して検証する。結果の `REPO_SLUG`（`OWNER/REPO`）を Step 5・8 で使う。**下のフェンスは省略せず必ず実行し、拒否条件に当たれば即中止する（fail-closed）。**
 
-- 未登録・`source` 欠落・lock 解析失敗は fail-closed で中止する
-- `source` は `.git` 除去などの正規化の**後**に、`^Fandhe-AI/[A-Za-z0-9._-]+$` へ完全一致する場合のみ許可する（前方一致は不可）。`../`・クエリ・フラグメント・余剰セグメント、repo 名が `.`／`..` になる値は中止する。見知らぬリポジトリへ意図せず push しないための安全弁
-- `sourceType` が `github` 以外も中止する（`gh repo clone` / `gh pr create` が成立しないため）
+```bash
+SOURCE=$(jq -r --arg n "${SKILL_NAME}" '.skills[$n].source // empty' skills-lock.json) || { echo "エラー: skills-lock.json を解析できません。中止します。"; exit 1; }
+SOURCE_TYPE=$(jq -r --arg n "${SKILL_NAME}" '.skills[$n].sourceType // empty' skills-lock.json) || SOURCE_TYPE=""
+if [[ -z "${SOURCE}" ]]; then
+  echo "エラー: スキル '${SKILL_NAME}' が skills-lock.json に未登録、または source がありません。中止します。"; exit 1
+fi
+# 安全弁: Fandhe-AI org 以外への push を拒否する。先に正規化（URL 形式は OWNER/REPO へ）し、
+# 末尾 .git は両形式共通で検証の前に除去する（後だと 'Fandhe-AI/..git' が別の値へ化けてすり抜ける）
+case "${SOURCE}" in
+  https://github.com/*) REPO_SLUG="${SOURCE#https://github.com/}" ;;
+  *) REPO_SLUG="${SOURCE}" ;;
+esac
+REPO_SLUG="${REPO_SLUG%.git}"
+# 正規化後の値を完全一致で検証する（前方一致では 'Fandhe-AI/../../attacker/repo' が通過する）。
+# '/'・'?'・'#'・空文字は repo 部に入らず、../・クエリ・フラグメント・余剰セグメントを拒否できる
+if [[ ! "${REPO_SLUG}" =~ ^Fandhe-AI/[A-Za-z0-9._-]+$ ]]; then
+  echo "エラー: source '${SOURCE}' は Fandhe-AI/<repo> 形式ではありません。中止します。"; exit 1
+fi
+# '.'・'..' は上の正規表現を通るため repo 名として明示拒否する
+case "${REPO_SLUG#Fandhe-AI/}" in
+  .|..) echo "エラー: source '${SOURCE}' の repository 名が不正です。中止します。"; exit 1 ;;
+esac
+if [[ "${SOURCE_TYPE}" != "github" ]]; then
+  echo "エラー: sourceType '${SOURCE_TYPE}' は github ではありません。中止します。"; exit 1
+fi
+```
+
+- 未登録・`source` 欠落・lock 解析失敗・`sourceType` が `github` 以外（`gh repo clone` / `gh pr create` が成立しない）はいずれも中止する
 
 ### Step 3: 変更内容を確認する
 
@@ -177,8 +247,6 @@ DEFAULT_BRANCH=$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's|
 echo "デフォルトブランチ: ${DEFAULT_BRANCH:-main}"
 ```
 
-削除対象は必ず `${WORKDIR}/upstream/` 配下（clone 用の一時ディレクトリ）に閉じ、`UPSTREAM_SKILL_PATH` が `skills/<name>`・`.agents/skills/<name>`・`.claude/skills/<name>` の 3 形態以外なら `rm -rf` の前に中止する。加えて rm 直前に実体パスの symlink 境界・clone ルート配下を検証する。
-
 ### Step 6: 差分を確認する
 
 ```bash
@@ -243,7 +311,7 @@ EOF
 )"
 ```
 
-`--repo` には Step 2 で正規化した `${REPO_SLUG}`（`OWNER/REPO` 形式）を渡します。URL 形式から `OWNER/REPO` への変換は Step 2 のフェンス（`references/upstream-validation.md` の case 文）で完了しています。
+`--repo` には Step 2 で正規化した `${REPO_SLUG}`（`OWNER/REPO` 形式）を渡します。URL 形式から `OWNER/REPO` への変換は Step 2 のフェンスの case 文で完了しています。
 
 body の `<SRC_REPO>` は上で取得した貢献元リポジトリの `OWNER/REPO`（origin 未設定時はディレクトリ名）に置き換えます（heredoc はクォート済みのため、実値はエージェントが埋める。特定リポジトリ名のハードコード禁止）。
 
@@ -257,15 +325,15 @@ Draft PR を作成する場合は `--draft` を付けます（デフォルトは
 
 ## 注意事項
 
-要約。根拠と限界を含む全文は `references/safety-notes.md`。
+一部は要約。根拠と限界を含む全文は `references/safety-notes.md`。
 
 - **SKILL_NAME は kebab-case のみ許可**：`..` のような値によるパストラバーサルを防ぐため、空判定の直後・パス解決の前に `^[a-z][a-z0-9-]+$` で検証する（OWASP A03 / A01）
-- **`skills/`・`.agents/skills/`・`.claude/skills/` の複数に実体が存在する場合は中止**：環境変数 `LOCAL_SKILL_DIR`（3 パスのみ受理・経路の全要素が symlink でないこと）で改修対象の指定を求める。Step 5 は `SKILL_DIR` 基準で本スキル自身のスクリプトを起動し、作業ディレクトリの 3 レイアウト探索と環境変数 `CONTRIBUTE_SKILL_DIR` は使わない
-- **source が Fandhe-AI org 以外の場合は中止**：正規化（`.git` 除去等）後の `OWNER/REPO` が `^Fandhe-AI/[A-Za-z0-9._-]+$` に完全一致するかで判定し、意図しない外部リポジトリへの push を防ぐ
+- **`skills/`・`.agents/skills/`・`.claude/skills/` の複数に実体が存在する場合は中止**：環境変数 silently に `skills/` を優先せず、`LOCAL_SKILL_DIR`（3 パスのみ受理・経路の全要素が symlink でないこと。任意パス指定によるパストラバーサルを防ぐ）で改修対象の指定を求める。Step 5 は `SKILL_DIR` 基準で本スキル自身のスクリプトを起動し、作業ディレクトリの 3 レイアウト探索と環境変数 `CONTRIBUTE_SKILL_DIR` は使わない
+- **source が Fandhe-AI org 以外の場合は中止**：前方一致ではなく、正規化（`.git` 除去等）後の `OWNER/REPO` が `^Fandhe-AI/[A-Za-z0-9._-]+$` に完全一致するかで判定し、意図しない外部リポジトリへの push を防ぐ
 - **lock 不在・未登録・`source` 欠落・lock 解析失敗は fail-closed**：clone 前に中止する（照合を省略して続行しない）。新規スキルの初回貢献は本スキルの対象外
 - **セキュリティ問題が見つかった場合は中止**：修正後に再実行
-- **upstream の配置はクローンしたリポジトリのレイアウトで判定する**：`skills-lock.json` の `skillPath`（ローカル install パス）は使わない。判定順は `references/safety-notes.md`
-- **宛先は消してからコピーする（削除伝搬）**：`rm -rf` 前に `UPSTREAM_SKILL_PATH` が 3 形態のいずれかであることと実体パス（symlink 境界・clone ルート配下・cd -P + 相対 rm）を検証し、削除対象は `${WORKDIR}/upstream/` 配下に閉じる。**Step 5 は必ず `${SKILL_DIR}/scripts/skills-contribute.sh`（読み込んだ SKILL.md の場所から求めたパス。貢献対象のパスである `LOCAL_SKILL_DIR` とは別物）を `bash` で起動して実行し、断片コマンドの個別打鍵で検証を省略しない**
+- **upstream の配置はクローンしたリポジトリのレイアウトで判定する**：`skills-lock.json` の `skillPath` はローカル install パス（例: `.agents/skills/github-docs/SKILL.md`）であり、upstream リポジトリ内の配置ではない。`skillPath` の dirname を `UPSTREAM_SKILL_PATH` に採用してはならない。判定順は `skills/<name>` の存在 → `.agents/skills/<name>` の存在 → `.claude/skills/<name>` の存在 → スキルルート親ディレクトリの慣習（`skills/` → `.agents/skills/` → `.claude/skills/` の順。新規スキルは個別パスが存在しないためこの親ディレクトリ判定で配置先が決まる）→ 最終デフォルト `skills/`（より一般的な公開レイアウト）。全候補で `assert_no_symlink_components` により経路の全要素（`.claude` 等の最上位親を含む）が symlink でない場合のみ採用し、`.claude` 自体がリポジトリ外を指す symlink でも外部内容が upstream へコピーされない（fail-closed。symlink 経由の実体は前段の実体側候補で検出される）
+- **宛先は消してからコピーする（削除伝搬）**：`cp -R` は追加・上書きのみで削除を反映しないため、ローカルで削除したファイルが upstream 側に残存してしまう。`rm -rf` 前に `UPSTREAM_SKILL_PATH` が `skills/<name>`・`.agents/skills/<name>`・`.claude/skills/<name>` のいずれかであることを case 文で検証し、それ以外の値なら中止する。加えて rm -rf 直前に実体パス（symlink 境界・clone ルート配下チェック、cd -P + 相対 rm による TOCTOU 対策）を再検証する。削除対象は必ず clone 用の一時ディレクトリ（`${WORKDIR}/upstream/`）配下のみに閉じ、それ以外のファイルには一切触れない。**Step 5 は必ず `${SKILL_DIR}/scripts/skills-contribute.sh`（読み込んだ SKILL.md の場所から求めたパス。貢献対象のパスである `LOCAL_SKILL_DIR` とは別物）を `bash` で起動して実行し、断片コマンドの個別打鍵で検証を省略しない**
 - **コピー元は HEAD と一致している場合のみ反映する**：未コミット・未追跡・ignore 対象のファイルが無レビューで PR へ混入するため、スクリプトが `${LOCAL_SKILL_DIR}` 配下を `git status --porcelain=v1 --untracked-files=all --ignored` で検査し、出力が非空・非ゼロ終了なら中止する。`--assume-unchanged` / `--skip-worktree` の変更は検出できず対象外
 - **既に同名の branch がある場合**：秒単位スラッグで通常は衝突しないが、万一の場合はユーザーに確認
 
