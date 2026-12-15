@@ -545,6 +545,16 @@ test('SKILL.md: 旧文言「defaultBranchRef から既定ブランチを解決�
   )
 })
 
+test('skill-details.md（SKILL.md から移した本文）: 旧文言「defaultBranchRef から既定ブランチを解決するプローブ」が残っていない', () => {
+  const details = readFileSync(join(dirname(SKILL_MD_PATH), 'references', 'skill-details.md'), 'utf8')
+  assert.doesNotMatch(
+    details,
+    /defaultBranchRef から既定ブランチを解決するプローブ/,
+    'skill-details.md に既定ブランチ決め打ちの旧文言が残っている',
+  )
+  assert.match(details, /「補償策の成立確認（base CI プローブ）」節/)
+})
+
 test('SKILL.md: 参照節名が automerge-design.md の実在見出しと一致する', () => {
   assert.match(
     skillMd,

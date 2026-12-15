@@ -26,3 +26,25 @@ test('引数テンプレート: scriptPath と args を持ち、args のキー�
   assert.deepEqual(written, keys, '同じキーを 2 回書いていない（JSON.parse は後勝ちで黙って潰す）')
   for (const v of Object.values(parsed.args)) assert.equal(typeof v, 'string', 'プレースホルダは文字列')
 })
+
+// 引数テンプレートのプレースホルダ全文は SKILL.md から references/skill-details.md へ逐語で移した。
+// 移動先の json ブロックも同じ強度で検査する（外すと移した範囲の崩れを拾えなくなる）。
+const details = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'implement-issue-tree', 'references', 'skill-details.md'), 'utf8')
+const detailBlocks = [...details.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1])
+
+test('skill-details.md の ```json ブロックはすべて JSON として解析できる', () => {
+  assert.ok(detailBlocks.length >= 1, `json ブロックが見つからない: ${detailBlocks.length}`)
+  for (const b of detailBlocks) assert.doesNotThrow(() => JSON.parse(b), b.slice(0, 80))
+})
+
+test('skill-details.md の引数テンプレート（全文）: キーが重複せず、SKILL.md のテンプレートと同じキー集合・順序を持つ', () => {
+  const tpl = detailBlocks.find((b) => b.includes('"<このスキルディレクトリ>/scripts/implement-issue-tree.js"'))
+  assert.ok(tpl, '移動先に引数テンプレートのブロックが見つからない')
+  const parsed = JSON.parse(tpl)
+  const keys = Object.keys(parsed.args)
+  const written = [...tpl.matchAll(/^ {4}"([A-Za-z]+)":/gm)].map((m) => m[1])
+  assert.deepEqual(written, keys, '同じキーを 2 回書いていない（JSON.parse は後勝ちで黙って潰す）')
+  for (const v of Object.values(parsed.args)) assert.equal(typeof v, 'string', 'プレースホルダは文字列')
+  const main = JSON.parse(blocks.find((b) => b.includes('"<このスキルディレクトリ>/scripts/implement-issue-tree.js"')))
+  assert.deepEqual(keys, Object.keys(main.args), '要約版（SKILL.md）と全文版（skill-details.md）で args のキーが一致する')
+})
