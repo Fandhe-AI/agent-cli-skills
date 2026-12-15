@@ -13,10 +13,12 @@
 //      あり、未固定実行が残っていないこと
 //   3. npx 実行行を含むフェンス自体に SKILLS_CLI_VERSION 代入が先行して
 //      存在すること（#374 P1 R3: フェンスは独立シェルで実行され得るため）
+//   4. 上の 1〜3 を references/*.md にも適用し（経路 B の案内フェンスが
+//      references/route-b-staging.md にある）、版が SKILL.md と一致すること
 // を検証する。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -92,4 +94,49 @@ test('SKILL.md: npx skills 実行行を含むフェンス自体に SKILLS_CLI_VE
       'SKILLS_CLI_VERSION= 代入が npx 実行行より後にある（実行時に未定義になる）'
     )
   }
+})
+
+// SKILL.md の肥大を抑えるため、条件付きでしか読まない手順は references/*.md へ移した。
+// 移動先の npx 実行行が未固定のまま残らないよう、同じ検査を references にも適用する。
+const REFS_DIR = join(SKILL_DIR, 'references')
+const refFiles = readdirSync(REFS_DIR).filter((f) => f.endsWith('.md')).sort()
+
+test('references/*.md の SKILLS_CLI_VERSION 代入は exact semver で、SKILL.md と一致する', () => {
+  const skillVersion = extractSkillMdVersions(readFileSync(SKILL_MD_PATH, 'utf8'))[0]
+  let total = 0
+  for (const f of refFiles) {
+    const versions = extractSkillMdVersions(readFileSync(join(REFS_DIR, f), 'utf8'))
+    total += versions.length
+    for (const v of versions) {
+      assert.match(v, EXACT_SEMVER, `${f}: dist-tag・レンジ禁止: ${v}`)
+      assert.equal(v, skillVersion, `${f}: SKILL.md と SKILLS_CLI_VERSION の値が不一致: ${skillVersion} vs ${v}`)
+    }
+  }
+  assert.ok(total > 0, 'references に SKILLS_CLI_VERSION 代入が見つからない（経路 B のフェンスの移動や抽出の破損の可能性）')
+})
+
+// references の経路 B では `[ ... ] || npx --yes "skills@..." add ...` のように npx が行頭に来ない
+// 形があるため、フェンス内の行中の npx も拾う（コメント行は除く）。
+const NPX_SKILLS = /\bnpx\b.*\bskills\b/
+const isNpxSkillsLine = (line) => !/^\s*#/.test(line) && NPX_SKILLS.test(line)
+
+test('references/*.md の npx skills 実行行は固定版で、同一フェンス内に代入が先行する', () => {
+  let execCount = 0
+  for (const f of refFiles) {
+    const content = readFileSync(join(REFS_DIR, f), 'utf8')
+    for (const fence of extractBashFences(content)) {
+      const lines = fence.split('\n')
+      const execLines = lines.filter(isNpxSkillsLine)
+      if (execLines.length === 0) continue
+      execCount += execLines.length
+      for (const line of execLines) {
+        assert.match(line, /skills@\$\{SKILLS_CLI_VERSION\}/, `${f}: 未固定の npx 実行: ${line}`)
+      }
+      const execIdx = lines.findIndex(isNpxSkillsLine)
+      const assignIdx = lines.findIndex((line) => /^\s*SKILLS_CLI_VERSION=/.test(line))
+      assert.notEqual(assignIdx, -1, `${f}: npx 実行行と同一フェンス内に SKILLS_CLI_VERSION= 代入が無い`)
+      assert.ok(assignIdx < execIdx, `${f}: SKILLS_CLI_VERSION= 代入が npx 実行行より後にある`)
+    }
+  }
+  assert.ok(execCount > 0, 'references に npx skills 実行行が見つからない（経路 B のフェンスの移動や抽出の破損の可能性）')
 })
