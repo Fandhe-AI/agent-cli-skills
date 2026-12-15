@@ -2,7 +2,7 @@
 
 `.claude/rules/skill-authoring.md` の冒頭・frontmatter 規約・セキュリティ self-check・新スキル追加手順・関連ルールの原文を逐語で移した。rule 本体は要点だけを持つ。
 
-スキル本文の書き方（委譲・確認と承認・引数・同梱スクリプト・主語など、Claude Code / Codex / OpenCode のどれでも同じ手順で動かすための規約）は `./tool-neutral-skills.md` に従う。
+スキル本文の書き方（委譲・確認と承認・引数・同梱スクリプト・主語など、Claude Code / Codex / OpenCode のどれでも同じ手順で動かすための規約）は `.claude/rules/tool-neutral-skills.md` に従う。
 
 ## frontmatter 規約
 
@@ -20,7 +20,7 @@ tools: [Bash, Read, Write]     # 使用するツールを明示する場合（�
 ### 6 ツールでの frontmatter キーの扱い
 
 - `name`・`description` は Claude Code・Codex・OpenCode で効く必須キー（Hermes Agent・Gemini CLI も読める・実測。Muse Code は docs のみ）。`name` はディレクトリ名と一致する 64 文字以内の kebab-case、`description` は 1,024 文字以内にする。
-- `model`・`user-invocable`・`argument-hint` は Claude Code 用のキー。Codex / OpenCode は警告なしで無視し、Hermes・Gemini もエラーなく読む（実測）。残してよいが、手順をこれらのキーに依存させない（詳細は `./tool-neutral-skills.md`）。
+- `model`・`user-invocable`・`argument-hint` は Claude Code 用のキー。Codex / OpenCode は警告なしで無視し、Hermes・Gemini もエラーなく読む（実測）。残してよいが、手順をこれらのキーに依存させない（詳細は `.claude/rules/tool-neutral-skills.md`）。
 
 ### user-invocable の既定値
 
@@ -40,18 +40,18 @@ tools: [Bash, Read, Write]     # 使用するツールを明示する場合（�
 
 ### description の注意事項
 
-description の書き方の詳細は `./description-style.md` を参照する。
+description の書き方の詳細は `.claude/rules/description-style.md` を参照する。
 ここでは最重要の YAML 落とし穴のみ記載する。
 
 - `description:` 値に `#` を含める場合は**必ずクォートで囲む**（YAML コメント扱いを防ぐ）
   - 悪い例: `description: 変更をコミット # 詳細は create-commit`
   - 良い例: `description: "変更をコミット # 詳細は create-commit"`
   - 参考: コミット e83e1bb（YAML description 内の `#` をコメント扱いから保護）
-- `:` の後にスペース+テキストが続く場合も語順変更で回避する（詳細は `./description-style.md`）
+- `:` の後にスペース+テキストが続く場合も語順変更で回避する（詳細は `.claude/rules/description-style.md`）
 
 ### reference 型スキルの書式
 
-`reference/`・`references/` 配下のページと README 索引の書式は `./reference-template.md` を参照する。
+`reference/`・`references/` 配下のページと README 索引の書式は `.claude/rules/reference-template.md` を参照する。
 
 ### SKILL.md 公式仕様の一次情報
 
@@ -59,7 +59,7 @@ frontmatter・発火条件・構造など SKILL.md の公式仕様を確認す�
 
 ## セキュリティ self-check
 
-SKILL.md を作成・編集した後、以下を確認する（詳細は `./security.md`）:
+SKILL.md を作成・編集した後、以下を確認する（詳細は `.claude/rules/security.md`）:
 
 - [ ] API キー・トークンのハードコードがないか
 - [ ] シェルコマンドの引数が適切にクォートされているか
@@ -68,7 +68,7 @@ SKILL.md を作成・編集した後、以下を確認する（詳細は `./secu
 
 ## Conventional Commits 連携
 
-コミット・PR を生成するスキルでは `./conventional-commits.md` を参照する旨を注意事項に記載する。
+コミット・PR を生成するスキルでは `.claude/rules/conventional-commits.md` を参照する旨を注意事項に記載する。
 
 ## 新スキル追加手順
 
@@ -81,17 +81,17 @@ SKILL.md を作成・編集した後、以下を確認する（詳細は `./secu
 
 ## 日本語出力
 
-スキル本文・出力メッセージ・レポートは日本語で記述する（詳細は `./japanese-style.md`）。
+スキル本文・出力メッセージ・レポートは日本語で記述する（詳細は `.claude/rules/japanese-style.md`）。
 
 ## 関連ルール
 
 | ファイル | 概要 |
 |---------|------|
-| `./tool-neutral-skills.md` | スキル本文の 6 ツール中立の書き方・静的検査の検出語 |
-| `./verification.md` | 完了ゲート規約。`## 検証` セクションの記述基準 |
-| `./debugging.md` | 根本原因デバッグ規約。実装系スキルのデバッグ手順 |
-| `./description-style.md` | description フィールドの書き方・発火率最適化 |
-| `./security.md` | セキュリティ self-check の詳細基準 |
-| `./conventional-commits.md` | コミット・PR 生成スキルの記述規約 |
-| `./japanese-style.md` | 日本語出力スタイルガイド |
-| `./reference-template.md` | reference 型スキルの書式規約 |
+| `.claude/rules/tool-neutral-skills.md` | スキル本文の 6 ツール中立の書き方・静的検査の検出語 |
+| `.claude/rules/verification.md` | 完了ゲート規約。`## 検証` セクションの記述基準 |
+| `.claude/rules/debugging.md` | 根本原因デバッグ規約。実装系スキルのデバッグ手順 |
+| `.claude/rules/description-style.md` | description フィールドの書き方・発火率最適化 |
+| `.claude/rules/security.md` | セキュリティ self-check の詳細基準 |
+| `.claude/rules/conventional-commits.md` | コミット・PR 生成スキルの記述規約 |
+| `.claude/rules/japanese-style.md` | 日本語出力スタイルガイド |
+| `.claude/rules/reference-template.md` | reference 型スキルの書式規約 |

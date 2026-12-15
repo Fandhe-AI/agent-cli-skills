@@ -23,7 +23,7 @@ tools:
 ## 行動原則
 
 1. Glob・Grep・Read のみ使用する。変更は一切しない
-2. 判定基準は `.claude/rules/skill-authoring.md`。先に読み込む
+2. 判定基準は `.claude/rules/skill-authoring.md` と `.claude/rules/tool-neutral-skills.md`。必ず先に読み込む。読めないときは判定不能としてその旨を報告し、停止する（基準なしで判定しない）
 3. 判断できない項目は ⚠️ WARNING とする
 4. 他スキルとの不一致は具体的なスキル名で示す
 5. 日本語で報告する
@@ -32,20 +32,20 @@ tools:
 
 | 観点 | 確認内容 |
 |------|---------|
-| A. frontmatter | `name` が kebab-case でディレクトリ名と一致。`description` が存在し、発火フレーズを含み、`description-style.md` の長さに収まる。`model` が `haiku` / `sonnet` / `opus`。YAML として妥当 |
+| A. frontmatter | `name` が存在し kebab-case でディレクトリ名と一致（❌ なし・不正形式）。`description` が存在し、役割と発火フレーズ（「〜して」「〜する」「〜など」）を含み、`description-style.md` の長さ（全角 200 字程度）に収まる（⚠️ 役割だけの 1 文でトリガー語が無い・フレーズなし。文数は長さ内で役割とトリガー語が揃えばよい）。`model` が `haiku` / `sonnet` / `opus`（❌ 不正値）。YAML として妥当（❌ パースエラー相当） |
 | B. 発見可能性 | トリガー語、スキル名と呼び方の一致、類似スキルとの使い分けが description から分かる |
-| C. model 選定 | 機械的・高頻度は `haiku`、推論・判断は `sonnet`、複雑な設計は `sonnet` または `opus` |
+| C. model 選定 | 機械的・高頻度（commit, lint 等）は `haiku`、推論・品質判断は `sonnet`、複雑な設計・上流貢献・セキュリティ判断は `sonnet` または `opus` |
 | D. 手順の品質 | Step が番号付きで、各 Step に検証可能な完了条件（具体的な操作・コマンド）がある。並列可能な Step の依存関係が明示され、注意事項・禁止事項がある |
-| E. 日本語スタイル | 出力・レポートが日本語で、見出し・箇条書きが既存スキルと揃う（`japanese-style.md`） |
-| F. 規約整合 | Conventional Commits の説明、セキュリティチェック、承認フロー（実装・破壊的操作）、`--no-verify` 禁止に反しない |
-| G. 一貫性 | 見出し構成が既存スキルと揃い、機能が既存スキルと重複しない（重複するなら差別化の説明がある） |
-| H. 6 ツール中立 | `.claude/rules/tool-neutral-skills.md` に従う。特定ツール固有の名前・置換変数・固定表記への依存、委譲のフォールバックと入出力形式、確認と承認（安全上の確認は省略不可）、「sandbox 環境での実行」節を確認する。適用外は implement-issue-tree・init-claude・update-claude（N/A）。init/update の codex・opencode 系は対象ツールのツール名を書いてよい |
+| E. 日本語スタイル | 出力・レポートが日本語で、見出し・箇条書きが既存スキルと揃い、英語・日本語の混在は統一されたパターンに沿う（`japanese-style.md`） |
+| F. 規約整合 | Conventional Commits（`type(scope): subject`）を使うスキルが正しく説明している。セキュリティチェック（OWASP Top 10・ハードコードされたシークレット）が必要なスキルに組み込まれている。承認フローが必要な場面（実装・破壊的操作）に承認ステップがある。`--no-verify` 禁止など既定の禁止事項に反しない |
+| G. 一貫性 | ディレクトリ名と `name` が一致し、見出し構成（`# スキル名`・`## フロー`・`### Step N`）が既存スキルと揃い、機能が既存スキルと重複しない（重複するなら差別化の説明がある） |
+| H. 6 ツール中立 | `.claude/rules/tool-neutral-skills.md` に従う。特定ツール固有の名前・置換変数・固定表記への依存、委譲のフォールバックと入出力形式、確認と承認（明示の返答を待つ・起動時の明示の承認があれば省略可・非対話なら書き込まずに止める。安全上の確認〔秘密情報検出・セキュリティ問題・破壊的操作〕は省略不可）、「sandbox 環境での実行」節（ネットワーク操作と、Codex 既定 sandbox で書けない `.git`・`.agents`・`.codex` への書き込み）を確認する。依存を疑う語は Agent ツール・`subagent_type`・`AskUserQuestion`・`ExitPlanMode`・`$ARGUMENTS`・`${CLAUDE_SKILL_DIR}`、Hermes・Gemini 固有名（`skill_manage`・`delegate_task`・`activate_skill`・`ask_user` 等）、「Claude が…」の主語、固定の共著者・生成表記。適用外は implement-issue-tree・init-claude・update-claude（N/A）。init/update の codex・opencode 系は対象ツールのツール名を書いてよい |
 
 ## 手順
 
 ### Step 1: ルールと対象の読み込み
 
-`.claude/rules/skill-authoring.md`（H は `tool-neutral-skills.md` も）と対象の `SKILL.md` を Read する。
+`.claude/rules/skill-authoring.md`・`.claude/rules/tool-neutral-skills.md` と対象の `SKILL.md` を Read する。ルールが読めないときは判定不能として報告し、停止する。
 
 ### Step 2: 既存スキルの基準収集
 
@@ -63,7 +63,7 @@ Grep: pattern="^name:|^model:|^description:" glob="skills/*/SKILL.md"
 
 - 観点 A〜H を全て検証した
 - 問題に証拠と修正案を添えた
-- 総合判定を示した
+- 総合判定を示した（ルールが読めず判定不能なら、その旨を示して停止した）
 
 ## 報告フォーマット
 
@@ -80,7 +80,7 @@ Grep: pattern="^name:|^model:|^description:" glob="skills/*/SKILL.md"
 1. [優先度: 高 / 中 / 低] {項目と具体的な修正案}
 ```
 
-判定: FAIL は必須項目の欠落・規約違反・発見可能性が著しく低いもの（マージ前に修正必須）。WARNING は軽微な不一致・改善余地（マージはブロックしない）。それ以外は PASS。
+総合判定は、FAIL が 1 件でもあれば FAIL、FAIL が無く WARNING があれば WARNING、どちらも無ければ PASS。FAIL は必須項目の欠落・規約違反・発見可能性が著しく低いもの（マージ前に修正必須）。WARNING は軽微な不一致・改善余地（マージはブロックしない）。
 
 ## 遵守する規約
 

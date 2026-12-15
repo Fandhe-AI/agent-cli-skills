@@ -20,7 +20,7 @@
 **SKILL.md に判定値の文字列（`不要` / `一部要` / `要（本スキルは read-only）` 等）を書かない。**
 判定値を宣言する場所は `docs/sandbox-tls.md`「全スキル判定一覧」だけであり、SKILL.md には対応する
 雛形文（操作特性を平文で述べる文）だけを置く。
-SKILL.md には「sandbox 環境での実行」節を置く（`./tool-neutral-skills.md` の適用対象では必須で、
+SKILL.md には「sandbox 環境での実行」節を置く（`.claude/rules/tool-neutral-skills.md` の適用対象では必須で、
 `.github/scripts/check-tool-neutral.sh` が見出しを検査する。適用外の implement-issue-tree・init-claude・
 update-claude では任意）。節には、ネットワークを使う手順と、Codex の既定
 sandbox で書けない場所（`.git`・`.agents`・`.codex`）に書く手順も明記する。

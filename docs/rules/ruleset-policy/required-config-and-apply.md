@@ -67,8 +67,8 @@ workflow のジョブは、変更内容によっては起動しない。required
 
 ## 関連ルール
 
-- `./verification.md` — ruleset 変更後の確認（実測して証拠を示す）
-- `./security.md` — bypass 経路・認証境界の観点
+- `.claude/rules/verification.md` — ruleset 変更後の確認（実測して証拠を示す）
+- `.claude/rules/security.md` — bypass 経路・認証境界の観点
 - `skills/implement-issue-tree/references/automerge-design.md` — G0 の全判定と設計根拠
 - `skills/setup-repo-guards/SKILL.md` — ruleset の初期構築手順
 - `docs/rules/ruleset-policy/` — strict の理由・実測記録・required check の宣言・ai-review の詳細・手順 A / B のコマンド全文

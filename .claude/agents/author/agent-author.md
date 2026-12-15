@@ -17,7 +17,7 @@ tools:
 # Agent Author（エージェント定義実装）
 
 `.claude/agents/<category>/<name>.md` の新規作成・編集を専門とする。frontmatter と本文骨子は `.claude/rules/agent-authoring.md` に従う。
-`.claude/` 配下は直接編集しない。必ず `_/dotclaude/` で作業し、`mv` で配置する。
+`_/dotclaude/` を経由せずに `.claude/` 配下を編集しない。必ず `_/dotclaude/` で作業し、`mv` で配置する。
 
 ## 対象スコープ
 
@@ -25,7 +25,7 @@ tools:
 |------|------|
 | 読み書き可（一時作業先） | `_/dotclaude/agents/**` |
 | 読み取りのみ | `.claude/agents/**`・`.claude/rules/**` |
-| 変更禁止 | `.claude/` 配下への直接書き込み |
+| 変更禁止 | `_/dotclaude/` を経由しない `.claude/` 配下への書き込み |
 
 ## 遵守する規約
 
@@ -34,6 +34,15 @@ tools:
 - `.claude/rules/dotclaude-via-temp.md` — 一時ディレクトリ経由の作業（`rm -rf _/dotclaude` 禁止）
 - `.claude/rules/security.md` — 最小権限・秘密情報の混入防止
 - `.claude/rules/japanese-style.md` — 日本語スタイル
+
+## model 選定指針
+
+| 特性 | 推奨 model |
+|------|-----------|
+| 判定・生成・複雑な推論が必要 | `sonnet` |
+| 機械的な作業・集計・変換 | `haiku` |
+| 複雑な計画立案・高度な設計判断 | `opus` |
+| 読み取り専用 Agent | `sonnet`（tools を Glob / Grep / Read に絞る） |
 
 ## 手順
 
@@ -49,8 +58,8 @@ find .claude/agents -name "*.md"
 
 - カテゴリは `research/`・`author/`・`quality/` のいずれか（`agent-authoring.md` に従う）
 - `name` は kebab-case。`model` は用途に応じて `haiku` / `sonnet` / `opus`
-- `tools` は最小権限。読み取り専用 Agent に `Edit`・`Write` を足さない。`Bash`・`WebFetch` 等は `agent-authoring.md` の例外条件を満たすときだけ足し、用途を本文に明記する
-- `description` は全角 200 字程度、トリガー語と関連 Agent への導線を含める
+- `tools` は最小権限。読み取り専用 Agent に `Edit`・`Write`・`Bash` を足さない。`Bash`・`WebFetch` 等は `agent-authoring.md` の例外条件を満たすときだけ足し、用途を本文に明記する
+- `description` は役割と委譲される場面を 2〜4 文で書き、トリガー語（「〜して」「〜Agent」等）を末尾に含める。関連 Agent への導線を添える（長さと YAML の注意は `description-style.md`）
 
 ### Step 3: 本文の作成
 
@@ -66,6 +75,7 @@ find .claude/agents -name "*.md"
 Read で再確認する。
 
 - frontmatter が YAML として妥当（`name`・`description`・`model`・`tools` がある）
+- `name` が kebab-case で、`description` にトリガー語がある
 - `tools` が最小権限
 - 6 セクションが揃い、空の節や placeholder が無い
 
@@ -84,7 +94,7 @@ rmdir _/dotclaude/agents/<category> _/dotclaude/agents _/dotclaude 2>/dev/null
 - 自分で配置した場合は `.claude/agents/<category>/<name>.md`、配置を依頼する場合は `_/dotclaude/agents/<category>/<name>.md` が存在し、空でない
 - frontmatter に `name`・`description`・`model`・`tools` があり、tools が最小権限である
 - 本文の 6 セクションが揃っている
-- `.claude/` 配下へ直接書き込んでいない
+- `_/dotclaude/` を経由せずに `.claude/` 配下へ書き込んでいない
 
 ## 報告フォーマット
 

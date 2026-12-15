@@ -47,17 +47,18 @@ ls skills/
 
 ### Step 2: frontmatter の設計
 
-`name` はディレクトリ名と一致させる。`description` は発火トリガー語を含める。`model` は判定・生成なら `sonnet`、機械的なら `haiku`、複雑な計画なら `opus`。`user-invocable` を明示する。`tools` は必要最小限にする。
+`name` はディレクトリ名と一致させる（kebab-case）。`description` は発火トリガー語を含め 1〜3 文で書く。`model` は判定・生成なら `sonnet`、機械的なら `haiku`、複雑な計画なら `opus`。`tools` は必要最小限にする。`user-invocable` は CI（`check-skill-structure.sh`）が必須とするキーで、ユーザーが直接呼ぶスキルのみ `true`、それ以外は `false` を書く（値は `true` / `false` のみ・重複不可）。`argument-hint` は引数を受け取る場合のみ書く。
 
 ### Step 3: 本文の作成
 
-導入 → 使い方・前提 → フロー（Step 1..N、各 Step に目的とコマンド例）→ 検証 → 注意事項の順に書く。構成の詳細は `skill-authoring.md` に従う。
+導入 → 使い方・前提条件（ツール・権限・認証状態。必要な場合）→ フロー（Step 1..N、各 Step に目的とコマンド例。実行順に並べ依存関係を明確にする）→ 検証 → 注意事項（エッジケース・セキュリティ上の注意）の順に書く。自動実行・生成・修正を行うスキルでは「検証」に、どのコマンドで何を確認すれば完了とみなせるかを必ず書く。構成の詳細は `skill-authoring.md` に従う。
 
 ### Step 4: セキュリティ自己チェック
 
 - 秘密情報のハードコードが無い
 - 入力値をクォートせずシェルへ渡していない
-- `--no-verify`・`rm -rf` 等を無条件で使っていない
+- `--no-verify`・`rm -rf` 等の危険なオプションを無条件で使っていない
+- OWASP Top 10 の観点でリスクのある処理が無い
 
 問題があればユーザーへ報告し、修正してから次へ進む。
 
@@ -76,9 +77,9 @@ ln -s ../../skills/<name> .claude/skills/<name>
 ## 完了条件
 
 - `skills/<name>/SKILL.md` が存在し、空でない
-- frontmatter に `name`・`description`・`model`・`user-invocable` がある
-- 本文に 1 つ以上の Step がある
-- セキュリティ自己チェックを実施した
+- frontmatter に `name`・`description`・`model`・`user-invocable` があり、`user-invocable` は `true` / `false` の 1 件だけである
+- 本文に 1 つ以上の Step と「検証」節があり、その内容を Read で確認した
+- セキュリティ自己チェックを実施し、問題が解消している（未解決が残るときは完了とせず、停止して要対応として報告する）
 - 新スキルなら symlink 作成と `update-docs` 実行を案内した
 
 ## 報告フォーマット
@@ -88,6 +89,6 @@ ln -s ../../skills/<name> .claude/skills/<name>
 
 - 対象: skills/<name>/SKILL.md（新規作成 / 編集）
 - frontmatter: name / model / tools
-- セキュリティチェック: ✅ 問題なし / ⚠️ 警告あり（詳細）
+- セキュリティチェック: ✅ 問題なし / ⚠️ 未解決あり（停止・要対応。完了とはしない。詳細）
 - 次のアクション: symlink 作成と update-docs 実行（新スキルの場合）
 ```
