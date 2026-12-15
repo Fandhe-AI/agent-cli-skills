@@ -21,10 +21,10 @@
 
 ## 2. open の同期 PR・submodule 更新 PR・lock・スキルのツリー
 
-2. open の同期 PR・submodule 更新 PR・lock・スキルのツリー: **取得方法はここが唯一の定義**で、Step 7 の完了確認も同じ手順（`scan`）を使う。submodule 更新 PR（`chore/submodule-update-*`）はスキル同期ではないので `prs` には入れず、別フィールド `subPrs` で出す（head が `chore/submodule-update-` の PR はタイトルに関わらず `subPrs` だけに入り、`prs` と `subPrs` は重ならない）。鮮度・dispatch の判定には使わず、マージまでの対象として 5 の取得と Step 2 以降へ渡す。
+2. open の同期 PR・submodule 更新 PR・lock・スキルのツリー: 取得方法の定義は `SKILL.md` Step 1 の 2 が正典（Step 7 の完了確認も同じ `scan`）で、ここはその実行コマンドと分類の詳細。submodule 更新 PR（`chore/submodule-update-*`）はスキル同期ではないので `prs` には入れず、別フィールド `subPrs` で出す（head が `chore/submodule-update-` の PR はタイトルに関わらず `subPrs` だけに入り、`prs` と `subPrs` は重ならない）。鮮度・dispatch の判定には使わず、マージまでの対象として 5 の取得と Step 2 以降へ渡す。
    `repos` を `scan` に渡す。1 リポにつき 1 回の問い合わせで、`lock`（`skills-lock.json`）・`agents` と `claude`（`.agents/skills` と `.claude/skills` の entries）・open PR（最大 100 件）を取り、同期 PR（`prs`）と submodule 更新 PR（`subPrs`）に絞って NDJSON 1 行で出す。同期 PR は、head が `chore/skills-update-` で始まるか、タイトルに「エージェントスキルを最新に更新」を含むもの（2 条件の和集合）。submodule 更新 PR は、head が `chore/submodule-update-` で始まるもの（タイトルは使わない）。
    ```bash
-   # 先頭に上の SKILL_DIR の 5 行を置く
+   # 先頭に `SKILL.md` Step 1 の SKILL_DIR の 5 行を置く
    scan=$(mktemp) || exit 1
    printf '%s\n' "$repos" | bash "$GQL" scan >"$scan"
    jq -r '.repo as $r | if .status != "ok" then "取得失敗: \($r)（判定不能として報告する。0 件とは扱わない）: \(.reason)"
@@ -34,7 +34,7 @@
 
 ## 3. 各リポの同期 workflow の最新 run
 
-3. 各リポの同期 workflow の最新 run。workflow 名はここで 1 か所だけ定義し、Step 7 と `references/triage.md` でも同じ定義を使う。ループの前に `rate_wait_secs core $((3 * リポ数 + 500))`（`references/api-budget.md` 6・10）を通し、`unknown` なら取得を始めない。取得が失敗したリポ（rate limit を含む）は判定不能として再試行リストへ入れる（同 10）。`gh run list` は本文とヘッダーを返さないため、失敗の分岐では `gh api -i` の軽い取得（`per_page=1`）の応答を `rl_kind`（同 8。同じシェルに読み込む）へ渡し、429・`retry-after` の `limit <秒>` を待機時間として記録する（`rate_wait_secs` は primary の core 残量だけを見るため、secondary limit では 0 を返し得る）。
+3. 各リポの同期 workflow の最新 run。workflow 名 `$W` の定義は `SKILL.md` Step 1 の 3 が正典（Step 7 と `references/triage.md` も同じ定義）で、ここはその実行コマンドと分類の詳細。ループの前に `rate_wait_secs core $((3 * リポ数 + 500))`（`references/api-budget.md` 6・10）を通し、`unknown` なら取得を始めない。取得が失敗したリポ（rate limit を含む）は判定不能として再試行リストへ入れる（同 10）。`gh run list` は本文とヘッダーを返さないため、失敗の分岐では `gh api -i` の軽い取得（`per_page=1`）の応答を `rl_kind`（同 8。同じシェルに読み込む）へ渡し、429・`retry-after` の `limit <秒>` を待機時間として記録する（`rate_wait_secs` は primary の core 残量だけを見るため、secondary limit では 0 を返し得る）。
    `gh run list --workflow` は、workflow ファイルを削除したリポでも過去の run を返して終了コード 0 になる。run を見る前に、`$W` が既定ブランチに存在し有効かを workflow 一覧で確かめる。
    ```bash
    W=$([ "$r" = actions ] && echo update-external-self.yml || echo update-external.yml)
@@ -60,7 +60,7 @@
    - 同期 run が success でも黙ってスキップされる既知の型を、古いとは別に報告する。(a) `skillPath` が null または無い、(b) 上流に `skillPath` のディレクトリが無い（スキルの改名）。
    - lock のスキルが 0 件のリポ（`template-skills`）は鮮度判定の対象外。上流リポ自身（`agent-cli-skills`）の lock は別リポ（`agent-reference-skills`）由来なので、同じ方法で比べられる。
    ```bash
-   # 先頭に上の SKILL_DIR の 5 行を置く。$scan は 2 の出力
+   # 先頭に `SKILL.md` Step 1 の SKILL_DIR の 5 行を置く。$scan は 2 の出力
    bash "$GQL" fresh <"$scan"
    ```
    出力は 1 行 1 判定で、`リポ名<TAB>判定` の形。判定は `最新 <スキル>`・`古い <スキル> 上流 <sha7> 下流 <sha7>`・`skillPath欠落 <スキル> <source>`・`上流なし <スキル> <source>:<パス>`・`判定不能 …`・`スキル未導入（lock なし）`・`対象スキルなし`。null とエラーの扱いは次のとおり。

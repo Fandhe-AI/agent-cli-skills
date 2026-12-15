@@ -9,7 +9,7 @@
 1. サブエージェントが worktree で修正 PR を作る。
 2. CI 全 green と、未解決スレッド 0 件を確認してから、上流の修正 PR をマージする。
 3. 5 分待つ（raw キャッシュが古いまま配られるのを避ける）。
-4. 止まっているリポにだけ dispatch する（経路 (i)。下記）。
+4. 止まっているリポにだけ dispatch する（`SKILL.md` Step 3 の dispatch 経路 (i)）。
 5. 同期 run が PR ブランチを更新したのを確かめる。待機の周回は `cond_get`（`references/api-budget.md` 9）で `repos/Fandhe-AI/$r/pulls/$n` の `.head.sha` を見る。
 6. 新しい HEAD に対するチェックの完了を待つ（Step 1 の 5 の `prs` を取り直し、`pending` が 0 件になるまで。周回の間隔は `references/api-budget.md` の残量ゲートに従う）。gate の名前はリポで違い、gate が無いリポもあるので、特定の check 名では待たない。
 7. 残ったスレッドは、修正が新しい HEAD に入っていることを確かめてから Step 4 の承認一覧に載せる。**同期ブランチが更新されたことだけを根拠に resolve しない。**
