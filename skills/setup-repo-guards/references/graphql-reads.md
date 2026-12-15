@@ -20,7 +20,7 @@ setup-repo-guards の読み取り（実在確認・ruleset 一覧・マージ設
 | `rules/branches`（実効ルール） | GraphQL に同等のフィールドが無い |
 | Step 1 の write 権限者の確認（`collaborators`・`teams`・`forks`） | カスタムロールの `role_name` が要る安全確認。`fork`・`allow_forking` だけは scan の `preflight` で置き換える |
 | Organization・Enterprise source の ruleset の詳細 | 実測できない写像を使わない。`rest_fallback` に出し、`orgs/{org}/rulesets/{id}` を REST で読む |
-| classic BP が present のときの詳細 | 200 経路の `app_id` と GraphQL の対応が未実測。present と unknown のリポジトリだけ REST（SKILL.md の classic の式）で読む |
+| classic BP が present のときの詳細 | 200 経路の `app_id` と GraphQL の対応が未実測。present と unknown のリポジトリだけ REST（`verification.md` の classic の式）で読む |
 
 ## フィールド対応
 
@@ -68,7 +68,7 @@ core は `gh api rate_limit`（core を消費しない）、graphql は `query{r
 | core | 1 リポジトリあたり 25 回 × リポジトリ数 + 500（退避 7 + ruleset 数、Step 1 の権限確認、適用・差分確認の書き込み・読み直し、検証、復旧の余裕を含む見積り） |
 | graphql | バッチ数（= ceil(リポジトリ数 / 10)）× 20 + 500 |
 
-SKILL.md の一括適用フェンスは、この式にリポジトリ数 `REPO_COUNT` を代入した値を `rate` に渡す（固定の下限にしない）。
+`bulk-rate-gate.md` の一括適用フェンスは、この式にリポジトリ数 `REPO_COUNT` を代入した値を `rate` に渡す（固定の下限にしない）。
 
 秒数や `unknown` が出たら待機ループには入らず、リセット時刻と不足量を報告して止める。残量ゲートは 4.2 の明示承認の代わりにならない。
 
