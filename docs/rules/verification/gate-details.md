@@ -47,6 +47,6 @@ applies_to に列挙したスキルは代表例である。コードやファイ
 
 ## 関連ルール
 
-- `./debugging.md` — 修正前の根本原因調査規約
-- `./security.md` — セキュリティ観点での完了条件
-- `./conventional-commits.md` — コミット前の品質確認
+- `.claude/rules/debugging.md` — 修正前の根本原因調査規約
+- `.claude/rules/security.md` — セキュリティ観点での完了条件
+- `.claude/rules/conventional-commits.md` — コミット前の品質確認

@@ -36,7 +36,7 @@
 
 - 可能な場合は失敗テストを先行して作成する（修正前にテストが RED になることを確認）
 - 根本原因に対する単一集中修正を行う（関連して気になる箇所を同時修正しない）
-- 修正後は `./verification.md` の5段階ゲートで完了を確認する
+- 修正後は `.claude/rules/verification.md` の5段階ゲートで完了を確認する
 
 ## エスカレーション則
 
@@ -55,6 +55,6 @@
 
 ## 関連ルール
 
-- `./verification.md` — 修正後の完了ゲート規約
-- `./security.md` — セキュリティ問題の調査・エスカレーション
-- `./conventional-commits.md` — 修正コミットの記述規約（`fix` type）
+- `.claude/rules/verification.md` — 修正後の完了ゲート規約
+- `.claude/rules/security.md` — セキュリティ問題の調査・エスカレーション
+- `.claude/rules/conventional-commits.md` — 修正コミットの記述規約（`fix` type）

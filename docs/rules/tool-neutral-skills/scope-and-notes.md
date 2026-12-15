@@ -27,7 +27,7 @@
 
 ## 関連ルール
 
-- `./skill-authoring.md` — SKILL.md の frontmatter・本文構成・sandbox 節の雛形
-- `./description-style.md` — description の書き方
-- `./security.md` — 安全上の確認・中止の基準
-- `./verification.md` — 副作用に基づく完了の証拠
+- `.claude/rules/skill-authoring.md` — SKILL.md の frontmatter・本文構成・sandbox 節の雛形
+- `.claude/rules/description-style.md` — description の書き方
+- `.claude/rules/security.md` — 安全上の確認・中止の基準
+- `.claude/rules/verification.md` — 副作用に基づく完了の証拠

@@ -10,8 +10,8 @@ main の役割は **対話・計画・委譲・報告** に徹することで、
 
 | 操作対象パス | モード | 適用ルール |
 |------------|--------|-----------|
-| `_/`・`docs/`・`.claude/` の**閲覧のみ** | 調査・設計モード | 本ファイル（`./delegation.md`） |
-| `skills/`・`.claude/agents/`・`.claude/rules/` を**作成・編集** | 作成・編集モード | `./delegation-impl.md` |
+| `_/`・`docs/`・`.claude/` の**閲覧のみ** | 調査・設計モード | 本ファイル（`.claude/rules/delegation.md`） |
+| `skills/`・`.claude/agents/`・`.claude/rules/` を**作成・編集** | 作成・編集モード | `.claude/rules/delegation-impl.md` |
 
 ## model 配分戦略
 

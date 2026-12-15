@@ -52,7 +52,7 @@
 
 ### sandbox 環境での実行
 
-- 「sandbox 環境での実行」見出しの節を全スキルに置く（雛形は `./skill-authoring.md`）。
+- 「sandbox 環境での実行」見出しの節を全スキルに置く（雛形は `.claude/rules/skill-authoring.md`）。
 - ネットワークを使う手順と、Codex の既定 sandbox で書けない場所（`.git`・`.agents`・`.codex`）に書く手順を明記する。
 - Codex の対話セッションでは承認による昇格を求める。`codex exec` では昇格要求が出ない（実測）ため、書けなかったことを報告して止める。案内は「`.git` を書き込み可にした permissions プロファイルで実行し直す」か「ユーザーが自分で実行する」。
 

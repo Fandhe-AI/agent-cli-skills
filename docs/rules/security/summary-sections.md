@@ -37,7 +37,7 @@
 ## フック回避禁止
 
 `git commit --no-verify`・`git push --no-verify` は、いかなる理由でも禁止。
-失敗時は原因を調査・修正して再実行する（`./conventional-commits.md`・原文は `docs/rules/security/hook-bypass.md`）。
+失敗時は原因を調査・修正して再実行する（`.claude/rules/conventional-commits.md`・原文は `docs/rules/security/hook-bypass.md`）。
 
 ## 問題発見時のアクション
 
