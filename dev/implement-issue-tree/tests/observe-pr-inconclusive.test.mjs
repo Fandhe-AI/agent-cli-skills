@@ -94,11 +94,20 @@ for (const bash of BASHES) {
       prview: { out: prJson }, rules: { out: '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"ci"}]}}]\n' },
       'check-runs': { out: '{"check_runs":[]}\n' }, statuses: { out: '[]\n' },
     }
-    // 待機なしと待機つきは独立した 2 回の起動。待ちを重ねるため同時に走らせる
+    // 待機なしと待機つきは独立した 2 回の起動。待ちを重ねるため同時に走らせる。
+    // 待機つきだけ壁時計を 10 秒にする（Issue #1255）。観測 1 回の所要は整数秒の date で測るため、負荷で 2 秒と数えられると
+    // 次の観測に入る条件（残り >= 最長の観測 + 間隔 + 3）を満たせず、60 秒止まる gh を呼ぶ前に pending で終わる（stderr は空）。
+    // 7 秒だと許容は観測 1 回 1 秒まで、10 秒なら 3 秒まで。待機なしは最初の観測の中で kill されるので縮尺を変えない
+    const stubNoWait = createObserveStub(routes)
+    const stubWaited = createObserveStub(routes)
     const [noWait, waited] = await Promise.all([
-      runA(bash, createObserveStub(routes), ['--mode', 'required', '--base', 'main', '--pr', '5'], { ...SCALED, GH_STUB_DELAYS: '0 60' }),
-      runA(bash, createObserveStub(routes), ['--mode', 'required', '--base', 'main', '--pr', '5', '--wait', '--attempt', '1'], { ...SCALED, GH_STUB_DELAYS: '0 0 0 60' }),
+      runA(bash, stubNoWait, ['--mode', 'required', '--base', 'main', '--pr', '5'], { ...SCALED, GH_STUB_DELAYS: '0 60' }),
+      runA(bash, stubWaited, ['--mode', 'required', '--base', 'main', '--pr', '5', '--wait', '--attempt', '1'], { ...SCALED, OBSERVE_PR_WALL_SEC: '10', GH_STUB_DELAYS: '0 0 0 60' }),
     ])
+    // 前提の自己検証: gh の呼び出しが 60 秒遅延の位置まで達したこと。達していなければ kill の経路を通っておらず、
+    // 以降の stderr の検査は負荷による前提崩れを仕様違反と取り違える
+    assert.ok(stubNoWait.countOf('all') >= 2, `前提が崩れた: 待機なしの gh が 2 回目（遅延位置）まで達していない（all=${stubNoWait.countOf('all')}）`)
+    assert.ok(stubWaited.countOf('all') >= 4, `前提が崩れた: 待機つきの gh が 4 回目（遅延位置）まで達していない（all=${stubWaited.countOf('all')}。観測が負荷で遅れ、kill の前に pending で終わった）`)
     const pn = payloadOf(noWait)
     assert.deepEqual({ o: pn.outcome, e: pn.err }, { o: 'error', e: 1 }, '待機なしは壁時計で結論が出なければ取得失敗')
     assert.match(noWait.stderr, /取得に失敗した（/)
