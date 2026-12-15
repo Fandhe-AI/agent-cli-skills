@@ -1,15 +1,18 @@
-// skill-md-fence.test.mjs: SKILL.md の SKILL_DIR フェンスが正規形のとおり動くことの回帰テスト。
+// skill-md-fence.test.mjs: SKILL.md と references/*.md の SKILL_DIR フェンスが正規形のとおり動くことの回帰テスト。
 // 契約: フェンスは SKILL_DIR（読み込んだ SKILL.md のディレクトリ）の scripts/ だけを実行する。作業ディレクトリに同名の囮があっても
 // 実行しない。SKILL_DIR が不正・スクリプトが無ければ gh を呼ばずに exit 1 で止まる。
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BASHES, SKILL_DIR } from './lib/fake-gh.mjs'
 
-const SKILL = readFileSync(join(SKILL_DIR, 'SKILL.md'), 'utf8')
+// フェンスは SKILL.md と references/*.md の両方から集める（詳細を references へ移しても検査から外れない）
+const REF_DIR = join(SKILL_DIR, 'references')
+const SKILL = [join(SKILL_DIR, 'SKILL.md'), ...readdirSync(REF_DIR).filter((n) => n.endsWith('.md')).sort().map((n) => join(REF_DIR, n))]
+  .map((f) => readFileSync(f, 'utf8')).join('\n')
 const fences = [...SKILL.matchAll(/```bash\n([\s\S]*?)\n```/g)].map((m) => m[1]).filter((f) => f.startsWith("SKILL_NAME='setup-repo-guards'"))
 const PLACEHOLDER = "SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'"
 const parents = []
@@ -40,9 +43,9 @@ function runFence(bash, fence, skillDir, { work, bin, parent }) {
   return { ...r, decoy: ran('decoy-ran'), gh: ran('gh-log') }
 }
 
-describe('SKILL.md の SKILL_DIR フェンス', () => {
+describe('SKILL.md・references の SKILL_DIR フェンス', () => {
   it('フェンスが見つかり、プレースホルダを 1 つだけ持つ', () => {
-    assert.ok(fences.length >= 3, `見つかった数: ${fences.length}`)
+    assert.ok(fences.length >= 5, `見つかった数: ${fences.length}`)
     for (const f of fences) assert.equal(f.split(PLACEHOLDER).length, 2)
     assert.deepEqual([...new Set(fences.map(scriptOf))].sort(), ['guards-scan.sh', 'verify-ai-review-wrapper.sh'])
   })
