@@ -28,6 +28,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { trackTmp } from './lib/tmp-track.mjs'
 import { canonicalBlock, fillSkillDir, makeSkillDir, plantDecoys as plantUitDecoys } from './lib/skill-dir.mjs'
+import { skillText } from './lib/skill-text.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = join(HERE, '..', '..', '..')
@@ -44,7 +45,7 @@ const citSkip = (root) => (existsSync(join(root, 'skills')) ? false : 'リポジ
 const CIT_SKIP = citSkip(REPO)
 const FAKE_GH = join(HERE, 'lib', 'fake-gh-repo.cjs')
 const HAS_FAKE = existsSync(FAKE_GH) && existsSync(join(REPO, 'dev', 'create-issue-tree', 'tests', 'lib', 'fake-gh.cjs'))
-const MD = readFileSync(UIT_MD, 'utf8')
+const MD = skillText()
 // 写すファイル（human-blockers.sh が実体の隣から読むもの全部と自分自身）
 const COPIED = ['human-blockers.sh', 'tree-lib.sh', 'declared-deps-filter.jq']
 

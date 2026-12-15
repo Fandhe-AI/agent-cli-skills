@@ -19,9 +19,11 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { trackTmp } from './lib/tmp-track.mjs'
+import { skillText } from './lib/skill-text.mjs'
 import { SCRIPTS_SRC, SKILL_MD, canonicalBlock, fillSkillDir, makeSkillDir, plantDecoys } from './lib/skill-dir.mjs'
 
 const MD = readFileSync(SKILL_MD, 'utf8')
+const MDX = skillText()
 const ALL = [...MD.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]).filter((f) => f.includes("SKILL_NAME='update-issue-tree'"))
 const which = (c) => { const r = spawnSync('/bin/sh', ['-c', `command -v ${c}`], { encoding: 'utf8' }); return r.status === 0 ? r.stdout.trim() : '' }
 const ZSH = which('zsh')
@@ -221,13 +223,14 @@ for (const fx of FENCES) {
 function step9Calls(name) { return name === 'Step 9' ? ['api repos/{owner}/{repo}'] : [] }
 
 test('SKILL.md に「同梱スクリプトの場所」節があり、最初の GitHub 書き込みの前に止める事前検証を書いている', () => {
-  const sec = MD.slice(MD.indexOf('## 同梱スクリプトの場所'), MD.indexOf('## フロー'))
+  // 事前検証の詳細（対象ファイルの一覧）は references/ へ移してあるので、参照先を展開した文書で見る
+  const sec = MDX.slice(MDX.indexOf('## 同梱スクリプトの場所'), MDX.indexOf('## フロー'))
   assert.ok(sec.length > 0, '節が無い')
   assert.match(sec, /最初の GitHub 書き込みの前に止める/)
   for (const s of ['reassign-lib.sh', 'reassign-sub-issue.sh', 'update-root-body.sh', 'human-blockers.sh', 'apply-owner-relabel.sh']) assert.ok(sec.includes(s), `事前検証の対象に ${s} が無い`)
   assert.match(sec, /探索には戻らず/)
   for (const [n, next] of [[3, 4], [4, 5], ['7.5', 8], [8, 9], [9, 10]]) {
-    const s = MD.slice(MD.indexOf(`### Step ${n}:`), MD.indexOf(`### Step ${next}:`))
+    const s = MDX.slice(MDX.indexOf(`### Step ${n}:`), MDX.indexOf(`### Step ${next}:`))
     assert.match(s, /同梱スクリプトの場所」節/, `Step ${n} の前置きに取得元の参照が無い`)
   }
 })

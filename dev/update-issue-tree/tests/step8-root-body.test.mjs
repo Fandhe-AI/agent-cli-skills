@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fillSkillDir, makeSkillDir } from './lib/skill-dir.mjs'
+import { skillText } from './lib/skill-text.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SKILL_MD = join(HERE, '..', '..', '..', 'skills', 'update-issue-tree', 'SKILL.md')
@@ -697,8 +698,9 @@ test('u: 一時ファイルは成功・失敗いずれでも TMPDIR に残らな
 })
 
 // ---- SKILL.md の静的検査・Step 8 フェンスの単体実行 ----
-function step8Section() {
-  const text = readFileSync(SKILL_MD, 'utf8')
+// 管理範囲の表などの詳細は references/ へ移してあるので、散文の検査は展開した文書（expanded）で、フェンスの抽出は SKILL.md のまま行う
+function step8Section(expanded = false) {
+  const text = expanded ? skillText() : readFileSync(SKILL_MD, 'utf8')
   const start = text.indexOf('### Step 8')
   const end = text.indexOf('### Step 9')
   assert.ok(start >= 0 && end > start)
@@ -706,7 +708,7 @@ function step8Section() {
 }
 
 test('v: Step 8 はスクリプトを起動し、本文全置換（--body "$(）を持たず、reassign_one を含まない', () => {
-  const sec = step8Section()
+  const sec = step8Section(true)
   assert.ok(sec.includes('update-root-body.sh'))
   assert.ok(!/gh issue edit[^\n]*--body\s+"\$\(/.test(sec))
   assert.ok(!/--body\s+"\$\(/.test(sec))
