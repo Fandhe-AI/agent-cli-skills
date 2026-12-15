@@ -102,6 +102,18 @@ test('群B: SKILL.md は旧文言「origin/<base-branch> ではなくローカ�
   assert.doesNotMatch(skillMd, /origin\/<base-branch>\s*ではなくローカルの base ブランチと比較/)
 })
 
+// SKILL.md から逐語で移した本文（references/skill-details.md）も、同じ旧文言・ローカル base 基準の diff を含まない。
+// 外すと SKILL.md だった範囲の検査が移動先で黙って狭くなる。
+const skillDetailsMd = readFileSync(join(dirname(SKILL_MD_PATH), 'references', 'skill-details.md'), 'utf8')
+
+test('群B: skill-details.md（SKILL.md から移した本文）もローカル base 基準の diff・旧文言・「fetch 不要」を含まない', () => {
+  assert.doesNotMatch(skillDetailsMd, /`git diff <base-branch>\.\.\.HEAD`/)
+  assert.doesNotMatch(skillDetailsMd, /origin\/<base-branch>\s*ではなくローカルの base ブランチと比較/)
+  assert.doesNotMatch(skillDetailsMd, /fetch 不要/)
+  assert.match(skillDetailsMd, /git diff origin\/<base-branch>\.\.\.HEAD/)
+  assert.match(skillDetailsMd, /git fetch origin <base-branch>:refs\/remotes\/origin\/<base-branch>/)
+})
+
 // fixPrompt() は Workflow ハーネス依存の駆動部の下にあり import できないため、他テストと同じ
 // 流儀（merge-loop-rescan.test.mjs 等）でソース走査により固定する。reviewPrompt と同じ乖離
 // （SKILL.md だけ直して script の push 前 fix 分岐が旧文言のまま残る revert）を検出する。
