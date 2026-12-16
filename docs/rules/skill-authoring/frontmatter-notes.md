@@ -24,7 +24,7 @@ tools: [Bash, Read, Write]     # 使用するツールを明示する場合（�
 
 ### user-invocable（必須）
 
-`user-invocable` は必須キーで、値は `true` / `false` のみ。`.github/scripts/check-skill-structure.sh` が `skills/*/SKILL.md` で検査し、キーが無い・重複している・他の値のときは CI が失敗する。ユーザーが直接呼び出すスキルは `true`、ユーザーが直接呼ばない内部専用スキル（他スキルから内部的に参照されるのみのスキル等）は `false` を書く（例: 本リポ導入済みの `anthropic-claude-code`・`anthropic-claude-code-extend` 等の参照スキル）。Claude Code 本体はキーを省略すると `true` として扱うが、このリポジトリでは省略せず必ず明示する。
+`user-invocable` は必須キーで、値は `true` / `false` のみ。`.github/scripts/check-skill-structure.sh` が `skills/*/SKILL.md` で検査し、キーが無い・重複している・他の値のときは CI が失敗する。ユーザーが直接呼び出すスキルは `true`、ユーザーが直接呼ばない内部専用スキル（他スキルから内部的に参照されるのみのスキル等）は `false` を書く（例: 本リポ導入済みの `anthropic-claude-code`・`anthropic-claude-code-extend` 等の参照スキル）。Claude Code 本体はキーを省略すると `true` として扱うが、このリポジトリでは省略せず必ず明示する。このキーの検査は既に `check-skill-structure.sh` で行っており、既存の `skills/*/SKILL.md` はすべてキーを持つため、配布先への新しい要求ではない。
 
 ### tools フィールドの扱い
 

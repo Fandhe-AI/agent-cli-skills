@@ -16,7 +16,9 @@ description: "このスキルが何をするかの一文説明。「〜して」
 #   opus   — 複雑な計画立案・アーキテクチャ設計
 model: sonnet
 
-# user-invocable: 必須。true / false のみ（ユーザーが直接呼ぶなら true、内部専用なら false）
+# user-invocable: 必須。値は true / false のみ。
+#   true  — ユーザーが「/my-new-skill」と直接呼ぶスキル
+#   false — 他スキルから参照されるだけの内部専用スキル（内部専用なら true を false に書き換える）
 user-invocable: true
 
 # argument-hint: スキルが引数を受け取る場合のみ記載（任意）
