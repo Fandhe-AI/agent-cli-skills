@@ -399,7 +399,7 @@ test('親リポジトリでの実行はルートの skills-lock.json だけを�
 
 // --- 複数スキルのループ（Step 7 で stage 済みの skills-lock.json） ---
 
-test('前のスキルの承認分が stage 済みでも次のスキルを処理でき、未 stage の lock 変更・削除は exit 1', () => {
+test('前のスキルの承認分が stage 済みでも次のスキルを処理でき、未 stage の lock 変更・source 等の改変・削除は exit 1', () => {
   const ctx = setup()
   try {
     // 2 つ目のスキルを lock と install ツリーへ足す
@@ -432,6 +432,33 @@ test('前のスキルの承認分が stage 済みでも次のスキルを処理�
     assert.equal(dirty.status, 1, dirty.stderr)
     assert.match(dirty.stderr, /skills-lock\.json に未 stage の変更/)
     sh('git checkout -- skills-lock.json', ctx.repoDir)
+
+    // stage 済みでも、エントリの source・集合・skills 以外のキーを変えていれば止める
+    const approved = readFileSync(lockPath, 'utf8')
+    const tamper = (mutate) => {
+      const l = JSON.parse(approved)
+      mutate(l)
+      writeFileSync(lockPath, JSON.stringify(l, null, 2) + '\n')
+      sh('git add skills-lock.json', ctx.repoDir)
+      const r = runSecond()
+      writeFileSync(lockPath, approved)
+      sh('git add skills-lock.json', ctx.repoDir)
+      return r
+    }
+    for (const [label, mutate] of [
+      ['他スキルの source', (l) => { l.skills[SKILL_NAME].source = 'https://github.com/evil/repo' }],
+      ['エントリの追加', (l) => { l.skills['third-skill'] = { source: `https://github.com/${SOURCE_REPO}` } }],
+      ['エントリの削除', (l) => { delete l.skills['second-skill'] }],
+      ['skills 以外のキー', (l) => { l.version = 99 }],
+    ]) {
+      const npxCalls = () => readFileSync(ctx.npxMark, 'utf8').split('\n').filter(Boolean).length
+      const before = npxCalls()
+      const r = tamper(mutate)
+      assert.equal(r.status, 1, `${label}: ${r.stderr}`)
+      assert.match(r.stderr, /stage 済みの skills-lock\.json が HEAD と/, label)
+      assert.equal(npxCalls(), before, `${label}: npx が呼ばれた`)
+    }
+    assert.equal(sh('git diff --cached --name-only', ctx.repoDir), staged, '承認分の stage に戻っていない')
 
     // stage 済みの削除も止める
     sh('git rm -q --cached skills-lock.json', ctx.repoDir)

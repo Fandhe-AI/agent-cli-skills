@@ -376,7 +376,7 @@ EOF
 - **同期実行中は並行 git 操作（他 worktree 含む）をしない**: `.git` 配下の変動が署名不一致（誤検知）になり同期が停止し得る（fail-closed 側）。誤検知したら並行操作を止めて再実行する
 - **スコープ外書き込みの検出はループ全体を停止する**（`exit 1`）。承認・stage 済みの他スキル分が index に残るので、`git status` を確認してコミットか `git reset` かを判断する。実行できない構成（linked worktree・symlink の許可先など）は npx 実行前に停止するので、通常構成へ直して再実行する。既存 ignored ファイルの変更は実行前バックアップから自動復元し、復元に失敗したらバックアップディレクトリ（パスはエラーメッセージに表示）を残して停止する
 - **`skills-lock.json` は実行前 clean 前提で全体をステージする**（部分ステージは現実的でない。Step 1 の事前ガードで混入を防ぐ）。編集するのはルートの `skills-lock.json` だけで、submodule 配下には触らない
-- **Step 4 のスクリプトの `skills-lock.json` 検査は stage 済み（worktree と一致）の変更・追加だけを通す**: ループの 2 件目以降では、承認済みスキルの分が Step 7 で stage されているため。実行開始時の clean（ステージ済み・未ステージ問わず）は Step 1 の事前ガードが保証するので、ループ中に stage 済みの差分は承認済みの分に限られる。未 stage の変更・未追跡・削除は停止する（exit 1）。ループの途中で `skills-lock.json` を手で stage しない
+- **Step 4 のスクリプトの `skills-lock.json` 検査は stage 済み（worktree と一致）の変更だけを通す**: ループの 2 件目以降では、承認済みスキルの分が Step 7 で stage されているため。実行開始時の clean（ステージ済み・未ステージ問わず）は Step 1 の事前ガードが保証するので、ループ中に stage 済みの差分は承認済みの分に限られる。加えてスクリプトは HEAD と index の `skills-lock.json` を比べ、エントリの集合・各エントリの `source`・`skills` 以外のキーが変わっていれば停止する（exit 1）。未 stage の変更・未追跡・追加・削除も停止する（exit 1）。ループの途中で `skills-lock.json` を手で stage しない
 - **source 完全一致検証（必須）**: `OWNER/REPO` へ正規化し、`Fandhe-AI/<repo>` に完全一致しないエントリは skip する（`contribute-skill` と同じ安全弁。前方一致は `../` が通過するため使わない）
 - **`npx skills add --yes` は上書き確認をスキップする**: upstream に破壊的変更がある場合は `git diff` で内容を必ず確認する
 - **新スキルの取扱い**: ローカルに存在するが upstream に未登録のスキル（`contribute-skill`, `sync-skills-lock` 自身など）は、upstream マージ後に登録する。マージ前に `computedHash` を書き込まない

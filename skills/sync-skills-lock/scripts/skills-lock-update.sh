@@ -921,19 +921,44 @@ echo ""
 # skills-lock.json の clean チェック（sync 由来以外の変更の混入を防ぐ）
 # git diff 系は untracked を検出しないため porcelain を使う。実行開始時の clean は SKILL.md の
 # Step 1 が保証し、ループ中は承認済みスキルの分が Step 7 で stage されている（commit は Step 8）。
-# そのため stage 済みの変更・追加（M / A で worktree 側に差分なし）だけを許し、それ以外
-# （未 stage の変更・未追跡・削除等）は拒否する（リバート・復元は index から戻すので、
+# そのため stage 済みの変更（M で worktree 側に差分なし）だけを許し、それ以外
+# （未 stage の変更・未追跡・追加・削除等）は拒否する（リバート・復元は index から戻すので、
 # stage 済みの承認済み分は保たれる）。git status 自体の失敗は停止する
 if ! LOCK_STATUS="$(git status --porcelain -- skills-lock.json)"; then
   echo "エラー: skills-lock.json の clean 確認（git status）に失敗しました。空出力を clean と誤認しないため停止します(fail-closed)。" >&2
   exit 1
 fi
 case "${LOCK_STATUS}" in
-  ''|'M  skills-lock.json'|'A  skills-lock.json') ;;
+  ''|'M  skills-lock.json') ;;
   *)
-    echo "エラー: skills-lock.json に未 stage の変更（または未追跡・削除）があります。コミットまたは退避してから再実行してください。" >&2
+    echo "エラー: skills-lock.json に未 stage の変更（または未追跡・追加・削除）があります。コミットまたは退避してから再実行してください。" >&2
     exit 1 ;;
 esac
+# stage 済みの差分は、承認済みスキルの同期で変わり得る範囲に限る。HEAD と index の
+# skills-lock.json を比べ、エントリの集合・各エントリの source・skills 以外のキーが
+# 変わっていれば停止する（source は clone・npx の取得元を決めるため、stage だけで
+# 書き換えた値を素通りさせない）。computedHash 等の変化は Step 8 の承認で確かめる。
+# 取得・解析の失敗は比較できないため停止する
+if [[ -n "${LOCK_STATUS}" ]]; then
+  LOCK_HEAD_FILE="$(mktemp)"
+  LOCK_INDEX_FILE="$(mktemp)"
+  LOCK_STAGED_OK=0
+  if git show HEAD:skills-lock.json > "${LOCK_HEAD_FILE}" \
+    && git show :skills-lock.json > "${LOCK_INDEX_FILE}" \
+    && jq -n -e --slurpfile h "${LOCK_HEAD_FILE}" --slurpfile s "${LOCK_INDEX_FILE}" '
+      ($h | length) == 1 and ($s | length) == 1
+      and ($h[0].skills | type) == "object" and ($s[0].skills | type) == "object"
+      and ($h[0] | del(.skills)) == ($s[0] | del(.skills))
+      and ($h[0].skills | map_values(.source)) == ($s[0].skills | map_values(.source))
+    ' > /dev/null; then
+    LOCK_STAGED_OK=1
+  fi
+  rm -f "${LOCK_HEAD_FILE}" "${LOCK_INDEX_FILE}"
+  if [[ "${LOCK_STAGED_OK}" -ne 1 ]]; then
+    echo "エラー: stage 済みの skills-lock.json が HEAD とエントリの集合・source・skills 以外のキーで食い違う（または比較できない）ため停止します(fail-closed)。git diff --cached -- skills-lock.json で確認し、同期と無関係な変更は退避してから再実行してください。" >&2
+    exit 1
+  fi
+fi
 
 # 当該スキルの install ツリーの clean チェック（npx による WIP 上書きを防ぐ）
 # git diff 系は untracked を検出しないため porcelain を使う（未追跡 WIP も保護対象）。
