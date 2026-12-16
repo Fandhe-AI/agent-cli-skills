@@ -8,6 +8,10 @@ SKILL.md の Step 3「Current Skills の更新」から参照する。B2・B3 �
 
 - `.claude/` が無く `.agents/skills/` だけにスキルがあるリポジトリ（Codex / OpenCode だけを使う構成）でも、`skills/` が無ければ SKILL.md の Step 3 系統 A の列挙コマンドが `.agents/skills/` を列挙するため、系統 A で数える（数え漏れない）。系統 B の `WARN: .claude/skills/<name> から実体へ到達できない` はこの構成では想定内で、同じスキルは系統 A で計上済みのため B2・B3 の節には載せない
 
+SKILL.md の Step 3 系統 A から移した原文:
+
+- `.claude/` が無く `.agents/skills/` だけにスキルがあるリポジトリでも、`skills/` が無ければ上のコマンドが `.agents/skills/` を列挙するため系統 A で数える。この構成の系統 B の `WARN:`（`.claude/skills/<name>` から実体へ到達できない）は想定内で、B2・B3 の節には載せない（詳細は `references/skill-classification.md` の「系統 A と `.agents/skills/` だけのリポジトリ」）。
+
 ## 系統 B の列挙と 3 分類
 
 **系統 B: `.claude/skills/` / `.agents/skills/` 配下のスキルの全列挙（列挙対象。カウントの扱いは内訳による）**
@@ -224,6 +228,10 @@ extract_b3   # 参照スキルの掲載一覧
 （本ファイルと同じディレクトリ配下。上流リポジトリ `agent-cli-skills` 専用の値であり、
 他リポジトリでの期待値ではない）を参照。
 
+SKILL.md の Step 3 系統 B から移した原文:
+
+- 件数整合式（`B1 + B2 + B3 + B4 = B（-L 付き全列挙）`。B4 は名前集合の差分で求める）が成立しないときは、抽出コマンドかカウント方法に誤りがある。B4 が 1 件以上出たときは `WARN:` の内容に従って手動で構成を確認する（update-docs 自身は構成を変更しない）。式の詳細と実測例は `references/skill-classification.md` と `references/measurement-example.md`。
+
 ## 注意事項（系統 B の判定）
 
 - **`.claude/skills/` の実ディレクトリ抽出（用途が異なる点に注意）**: `find .claude/skills -maxdepth 1 -mindepth 1 -type d`（`-L` を付けない）は「symlink ではない実ディレクトリ = そのリポジトリ固有の管理スキル」を狙った抽出コマンドだが、**`.claude/skills` 自体が `.agents/skills` を指す symlink であるレイアウト（親 symlink 型）では、配下の全エントリが symlink ではなく実ディレクトリに見えるため、このコマンドは常に空を返し B2 判定には使えない。** 系統 B の分類は `classify_b`（`resolve` による物理解決先の比較）を基準とし、`-L` 無し find は用途を持たない。全列挙が必要な場面では必ず `-L` 付きの版（「抽出関数（B1・B2・B3）」の `classify_b` の候補集合構築コマンド）を使う
@@ -246,3 +254,7 @@ extract_b3   # 参照スキルの掲載一覧
   `skills/` ディレクトリの存在する上流レイアウトに限定される点は「系統 B の列挙と 3 分類」の表と、本項目の直前の実ディレクトリ型リポジトリの項のタイブレーク
   一覧を参照（消費側レイアウトでは同じ解決先一致を B1 として扱う）
 - **`.agents/skills/` だけにあるスキル**: `.claude/skills/` が無く `.agents/skills/<name>/SKILL.md` だけがある構成では、`skills/` が無ければ系統 A が `.agents/skills/` を列挙して数えるため `## Current Skills (N)` の N に入る（系統 B では B4 の `WARN:` になるが、系統 A で計上済みなので B2・B3 の節には載せない）。`skills/` がある上流レイアウトで `.agents/skills/<name>` だけが `.claude/skills/` から未リンクの場合は、系統 A の対象外で B4 になり、どの節にも載らない。この構成では `.claude/skills/<name>` へのリンクを作るか別管理にするかを手動で決める（update-docs 自身は構成を変更しない）
+
+SKILL.md の「注意事項」から移した原文:
+
+- **空出力の扱い**: `2>/dev/null` はディレクトリ不在（例: `.agents/skills` が無いリポジトリ）を許容する目的に限る。空出力を即座に「0 件」と判断せず、対象ディレクトリ自体の存在を先に確認する
