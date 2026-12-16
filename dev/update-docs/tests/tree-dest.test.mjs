@@ -1,0 +1,554 @@
+// tree-dest.test.mjs — scripts/tree-dest.sh と references/tree-details.md のフェンスの回帰テスト。
+//
+// 検証する契約: CLAUDE.md の構造ツリーの詳細を書く先は「ある方」。docs/repo-structure/ があれば split
+// （両方あっても split・stderr に警告）、docs/repo-structure-details.md だけなら details、どちらも無ければ claude
+// （従来どおり・何も作らない）。--base では変更のあったトップレベルのディレクトリごとに書く先を返し、split で
+// 対応するファイルが無いものは、BASE に既にあったなら skip、新しいなら ask。
+// CLAUDE.md が 20000 バイトを超えると警告するが止めない（バイトで数える）。
+// 書く先がリポジトリの外へ逃げる構成は書かせずに止める。読み取り専用。/bin/bash（3.2）と PATH の bash で流す。
+import { after, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { canonicalPrefix, fillSkillDir, makeSkillDir, plantDecoys, safeTmpBase } from './lib/skill-dir.mjs'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const SKILL_DIR = join(HERE, '..', '..', '..', 'skills', 'update-docs')
+const SCRIPT = join(SKILL_DIR, 'scripts', 'tree-dest.sh')
+const SKILL = readFileSync(join(SKILL_DIR, 'SKILL.md'), 'utf8')
+const REF = readFileSync(join(SKILL_DIR, 'references', 'tree-details.md'), 'utf8')
+
+const pathBash = spawnSync('bash', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim()
+// 回す bash。実体で重複を除く（skill-fences.test.mjs と同じ。スキルは個別に配布されるため import せず複製する）
+function uniqueBashes(paths) {
+  const seen = new Set()
+  const out = []
+  for (const p of paths) {
+    if (!p || !existsSync(p)) continue
+    const real = realpathSync(p)
+    if (seen.has(real)) continue
+    seen.add(real)
+    out.push(p)
+  }
+  if (out.length === 0) out.push('bash')
+  return out
+}
+const BASHES = uniqueBashes(['/bin/bash', pathBash])
+
+const GIT_ENV = {
+  ...process.env,
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid',
+  GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid',
+}
+
+const parents = []
+after(() => { for (const p of parents) rmSync(p, { recursive: true, force: true }) })
+
+// <parent>/work を作業ディレクトリとして返す（外側に <parent>/outside.md を置けるようにする）。
+function makeRoot(claude = '# CLAUDE.md\n') {
+  const parent = mkdtempSync(join(safeTmpBase(), 'update-docs-tree-test-'))
+  parents.push(parent)
+  const root = join(parent, 'work')
+  mkdirSync(root)
+  if (claude !== null) writeFileSync(join(root, 'CLAUDE.md'), claude)
+  return root
+}
+
+const put = (root, rel, body = 'x\n') => {
+  mkdirSync(dirname(join(root, rel)), { recursive: true })
+  writeFileSync(join(root, rel), body)
+}
+
+const runScript = (bash, args) => spawnSync(bash, [SCRIPT, ...args], { encoding: 'utf8', env: GIT_ENV })
+const lines = (r) => r.stdout.trim().split('\n')
+const last = (r) => lines(r).pop()
+
+// ルート配下の全ファイルの内容のハッシュ（読み取り専用であることの確認用）。
+function snapshot(root) {
+  const out = {}
+  const walk = (d) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, e.name)
+      if (e.name === '.git') continue
+      if (e.isDirectory()) walk(p)
+      else if (e.isFile()) out[p] = createHash('sha256').update(readFileSync(p)).digest('hex')
+    }
+  }
+  walk(root)
+  return out
+}
+
+// 2 コミットの git リポジトリにする。first の後に changed のファイルを足して second を作り、first の hash を返す。
+function gitRepo(root, changed) {
+  const git = (...a) => {
+    const r = spawnSync('git', ['-c', 'commit.gpgsign=false', ...a], { cwd: root, encoding: 'utf8', env: GIT_ENV })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout
+  }
+  git('init', '-q')
+  git('add', '-A')
+  git('commit', '-q', '--allow-empty', '-m', 'first')
+  const first = git('rev-parse', 'HEAD').trim()
+  for (const rel of changed) put(root, rel)
+  git('add', '-A')
+  git('commit', '-q', '-m', 'second')
+  return first
+}
+
+// 偽のコマンド（終了コード 2 で何も出さない）を置いたディレクトリを PATH の先頭にした環境を返す。
+// TMPDIR も専用の空ディレクトリにし、一時ファイルが残らないことを確かめられるようにする。
+function fakeEnv(names) {
+  const parent = mkdtempSync(join(safeTmpBase(), 'update-docs-tree-fake-'))
+  parents.push(parent)
+  const bin = join(parent, 'bin')
+  const tmp = join(parent, 'tmp')
+  mkdirSync(bin)
+  mkdirSync(tmp)
+  for (const n of names) {
+    writeFileSync(join(bin, n), '#!/bin/sh\nexit 2\n')
+    chmodSync(join(bin, n), 0o755)
+  }
+  return { env: { ...GIT_ENV, PATH: `${bin}:${process.env.PATH}`, TMPDIR: tmp }, tmp }
+}
+
+describe('tree-dest.sh: 移動先の判定', () => {
+  for (const bash of BASHES) {
+    it(`[${bash}] どちらも無ければ claude（従来どおり）で、docs を作らず何も変えない`, () => {
+      const root = makeRoot()
+      const before = snapshot(root)
+      const r = runScript(bash, ['--root', root])
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(lines(r), ['UPDATE_DOCS_CLAUDE_BYTES 12', 'UPDATE_DOCS_TREE_DEST claude'])
+      assert.equal(r.stderr, '')
+      assert.equal(existsSync(join(root, 'docs')), false)
+      assert.deepEqual(snapshot(root), before)
+    })
+
+    it(`[${bash}] docs/repo-structure-details.md だけなら details`, () => {
+      const root = makeRoot()
+      put(root, 'docs/repo-structure-details.md')
+      const before = snapshot(root)
+      const r = runScript(bash, ['--root', root])
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(lines(r), [
+        'UPDATE_DOCS_TREE_FILE docs/repo-structure-details.md',
+        'UPDATE_DOCS_CLAUDE_BYTES 12',
+        'UPDATE_DOCS_TREE_DEST details',
+      ])
+      assert.deepEqual(snapshot(root), before)
+    })
+
+    it(`[${bash}] docs/repo-structure/ なら split で、*.md を名前順に返す（ディレクトリと他の拡張子は返さない）`, () => {
+      const root = makeRoot()
+      put(root, 'docs/repo-structure/skills.md')
+      put(root, 'docs/repo-structure/dev.md')
+      put(root, 'docs/repo-structure/.github.md')
+      put(root, 'docs/repo-structure/notes.txt')
+      mkdirSync(join(root, 'docs/repo-structure/sub.md'))
+      const before = snapshot(root)
+      const r = runScript(bash, ['--root', root])
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(lines(r), [
+        'UPDATE_DOCS_TREE_FILE docs/repo-structure/.github.md',
+        'UPDATE_DOCS_TREE_FILE docs/repo-structure/dev.md',
+        'UPDATE_DOCS_TREE_FILE docs/repo-structure/skills.md',
+        'UPDATE_DOCS_CLAUDE_BYTES 12',
+        'UPDATE_DOCS_TREE_DEST split',
+      ])
+      assert.deepEqual(snapshot(root), before)
+    })
+
+    it(`[${bash}] 空の docs/repo-structure/ でも split（ファイルの行は出ない）`, () => {
+      const root = makeRoot()
+      mkdirSync(join(root, 'docs', 'repo-structure'), { recursive: true })
+      const r = runScript(bash, ['--root', root])
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(lines(r), ['UPDATE_DOCS_CLAUDE_BYTES 12', 'UPDATE_DOCS_TREE_DEST split'])
+    })
+
+    it(`[${bash}] 両方あれば split を優先し、stderr に書く先を出し、details のファイルは返さない`, () => {
+      const root = makeRoot()
+      put(root, 'docs/repo-structure-details.md', 'details\n')
+      put(root, 'docs/repo-structure/skills.md')
+      const r = runScript(bash, ['--root', root])
+      assert.equal(r.status, 0, r.stderr)
+      assert.equal(last(r), 'UPDATE_DOCS_TREE_DEST split')
+      assert.ok(!r.stdout.includes('repo-structure-details.md'))
+      assert.ok(r.stdout.includes('UPDATE_DOCS_TREE_FILE docs/repo-structure/skills.md\n'))
+      assert.match(r.stderr, /両方がある/)
+      assert.match(r.stderr, /docs\/repo-structure\/ を優先/)
+    })
+  }
+})
+
+describe('tree-dest.sh: --base による書く先の対応', () => {
+  for (const bash of BASHES) {
+    it(`[${bash}] details: 管理区間は CLAUDE.md、それ以外は details、ルート直下のファイルは対象外`, () => {
+      const root = makeRoot()
+      put(root, 'docs/repo-structure-details.md')
+      const base = gitRepo(root, ['skills/a/SKILL.md', '.claude/agents/x.md', '.agents/skills/r/SKILL.md', 'dev/a/tests/t.mjs', 'README.md'])
+      const r = runScript(bash, ['--root', root, '--base', base])
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(lines(r), [
+        'UPDATE_DOCS_TREE_FILE docs/repo-structure-details.md',
+        'UPDATE_DOCS_TREE_MAP .agents CLAUDE.md',
+        'UPDATE_DOCS_TREE_MAP .claude CLAUDE.md',
+        'UPDATE_DOCS_TREE_MAP dev docs/repo-structure-details.md',
+        'UPDATE_DOCS_TREE_MAP skills docs/repo-structure-details.md',
+        'UPDATE_DOCS_CLAUDE_BYTES 12',
+        'UPDATE_DOCS_TREE_DEST details',
+      ])
+    })
+
+    it(`[${bash}] split: 変更のあったディレクトリのファイルだけを返し、無い新しいディレクトリは ask`, () => {
+      const root = makeRoot()
+      put(root, 'docs/repo-structure/skills.md')
+      put(root, 'docs/repo-structure/dev.md')
+      put(root, 'docs/repo-structure/.claude.md')
+      const base = gitRepo(root, ['skills/a/scripts/x.sh', 'newdir/a.txt', '.claude/rules/r.md', '.codex/agents/a.toml'])
+      const before = snapshot(root)
+      const r = runScript(bash, ['--root', root, '--base', base])
+      assert.equal(r.status, 0, r.stderr)
+      const maps = lines(r).filter((l) => l.startsWith('UPDATE_DOCS_TREE_MAP '))
+      assert.deepEqual(maps, [
+        'UPDATE_DOCS_TREE_MAP .claude CLAUDE.md',
+        'UPDATE_DOCS_TREE_MAP .claude docs/repo-structure/.claude.md',
+        'UPDATE_DOCS_TREE_MAP .codex CLAUDE.md',
+        'UPDATE_DOCS_TREE_MAP newdir ask',
+        'UPDATE_DOCS_TREE_MAP skills docs/repo-structure/skills.md',
+      ])
+      assert.ok(!r.stdout.includes('MAP dev '), '変更の無いディレクトリは返さない')
+      assert.equal(last(r), 'UPDATE_DOCS_TREE_DEST split')
+      assert.equal(existsSync(join(root, 'docs/repo-structure/newdir.md')), false, 'ファイルを作らない')
+      assert.deepEqual(snapshot(root), before)
+    })
+
+    it(`[${bash}] split: BASE に既にあったディレクトリでファイルが無いものは skip（人に尋ねない）、新しいものだけ ask`, () => {
+      const root = makeRoot()
+      put(root, 'docs/repo-structure/skills.md')
+      put(root, '.github/workflows/ci.yml')
+      put(root, 'tools/a.sh')
+      // update-docs 自身が docs/repo-structure/*.md を書き換えた次の回と、既存の .github・tools の変更を再現する
+      const base = gitRepo(root, ['docs/repo-structure/skills.md.tmp', '.github/workflows/new.yml', 'tools/b.sh', 'brandnew/x.md'])
+      const r = runScript(bash, ['--root', root, '--base', base])
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(lines(r).filter((l) => l.startsWith('UPDATE_DOCS_TREE_MAP ')), [
+        'UPDATE_DOCS_TREE_MAP .github skip',
+        'UPDATE_DOCS_TREE_MAP brandnew ask',
+        'UPDATE_DOCS_TREE_MAP docs skip',
+        'UPDATE_DOCS_TREE_MAP tools skip',
+      ])
+      assert.equal(existsSync(join(root, 'docs/repo-structure/brandnew.md')), false)
+    })
+
+    it(`[${bash}] claude（移動先なし）では --base を渡しても MAP を出さない`, () => {
+      const root = makeRoot()
+      const base = gitRepo(root, ['skills/a/SKILL.md'])
+      const r = runScript(bash, ['--root', root, '--base', base])
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(lines(r), ['UPDATE_DOCS_CLAUDE_BYTES 12', 'UPDATE_DOCS_TREE_DEST claude'])
+    })
+
+    it(`[${bash}] 名前に使えない文字を含むトップレベルのディレクトリは書く先を返さず stderr で人へ回す`, () => {
+      const root = makeRoot()
+      put(root, 'docs/repo-structure/skills.md')
+      const base = gitRepo(root, ['a b/x.md', 'skills/a/SKILL.md'])
+      const r = runScript(bash, ['--root', root, '--base', base])
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(lines(r).filter((l) => l.startsWith('UPDATE_DOCS_TREE_MAP ')), ['UPDATE_DOCS_TREE_MAP skills docs/repo-structure/skills.md'])
+      assert.match(r.stderr, /1 件/)
+    })
+
+    it(`[${bash}] 移動（rename）は移動元と移動先の両方のディレクトリを返す`, () => {
+      for (const [docs, want] of [
+        ['docs/repo-structure/old.md', ['UPDATE_DOCS_TREE_MAP new ask', 'UPDATE_DOCS_TREE_MAP old docs/repo-structure/old.md']],
+        ['docs/repo-structure-details.md', ['UPDATE_DOCS_TREE_MAP new docs/repo-structure-details.md', 'UPDATE_DOCS_TREE_MAP old docs/repo-structure-details.md']],
+      ]) {
+        const root = makeRoot()
+        put(root, docs)
+        put(root, 'old/a.txt', 'same content for rename detection\n'.repeat(20))
+        const git = (...a) => {
+          const r = spawnSync('git', ['-c', 'commit.gpgsign=false', ...a], { cwd: root, encoding: 'utf8', env: GIT_ENV })
+          assert.equal(r.status, 0, r.stderr)
+          return r.stdout
+        }
+        git('init', '-q')
+        git('add', '-A')
+        git('commit', '-q', '-m', 'first')
+        const base = git('rev-parse', 'HEAD').trim()
+        mkdirSync(join(root, 'new'))
+        renameSync(join(root, 'old/a.txt'), join(root, 'new/a.txt'))
+        git('add', '-A')
+        git('commit', '-q', '-m', 'move')
+        const r = runScript(bash, ['--root', root, '--base', base])
+        assert.equal(r.status, 0, r.stderr)
+        assert.deepEqual(lines(r).filter((l) => l.startsWith('UPDATE_DOCS_TREE_MAP ')), want, docs)
+      }
+    })
+
+    it(`[${bash}] 存在しない BASE は error-git（終了コード 4）`, () => {
+      const root = makeRoot()
+      put(root, 'docs/repo-structure-details.md')
+      gitRepo(root, ['skills/a/SKILL.md'])
+      const r = runScript(bash, ['--root', root, '--base', 'f'.repeat(40)])
+      assert.equal(r.status, 4)
+      assert.deepEqual(lines(r), ['UPDATE_DOCS_TREE_DEST error-git'])
+    })
+  }
+})
+
+describe('tree-dest.sh: CLAUDE.md の 20000 バイト境界', () => {
+  for (const bash of BASHES) {
+    for (const [name, body, warn] of [
+      ['20000 バイトちょうどは警告しない', 'a'.repeat(19999) + '\n', false],
+      ['20001 バイトは警告し、止めない', 'a'.repeat(20000) + '\n', true],
+      ['マルチバイト: 6667 文字・20001 バイトはバイトで数えて警告する', '日'.repeat(6667), true],
+      ['マルチバイト: 6666 文字・19998 バイトは警告しない', '日'.repeat(6666), false],
+    ]) {
+      it(`[${bash}] ${name}`, () => {
+        const root = makeRoot(body)
+        const bytes = Buffer.byteLength(body)
+        for (const docs of [null, 'docs/repo-structure-details.md']) {
+          if (docs) put(root, docs)
+          const r = runScript(bash, ['--root', root])
+          assert.equal(r.status, 0, r.stderr)
+          assert.ok(r.stdout.includes(`UPDATE_DOCS_CLAUDE_BYTES ${bytes}\n`), r.stdout)
+          if (warn) {
+            assert.match(r.stderr, /警告: CLAUDE\.md が \d+ バイトで 20000 バイトを超えた/)
+            assert.match(r.stderr, new RegExp(`超過 ${bytes - 20000} バイト`))
+            assert.match(r.stderr, /docs へ移す/)
+          } else {
+            assert.equal(r.stderr, '')
+          }
+        }
+        assert.equal(statSync(join(root, 'CLAUDE.md')).size, bytes, 'CLAUDE.md は変えない')
+      })
+    }
+  }
+})
+
+describe('tree-dest.sh: 止める条件', () => {
+  for (const bash of BASHES) {
+    it(`[${bash}] 引数の誤りは error-usage（1）`, () => {
+      const root = makeRoot()
+      for (const args of [[], ['--root'], ['--x'], ['--root', root, '--base', 'abc'], ['--root', root, '--base', 'A'.repeat(40)], ['--root', root, '--base', `${'a'.repeat(40)};x`]]) {
+        const r = runScript(bash, args)
+        assert.equal(r.status, 1, JSON.stringify(args))
+        assert.deepEqual(lines(r), ['UPDATE_DOCS_TREE_DEST error-usage'])
+      }
+    })
+
+    it(`[${bash}] ルートが無い・CLAUDE.md が無いときは 2`, () => {
+      const root = makeRoot(null)
+      let r = runScript(bash, ['--root', join(root, 'nope')])
+      assert.equal(r.status, 2)
+      assert.equal(last(r), 'UPDATE_DOCS_TREE_DEST error-root')
+      r = runScript(bash, ['--root', root])
+      assert.equal(r.status, 2)
+      assert.equal(last(r), 'UPDATE_DOCS_TREE_DEST error-no-claude')
+    })
+
+    it(`[${bash}] 書く先の実体がリポジトリの外なら error-symlink（3）で、外のファイルを変えない`, () => {
+      const cases = [
+        ['details のファイルが外を指す', (root, out) => { mkdirSync(join(root, 'docs')); symlinkSync(out, join(root, 'docs/repo-structure-details.md')) }],
+        ['split のディレクトリが外を指す', (root, out) => { mkdirSync(join(root, 'docs')); symlinkSync(dirname(out), join(root, 'docs/repo-structure')) }],
+        ['split の中のファイルが外を指す', (root, out) => { mkdirSync(join(root, 'docs/repo-structure'), { recursive: true }); symlinkSync(out, join(root, 'docs/repo-structure/skills.md')) }],
+        ['壊れたリンク', (root) => { mkdirSync(join(root, 'docs')); symlinkSync('nowhere.md', join(root, 'docs/repo-structure-details.md')) }],
+        ['CLAUDE.md が外を指す', (root, out) => { rmSync(join(root, 'CLAUDE.md')); symlinkSync(out, join(root, 'CLAUDE.md')) }],
+        ['CLAUDE.md と AGENTS.md が同じファイル', (root) => { symlinkSync('CLAUDE.md', join(root, 'AGENTS.md')) }],
+      ]
+      for (const [name, setup] of cases) {
+        const root = makeRoot()
+        const out = join(dirname(root), 'outside.md')
+        writeFileSync(out, 'outside\n')
+        setup(root, out)
+        const r = runScript(bash, ['--root', root])
+        assert.equal(r.status, 3, `${name}: ${r.stdout}${r.stderr}`)
+        assert.deepEqual(lines(r), ['UPDATE_DOCS_TREE_DEST error-symlink'], name)
+        assert.equal(readFileSync(out, 'utf8'), 'outside\n', name)
+      }
+    })
+
+    it(`[${bash}] docs 側のファイルが AGENTS.md・CLAUDE.md と同じファイル（symlink・ハードリンク）なら error-symlink（3）で、どちらも変えない`, () => {
+      const cases = [
+        ['details が AGENTS.md への symlink', (root) => { mkdirSync(join(root, 'docs')); symlinkSync('../AGENTS.md', join(root, 'docs/repo-structure-details.md')) }],
+        ['details が AGENTS.md のハードリンク', (root) => { mkdirSync(join(root, 'docs')); linkSync(join(root, 'AGENTS.md'), join(root, 'docs/repo-structure-details.md')) }],
+        ['split のファイルが AGENTS.md への symlink', (root) => { mkdirSync(join(root, 'docs/repo-structure'), { recursive: true }); symlinkSync('../../AGENTS.md', join(root, 'docs/repo-structure/skills.md')) }],
+        ['split のファイルが AGENTS.md のハードリンク', (root) => { mkdirSync(join(root, 'docs/repo-structure'), { recursive: true }); linkSync(join(root, 'AGENTS.md'), join(root, 'docs/repo-structure/skills.md')) }],
+        ['details が CLAUDE.md への symlink', (root) => { mkdirSync(join(root, 'docs')); symlinkSync('../CLAUDE.md', join(root, 'docs/repo-structure-details.md')) }],
+        ['split のファイルが CLAUDE.md のハードリンク', (root) => { mkdirSync(join(root, 'docs/repo-structure'), { recursive: true }); linkSync(join(root, 'CLAUDE.md'), join(root, 'docs/repo-structure/skills.md')) }],
+      ]
+      for (const [name, setup] of cases) {
+        const root = makeRoot()
+        writeFileSync(join(root, 'AGENTS.md'), '# AGENTS.md\n')
+        setup(root)
+        const before = snapshot(root)
+        const r = runScript(bash, ['--root', root])
+        assert.equal(r.status, 3, `${name}: ${r.stdout}${r.stderr}`)
+        assert.deepEqual(lines(r), ['UPDATE_DOCS_TREE_DEST error-symlink'], name)
+        assert.deepEqual(snapshot(root), before, name)
+      }
+    })
+
+    it(`[${bash}] docs/repo-structure が壊れたリンク・ファイルへのリンクなら error-symlink（3）で、details や claude へ流れない`, () => {
+      const cases = [
+        ['壊れたリンク', (root) => { mkdirSync(join(root, 'docs')); symlinkSync('nowhere', join(root, 'docs/repo-structure')) }],
+        ['壊れたリンク（details もある）', (root) => { put(root, 'docs/repo-structure-details.md'); symlinkSync('nowhere', join(root, 'docs/repo-structure')) }],
+        ['リポジトリ内の通常ファイルへのリンク', (root) => { put(root, 'notes/a.md'); mkdirSync(join(root, 'docs')); symlinkSync('../notes/a.md', join(root, 'docs/repo-structure')) }],
+        ['ループするリンク', (root) => { mkdirSync(join(root, 'docs')); symlinkSync('repo-structure', join(root, 'docs/repo-structure')) }],
+      ]
+      for (const [name, setup] of cases) {
+        const root = makeRoot()
+        setup(root)
+        const r = runScript(bash, ['--root', root])
+        assert.equal(r.status, 3, `${name}: ${r.stdout}${r.stderr}`)
+        assert.deepEqual(lines(r), ['UPDATE_DOCS_TREE_DEST error-symlink'], name)
+      }
+    })
+
+    it(`[${bash}] split のファイル名に空白・* ・[ を含んでも 1 行が割れず、glob 展開されず、has_file も正しく照合する`, () => {
+      const root = makeRoot()
+      for (const n of ['a b.md', '*.md', '[x].md', 'x.md', 'skills.md']) put(root, `docs/repo-structure/${n}`)
+      const base = gitRepo(root, ['skills/a/SKILL.md', 'x/y.txt', 'newdir/z.txt'])
+      // 作業ディレクトリを split のディレクトリにし、未引用の展開があれば *.md・[x].md が実ファイルへ展開されるようにする
+      const r = spawnSync(bash, [SCRIPT, '--root', root, '--base', base], { cwd: join(root, 'docs/repo-structure'), encoding: 'utf8', env: GIT_ENV })
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(lines(r), [
+        'UPDATE_DOCS_TREE_FILE docs/repo-structure/*.md',
+        'UPDATE_DOCS_TREE_FILE docs/repo-structure/[x].md',
+        'UPDATE_DOCS_TREE_FILE docs/repo-structure/a b.md',
+        'UPDATE_DOCS_TREE_FILE docs/repo-structure/skills.md',
+        'UPDATE_DOCS_TREE_FILE docs/repo-structure/x.md',
+        'UPDATE_DOCS_TREE_MAP newdir ask',
+        'UPDATE_DOCS_TREE_MAP skills docs/repo-structure/skills.md',
+        'UPDATE_DOCS_TREE_MAP x docs/repo-structure/x.md',
+        'UPDATE_DOCS_CLAUDE_BYTES 12',
+        'UPDATE_DOCS_TREE_DEST split',
+      ])
+    })
+
+    it(`[${bash}] split の列挙で find・sort が失敗したら error-list（4）で止め、空の一覧で成功しない。一時ファイルを残さない`, () => {
+      for (const cmd of ['find', 'sort']) {
+        const root = makeRoot()
+        put(root, 'docs/repo-structure/skills.md')
+        const { env, tmp } = fakeEnv([cmd])
+        const r = spawnSync(bash, [SCRIPT, '--root', root], { encoding: 'utf8', env })
+        assert.equal(r.status, 4, `${cmd}: ${r.stdout}${r.stderr}`)
+        assert.deepEqual(lines(r), ['UPDATE_DOCS_TREE_DEST error-list'], cmd)
+        assert.deepEqual(readdirSync(tmp), [], `${cmd}: 一時ファイルが残った`)
+      }
+    })
+
+    it(`[${bash}] --base のディレクトリの整列で sort が失敗したら error-list（4）で止め、MAP を出さずに成功しない`, () => {
+      const root = makeRoot()
+      put(root, 'docs/repo-structure-details.md')
+      const base = gitRepo(root, ['skills/a/SKILL.md'])
+      const { env, tmp } = fakeEnv(['sort'])
+      const r = spawnSync(bash, [SCRIPT, '--root', root, '--base', base], { encoding: 'utf8', env })
+      assert.equal(r.status, 4, `${r.stdout}${r.stderr}`)
+      assert.deepEqual(lines(r), ['UPDATE_DOCS_TREE_DEST error-list'])
+      assert.deepEqual(readdirSync(tmp), [], '一時ファイルが残った')
+    })
+
+    it(`[${bash}] 成功したときも一時ファイルを残さない`, () => {
+      const root = makeRoot()
+      put(root, 'docs/repo-structure/skills.md')
+      const base = gitRepo(root, ['skills/a/SKILL.md'])
+      const { env, tmp } = fakeEnv([])
+      const r = spawnSync(bash, [SCRIPT, '--root', root, '--base', base], { encoding: 'utf8', env })
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(readdirSync(tmp), [])
+    })
+
+    it(`[${bash}] リポジトリ内を指すリンクは受け付ける`, () => {
+      const root = makeRoot()
+      put(root, 'notes/details.md')
+      mkdirSync(join(root, 'docs'))
+      symlinkSync('../notes/details.md', join(root, 'docs/repo-structure-details.md'))
+      const r = runScript(bash, ['--root', root])
+      assert.equal(r.status, 0, r.stderr)
+      assert.equal(last(r), 'UPDATE_DOCS_TREE_DEST details')
+    })
+
+    it(`[${bash}] docs/repo-structure がリポジトリ内のディレクトリへのリンクなら split`, () => {
+      const root = makeRoot()
+      put(root, 'notes/tree/skills.md')
+      mkdirSync(join(root, 'docs'))
+      symlinkSync('../notes/tree', join(root, 'docs/repo-structure'))
+      const r = runScript(bash, ['--root', root])
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(lines(r), ['UPDATE_DOCS_TREE_FILE docs/repo-structure/skills.md', 'UPDATE_DOCS_CLAUDE_BYTES 12', 'UPDATE_DOCS_TREE_DEST split'])
+    })
+  }
+})
+
+// ---- references/tree-details.md のフェンス ----
+const fences = [...REF.matchAll(/```bash\n([\s\S]*?)\n```/g)].map((m) => m[1])
+const BASE_PH = "BASE_HASH='<Step 1 の BASE_COMMIT の値>'"
+
+describe('references/tree-details.md のフェンスと SKILL.md の索引', () => {
+  it('フェンスは 1 つで、規約の正規形を含み、作業ディレクトリ相対の探索を含まない', () => {
+    assert.equal(fences.length, 1)
+    assert.ok(fences[0].includes(canonicalPrefix('tree-dest.sh')))
+    assert.ok(fences[0].includes(BASE_PH))
+    for (const bad of ['for CANDIDATE', 'skills/update-docs/scripts', '.agents/skills/update-docs', '.claude/skills/update-docs']) {
+      assert.ok(!fences[0].includes(bad), bad)
+    }
+  })
+
+  it('SKILL.md に索引の行（Step 3 の前に必ず読む）と Step 3 の分岐・止める条件がある', () => {
+    const index = SKILL.split('\n').find((l) => l.includes('`references/tree-details.md` |'))
+    assert.ok(index, '参照索引に tree-details.md の行が無い')
+    assert.match(index, /必ず読む/)
+    const step3 = SKILL.slice(SKILL.indexOf('#### Repository Structure の更新'), SKILL.indexOf('#### その他の更新対象'))
+    for (const word of ['`claude`', '`details`', '`split`', '`error-*`', '`ask`', '`skip`', '20,000 バイト', 'docs/repo-structure-details.md', 'docs/repo-structure/<dir>.md', '書かずに報告して止める']) {
+      assert.ok(step3.includes(word), word)
+    }
+  })
+
+  for (const bash of BASHES) {
+    it(`[${bash}] SKILL_DIR 基準で動き、作業ディレクトリの囮を実行しない。BASE の有無と不正値を扱う`, () => {
+      const root = makeRoot()
+      const parent = dirname(root)
+      mkdirSync(join(parent, 'marks'))
+      const marks = plantDecoys(root, join(parent, 'marks'))
+      const dir = makeSkillDir(join(parent, 'trusted'))
+      put(root, 'docs/repo-structure/skills.md')
+      const base = gitRepo(root, ['skills/a/SKILL.md', 'newdir/x.md'])
+      const run = (baseValue, skillDir = dir) => {
+        const script = fillSkillDir(fences[0], skillDir).replace(BASE_PH, () => `BASE_HASH='${baseValue}'`)
+        const r = spawnSync(bash, ['-c', script], { cwd: root, encoding: 'utf8', env: GIT_ENV })
+        for (const m of marks) assert.equal(existsSync(m), false, `作業ディレクトリの囮が実行された: ${m}`)
+        return r
+      }
+      const withBase = run(base)
+      assert.equal(withBase.status, 0, withBase.stderr)
+      assert.equal(last(withBase), 'UPDATE_DOCS_TREE_DEST split')
+      assert.match(withBase.stdout, /^UPDATE_DOCS_TREE_MAP newdir ask$/m)
+      assert.match(withBase.stdout, /^UPDATE_DOCS_TREE_MAP skills docs\/repo-structure\/skills\.md$/m)
+
+      const initial = run('')
+      assert.equal(initial.status, 0, initial.stderr)
+      assert.ok(!initial.stdout.includes('UPDATE_DOCS_TREE_MAP'), '初回は MAP を出さない')
+
+      for (const value of ['<Step 1 の BASE_COMMIT の値>', '--output=pwned', `${base}; touch pwned`, '$(touch pwned)', 'a'.repeat(39)]) {
+        const bad = run(value)
+        assert.equal(bad.status, 1, value)
+        assert.equal(bad.stdout, '', value)
+        assert.equal(existsSync(join(root, 'pwned')), false, value)
+      }
+
+      for (const badDir of ['<このスキルの SKILL.md があるディレクトリの絶対パス>', 'skills/update-docs', `${dir}/..`, `${dir}//`, makeSkillDir(join(parent, 'nots'), { scripts: [] })]) {
+        const r = run(base, badDir)
+        assert.equal(r.status, 1, badDir)
+        assert.match(r.stderr, /エラー/)
+        assert.equal(r.stdout, '')
+      }
+    })
+  }
+})

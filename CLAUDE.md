@@ -39,7 +39,7 @@ skills/                               -- スキル本体（各ディレクトリ
     assets/                           -- opencode プラグイン・設定・共通ガード・AGENTS.md 管理区間スクリプト
     references/                       -- 配置の補足・結果語彙の表・検証コマンド・ガードの限界・skills CLI の固定
   update-docs/
-    scripts/                          -- 更新対象の選択（claude / agents / none）・AGENTS.md の専用区間の追記と差し替え
+    scripts/                          -- 更新対象の選択（claude / agents / none）・AGENTS.md の専用区間の追記と差し替え・構造ツリーの詳細の書く先の判定
   update-issue-tree/
     scripts/                          -- 付け替え・owner ラベル除去・ルート本文の部分更新・人手の待ち行列（写しは直接編集しない）
   update-claude/                      -- assets/（init-claude と同じ雛形）・references/（rules の追補手順）
@@ -76,7 +76,7 @@ dev/                                  -- 開発専用（配布物の外）。dev
   sync-skills-lock/                   -- tests/
   update-claude/                      -- tests/
   update-codex/                       -- tests/
-  update-docs/                        -- tests/（select-target・agents-section・SKILL.md のフェンス）
+  update-docs/                        -- tests/（select-target・agents-section・tree-dest・SKILL.md のフェンス）
   update-issue-tree/                  -- tests/（付け替え・ルート本文・owner 再判定・人手の待ち行列・ツリー取得）
   update-opencode/                    -- tests/
 docs/rules/                           -- rule 名ごとの詳細（rules を予算内に保つため移した節。rule の索引から参照）

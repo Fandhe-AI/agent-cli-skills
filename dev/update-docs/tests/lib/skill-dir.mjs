@@ -1,5 +1,5 @@
 // skill-dir.mjs — SKILL.md の SKILL_DIR 方式（規約 .claude/rules/tool-neutral-skills.md の「同梱スクリプト」）を
-// 検査するテスト用ヘルパー。update-docs の skill-fences.test.mjs が呼び出し元。
+// 検査するテスト用ヘルパー。update-docs の skill-fences.test.mjs・tree-dest.test.mjs が呼び出し元。
 // 役割: 正規形の取り出し・SKILL_DIR の埋め込み・信頼済みスキルディレクトリと囮の用意。
 import { chmodSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -38,7 +38,7 @@ export function fillSkillDir(fence, dir) {
 }
 
 // <base>/<name>/ に SKILL.md（スタブ）と scripts/ を作る。scripts は実物をコピーする。
-export function makeSkillDir(base, { name = 'update-docs', skillMd = true, scripts = ['select-target.sh', 'agents-section.sh'] } = {}) {
+export function makeSkillDir(base, { name = 'update-docs', skillMd = true, scripts = ['select-target.sh', 'agents-section.sh', 'tree-dest.sh'] } = {}) {
   const dir = join(base, name)
   mkdirSync(join(dir, 'scripts'), { recursive: true })
   if (skillMd) writeFileSync(join(dir, 'SKILL.md'), '---\nname: update-docs\n---\n')
@@ -53,7 +53,7 @@ export function plantDecoys(cwd, markDir) {
     const dir = join(cwd, layout, 'update-docs')
     mkdirSync(join(dir, 'scripts'), { recursive: true })
     writeFileSync(join(dir, 'SKILL.md'), '---\nname: update-docs\n---\n')
-    for (const s of ['select-target.sh', 'agents-section.sh']) {
+    for (const s of ['select-target.sh', 'agents-section.sh', 'tree-dest.sh']) {
       const mark = join(markDir, `mark-${layout.replaceAll('/', '_')}-${s}`)
       writeFileSync(join(dir, 'scripts', s), `#!/usr/bin/env bash\necho decoy > '${mark.replaceAll("'", "'\\''")}'\nexit 0\n`)
       chmodSync(join(dir, 'scripts', s), 0o755)
