@@ -24,7 +24,7 @@ tools: [Bash, Read, Write]     # 使用するツールを明示する場合（�
 
 ### user-invocable の値
 
-`user-invocable` は必須キーで、`skills/*/SKILL.md` ごとに `check-skill-structure.sh` が検査する。省略は不可で、値は `true` / `false` のみ（クォート付き・空値・`yes` / `on` 等・重複は不合格。値の後ろの空白 + `#` のコメントは除いて判定）。ユーザーが直接呼び出すスキルは `true`、ユーザーから直接呼び出させない内部専用スキル（他スキルから内部的に参照されるのみのスキル等）は `false` を明示する（例: 本リポ導入済みの `anthropic-claude-code`・`anthropic-claude-code-extend` 等の参照スキル）。`.claude/skills/` の管理スキル（実ディレクトリ）は CI の検査対象外だが、同じ書き方に揃える。
+`user-invocable` は必須キーで、既存の `.github/scripts/check-skill-structure.sh`（54〜60 行目と 70〜86 行目）が検査する。本 PR は検査を変えていない。`skills/*/SKILL.md` は 28 本中 28 本にこのキーが付いている。省略は不可で、値は `true` / `false` のみ（クォート付き・空値・`yes` / `on` 等・重複は不合格。値の後ろの空白 + `#` のコメントは除いて判定）。ユーザーが直接呼び出すスキルは `true`、ユーザーから直接呼び出させない内部専用スキル（他スキルから内部的に参照されるのみのスキル等）は `false` を明示する（例: 本リポ導入済みの `anthropic-claude-code`・`anthropic-claude-code-extend` 等の参照スキル）。`.claude/skills/` の管理スキル（実ディレクトリ）は CI の検査対象外だが、同じ書き方に揃える。
 
 ### tools フィールドの扱い
 
