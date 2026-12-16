@@ -11,7 +11,7 @@
 name: kebab-case-name          # ディレクトリ名と一致させる・64 文字以内（必須）
 description: "役割の説明。「〜して」「〜作って」など発火トリガー語を含める。関連スキルへの導線も記載。"  # 1,024 文字以内（必須）
 model: haiku | sonnet | opus   # 下記の選定基準に従う
-user-invocable: true           # 必須（CI が要求）。true / false のみ
+user-invocable: true           # ユーザーが直接呼び出す場合（任意）
 argument-hint: "<引数説明>"    # 引数を取る場合（任意）
 tools: [Bash, Read, Write]     # 使用するツールを明示する場合（任意）
 ---
@@ -22,9 +22,9 @@ tools: [Bash, Read, Write]     # 使用するツールを明示する場合（�
 - `name`・`description` は Claude Code・Codex・OpenCode で効く必須キー（Hermes Agent・Gemini CLI も読める・実測。Muse Code は docs のみ）。`name` はディレクトリ名と一致する 64 文字以内の kebab-case、`description` は 1,024 文字以内にする。
 - `model`・`user-invocable`・`argument-hint` は Claude Code 用のキー。Codex / OpenCode は警告なしで無視し、Hermes・Gemini もエラーなく読む（実測）。残してよいが、手順をこれらのキーに依存させない（詳細は `.claude/rules/tool-neutral-skills.md`）。
 
-### user-invocable の値
+### user-invocable の既定値
 
-`user-invocable` は `skills/*/SKILL.md` に必須で、`.github/scripts/check-skill-structure.sh` が検査する。省略は不可で、値は `true` / `false` のみ（クォート付き・空値・`yes` / `on` 等・重複は不合格。値の後ろの空白 + `#` のコメントは除いて判定）。ユーザーが直接呼び出すスキルは `true`、ユーザーから直接呼び出させない内部専用スキル（他スキルから内部的に参照されるのみのスキル等）は `false` を明示する（例: 本リポ導入済みの `anthropic-claude-code`・`anthropic-claude-code-extend` 等の参照スキル）。`.claude/skills/` の管理スキル（実ディレクトリ）は CI の検査対象外だが、同じ書き方に揃える。
+`user-invocable` を省略した場合は `true`（ユーザーが直接呼び出せる）として扱われる。ユーザーから直接呼び出させない内部専用スキル（他スキルから内部的に参照されるのみのスキル等）のみ `user-invocable: false` を明示する（例: 本リポ導入済みの `anthropic-claude-code`・`anthropic-claude-code-extend` 等の参照スキル）。
 
 ### tools フィールドの扱い
 
