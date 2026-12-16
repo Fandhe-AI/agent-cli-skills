@@ -169,7 +169,7 @@ test('status 取得失敗パス(revert_in_scope 到達)でも、退避(mv)失敗
   try {
     const { stdout, status } = runScript(ctx)
 
-    assert.notEqual(status, 0, 'スクリプトは非ゼロ終了する（fail-closed）')
+    assert.equal(status, 1, 'スクリプトは exit 1 で停止する（fail-closed。skip の 3 ではない）')
 
     assert.match(
       stdout,

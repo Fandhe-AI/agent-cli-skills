@@ -119,7 +119,7 @@ test('npx 失敗パスで既存 ignored ファイルの復元が失敗した場�
   try {
     const { output, status } = runScript(ctx)
 
-    assert.notEqual(status, 0, 'スクリプトは非ゼロ終了する（fail-closed）')
+    assert.equal(status, 1, 'スクリプトは exit 1 で停止する（fail-closed。skip の 3 ではない）')
 
     assert.match(
       output,

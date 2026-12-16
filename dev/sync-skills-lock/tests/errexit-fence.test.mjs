@@ -1,15 +1,16 @@
 // errexit-fence.test.mjs — Issue #417 の回帰テスト。
 //
-// SKILL.md の Step 4 フェンス（npx skills add を含む約1,400行の単一フェンス）は、
-// このフェンス自身が errexit 無効なエージェント対話シェルへコピペ実行され得る前提を
-// 持つ（コピペ実行の前提は tests/version-pin.test.mjs と同型の教訓）。修正前は
+// npx 実行区間（旧 SKILL.md の Step 4 フェンス。現在は scripts/skills-lock-update.sh）は、
+// errexit 無効なエージェント対話シェルへ写して実行され得る前提を持つ。修正前は
 // `npx` の前後で `set +e` → 無条件 `set -e` としており、呼び出し元シェルの errexit
-// 状態を保存せず、フェンス実行後に同一シェルで走る後続コマンド（Step 6 の却下フェンス
+// 状態を保存せず、実行後に同一シェルで走る後続コマンド（Step 6 の却下フェンス
 // 等）へ errexit を新規に有効化してしまっていた。これにより、ガードの無いコマンドが
-// 復元処理の途中で非ゼロ終了 abort し得た。
+// 復元処理の途中で非ゼロ終了 abort し得た。SKILL.md の Step 4 は現在スクリプトを
+// 別プロセスで起動するため、その呼び出しフェンスが呼び出し元の errexit を変えないことは
+// skill-dir-fence.test.mjs が実行して確かめる。
 //
 // このテストは:
-//   1. Step 4 フェンスが `set +e` より前に `$-` を参照する errexit 状態保存を行い、
+//   1. スクリプトの npx 区間が `set +e` より前に `$-` を参照する errexit 状態保存を行い、
 //      無条件の `set -e` ではなく条件付き復元をしていること（テキスト検証）
 //   2. Step 6 の却下フェンス（checker を持たないリポジトリ向けの単純リバート経路）が
 //      `revert_in_scope`（SKILL.md 本文の共有関数）と同等のガード（`|| true` /
@@ -29,6 +30,7 @@ import { execFileSync } from 'node:child_process'
 
 const SKILL_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'sync-skills-lock')
 const SKILL_MD_PATH = join(SKILL_DIR, 'SKILL.md')
+const SCRIPT_PATH = join(SKILL_DIR, 'scripts', 'skills-lock-update.sh')
 
 function extractBashFences(content) {
   const fences = []
@@ -40,13 +42,12 @@ function extractBashFences(content) {
   return fences
 }
 
-function findStep4Fence(fences) {
-  // npx skills add 実行行と PIPESTATUS スナップショット代入を両方含むフェンスを
-  // Step 4 フェンスとみなす（version-pin.test.mjs と同じ抽出単位）。
-  return fences.find(
-    (fence) =>
-      /^\s*npx\b.*\bskills\b/m.test(fence) && /PIPE_EXIT_SNAPSHOT=\("\$\{PIPESTATUS\[@\]\}"\)/.test(fence)
-  )
+function findStep4Fence() {
+  // npx 実行区間はスクリプトにある。npx skills add 実行行と PIPESTATUS スナップショット代入を
+  // 両方含むことを確かめてから、スクリプト全体を対象にする（行の前後関係で検証する）。
+  const content = readFileSync(SCRIPT_PATH, 'utf8')
+  const ok = /^\s*npx\b.*\bskills\b/m.test(content) && /PIPE_EXIT_SNAPSHOT=\("\$\{PIPESTATUS\[@\]\}"\)/.test(content)
+  return ok ? content : undefined
 }
 
 function findStep6RejectFence(fences) {
@@ -68,10 +69,9 @@ function findStep6CheckerRejectFence(fences) {
   )
 }
 
-test('SKILL.md: Step 4 フェンスは set +e より前に errexit 状態（$-）を保存する', () => {
-  const content = readFileSync(SKILL_MD_PATH, 'utf8')
-  const fence = findStep4Fence(extractBashFences(content))
-  assert.ok(fence, 'Step 4 フェンス（npx 実行 + PIPE_EXIT_SNAPSHOT を含む）が見つからない')
+test('スクリプト: npx 区間は set +e より前に errexit 状態（$-）を保存する', () => {
+  const fence = findStep4Fence()
+  assert.ok(fence, 'npx 実行 + PIPE_EXIT_SNAPSHOT を含む区間が見つからない')
   const lines = fence.split('\n')
   const saveIdx = lines.findIndex((l) => /case \$- in \*e\*\)/.test(l))
   const setPlusEIdx = lines.findIndex((l) => /^set \+e\s*$/.test(l))
@@ -80,10 +80,9 @@ test('SKILL.md: Step 4 フェンスは set +e より前に errexit 状態（$-�
   assert.ok(saveIdx < setPlusEIdx, 'errexit 状態保存が set +e より後にある')
 })
 
-test('SKILL.md: Step 4 フェンスの errexit 復元は条件付きで、無条件 set -e ではない', () => {
-  const content = readFileSync(SKILL_MD_PATH, 'utf8')
-  const fence = findStep4Fence(extractBashFences(content))
-  assert.ok(fence, 'Step 4 フェンスが見つからない')
+test('スクリプト: npx 区間の errexit 復元は条件付きで、無条件 set -e ではない', () => {
+  const fence = findStep4Fence()
+  assert.ok(fence, 'npx 区間が見つからない')
   const lines = fence.split('\n')
   const snapshotIdx = lines.findIndex((l) => /PIPE_EXIT_SNAPSHOT=\("\$\{PIPESTATUS\[@\]\}"\)/.test(l))
   assert.notEqual(snapshotIdx, -1, 'PIPE_EXIT_SNAPSHOT 代入行が見つからない')
@@ -189,10 +188,9 @@ test('SKILL.md: Step 6 却下フェンス（checker 経由）は untracked_list 
   assert.match(guardBody, /exit 1/, 'mktemp 失敗分岐が exit 1 で停止していない')
 })
 
-test('挙動: Step 4 フェンスの保存・条件付き復元は呼び出し元の errexit 状態を変えない', () => {
-  const content = readFileSync(SKILL_MD_PATH, 'utf8')
-  const fence = findStep4Fence(extractBashFences(content))
-  assert.ok(fence, 'Step 4 フェンスが見つからない')
+test('挙動: スクリプトの npx 区間の保存・条件付き復元は呼び出し元の errexit 状態を変えない', () => {
+  const fence = findStep4Fence()
+  assert.ok(fence, 'npx 区間が見つからない')
   const lines = fence.split('\n')
   const saveIdx = lines.findIndex((l) => /case \$- in \*e\*\)/.test(l))
   const restoreIdx = lines.findIndex((l) => /ERREXIT_WAS_ON.*-eq 1.*then set -e; fi/.test(l))

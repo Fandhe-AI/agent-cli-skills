@@ -164,7 +164,7 @@ test('checker 経路で git ls-files が失敗しても、tracked 分（skills-l
   try {
     const { stdout, status } = runScript(ctx)
 
-    assert.notEqual(status, 0, 'スクリプトは非ゼロ終了する（fail-closed）')
+    assert.equal(status, 1, 'スクリプトは exit 1 で停止する（fail-closed。skip の 3 ではない）')
 
     // tracked 分は checkout でリバートされ、npx が書き換えた一意な内容は残らない
     const skillMdContent = readFileSync(

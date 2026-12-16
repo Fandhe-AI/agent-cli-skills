@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
 # skills-lock-update.sh — skills-lock.json の computedHash を npx skills add で更新する
 #
-# 使い方（リポジトリルートから実行）:
-#   skills/sync-skills-lock/scripts/skills-lock-update.sh <skill-name> <source-repo>
-#   （インストール先からは .agents/skills/sync-skills-lock/scripts/skills-lock-update.sh）
-# 例:
-#   skills/sync-skills-lock/scripts/skills-lock-update.sh github-docs Fandhe-AI/agent-reference-skills
+# 使い方（対象リポジトリのルートから、このスキルの SKILL.md と同じディレクトリの scripts/ を実行する）:
+#   [CHECKER_APPROVED_HASH=<承認済み blob hash>] bash "${SKILL_DIR}/scripts/skills-lock-update.sh" <skill-name> <source-repo>
+# SKILL.md の Step 4〜5.5 を 1 スキル分実行する（npx skills add・差分と未追跡ファイルの提示・
+# checker を持つリポジトリでの local patch の再適用と最終検証）。stage・commit はしない。
 #
-# このスクリプトは sync-skills-lock スキルが使用する実例コマンド集。
-# リポジトリルートから実行すること。
+# 終了コード（SKILL.md の Step 4 の表と同じ。変えるときは両方を直す）:
+#   0  更新完了。差分を提示済み。SKILL.md の Step 6 の承認へ進む
+#   1  停止（fail-closed・入力の誤り・前提の不成立）。ループ全体を止める
+#   3  当該スキルを skip（npx 前の未コミット変更、または npx の失敗で、スコープ内のリバートを
+#      完了し、スコープ外・妥協の検出が無い）。次のスキルへ進んでよい
+#   4  checker の実行承認が無い（CHECKER_APPROVED_HASH の未設定・不一致。npx・checker は未実行）。
+#      由来・内容・hash をユーザーへ提示して承認を得てから、承認した hash を付けて再実行する
 
 set -euo pipefail
+
+readonly EXIT_SKIP=3
+readonly EXIT_CHECKER_APPROVAL=4
 
 # skills CLI (vercel-labs/skills) の固定実行バージョン。
 # exact 版のみ許可（dist-tag・レンジ禁止）。npx はバージョン未固定だと
@@ -19,8 +26,8 @@ set -euo pipefail
 # skills-lock.json の差分確認・ユーザー承認より前に走るため、source の
 # Fandhe-AI 完全一致検証（下記）では防げない。exact 版固定が信頼アンカー。
 # 更新手順は SKILL.md の「skills CLI のバージョン固定と更新手順」節を参照。
-# SKILL.md 側のフェンスと同時更新し、tests/version-pin.test.mjs が両者の
-# 一致を検証する。
+# 固定版の正はこの 1 か所だけ（SKILL.md は npx を直接実行せずこのスクリプトを呼ぶ）。
+# tests/version-pin.test.mjs が SKILL.md に npx 実行行・固定版の代入が無いことを検証する。
 readonly SKILLS_CLI_VERSION="1.5.22"   # 実装時に latest を再確認して確定（npm view skills version）
 
 # dist-tag（latest 等）・レンジ指定（^, ~ 等）の混入をコード上でも防ぐ形式ガード。
@@ -836,6 +843,7 @@ revert_in_scope() {
   # 唯一の回復経路）。復元自体が失敗した場合はバックアップ dir を保全して案内する
   # （この関数の呼び出し元はすべて exit 1 で終端するため、非ゼロ終了の契約は保たれる）。
   if ! restore_preexisting_ignored; then
+    IGNORED_RESTORE_FAILED=1
     IGNORED_BACKUP_KEEP=1
     # codex P1 指摘（PR #420・3 巡目）: 復元失敗もフラグ契約の「復元をスキップした
     # （完全実行できなかった）経路」に含まれる。ここで立てないと npx 失敗・status
@@ -911,17 +919,33 @@ PYEOF
 echo ""
 
 # skills-lock.json の clean チェック（sync 由来以外の変更の混入を防ぐ）
-# git diff 系は untracked を検出しないため porcelain を使う
-if [[ -n "$(git status --porcelain -- skills-lock.json)" ]]; then
-  echo "エラー: skills-lock.json に未コミットの変更があります。コミットまたは退避してから再実行してください。" >&2
+# git diff 系は untracked を検出しないため porcelain を使う。実行開始時の clean は SKILL.md の
+# Step 1 が保証し、ループ中は承認済みスキルの分が Step 7 で stage されている（commit は Step 8）。
+# そのため stage 済みの変更・追加（M / A で worktree 側に差分なし）だけを許し、それ以外
+# （未 stage の変更・未追跡・削除等）は拒否する（リバート・復元は index から戻すので、
+# stage 済みの承認済み分は保たれる）。git status 自体の失敗は停止する
+if ! LOCK_STATUS="$(git status --porcelain -- skills-lock.json)"; then
+  echo "エラー: skills-lock.json の clean 確認（git status）に失敗しました。空出力を clean と誤認しないため停止します(fail-closed)。" >&2
   exit 1
 fi
+case "${LOCK_STATUS}" in
+  ''|'M  skills-lock.json'|'A  skills-lock.json') ;;
+  *)
+    echo "エラー: skills-lock.json に未 stage の変更（または未追跡・削除）があります。コミットまたは退避してから再実行してください。" >&2
+    exit 1 ;;
+esac
 
 # 当該スキルの install ツリーの clean チェック（npx による WIP 上書きを防ぐ）
-# git diff 系は untracked を検出しないため porcelain を使う（未追跡 WIP も保護対象）
-if [[ -n "$(git status --porcelain -- ".agents/skills/${SKILL_NAME}/")" ]]; then
-  echo "エラー: .agents/skills/${SKILL_NAME}/ に未コミット変更（未追跡含む）があります。npx の上書きで失われるため中止します。コミットまたは退避してから再実行してください。" >&2
+# git diff 系は untracked を検出しないため porcelain を使う（未追跡 WIP も保護対象）。
+# 何も書き換えていない段階のため、SKILL.md のループでは当該スキルだけを skip して次へ進む
+# （EXIT_SKIP）。git status 自体の失敗は空出力を clean と誤認しないよう停止する
+if ! SKILL_DIR_STATUS="$(git status --porcelain -- ".agents/skills/${SKILL_NAME}/")"; then
+  echo "エラー: .agents/skills/${SKILL_NAME}/ の clean 確認（git status）に失敗しました。空出力を clean と誤認しないため停止します(fail-closed)。" >&2
   exit 1
+fi
+if [[ -n "${SKILL_DIR_STATUS}" ]]; then
+  echo "警告: .agents/skills/${SKILL_NAME}/ に未コミット変更（未追跡含む）があります。npx の上書きで失われるため skip します。コミットまたは退避してから再実行してください。" >&2
+  exit "${EXIT_SKIP}"
 fi
 
 # 消費側リポジトリが vendored skill へ commit 済み local patch を適用している場合
@@ -968,12 +992,14 @@ if [[ -f scripts/check-skill-local-patches.sh ]]; then
     echo "エラー: scripts/check-skill-local-patches.sh が HEAD に commit 済みの内容と一致しません(未 commit・未追跡・未コミット変更)。任意コード実行を防ぐため同期を開始しません(fail-closed)。" >&2
     exit 1
   fi
+  # 実行承認の対象となる blob hash。由来・内容と合わせてユーザーへ提示する（機械可読な 1 行）
+  echo "CHECKER_HASH=${CHECKER_WORKTREE_HASH}"
   if [[ "${CHECKER_APPROVED_HASH:-}" != "${CHECKER_WORKTREE_HASH}" ]]; then
-    echo "エラー: checker はユーザーがレビュー・承認した内容のみ実行できます。由来と内容を確認のうえ、blob hash を明示して再実行してください(fail-closed):" >&2
+    echo "エラー: checker はユーザーがレビュー・承認した内容のみ実行できます。由来と内容を確認のうえ、blob hash を明示して再実行してください(fail-closed。npx・checker は未実行です):" >&2
     echo "  git log -1 -- scripts/check-skill-local-patches.sh   # 由来(最終 commit)の確認" >&2
     echo "  git show HEAD:scripts/check-skill-local-patches.sh   # 実行される内容の確認" >&2
     echo "  CHECKER_APPROVED_HASH=${CHECKER_WORKTREE_HASH} $0 ${SKILL_NAME} ${SOURCE_REPO}" >&2
-    exit 1
+    exit "${EXIT_CHECKER_APPROVAL}"
   fi
   # 承認済み HEAD blob を一時ファイルへ取り出す。以後の checker 実行(同期前 check /
   # apply / 最終 check)はすべてこのファイルを使い、worktree の checker は実行しない。
@@ -1062,8 +1088,13 @@ if [[ "${LOCAL_PATCH_GUARD}" == true ]]; then
   # エラーマーカーを出力したうえで明示的に非ゼロを返す。PID（$BASHPID。呼び出しごとに
   # 新しいサブシェルが fork されるため呼び出し間で重複しない）とナノ秒時刻を組み合わせ、
   # date が使えない環境向けに $RANDOM を二重フォールバックにする。
+  # git ls-files | git hash-object のような素のパイプラインは、pipefail が有効でない限り
+  # 末尾コマンドの終了状態しか見ない。git ls-files だけが失敗しても空 stdin が正常に
+  # hash 化されて rc=0 のままになり、上の fail-closed 分岐を通らない。そのためパイプラインを
+  # 使わず、producer（git ls-files）の出力を一時ファイルへ書き出してから終了コードを個別に
+  # 検査し、その後 git hash-object をファイル入力で実行する（pipefail の有無に依らない）。
   outside_state() {
-    local tmp_index_dir wt_tree idx_digest rc=0
+    local tmp_index_dir wt_tree idx_digest idx_list_file rc=0
     tmp_index_dir="$(mktemp -d)" || rc=1
     if [[ "${rc}" -eq 0 ]] && ! GIT_INDEX_FILE="${tmp_index_dir}/index" git read-tree HEAD; then
       rc=1
@@ -1075,9 +1106,17 @@ if [[ "${LOCAL_PATCH_GUARD}" == true ]]; then
       wt_tree="$(GIT_INDEX_FILE="${tmp_index_dir}/index" git write-tree)" || rc=1
     fi
     rm -rf "${tmp_index_dir}"
+    idx_list_file=""
     if [[ "${rc}" -eq 0 ]]; then
-      idx_digest="$(git ls-files -s -z -- "${OUTSIDE_PATHSPEC[@]}" | git hash-object --stdin)" || rc=1
+      idx_list_file="$(mktemp)" || rc=1
     fi
+    if [[ "${rc}" -eq 0 ]] && ! git ls-files -s -z -- "${OUTSIDE_PATHSPEC[@]}" > "${idx_list_file}"; then
+      rc=1
+    fi
+    if [[ "${rc}" -eq 0 ]]; then
+      idx_digest="$(git hash-object --stdin < "${idx_list_file}")" || rc=1
+    fi
+    [[ -z "${idx_list_file}" ]] || rm -f "${idx_list_file}"
     if [[ "${rc}" -ne 0 ]]; then
       echo "(outside-state-error:${BASHPID:-$$}:$(date +%s%N 2>/dev/null || echo "${RANDOM}${RANDOM}"))"
       return 1
@@ -1124,6 +1163,8 @@ if [[ "${LOCAL_PATCH_GUARD}" == true ]]; then
   # すべての失敗経路(pre-check 失敗・検証失敗・npx 失敗・apply / 最終 check 失敗)で
   # この snapshot で契約範囲全体を同期開始前へ戻す
   PRE_SYNC_TREE="$(git write-tree)"
+  # SKILL.md の Step 6 の却下（checker を持つリポジトリ向け）が復元元に使う。機械可読な 1 行で出す
+  echo "PRE_SYNC_TREE=${PRE_SYNC_TREE}"
 
   # 契約範囲(当該スキル / skills-lock.json / durable patch)を同期開始前へ戻す共通処理。
   # checker(check mode 含む)は契約範囲を変更・stage し得るため、pre-check 失敗・検証失敗・
@@ -1329,6 +1370,7 @@ IGNORED_BASELINE_FILE="$(mktemp)"
 # 復元失敗時は IGNORED_BACKUP_KEEP=1 で削除を抑止し、手動復旧の素材として残す。
 IGNORED_BACKUP_DIR="$(mktemp -d)"
 IGNORED_BACKUP_KEEP=0
+IGNORED_RESTORE_FAILED=0
 trap 'rm -f "${SNAP_BEFORE}" "${SNAP_AFTER}" "${SNAP_FILTERED_BEFORE}" "${SNAP_FILTERED_AFTER}" "${NPX_OUTPUT_FILE}" "${UNTRACKED_LIST_FILE}" "${SCOPE_INVENTORY_FILE}" "${IGNORED_BASELINE_FILE}"; if [[ "${IGNORED_BACKUP_KEEP}" -eq 0 ]]; then rm -rf "${IGNORED_BACKUP_DIR}"; fi; [[ -z "${CHECKER_EXEC:-}" ]] || rm -f "${CHECKER_EXEC}"' EXIT
 
 # npx 実行後の許可先経路 再検証（verify_scope_path_after_run）と許可先配下の
@@ -1472,15 +1514,14 @@ fi
 # なら、その不完全な NPX_OUTPUT_FILE を前提にした「Invalid agents」no-op 判定を
 # 信頼せず、NPX_STATUS を強制的に失敗へ倒して以降の失敗経路（事後スコープ外検査・
 # スコープ内リバート）へ必ず合流させる。
-# 復元を無条件 set -e にしている理由（Issue #417）: 本スクリプトはファイル先頭
-# （このファイルの set -euo pipefail 宣言）で errexit を常時有効にする前提を自ら
-# 宣言しているため、SKILL.md の Step 4 フェンス（呼び出し元シェルの errexit 状態を
-# 保存し、元々有効だった場合のみ条件付きで復元する）と異なり、無条件 set -e で
-# 復元しても呼び出し元シェルの状態を意図せず変えることはなく正しい。
+# errexit は直前の状態（$-）を保存し、元々有効だった場合だけ戻す（Issue #417）。本スクリプトは
+# 先頭の set -euo pipefail で常に有効なため結果は無条件 set -e と同じだが、この区間を
+# 別のシェルへ写したときに呼び出し元の errexit を新たに有効化しない形に揃えておく。
+case $- in *e*) ERREXIT_WAS_ON=1 ;; *) ERREXIT_WAS_ON=0 ;; esac
 set +e
 npx --yes "skills@${SKILLS_CLI_VERSION}" add "${SOURCE_REPO}" --skill "${SKILL_NAME}" --agent universal --yes 2>&1 | tee "${NPX_OUTPUT_FILE}"
 PIPE_EXIT_SNAPSHOT=("${PIPESTATUS[@]}")
-set -e
+if [[ "${ERREXIT_WAS_ON}" -eq 1 ]]; then set -e; fi
 NPX_STATUS="${PIPE_EXIT_SNAPSHOT[0]}"
 TEE_STATUS="${PIPE_EXIT_SNAPSHOT[1]}"
 
@@ -1564,16 +1605,19 @@ if [[ "${NPX_STATUS}" -ne 0 ]]; then
     echo "エラー: npx 実行後の状態シグネチャ取得に失敗しました。変化なしと確認できないため、スコープ外残置ありとして扱います（fail-closed）。" >&2
     REPO_STATE_AFTER="(signature-error)"
   fi
+  NPX_STATUS_OUT_OF_SCOPE_DIRT=0
   if ! cmp -s "${SNAP_FILTERED_BEFORE}" "${SNAP_FILTERED_AFTER}" \
     || [[ "${REPO_STATE_BEFORE}" != "${REPO_STATE_AFTER}" ]]; then
     echo "エラー: 失敗した npx 実行がスコープ外へも書き込んだ可能性があります。以下を確認してください（削除はしていません）:" >&2
     while IFS= read -r -d '' rec; do printf '  %s\n' "${rec}" >&2; done < "${SNAP_FILTERED_AFTER}"
     echo "  （ディレクトリの chmod 等、git status に現れない変化は上記一覧に載りません。状態シグネチャの不一致として検出されています）" >&2
+    NPX_STATUS_OUT_OF_SCOPE_DIRT=1
   fi
   # 次にこのディレクトリを扱う呼び出し元（SKILL.md の全スキル sync ループ等）が、
   # この失敗による残置差分を承認済みの変更や「既存の dirty 状態」と混同しないよう、
   # スコープ内（skills-lock.json / .agents/skills/${SKILL_NAME}/）分のみ即座にリバート
-  # してから exit 1 で終端する。
+  # してから終端する。終了コードは下の判定で skip（EXIT_SKIP）と停止（1）に分ける。
+  CONTRACT_RESTORE_VERIFY_FAILED=0
   if [[ "${LOCAL_PATCH_GUARD}" == true ]]; then
     # 同期前 check(check mode)が契約範囲を変更・stage していた可能性があり、index からの
     # worktree 復元しか行わない revert_in_scope だけでは同期開始前へ戻らない。契約パス限定の
@@ -1584,7 +1628,9 @@ if [[ "${NPX_STATUS}" -ne 0 ]]; then
     # 移動・新規作成した唯一のコピーであり得る)が削除される。復元後の revert_in_scope は
     # 契約パスの checkout / clean が実質 no-op になり、ignored ファイルの選別削除・
     # 既存 ignored の復元・妥協検出時の保全案内だけが働く
-    restore_contract_scope || true
+    if ! restore_contract_scope; then
+      CONTRACT_RESTORE_VERIFY_FAILED=1
+    fi
   fi
   revert_in_scope
   # revert_in_scope は保全のため checkout・git clean・復元の一部をスキップして
@@ -1599,7 +1645,17 @@ if [[ "${NPX_STATUS}" -ne 0 ]]; then
   else
     echo "固定版を外した再実行はしません（スコープ内は上記警告のとおり一部未復元で、手動復旧が必要です）。" >&2
   fi
-  exit 1
+  # skip（次スキルへ continue）してよいのは、npx の失敗だけでスコープ内のリバートが完了した
+  # 場合に限る。no-op・許可先経路や skills-lock.json の妥協・既存 ignored の復元失敗・
+  # スコープ外残置・契約範囲の復元後検証の失敗・リバートの省略は、continue すると未リバートの
+  # 差分を「元から存在した dirty 状態」と誤認し得るため、ループ全体を止める（exit 1）
+  if [[ "${NPX_NOOP_DETECTED}" -eq 1 || "${SCOPE_PATH_COMPROMISED}" -eq 1 || "${LOCK_FILE_COMPROMISED}" -eq 1 \
+    || "${IGNORED_RESTORE_FAILED}" -eq 1 || "${NPX_STATUS_OUT_OF_SCOPE_DIRT}" -eq 1 \
+    || "${CONTRACT_RESTORE_VERIFY_FAILED}" -eq 1 || "${REVERT_IN_SCOPE_SKIPPED:-0}" -eq 1 ]]; then
+    exit 1
+  fi
+  echo "警告: 固定版を外した再実行はせず、当該スキルの変更をリバートして skip します。" >&2
+  exit "${EXIT_SKIP}"
 fi
 
 # npx 実行後のスナップショット。前後のスコープ外差分を見るため、取得条件は
@@ -1891,11 +1947,12 @@ if [[ "${LOCAL_PATCH_GUARD}" == true ]]; then
   restore_help
 fi
 
+# stage は承認後（SKILL.md の Step 7）、commit はループ後に 1 回だけ承認を得て行う（Step 8）。
+# ここでは stage の対象だけを示し、スキルごとの commit は案内しない
 echo ""
-echo "コミットするには:"
+echo "承認された場合に stage する対象（SKILL.md の Step 7。commit はループ後に 1 回・Step 8）:"
 echo "  git add skills-lock.json"
 echo "  git add .agents/skills/${SKILL_NAME}/  # 上記の未追跡ファイルもここで取り込まれる"
 if [[ "${LOCAL_PATCH_GUARD}" == true && -d scripts/local-patches/ ]]; then
   echo "  git add scripts/local-patches/  # 承認対象に含めた durable patch の変更も同じ承認単位で stage する"
 fi
-echo "  git commit -m 'chore(skills-lock): ${SKILL_NAME} の computedHash を upstream と同期'"

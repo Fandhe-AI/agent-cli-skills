@@ -674,7 +674,7 @@ test('ケース2: スコープ外書き込みを検出すると非ゼロ終了�
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(combined, /スコープ外/, 'スコープ外検出のエラーメッセージが出ること')
         assert.match(combined, /\.claude\/skills/, '検出パスが列挙されること（.claude 側）')
@@ -713,7 +713,7 @@ test('ケース3: 「Invalid agents」で exit 0 の no-op を検出し、非ゼ
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（silent no-op を許容しない）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（silent no-op を許容しない）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(
           combined,
@@ -752,7 +752,7 @@ test('ケース5: 実行前から dirty だったスコープ外ファイルの�
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(combined, /スコープ外/, 'スコープ外検出のエラーメッセージが出ること')
         assert.match(
@@ -787,7 +787,7 @@ test('ケース7: 実行前から dirty だったスコープ外ファイルの�
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(combined, /スコープ外/, 'スコープ外検出のエラーメッセージが出ること')
         assert.match(
@@ -826,7 +826,7 @@ test('ケース6: npx が非ゼロ終了しても事後のスコープ外検査�
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(combined, /実行が失敗しました/, 'npx 失敗の警告が出ること')
         assert.match(
@@ -865,7 +865,7 @@ test('ケース8: npx が成功しても tee が失敗した場合、fail-closed
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 3, 'npx の失敗だけでスコープ内のリバートが完了したため skip（exit 3）で終わること')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(
           combined,
@@ -910,7 +910,7 @@ test('ケース9: スコープ外ディレクトリ自身の chmod を全体シ�
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(combined, /スコープ外/, 'スコープ外検出のエラーメッセージが出ること')
         assert.match(
@@ -950,7 +950,7 @@ test('ケース10: 実行前から未追跡だったディレクトリ向け sym
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(
           combined,
@@ -991,7 +991,7 @@ test('ケース11: 実行前から未追跡だったディレクトリ配下の�
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(combined, /スコープ外/, 'スコープ外検出のエラーメッセージが出ること')
         assert.match(
@@ -1034,7 +1034,7 @@ test('ケース12: .git/hooks/ へのフック追加と .git/config の書き換
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(combined, /スコープ外/, 'スコープ外検出のエラーメッセージが出ること')
         assert.match(
@@ -1077,7 +1077,7 @@ test('ケース13: 実行前から存在する .agents ディレクトリ自身�
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(combined, /スコープ外/, 'スコープ外検出のエラーメッセージが出ること')
         assert.match(
@@ -1115,7 +1115,7 @@ test('ケース15: 部分書き込み後に「Invalid agents」文言を出す n
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(combined, /Invalid agents/, 'no-op 検知のエラーメッセージ自体は出ること')
         assert.match(
@@ -1161,7 +1161,7 @@ test('ケース16: npx 成功後の git status 取得失敗でもスコープ内
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(
           combined,
@@ -1219,7 +1219,7 @@ test('ケース17: .agents/skills/<name> がリポジトリ外向き symlink の
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(
           combined,
@@ -1258,7 +1258,7 @@ test('ケース18: .git/refs 配下への ref ファイル追加を全体シグ�
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(combined, /スコープ外/, 'スコープ外検出のエラーメッセージが出ること')
         assert.match(
@@ -1296,7 +1296,7 @@ test('ケース19: npx 異常終了時、npx 新規作成の .gitignore 対象�
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 3, 'npx の失敗だけでスコープ内のリバートが完了したため skip（exit 3）で終わること')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(combined, /実行が失敗しました/, 'npx 失敗の警告が出ること')
         return true
@@ -1341,7 +1341,7 @@ test('ケース20: npx が実行中に許可先を外向き symlink へ置換し
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(
           combined,
@@ -1394,7 +1394,7 @@ test('ケース21: 初回インストールで npx が .agents 自体を外向�
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(
           combined,
@@ -1437,7 +1437,7 @@ test('ケース22: 許可先配下に実行前から symlink がある場合、n
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(
           combined,
@@ -1511,7 +1511,7 @@ test('ケース24: npx が既存 ignored ファイルを上書きした後に失
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 3, 'npx の失敗だけでスコープ内のリバートが完了したため skip（exit 3）で終わること')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(combined, /実行が失敗しました/, 'npx 失敗の警告が出ること')
         return true
@@ -1575,7 +1575,7 @@ test('ケース24b: npx 成功後に既存 ignored ファイルの復元自体�
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(
           combined,
@@ -1610,7 +1610,7 @@ test('ケース26: npx が永続 lock（.git/config.lock）を残した場合、
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(combined, /スコープ外/, 'スコープ外検出のエラーメッセージが出ること')
         assert.match(
@@ -1647,7 +1647,7 @@ test('ケース27: npx が tracked ファイルへ skip-worktree ビットを立
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(
           combined,
@@ -1687,7 +1687,7 @@ test('ケース28: npx が実行中に許可先配下へ外向き symlink を作
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(
           combined,
@@ -1744,7 +1744,7 @@ test('ケース29: 復元先の中間ディレクトリが外向き symlink へ�
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(
           combined,
@@ -1814,7 +1814,7 @@ test('ケース31: linked worktree（git worktree add）での実行は npx を�
     assert.throws(
       () => runScript(ctx, worktreeDir),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(
           combined,
@@ -1859,7 +1859,7 @@ test('ケース32: separate-git-dir（.git が gitfile）での実行は npx を
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(
           combined,
@@ -1902,7 +1902,7 @@ test('ケース33: .git が実体ディレクトリへの symlink の構成で�
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(
           combined,
@@ -1939,7 +1939,7 @@ test('ケース33b: 作業ツリールート以外のサブディレクトリか
     assert.throws(
       () => runScript(ctx, subDir),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(
           combined,
@@ -1977,7 +1977,7 @@ test('ケース34: skills-lock.json が実行前から外向き symlink の場�
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(
           combined,
@@ -2024,7 +2024,7 @@ test('ケース35: npx が実行中に skills-lock.json を外向き symlink へ
     assert.throws(
       () => runScript(ctx),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(
           combined,
@@ -2091,7 +2091,7 @@ test('ケース36: python3 が PATH に無い場合は npx を呼ぶ前に拒否
         encoding: 'utf8',
       }),
       (err) => {
-        assert.notEqual(err.status, 0, '非ゼロ終了すること（fail-closed）')
+        assert.equal(err.status, 1, '非ゼロ終了すること（fail-closed）')
         const combined = `${err.stdout ?? ''}${err.stderr ?? ''}`
         assert.match(
           combined,
