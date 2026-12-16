@@ -18,13 +18,14 @@ context（トークン）の消費を最小にする規約。`paths:` を付け�
 | sha256 | バイト数 |
 |--------|---------|
 | `713ca581b82da5e38922764a1950a94d23f9de95a679538a451cb9dbe52b1284` | 2,945 |
+| `6f1b71ec5a2848cc83997879b60dfd64da27f5fc87b6d3090dee5347fb42c648` | 2,853 |
 
 診断（2-2）:
 
 ```bash
 SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
 TARGET='<対象リポジトリの絶対パス>'
-OLD_SHA256S='713ca581b82da5e38922764a1950a94d23f9de95a679538a451cb9dbe52b1284'
+OLD_SHA256S='713ca581b82da5e38922764a1950a94d23f9de95a679538a451cb9dbe52b1284 6f1b71ec5a2848cc83997879b60dfd64da27f5fc87b6d3090dee5347fb42c648'
 for v in "${SKILL_DIR}" "${TARGET}"; do
   case "${v}" in
     /*) ;;
@@ -109,7 +110,7 @@ fi
 SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
 TARGET='<対象リポジトリの絶対パス>'
 VIA_TEMP='<対象リポに dotclaude-via-temp ルールがあれば yes、無ければ no>'
-OLD_SHA256S='713ca581b82da5e38922764a1950a94d23f9de95a679538a451cb9dbe52b1284'
+OLD_SHA256S='713ca581b82da5e38922764a1950a94d23f9de95a679538a451cb9dbe52b1284 6f1b71ec5a2848cc83997879b60dfd64da27f5fc87b6d3090dee5347fb42c648'
 for v in "${SKILL_DIR}" "${TARGET}"; do
   case "${v}" in
     /*) ;;

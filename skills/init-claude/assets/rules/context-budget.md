@@ -4,7 +4,7 @@ description: context（トークン）の消費を最小にする規約。常時
 
 # context 予算規約
 
-**context の消費は常に最小にする。**
+**context の消費は常に最小にする。** KB は 1,000 バイト（`wc -c`）で数える。
 
 ## 原則
 
