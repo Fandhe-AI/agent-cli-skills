@@ -53,7 +53,7 @@ fi
 | 行 | 意味 |
 |----|------|
 | `UPDATE_DOCS_TREE_FILE <パス>` | 詳細を書く既存のファイル（ルート相対）。`details` は 1 行、`split` は `docs/repo-structure/` の `*.md` を名前順に全部 |
-| `UPDATE_DOCS_TREE_MAP <dir> <書く先>` | `BASE_COMMIT` があるときだけ。変更のあったトップレベルのディレクトリごとの書く先。書く先は `CLAUDE.md`・ファイルのパス・`skip`・`ask` のどれか。1 つのディレクトリに 2 行出ることがある |
+| `UPDATE_DOCS_TREE_MAP <dir> <書く先>` | `BASE_COMMIT` があるときだけ。変更のあったトップレベルのディレクトリごとの書く先（移動は移動元と移動先の両方）。書く先は `CLAUDE.md`・ファイルのパス・`skip`・`ask` のどれか。1 つのディレクトリに 2 行出ることがある |
 | `UPDATE_DOCS_CLAUDE_BYTES <n>` | `CLAUDE.md` のバイト数（`wc -c` と同じ数え方） |
 | `UPDATE_DOCS_TREE_DEST <語彙>` | 最終行。下の表 |
 
@@ -68,7 +68,7 @@ fi
 | `split` | `UPDATE_DOCS_TREE_MAP` が示す `docs/repo-structure/<dir>.md` だけ | 管理区間とトップレベルの 1 行要約だけ |
 | `error-usage`（終了コード 1） | なし | 引数の誤り。書かずに報告して止める |
 | `error-root`・`error-no-claude`（終了コード 2） | なし | ルートか `CLAUDE.md` が無い。書かずに報告して止める |
-| `error-symlink`・`error-name`（終了コード 3） | なし | 書く先の実体がリポジトリの外・壊れたリンク・改行を含む名前・`CLAUDE.md` と `AGENTS.md` が同じファイル。書かずに報告して止める。構成の修正はユーザーに任せる |
+| `error-symlink`・`error-name`（終了コード 3） | なし | 書く先の実体がリポジトリの外・壊れたリンク・改行を含む名前・`CLAUDE.md` と `AGENTS.md` が同じファイル・`docs/repo-structure` がリポジトリ内のディレクトリへ辿れないリンク（壊れたリンク・ファイルへのリンク）・docs 側のファイルが `AGENTS.md` か `CLAUDE.md` と同じファイル（symlink・ハードリンク）。書かずに報告して止める。構成の修正はユーザーに任せる |
 | `error-git`（終了コード 4） | なし | `BASE_COMMIT..HEAD` の差分を取れない。書かずに報告して止める |
 
 ## `details`・`split` のときの更新の仕方

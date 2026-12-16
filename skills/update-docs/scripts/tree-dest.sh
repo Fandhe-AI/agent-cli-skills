@@ -4,7 +4,8 @@
 # 呼び出し元: update-docs の references/tree-details.md（SKILL.md Step 3・Step 5。更新対象が claude のときだけ）。
 # 役割: 読み取り専用。docs/repo-structure/（split）・docs/repo-structure-details.md（details）の「ある方」を返す
 #       （両方あれば split を優先し stderr に警告）。--base を渡すと変更のあったトップレベルのディレクトリごとに
-#       書く先を返す。書き込み先がリポジトリの外へ逃げる構成（symlink）では書かせずに止める。
+#       書く先を返す。書き込み先がリポジトリの外へ逃げる構成（symlink）や、docs 側が AGENTS.md・CLAUDE.md と
+#       同じファイルの構成では書かせずに止める。
 # 使い方: tree-dest.sh --root <リポジトリのルート> [--base <40 桁の小文字 16 進>]
 # stdout（この順。エラー時は最終行だけ）:
 #   UPDATE_DOCS_TREE_FILE <ルート相対パス>   details・split のとき、詳細を書く既存ファイル（split は *.md を名前順）
@@ -80,17 +81,33 @@ check_inside() {
   esac
 }
 
+# docs 側の書き込み先を確かめる。check_inside に加え、AGENTS.md・CLAUDE.md と同じファイル（symlink・ハードリンク）を拒む。
+# 直接編集が AGENTS.md の専用区間の外や CLAUDE.md を書き換えないため。
+check_doc() {
+  # $1 ルート相対パス
+  local name
+  check_inside "$1"
+  for name in AGENTS.md CLAUDE.md; do
+    if [[ -e "${ROOT}/${name}" && "${ROOT}/$1" -ef "${ROOT}/${name}" ]]; then
+      fail 3 error-symlink "$1 が ${name} と同じファイル（リンク）。docs 側の編集で ${name} を書き換えないため止める"
+    fi
+  done
+}
+
 [[ -e "${ROOT}/CLAUDE.md" || -L "${ROOT}/CLAUDE.md" ]] || fail 2 error-no-claude "CLAUDE.md が無い（更新対象が claude のときだけ使う）"
 check_inside CLAUDE.md
 if [[ -f "${ROOT}/AGENTS.md" && "${ROOT}/CLAUDE.md" -ef "${ROOT}/AGENTS.md" ]]; then
   fail 3 error-symlink "CLAUDE.md と AGENTS.md が同じファイル。select-target.sh の結果（agents・error-hardlink）に従う"
 fi
 
-# 移動先の判定。ディレクトリはリンクでもよいが、物理パスがルートの配下にあること。
+# 移動先の判定。ディレクトリはリンクでもよいが、物理パスがルートの配下のディレクトリであること
+# （壊れたリンク・ファイルへのリンクは details や claude へ流さずに止める）。
 DEST=claude
 FILES=()
-if [[ -d "${ROOT}/${SPLIT_REL}" ]]; then
-  split_phys=$(cd -P -- "${ROOT}/${SPLIT_REL}" && pwd -P) || fail 3 error-symlink "${SPLIT_REL} の物理パスを解決できない"
+if [[ -d "${ROOT}/${SPLIT_REL}" || -L "${ROOT}/${SPLIT_REL}" ]]; then
+  [[ -d "${ROOT}/${SPLIT_REL}" ]] \
+    || fail 3 error-symlink "${SPLIT_REL} がディレクトリへ辿れないリンク（壊れたリンク・ループ・ファイルへのリンク）。書き込みを避けて止める"
+  split_phys=$(cd -P -- "${ROOT}/${SPLIT_REL}" 2>/dev/null && pwd -P) || fail 3 error-symlink "${SPLIT_REL} の物理パスを解決できない"
   case "${split_phys}" in
     "${ROOT_PHYS%/}"/*) ;;
     *) fail 3 error-symlink "${SPLIT_REL} の実体がリポジトリの外にある。外のファイルを書き換えないため止める" ;;
@@ -104,11 +121,11 @@ if [[ -d "${ROOT}/${SPLIT_REL}" ]]; then
     case "${name}" in
       *$'\n'*) fail 3 error-name "${SPLIT_REL}/ に改行を含む名前のファイルがある。書き込み先として扱えないため止める" ;;
     esac
-    check_inside "${SPLIT_REL}/${name}"
+    check_doc "${SPLIT_REL}/${name}"
     FILES+=("${SPLIT_REL}/${name}")
   done < <(find "${ROOT}/${SPLIT_REL}/" -mindepth 1 -maxdepth 1 -name '*.md' ! -type d -print0 | LC_ALL=C sort -z)
 elif [[ -e "${ROOT}/${DETAILS_REL}" || -L "${ROOT}/${DETAILS_REL}" ]]; then
-  check_inside "${DETAILS_REL}"
+  check_doc "${DETAILS_REL}"
   DEST=details
   FILES=("${DETAILS_REL}")
 fi
@@ -125,7 +142,8 @@ has_file() {
 if [[ -n "${BASE}" && "${DEST}" != claude ]]; then
   TMP=$(mktemp "${TMPDIR:-/tmp}/tree-dest.XXXXXX") || fail 4 error-git "一時ファイルを作れない"
   trap 'rm -f "${TMP}"' EXIT
-  git -C "${ROOT}" diff --name-only -z "${BASE}..HEAD" >"${TMP}" \
+  # --no-renames: 移動を削除と追加に分け、移動元と移動先の両方のディレクトリを対象にする
+  git -C "${ROOT}" diff --no-renames --name-only -z "${BASE}..HEAD" >"${TMP}" \
     || fail 4 error-git "git diff ${BASE}..HEAD が失敗した（BASE_COMMIT を確かめる）"
   TOPS=() unsafe=0
   while IFS= read -r -d '' p; do

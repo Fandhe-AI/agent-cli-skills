@@ -10,7 +10,7 @@ import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { canonicalPrefix, fillSkillDir, makeSkillDir, plantDecoys, safeTmpBase } from './lib/skill-dir.mjs'
@@ -248,6 +248,33 @@ describe('tree-dest.sh: --base による書く先の対応', () => {
       assert.match(r.stderr, /1 件/)
     })
 
+    it(`[${bash}] 移動（rename）は移動元と移動先の両方のディレクトリを返す`, () => {
+      for (const [docs, want] of [
+        ['docs/repo-structure/old.md', ['UPDATE_DOCS_TREE_MAP new ask', 'UPDATE_DOCS_TREE_MAP old docs/repo-structure/old.md']],
+        ['docs/repo-structure-details.md', ['UPDATE_DOCS_TREE_MAP new docs/repo-structure-details.md', 'UPDATE_DOCS_TREE_MAP old docs/repo-structure-details.md']],
+      ]) {
+        const root = makeRoot()
+        put(root, docs)
+        put(root, 'old/a.txt', 'same content for rename detection\n'.repeat(20))
+        const git = (...a) => {
+          const r = spawnSync('git', ['-c', 'commit.gpgsign=false', ...a], { cwd: root, encoding: 'utf8', env: GIT_ENV })
+          assert.equal(r.status, 0, r.stderr)
+          return r.stdout
+        }
+        git('init', '-q')
+        git('add', '-A')
+        git('commit', '-q', '-m', 'first')
+        const base = git('rev-parse', 'HEAD').trim()
+        mkdirSync(join(root, 'new'))
+        renameSync(join(root, 'old/a.txt'), join(root, 'new/a.txt'))
+        git('add', '-A')
+        git('commit', '-q', '-m', 'move')
+        const r = runScript(bash, ['--root', root, '--base', base])
+        assert.equal(r.status, 0, r.stderr)
+        assert.deepEqual(lines(r).filter((l) => l.startsWith('UPDATE_DOCS_TREE_MAP ')), want, docs)
+      }
+    })
+
     it(`[${bash}] 存在しない BASE は error-git（終了コード 4）`, () => {
       const root = makeRoot()
       put(root, 'docs/repo-structure-details.md')
@@ -331,6 +358,43 @@ describe('tree-dest.sh: 止める条件', () => {
       }
     })
 
+    it(`[${bash}] docs 側のファイルが AGENTS.md・CLAUDE.md と同じファイル（symlink・ハードリンク）なら error-symlink（3）で、どちらも変えない`, () => {
+      const cases = [
+        ['details が AGENTS.md への symlink', (root) => { mkdirSync(join(root, 'docs')); symlinkSync('../AGENTS.md', join(root, 'docs/repo-structure-details.md')) }],
+        ['details が AGENTS.md のハードリンク', (root) => { mkdirSync(join(root, 'docs')); linkSync(join(root, 'AGENTS.md'), join(root, 'docs/repo-structure-details.md')) }],
+        ['split のファイルが AGENTS.md への symlink', (root) => { mkdirSync(join(root, 'docs/repo-structure'), { recursive: true }); symlinkSync('../../AGENTS.md', join(root, 'docs/repo-structure/skills.md')) }],
+        ['split のファイルが AGENTS.md のハードリンク', (root) => { mkdirSync(join(root, 'docs/repo-structure'), { recursive: true }); linkSync(join(root, 'AGENTS.md'), join(root, 'docs/repo-structure/skills.md')) }],
+        ['details が CLAUDE.md への symlink', (root) => { mkdirSync(join(root, 'docs')); symlinkSync('../CLAUDE.md', join(root, 'docs/repo-structure-details.md')) }],
+        ['split のファイルが CLAUDE.md のハードリンク', (root) => { mkdirSync(join(root, 'docs/repo-structure'), { recursive: true }); linkSync(join(root, 'CLAUDE.md'), join(root, 'docs/repo-structure/skills.md')) }],
+      ]
+      for (const [name, setup] of cases) {
+        const root = makeRoot()
+        writeFileSync(join(root, 'AGENTS.md'), '# AGENTS.md\n')
+        setup(root)
+        const before = snapshot(root)
+        const r = runScript(bash, ['--root', root])
+        assert.equal(r.status, 3, `${name}: ${r.stdout}${r.stderr}`)
+        assert.deepEqual(lines(r), ['UPDATE_DOCS_TREE_DEST error-symlink'], name)
+        assert.deepEqual(snapshot(root), before, name)
+      }
+    })
+
+    it(`[${bash}] docs/repo-structure が壊れたリンク・ファイルへのリンクなら error-symlink（3）で、details や claude へ流れない`, () => {
+      const cases = [
+        ['壊れたリンク', (root) => { mkdirSync(join(root, 'docs')); symlinkSync('nowhere', join(root, 'docs/repo-structure')) }],
+        ['壊れたリンク（details もある）', (root) => { put(root, 'docs/repo-structure-details.md'); symlinkSync('nowhere', join(root, 'docs/repo-structure')) }],
+        ['リポジトリ内の通常ファイルへのリンク', (root) => { put(root, 'notes/a.md'); mkdirSync(join(root, 'docs')); symlinkSync('../notes/a.md', join(root, 'docs/repo-structure')) }],
+        ['ループするリンク', (root) => { mkdirSync(join(root, 'docs')); symlinkSync('repo-structure', join(root, 'docs/repo-structure')) }],
+      ]
+      for (const [name, setup] of cases) {
+        const root = makeRoot()
+        setup(root)
+        const r = runScript(bash, ['--root', root])
+        assert.equal(r.status, 3, `${name}: ${r.stdout}${r.stderr}`)
+        assert.deepEqual(lines(r), ['UPDATE_DOCS_TREE_DEST error-symlink'], name)
+      }
+    })
+
     it(`[${bash}] リポジトリ内を指すリンクは受け付ける`, () => {
       const root = makeRoot()
       put(root, 'notes/details.md')
@@ -339,6 +403,16 @@ describe('tree-dest.sh: 止める条件', () => {
       const r = runScript(bash, ['--root', root])
       assert.equal(r.status, 0, r.stderr)
       assert.equal(last(r), 'UPDATE_DOCS_TREE_DEST details')
+    })
+
+    it(`[${bash}] docs/repo-structure がリポジトリ内のディレクトリへのリンクなら split`, () => {
+      const root = makeRoot()
+      put(root, 'notes/tree/skills.md')
+      mkdirSync(join(root, 'docs'))
+      symlinkSync('../notes/tree', join(root, 'docs/repo-structure'))
+      const r = runScript(bash, ['--root', root])
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(lines(r), ['UPDATE_DOCS_TREE_FILE docs/repo-structure/skills.md', 'UPDATE_DOCS_CLAUDE_BYTES 12', 'UPDATE_DOCS_TREE_DEST split'])
     })
   }
 })
