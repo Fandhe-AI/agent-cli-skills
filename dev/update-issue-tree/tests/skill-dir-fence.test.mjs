@@ -1,4 +1,4 @@
-// skill-dir-fence.test.mjs — Issue #948・#907。update-issue-tree の SKILL.md で同梱スクリプトを起動する 5 本のフェンス
+// skill-dir-fence.test.mjs — Issue #948・#907。update-issue-tree の SKILL.md（ポインタ行の参照先を展開した文書）で同梱スクリプトを起動する 5 本のフェンス
 // （Step 3・4 は reassign-lib.sh を source、Step 7.5 は apply-owner-relabel.sh、Step 8 は update-root-body.sh、Step 9 は human-blockers.sh）が、
 // 読み込んだ SKILL.md のディレクトリ（SKILL_DIR）の scripts/ だけを実行することの回帰テスト。
 //
@@ -24,7 +24,8 @@ import { SCRIPTS_SRC, SKILL_MD, canonicalBlock, fillSkillDir, makeSkillDir, plan
 
 const MD = readFileSync(SKILL_MD, 'utf8')
 const MDX = skillText()
-const ALL = [...MD.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]).filter((f) => f.includes("SKILL_NAME='update-issue-tree'"))
+// フェンスは references/ へ移してあるので、参照先を展開した文書から引く（SKILL.md だけを見ると検査が外れる）
+const ALL = [...MDX.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]).filter((f) => f.includes("SKILL_NAME='update-issue-tree'"))
 const which = (c) => { const r = spawnSync('/bin/sh', ['-c', `command -v ${c}`], { encoding: 'utf8' }); return r.status === 0 ? r.stdout.trim() : '' }
 const ZSH = which('zsh')
 const HAS_JQ = which('jq') !== ''

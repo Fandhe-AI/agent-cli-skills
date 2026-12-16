@@ -17,9 +17,11 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { trackTmp } from './lib/tmp-track.mjs'
 import { fillSkillDir } from './lib/skill-dir.mjs'
+import { skillText } from './lib/skill-text.mjs'
 
 const SKILL_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'update-issue-tree')
-const MD = readFileSync(join(SKILL_DIR, 'SKILL.md'), 'utf8')
+// フェンスは references/ へ移してあるので、ポインタ行の参照先を展開した文書から引く
+const MD = skillText()
 const FENCES = [...MD.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1])
 
 const which = spawnSync('/bin/sh', ['-c', 'command -v zsh'], { encoding: 'utf8' })

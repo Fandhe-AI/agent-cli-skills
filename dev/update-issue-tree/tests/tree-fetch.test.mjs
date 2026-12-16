@@ -8,12 +8,12 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { trackTmp } from './lib/tmp-track.mjs'
+import { skillText } from './lib/skill-text.mjs'
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
-const MD = readFileSync(join(ROOT, 'skills', 'update-issue-tree', 'SKILL.md'), 'utf8')
+// フェンスは references/ へ移してあるので、ポインタ行の参照先を展開した文書から引く
+const MD = skillText()
 const SLUG = 'Fandhe-AI/sample'
 
 const HAS_JQ = spawnSync('/bin/sh', ['-c', 'command -v jq'], { encoding: 'utf8' }).status === 0

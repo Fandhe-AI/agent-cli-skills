@@ -698,7 +698,7 @@ test('u: 一時ファイルは成功・失敗いずれでも TMPDIR に残らな
 })
 
 // ---- SKILL.md の静的検査・Step 8 フェンスの単体実行 ----
-// 管理範囲の表などの詳細は references/ へ移してあるので、散文の検査は展開した文書（expanded）で、フェンスの抽出は SKILL.md のまま行う
+// 管理範囲の表などの詳細とフェンスは references/ へ移してあるので、散文の検査もフェンスの抽出も展開した文書（expanded）で行う
 function step8Section(expanded = false) {
   const text = expanded ? skillText() : readFileSync(SKILL_MD, 'utf8')
   const start = text.indexOf('### Step 8')
@@ -717,7 +717,7 @@ test('v: Step 8 はスクリプトを起動し、本文全置換（--body "$(）
 })
 
 function step8Fence() {
-  const m = /```bash\n([\s\S]*?)```/.exec(step8Section())
+  const m = /```bash\n([\s\S]*?)```/.exec(step8Section(true))
   assert.ok(m, 'Step 8 に bash フェンスがある')
   return m[1]
 }
