@@ -1,6 +1,6 @@
 # Repository Structure 詳細
 
-`CLAUDE.md` の `## Repository Structure` は各行を 1〜2 行の要約に留める（容量の方針は `.claude/rules/context-budget.md`）。この文書は `skills/` と `dev/` の各ディレクトリについて、スクリプト・テストの契約を省略せずに残した原本である。ディレクトリを足す・変えるときは、`CLAUDE.md` のツリーに要約を、この文書に詳細を書く。
+`CLAUDE.md` の `## Repository Structure` は各行を 1〜2 行の要約に留める（容量の方針は `.claude/rules/context-budget.md`）。この文書は `skills/` と `dev/` の各ディレクトリについて、スクリプト・テストの契約を省略せずに残した原本である。ディレクトリを足す・変えるときは、`skills/`・`dev/` の配下の行はこの文書だけに書き、`CLAUDE.md` のツリーにはトップレベルの 1 行要約だけを置く。
 
 ## skills/ と dev/ の詳細ツリー
 
@@ -17,7 +17,7 @@ skills/                               -- スキル本体（各ディレクトリ
   create-pr/
   implement-issue/
   implement-issue-tree/
-    references/                       -- 引数の詳細（args-reference.md は索引で、本体は主題別の args-reference/ 4 本）・opt-in テスト宣言の詳細（optin-tests.md）・base 取り込み専用ループ（base-merge.md）・cancel された run の残存 check の検知と対処（residual-check.md。residual-check-detection テストが (A) のスクリプトを抽出して実行）・API 残量ゲートと使用回数の見積り（api-rate-limit.md）・自動マージ設計（automerge-design.md は索引で、本体は主題別の automerge-design/ 10 本）・検証手順・復旧（recovery.md は索引で、本体は主題別の recovery/ 6 本）・エージェント呼び出し数の予算（agent-call-budget.md は索引で、本体は agent-call-budget/ 2 本）・レポート書式・スクリプト実行の信頼モデル（script-trust-model.md は索引で、本体は主題別の script-trust-*.md 14 本。各 30KB 以内。上の 4 つの索引も主題別ファイルは各 30KB 以内）・テストの流し方と変異テストの使い方（testing.md は索引で、本体は主題別の testing/ 3 本）・Codex 版ランナーの使い方・前提・終了コード・制約（runners.md）
+    references/                       -- 引数の詳細（args-reference.md は索引で、本体は主題別の args-reference/ 4 本）・opt-in テスト宣言の詳細（optin-tests.md）・base 取り込み専用ループ（base-merge.md）・cancel された run の残存 check の検知と対処（residual-check.md。residual-check-detection テストが (A) のスクリプトを抽出して実行）・API 残量ゲートと使用回数の見積り（api-rate-limit.md）・自動マージ設計（automerge-design.md は索引で、本体は主題別の automerge-design/ 10 本）・検証手順・復旧（recovery.md は索引で、本体は主題別の recovery/ 6 本）・エージェント呼び出し数の予算（agent-call-budget.md は索引で、本体は agent-call-budget/ 2 本）・レポート書式・スクリプト実行の信頼モデル（script-trust-model.md は索引で、本体は主題別の script-trust-*.md 14 本。各 30KB 以内。上の 4 つの索引も主題別ファイルは各 30KB 以内）・テストの流し方と変異テストの使い方（testing.md は索引で、本体は主題別の testing/ 3 本）・Codex 版ランナーの使い方・前提・終了コード・制約（runners.md）、SKILL.md から逐語で移した本文（skill-details.md 索引と skill-details-<主題>.md）
     prompts/                          -- 静的なプロンプト文（<name>.md）。run-verified.sh --prompt が sha256 を照合して出し、末尾に読了トークン。ビルダーが sha256 とトークンを生成物へ埋め込む（Issue #1186。references/script-trust-model.md）
     runner/                           -- Codex 版ランナー（run.mjs が生成物 implement-issue-tree.js を変えずに評価し、agent() だけを adapters/codex.mjs で実装。lib/ にホスト側の直接実行〔agent-host.mjs・cleanup-host.mjs〕・ガード・pin・設定検証、config/default.json。OpenCode は未対応〔#853〕。使い方は references/runners.md）
     sample/                           -- 引数例・ツリー例
@@ -29,8 +29,10 @@ skills/                               -- スキル本体（各ディレクトリ
     references/                       -- rule-templates.md（Step 3-3 の雛形: context-budget.md の写し方と CLAUDE.md の Rules 表の行・out-of-scope-tracking.md の雛形骨子）
   init-codex/
     assets/                           -- hooks（agent-guard.sh 共通ガード・codex-pretooluse.sh・codex-session-start.sh）・codex（hooks.json・rules・agents）・scripts/agents-md-block.sh（AGENTS.md 管理区間）
+    references/                       -- 結果語彙の表・経路 B（退避と案内）・検証コマンド・ガードの限界・skills CLI の固定
   init-opencode/
     assets/                           -- opencode（plugins/agent-guard・opencode.jsonc・agents）・hooks/agent-guard.sh（共通ガード）・scripts/agents-md-block.sh（AGENTS.md 管理区間）
+    references/                       -- 配置の補足・結果語彙の表・検証コマンド・ガードの限界・skills CLI の固定
   update-docs/
     scripts/                          -- select-target.sh（更新対象の選択。CLAUDE.md があれば claude、無く AGENTS.md があれば agents、同一ファイルは agents、どちらも無ければ none）、agents-section.sh（AGENTS.md の update-docs 専用区間だけを追記・差し替え。区間外はバイト不変・マーカー不整合と agents-md 区間との入れ子は書かず停止・32 KiB 超は警告）、tree-dest.sh（CLAUDE.md の構造ツリーの詳細を書く先の判定。CLAUDE.md に置き場所の宣言があればそれだけを使う declared〔危ない宣言は error-declared〕、無ければ docs/repo-structure/ があれば split〔両方あっても優先〕、docs/repo-structure-details.md だけなら details、無ければ claude。--base で変更のあったトップレベルのディレクトリごとの書く先〔対応するファイルが無ければ既存は skip・新規は ask〕・CLAUDE.md が 20000 バイト超で警告・読み取り専用。手順は references/tree-details.md）
   update-issue-tree/
@@ -157,9 +159,4 @@ docs/rules/                           -- rule 名ごとの詳細（rules を予�
 
 ## CLAUDE.md の Rules 表で短縮した行の原本
 
-| ファイル | 対象 | 概要 |
-|---------|------|------|
-| `ruleset-policy.md` | setup-repo-guards / implement-issue-tree / ruleset を変更する全作業（`gh api` だけの作業でも変更の前に必ず読む。`paths:` に掛からない作業があるため） | ブランチ ruleset 方針（`strict_required_status_checks_policy` は必ず false・required check の `integration_id` 束縛・条件付きチェックを required にしない・一括更新後の 3 軸 + classic BP 検証） |
-| `skill-vendoring-layout.md` | downstream リポジトリの構成を触る全作業 | スキル配置方針（`.claude/skills` の symlink / 実ディレクトリ混在を許容・配置統一の移行はしない・同期除外は対象限定入力で行う） |
-| `github-actions.md` | `.github/workflows/` を変更する作業 / `skills/` の lockfile を変更する作業 | GitHub Actions のキャッシュ方針（容量上限と課金の前提・効果測定・保存は main への push だけ・ルートの lockfile だけをハッシュ・PR チェックリスト・配布物の lockfile が利用側のキャッシュキーに与える影響） |
-| `tool-neutral-skills.md` | skill-author / skill-reviewer / `skills/*/SKILL.md`・`skills/*/references/**` を編集する全作業（`paths:` もこの 2 つと `check-tool-neutral.sh`・`docs/rules/tool-neutral-skills/**`） | 6 ツール中立の書き方（Claude Code / Codex / OpenCode / Hermes Agent / Gemini CLI / Muse Code で同じ手順になる定型文・委譲・確認と承認・引数・sandbox 節・同梱スクリプトは読み込んだ SKILL.md の場所（`SKILL_DIR`）から実行）。`.github/scripts/check-tool-neutral.sh` による静的検査 |
+`docs/claude-md-rules-table-original.md` に置く。
