@@ -60,13 +60,15 @@ metadata:
 
 - カテゴリが `research/`・`author/`・`quality/` のいずれかであることを確認する
 - 上記以外のカテゴリが指定された場合はユーザーに確認して適切なカテゴリを選択する
+- `<agent-name>` は正規表現 `^[a-z][a-z0-9-]+$` で検証する。`/`・`..`・空白・空文字を含む名前は拒否してユーザーへ問い返す（名前は `mv` 先のパスに使われるため、パストラバーサルとコマンドインジェクションを防ぐ。`.claude/rules/security.md` A03）
+- 検証を通った名前について、既存 Agent と重複しないことを `find .claude/agents -name "<agent-name>.md"` と `grep -rlx "name: <agent-name>" .claude/agents` で確認する（`.claude/agents/` 直下とカテゴリ配下のファイル名、frontmatter の `name` を見る。どちらかが何か出力すれば重複）
 - Agent の責務（担当スコープ、委譲される場面）をユーザーに確認する
 
 ### Step 2: agent-author に委譲してファイルを作成する
 
 **agent-author（subagent_type: agent-author）**に委譲してファイルを作成させる（存在しない場合は「subagent フォールバック」に従い main が直接作成する）。
 
-**重要**: `agent-author` は `dotclaude-via-temp.md` に従い、`_/dotclaude/agents/<category>/<name>.md` を経由して最終配置する（`.claude/agents/` への直接書き込みは行わない）。
+**重要**: `agent-author` は `dotclaude-via-temp.md` に従い、`_/dotclaude/agents/<category>/<name>.md` に作成して報告する。`mv` による最終配置は agent-author では行わず、内容を確かめた後に Step 5 で main（本スキル）が行う（`.claude/agents/` への直接書き込みは行わない）。委譲プロンプトには Step 1 で検証済みのカテゴリと名前だけを渡す。
 
 委譲プロンプト例:
 
@@ -80,10 +82,11 @@ prompt: |
     - 役割・責務: <ユーザーから受け取った内容>
     - 雛形: 本スキル同梱の sample/agent.sample.md
     - 既存 Agent の参考: .claude/agents/ 配下の既存ファイル
-  出力先: .claude/agents/<category>/<agent-name>.md
+  出力先: _/dotclaude/agents/<category>/<agent-name>.md
+    （一時パスに作成して報告する。mv による .claude/agents/ への配置は行わない。呼び出し元が行う）
   適用ルール:
     - .claude/rules/agent-authoring.md（frontmatter・tools 最小権限・カテゴリ配置・本文骨子）
-    - .claude/rules/dotclaude-via-temp.md（_/dotclaude/ 経由で作成して mv で最終配置）
+    - .claude/rules/dotclaude-via-temp.md（_/dotclaude/ に作成する。mv は呼び出し元が行う）
   必須項目:
     - frontmatter: name（kebab-case）, description（委譲される場面を具体的に記載）,
                    model（選定基準に従う）, tools（最小権限の原則）
@@ -92,11 +95,12 @@ prompt: |
     - research/・quality/ カテゴリには Edit・Write を含めない（author/ カテゴリは Edit・Write
       を許可する）。Bash・WebFetch・WebSearch は agent-authoring.md の例外条件を満たす場合のみ
       許可し、用途を本文に明記する
+    - mv と後片付けは行わない（作成したファイルを _/dotclaude に残したまま、パスを報告する）
 ```
 
 ### Step 3: model 選定と tools 設定を確認する
 
-`agent-author` の作成結果を確認し、以下を検証する。
+配置前に、一時パス `_/dotclaude/agents/<category>/<agent-name>.md` が実在することを `ls` で確かめてから読み（agent-author の報告だけで判断しない）、以下を検証する。「subagent フォールバック」で `.claude/agents/` へ直接作成した場合は、Step 3・4 の「一時パス」をその作成先に読み替え、Step 5 と検証 5 は行わない。
 
 - `model` がカテゴリ・用途に合った選定になっているか
 - `tools` が最小権限原則を守っているか
@@ -105,18 +109,31 @@ prompt: |
 
 ### Step 4: frontmatter-linter で検証する
 
-**frontmatter-linter（subagent_type: frontmatter-linter）**に委譲して検証させる（存在しない場合は下記観点の手動確認で代替する）。
+**frontmatter-linter（subagent_type: frontmatter-linter）**に一時パスのファイルを委譲して検証させる（存在しない場合は下記観点の手動確認で代替する）。
 
 検証観点:
 - `name` が kebab-case で正しく設定されているか
 - `model` が規定値（haiku/sonnet/opus）のいずれかか
 - `tools` に最小権限を超えるものが含まれていないか
 - `description` が委譲される場面を具体的に説明しているか
-- `.claude/agents/<category>/` に正しく配置されているか
+- 一時パスのカテゴリ・ファイル名が Step 1 で検証した `<category>`・`<agent-name>` と一致するか
 
-問題があれば `agent-author` に差し戻して修正させる。
+問題があれば `agent-author` に差し戻して修正させ、Step 3 から確かめ直す。問題が無くなるまで Step 5 の配置へ進まない。
 
-### Step 5: CLAUDE.md の Sub-agents 表更新を案内する
+### Step 5: 最終配置する（main が実施）
+
+Step 3・4 で内容を確かめた後に、main が配置する。`<category>` と `<agent-name>` は Step 1 で検証済みの値のみ使い、パスは `"…"` でクォートする。
+
+```bash
+# 配置先が既に存在する場合は上書きせず中止する
+[ ! -e ".claude/agents/<category>/<agent-name>.md" ] || { echo "中止: 配置先が既に存在する"; exit 1; }
+mkdir -p ".claude/agents/<category>"
+mv "_/dotclaude/agents/<category>/<agent-name>.md" ".claude/agents/<category>/<agent-name>.md"
+# 自分が作った空ディレクトリのみ削除する（rm -rf は使わない。空でなければ rmdir は失敗し、残る）
+rmdir "_/dotclaude/agents/<category>" "_/dotclaude/agents" "_/dotclaude" 2>/dev/null || true
+```
+
+### Step 6: CLAUDE.md の Sub-agents 表更新を案内する
 
 Agent 追加が完了したら以下を案内する。
 
@@ -138,14 +155,15 @@ CLAUDE.md の Sub-agents 表・構造ツリーを更新するには:
 
 ## 検証
 
-1. `.claude/agents/<category>/<agent-name>.md` が正しいパスに存在することを確認する（`agent-author` が dotclaude-via-temp に従い `_/dotclaude/agents/` への一時作成から `.claude/agents/` への `mv` まで一貫して実行するため、`create-agent` 側で `mv` を別途実行する必要はない）
+1. `.claude/agents/<category>/<agent-name>.md` が正しいパスに存在することを確認する
 2. frontmatter の `name:` フィールドが `<agent-name>` と一致していることを確認する
 3. `tools` リストがカテゴリの最小権限ポリシーを遵守していることを確認する
 4. `subagent_type: <agent-name>` で呼び出せる状態になっているか確認する
+5. `ls "_/dotclaude/agents/<category>/<agent-name>.md"` が失敗する（一時パスに作業ファイルが残っていない）ことを確認する。Step 5 の `mv` 後に配置先が存在し、一時パスに無いことが両方成立して初めて配置完了とする（フォールバックで直接作成した場合は対象外）
 
 ## 注意事項
 
-- **dotclaude-via-temp 必須**: `agent-author` は `.claude/agents/` に直接書き込まず、`_/dotclaude/agents/` への一時作成から `.claude/agents/` への `mv` まで一貫して実行する。`create-agent` 側で `mv` を別途実行する必要はない（詳細: `.claude/rules/dotclaude-via-temp.md`）
+- **dotclaude-via-temp 必須**: 作成は `_/dotclaude/agents/` 経由で行う。最終配置の `mv` は本スキル（main）が内容を確かめてから Step 5 で行う。agent-author は `mv` しない（詳細: `.claude/rules/dotclaude-via-temp.md`）
 - **`rm -rf _/dotclaude` は禁止**: `rmdir` で空ディレクトリのみ削除する（他の並行作業との共有ディレクトリ）
 - **読み取り専用 Agent の tools**: `research/` と `quality/` カテゴリに `Edit`・`Write` は無条件で含めない。`Bash`・`WebFetch`・`WebSearch` は原則含めないが、`.claude/rules/agent-authoring.md` の例外条件（機械的検証 Agent・CLI 失敗調査 Agent・許可ドメイン明示の調査系 Agent）を満たす場合のみ例外とし、用途を本文に明記する
 - **name の解決**: `subagent_type:` による呼び出しは frontmatter の `name:` フィールドで解決される。カテゴリを移動しても呼び出しコードの変更が不要
