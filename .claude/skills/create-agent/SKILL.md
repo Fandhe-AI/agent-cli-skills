@@ -100,7 +100,7 @@ prompt: |
 
 ### Step 3: model 選定と tools 設定を確認する
 
-配置前に、一時パス `_/dotclaude/agents/<category>/<agent-name>.md` が実在することを `ls` で確かめてから読み（agent-author の報告だけで判断しない）、以下を検証する。「subagent フォールバック」で `.claude/agents/` へ直接作成した場合は、そのファイルを確かめ、Step 5 は行わない。
+配置前に、一時パス `_/dotclaude/agents/<category>/<agent-name>.md` が実在することを `ls` で確かめてから読み（agent-author の報告だけで判断しない）、以下を検証する。「subagent フォールバック」で `.claude/agents/` へ直接作成した場合は、Step 3・4 の「一時パス」をその作成先に読み替え、Step 5 と検証 5 は行わない。
 
 - `model` がカテゴリ・用途に合った選定になっているか
 - `tools` が最小権限原則を守っているか
@@ -130,7 +130,7 @@ Step 3・4 で内容を確かめた後に、main が配置する。`<category>` 
 mkdir -p ".claude/agents/<category>"
 mv "_/dotclaude/agents/<category>/<agent-name>.md" ".claude/agents/<category>/<agent-name>.md"
 # 自分が作った空ディレクトリのみ削除する（rm -rf は使わない。空でなければ rmdir は失敗し、残る）
-rmdir "_/dotclaude/agents/<category>" "_/dotclaude/agents" "_/dotclaude" 2>/dev/null
+rmdir "_/dotclaude/agents/<category>" "_/dotclaude/agents" "_/dotclaude" 2>/dev/null || true
 ```
 
 ### Step 6: CLAUDE.md の Sub-agents 表更新を案内する
@@ -159,7 +159,7 @@ CLAUDE.md の Sub-agents 表・構造ツリーを更新するには:
 2. frontmatter の `name:` フィールドが `<agent-name>` と一致していることを確認する
 3. `tools` リストがカテゴリの最小権限ポリシーを遵守していることを確認する
 4. `subagent_type: <agent-name>` で呼び出せる状態になっているか確認する
-5. `ls "_/dotclaude/agents/<category>/<agent-name>.md"` が失敗する（一時パスに作業ファイルが残っていない）ことを確認する。Step 5 の `mv` 後に配置先が存在し、一時パスに無いことが両方成立して初めて配置完了とする
+5. `ls "_/dotclaude/agents/<category>/<agent-name>.md"` が失敗する（一時パスに作業ファイルが残っていない）ことを確認する。Step 5 の `mv` 後に配置先が存在し、一時パスに無いことが両方成立して初めて配置完了とする（フォールバックで直接作成した場合は対象外）
 
 ## 注意事項
 
