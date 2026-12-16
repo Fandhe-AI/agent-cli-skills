@@ -17,11 +17,12 @@ const text = readFileSync(SKILL_MD, 'utf8');
 // 検証節の詳細は references/ へ移してあるので、その検査だけ参照先を展開した文書で見る
 const textX = skillText();
 
-// `### Step N:` から次の `### ` 見出し（または `## `）までを取り出す
-function section(n) {
-  const start = text.indexOf(`### Step ${n}:`);
+// `### Step N:` から次の `### ` 見出し（または `## `）までを取り出す。doc を省くと SKILL.md そのもの。
+// 否定の検査は、フェンスを移した references/ を展開した文書（textX）にも当てる
+function section(n, doc = text) {
+  const start = doc.indexOf(`### Step ${n}:`);
   assert.ok(start >= 0, `Step ${n} の見出しが無い`);
-  const rest = text.slice(start + 1);
+  const rest = doc.slice(start + 1);
   const m = rest.match(/\n#{2,3} /);
   return m ? rest.slice(0, m.index + 1) : rest;
 }
@@ -47,15 +48,16 @@ test('Step 3 は「確認なしで」が返答にならない明示承認の定�
 });
 
 test('Step 3 に起動時の確認省略の明示を承認とみなす文が無い', () => {
-  const s = section(3);
-  assert.doesNotMatch(s, /起動時の指示に確認を省くことの明示/);
-  assert.doesNotMatch(s, /省くことの明示（例: 「確認なしで進めてよい」）が含まれている場合/);
-  assert.doesNotMatch(s, /通常の確認で足りる/);
+  for (const doc of [text, textX]) {
+    const s = section(3, doc);
+    assert.doesNotMatch(s, /起動時の指示に確認を省くことの明示/);
+    assert.doesNotMatch(s, /省くことの明示（例: 「確認なしで進めてよい」）が含まれている場合/);
+    assert.doesNotMatch(s, /通常の確認で足りる/);
+  }
 });
 
 test('Step 4 に付け替えの承認を緩める文が無い', () => {
-  const s = section(4);
-  assert.doesNotMatch(s, /起動時の指示に確認を省くことの明示/);
+  for (const doc of [text, textX]) assert.doesNotMatch(section(4, doc), /起動時の指示に確認を省くことの明示/);
 });
 
 test('Step 2 は付け替えの確認を起動時の「確認なしで」で省けないと明記する', () => {
@@ -163,6 +165,8 @@ test('検証節はスキップした付け替え対象の残置を Step 9 の記
 });
 
 test('Step 2 に「全書き込みを止める」の字面が残っていない', () => {
-  assert.doesNotMatch(section(2), /全書き込みを止める/);
-  assert.doesNotMatch(section(3), /全書き込みを止める/);
+  for (const doc of [text, textX]) {
+    assert.doesNotMatch(section(2, doc), /全書き込みを止める/);
+    assert.doesNotMatch(section(3, doc), /全書き込みを止める/);
+  }
 });

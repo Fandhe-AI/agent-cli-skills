@@ -33,6 +33,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fillSkillDir, makeSkillDir } from './lib/skill-dir.mjs'
+import { skillText } from './lib/skill-text.mjs'
 
 const SKILL_MD = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'update-issue-tree', 'SKILL.md')
 
@@ -41,8 +42,9 @@ const SKILL_MD = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..',
 // 判定キーは `reassign_one`（reassign-lib.sh が定義し、両フェンスが呼び出す関数名）。
 // スクリプト直叩き（`bash "${REASSIGN_SCRIPT}"`）を判定キーにすると、関数化により
 // どちらのフェンスも該当しなくなり抽出漏れを起こすため使わない。
+// フェンスは references/ へ移してあるので、ポインタ行の参照先を展開した文書から引く
 function extractReassignBlocks() {
-  const text = readFileSync(SKILL_MD, 'utf8')
+  const text = skillText()
   const fenceRe = /```bash\n([\s\S]*?)```/g
   const blocks = []
   let m
