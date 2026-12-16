@@ -12,73 +12,8 @@ Claude Code・Codex・OpenCode・Hermes Agent・Gemini CLI・Muse Code 向けの
 > 各ディレクトリの詳細（スクリプト・テストの契約）は [docs/repo-structure-details.md](docs/repo-structure-details.md)。容量の方針は `.claude/rules/context-budget.md`。
 
 ```
-skills/                               -- スキル本体（各ディレクトリに SKILL.md）
-  comment-code/
-    references/                       -- 整理モードの手順（trim-mode.md・sh-scan.md）
-    scripts/                          -- 整理モードの検査（目安超えと経緯語の列挙・コメント以外の変更が無いことの検証）
-  create-commit/
-  create-issue/
-  create-issue-tree/
-    scripts/                          -- 起票・紐付け・ルート本文の生成とマージ・人の作業の数え上げ・ツリー先読みの共通ヘルパー
-  create-plan/
-  create-pr/
-  implement-issue/
-  implement-issue-tree/
-    references/                       -- 引数・opt-in テスト・自動マージ設計・復旧・信頼モデル・テスト・ランナーの詳細、SKILL.md から逐語で移した本文（skill-details.md 索引と skill-details-<主題>.md）
-    prompts/                          -- 静的なプロンプト文（sha256 照合つきで run-verified.sh --prompt が出す）
-    runner/                           -- Codex 版ランナー（生成物を変えずに評価し agent() だけを実装。OpenCode は未対応）
-    sample/                           -- 引数例・ツリー例
-    scripts/                          -- 観測・封筒つき出力・push と PR・マージ前検証・worktree 掃除・状態書き込み・生成物 .js（直接編集禁止）
-  implement-review/
-  implement-review-pr/
-  init-claude/                        -- assets/（context-budget.md の雛形）・references/（rules の雛形）
-  init-codex/
-    assets/                           -- hooks・codex 設定・AGENTS.md 管理区間スクリプト
-    references/                       -- 結果語彙の表・経路 B（退避と案内）・検証コマンド・ガードの限界・skills CLI の固定
-  init-opencode/
-    assets/                           -- opencode プラグイン・設定・共通ガード・AGENTS.md 管理区間スクリプト
-    references/                       -- 配置の補足・結果語彙の表・検証コマンド・ガードの限界・skills CLI の固定
-  update-docs/
-    scripts/                          -- 更新対象の選択（claude / agents / none）・AGENTS.md の専用区間の追記と差し替え・構造ツリーの詳細の書く先の判定
-  update-issue-tree/
-    scripts/                          -- 付け替え・owner ラベル除去・ルート本文の部分更新・人手の待ち行列（写しは直接編集しない）
-  update-claude/                      -- assets/（init-claude と同じ雛形）・references/（rules の追補手順）
-  update-codex/
-    assets/                           -- init-codex と同じ資産・hooks.json のマージ
-  update-opencode/
-    assets/                           -- init-opencode と同じ資産・opencode.jsonc のマージ
-  setup-repo-guards/
-    scripts/                          -- ai-review wrapper の配置前検査・一括適用の読み取り（GraphQL・読み取り専用）
-    references/                       -- GraphQL に寄せる読み取りと REST に残すものの境界
-  project-init/
-  project-add-items/
-  project-create-issues/
-  project-view-status/
-  project-update-items/
-  project-sync-issues/
-  project-archive-done/
-  contribute-skill/
-    scripts/                          -- upstream 反映スクリプト（lock 照合は fail-closed）
-  sync-skills-lock/
-dev/                                  -- 開発専用（配布物の外）。dev/<name>/tests/ が skills/<name>/ の node:test 回帰テスト
-  comment-code/                       -- tests/（言語別の strip・scan・trim-verify・sh の文脈追跡）・tools/（手で実行する比較道具）
-  contribute-skill/                   -- tests/
-  implement-issue-tree/               -- scripts/（開発ファイルとビルダー）・tests/（lib・スクリプト・ホスト配線・ビルダー・ランナー）
-  create-commit/                      -- tests/
-  create-issue-tree/                  -- tests/（先読み・起票・ルート本文・人の作業・フェンスの自己完結性）
-  create-pr/                          -- tests/（SKILL.md の静的検査）
-  init-claude/                        -- tests/
-  init-codex/                         -- tests/
-  init-opencode/                      -- tests/
-  setup-repo-guards/                  -- tests/（ai-review wrapper の検査・GraphQL 読み取り）
-  sweep-sync-prs/                     -- tests/（gql-classify・gql-scan・api-budget）
-  sweep-main-red/                     -- tests/（gql-classify・gql-scan・api-budget の一致）
-  sync-skills-lock/                   -- tests/
-  update-claude/                      -- tests/
-  update-codex/                       -- tests/
-  update-docs/                        -- tests/（select-target・agents-section・tree-dest・SKILL.md のフェンス）
-  update-issue-tree/                  -- tests/（付け替え・ルート本文・owner 再判定・人手の待ち行列・ツリー取得）
-  update-opencode/                    -- tests/
+skills/                               -- スキル本体（各ディレクトリに SKILL.md。scripts/・references/・assets/ の詳細は docs/repo-structure-details.md）
+dev/                                  -- 開発専用（配布物の外）。dev/<name>/tests/ が skills/<name>/ の node:test 回帰テスト（詳細は docs/repo-structure-details.md）
 docs/rules/                           -- rule 名ごとの詳細（rules を予算内に保つため移した節。rule の索引から参照）
 .claude/
   agents/
