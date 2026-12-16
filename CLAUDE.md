@@ -31,7 +31,7 @@ skills/                               -- スキル本体（各ディレクトリ
     scripts/                          -- 観測・封筒つき出力・push と PR・マージ前検証・worktree 掃除・状態書き込み・生成物 .js（直接編集禁止）
   implement-review/
   implement-review-pr/
-  init-claude/
+  init-claude/                        -- assets/（context-budget.md の雛形）・references/（rules の雛形）
   init-codex/
     assets/                           -- hooks・codex 設定・AGENTS.md 管理区間スクリプト
     references/                       -- 結果語彙の表・経路 B（退避と案内）・検証コマンド・ガードの限界・skills CLI の固定
@@ -42,7 +42,7 @@ skills/                               -- スキル本体（各ディレクトリ
     scripts/                          -- 更新対象の選択（claude / agents / none）・AGENTS.md の専用区間の追記と差し替え
   update-issue-tree/
     scripts/                          -- 付け替え・owner ラベル除去・ルート本文の部分更新・人手の待ち行列（写しは直接編集しない）
-  update-claude/
+  update-claude/                      -- assets/（init-claude と同じ雛形）・references/（rules の追補手順）
   update-codex/
     assets/                           -- init-codex と同じ資産・hooks.json のマージ
   update-opencode/
