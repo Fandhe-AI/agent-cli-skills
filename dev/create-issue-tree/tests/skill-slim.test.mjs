@@ -1,5 +1,6 @@
 // SKILL.md を要約と references/ への参照に分けた構成の検査。
-// - 参照はすべて解決でき、references/ に孤立した節も実行用のフェンスも無い
+// - 参照はすべて解決でき、references/ に孤立した節が無い
+// - 実行するフェンス（bash）は、SKILL.md の参照の行がちょうど 1 回指す references/ の節にだけ置く（展開した文書で検査が届く）
 // - 承認・信頼境界・書き込み前の検査・マーカー区間は、展開前の SKILL.md の本文に要点が残っている
 // - SKILL.md の大きさは上限（棚卸しの結果）を超えて増えない
 import { test } from 'node:test'
@@ -37,12 +38,29 @@ test('references/ の節はすべて SKILL.md から参照され、1 ファイ�
   }
 })
 
-test('実行するフェンス（bash）は SKILL.md にだけ置き、references/ に移していない', () => {
+test('実行するフェンス（bash）は、SKILL.md の参照の行がちょうど 1 回指す references/ の節にだけ置く', () => {
+  const ps = listPointers(SKILL_MD)
+  const refs = new Map()
+  let fromPointers = 0
   for (const f of referenceFiles(SKILL_MD)) {
-    assert.deepEqual(bashFences(readFileSync(f, 'utf8')), [], `${f} に bash のフェンスがある`)
+    const rel = `references/${f.split('/').pop()}`
+    const text = readFileSync(f, 'utf8')
+    const secs = refSections(text)
+    refs.set(rel, secs)
+    let inSections = 0
+    for (const [title, body] of secs) {
+      const n = bashFences(body).length
+      inSections += n
+      if (n === 0) continue
+      const hits = ps.filter((p) => p.file === rel && p.title === title).length
+      assert.equal(hits, 1, `${rel} の「${title}」の bash のフェンスを指す参照の行が ${hits} 件（ちょうど 1 件にする）`)
+    }
+    assert.equal(inSections, bashFences(text).length, `${rel} の見出しの外に bash のフェンスがある`)
   }
-  assert.equal(bashFences(RAW).length, bashFences(readSkillDoc(SKILL_MD)).length, '展開で bash のフェンスが増えている')
-  assert.ok(bashFences(RAW).length >= 14, 'SKILL.md の bash フェンスが少ない')
+  for (const p of ps) fromPointers += bashFences(refs.get(p.file).get(p.title)).length
+  const expanded = readSkillDoc(SKILL_MD)
+  assert.equal(bashFences(expanded).length, bashFences(RAW).length + fromPointers, '展開で bash のフェンスの数が合わない')
+  assert.ok(bashFences(expanded).length >= 14, '展開した SKILL.md の bash フェンスが少ない')
 })
 
 // 展開しない SKILL.md の本文（要約）に残す契約。承認の境界・非信頼データ・書き込み前の検査・書き込みの待ち。
@@ -86,19 +104,23 @@ test('契約区間のマーカーは展開前の SKILL.md にある（update-iss
 })
 
 // 文書全体にかける否定の検査は、展開前（実際に読まれる要約）にも当てる
-test('展開前の SKILL.md: owner ラベルは owner:human と owner:joint だけ・Step 4/5 に起票コマンドや heredoc を書かない', () => {
-  for (const m of RAW.matchAll(/owner:[A-Za-z0-9_-]+/g)) assert.ok(['owner:human', 'owner:joint'].includes(m[0]), `未知の owner ラベル: ${m[0]}`)
-  const a = RAW.indexOf('### Step 4:')
-  const b = RAW.indexOf('### Step 6:')
-  const s45 = RAW.slice(a, b)
-  assert.ok(a > 0 && b > a)
-  assert.ok(!s45.includes('gh issue create'), 'Step 4・5 に gh issue create がある')
-  assert.ok(!/<<-?\s*'?EOF/.test(s45), 'Step 4・5 に heredoc がある')
-  assert.ok(!/--title "|--body "/.test(s45), '--title / --body の二重引用符がある')
+test('展開前と展開後の SKILL.md: owner ラベルは owner:human と owner:joint だけ・Step 4/5 に起票コマンドや heredoc を書かない', () => {
+  for (const md of [RAW, readSkillDoc(SKILL_MD)]) {
+    for (const m of md.matchAll(/owner:[A-Za-z0-9_-]+/g)) assert.ok(['owner:human', 'owner:joint'].includes(m[0]), `未知の owner ラベル: ${m[0]}`)
+    const a = md.indexOf('### Step 4:')
+    const b = md.indexOf('### Step 6:')
+    const s45 = md.slice(a, b)
+    assert.ok(a > 0 && b > a)
+    assert.ok(!s45.includes('gh issue create'), 'Step 4・5 に gh issue create がある')
+    assert.ok(!/<<-?\s*'?EOF/.test(s45), 'Step 4・5 に heredoc がある')
+    assert.ok(!/--title "|--body "/.test(s45), '--title / --body の二重引用符がある')
+  }
 })
 
-test('展開前の SKILL.md: bash フェンスはプレースホルダを二重引用符で書かず、zsh の特殊変数へ代入しない', () => {
-  for (const f of bashFences(RAW)) {
+test('SKILL.md・展開した SKILL.md・references/ の bash フェンスはプレースホルダを二重引用符で書かず、zsh の特殊変数へ代入しない', () => {
+  const all = [RAW, readSkillDoc(SKILL_MD), ...referenceFiles(SKILL_MD).map((f) => readFileSync(f, 'utf8'))].flatMap(bashFences)
+  assert.ok(all.length >= 14, 'bash フェンスが少ない')
+  for (const f of all) {
     assert.ok(!/="</.test(f), 'プレースホルダを二重引用符で書いている')
     assert.ok(!/^\s*(status|pipestatus|path|argv|options)=/m.test(f), 'zsh の特殊変数へ代入している')
   }
@@ -106,5 +128,5 @@ test('展開前の SKILL.md: bash フェンスはプレースホルダを二重�
 
 test('SKILL.md の大きさは棚卸し後の上限を超えない（bytes）', () => {
   const size = statSync(SKILL_MD).size
-  assert.ok(size <= 89500, `SKILL.md が ${size} バイト。実行用のフェンスと契約区間以外は references/ へ移す`)
+  assert.ok(size <= 58000, `SKILL.md が ${size} バイト。契約区間と安全上の規範以外は references/ へ移す`)
 })
