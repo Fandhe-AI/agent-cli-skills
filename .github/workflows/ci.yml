@@ -166,6 +166,7 @@ jobs:
           python3 -m pip install --disable-pip-version-check --quiet 'PyYAML==6.0.2'
           python3 .github/scripts/test_check_update_external_drift.py
           python3 .github/scripts/test_check_tool_neutral.py
+          python3 .github/scripts/test_check_skill_structure.py
 
   # --------------------------------------------------
   # lint-docs（ドキュメント／設定ファイル系 lint）
