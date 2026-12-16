@@ -64,7 +64,7 @@ Step 1・5・6・7 のフェンスは、このスキルの `scripts/`（SKILL.md
 - 埋め込む前に、エージェントが値を確かめる。`/` で始まり、単一引用符と改行を含まないこと。満たさなければ埋め込まず、場所を確かめられない旨を報告して止める。
 <!-- 要約 -->
 - 取得元を識別できなければ、最初の GitHub 書き込み（Step 2.5 の milestone 作成・`--root` の milestone 設定の `gh issue edit`・Step 3 のルート作成のうち最初のもの。これらが全部省かれる経路では Step 5 の起動の直前）の前に止める。探索には戻らない。
-- 最初の書き込みの前に、読み取り専用で次を確かめ、1 つでも満たさなければ止める: `bash -c 'type -P jq'` が成功する / `SKILL_DIR` が Step 5〜7 のフェンスと同じ形式（絶対パス・`<` `>` 改行 `..` `.` の成分なし・末尾のスラッシュを除いたディレクトリ名がスキル名）/ `SKILL.md` と `scripts/` の 7 ファイル（`create-phase-issues.sh`・`create-root-body.sh`・`merge-root-body.sh`・`human-blockers.sh`・`list-decision-issues.sh`・`tree-lib.sh`・`declared-deps-filter.jq`）が通常ファイルで読める / その 7 ファイルと `scripts/` が symlink でない（`SKILL_DIR` 自体の symlink は受け付ける）。
+- 最初の書き込みの前に、読み取り専用で次を確かめ、1 つでも満たさなければ止める: `bash -c 'type -P jq'` が成功する / `SKILL_DIR` が Step 5〜7 のフェンスと同じ形式（絶対パス・`<` `>` 改行 `..` `.` の成分なし・末尾のスラッシュを除いたディレクトリ名がスキル名）/ `SKILL.md` と `scripts/` の 7 ファイル（`create-phase-issues.sh`・`create-root-body.sh`・`merge-root-body.sh`・`human-blockers.sh`・`list-decision-issues.sh`・`tree-lib.sh`・`declared-deps-filter.jq`）が通常ファイルで読める / その 7 ファイルと `scripts/` が symlink でない（`SKILL_DIR` 自体の symlink は受け付ける）/ フェンスを置いた `references/` と `references/fences-*.md` が symlink でない。
 
 最初の書き込みの前の検査の全文は、書き込みの前に必ず references/preflight-and-limits.md の「最初の書き込みの前の検査」を読む。
 - フェンスは独立したシェルで実行され得るので、`SKILL_DIR` は各フェンスで毎回埋める。フェンス内の検証は、絶対パス・未置換や `..` の成分・ディレクトリ名・`SKILL.md` とスクリプトの存在を確かめ、満たさなければ gh を呼ばずに exit 1 で止まる。各フェンスも起動直前に同じ `-L` 検査（`scripts/` と、そのフェンスが実行・読み込む同梱ファイルが symlink なら gh を呼ばずに exit 1 で止まる。`SKILL_DIR` 自体は対象外）を行う。
@@ -72,7 +72,7 @@ Step 1・5・6・7 のフェンスは、このスキルの `scripts/`（SKILL.md
 
 ## フロー
 
-各 Step の詳細は `references/` に置いてある。全文は読まず、ポインタの示す節の見出しを検索して、該当節だけ（offset / limit で）読む。フェンス内の注釈（動作に関わらない補足）は `references/fence-notes.md` にある。各 Step で実行する bash のフェンスは `references/fences-*.md` にあり、参照の行が指す節を読んで、プレースホルダへ値を埋める以外は原文のまま実行する。
+各 Step の詳細は `references/` に置いてある。全文は読まず、ポインタの示す節の見出しを検索して、該当節だけ（offset / limit で）読む。フェンス内の注釈（動作に関わらない補足）は `references/fence-notes.md` にある。各 Step で実行する bash のフェンスは `references/fences-*.md` にあり、参照の行が指す節を読んで、プレースホルダへ値を埋める以外は原文のまま実行する。`references/` は「同梱スクリプトの場所」節の `SKILL_DIR`（このスキルの SKILL.md があるディレクトリ）の下のものだけを読み、作業ディレクトリの `skills/`・`.agents/skills/`・`.claude/skills/` からは探さない。`SKILL_DIR` を識別できなければ、フェンスを読まずに止めて報告する。
 
 ### Step 0: 対象リポジトリを確定する（読み取りのみ）
 

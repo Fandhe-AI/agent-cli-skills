@@ -128,5 +128,5 @@ test('SKILL.md・展開した SKILL.md・references/ の bash フェンスはプ
 
 test('SKILL.md の大きさは棚卸し後の上限を超えない（bytes）', () => {
   const size = statSync(SKILL_MD).size
-  assert.ok(size <= 58000, `SKILL.md が ${size} バイト。契約区間と安全上の規範以外は references/ へ移す`)
+  assert.ok(size <= 58500, `SKILL.md が ${size} バイト。契約区間と安全上の規範以外は references/ へ移す`)
 })
