@@ -21,8 +21,8 @@ const TEST_FILE = join('tests', 'context-budget-asset.test.mjs');
 const PAIRS = { 'init-claude': 'update-claude', 'update-claude': 'init-claude' };
 const REFERENCE = { 'init-claude': 'references/rule-templates.md', 'update-claude': 'references/rules-update.md' };
 // 正本 skills/init-claude/assets/rules/context-budget.md の値。正本を変えたら、この 2 つの定数も更新する。
-const TEMPLATE_SHA256 = 'fb5b82866353c2b10879e95a825f49c6059b2328053889fec012deded7742812';
-const TEMPLATE_BYTES = 2817;
+const TEMPLATE_SHA256 = 'f2f7e5ed4873873f02441cda2dfed18d6840ab8c6d051a45be698c95eab7b20e';
+const TEMPLATE_BYTES = 2844;
 
 const sha = (p) => createHash('sha256').update(readFileSync(p)).digest('hex');
 
