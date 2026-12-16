@@ -132,7 +132,7 @@ test('退避(mv)失敗時、worktree の skills-lock.json は上書きされず�
   try {
     const { stdout, status } = runScript(ctx)
 
-    assert.notEqual(status, 0, 'スクリプトは非ゼロ終了する（fail-closed）')
+    assert.equal(status, 1, 'スクリプトは exit 1 で停止する（fail-closed。skip の 3 ではない）')
 
     const worktreeContent = readFileSync(join(ctx.repoDir, 'skills-lock.json'), 'utf8')
     assert.match(

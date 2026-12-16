@@ -127,7 +127,7 @@ test('SCOPE_PATH_COMPROMISED 経路（npx が許可先配下へ symlink を作�
   try {
     const { stdout, status } = runScript(ctx)
 
-    assert.notEqual(status, 0, 'スクリプトは非ゼロ終了する（fail-closed）')
+    assert.equal(status, 1, 'スクリプトは exit 1 で停止する（fail-closed。skip の 3 ではない）')
 
     assert.match(
       stdout,

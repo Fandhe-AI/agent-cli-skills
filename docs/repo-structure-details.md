@@ -57,6 +57,7 @@ skills/                               -- スキル本体（各ディレクトリ
   contribute-skill/
     scripts/                          -- skills-contribute.sh（upstream 反映スクリプト。lock 照合は fail-closed・コピー前に対象スキルの作業ツリー clean 検査を行う）
   sync-skills-lock/
+    scripts/                          -- skills-lock-update.sh（Step 4〜5.5 を 1 スキル分実行する。SKILL.md は SKILL_DIR 基準で呼ぶだけ。終了コード 0 承認へ / 1 停止 / 3 skip / 4 checker の承認待ち）
 dev/                                  -- 開発専用（配布物 skills/ の外・下流へ配布されない）。dev/<name>/tests/ が skills/<name>/ のテスト
   comment-code/
     tests/                            -- node:test 回帰テスト（言語別の strip・scan、trim-verify の NG 経路〔実行時に読まれる doc の要目視・指示コメントの保護語・docstring だけの本体・ヒアドキュメント・行内コード・doctest・保護語・引数〕、SKILL_DIR フェンス、sh の文脈追跡〔#1118 の再現・main の挙動の固定・bash ラベル付きコーパス fixtures/sh-corpus・awk 実装ごと〕）
@@ -83,7 +84,7 @@ dev/                                  -- 開発専用（配布物 skills/ の外
   sweep-sync-prs/
     tests/                            -- node:test 回帰テスト（gql-classify.jq の null・エラー分類表、gql-scan.sh を偽 gh で実行〔値は変数渡し・不正名は gh 0 回・失敗は判定不能・/bin/bash 3.2〕、api-budget.md と SKILL.md の関数を偽 gh で実行〔残量ゲート・rate limit の 403/429 を判定不能に・保護ゲートの 4 語・条件付き取得〕）
   sync-skills-lock/
-    tests/                            -- node:test 回帰テスト（checker・restore・scope-guard・version-pin 等）
+    tests/                            -- node:test 回帰テスト（checker・restore・scope-guard・version-pin・exit-codes〔終了コード・source の安全弁・submodule 配下の lock〕・skill-dir-fence〔Step 4 の SKILL_DIR フェンス〕等）
   sweep-main-red/
     tests/                            -- node:test 回帰テスト（gql-classify.jq の管理対象の判定〔上流 main-red-issue の目印の形〕・HEAD の push run による状態と判定不能、gql-scan.sh を偽 gh で実行〔値は変数渡し・不正値は gh 0 回・/bin/bash 3.2〕、api-budget.md の関数と sweep-sync-prs のバイト一致、SKILL_DIR フェンス）
   update-claude/
