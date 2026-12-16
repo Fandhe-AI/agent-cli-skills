@@ -644,6 +644,57 @@ describe('tree-dest.sh: CLAUDE.md の宣言', () => {
       assert.equal(last(r), 'UPDATE_DOCS_TREE_DEST declared')
     })
 
+    it(`[${bash}] バッククォートのフェンスは情報文字列にバッククォートを含まない行だけ。チルダのフェンスは情報文字列を問わない`, () => {
+      // 行頭のインラインコード（情報文字列にバッククォートを含む）はフェンスを開かず、後ろの宣言を読む
+      for (const opener of ['```js `x`', '```inline```', '  ```` a`b']) {
+        const root = makeRoot(`# CLAUDE.md\n\n${opener}\n${DECL('docs/a.md')}\n`)
+        put(root, 'docs/a.md')
+        put(root, 'docs/repo-structure-details.md')
+        const r = runScript(bash, ['--root', root])
+        assert.equal(r.status, 0, `${opener}: ${r.stderr}`)
+        assert.deepEqual(lines(r)[0], 'UPDATE_DOCS_TREE_FILE docs/a.md', opener)
+        assert.equal(last(r), 'UPDATE_DOCS_TREE_DEST declared', opener)
+      }
+      // 開くフェンスは従来どおり中の宣言を読まない。閉じるのは同じ文字で長さが開始以上の行だけ
+      const hidden = [
+        `~~~ a\`b\n${DECL('docs/nope.md')}\n~~~\n`,
+        `~~~\n\`\`\`\n${DECL('docs/nope.md')}\n~~~\n`,
+        `\`\`\`\`js\n\`\`\`\n${DECL('docs/nope.md')}\n\`\`\`\`\n`,
+        `\`\`\`js\n\`\`\`js \`x\`\n${DECL('docs/nope.md')}\n\`\`\`\n`,
+      ]
+      for (const body of hidden) {
+        const root = makeRoot(`# CLAUDE.md\n\n${body}`)
+        put(root, 'docs/repo-structure-details.md')
+        const r = runScript(bash, ['--root', root])
+        assert.equal(r.status, 0, `${body}: ${r.stderr}`)
+        assert.equal(last(r), 'UPDATE_DOCS_TREE_DEST details', body)
+      }
+    })
+
+    it(`[${bash}] .git・.agents・.codex の判定は大文字小文字を問わず error-declared（3）で止める（.git はどの成分でも）`, () => {
+      const cases = [
+        ['.GIT/a.md', /\.git の中/],
+        ['.Git/a.md', /\.git の中/],
+        ['docs/.GIT/x.md', /\.git の中/],
+        ['docs/.Git/x.md', /\.git の中/],
+        ['docs/sub/.gIT/x.md', /\.git の中/],
+        ['.Agents/skills/update-docs/SKILL.md', /\.agents・\.codex の中/],
+        ['.AGENTS/a.md', /\.agents・\.codex の中/],
+        ['.CODEX/a.md', /\.agents・\.codex の中/],
+        ['.Codex/agents/a.md', /\.agents・\.codex の中/],
+      ]
+      for (const [p, reason] of cases) {
+        const root = makeRoot(claudeWith(DECL(p)))
+        put(root, p)
+        const before = snapshot(root)
+        const r = runScript(bash, ['--root', root])
+        assert.equal(r.status, 3, `${p}: ${r.stdout}${r.stderr}`)
+        assert.deepEqual(lines(r), ['UPDATE_DOCS_TREE_DEST error-declared'], p)
+        assert.match(r.stderr, reason, p)
+        assert.deepEqual(snapshot(root), before, p)
+      }
+    })
+
     it(`[${bash}] 危ない・形の違う宣言は error-declared（3）で止め、値を stderr に出さず何も変えない`, () => {
       const cases = [
         ['.. の成分', DECL('docs/../outside.md'), (root) => put(root, 'docs/x.md')],
