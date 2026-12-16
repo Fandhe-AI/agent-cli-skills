@@ -81,6 +81,9 @@ test('文書の過去の sha256 が fixture と一致し、現在の雛形を含
   assert.ok(sec.includes(`| \`${old}\` | 2,945 |`), '過去の雛形の表に fixture の sha256 が無い');
   const lists = [...sec.matchAll(/^OLD_SHA256S='([0-9a-f ]+)'$/gm)].map((m) => m[1].split(' '));
   assert.equal(lists.length, 2, '診断と差し替えの両方に OLD_SHA256S が要る');
+  assert.deepEqual(lists[0], lists[1], '診断と差し替えの OLD_SHA256S が一致しない');
+  const table = [...sec.matchAll(/^\| `([0-9a-f]{64})` \| [0-9,]+ \|$/gm)].map((m) => m[1]);
+  assert.deepEqual([...table].sort(), [...lists[0]].sort(), '過去の雛形の表と OLD_SHA256S が一致しない');
   for (const l of lists) {
     assert.ok(l.includes(old), 'OLD_SHA256S に fixture の sha256 が無い');
     assert.ok(!l.includes(sha(SRC)), 'OLD_SHA256S に現在の雛形が入っている');
@@ -100,6 +103,15 @@ for (const bash of BASHES) {
       } finally {
         rmSync(s.dir, { recursive: true, force: true });
       }
+    }
+  });
+
+  test(`診断は相対パス・未置換のプレースホルダーで止まる（${bash}）`, () => {
+    for (const target of ['relative/repo', '/tmp/<対象>']) {
+      const script = fill(block('診断（2-2）'), { SKILL_DIR: skillDir, TARGET: target });
+      const r = run(bash, script);
+      assert.equal(r.code, 1, r.out);
+      assert.doesNotMatch(r.out, /追加を提案する/);
     }
   });
 

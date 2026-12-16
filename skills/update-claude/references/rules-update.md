@@ -13,7 +13,7 @@ context（トークン）の消費を最小にする規約。`paths:` を付け�
 - 写した後に `cmp` で一致を確かめる。一致しなければ止めて報告する。
 - 対象リポに `dotclaude-via-temp` ルールがあれば `VIA_TEMP='yes'` にする。`_/dotclaude/rules/` に写して `cmp` で確かめた後、`.claude/rules/` へ移す。最終配置先の `.claude/rules/context-budget.md` は、写す前と移す直前の両方で無いことを確かめ、あれば上書きせず止める。
 
-過去に配った雛形の sha256（雛形を変えたら、変える前の値をここへ足す。消さない）:
+過去に配った雛形の sha256（雛形を変えたら、変える前の値をここと診断・差し替えの `OLD_SHA256S` の両方へ足す。消さない。テストが 3 箇所の一致を確かめる）:
 
 | sha256 | バイト数 |
 |--------|---------|
@@ -24,8 +24,17 @@ context（トークン）の消費を最小にする規約。`paths:` を付け�
 ```bash
 SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
 TARGET='<対象リポジトリの絶対パス>'
-f="${TARGET%/}/.claude/rules/context-budget.md"
 OLD_SHA256S='713ca581b82da5e38922764a1950a94d23f9de95a679538a451cb9dbe52b1284'
+for v in "${SKILL_DIR}" "${TARGET}"; do
+  case "${v}" in
+    /*) ;;
+    *) echo "エラー: 絶対パスでない（${v}）。停止する" >&2; exit 1 ;;
+  esac
+  case "${v}" in
+    *'<'*|*'>'*|*$'\n'*) echo "エラー: 未置換・改行を含むパスがある。停止する" >&2; exit 1 ;;
+  esac
+done
+f="${TARGET%/}/.claude/rules/context-budget.md"
 SRC="${SKILL_DIR%/}/assets/rules/context-budget.md"
 sha256_of() {
   local out
