@@ -81,6 +81,7 @@ prompt: |
     - 雛形: 本スキル同梱の sample/agent.sample.md
     - 既存 Agent の参考: .claude/agents/ 配下の既存ファイル
   出力先: .claude/agents/<category>/<agent-name>.md
+  配置: .claude/ への配置（mv）まで行う（新規作成のため。配置先が既に存在したら上書きせず止めて報告する）
   適用ルール:
     - .claude/rules/agent-authoring.md（frontmatter・tools 最小権限・カテゴリ配置・本文骨子）
     - .claude/rules/dotclaude-via-temp.md（_/dotclaude/ 経由で作成して mv で最終配置）
