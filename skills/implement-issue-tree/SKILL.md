@@ -265,7 +265,7 @@ Review / Merge の fix は `fixCount`（上限 `args.maxFixes`。既定 6）を�
 
 Review が全通過（`ok`）した後にのみ実行する。この push が CI トリガーになる（push は 1 回のみ）。
 
-push と PR 作成のコマンド例は `references/skill-details-command-examples.md`「Step 5.5 コマンド例（SKILL.md から移動）」を読む。
+push と PR 作成のコマンド例は `references/skill-details-implement-review.md`「Step 5.5 PR 作成（全文）」を読む。
 
 - opt-in テスト宣言がある場合は、body に「## opt-in テスト実行記録」節（HEAD sha を束縛したマーカー行）も追記し、この push 前に base 取り込み後の HEAD に対して宣言テストを再実行する（転記しない）。
 - **既存 open PR の再利用**: push 成功後・`gh pr create` の前に `gh pr list --state open --head <branch> --json number,baseRefName,headRefOid` で必ず確認する。再利用は**両方**満たすときだけ: `baseRefName` が指定 base と一致し、`headRefOid` が push したブランチ先端 sha（`refs/heads/<branch>`、無ければ `refs/remotes/origin/<branch>` から解決。隔離 worktree で動くため `git rev-parse HEAD` は使わない）と一致する。満たさない open PR しか無ければ再利用も新規作成もせず `prNumber: 0` と理由を返して停止する。
@@ -299,7 +299,7 @@ merge-exec の辞退理由（`head-moved` / `checks-not-green` / `merge-failed` 
 
 **外部チェック待機:** `externalChecks` 未指定 → CI にかかわらず `blocked`（既に MERGED の PR のクローズ回復だけ回復専用 merge-exec で可）。`[]` → 待機をスキップ。外部チェック App → HEAD sha に対する check-run の**起動そのもの**を確認し、0 件なら最大 10 分待って再確認、なお 0 件なら `blocked`（フォールバックは「`APPROVED` が 1 件以上、かつ `CHANGES_REQUESTED` / `COMMENTED` / `PENDING` が 0 件」のときだけ。否定的レビューが `APPROVED` と併存すれば不合格）。取得は `--jq` で件数・状態 enum のみへ正規化し（チェック名・description・本文は取得しない。merge-exec も同様に独立再取得する）、`--paginate` の `--jq` はページごとに適用されるので全ページの件数を合計して判定する。全文: skill-details.md「Step 6 マージ実行条件と外部チェック待機」「Step 6 コマンド例」。
 
-監視とマージのコマンド例は `references/skill-details-command-examples.md`「Step 6 コマンド例（SKILL.md から移動）」を読む。
+監視とマージのコマンド例は `references/skill-details-merge-exec.md`「Step 6 コマンド例」を読む。
 
 **全チェックが pass に見えるのにマージが進まない場合（cancel された run の残存 check）:** `gh pr checks` が全 pass・`MERGEABLE`・コンフリクトも未解決スレッドもないのに `mergeStateStatus` が `BLOCKED` のまま動かないときは、cancel された run の失敗結論の check を疑う。検知コマンド (A)（エージェントが実行してよい。出力は `UNDETERMINED` と `dup=<D> bad=<B> pend=<P>` の 2 形）・(B)（人間の診断専用）と対処は [references/residual-check.md](references/residual-check.md)。判断・実行の主体はラン運用者／ホスト側。判定不能（`UNDETERMINED`・2 形以外）を「重複なし」と読んで CI 由来を除外せず、`blocked`（quality）として最終レポートへ回す。
 
@@ -323,7 +323,7 @@ Step 6 の上記各項の全文: skill-details.md「Step 6 全チェックが pa
 
 子を持つノード（親イシュー）は、配下のすべての子孫が完了した時点で以下を確認してクローズする。直下の子だけでなく、`sub_issues_summary.total > 0` の子を再帰的に辿り、子孫の最下層まで open が無いことを確認する。
 
-確認とクローズのコマンド例は `references/skill-details-command-examples.md`「Step 7 コマンド例（SKILL.md から移動）」を読む。
+確認とクローズのコマンド例は `references/skill-details-notes.md`「Step 7 コマンド例（原文）」を読む。
 
 open のサブイシューが残っている場合、または受入基準が未達の場合はクローズせず `failed` として記録する。親ノードは全子イシュー（closed の子の配下にある open の子孫を含む）が完了するまで投入されない。
 
@@ -351,15 +351,23 @@ open のサブイシューが残っている場合、または受入基準が未
 
 | 問題 | 回避策 |
 |------|--------|
+| テスト失敗の原因を調査せず当て推量で修正する / 仕様準拠を見ずに品質レビューへ移る | 調査→分析→仮説→修正を踏み、3 回失敗したら `blocked` にして報告する。Step 5 は①仕様準拠→②コード品質の順 |
+| 完了待ちが終わった（met）だけで CI 合格と判断する | 封筒の件数（passed / pending / failed / total）で全チェックの結論を確認する。total 0 件は green とみなさない |
+| Review 前に push・PR 作成を行う / Review fix で push する | push・PR 作成は Review 全通過後の Step 5.5 のみ。Review ループの fix はローカルコミットだけ |
 | 状態ファイルが壊れたまま再実行して重複 PR を作る | パースエラー時は即停止。`cat _/issue-trees/<N>.json` で確認してから再実行する |
+| 中断後に手動で worktree を削除してから再実行する | Recover phase が自動処理する。消すと Recover が残骸なしと判定し、中断前の作業を引き継がず Plan から新規実行する |
+| fix 以外がスレッドを resolve する / fix が対象外スレッドまで resolve する | resolve してよいのは Merge ループの fix（push する版）だけで、対象は (a) push 成功直後に自分が修正対応したスレッド。(b) は現在恒久的に空。対象外スレッドは resolve せず記録までで停止し、人間が resolve しない限り blocked → 最終レポート |
+| 実装コミットの scope にイシュー番号を置く | `scope-enum` を持つリポで commitlint が必ず落ち、`--no-verify` も禁止。scope はモジュール名か省略し、紐付けは `Refs #<N>` / `Closes #<N>` |
+| P0/P1 相当・セキュリティ指摘を対象外扱いにする | 単独で対象外と判定して記録のみで済ませない。修正するか、承認を得るまで `blocked` |
 | (A) の出力を検証せず `0` を「重複なし」と読む | 取得失敗・空出力・形式不一致は `UNDETERMINED`。CI 由来を除外せず `blocked`（quality）に倒す |
 | opt-in テスト記録不足で `blocked` のまま再実行を繰り返す | `optinFixState` の非 pass 由来の不合格（latch）は設計上の fail-closed で自動解除しない。解消は (a) 宣言テストが pass する新しいコミットを push する、または (b) 人間が確認して手動マージし同じ args で再実行する。`optinFixState` を削除・改変して迂回する手順は無い。PR 本文だけが原因なら [references/recovery/optin-and-tree-fetch.md](references/recovery/optin-and-tree-fetch.md) の手順 |
 | 重複の bad を一部の conclusion に限定する / `neutral`・`skipped` を bad とする | `success`・`neutral`・`skipped` 以外は正常扱いしない。pending は別枠 `pend` で検知して待機する |
+| 差分と無関係なテスト失敗を確認せず flaky と決めつけて rerun する | main での同ジョブ green と差分スコープの 2 点を実測してから rerun する（下の運用ガード） |
 | ツリー取得の停止で `nodes: []` を見て、取得エージェントが空で返したと判断する | `pages >= 2` の取得では `nodes: []` が正しい。ジャーナルで封筒の欄名を確かめる（[references/recovery/optin-and-tree-fetch.md](references/recovery/optin-and-tree-fetch.md)「ツリー取得で止まったときの切り分け」節） |
 
 各行の全文: skill-details.md「よくある失敗（全文）」。
 
-ほかの節に同じ規範がある行（当て推量の修正・met だけで合格・Review 前の push・worktree の手動削除・resolve の主体・scope のイシュー番号・P0/P1 の対象外扱い・残存 check の見落とし・flaky の決めつけ）は `references/skill-details-runtime-notes.md`「よくある失敗（SKILL.md から移した行）」にある。
+残存 check の見落としの行（Step 6 の「全チェックが pass に見えるのにマージが進まない場合」の言い換え）は `references/skill-details-runtime-notes.md`「よくある失敗（SKILL.md から移した行）」にある。
 
 ## 一斉同期・大量 PR 投入時の運用ガード
 
