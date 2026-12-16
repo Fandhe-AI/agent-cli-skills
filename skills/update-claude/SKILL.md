@@ -133,6 +133,7 @@ fi
 | Sub-agents 一覧 | カテゴリ別 Agent の表があるか |
 | Rules 一覧 | ルールファイルの表があるか |
 | Current Skills | 導入済みスキル一覧があるか |
+| ツリーの詳細の置き場所 | 構造ツリーの詳細を `docs/repo-structure-details.md`・`docs/repo-structure/<dir>.md` 以外へ移していれば、update-docs の宣言（`<!-- update-docs:tree-details <パス> [<dir> ...] -->`）があるか |
 
 #### 2-6. implement-issue-tree 前提診断
 
