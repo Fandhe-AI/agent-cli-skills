@@ -25,7 +25,7 @@ skills/                               -- スキル本体（各ディレクトリ
   implement-review/
   implement-review-pr/
   init-claude/
-    assets/                           -- rules/context-budget.md（下流へ配る context 予算規約の雛形。調整せずそのまま写す。update-claude の写しとバイト同一）
+    assets/                           -- rules/context-budget.md（context 予算規約の雛形の正本。調整せずそのまま写す。update-claude の写しはこれとバイト同一）
     references/                       -- rule-templates.md（Step 3-3 の雛形: context-budget.md の写し方と CLAUDE.md の Rules 表の行・out-of-scope-tracking.md の雛形骨子）
   init-codex/
     assets/                           -- hooks（agent-guard.sh 共通ガード・codex-pretooluse.sh・codex-session-start.sh）・codex（hooks.json・rules・agents）・scripts/agents-md-block.sh（AGENTS.md 管理区間）
@@ -36,7 +36,7 @@ skills/                               -- スキル本体（各ディレクトリ
   update-issue-tree/
     scripts/                          -- reassign-sub-issue.sh（closed 親下の残置 open issue 付け替え・孤児再配置。DELETE→POST を単一プロセスで冪等に実行し、書き込みの直前に WRITE_INTERVAL_SEC 秒待つ。cross-repository sub-issue は非対応で exit 2。孤児経路で本文に起票マーカーがあれば exit 12 で止まり --allow-creation-marker の承認でだけ続行）、reassign-lib.sh（Step 3/4 の呼び出し側共有ヘルパー。計画配列の存在・型検証と終了ステータス解釈。両フェンスが自己完結的に source する）、apply-owner-relabel.sh（Step 7.5 の承認済み owner:human 除去。前提の追記 → 読み直し → ラベル除去の順を 1 プロセスで守り、題名・本文は sha256 で承認に束縛・失敗時はラベルを残す・書き込みの前に WRITE_INTERVAL_SEC 秒待つ・依存の判定は同梱フィルタ）、update-root-body.sh（Step 8 のルート本文部分更新。マーカー間の管理ブロックのみ差し替え・既存本文は保持・マーカー無し本文は旧 Phase 表を details へ退避して移行・exit 4/5 で fail-closed）、human-blockers.sh・tree-lib.sh・declared-deps-filter.jq（Step 9 の人手の待ち行列の数え上げ。create-issue-tree の同名ファイルの写しで直接編集しない・読み取り専用）
   update-claude/
-    assets/                           -- rules/context-budget.md（init-claude と同じ雛形の写し）
+    assets/                           -- rules/context-budget.md（init-claude の正本の写し）
     references/                       -- rules-update.md（Step 2-2・4-2 の詳細: context-budget.md の有無の診断と追加〔既存は上書きせず中身も比べない・dotclaude-via-temp 経由でも最終配置先を確かめる〕・code-comment-style.md の旧版判定）
   update-codex/
     assets/                           -- init-codex と同じ資産（hooks・codex・scripts/agents-md-block.sh）・scripts/codex-hooks-merge.sh（hooks.json のマージ）
@@ -71,7 +71,7 @@ dev/                                  -- 開発専用（配布物 skills/ の外
   create-pr/
     tests/                            -- node:test 回帰テスト（SKILL.md の静的検査: git push が Step 2 のセキュリティチェックより後・gh pr create より前・前提条件に push 済みの要求が無い・force 系の push をしない・sandbox 節の git push と .git 書き込み）
   init-claude/
-    tests/                            -- node:test 回帰テスト（version-pin・context-budget-asset〔同梱雛形の sha256 と長さの固定・update-claude の写しとの一致・テスト自体の一致・参照〕）
+    tests/                            -- node:test 回帰テスト（version-pin・context-budget-asset〔正本の sha256 と長さの固定・update-claude の写しと正本の一致・テスト自体の一致・参照〕）
   init-codex/
     tests/                            -- node:test 回帰テスト（agent-guard・codex-adapter・agents-md-block・asset-sync・version-pin）
   init-opencode/

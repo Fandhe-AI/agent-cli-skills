@@ -6,7 +6,7 @@ init-claude の Step 3-3（rules/ を生成する）で使う雛形のうち、S
 
 context（トークン）の消費を最小にする規約。`paths:` を付けない常時ロードの rule として置く。
 
-- 雛形はこのスキルの `assets/rules/context-budget.md`（SKILL.md と同じディレクトリの下）にある。
+- 雛形はこのスキルの `assets/rules/context-budget.md`（SKILL.md と同じディレクトリの下）にある。これが正本で、`update-claude` の同名ファイルはその写し（内容を一致させる）。
 - 他の rule と違い、対象リポの言語・構成に合わせて書き換えない。書き写し・要約・整形もしない。文が雛形と違うと、`update-claude` の追補や下流での比較で差分になる。
 - 対象リポの `.claude/rules/context-budget.md` へ `cp` でそのまま写し、`cmp` で一致を確かめる。一致しなければ生成を止めて報告する。
 - 対象リポに `dotclaude-via-temp` ルールがあれば `VIA_TEMP='yes'` にする。`_/dotclaude/rules/` に写して `cmp` で確かめた後、`.claude/rules/` へ移す。最終配置先の `.claude/rules/context-budget.md` は、写す前と移す直前の両方で無いことを確かめ、あれば上書きせず止める。

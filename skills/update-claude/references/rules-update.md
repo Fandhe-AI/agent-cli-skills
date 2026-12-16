@@ -7,7 +7,7 @@ update-claude の Step 2-2（Rules 診断）と Step 4-2（不足 Rules を追�
 context（トークン）の消費を最小にする規約。`paths:` を付けない常時ロードの rule である。
 
 - 診断は存在の有無だけを見る。既にあるファイルは、雛形と中身が違っても旧版とみなさず、差分も提案しない。リポごとに予算の超過の一覧などを足して調整してあるため。
-- 無い場合だけ追加を提案し、承認後にこのスキルの `assets/rules/context-budget.md`（SKILL.md と同じディレクトリの下）を `cp` でそのまま写す。対象リポに合わせた書き換え・要約・整形はしない。
+- 無い場合だけ追加を提案し、承認後にこのスキルの `assets/rules/context-budget.md`（SKILL.md と同じディレクトリの下。`init-claude` の同名ファイルを正本とする写しで、内容を一致させる）を `cp` でそのまま写す。対象リポに合わせた書き換え・要約・整形はしない。
 - 写した後に `cmp` で一致を確かめる。一致しなければ止めて報告する。
 - 対象リポに `dotclaude-via-temp` ルールがあれば `VIA_TEMP='yes'` にする。`_/dotclaude/rules/` に写して `cmp` で確かめた後、`.claude/rules/` へ移す。最終配置先の `.claude/rules/context-budget.md` は、写す前と移す直前の両方で無いことを確かめ、あれば上書きせず止める。
 

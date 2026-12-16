@@ -1,7 +1,8 @@
-// context-budget.md の同梱雛形の検査。init-claude・update-claude は自己完結のため雛形を写しで持つ。
+// context-budget.md の同梱雛形の検査。正本は skills/init-claude/assets/rules/context-budget.md で、
+// update-claude は自己完結のためその写しを持つ。
 // このファイルは 2 スキル（dev/init-claude・dev/update-claude）でバイト同一に保つ。
-// - 雛形は下流へ配った downstream-context-budget.md と同じバイト列（sha256 と長さで固定）
-// - init と update の写しが同一
+// - 正本の内容を sha256 と長さで固定する（意図しない書き換えを検出する）
+// - update-claude の写しが正本と同一
 // - SKILL.md と references から雛形の場所を参照している
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,27 +16,26 @@ const devDir = join(testsDir, '..', '..');
 const skillsDir = join(testsDir, '..', '..', '..', 'skills');
 const self = basename(dirname(testsDir));
 const ASSET = join('assets', 'rules', 'context-budget.md');
+const CANONICAL = join(skillsDir, 'init-claude', ASSET);
 const TEST_FILE = join('tests', 'context-budget-asset.test.mjs');
 const PAIRS = { 'init-claude': 'update-claude', 'update-claude': 'init-claude' };
 const REFERENCE = { 'init-claude': 'references/rule-templates.md', 'update-claude': 'references/rules-update.md' };
-// 下流へ配った雛形 downstream-context-budget.md の値。雛形を変えるときは下流と合わせて更新する。
+// 正本 skills/init-claude/assets/rules/context-budget.md の値。正本を変えたら、この 2 つの定数も更新する。
 const TEMPLATE_SHA256 = '713ca581b82da5e38922764a1950a94d23f9de95a679538a451cb9dbe52b1284';
 const TEMPLATE_BYTES = 2945;
 
 const sha = (p) => createHash('sha256').update(readFileSync(p)).digest('hex');
 
-test('同梱の context-budget.md が下流の雛形と同じバイト列', () => {
-  const p = join(skillsDir, self, ASSET);
-  assert.ok(existsSync(p), `${self}/${ASSET} が無い`);
-  assert.equal(readFileSync(p).length, TEMPLATE_BYTES, 'バイト数が雛形と違う');
-  assert.equal(sha(p), TEMPLATE_SHA256, '内容が雛形と違う');
+test('正本の context-budget.md が固定した sha256 と長さに一致する', () => {
+  assert.ok(existsSync(CANONICAL), `init-claude/${ASSET}（正本）が無い`);
+  assert.equal(readFileSync(CANONICAL).length, TEMPLATE_BYTES, 'バイト数が固定値と違う（正本を変えたなら定数も更新する）');
+  assert.equal(sha(CANONICAL), TEMPLATE_SHA256, '内容が固定値と違う（正本を変えたなら定数も更新する）');
 });
 
-test('init-claude と update-claude の写しが同一', () => {
-  const a = join(skillsDir, self, ASSET);
-  const b = join(skillsDir, PAIRS[self], ASSET);
-  assert.ok(existsSync(b), `${PAIRS[self]}/${ASSET} が無い`);
-  assert.equal(sha(a), sha(b), `${self} と ${PAIRS[self]} の写しがずれている`);
+test('update-claude の写しが正本と同一', () => {
+  const copy = join(skillsDir, 'update-claude', ASSET);
+  assert.ok(existsSync(copy), `update-claude/${ASSET} が無い`);
+  assert.equal(sha(copy), sha(CANONICAL), 'update-claude の写しが正本 init-claude とずれている');
 });
 
 test(`${TEST_FILE} が対のスキルとバイト同一`, () => {
