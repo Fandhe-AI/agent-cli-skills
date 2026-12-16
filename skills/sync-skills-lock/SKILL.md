@@ -160,7 +160,7 @@ CHECKER_APPROVED_HASH="${CHECKER_APPROVED_HASH}" bash "${SCRIPT}" "${SKILL_NAME}
 |-----------|------|---------|
 | 0 | 更新完了。tracked 差分と未追跡ファイルの内容（checker を持つリポジトリでは Step 5.5 完了後の最終 diff と却下の手順）を提示済み | 提示内容をユーザーへ示し、Step 6 へ進む。checker を持つリポジトリでは出力の `PRE_SYNC_TREE=` の値を控える（Step 6 の却下で使う） |
 | 1 | 停止（fail-closed）。入力の誤り・前提の不成立・checker の失敗・スコープ外書き込み・妥協の検出・復元の失敗 | ループ全体を止める。次のスキルへ進まない。出力の案内に従って状態を確認し、承認・stage 済みの他スキル分は index に残るので `git status` を確認してコミットか `git reset` かを判断する |
-| 3 | 当該スキルを skip。npx 前に `.agents/skills/<name>/` の未コミット変更を検出した（何も書き換えていない）、または npx の失敗だけを検出し、スコープ内のリバートを完了した | 当該スキルを報告に記録し、次のスキルへ continue する |
+| 3 | 当該スキルを skip。npx 前に `.agents/skills/<name>/` の未コミット変更を検出した（何も書き換えていない）、または npx の失敗だけを検出し、スコープ内のリバートを完了した（`skills-lock.json` と当該スキルの worktree・index が開始時点と一致することを確かめた。一致しなければ 1） | 当該スキルを報告に記録し、次のスキルへ continue する |
 | 4 | checker の実行承認が無い（`CHECKER_APPROVED_HASH` が空・不一致）。npx・checker は未実行で、何も書き換えていない | 出力の `CHECKER_HASH=` の値と由来・内容（`git log -1 -- scripts/check-skill-local-patches.sh`・`git show HEAD:scripts/check-skill-local-patches.sh`）を提示して上の (4) の承認を求める。承認を得たら、その hash を埋めて Step 4 を実行し直す。返答を得られなければ止めて報告する |
 | その他（2・128 等） | 想定外の異常終了（`set -e` による中断等） | 1 と同じ扱い。ループ全体を止める |
 
@@ -376,6 +376,7 @@ EOF
 - **同期実行中は並行 git 操作（他 worktree 含む）をしない**: `.git` 配下の変動が署名不一致（誤検知）になり同期が停止し得る（fail-closed 側）。誤検知したら並行操作を止めて再実行する
 - **スコープ外書き込みの検出はループ全体を停止する**（`exit 1`）。承認・stage 済みの他スキル分が index に残るので、`git status` を確認してコミットか `git reset` かを判断する。実行できない構成（linked worktree・symlink の許可先など）は npx 実行前に停止するので、通常構成へ直して再実行する。既存 ignored ファイルの変更は実行前バックアップから自動復元し、復元に失敗したらバックアップディレクトリ（パスはエラーメッセージに表示）を残して停止する
 - **`skills-lock.json` は実行前 clean 前提で全体をステージする**（部分ステージは現実的でない。Step 1 の事前ガードで混入を防ぐ）。編集するのはルートの `skills-lock.json` だけで、submodule 配下には触らない
+- **Step 4 のスクリプトの `skills-lock.json` 検査は stage 済み（worktree と一致）の変更・追加だけを通す**: ループの 2 件目以降では、承認済みスキルの分が Step 7 で stage されているため。実行開始時の clean（ステージ済み・未ステージ問わず）は Step 1 の事前ガードが保証するので、ループ中に stage 済みの差分は承認済みの分に限られる。未 stage の変更・未追跡・削除は停止する（exit 1）。ループの途中で `skills-lock.json` を手で stage しない
 - **source 完全一致検証（必須）**: `OWNER/REPO` へ正規化し、`Fandhe-AI/<repo>` に完全一致しないエントリは skip する（`contribute-skill` と同じ安全弁。前方一致は `../` が通過するため使わない）
 - **`npx skills add --yes` は上書き確認をスキップする**: upstream に破壊的変更がある場合は `git diff` で内容を必ず確認する
 - **新スキルの取扱い**: ローカルに存在するが upstream に未登録のスキル（`contribute-skill`, `sync-skills-lock` 自身など）は、upstream マージ後に登録する。マージ前に `computedHash` を書き込まない

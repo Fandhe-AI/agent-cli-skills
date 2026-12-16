@@ -7,7 +7,7 @@
 //   - skills-lock.json の source と引数の source の不一致は npx を呼ばず exit 1
 //   - 当該スキルの未コミット変更は npx を呼ばず exit 3（skip）
 //   - npx の失敗だけならスコープ内をリバートして exit 3、スコープ外残置・既存 ignored の
-//     復元失敗・no-op を伴う場合は exit 1（ループ全体を止める）
+//     復元失敗・no-op・リバート後の残留を伴う場合は exit 1（ループ全体を止める）
 //   - checker の未承認は npx・checker を実行せず exit 4、承認済みなら PRE_SYNC_TREE= を出して exit 0
 //   - submodule の中では npx を呼ばず exit 1、親リポジトリでの実行は submodule 配下の
 //     skills-lock.json を書き換えない
@@ -60,6 +60,12 @@ case "\${TEST_NPX_SCENARIO:-}" in
   failure) exit 1 ;;
   failure-out-of-scope)
     echo "leaked during failure" > "${OUT_OF_SCOPE_FILE}"
+    exit 1 ;;
+  failure-unremovable)
+    # 書き込み権の無いディレクトリに置いた新規ファイルは git clean で消せない
+    mkdir -p ".agents/skills/${SKILL_NAME}/locked"
+    echo "left behind" > ".agents/skills/${SKILL_NAME}/locked/LEFT.md"
+    chmod 0555 ".agents/skills/${SKILL_NAME}/locked"
     exit 1 ;;
   failure-ignored-restore)
     rm ".agents/skills/${SKILL_NAME}/.DS_Store"
@@ -253,6 +259,24 @@ test('npx の失敗で既存 ignored の復元に失敗したら exit 1（skip �
     assert.match(r.stderr, /実行前から存在した ignored ファイルの復元に失敗しました/)
     assert.doesNotMatch(r.stderr, /skip します/)
   } finally {
+    rmSync(ctx.root, { recursive: true, force: true })
+  }
+})
+
+test('npx の失敗後のリバートで消せないファイルが残ったら exit 1（skip しない）', (t) => {
+  if (process.getuid && process.getuid() === 0) {
+    t.skip('root では書き込み権の無いディレクトリも消せるため再現できない')
+    return
+  }
+  const ctx = setup()
+  const locked = join(ctx.repoDir, '.agents', 'skills', SKILL_NAME, 'locked')
+  try {
+    const r = run(ctx, { scenario: 'failure-unremovable' })
+    assert.equal(r.status, 1, r.stderr)
+    assert.match(r.stderr, /リバート後の skills-lock\.json \/ \.agents\/skills\/dummy-skill\/ が開始時点の状態と一致しません/)
+    assert.doesNotMatch(r.stderr, /skip します/)
+  } finally {
+    if (existsSync(locked)) chmodSync(locked, 0o755)
     rmSync(ctx.root, { recursive: true, force: true })
   }
 })

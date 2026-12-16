@@ -948,6 +948,24 @@ if [[ -n "${SKILL_DIR_STATUS}" ]]; then
   exit "${EXIT_SKIP}"
 fi
 
+# npx 失敗時に skip（EXIT_SKIP）してよいかの判定に使う、スコープ内の開始時点の状態。
+# revert_in_scope は checkout・git clean・新規 ignored の削除の失敗を握り潰すため、
+# skip の直前にこの状態と再取得した状態（worktree の status〔未追跡・ignored を含む〕と
+# index のエントリ）が一致することを確かめ、一致しなければ停止する。checker の
+# pre-check より前に取るのは、失敗経路の restore_contract_scope が checker 実行前
+# （PRE_SYNC_TREE）まで戻すため。取得の失敗は比較できないため停止する。-uall ではなく
+# 長い形の --untracked-files=all と書くのは、前後のスコープ外スナップショット（-uall の
+# 2 回）と区別できるようにするため（テストの git スタブは -uall の回数で失敗を注入する）
+scope_revert_baseline() {
+  git -c status.renames=false status --porcelain --untracked-files=all --ignored -- skills-lock.json ".agents/skills/${SKILL_NAME}/" \
+    && echo '--- index ---' \
+    && git ls-files -s -- skills-lock.json ".agents/skills/${SKILL_NAME}/"
+}
+if ! SCOPE_BASELINE="$(scope_revert_baseline)"; then
+  echo "エラー: スコープ内の開始時点の状態（git status / git ls-files）の取得に失敗しました。失敗時のリバート完了を確かめられないため停止します(fail-closed)。" >&2
+  exit 1
+fi
+
 # 消費側リポジトリが vendored skill へ commit 済み local patch を適用している場合
 # (台帳: .agents/skills/LOCAL-PATCHES.md)、commit 済み patch は上の clean チェックを
 # 通過してしまうため、npx より前に repository-owned checker(無引数 = check mode)を
@@ -1652,6 +1670,13 @@ if [[ "${NPX_STATUS}" -ne 0 ]]; then
   if [[ "${NPX_NOOP_DETECTED}" -eq 1 || "${SCOPE_PATH_COMPROMISED}" -eq 1 || "${LOCK_FILE_COMPROMISED}" -eq 1 \
     || "${IGNORED_RESTORE_FAILED}" -eq 1 || "${NPX_STATUS_OUT_OF_SCOPE_DIRT}" -eq 1 \
     || "${CONTRACT_RESTORE_VERIFY_FAILED}" -eq 1 || "${REVERT_IN_SCOPE_SKIPPED:-0}" -eq 1 ]]; then
+    exit 1
+  fi
+  # revert_in_scope が握り潰した checkout・git clean・新規 ignored 削除の失敗を拾うため、
+  # 開始時点の状態との一致を確かめてから skip する。取得失敗・不一致は停止する
+  if ! SCOPE_AFTER_REVERT="$(scope_revert_baseline)" \
+    || [[ "${SCOPE_AFTER_REVERT}" != "${SCOPE_BASELINE}" ]]; then
+    echo "エラー: リバート後の skills-lock.json / .agents/skills/${SKILL_NAME}/ が開始時点の状態と一致しません（または状態を取得できません）。git status --porcelain --ignored -- skills-lock.json \".agents/skills/${SKILL_NAME}/\" で残留を確認し、手動で復旧してください(fail-closed。skip とは扱わずループ全体を停止します)。" >&2
     exit 1
   fi
   echo "警告: 固定版を外した再実行はせず、当該スキルの変更をリバートして skip します。" >&2

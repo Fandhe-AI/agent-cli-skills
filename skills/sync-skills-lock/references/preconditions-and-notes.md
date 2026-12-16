@@ -10,6 +10,7 @@ SKILL.md の「前提条件」と「注意事項」を要約したときの、�
 - `file` CLI が利用可能であること（未追跡バイナリファイルの種別表示に使用。未導入の環境では
   種別が `file コマンド未検出` として表示され、承認前にサイズ・git blob ハッシュのみで
   判断することになる。macOS / 主要 Linux ディストリビューションには標準搭載されている）
+- `jq` が利用可能であること（Step 4 のスクリプトが `skills-lock.json` の `source` と引数の照合に使用）。`skills-lock.json` があるのに無い環境では npx 実行前に停止する
 - ルート直下の `skills-lock.json` が存在すること
 - **実行前に `skills-lock.json` に未コミットの変更がないこと**（ステージ済み・未ステージ問わず）。本スキルの実行中に発生する変更は sync 由来のみとなり、`git add skills-lock.json` で全体をステージしても無関係な変更が混入しない
 - **対象スキルの `.agents/skills/<name>/` に未コミット変更がないこと**。`npx skills add` は `.agents/skills/<name>/` を upstream の最新版で上書きするため、そのディレクトリに WIP が存在すると即座に失われる。`git checkout` で戻せるのは「最後にコミットされた状態」のみであり、npx 実行前の未コミット編集は復元できない。**未追跡ファイルとして存在する WIP も対象**であり、`git status --porcelain` で検出する
