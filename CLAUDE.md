@@ -146,7 +146,7 @@ main の役割は **対話・計画・委譲・報告** に徹する。token を
 
 サブエージェントは `.claude/agents/<category>/<name>.md`（`research/`・`quality/` は読み取り専用、`author/` は作成・編集）。一覧と model は `ls .claude/agents/*/` と各 frontmatter を参照。
 
-ルールは `.claude/rules/*.md`（一覧は各ファイルの冒頭の `description`）。`paths:` を持つルールは該当パスの作業でだけロードされ（`tool-neutral-skills.md` は `skills/*/SKILL.md` と `skills/*/references/**` など、`skill-authoring.md` は `skills/*/SKILL.md` など）、`delegation.md`・`security.md`・`verification.md`・`debugging.md`・`conventional-commits.md`・`japanese-style.md`・`context-budget.md`（context の予算。SKILL.md 30 KB・CLAUDE.md 20 KB 等。詳細は `docs/context-budget.md`）は常時ロードされる。
+ルールは `.claude/rules/*.md`（一覧は各ファイルの冒頭の `description`）。`paths:` を持つルールは該当パスの作業でだけロードされ（`tool-neutral-skills.md` は `skills/*/SKILL.md` と `skills/*/references/**` など、`skill-authoring.md` は `skills/*/SKILL.md` など）、`delegation.md`・`security.md`・`verification.md`・`debugging.md`・`conventional-commits.md`・`japanese-style.md`・`context-budget.md`（context の予算と消費を最小にする原則。SKILL.md 30 KB・CLAUDE.md 20 KB 等。詳細は `docs/context-budget.md`）は常時ロードされる。
 
 `ruleset-policy.md` は `paths:` 付きだが、ruleset を変更する作業は（`gh api` だけの作業でも）変更の前に**必ず読む**（`setup-repo-guards` の実行、一括適用、required check 名の変更に伴う PUT を含む）。`paths:` に当たらない作業（他リポの ruleset 操作など）では自動では読まれない。`strict` は必ず false。詳細・実測記録は `docs/rules/ruleset-policy/`。
 
