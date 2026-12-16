@@ -23,7 +23,7 @@ import unittest
 
 SCRIPT = pathlib.Path(__file__).resolve().parent / "check-skill-structure.sh"
 BASH = os.environ.get("SKILL_STRUCTURE_BASH", "bash")
-# 1 行 64 バイト前後 × 4000 行 ≒ 256 KiB。パイプ容量を確実に超える。
+# 1 行 61 バイト × 4000 行 ≒ 240 KB。パイプ容量を確実に超える。
 PADDING = "".join(f"pad{i:05d}: {'x' * 50}\n" for i in range(4000))
 
 
@@ -91,6 +91,30 @@ class CheckSkillStructureTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertEqual(self.missing_lines(proc), [], proc.stdout)
         self.assertIn("user-invocable の値 'yes' が不正", proc.stdout)
+
+    def test_large_frontmatter_still_detects_duplicate_user_invocable(self) -> None:
+        self.add_skill(
+            "big",
+            frontmatter(
+                "name: big", "description: d", "user-invocable: true", "user-invocable: yes",
+                padding=PADDING,
+            ),
+        )
+        proc = self.run_check()
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(self.missing_lines(proc), [], proc.stdout)
+        self.assertIn("user-invocable キーが重複 (2 件。1 件のみ許容)", proc.stdout)
+
+    def test_large_frontmatter_still_detects_name_mismatch(self) -> None:
+        # name の値は `grep | head -n 1` で取る。head が先に終わっても値を取り違えないこと。
+        self.add_skill(
+            "big",
+            frontmatter("name: other", "description: d", "user-invocable: true", padding=PADDING),
+        )
+        proc = self.run_check()
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(self.missing_lines(proc), [], proc.stdout)
+        self.assertIn("name 'other' がディレクトリ名 'big' と不一致", proc.stdout)
 
 
 if __name__ == "__main__":
