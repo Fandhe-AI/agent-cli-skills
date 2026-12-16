@@ -22,7 +22,7 @@ applies_to: skill-author, skill-reviewer
 name: kebab-case-name          # ディレクトリ名と一致・64 文字以内（必須）
 description: "役割の説明。「〜して」等の発火トリガー語・関連スキルへの導線を含める。"  # 1,024 文字以内（必須）
 model: haiku | sonnet | opus   # 下記の選定基準
-user-invocable: true           # 省略時 true。内部専用スキルだけ false を明示する
+user-invocable: true           # 必須。true / false のみ（ユーザーが直接呼ぶなら true、内部専用なら false）
 argument-hint: "<引数説明>"    # 引数を取る場合（任意）
 tools: [Bash, Read, Write]     # 明示する場合は最小権限で必要なツールだけ（任意）
 ---
