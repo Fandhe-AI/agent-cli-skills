@@ -123,7 +123,9 @@ Step 3 の更新を終えたら、上の「書く先の判定」のフェンス�
 
 ## 報告に含めること（Step 5）
 
-- 最終行の語彙と、詳細を書いたファイル（`CLAUDE.md` だけか、docs 側のどのファイルか）
+- 最終行の語彙と、詳細を書いたファイル（`CLAUDE.md` だけか、docs 側・宣言のどのファイルか）
 - 両方があったときは、`docs/repo-structure/` を優先し `docs/repo-structure-details.md` を書き換えなかったこと
+- `declared` で「自動判定は使わない」の警告が出たときは、`docs/repo-structure/`・`docs/repo-structure-details.md` を書き換えなかったこと
+- `error-declared` のときは、stderr の行番号と理由
 - `ask` のディレクトリ名と人に判断してほしいこと、`skip` のディレクトリ名
 - `UPDATE_DOCS_CLAUDE_BYTES` の値と、20,000 バイトを超えたときの警告・docs への移動の勧め
