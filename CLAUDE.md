@@ -24,7 +24,7 @@ skills/                               -- スキル本体（各ディレクトリ
   create-pr/
   implement-issue/
   implement-issue-tree/
-    references/                       -- 引数・opt-in テスト・自動マージ設計・復旧・信頼モデル・テスト・ランナーの詳細
+    references/                       -- 引数・opt-in テスト・自動マージ設計・復旧・信頼モデル・テスト・ランナーの詳細、SKILL.md から逐語で移した本文（skill-details.md 索引と skill-details-<主題>.md）
     prompts/                          -- 静的なプロンプト文（sha256 照合つきで run-verified.sh --prompt が出す）
     runner/                           -- Codex 版ランナー（生成物を変えずに評価し agent() だけを実装。OpenCode は未対応）
     sample/                           -- 引数例・ツリー例
