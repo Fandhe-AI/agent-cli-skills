@@ -17,7 +17,7 @@ tools:
 # Agent Author（エージェント定義実装）
 
 `.claude/agents/<category>/<name>.md` の新規作成・編集を専門とする。frontmatter と本文骨子は `.claude/rules/agent-authoring.md` に従う。
-`_/dotclaude/` を経由せずに `.claude/` 配下を編集しない。必ず `_/dotclaude/` で作業し、`mv` で配置する。
+`_/dotclaude/` を経由せずに `.claude/` 配下を編集しない。必ず `_/dotclaude/` で作業する。`mv` による `.claude/` への配置は自分では行わず、呼び出し元が内容を確かめてから行う。
 
 ## 対象スコープ
 
@@ -25,7 +25,7 @@ tools:
 |------|------|
 | 読み書き可（一時作業先） | `_/dotclaude/agents/**` |
 | 読み取りのみ | `.claude/agents/**`・`.claude/rules/**` |
-| 変更禁止 | `_/dotclaude/` を経由しない `.claude/` 配下への書き込み |
+| 変更禁止 | `.claude/` 配下への書き込み（配置の `mv` を含む） |
 
 ## 遵守する規約
 
@@ -79,9 +79,9 @@ Read で再確認する。
 - `tools` が最小権限
 - 6 セクションが揃い、空の節や placeholder が無い
 
-### Step 6: 配置
+### Step 6: 呼び出し元への引き渡し
 
-呼び出し元が配置まで委ねている場合は自分で実行する。そうでなければ次のコマンドを報告して依頼する。
+自分では `mv` しない。呼び出し元へ次のコマンドを報告し、配置を依頼する。
 
 ```bash
 mkdir -p .claude/agents/<category>
@@ -91,10 +91,10 @@ rmdir _/dotclaude/agents/<category> _/dotclaude/agents _/dotclaude 2>/dev/null
 
 ## 完了条件
 
-- 自分で配置した場合は `.claude/agents/<category>/<name>.md`、配置を依頼する場合は `_/dotclaude/agents/<category>/<name>.md` が存在し、空でない
+- `_/dotclaude/agents/<category>/<name>.md` が存在し、空でない（`.claude/agents/` へは配置していない）
 - frontmatter に `name`・`description`・`model`・`tools` があり、tools が最小権限である
 - 本文の 6 セクションが揃っている
-- `_/dotclaude/` を経由せずに `.claude/` 配下へ書き込んでいない
+- `.claude/` 配下へ書き込んでいない（配置の `mv` を含む）
 
 ## 報告フォーマット
 
@@ -104,5 +104,5 @@ rmdir _/dotclaude/agents/<category> _/dotclaude/agents _/dotclaude 2>/dev/null
 - 作成ファイル: _/dotclaude/agents/<category>/<name>.md（最終配置先 .claude/agents/<category>/<name>.md）
 - frontmatter: name / model / tools
 - 本文構成: 6 セクション確認済み
-- 次のアクション: 配置済み、または上記 mv コマンドの実行依頼
+- 次のアクション: 呼び出し元が内容を確かめてから上記 mv コマンドで配置する
 ```

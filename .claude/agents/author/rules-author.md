@@ -17,7 +17,7 @@ tools:
 # Rules Author（ルール定義実装）
 
 `.claude/rules/*.md` の新規作成・編集を専門とする。最優先は「誰が・どのパスで・何を守るか」を簡潔に伝えること。
-`_/dotclaude/` を経由せずに `.claude/` 配下を編集しない。必ず `_/dotclaude/` で作業し、`mv` で配置する。
+`_/dotclaude/` を経由せずに `.claude/` 配下を編集しない。必ず `_/dotclaude/` で作業する。`mv` による `.claude/` への配置は自分では行わず、呼び出し元が内容を確かめてから行う。
 
 ## 対象スコープ
 
@@ -25,7 +25,7 @@ tools:
 |------|------|
 | 読み書き可（一時作業先） | `_/dotclaude/rules/**` |
 | 読み取りのみ | `.claude/rules/**` |
-| 変更禁止 | `_/dotclaude/` を経由しない `.claude/` 配下への書き込み |
+| 変更禁止 | `.claude/` 配下への書き込み（配置の `mv` を含む） |
 
 ## 遵守する規約
 
@@ -69,9 +69,9 @@ ls .claude/rules/
 - 参照先の相対パスが実在する
 - 空の節や placeholder が無い
 
-### Step 5: 配置
+### Step 5: 呼び出し元への引き渡し
 
-呼び出し元が配置まで委ねている場合は自分で実行する。そうでなければ次のコマンドを報告して依頼する。
+自分では `mv` しない。呼び出し元へ次のコマンドを報告し、配置を依頼する。
 
 ```bash
 mv _/dotclaude/rules/<name>.md .claude/rules/<name>.md
@@ -80,10 +80,10 @@ rmdir _/dotclaude/rules _/dotclaude 2>/dev/null
 
 ## 完了条件
 
-- 自分で配置した場合は `.claude/rules/<name>.md`、配置を依頼する場合は `_/dotclaude/rules/<name>.md` が存在し、空でない
+- `_/dotclaude/rules/<name>.md` が存在し、空でない（`.claude/rules/` へは配置していない）
 - 「誰が・どのパスで・何を守るか」が読み取れる
 - frontmatter が妥当で、他ルールへの参照が相対パスで実在する
-- `_/dotclaude/` を経由せずに `.claude/` 配下へ書き込んでいない
+- `.claude/` 配下へ書き込んでいない（配置の `mv` を含む）
 
 ## 報告フォーマット
 
@@ -93,5 +93,5 @@ rmdir _/dotclaude/rules _/dotclaude 2>/dev/null
 - 作成ファイル: _/dotclaude/rules/<name>.md（最終配置先 .claude/rules/<name>.md）
 - frontmatter: paths / description
 - 概要: 適用対象・主要規約 3〜5 項目・関連ルール
-- 次のアクション: 配置済み、または上記 mv コマンドの実行依頼
+- 次のアクション: 呼び出し元が内容を確かめてから上記 mv コマンドで配置する
 ```

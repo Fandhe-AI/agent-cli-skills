@@ -18,6 +18,8 @@ description: >
 2. 全ファイルの作成・編集が完了したら、まとめて `mv` で `.claude/` に移動する
 3. 自分が作成したファイル・サブディレクトリのみ削除し、`_/dotclaude/` が空の場合のみ `rmdir` で削除する
 
+author 系 agent（agent-author・rules-author など）は 1 だけを行い、2 の `mv` コマンドを報告する。2・3 は呼び出し元（main、または create-agent などのスキル本体）が内容を確かめてから行う。
+
 ## パスの対応例
 
 | 最終配置先 | 一時作成先 |
