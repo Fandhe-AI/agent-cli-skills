@@ -37,7 +37,7 @@ skills/                               -- スキル本体（各ディレクトリ
     scripts/                          -- reassign-sub-issue.sh（closed 親下の残置 open issue 付け替え・孤児再配置。DELETE→POST を単一プロセスで冪等に実行し、書き込みの直前に WRITE_INTERVAL_SEC 秒待つ。cross-repository sub-issue は非対応で exit 2。孤児経路で本文に起票マーカーがあれば exit 12 で止まり --allow-creation-marker の承認でだけ続行）、reassign-lib.sh（Step 3/4 の呼び出し側共有ヘルパー。計画配列の存在・型検証と終了ステータス解釈。両フェンスが自己完結的に source する）、apply-owner-relabel.sh（Step 7.5 の承認済み owner:human 除去。前提の追記 → 読み直し → ラベル除去の順を 1 プロセスで守り、題名・本文は sha256 で承認に束縛・失敗時はラベルを残す・書き込みの前に WRITE_INTERVAL_SEC 秒待つ・依存の判定は同梱フィルタ）、update-root-body.sh（Step 8 のルート本文部分更新。マーカー間の管理ブロックのみ差し替え・既存本文は保持・マーカー無し本文は旧 Phase 表を details へ退避して移行・exit 4/5 で fail-closed）、human-blockers.sh・tree-lib.sh・declared-deps-filter.jq（Step 9 の人手の待ち行列の数え上げ。create-issue-tree の同名ファイルの写しで直接編集しない・読み取り専用）
   update-claude/
     assets/                           -- rules/context-budget.md（init-claude の正本の写し）
-    references/                       -- rules-update.md（Step 2-2・4-2 の詳細: context-budget.md の有無の診断と追加〔既存は上書きせず中身も比べない・dotclaude-via-temp 経由でも最終配置先を確かめる〕・code-comment-style.md の旧版判定）
+    references/                       -- rules-update.md（Step 2-2・4-2 の詳細: context-budget.md の有無の診断と追加〔dotclaude-via-temp 経由でも最終配置先を確かめる〕・旧雛形〔過去に配った雛形と sha256 が一致〕の承認後の差し替え〔それ以外の既存は上書きせず中身も比べない〕・code-comment-style.md の旧版判定）
   update-codex/
     assets/                           -- init-codex と同じ資産（hooks・codex・scripts/agents-md-block.sh）・scripts/codex-hooks-merge.sh（hooks.json のマージ）
   update-opencode/
@@ -85,7 +85,7 @@ dev/                                  -- 開発専用（配布物 skills/ の外
   sweep-main-red/
     tests/                            -- node:test 回帰テスト（gql-classify.jq の管理対象の判定〔上流 main-red-issue の目印の形〕・HEAD の push run による状態と判定不能、gql-scan.sh を偽 gh で実行〔値は変数渡し・不正値は gh 0 回・/bin/bash 3.2〕、api-budget.md の関数と sweep-sync-prs のバイト一致、SKILL_DIR フェンス）
   update-claude/
-    tests/                            -- node:test 回帰テスト（version-pin・context-budget-asset〔init-claude と同一のテスト〕）
+    tests/                            -- node:test 回帰テスト（version-pin・context-budget-asset〔init-claude と同一のテスト〕・context-budget-replace〔references/rules-update.md の診断と旧雛形の差し替えを一時ディレクトリで実行。fixtures/ の過去の雛形だけを承認後に差し替え、調整済み・symlink は上書きしない〕）
   update-codex/
     tests/                            -- node:test 回帰テスト（asset-sync・codex-hooks-merge・version-pin）
   update-docs/
