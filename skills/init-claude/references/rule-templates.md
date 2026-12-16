@@ -9,27 +9,48 @@ context（トークン）の消費を最小にする規約。`paths:` を付け�
 - 雛形はこのスキルの `assets/rules/context-budget.md`（SKILL.md と同じディレクトリの下）にある。
 - 他の rule と違い、対象リポの言語・構成に合わせて書き換えない。書き写し・要約・整形もしない。文が雛形と違うと、`update-claude` の追補や下流での比較で差分になる。
 - 対象リポの `.claude/rules/context-budget.md` へ `cp` でそのまま写し、`cmp` で一致を確かめる。一致しなければ生成を止めて報告する。
-- 対象リポに `dotclaude-via-temp` ルールがあれば、`DST` を `_/dotclaude/rules/context-budget.md` にして写し、`cmp` の後に `mv` で `.claude/rules/` へ移す。
+- 対象リポに `dotclaude-via-temp` ルールがあれば `VIA_TEMP='yes'` にする。`_/dotclaude/rules/` に写して `cmp` で確かめた後、`.claude/rules/` へ移す。最終配置先の `.claude/rules/context-budget.md` は、写す前と移す直前の両方で無いことを確かめ、あれば上書きせず止める。
 - 既に `.claude/rules/context-budget.md` があれば上書きしない（既存の `.claude/` の追補は `update-claude` で行う）。
 
 ```bash
 SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
-TARGET='<対象リポジトリのパス>'
-case "${SKILL_DIR}" in
-  /*) ;;
-  *) echo "エラー: SKILL_DIR が絶対パスでない。停止する" >&2; exit 1 ;;
-esac
+TARGET='<対象リポジトリの絶対パス>'
+VIA_TEMP='<対象リポに dotclaude-via-temp ルールがあれば yes、無ければ no>'
+for v in "${SKILL_DIR}" "${TARGET}"; do
+  case "${v}" in
+    /*) ;;
+    *) echo "エラー: 絶対パスでない（${v}）。停止する" >&2; exit 1 ;;
+  esac
+  case "${v}" in
+    *'<'*|*'>'*|*$'\n'*) echo "エラー: 未置換・改行を含むパスがある。停止する" >&2; exit 1 ;;
+  esac
+done
 SRC="${SKILL_DIR%/}/assets/rules/context-budget.md"
-DST="${TARGET}/.claude/rules/context-budget.md"
+FINAL="${TARGET%/}/.claude/rules/context-budget.md"
+case "${VIA_TEMP}" in
+  yes) DST="${TARGET%/}/_/dotclaude/rules/context-budget.md" ;;
+  no) DST="${FINAL}" ;;
+  *) echo "エラー: VIA_TEMP は yes か no。停止する" >&2; exit 1 ;;
+esac
 if [ ! -f "${SRC}" ]; then
   echo "エラー: 雛形 ${SRC} が無い。停止する" >&2; exit 1
 fi
-if [ -e "${DST}" ] || [ -L "${DST}" ]; then
-  echo "エラー: ${DST} が既にある。上書きせず停止する" >&2; exit 1
-fi
+for p in "${FINAL}" "${DST}"; do
+  if [ -e "${p}" ] || [ -L "${p}" ]; then
+    echo "エラー: ${p} が既にある。上書きせず停止する" >&2; exit 1
+  fi
+done
 mkdir -p "$(dirname "${DST}")" || exit 1
 cp "${SRC}" "${DST}" || exit 1
 cmp "${SRC}" "${DST}" || { echo "エラー: 写しが雛形と一致しない。停止する" >&2; exit 1; }
+if [ "${DST}" != "${FINAL}" ]; then
+  mkdir -p "$(dirname "${FINAL}")" || exit 1
+  if [ -e "${FINAL}" ] || [ -L "${FINAL}" ]; then
+    echo "エラー: ${FINAL} が既にある。上書きせず停止する（写しは ${DST} に残る）" >&2; exit 1
+  fi
+  mv -n "${DST}" "${FINAL}" || exit 1
+  cmp "${SRC}" "${FINAL}" || { echo "エラー: 移した後の内容が雛形と一致しない。停止する" >&2; exit 1; }
+fi
 ```
 
 Step 3-6 で CLAUDE.md の Rules 表を確定するとき、次の 1 行を入れる（列は対象リポの表に合わせる）。
