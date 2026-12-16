@@ -8,10 +8,6 @@ SKILL.md の Step 3「Current Skills の更新」から参照する。B2・B3 �
 
 - `.claude/` が無く `.agents/skills/` だけにスキルがあるリポジトリ（Codex / OpenCode だけを使う構成）でも、`skills/` が無ければ SKILL.md の Step 3 系統 A の列挙コマンドが `.agents/skills/` を列挙するため、系統 A で数える（数え漏れない）。系統 B の `WARN: .claude/skills/<name> から実体へ到達できない` はこの構成では想定内で、同じスキルは系統 A で計上済みのため B2・B3 の節には載せない
 
-SKILL.md の Step 3 系統 A から移した原文:
-
-- `.claude/` が無く `.agents/skills/` だけにスキルがあるリポジトリでも、`skills/` が無ければ上のコマンドが `.agents/skills/` を列挙するため系統 A で数える。この構成の系統 B の `WARN:`（`.claude/skills/<name>` から実体へ到達できない）は想定内で、B2・B3 の節には載せない（詳細は `references/skill-classification.md` の「系統 A と `.agents/skills/` だけのリポジトリ」）。
-
 ## 系統 B の列挙と 3 分類
 
 **系統 B: `.claude/skills/` / `.agents/skills/` 配下のスキルの全列挙（列挙対象。カウントの扱いは内訳による）**
@@ -227,10 +223,6 @@ extract_b3   # 参照スキルの掲載一覧
 数値例（実測スナップショット）は [measurement-example.md](measurement-example.md)
 （本ファイルと同じディレクトリ配下。上流リポジトリ `agent-cli-skills` 専用の値であり、
 他リポジトリでの期待値ではない）を参照。
-
-SKILL.md の Step 3 系統 B から移した原文:
-
-- 件数整合式（`B1 + B2 + B3 + B4 = B（-L 付き全列挙）`。B4 は名前集合の差分で求める）が成立しないときは、抽出コマンドかカウント方法に誤りがある。B4 が 1 件以上出たときは `WARN:` の内容に従って手動で構成を確認する（update-docs 自身は構成を変更しない）。式の詳細と実測例は `references/skill-classification.md` と `references/measurement-example.md`。
 
 ## 注意事項（系統 B の判定）
 

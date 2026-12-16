@@ -69,7 +69,7 @@ fi
 | `error-usage`（終了コード 1） | なし | 引数の誤り。書かずに報告して止める |
 | `error-root`・`error-no-claude`（終了コード 2） | なし | ルートか `CLAUDE.md` が無い。書かずに報告して止める |
 | `error-symlink`・`error-name`（終了コード 3） | なし | 書く先の実体がリポジトリの外・壊れたリンク・改行を含む名前・`CLAUDE.md` と `AGENTS.md` が同じファイル・`docs/repo-structure` がリポジトリ内のディレクトリへ辿れないリンク（壊れたリンク・ファイルへのリンク）・docs 側のファイルが `AGENTS.md` か `CLAUDE.md` と同じファイル（symlink・ハードリンク）。書かずに報告して止める。構成の修正はユーザーに任せる |
-| `error-git`（終了コード 4） | なし | `BASE_COMMIT..HEAD` の差分を取れない。書かずに報告して止める |
+| `error-git`・`error-list`（終了コード 4） | なし | 外部コマンドの失敗。`error-git` は `BASE_COMMIT..HEAD` の差分を取れない、`error-list` は `docs/repo-structure/` の列挙（`find`・`sort -z`）・変更のあったディレクトリの整列（`sort`）・一時ディレクトリの作成（`mktemp`）が失敗した（空の一覧のまま成功にしない）。書かずに報告して止める |
 
 ## `details`・`split` のときの更新の仕方
 

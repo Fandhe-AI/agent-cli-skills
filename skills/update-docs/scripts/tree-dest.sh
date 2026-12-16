@@ -4,15 +4,14 @@
 # 呼び出し元: update-docs の references/tree-details.md（SKILL.md Step 3・Step 5。更新対象が claude のときだけ）。
 # 役割: 読み取り専用。docs/repo-structure/（split）・docs/repo-structure-details.md（details）の「ある方」を返す
 #       （両方あれば split を優先し stderr に警告）。--base を渡すと変更のあったトップレベルのディレクトリごとに
-#       書く先を返す。書き込み先がリポジトリの外へ逃げる構成（symlink）や、docs 側が AGENTS.md・CLAUDE.md と
-#       同じファイルの構成では書かせずに止める。
+#       書く先を返す。書き込み先がリポジトリの外・AGENTS.md や CLAUDE.md と同じファイルなら書かせずに止める。
 # 使い方: tree-dest.sh --root <リポジトリのルート> [--base <40 桁の小文字 16 進>]
 # stdout（この順。エラー時は最終行だけ）:
 #   UPDATE_DOCS_TREE_FILE <ルート相対パス>   details・split のとき、詳細を書く既存ファイル（split は *.md を名前順）
 #   UPDATE_DOCS_TREE_MAP <dir> <CLAUDE.md|ルート相対パス|skip|ask>   --base のとき、変更のあったトップレベルのディレクトリごと
 #   UPDATE_DOCS_CLAUDE_BYTES <n>   CLAUDE.md のバイト数（20000 を超えると stderr に警告。終了コードは変えない）
-#   UPDATE_DOCS_TREE_DEST <claude|details|split|error-usage|error-root|error-no-claude|error-symlink|error-name|error-git>
-# 終了コード: 0 判定できた / 1 使い方の誤り / 2 ルートか CLAUDE.md が無い / 3 書き込み先が危ない / 4 git の失敗
+#   UPDATE_DOCS_TREE_DEST <claude|details|split|error-usage|error-root|error-no-claude|error-symlink|error-name|error-git|error-list>
+# 終了コード: 0 判定できた / 1 使い方の誤り / 2 ルートか CLAUDE.md が無い / 3 書き込み先が危ない / 4 外部コマンドの失敗
 # 単体実行専用（source しない）。bash 3.2 と BSD/GNU の POSIX ツールだけで動く。
 set -euo pipefail
 
@@ -48,6 +47,15 @@ if [[ -n "${BASE}" && ! "${BASE}" =~ ^[0-9a-f]{40}$ ]]; then
   fail 1 error-usage "--base は 40 桁の小文字 16 進だけを受け付ける"
 fi
 [[ -d "${ROOT}" ]] || fail 2 error-root "--root がディレクトリではない"
+
+# 一時ファイルは 1 つのディレクトリに置き、終了時にまとめて消す。
+TMPD=""
+cleanup() { if [[ -n "${TMPD}" ]]; then rm -rf -- "${TMPD}"; fi; }
+trap cleanup EXIT
+make_tmpd() {
+  [[ -n "${TMPD}" ]] && return 0
+  TMPD=$(mktemp -d "${TMPDIR:-/tmp}/tree-dest.XXXXXX") || fail 4 error-list "一時ディレクトリを作れない"
+}
 ROOT_PHYS=$(cd -P -- "${ROOT}" && pwd -P) || fail 2 error-root "--root の物理パスを解決できない"
 
 # symlink を最後まで辿った物理パスを出す。辿れない（壊れている・ループ・通常ファイルでない）ときは非 0。
@@ -116,6 +124,12 @@ if [[ -d "${ROOT}/${SPLIT_REL}" || -L "${ROOT}/${SPLIT_REL}" ]]; then
   if [[ -e "${ROOT}/${DETAILS_REL}" || -L "${ROOT}/${DETAILS_REL}" ]]; then
     echo "警告: ${SPLIT_REL}/ と ${DETAILS_REL} の両方がある。${SPLIT_REL}/ を優先し、${DETAILS_REL} は書き換えない" >&2
   fi
+  # find と sort の失敗を握りつぶさないため、プロセス置換を使わず段ごとに終了コードを確かめる
+  make_tmpd
+  find "${ROOT}/${SPLIT_REL}/" -mindepth 1 -maxdepth 1 -name '*.md' ! -type d -print0 >"${TMPD}/found" \
+    || fail 4 error-list "${SPLIT_REL}/ の列挙（find）が失敗した。書く先を決められないため止める"
+  LC_ALL=C sort -z <"${TMPD}/found" >"${TMPD}/sorted" \
+    || fail 4 error-list "${SPLIT_REL}/ の整列（sort -z）が失敗した。書く先を決められないため止める"
   while IFS= read -r -d '' f; do
     name="${f##*/}"
     case "${name}" in
@@ -123,7 +137,7 @@ if [[ -d "${ROOT}/${SPLIT_REL}" || -L "${ROOT}/${SPLIT_REL}" ]]; then
     esac
     check_doc "${SPLIT_REL}/${name}"
     FILES+=("${SPLIT_REL}/${name}")
-  done < <(find "${ROOT}/${SPLIT_REL}/" -mindepth 1 -maxdepth 1 -name '*.md' ! -type d -print0 | LC_ALL=C sort -z)
+  done <"${TMPD}/sorted"
 elif [[ -e "${ROOT}/${DETAILS_REL}" || -L "${ROOT}/${DETAILS_REL}" ]]; then
   check_doc "${DETAILS_REL}"
   DEST=details
@@ -140,8 +154,8 @@ has_file() {
   return 1
 }
 if [[ -n "${BASE}" && "${DEST}" != claude ]]; then
-  TMP=$(mktemp "${TMPDIR:-/tmp}/tree-dest.XXXXXX") || fail 4 error-git "一時ファイルを作れない"
-  trap 'rm -f "${TMP}"' EXIT
+  make_tmpd
+  TMP="${TMPD}/diff"
   # --no-renames: 移動を削除と追加に分け、移動元と移動先の両方のディレクトリを対象にする
   git -C "${ROOT}" diff --no-renames --name-only -z "${BASE}..HEAD" >"${TMP}" \
     || fail 4 error-git "git diff ${BASE}..HEAD が失敗した（BASE_COMMIT を確かめる）"
@@ -155,7 +169,10 @@ if [[ -n "${BASE}" && "${DEST}" != claude ]]; then
     fi
     TOPS+=("${top}")
   done <"${TMP}"
-  for top in $(printf '%s\n' ${TOPS[@]+"${TOPS[@]}"} | LC_ALL=C sort -u); do
+  # TOPS は英数字と . _ - だけなので、未引用の展開で割っても名前は崩れない
+  sorted_tops=$(printf '%s\n' ${TOPS[@]+"${TOPS[@]}"} | LC_ALL=C sort -u) \
+    || fail 4 error-list "変更のあったディレクトリの整列（sort）が失敗した。書く先を決められないため止める"
+  for top in ${sorted_tops}; do
     case "${top}" in
       .claude|.agents|.codex|.opencode)
         MAPS+=("${top} CLAUDE.md")

@@ -10,7 +10,7 @@ import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { canonicalPrefix, fillSkillDir, makeSkillDir, plantDecoys, safeTmpBase } from './lib/skill-dir.mjs'
@@ -98,6 +98,22 @@ function gitRepo(root, changed) {
   git('add', '-A')
   git('commit', '-q', '-m', 'second')
   return first
+}
+
+// 偽のコマンド（終了コード 2 で何も出さない）を置いたディレクトリを PATH の先頭にした環境を返す。
+// TMPDIR も専用の空ディレクトリにし、一時ファイルが残らないことを確かめられるようにする。
+function fakeEnv(names) {
+  const parent = mkdtempSync(join(safeTmpBase(), 'update-docs-tree-fake-'))
+  parents.push(parent)
+  const bin = join(parent, 'bin')
+  const tmp = join(parent, 'tmp')
+  mkdirSync(bin)
+  mkdirSync(tmp)
+  for (const n of names) {
+    writeFileSync(join(bin, n), '#!/bin/sh\nexit 2\n')
+    chmodSync(join(bin, n), 0o755)
+  }
+  return { env: { ...GIT_ENV, PATH: `${bin}:${process.env.PATH}`, TMPDIR: tmp }, tmp }
 }
 
 describe('tree-dest.sh: 移動先の判定', () => {
@@ -393,6 +409,60 @@ describe('tree-dest.sh: 止める条件', () => {
         assert.equal(r.status, 3, `${name}: ${r.stdout}${r.stderr}`)
         assert.deepEqual(lines(r), ['UPDATE_DOCS_TREE_DEST error-symlink'], name)
       }
+    })
+
+    it(`[${bash}] split のファイル名に空白・* ・[ を含んでも 1 行が割れず、glob 展開されず、has_file も正しく照合する`, () => {
+      const root = makeRoot()
+      for (const n of ['a b.md', '*.md', '[x].md', 'x.md', 'skills.md']) put(root, `docs/repo-structure/${n}`)
+      const base = gitRepo(root, ['skills/a/SKILL.md', 'x/y.txt', 'newdir/z.txt'])
+      // 作業ディレクトリを split のディレクトリにし、未引用の展開があれば *.md・[x].md が実ファイルへ展開されるようにする
+      const r = spawnSync(bash, [SCRIPT, '--root', root, '--base', base], { cwd: join(root, 'docs/repo-structure'), encoding: 'utf8', env: GIT_ENV })
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(lines(r), [
+        'UPDATE_DOCS_TREE_FILE docs/repo-structure/*.md',
+        'UPDATE_DOCS_TREE_FILE docs/repo-structure/[x].md',
+        'UPDATE_DOCS_TREE_FILE docs/repo-structure/a b.md',
+        'UPDATE_DOCS_TREE_FILE docs/repo-structure/skills.md',
+        'UPDATE_DOCS_TREE_FILE docs/repo-structure/x.md',
+        'UPDATE_DOCS_TREE_MAP newdir ask',
+        'UPDATE_DOCS_TREE_MAP skills docs/repo-structure/skills.md',
+        'UPDATE_DOCS_TREE_MAP x docs/repo-structure/x.md',
+        'UPDATE_DOCS_CLAUDE_BYTES 12',
+        'UPDATE_DOCS_TREE_DEST split',
+      ])
+    })
+
+    it(`[${bash}] split の列挙で find・sort が失敗したら error-list（4）で止め、空の一覧で成功しない。一時ファイルを残さない`, () => {
+      for (const cmd of ['find', 'sort']) {
+        const root = makeRoot()
+        put(root, 'docs/repo-structure/skills.md')
+        const { env, tmp } = fakeEnv([cmd])
+        const r = spawnSync(bash, [SCRIPT, '--root', root], { encoding: 'utf8', env })
+        assert.equal(r.status, 4, `${cmd}: ${r.stdout}${r.stderr}`)
+        assert.deepEqual(lines(r), ['UPDATE_DOCS_TREE_DEST error-list'], cmd)
+        assert.deepEqual(readdirSync(tmp), [], `${cmd}: 一時ファイルが残った`)
+      }
+    })
+
+    it(`[${bash}] --base のディレクトリの整列で sort が失敗したら error-list（4）で止め、MAP を出さずに成功しない`, () => {
+      const root = makeRoot()
+      put(root, 'docs/repo-structure-details.md')
+      const base = gitRepo(root, ['skills/a/SKILL.md'])
+      const { env, tmp } = fakeEnv(['sort'])
+      const r = spawnSync(bash, [SCRIPT, '--root', root, '--base', base], { encoding: 'utf8', env })
+      assert.equal(r.status, 4, `${r.stdout}${r.stderr}`)
+      assert.deepEqual(lines(r), ['UPDATE_DOCS_TREE_DEST error-list'])
+      assert.deepEqual(readdirSync(tmp), [], '一時ファイルが残った')
+    })
+
+    it(`[${bash}] 成功したときも一時ファイルを残さない`, () => {
+      const root = makeRoot()
+      put(root, 'docs/repo-structure/skills.md')
+      const base = gitRepo(root, ['skills/a/SKILL.md'])
+      const { env, tmp } = fakeEnv([])
+      const r = spawnSync(bash, [SCRIPT, '--root', root, '--base', base], { encoding: 'utf8', env })
+      assert.equal(r.status, 0, r.stderr)
+      assert.deepEqual(readdirSync(tmp), [])
     })
 
     it(`[${bash}] リポジトリ内を指すリンクは受け付ける`, () => {
