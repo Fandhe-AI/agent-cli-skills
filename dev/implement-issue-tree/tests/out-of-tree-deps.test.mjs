@@ -678,7 +678,7 @@ test('振る舞い: branch が別 issue の命名・state-unverified の項目�
 
 test('駆動部: 未着手（notStarted）の blocked 記録も prClearPatch で保存済み pr の保持を判定する（Codex P1）', () => {
   // Issue #585: 1 件ずつの updateState ではなく blockedStateBatch へ溜めて一括で書く（patch の中身は同一）。
-  assert.match(driverPart, /blockedStateBatch\.push\(\{ number: n, patch: \{ status: 'blocked', note: notStartedNote, \.\.\.prClearPatch\(n\) \} \}\)/)
+  assert.match(driverPart, /blockedStateBatch\.push\(\{ number: n, patch: \{ status: 'blocked', note: notStartedNote, \.\.\.prClearPatch\(n\) \}, reason: stopReasons\(stopFacts\(n\)\)\.join\('\+'\) \}\)/)
   assert.doesNotMatch(driverPart, /updateState\(n, \{ status: 'blocked'/)
   assert.doesNotMatch(driverPart, /note: notStartedNote, pr: 0/)
 })

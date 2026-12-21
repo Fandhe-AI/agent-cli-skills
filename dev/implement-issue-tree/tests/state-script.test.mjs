@@ -7,7 +7,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -299,3 +299,133 @@ exec '${realCmp}' "$@"
     assert.deepEqual(sb.leftovers(), [])
   })
 }
+
+// ---- (3) 判断ログ・契約（Issue #1318）----
+const LOG_NAME = '1.log.jsonl'
+const stray = (sb) => sb.leftovers().filter((n) => n !== LOG_NAME)
+const logLines = (sb) => {
+  const p = join(sb.root, '_', 'issue-trees', LOG_NAME)
+  return existsSync(p) ? readFileSync(p, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []
+}
+const withoutUpdatedAt = ({ updatedAt: _u, ...rest }) => rest
+const OKLOG = { event: 'status', status: 'blocked', pr: 101, reason: 'fix-budget-exhausted' }
+const CONTRACT = { version: 1, parent: 1, done: 'mergeable', allowed: ['worktree'], args: { parallel: 3, skipLabels: ['owner:human'] } }
+
+for (const bash of BASHES) {
+  test(`[${bash}] merge + log: 状態は log なしと同一で、numbers の数だけ許可キーの行が追記される`, { skip: !jq }, () => {
+    const withLog = sandbox()
+    const without = sandbox()
+    const patch = { status: 'blocked', pr: 101, note: 'n' }
+    assert.deepEqual(lastResult(withLog.run(bash, ['merge'], G([{ numbers: [10, 11], patch, log: OKLOG }]))), { ok: true })
+    assert.deepEqual(lastResult(without.run(bash, ['merge'], G([{ numbers: [10, 11], patch }]))), { ok: true })
+    assert.deepEqual(withoutUpdatedAt(withLog.read()), withoutUpdatedAt(without.read()))
+    const lines = logLines(withLog)
+    assert.equal(lines.length, 2)
+    lines.forEach((l, i) => {
+      assert.match(l.ts, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/)
+      assert.deepEqual({ ...l, ts: undefined }, { ts: undefined, event: 'status', issue: [10, 11][i], status: 'blocked', pr: 101, reason: 'fix-budget-exhausted' })
+    })
+    assert.deepEqual(logLines(without), [])
+    assert.deepEqual(stray(withLog), [])
+  })
+
+  test(`[${bash}] merge + log: 未知キー・自由文・制御文字・65 文字超・負の pr の log は行にせず、状態は更新して ok:true を返す`, { skip: !jq }, () => {
+    const sb = sandbox()
+    const bad = [
+      { ...OKLOG, extra: 'x' },
+      { ...OKLOG, note: 'secret' },
+      { ...OKLOG, reason: '日本語 の 理由' },
+      { ...OKLOG, reason: 'has space' },
+      { ...OKLOG, reason: 'a\nb' },
+      { ...OKLOG, reason: 'x'.repeat(65) },
+      { ...OKLOG, status: 'bad\u0001' },
+      { ...OKLOG, event: '1abc' },
+      { ...OKLOG, pr: -1 },
+      { ...OKLOG, pr: 1.5 },
+      { ...OKLOG, pr: '7' },
+      { ...OKLOG, pr: 1e15 },
+      { event: 'status' },
+      'string',
+      [],
+      null,
+    ]
+    for (const log of bad) {
+      assert.deepEqual(lastResult(sb.run(bash, ['merge'], G([{ numbers: [10], patch: { status: 'blocked' }, log }]))), { ok: true }, G(log))
+    }
+    assert.equal(sb.read().items['10'].status, 'blocked')
+    assert.deepEqual(logLines(sb), [])
+    // 64 文字ちょうどと camelCase・+ 連結は通る
+    assert.deepEqual(lastResult(sb.run(bash, ['merge'], G([{ numbers: [10], patch: {}, log: { event: 'status', status: 'baseRed', reason: `a${'b'.repeat(63)}` } }, { numbers: [10], patch: {}, log: { event: 'status', status: 'blocked', reason: 'halt+budget' } }]))), { ok: true })
+    assert.equal(logLines(sb).length, 2)
+    assert.deepEqual(stray(sb), [])
+  })
+
+  test(`[${bash}] merge + log: ログのパスがディレクトリ・symlink のとき追記せず ok:true を返し、symlink 先を変えない`, { skip: !jq }, () => {
+    const dirSb = sandbox()
+    mkdirSync(join(dirSb.root, '_', 'issue-trees', LOG_NAME))
+    assert.deepEqual(lastResult(dirSb.run(bash, ['merge'], G([{ numbers: [10], patch: { status: 'blocked' }, log: OKLOG }]))), { ok: true })
+    assert.equal(dirSb.read().items['10'].status, 'blocked')
+    const linkSb = sandbox()
+    const target = join(linkSb.root, 'target.txt')
+    writeFileSync(target, 'keep\n')
+    symlinkSync(target, join(linkSb.root, '_', 'issue-trees', LOG_NAME))
+    assert.deepEqual(lastResult(linkSb.run(bash, ['merge'], G([{ numbers: [10], patch: { status: 'blocked' }, log: OKLOG }]))), { ok: true })
+    assert.equal(readFileSync(target, 'utf8'), 'keep\n')
+    assert.equal(linkSb.read().items['10'].status, 'blocked')
+  })
+
+  test(`[${bash}] merge + log: 状態の書き換えが失敗するとき（.items が非オブジェクト）はログを書かない`, { skip: !jq }, () => {
+    const sb = sandbox({ parent: 1, items: [] })
+    assert.deepEqual(lastResult(sb.run(bash, ['merge'], G([{ numbers: [10], patch: { status: 'blocked' }, log: OKLOG }]))), { ok: false, reason: 'rewrite-failed' })
+    assert.deepEqual(logLines(sb), [])
+    assert.deepEqual(stray(sb), [])
+  })
+
+  test(`[${bash}] init: 配列形は従来どおり（契約なし・ログなし）。オブジェクト形と有効な contract は .contract・recordedAt と run-start 行を作る`, { skip: !jq }, () => {
+    const arr = sandbox({ parent: 1, items: {} })
+    assert.deepEqual(lastResult(arr.run(bash, ['init'], G([{ number: 5, type: 'implement' }]))), { ok: true })
+    assert.equal('contract' in arr.read(), false)
+    assert.deepEqual(logLines(arr), [])
+    const obj = sandbox({ parent: 1, items: {} })
+    assert.deepEqual(lastResult(obj.run(bash, ['init'], G({ entries: [{ number: 5, type: 'implement' }, { number: 6, type: 'verify-close' }], contract: CONTRACT }))), { ok: true })
+    const st = obj.read()
+    assert.deepEqual(Object.keys(st.items), ['5', '6'])
+    assert.match(st.contract.recordedAt, /^\d{4}-\d\d-\d\dT/)
+    assert.deepEqual({ ...st.contract, recordedAt: undefined }, { ...CONTRACT, recordedAt: undefined })
+    const lines = logLines(obj)
+    assert.equal(lines.length, 1)
+    assert.equal(lines[0].event, 'run-start')
+    assert.deepEqual(lines[0].contract, CONTRACT)
+    assert.deepEqual(stray(obj), [])
+  })
+
+  test(`[${bash}] init: 不正な contract（8192 B 超・制御文字・深いネスト・長い文字列・配列超過・非オブジェクト）は捨てて init 本体は成功し、前のランの contract も残さない`, { skip: !jq }, () => {
+    const badContracts = [
+      { ...CONTRACT, big: Array.from({ length: 100 }, () => 'x'.repeat(100)) },
+      { ...CONTRACT, ctl: 'a\u0001b' },
+      { ...CONTRACT, deep: { a: { b: { c: 1 } } } },
+      { ...CONTRACT, long: 'x'.repeat(201) },
+      { ...CONTRACT, many: Array.from({ length: 101 }, () => 1) },
+      'text',
+      [],
+    ]
+    for (const contract of badContracts) {
+      const sb = sandbox({ parent: 1, items: {}, contract: { stale: true } })
+      assert.deepEqual(lastResult(sb.run(bash, ['init'], G({ entries: [{ number: 5, type: 'implement' }], contract }))), { ok: true }, G(contract).slice(0, 80))
+      const st = sb.read()
+      assert.equal(st.items['5'].status, 'pending')
+      assert.equal('contract' in st, false)
+      assert.deepEqual(logLines(sb), [])
+      assert.deepEqual(stray(sb), [])
+    }
+  })
+}
+
+test('lib: st_valid_entries はオブジェクト形（entries の形が正しいときだけ）を受理し、contract の型は問わない', { skip: !jq }, () => {
+  const ok = [G({ entries: [{ number: 1, type: 'implement' }], contract: {} }), G({ entries: [{ number: 1, type: 'implement' }], contract: 'x' }), G({ entries: [{ number: 1, type: 'implement' }] })]
+  const ng = [G({ entries: [], contract: {} }), G({ contract: {} }), G({ entries: [{ number: 0, type: 'implement' }] }), G({ entries: 'x' })]
+  const rows = [...ok, ...ng].map((a) => ['st_valid_entries', a])
+  for (const res of table(rows)) {
+    res.forEach(([rc], i) => assert.equal(rc, i < ok.length ? 0 : 1, rows[i][1]))
+  }
+})

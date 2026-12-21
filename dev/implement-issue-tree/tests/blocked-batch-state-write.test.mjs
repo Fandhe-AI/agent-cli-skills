@@ -200,7 +200,8 @@ test('writeBlockedStateBatch: 同一 patch は numbers へ束ね、PR を持つ�
   const keep = { status: 'blocked', note: 'unverified' } // prClearPatch が {} のとき pr キーを書かない
   await writeBlockedStateBatch([...entriesOf(1, 3, BLOCKED), { number: 9, patch: keep }], {})
   const groups = JSON.parse(calls[0].prompt.split('\n').find((l) => l.startsWith('[{"numbers"')))
-  assert.deepEqual(groups, [{ numbers: [1, 2, 3], patch: BLOCKED }, { numbers: [9], patch: keep }])
+  const logOf = (patch) => ({ event: 'status', status: 'blocked', ...('pr' in patch ? { pr: patch.pr } : {}) })
+  assert.deepEqual(groups, [{ numbers: [1, 2, 3], patch: BLOCKED, log: logOf(BLOCKED) }, { numbers: [9], patch: keep, log: logOf(keep) }])
   assert.equal('pr' in groups[1].patch, false, '保存済み pr を消さない')
 })
 
@@ -253,7 +254,14 @@ test('writeBlockedStateBatch: 同じ番号は最後の patch を採用する（�
   const r = await writeBlockedStateBatch([{ number: 4, patch: { ...BLOCKED, note: 'a' } }, { number: 4, patch: { ...BLOCKED, note: 'b' } }], {})
   assert.equal(r.requested, 1)
   const groups = JSON.parse(calls[0].prompt.split('\n').find((l) => l.startsWith('[{"numbers"')))
-  assert.deepEqual(groups, [{ numbers: [4], patch: { ...BLOCKED, note: 'b' } }])
+  assert.deepEqual(groups, [{ numbers: [4], patch: { ...BLOCKED, note: 'b' }, log: { event: 'status', status: 'blocked', pr: 0 } }])
+})
+
+test('writeBlockedStateBatch: patch が同じでも reason が違えば別の group になり、各 group の log に reason が載る', async () => {
+  const { calls } = installAgentStub(() => ({ ok: true }))
+  await writeBlockedStateBatch([{ number: 1, patch: BLOCKED, reason: 'dep' }, { number: 2, patch: BLOCKED, reason: 'halt+budget' }, { number: 3, patch: BLOCKED, reason: 'dep' }, { number: 4, patch: BLOCKED, reason: '自由 文' }], {})
+  const groups = JSON.parse(calls[0].prompt.split('\n').find((l) => l.startsWith('[{"numbers"')))
+  assert.deepEqual(groups.map((g) => [g.numbers, g.log.reason]), [[[1, 3], 'dep'], [[2], 'halt+budget'], [[4], undefined]])
 })
 
 // ---------------------------------------------------------------------------

@@ -3803,6 +3803,50 @@ const b=Object.fromEntries(['status','pr','strandedKind'].filter((k)=>Zp(a??{},k
 if(Object.keys(b).length>0)az.set(n,{ ...(az.get(n)??{}), ...b})
 }
 
+
+const Lm='^[A-Za-z][A-Za-z0-9+-]{0,63}$'
+const UI=new RegExp(Lm)
+
+function QQ(a,b,c){
+if(!we(b?.status)|| !UI.test(b.status))return null
+const d=we(c)&&UI.test(c)?c:zO.includes(b.strandedKind)?b.strandedKind:''
+const e=M1(b.pr)&&b.pr>=0&&b.pr<1e15?b.pr:undefined
+return{event:'status',issue:a,status:b.status, ...(e!==undefined?{pr:e}:{}), ...(d?{reason:d}:{})}
+}
+
+const Lp=(n,a,b)=>{
+const e=QQ(n,a,b)
+return e?Object.fromEntries(Object.entries(e).filter(([k])=>k!=='issue')):undefined
+}
+const Bs=['halt','rate','latch','baseRed','dep','gate','budget','fix-budget']
+const Er=(v,n)=>String(v).slice(0,n)
+
+function PY(c){
+const a=c.autoMerge===true
+return{
+version:1,
+parent:c.parent,
+baseBranch:Er(c.baseBranch,100),
+goal:'implement-open-descendants',
+done:a?'merged':'mergeable',
+allowed:['worktree','push-feature-branch','pr-create','thread-reply-resolve','issue-close', ...(a?['squash-merge']:[])],
+forbidden:['ruleset-change','repo-settings-change','no-verify','main-worktree-head-change'],
+stops:[...Bs, ...(Pv(c.skipLabels).length>0?['skip-label']:[]), ...(c.phaseGate===true?['phase-gate']:[]), ...(c.optinTests===true?['optin-latch']:[])],
+args:{
+parallel:c.parallel,
+autoMergeRequested:c.autoMergeRequested===true,
+autoMerge:a,
+phaseGate:c.phaseGate===true,
+skipLabels:Pv(c.skipLabels).slice(0,10).map((l)=>Er(l,50)),
+notifyBlocked:c.notifyBlocked===true,
+agentCallLimit:c.agentCallLimit,
+maxFixes:c.maxFixes,
+externalChecks:Pv(c.externalChecks).slice(0,15).map((x)=>Er(x,100)),
+},
+}
+}
+
+
 function Ox(a,b,c,d,e,f=new Map(),g=new Map()){
 const h=[]
 for(const n of a){
@@ -3867,10 +3911,11 @@ const o=Boolean(f||k)
 if(f&&l==='discard')kX.add(f)
 
 const p=l==='discard'&&Boolean(f)&&h&&g===''
-const q=Mc(p?Object.fromEntries(Object.entries(b).filter(([k])=>k!=='worktree')):b)
+const q=Lp(a,b,c.reason)
+const r=Mc(p?Object.fromEntries(Object.entries(b).filter(([k])=>k!=='worktree')):b)
 
 
-const r=o
+const s=o
 ?(f&&h?'':T6('worktree-remove.sh',po(l,f,k,'',m,n),'line:WORKTREE_REMOVE_RESULT'))+[
 `worktree / branch 掃除タスク（状態ファイルの JSON マージは別エージェントが実施済み）。`,
 BO,
@@ -3899,8 +3944,8 @@ Wc('merge','',JSON.stringify([{numbers:[a],patch:{worktree:''}}]),'STATE_EOF'),
 :''
 
 
-const s=(r)=>typeof r?.ok==='boolean'
-const t=await GP(async()=>{
+const t=(r)=>typeof r?.ok==='boolean'
+const u=await GP(async()=>{
 try{
 
 const{result:b,outputMissing:c}=await j3(
@@ -3908,10 +3953,10 @@ KZ(
 '状態ファイル更新タスク（JSON マージのみ。worktree / branch の削除は行わない）。',
 'merge',
 '',
-JSON.stringify([{numbers:[a],patch:q}]),
+JSON.stringify([{numbers:[a],patch:r, ...(q?{log:q}:{})}]),
 `state:${a}`,
 ),
-{label:`state:update:#${a}`,schema:cC,isValid:s},
+{label:`state:update:#${a}`,schema:cC,isValid:t},
 )
 const d=b?.ok===true
 if(c){
@@ -3924,12 +3969,12 @@ let e=true
 let f=false
 let g=false
 let h=''
-if(r&& !d){
+if(s&& !d){
 e=false
 g=true
 log(`⚠️ #${a}: 状態ファイル更新に失敗したため worktree / branch の掃除をスキップした`)
-}else if(r){
-const{result:b,outputMissing:c}=await j3(r,{
+}else if(s){
+const{result:b,outputMissing:c}=await j3(s,{
 label:`state:cleanup:#${a}`,
 schema:Iq,
 isValid:QR,
@@ -3956,27 +4001,27 @@ log(`⚠️ #${a}: 状態ファイル更新キュー内で想定外の例外が�
 return{mergeOk:false,cleanupOk:false,cleanupRetained:true,branchSha:'',outputMissing:true}
 }
 })
-if(t?.mergeOk===true)Hr(a,b)
+if(u?.mergeOk===true)Hr(a,b)
 
-const u=t?.cleanupOk===true&&t?.cleanupRetained===false
-if(f&&u)hD.add(f)
+const v=u?.cleanupOk===true&&u?.cleanupRetained===false
+if(f&&v)hD.add(f)
 
 if(we(c.replacementWorktree)){
-je(a,f,c.replacementWorktree,f!==''&&t?.cleanupRetained===false,f!==''&&u)
-}else if(f&&t?.cleanupRetained!==false){
+je(a,f,c.replacementWorktree,f!==''&&u?.cleanupRetained===false,f!==''&&v)
+}else if(f&&u?.cleanupRetained!==false){
 kb(a,f)
 }
 
-if(f&&(l!=='discard'||u))kX.delete(f)
+if(f&&(l!=='discard'||v))kX.delete(f)
 
 return{
-ok:t?.mergeOk===true&&t?.cleanupOk===true,
-mergeOk:t?.mergeOk===true,
-cleanupOk:t?.cleanupOk===true,
+ok:u?.mergeOk===true&&u?.cleanupOk===true,
+mergeOk:u?.mergeOk===true,
+cleanupOk:u?.cleanupOk===true,
 
-retained:t?.cleanupRetained!==false,
-branchSha:we(t?.branchSha)?t.branchSha:'',
-outputMissing:t?.outputMissing===true,
+retained:u?.cleanupRetained!==false,
+branchSha:we(u?.branchSha)?u.branchSha:'',
+outputMissing:u?.outputMissing===true,
 }
 }
 
@@ -4317,21 +4362,21 @@ return''
 
 
 const aG={
-'measure-residual-bytes.sh':'0bcfbbe0ba14d9ad84d87b04a47b6496751a9469b04a94ed79cde74522b66fd6',
-'measure-free-disk.sh':'fc0ea935d83484dc40fc93b3dca618b07aa49a3c36c213b8b0bcdcfc6211c73c',
-'measure-rate-limit.sh':'fcb19d01c50b79d2b9775b3b8c6cca2da52225f0124151142639854fcf10205e',
-'observe-pr.sh':'259c3040351c98727a773407cd02c49849ee1eaf46f199c0ce093ea766263279',
-'base-merge.sh':'ce610496189ec9cd36bc2c9065b1cdf05691194b40416bf2c5ab67cd60c3b1b8',
-'pr-push.sh':'14cfa1ee51256b128f90368f2af75ced87b40df7a9b62e6aec825d776372f2c7',
-'reply-resolve.sh':'d264d2613d83e7a66cf0d2df197c3c0ffc0d3e58ae733693c961dc0a9d21bc40',
-'state.sh':'4a1b4dab1d2104b0a02f2661836888b0155597bdd0d2fd40da870f387388f969',
-'merge-gate.sh':'fb62183119d53189d16d3025a4d6470050ae9f68c71296e391c7e6ebaaf840ce',
-'worktree-remove.sh':'1f61608e1d742cf65c37204298f77195ff5fd944932834bc7b6d6e057d176b05',
-'recover-prep.sh':'f2e07e6b0a17a993c0318cde48f600015c5a397ecbb283ec322edc85604d781e',
-'fetch-tree.sh':'0f4803199e5b3badf26371b294a305b6c85f5ebd3790f98a60e6cd5d7ac8d1a1',
-'declared-deps.sh':'cb64e04b037da104d01c150b72a30d1f737b3d22ff7a367187964d67e1fbd39d',
-'repo-scan.sh':'96780da5b89befd09ee670c4718286c8c213f11631317adc93815a10d7b5c75c',
-'human-result.sh':'ca82317ea4703dc0a6fab8a8ac06fc3634a4d2991919b10818b895687e7662d4',
+'measure-residual-bytes.sh':'98f73e8a5f86dae1990c2cbf832246350ca5b180446b1323e24a2bd8f9780e92',
+'measure-free-disk.sh':'3bec6e531d74daa00f5b73f7f820d2aebd94fd5ea8a57fd1b4ecc728b59b1f77',
+'measure-rate-limit.sh':'601054588780b271e9ba967bca54eb6b8a4e965f69667cb0653987be5e2c25c4',
+'observe-pr.sh':'9bcce64d23663e6871078ac6aba0511b2648a6786ff6b959b0adabd5b8d1669d',
+'base-merge.sh':'71d7e71eed0241e8325483389de0f76953bd46ad6d90503844208bb84f7abea5',
+'pr-push.sh':'8f95cf3470d1d1da8975ee15fb4725e2d6fc150b488b4e8fa45320d5d457bb69',
+'reply-resolve.sh':'f18605fb258ad5d77265090ca9d0c2685300cfd26c8c67885084f89f9900620c',
+'state.sh':'ce96071433114c198559e7ee0d79d98d09c270fd5e0b7c51e7025d2bb1994b1f',
+'merge-gate.sh':'cf4adc229f3216ea4ab6d8d364cede6c53276f541fc9505329c53082161151b6',
+'worktree-remove.sh':'271d247c6c92ecf26610452b0f609ac032dea043bf14bc1c7f8118b033f0258b',
+'recover-prep.sh':'4ff28a6ccedf99cc408ea96868ef2cfac42dda2da3e821316ce31e2620efd4e6',
+'fetch-tree.sh':'86419162223809eeac9ab05f76446db2a5c87dd8e1484dfc894b316bc5515f64',
+'declared-deps.sh':'38c92d309e159f5315e8233f59c925ca62d8c51d4ae4882725592ba888e0dd28',
+'repo-scan.sh':'69bb4cf755380da72024dfded1c72189dadb8a0f1d43e9eefbafd92461a48772',
+'human-result.sh':'4839835135aeb1a327b4a8e567a314892aadd3246bbc52df9fd521d3714ae78b',
 }
 
 function tK(){
@@ -5385,7 +5430,24 @@ type:a.kind==='verify-close'?'verify-close':'implement',
 }))
 
 if(b.length===0)return
-const c=JSON.stringify(b)
+
+const c=JSON.stringify({
+entries:b,
+contract:PY({
+parent:_0,
+baseBranch:I$,
+parallel:hg,
+autoMergeRequested:Gx,
+autoMerge:Gx&&Tm&&mu,
+phaseGate:xU,
+skipLabels:RL,
+notifyBlocked:Ka,
+agentCallLimit:Gw.limit,
+maxFixes:_I,
+externalChecks:(Q7??[]).flatMap((e)=>e.contexts),
+optinTests:Lv.length>0,
+}),
+})
 
 const{result:d,outputMissing:e}=await GP(()=>
 j3(
@@ -5556,15 +5618,16 @@ return Zp(a,k)&&JSON.stringify(a[k])===JSON.stringify(b[k])
 async function NG(a,b){
 const c=[]
 const d=new Map()
-for(const{number:b,patch:e}of a){
-const a=JSON.stringify(e)
-let g=d.get(a)
-if(!g){
-g={numbers:[],patch:e}
-d.set(a,g)
-c.push(g)
+for(const{number:b,patch:e,reason:f}of a){
+const a=Lp(b,e,f)
+const g=JSON.stringify([e,a??null])
+let h=d.get(g)
+if(!h){
+h={numbers:[],patch:e, ...(a?{log:a}:{})}
+d.set(g,h)
+c.push(h)
 }
-g.numbers.push(b)
+h.numbers.push(b)
 }
 const{result:e,outputMissing:f}=await j3(
 KZ('状態ファイル一括更新タスク（blocked 記録。JSON マージのみ）。','merge','',JSON.stringify(c),`state-batch:${b}`),
@@ -5579,12 +5642,12 @@ return e?.ok===true
 
 async function xQ(a,b,c){
 const d=new Map()
-for(const e of a)d.set(Ix(e.number,'blocked batch number'),e.patch)
+for(const e of a)d.set(Ix(e.number,'blocked batch number'),{patch:e.patch,reason:e.reason})
 const e=[]
 let f=0
-for(const[a,g]of d){
+for(const[a,{patch:g,reason:h}]of d){
 if(o2(b?.[String(a)],g,c?.[String(a)]))f++
-else e.push({number:a,patch:g})
+else e.push({number:a,patch:g,reason:h})
 }
 const g=[]
 for(let i=0;i<e.length;i+=sK)g.push(e.slice(i,i+sK))
@@ -7965,7 +8028,7 @@ if(Array.isArray(a.optinTestsInvalid)&&a.optinTestsInvalid.length>0){
 const c=O2(
 `イシュー本文の opt-in テスト宣言が承認一覧（args.optinTestCommands）と完全一致しない（${a.optinTestsInvalid.join(' / ')}）。宣言は形式を問わず、正規化（前後空白除去・水平空白の畳み込み）後の文字列が承認一覧の要素と完全一致したものだけが採用され、承認一覧に無い宣言・承認一覧が未指定の状態での宣言・${lZ} 件を超える宣言は invalid になる。イシューの \`<!-- optin-tests: ... -->\` マーカーを承認一覧のいずれかと一致する値へ修正するか、args.optinTestCommands（最大 ${GG} 件）へ当該コマンドを追加して同じ args で再実行すること。承認一覧の要素は起動時に許可形式を検証され、形式外なら起動時エラーになる: 先頭トークンは許可ランナー（${[...ji].join(' / ')}）、ランナー別のサブコマンド制限（${Object.entries(uy).map(([r, a]) => `${r} は ${[...a].join('/')}`).join('、')}）、\`.\` に隣接しない \`..\`（\`go test ./...\` は可）・\`//\`・絶対パス引数（先頭または \`=\` 直後の \`/\`）・シェルメタ文字は不可`,
 )
-await eS(a.number,{status:'blocked',note:c})
+await eS(a.number,{status:'blocked',note:c},{reason:'optin-latch'})
 v_({
 issue:a.number,
 reason:c,
@@ -10112,7 +10175,7 @@ const iV=[]
 
 for(const{number:a,note:b}of[...To, ...s_]){
 const c=os[String(a)]?.status
-if(!m3.has(a)&& !RA(a)&&c!=='merged'&&c!=='closed')iV.push({number:a,patch:{status:'blocked',note:b}})
+if(!m3.has(a)&& !RA(a)&&c!=='merged'&&c!=='closed')iV.push({number:a,patch:{status:'blocked',note:b}, ...(To.some((s)=>s.number===a)?{reason:'skip-label'}:{})})
 }
 
 async function kK(a,b){
@@ -10187,7 +10250,7 @@ note:j,
 
 
 
-iV.push({number:a.number,patch:{status:'blocked',note:j, ...Uz(a.number)}})
+iV.push({number:a.number,patch:{status:'blocked',note:j, ...Uz(a.number)},reason:h.length>0?'phase-gate':'dep'})
 log(`#${a.number}: ${j}`)
 }
 
@@ -11019,7 +11082,7 @@ for(const n of Fl){
 const a=er(e0(n),Gw)
 w1.push({issue:n,status:'not-started',note:a})
 
-iV.push({number:n,patch:{status:'blocked',note:a, ...Uz(n)}})
+iV.push({number:n,patch:{status:'blocked',note:a, ...Uz(n)},reason:WG(e0(n)).join('+')})
 }
 for(const n of Iu){
 

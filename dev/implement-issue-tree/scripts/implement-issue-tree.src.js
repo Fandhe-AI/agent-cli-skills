@@ -3802,6 +3802,50 @@ function mirrorStatePatch(n, patch) {
   const picked = Object.fromEntries(['status', 'pr', 'strandedKind'].filter((k) => hasOwn(patch ?? {}, k)).map((k) => [k, patch[k]]))
   if (Object.keys(picked).length > 0) stateMirror.set(n, { ...(stateMirror.get(n) ?? {}), ...picked })
 }
+// --- 判断ログ・実行の契約（Issue #1318）--- 書き込み専用の記録で、ホストは読まず、ゲート・再開の判定に使わない（references/run-contract-log.md）。欄は固定語彙と整数だけ。自由文（note・halted.reason・レビュー本文）は載せない。state.sh も同じ正規表現で検証し、外れた行は書かない。
+// state-lib.sh の ST_LOG_CODE_RE と同じ値（テストが照合する）
+const DECISION_CODE_SRC = '^[A-Za-z][A-Za-z0-9+-]{0,63}$'
+const DECISION_CODE_RE = new RegExp(DECISION_CODE_SRC)
+// 純関数。patch が status を持つときだけ { event, issue, status, pr?, reason? } を返し、無ければ null。reason は引数、無ければ patch.strandedKind（STRANDED_KINDS の語のとき）。語彙に合わない値は落とす
+function decisionLogEntry(issue, patch, reason) {
+  if (!isStr(patch?.status) || !DECISION_CODE_RE.test(patch.status)) return null
+  const why = isStr(reason) && DECISION_CODE_RE.test(reason) ? reason : STRANDED_KINDS.includes(patch.strandedKind) ? patch.strandedKind : ''
+  const pr = isInt(patch.pr) && patch.pr >= 0 && patch.pr < 1e15 ? patch.pr : undefined
+  return { event: 'status', issue, status: patch.status, ...(pr !== undefined ? { pr } : {}), ...(why ? { reason: why } : {}) }
+}
+// ログの状態遷移の記録先（issue は numbers から state.sh が付けるので log には載せない）
+const logOfPatch = (n, patch, reason) => {
+  const e = decisionLogEntry(n, patch, reason)
+  return e ? Object.fromEntries(Object.entries(e).filter(([k]) => k !== 'issue')) : undefined
+}
+const CONTRACT_STOP_CODES = ['halt', 'rate', 'latch', 'baseRed', 'dep', 'gate', 'budget', 'fix-budget']
+const clipText = (v, n) => String(v).slice(0, n)
+// 純関数。検証済み args の正規化値だけから実行の契約を組む（認証情報・環境変数・本文由来の文は入れない）。文字列・配列は state.sh の検証（200 文字・100 要素・8192 B）に収まる長さへ切る
+function buildRunContract(c) {
+  const effective = c.autoMerge === true
+  return {
+    version: 1,
+    parent: c.parent,
+    baseBranch: clipText(c.baseBranch, 100),
+    goal: 'implement-open-descendants',
+    done: effective ? 'merged' : 'mergeable',
+    allowed: ['worktree', 'push-feature-branch', 'pr-create', 'thread-reply-resolve', 'issue-close', ...(effective ? ['squash-merge'] : [])],
+    forbidden: ['ruleset-change', 'repo-settings-change', 'no-verify', 'main-worktree-head-change'],
+    stops: [...CONTRACT_STOP_CODES, ...(arr(c.skipLabels).length > 0 ? ['skip-label'] : []), ...(c.phaseGate === true ? ['phase-gate'] : []), ...(c.optinTests === true ? ['optin-latch'] : [])],
+    args: {
+      parallel: c.parallel,
+      autoMergeRequested: c.autoMergeRequested === true,
+      autoMerge: effective,
+      phaseGate: c.phaseGate === true,
+      skipLabels: arr(c.skipLabels).slice(0, 10).map((l) => clipText(l, 50)),
+      notifyBlocked: c.notifyBlocked === true,
+      agentCallLimit: c.agentCallLimit,
+      maxFixes: c.maxFixes,
+      externalChecks: arr(c.externalChecks).slice(0, 15).map((x) => clipText(x, 100)),
+    },
+  }
+}
+
 // 純関数（strandedPrs の組み立て）。issues の順に、done（merged / closed）でなく、記録の pr（無ければ照合待ちの unverifiedPr、それも無ければ未監視の PR）が正のものを入れる。observedPrState（issue → このランで観測した PR の state）が MERGED / CLOSED のものは入れない（status は issue 処理の状態で PR の状態ではないため）。観測の無い PR は state 未確認のまま入れる。kind は strandedKind が固定語彙なら採り、無ければ other。detail（このランで止めた分の補足: checks・threads）は issue ごとに足す
 function buildStrandedPrs(issues, saved, mirror, done, unmonitored, detail = new Map(), observedPrState = new Map()) {
   const out = []
@@ -3867,6 +3911,7 @@ async function updateStateDetailed(issueNumber, patch, options = {}) {
   if (cleanupWorktreePath && cleanupMode === 'discard') sweepHeldPaths.add(cleanupWorktreePath)
   // discard で .worktree を空にする patch は、JSON マージには含めず、掃除エージェントの手順 2 に任せる（worktree が無くなったときだけ空にする）。先に空にすると、保持したときに状態ファイルから worktree の記録が消え、failed の書き戻しが失敗した場合に最終スイープの保持対象から外れる
   const deferWorktreeClear = cleanupMode === 'discard' && Boolean(cleanupWorktreePath) && clearWorktreeAfterCleanup && patchWorktree === ''
+  const decisionLog = logOfPatch(issueNumber, patch, options.reason)
   const mergePatch = capStatePatchText(deferWorktreeClear ? Object.fromEntries(Object.entries(patch).filter(([k]) => k !== 'worktree')) : patch)
 
   // 掃除担当エージェントのプロンプト。受け取る値は sanitizeWorktreePath / isValidBranchName で検証済みのパス・ブランチ名と固定文字列のみで、未信頼由来の自由文（patchJson）は含まない。.worktree のクリア（手順 2）は、削除対象が追跡中の worktree そのものの場合に限り、 worktree が無くなったときだけ行う（保持した worktree の記録は消さない）
@@ -3908,7 +3953,7 @@ async function updateStateDetailed(issueNumber, patch, options = {}) {
           '状態ファイル更新タスク（JSON マージのみ。worktree / branch の削除は行わない）。',
           'merge',
           '',
-          JSON.stringify([{ numbers: [issueNumber], patch: mergePatch }]),
+          JSON.stringify([{ numbers: [issueNumber], patch: mergePatch, ...(decisionLog ? { log: decisionLog } : {}) }]),
           `state:${issueNumber}`,
         ),
         { label: `state:update:#${issueNumber}`, schema: STATE_WRITE_SCHEMA, isValid: isStateWriteValid },
@@ -5385,7 +5430,24 @@ async function initAllPending(queueItems) {
   }))
   // open な項目が 0 件なら書くものが無い（state.sh init は空配列を invalid-input で拒否するため、呼ぶと偽の失敗になる）
   if (initEntries.length === 0) return
-  const initJson = JSON.stringify(initEntries)
+  // 契約（判断ログの run-start 行と状態ファイルの contract）は、書く項目がある（open が 1 件以上の）ランだけが記録する。open が 0 件の早期 return では何も書かない
+  const initJson = JSON.stringify({
+    entries: initEntries,
+    contract: buildRunContract({
+      parent,
+      baseBranch,
+      parallel: concurrency,
+      autoMergeRequested: autoMergeEnabled,
+      autoMerge: autoMergeEnabled && externalChecksConfirmed && externalChecksContextsConfirmed,
+      phaseGate: phaseGateEnabled,
+      skipLabels: skipLabelsInput,
+      notifyBlocked: notifyBlockedEnabled,
+      agentCallLimit: agentBudget.limit,
+      maxFixes,
+      externalChecks: (externalChecksInput ?? []).flatMap((e) => e.contexts),
+      optinTests: optinTestCommandsInput.length > 0,
+    }),
+  })
   // 呼び出し元（実行キュー確定直後の起動シーケンス、runOne の try/catch 外）は本関数の呼び出しを try/catch していない。runStateAgent は例外を投げない契約のため、この呼び出しが例外で reject してラン全体を落とすことはない（Issue #493。旧実装は agent() を直呼びしており、StructuredOutput 未返却時の例外がここから伝播しラン全体をクラッシュさせていた）。
   const { result, outputMissing } = await enqueueStateWrite(() =>
     runStateAgent(
@@ -5556,11 +5618,12 @@ function isUnchangedStatePatch(saved, patch, noteHash) {
 async function writeBlockedStateChunk(chunk, label) {
   const groups = []
   const byPatch = new Map()
-  for (const { number, patch } of chunk) {
-    const key = JSON.stringify(patch)
+  for (const { number, patch, reason } of chunk) {
+    const log = logOfPatch(number, patch, reason)
+    const key = JSON.stringify([patch, log ?? null])
     let g = byPatch.get(key)
     if (!g) {
-      g = { numbers: [], patch }
+      g = { numbers: [], patch, ...(log ? { log } : {}) }
       byPatch.set(key, g)
       groups.push(g)
     }
@@ -5579,12 +5642,12 @@ async function writeBlockedStateChunk(chunk, label) {
 // 返却: requested（記録しようとした件数）/ unchanged（保存済みと同一のため省略）/ attempted（書き込みを試みた件数）/ written（書けた件数）/ unwritten（書けなかった件数）/ unwrittenIssues（先頭 20 件）/ chunks / failedChunks。
 async function writeBlockedStateBatch(entries, savedItems, noteHashes) {
   const latest = new Map()
-  for (const e of entries) latest.set(assertInt(e.number, 'blocked batch number'), e.patch)
+  for (const e of entries) latest.set(assertInt(e.number, 'blocked batch number'), { patch: e.patch, reason: e.reason })
   const pending = []
   let unchanged = 0
-  for (const [number, patch] of latest) {
+  for (const [number, { patch, reason }] of latest) {
     if (isUnchangedStatePatch(savedItems?.[String(number)], patch, noteHashes?.[String(number)])) unchanged++
-    else pending.push({ number, patch })
+    else pending.push({ number, patch, reason })
   }
   const chunks = []
   for (let i = 0; i < pending.length; i += BLOCKED_STATE_CHUNK_SIZE) chunks.push(pending.slice(i, i + BLOCKED_STATE_CHUNK_SIZE))
@@ -7965,7 +8028,7 @@ async function runImplement(item) {
     const reason = capText(
       `イシュー本文の opt-in テスト宣言が承認一覧（args.optinTestCommands）と完全一致しない（${item.optinTestsInvalid.join(' / ')}）。宣言は形式を問わず、正規化（前後空白除去・水平空白の畳み込み）後の文字列が承認一覧の要素と完全一致したものだけが採用され、承認一覧に無い宣言・承認一覧が未指定の状態での宣言・${OPTIN_TESTS_MAX} 件を超える宣言は invalid になる。イシューの \`<!-- optin-tests: ... -->\` マーカーを承認一覧のいずれかと一致する値へ修正するか、args.optinTestCommands（最大 ${OPTIN_TEST_COMMANDS_MAX} 件）へ当該コマンドを追加して同じ args で再実行すること。承認一覧の要素は起動時に許可形式を検証され、形式外なら起動時エラーになる: 先頭トークンは許可ランナー（${[...OPTIN_TEST_RUNNERS].join(' / ')}）、ランナー別のサブコマンド制限（${Object.entries(OPTIN_TEST_RUNNER_SUBCOMMANDS).map(([r, subs]) => `${r} は ${[...subs].join('/')}`).join('、')}）、\`.\` に隣接しない \`..\`（\`go test ./...\` は可）・\`//\`・絶対パス引数（先頭または \`=\` 直後の \`/\`）・シェルメタ文字は不可`,
     )
-    await updateState(item.number, { status: 'blocked', note: reason })
+    await updateState(item.number, { status: 'blocked', note: reason }, { reason: 'optin-latch' })
     recordFailure({
       issue: item.number,
       reason,
@@ -10112,7 +10175,7 @@ const blockedStateBatch = []
 // 対象外ラベルの blocked も同じ一括書き込みで記録する。内容照合できない項目・再開情報が有効な項目は書き換えない。保存状態が merged / closed の項目は書かない（ラベル判定が merged→monitoring の正規化と closed 矛盾の確認より前に continue するため、書くと再開情報・矛盾の手掛かりが消える。ラベルを外した次回ランがそれらを通常どおり扱う）。対象外は「このランで着手しない」だけなので pr / branch は消さない（prClearPatch を使わない）。
 for (const { number, note } of [...skipLabelBlocked, ...rejectedPrereqBlocked]) {
   const st = savedItems[String(number)]?.status
-  if (!unverifiedIssues.has(number) && !isActiveMonitoring(number) && st !== 'merged' && st !== 'closed') blockedStateBatch.push({ number, patch: { status: 'blocked', note } })
+  if (!unverifiedIssues.has(number) && !isActiveMonitoring(number) && st !== 'merged' && st !== 'closed') blockedStateBatch.push({ number, patch: { status: 'blocked', note }, ...(skipLabelBlocked.some((s) => s.number === number) ? { reason: 'skip-label' } : {}) })
 }
 
 async function markBlockedByDeps(item, allFailedDeps) {
@@ -10187,7 +10250,7 @@ async function markBlockedByDeps(item, allFailedDeps) {
   // isActiveMonitoring が誤って true 判定しないよう pr: 0 でクリアする（照合できない再開情報は
   // 次回の照合のため保持する。prClearPatch）。
   // 書き込みは溜めて cascade / 未着手ループの後に一括で行う（blockedStateBatch。Issue #585）。
-  blockedStateBatch.push({ number: item.number, patch: { status: 'blocked', note, ...prClearPatch(item.number) } })
+  blockedStateBatch.push({ number: item.number, patch: { status: 'blocked', note, ...prClearPatch(item.number) }, reason: failedPhaseGate.length > 0 ? 'phase-gate' : 'dep' })
   log(`#${item.number}: ${note}`)
 }
 
@@ -11019,7 +11082,7 @@ for (const n of notStarted) {
   const notStartedNote = stopNote(stopFacts(n), agentBudget)
   results.push({ issue: n, status: 'not-started', note: notStartedNote })
   // notStarted は有効な再開対象ではないため blocked として記録し、stale な PR 番号で次回の isActiveMonitoring が誤って true 判定しないよう pr: 0 でクリアする（prClearPatch。照合できない再開情報は保持する）。書き込みは cascade 分と合わせて一括で行う（下の writeBlockedStateBatch）。
-  blockedStateBatch.push({ number: n, patch: { status: 'blocked', note: notStartedNote, ...prClearPatch(n) } })
+  blockedStateBatch.push({ number: n, patch: { status: 'blocked', note: notStartedNote, ...prClearPatch(n) }, reason: stopReasons(stopFacts(n)).join('+') })
 }
 for (const n of interrupted) {
   // 再開情報が有効なため状態を上書きせず、results にも状態ファイルの実際の status で記録する（monitoring 固定で報告すると blocked 保存分と食い違う）。理由は未着手と同じ stopNote で合成する（上限ゲートの defer・halt・予算の保留が併存すれば全部を示す。Issue #598 #600）。
