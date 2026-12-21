@@ -33,4 +33,4 @@ update-opencode の SKILL.md から移した詳細。該当する節だけを読
 | `worktree` | `worktree.directory` | 既存の値は問わず変えない。`worktree` がオブジェクトでなければ `error-not-object`（書かない） |
 | `all` | 両方 | 片方でも書けば `merged`、両方追加なしなら `unchanged` |
 
-`needs-manual` の stdout が `worktree` を含むときの貼り方は、配列の要素とは別である。出力が `{"worktree":{"directory":...}}` なら、最上位に `"worktree": {...}` をキーごと貼る。出力が `{"directory":...}` を含む形で既存の `worktree` がある場合は、既存の `worktree` の中へ `"directory": "..."` だけを貼る。貼った後に同じ scope で `--check` を再実行し、`unchanged` になることを確認する。
+`needs-manual` の stdout が `worktree` を含むときの貼り方は、配列の要素とは別である。出力は常に `{"worktree":{"directory":...}}` の形である。既存の `worktree` が無ければ最上位に `"worktree": {...}` をキーごと貼る。既存の `worktree` オブジェクトがあれば、その中へ `"directory": "..."` だけを貼る。貼った後に同じ scope で `--check` を再実行し、`unchanged` になることを確認する。

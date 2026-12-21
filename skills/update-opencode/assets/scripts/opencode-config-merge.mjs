@@ -158,7 +158,7 @@ export function missingWorktree(targetObj, templateObj) {
   if (cur === undefined) return { missing: { worktree: { directory: dir } } }
   if (typeof cur !== 'object' || cur === null || Array.isArray(cur)) return { error: 'target の worktree がオブジェクトでない' }
   if (cur.directory !== undefined) return { missing: {}, kept: true }
-  return { missing: { worktree: { directory: dir } }, partial: true }
+  return { missing: { worktree: { directory: dir } } }
 }
 
 function parseArgs(argv) {
