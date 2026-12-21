@@ -1,6 +1,6 @@
 # 第三者の表示
 
-`references/core.md` と `references/architecture.md` は、cursor/plugins（https://github.com/cursor/plugins）の pstack にある `principle-*` スキル（`harness/pstack/claude-code/skills/principle-*`・commit `6e5454d3122958dd6a90e7299668a37cf2440ec3` に固定）の文章を、日本語へ翻訳し改変したものである。主な改変は、ツール固有の記述の除去、採否・適用条件・規約との対応の追加である。原典の URL は各節の「原典」にある。
+`references/core.md`・`references/architecture.md`・`references/verification.md`・`references/delegation.md`・`references/meta.md` は、cursor/plugins（https://github.com/cursor/plugins）の pstack にある `principle-*` スキル（`harness/pstack/claude-code/skills/principle-*`・commit `6e5454d3122958dd6a90e7299668a37cf2440ec3` に固定）の文章を、日本語へ翻訳し改変したものである。主な改変は、ツール固有の記述の除去、採否・適用条件・規約との対応の追加である。原典の URL は各節の「原典」にある。
 
 MIT License
 

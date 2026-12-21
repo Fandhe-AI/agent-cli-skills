@@ -59,7 +59,7 @@ skills/                               -- スキル本体（各ディレクトリ
   sync-skills-lock/
     scripts/                          -- skills-lock-update.sh（Step 4〜5.5 を 1 スキル分実行する。SKILL.md は SKILL_DIR 基準で呼ぶだけ。終了コード 0 承認へ / 1 停止 / 3 skip / 4 checker の承認待ち）
   dev-principles/
-    references/                       -- core.md・architecture.md・third-party-notices.md
+    references/                       -- core.md・architecture.md・verification.md・delegation.md・meta.md・third-party-notices.md
   manage-worktrees/
     scripts/                          -- audit.sh（棚卸しの事実・マージ判定・PR・分類を出す。純関数は lib/audit-classify.sh）・worktree.sh（create / list / remove〔安全ゲート付き・force なし〕。_/worktrees/<slug> に worktree を作りメタ情報 .meta/<slug>.json を書く。終了コード 0 成功 / 1 拒否 / 2 使い方 / 3 _/ が無視されていない / 4 remove が保持）
     references/                       -- scripts.md・audit.md・cleanup.md・third-party-notices.md
