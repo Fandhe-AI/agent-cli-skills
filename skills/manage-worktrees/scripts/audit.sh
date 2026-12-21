@@ -149,10 +149,18 @@ audit_one() {
   if [[ -d "${p}" ]]; then
     if v="$(du -sk -- "${p}" 2>/dev/null)"; then v="${v%%[[:space:]]*}"; if [[ "${v}" =~ ^[0-9]+$ ]]; then size="${v}"; fi; fi
     [[ "${size}" != "?" ]] || warn "${p}" "サイズ"
-    if probe_status "${p}"; then dirty="${S_DIRTY}"; untr="${S_UNTR}"; ign="${S_IGN}"
-    else warn "${p}" "status（変更・未追跡・無視）"; fi
-    if idx="$("${GIT_RO[@]}" -C "${p}" rev-parse --path-format=absolute --git-path index 2>/dev/null)" && [[ -f "${idx}" ]]; then
-      if last_ep="$(file_mtime "${idx}")"; then :; else last_ep=""; warn "${p}" "index の更新時刻"; fi
+    # 管理領域を失ったディレクトリは親リポジトリを探索されるため、トップレベルが自身と一致するときだけ git の値を使う。
+    local top="" real="" own=0
+    if top="$("${GIT_RO[@]}" -C "${p}" rev-parse --show-toplevel 2>/dev/null)" && real="$(cd -P -- "${p}" 2>/dev/null && pwd -P)" \
+      && [[ -n "${top}" && "$(cd -P -- "${top}" 2>/dev/null && pwd -P)" == "${real}" ]]; then own=1; fi
+    if [[ "${own}" -eq 1 ]]; then
+      if probe_status "${p}"; then dirty="${S_DIRTY}"; untr="${S_UNTR}"; ign="${S_IGN}"
+      else warn "${p}" "status（変更・未追跡・無視）"; fi
+      if idx="$("${GIT_RO[@]}" -C "${p}" rev-parse --path-format=absolute --git-path index 2>/dev/null)" && [[ -f "${idx}" ]]; then
+        if last_ep="$(file_mtime "${idx}")"; then :; else last_ep=""; warn "${p}" "index の更新時刻"; fi
+      fi
+    else
+      warn "${p}" "status（git 管理領域がこの worktree と一致しない）"
     fi
     [[ -n "${last_ep}" ]] || last_ep="${hc_ep}"
     if [[ -n "${last_ep}" ]]; then

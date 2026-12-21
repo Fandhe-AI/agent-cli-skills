@@ -1,6 +1,6 @@
 # audit.sh の契約
 
-このスキルの `scripts/audit.sh`（SKILL.md と同じディレクトリ）の仕様。main 以外の全 worktree の事実を集めるだけで、分類・マージ判定・PR の照会（#1304）はしない。依存は git（2.36 以上）・jq・du・stat・date・mktemp。bash 3.2 と 5 の両方で動く。
+このスキルの `scripts/audit.sh`（SKILL.md と同じディレクトリ）の仕様。main 以外の全 worktree の事実を集めるだけで、分類・マージ判定・PR の照会はしない。依存は git（2.36 以上）・jq・du・stat・date・mktemp。bash 3.2 と 5 の両方で動く。
 
 ## 使い方と終了コード
 
@@ -35,7 +35,7 @@
 | `slug` | `_/worktrees/` 直下のディレクトリ名。それ以外は空 |
 | `remote` | `detached`・`no-remote`（origin に同名ブランチが無い）・`pushed`・`ahead:N`。不明は `?` |
 
-- 不明は TSV で `?`、JSON で null。「なし」と区別し、消してよい根拠にしない。ディレクトリが無い（prunable）・status や du の失敗は該当列を不明にして行を出し、stderr に `警告:` を出す。
+- 不明は TSV で `?`、JSON で null。「なし」と区別し、消してよい根拠にしない。ディレクトリが無い（prunable）・status や du の失敗・git の管理領域がその worktree と一致しない場合は該当列を不明にして行を出し、stderr に `警告:` を出す。
 - JSON の型: `sizeKB`・`ageDays`・`dirty` は数値、`untracked`・`ignored`・`locked`・`prunable` は真偽値、他は文字列。
 - 値の制御文字は空白に置き換える。worktree の無いメタ情報（orphan-meta）は出さない（`worktree.sh list` が出す）。
 
