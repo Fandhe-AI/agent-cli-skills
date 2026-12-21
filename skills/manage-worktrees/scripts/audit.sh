@@ -1,0 +1,226 @@
+#!/usr/bin/env bash
+# audit.sh: main 以外の全 worktree の棚卸し用の事実を、読み取りだけで TSV か JSON に集める。
+# 使い方: audit.sh [--json] [--fetch]（--fetch は origin を 1 回 fetch する。既定は何も更新しない）
+# - 不明な値は TSV で ?・JSON で null。「なし」と区別する。bash 3.2 と 5 の両方で動く
+# - 終了コード: 0 成功（項目単位の不明も 0） / 1 前提の欠落・git の失敗 / 2 使い方の誤り
+# 詳細: references/audit.md
+# 参考: cursor/plugins pstack worktree-audit.sh（commit 6e5454d・MIT・Copyright (c) 2026 Lauren Tan。全文は references/third-party-notices.md）
+set -euo pipefail
+export LC_ALL=C
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+
+die() { echo "エラー: $*" >&2; exit 1; }
+usage() { echo "使い方: audit.sh [--json] [--fetch]" >&2; exit 2; }
+warn() { echo "警告: $1: $2 を調べられなかった" >&2; }
+
+json=0; fetch=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --json) json=1; shift ;;
+    --fetch) fetch=1; shift ;;
+    *) usage ;;
+  esac
+done
+
+NOW="${WT_AUDIT_NOW:-}"
+if [[ -n "${WT_AUDIT_NOW+x}" && ! "${NOW}" =~ ^[0-9]+$ ]]; then echo "エラー: WT_AUDIT_NOW は数字（epoch 秒）だけ" >&2; exit 2; fi
+
+for c in git jq du stat date mktemp; do command -v "${c}" >/dev/null 2>&1 || die "${c} が無い"; done
+
+# main worktree のルートを実体のパスで返す（worktree.sh の main_root と同じ契約）。
+main_root() {
+  local rec first="" n=0 bare=0
+  while IFS= read -r -d '' rec; do
+    if [[ "${n}" -eq 0 ]]; then first="${rec}"; fi
+    n=$((n + 1))
+    [[ -n "${rec}" ]] || break
+    [[ "${rec}" != bare ]] || bare=1
+  done < <(git worktree list --porcelain -z 2>/dev/null)
+  case "${first}" in
+    "worktree "*) ;;
+    *) die "main worktree を解決できない（git 2.36 以上が必要）" ;;
+  esac
+  [[ "${bare}" -eq 0 ]] || die "bare リポジトリは対象外"
+  (cd -P -- "${first#worktree }" && pwd -P) || die "main worktree のパスへ移れない"
+}
+
+# 制御文字を空白に置き換える（端末エスケープの注入を防ぐ）。
+sanitize() { printf '%s' "$1" | tr '[:cntrl:]' ' '; }
+
+# stat と date の系統を別々に判定する（gnubin で混ざる環境に備える）。
+STAT_FLAVOR=none
+if stat -c %Y / >/dev/null 2>&1; then STAT_FLAVOR=gnu
+elif stat -f %m / >/dev/null 2>&1; then STAT_FLAVOR=bsd; fi
+DATE_FLAVOR=none
+if [[ "$(date -u -d @0 +%Y 2>/dev/null)" == 1970 ]]; then DATE_FLAVOR=gnu
+elif [[ "$(date -u -r 0 +%Y 2>/dev/null)" == 1970 ]]; then DATE_FLAVOR=bsd; fi
+
+file_mtime() {
+  local v
+  case "${STAT_FLAVOR}" in
+    gnu) v="$(stat -c %Y -- "$1" 2>/dev/null)" || return 1 ;;
+    bsd) v="$(stat -f %m -- "$1" 2>/dev/null)" || return 1 ;;
+    *) return 1 ;;
+  esac
+  [[ "${v}" =~ ^[0-9]+$ ]] || return 1
+  printf '%s' "${v}"
+}
+
+epoch_iso() {
+  case "${DATE_FLAVOR}" in
+    gnu) date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ;;
+    bsd) date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ;;
+    *) return 1 ;;
+  esac
+}
+
+root="$(main_root)"
+git -C "${root}" worktree list --porcelain -z >/dev/null 2>&1 || die "git worktree list に失敗した"
+
+if [[ "${fetch}" -eq 1 ]]; then
+  if git -C "${root}" remote get-url origin >/dev/null 2>&1; then
+    GIT_TERMINAL_PROMPT=0 git -C "${root}" fetch --quiet --no-tags --no-write-fetch-head origin >/dev/null 2>&1 \
+      || echo "警告: origin の fetch に失敗した。既存の ref で続行する" >&2
+  else
+    echo "警告: origin が無いため fetch しない" >&2
+  fi
+fi
+
+[[ -n "${NOW}" ]] || NOW="$(date +%s)"
+STATUS_TMP="$(mktemp)" || die "一時ファイルを作れない"
+trap 'rm -f -- "${STATUS_TMP}"' EXIT
+
+d_wt="${root}/_/worktrees"; d_meta="${root}/_/worktrees/.meta"; d_cl="${root}/.claude/worktrees"
+GIT_RO=(git --no-optional-locks -c core.fsmonitor=false)
+ROOT_COMMON="$("${GIT_RO[@]}" -C "${root}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || ROOT_COMMON=""
+if [[ -n "${ROOT_COMMON}" ]]; then ROOT_COMMON="$(cd -P -- "${ROOT_COMMON}" 2>/dev/null && pwd -P)" || ROOT_COMMON=""; fi
+
+# worktree の status を 3 列（追跡の変更件数・未追跡・無視）に分けて S_* へ入れる。
+probe_status() {
+  S_DIRTY="?"; S_UNTR="?"; S_IGN="?"
+  "${GIT_RO[@]}" -C "$1" status --porcelain=v2 -z --untracked-files=all --ignored=traditional --ignore-submodules=none >"${STATUS_TMP}" 2>/dev/null || return 1
+  local rec skip=0 d=0 u=no i=no
+  while IFS= read -r -d '' rec; do
+    if [[ "${skip}" -eq 1 ]]; then skip=0; continue; fi
+    case "${rec}" in
+      "1 "*|"u "*) d=$((d + 1)) ;;
+      "2 "*) d=$((d + 1)); skip=1 ;;
+      "? "*) u=yes ;;
+      "! "*) i=yes ;;
+    esac
+  done <"${STATUS_TMP}"
+  S_DIRTY="${d}"; S_UNTR="${u}"; S_IGN="${i}"
+}
+
+ROWS=""
+
+audit_one() {
+  local p="$1" head="$2" br="$3" det="$4" lck="$5" prn="$6"
+  local loc=other slug="" meta=no brs size="?" last="?" age="?" hc="?" remote="?" yn_l=no yn_p=no
+  local dirty="?" untr="?" ign="?" hc_ep="" last_ep="" v idx
+
+  if [[ "${p}" == "${d_wt}/"* && "${p#"${d_wt}/"}" != */* ]]; then
+    loc="_/worktrees"; slug="${p#"${d_wt}/"}"
+    local mp="${d_meta}/${slug}.json" mpath
+    if [[ -e "${mp}" || -L "${mp}" ]]; then
+      if mpath="$(jq -r 'select(type=="object") | (.path // "" | tostring)' "${mp}" 2>/dev/null)" && [[ "${mpath}" == "${p}" ]]; then meta=yes; else meta=invalid; fi
+    fi
+  elif [[ "${p}" == "${d_cl}/"* && "${p#"${d_cl}/"}" != */* ]]; then
+    loc=".claude/worktrees"
+  fi
+  if [[ "${det}" -eq 1 || -z "${br}" ]]; then brs="(detached)"; else brs="${br}"; fi
+  [[ "${lck}" -eq 0 ]] || yn_l=yes
+  [[ "${prn}" -eq 0 ]] || yn_p=yes
+
+  if [[ ! "${head}" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then head="?"; fi
+  if [[ "${head}" != "?" ]]; then
+    if v="$("${GIT_RO[@]}" -C "${root}" show -s --format=%ct "${head}^{commit}" 2>/dev/null)" && [[ "${v}" =~ ^[0-9]+$ ]]; then
+      hc_ep="${v}"; hc="$(epoch_iso "${hc_ep}")" || hc="?"
+    else warn "${p}" "HEAD のコミット時刻"; fi
+    if [[ "${det}" -eq 1 || -z "${br}" ]]; then remote=detached
+    else
+      local rc=0
+      git -C "${root}" show-ref --verify --quiet "refs/remotes/origin/${br}" >/dev/null 2>&1 || rc=$?
+      if [[ "${rc}" -eq 1 ]]; then remote=no-remote
+      elif [[ "${rc}" -ne 0 ]]; then warn "${p}" "remote"
+      elif v="$(git -C "${root}" rev-list --count "refs/remotes/origin/${br}..${head}" -- 2>/dev/null)" && [[ "${v}" =~ ^[0-9]+$ ]]; then
+        if [[ "${v}" -eq 0 ]]; then remote=pushed; else remote="ahead:${v}"; fi
+      else warn "${p}" "remote"; fi
+    fi
+  fi
+
+  if [[ -d "${p}" ]]; then
+    if v="$(du -sk -- "${p}" 2>/dev/null)"; then v="${v%%[[:space:]]*}"; if [[ "${v}" =~ ^[0-9]+$ ]]; then size="${v}"; fi; fi
+    [[ "${size}" != "?" ]] || warn "${p}" "サイズ"
+    # 管理領域を失ったディレクトリは親リポジトリを探索され、登録先が別リポジトリに置き換わることもある。
+    # トップレベル・共通 git ディレクトリ・管理領域の位置と gitdir の逆参照・HEAD が登録内容と一致するときだけ git の値を使う。
+    local top="" real="" gd="" own=0 pcommon="" pgit="" live=""
+    if top="$("${GIT_RO[@]}" -C "${p}" rev-parse --show-toplevel 2>/dev/null)" && real="$(cd -P -- "${p}" 2>/dev/null && pwd -P)" \
+      && [[ -n "${top}" && "$(cd -P -- "${top}" 2>/dev/null && pwd -P)" == "${real}" ]] \
+      && pcommon="$("${GIT_RO[@]}" -C "${p}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
+      && pgit="$("${GIT_RO[@]}" -C "${p}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" \
+      && [[ -n "${pcommon}" && -n "${pgit}" && "${pcommon}" == "${ROOT_COMMON}" && "$(dirname -- "${pgit}")" == "${ROOT_COMMON}/worktrees" ]] \
+      && gd="$(head -n 1 -- "${pgit}/gitdir" 2>/dev/null)" && [[ -n "${gd}" && "$(cd -P -- "$(dirname -- "${gd}")" 2>/dev/null && pwd -P)/.git" == "${real}/.git" ]]; then
+      if [[ "${head}" == "?" ]]; then own=1
+      elif live="$("${GIT_RO[@]}" -C "${p}" rev-parse --verify -q HEAD 2>/dev/null)" && [[ "${live}" == "${head}" ]]; then own=1; fi
+    fi
+    if [[ "${own}" -eq 1 ]]; then
+      if probe_status "${p}"; then dirty="${S_DIRTY}"; untr="${S_UNTR}"; ign="${S_IGN}"
+      else warn "${p}" "status（変更・未追跡・無視）"; fi
+      if idx="$("${GIT_RO[@]}" -C "${p}" rev-parse --path-format=absolute --git-path index 2>/dev/null)" && [[ -f "${idx}" ]]; then
+        if last_ep="$(file_mtime "${idx}")"; then :; else last_ep=""; warn "${p}" "index の更新時刻"; fi
+      fi
+      # 最終更新は own のときだけ確定する（不一致なら HEAD 時刻へも落とさず不明のまま）。
+      [[ -n "${last_ep}" ]] || last_ep="${hc_ep}"
+      if [[ -n "${last_ep}" ]]; then
+        last="$(epoch_iso "${last_ep}")" || last="?"
+        if [[ "${NOW}" -ge "${last_ep}" ]]; then age=$(((NOW - last_ep) / 86400)); else age=0; fi
+      fi
+    else
+      warn "${p}" "status（git 管理領域がこの worktree と一致しない）"
+    fi
+  else
+    warn "${p}" "サイズ"; warn "${p}" "status（変更・未追跡・無視）"; warn "${p}" "最終更新"
+  fi
+
+  ROWS="${ROWS}$(sanitize "${p}")"$'\t'"${loc}"$'\t'"$(sanitize "${brs}")"$'\t'"${head}"$'\t'"${size}"$'\t'"${last}"$'\t'"${age}"$'\t'"${hc}"$'\t'"${dirty}"$'\t'"${untr}"$'\t'"${ign}"$'\t'"${yn_l}"$'\t'"${yn_p}"$'\t'"${meta}"$'\t'"$(sanitize "${slug}")"$'\t'"$(sanitize "${remote}")"$'\n'
+}
+
+recs=()
+while IFS= read -r -d '' rec; do recs+=("${rec}"); done < <(git -C "${root}" worktree list --porcelain -z)
+
+idx=0
+p=""; head=""; br=""; det=0; lck=0; prn=0; have=0
+flush() {
+  [[ "${have}" -eq 1 ]] || return 0
+  if [[ "${idx}" -gt 0 ]]; then audit_one "${p}" "${head}" "${br}" "${det}" "${lck}" "${prn}"; fi
+  idx=$((idx + 1)); have=0
+}
+n=0
+while [[ "${n}" -lt "${#recs[@]}" ]]; do
+  line="${recs[${n}]}"; n=$((n + 1))
+  case "${line}" in
+    "worktree "*) flush; p="${line#worktree }"; head=""; br=""; det=0; lck=0; prn=0; have=1 ;;
+    "HEAD "*) head="${line#HEAD }" ;;
+    "branch "*) br="${line#branch }"; br="${br#refs/heads/}" ;;
+    detached) det=1 ;;
+    locked*) lck=1 ;;
+    prunable*) prn=1 ;;
+    "") flush ;;
+  esac
+done
+flush
+
+HEADER=$'path\tlocation\tbranch\thead\tsizeKB\tlastActivity\tageDays\theadCommitted\tdirty\tuntracked\tignored\tlocked\tprunable\tmeta\tslug\tremote'
+if [[ "${json}" -eq 1 ]]; then
+  printf '%s' "${ROWS}" | jq -R -s '
+    def s: if . == "?" then null else . end;
+    def n: if . == "?" then null else tonumber end;
+    def b: if . == "?" then null else . == "yes" end;
+    split("\n") | map(select(length > 0) | split("\t")) | map({
+      path: .[0], location: .[1], branch: .[2], head: (.[3] | s), sizeKB: (.[4] | n), lastActivity: (.[5] | s),
+      ageDays: (.[6] | n), headCommitted: (.[7] | s), dirty: (.[8] | n), untracked: (.[9] | b), ignored: (.[10] | b),
+      locked: (.[11] | b), prunable: (.[12] | b), meta: .[13], slug: .[14], remote: (.[15] | s) })'
+else
+  printf '%s\n%s' "${HEADER}" "${ROWS}"
+fi
