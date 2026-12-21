@@ -59,8 +59,8 @@ skills/                               -- スキル本体（各ディレクトリ
   sync-skills-lock/
     scripts/                          -- skills-lock-update.sh（Step 4〜5.5 を 1 スキル分実行する。SKILL.md は SKILL_DIR 基準で呼ぶだけ。終了コード 0 承認へ / 1 停止 / 3 skip / 4 checker の承認待ち）
   manage-worktrees/
-    scripts/                          -- worktree.sh（create / list / remove〔安全ゲート付き・force なし〕。_/worktrees/<slug> に worktree を作りメタ情報 .meta/<slug>.json を書く。終了コード 0 成功 / 1 拒否 / 2 使い方 / 3 _/ が無視されていない / 4 remove が保持）
-    references/                       -- scripts.md（契約の詳細）
+    scripts/                          -- audit.sh（棚卸しの事実を集める）・worktree.sh（create / list / remove〔安全ゲート付き・force なし〕。_/worktrees/<slug> に worktree を作りメタ情報 .meta/<slug>.json を書く。終了コード 0 成功 / 1 拒否 / 2 使い方 / 3 _/ が無視されていない / 4 remove が保持）
+    references/                       -- scripts.md・audit.md・third-party-notices.md
 dev/                                  -- 開発専用（配布物 skills/ の外・下流へ配布されない）。dev/<name>/tests/ が skills/<name>/ のテスト
   comment-code/
     tests/                            -- node:test 回帰テスト（言語別の strip・scan、trim-verify の NG 経路〔実行時に読まれる doc の要目視・指示コメントの保護語・docstring だけの本体・ヒアドキュメント・行内コード・doctest・保護語・引数〕、SKILL_DIR フェンス、sh の文脈追跡〔#1118 の再現・main の挙動の固定・bash ラベル付きコーパス fixtures/sh-corpus・awk 実装ごと〕）
@@ -85,7 +85,7 @@ dev/                                  -- 開発専用（配布物 skills/ の外
   setup-repo-guards/
     tests/                            -- node:test 回帰テスト（合格形・1 項目ずつの変異で不合格・型付き scalar × 文字列の位置の直積と引用符つきの対照・concurrency の group 必須・実行できる全 bash〔/bin/bash 3.2 と PATH の bash 5〕で結果が一致すること・上流テンプレートの実物 fixture〔fixtures/〕・PyYAML による oracle〔値の型まで str を要求〕・空ファイルとエラー JSON・使い方の誤り・出力に内容を含めないこと）。guards-scan・guards-classify を偽 gh で実行〔fail-closed・バッチ幅・rate〕、SKILL.md の SKILL_DIR フェンス、tools/compare-rest-graphql.sh は REST との新旧突き合わせ・読み取り専用
   manage-worktrees/
-    tests/                            -- node:test 回帰テスト（create・list・remove〔保持・拒否・prune〕・reject〔拒否・exit 3・symlink〕・skill-dir-fence。/bin/bash 3.2 と PATH の bash の両方）
+    tests/                            -- node:test 回帰テスト（create・list・remove〔保持・拒否・prune〕・reject〔拒否・exit 3・symlink〕・audit・audit-flavor〔stat/date の shim〕・skill-dir-fence。/bin/bash 3.2 と PATH の bash の両方）
   sync-skills-lock/
     tests/                            -- node:test 回帰テスト（checker・restore・scope-guard・version-pin・exit-codes〔終了コード・source の安全弁・submodule 配下の lock〕・skill-dir-fence〔Step 4 の SKILL_DIR フェンス〕等）
   update-claude/
