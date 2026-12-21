@@ -63,6 +63,14 @@ test('(4) _/worktrees/ だけの無視 → _/ 全体は無視されていない�
   assert.match(r.stdout, /^propose:/);
 });
 
+test('(4d) _/.* だけの無視（単一ファイルの無視）は _/ 全体でないので提案する', () => {
+  const d = mkRepo();
+  writeFileSync(join(d, '.gitignore'), '_/.*\n');
+  const r = run(diagFence, { TARGET: d });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^propose:/);
+});
+
 test('(4b) 引用符を含むパスも値として扱い、シェル構文にならない', () => {
   const d = join(mkRepo(), "a'b;touch pwned;'");
   mkdirSync(d);
