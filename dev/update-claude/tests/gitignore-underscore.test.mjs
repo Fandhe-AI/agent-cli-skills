@@ -21,15 +21,8 @@ const fenceOf = (heading) => {
 const diagFence = fenceOf('`_/` の無視の診断');
 const appendFence = fenceOf('`_/` の追記');
 
-const run = (fence, vars) => {
-  let script = fence;
-  for (const [k, v] of Object.entries(vars)) {
-    const re = new RegExp(`^${k}='<[^\\n]*>'$`, 'm');
-    assert.ok(re.test(script), `${k} のプレースホルダが無い`);
-    script = script.replace(re, () => `${k}='${v}'`);
-  }
-  return spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', HOME: tmpdir() } });
-};
+const run = (fence, vars) =>
+  spawnSync('bash', ['-c', fence], { encoding: 'utf8', env: { ...process.env, ...vars, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', HOME: tmpdir() } });
 
 const tmpRepos = [];
 const mkRepo = (init = true) => {
@@ -62,12 +55,27 @@ test('(3) info/exclude だけで無視 → .gitignore への追補を提案す�
   assert.match(r.stdout, /^propose:/);
 });
 
-test('(4) 否定パターンで _/worktrees が再包含されている → 無視されていない', () => {
+test('(4) _/worktrees/ だけの無視 → _/ 全体は無視されていないので提案する', () => {
   const d = mkRepo();
-  writeFileSync(join(d, '.gitignore'), '_/*\n!_/worktrees/\n');
+  writeFileSync(join(d, '.gitignore'), '_/worktrees/\n');
   const r = run(diagFence, { TARGET: d });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^propose:/);
+});
+
+test('(4b) 引用符を含むパスも値として扱い、シェル構文にならない', () => {
+  const d = join(mkRepo(), "a'b;touch pwned;'");
+  mkdirSync(d);
+  execFileSync('git', ['init', '-q', d]);
+  const r = run(diagFence, { TARGET: d });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!existsSync(join(d, 'pwned')));
+  assert.match(r.stdout, /^propose:/);
+});
+
+test('(4c) 環境変数が無ければ止まる', () => {
+  const r = spawnSync('bash', ['-c', diagFence], { encoding: 'utf8', env: { PATH: process.env.PATH } });
+  assert.notEqual(r.status, 0);
 });
 
 test('(5) git リポでない → 非 0 で止まる', () => {

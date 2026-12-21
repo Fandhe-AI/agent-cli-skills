@@ -10,7 +10,7 @@ update-claude の Step 2・4 で使う詳細。`worktree.md` の雛形は `asset
 | 同上 | 雛形とバイト一致（`cmp`） | 何もしない |
 | 同上 | 違う（既存・調整済み） | 上書きしない。`diff -u` を提示するだけにし、個別に承認されたときだけ更新する |
 | 同上 | symlink | 触らない。報告するだけ |
-| CLAUDE.md の索引 | `grep -n 'dev-principles' CLAUDE.md .claude/rules/*.md` に当たらない | 次節の Conventions の 1 行を足す |
+| CLAUDE.md の索引 | `grep -n '^- 開発原則:.*dev-principles' CLAUDE.md` に当たらない | 次節の Conventions の 1 行を足す |
 | CLAUDE.md の Rules 表 | `worktree.md` の行が無い | 次節の表の 1 行を足す |
 | `_/` の無視 | 下の診断が `propose:` | `.gitignore` への追補を提案する |
 
@@ -20,10 +20,12 @@ update-claude の Step 2・4 で使う詳細。`worktree.md` の雛形は `asset
 
 承認後、`.claude/rules/worktree.md` が無いときだけ、雛形を `cp` で写して `cmp` で一致を確かめる。`dotclaude-via-temp` ルールがあれば `_/dotclaude/rules/` 経由にする（最終配置先は写す前と移す直前の両方で無いことを確かめ、あれば上書きせず止める）。手順:
 
+シェルのコマンドは、パス・承認の値をソースへ埋め込まず環境変数（`SKILL_DIR`・`TARGET`・`VIA_TEMP`・`APPROVED` のうち使うもの）で渡して実行する（引用符・改行を含むパスでシェル構文を注入されないため）。
+
 ```bash
-SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
-TARGET='<対象リポジトリの絶対パス>'
-VIA_TEMP='<対象リポに dotclaude-via-temp ルールがあれば yes、無ければ no>'
+SKILL_DIR="${SKILL_DIR:?環境変数 SKILL_DIR にこのスキルの絶対パスを渡す}"
+TARGET="${TARGET:?環境変数 TARGET に対象リポジトリの絶対パスを渡す}"
+VIA_TEMP="${VIA_TEMP:?環境変数 VIA_TEMP に yes か no を渡す}"
 for v in "${SKILL_DIR}" "${TARGET}"; do
   case "${v}" in
     /*) ;;
@@ -77,10 +79,10 @@ Conventions（開発原則の索引。`paths:` 無しの rule を増やさず、
 
 ## `_/` の無視の診断
 
-`_/`（worktree・計画・一時ファイルの置き場）が git に無視されているかを確かめる。`git check-ignore` の終了コードで判定する（`.gitignore` を grep しない）。`-v` 付きは否定パターンでも終了コード 0 を返すため、状態の判定には `-q` を使い、無視元を読むのは無視されているときだけにする。終了コードが 0・1 以外なら検査失敗として止める（fail-closed）。
+`_/`（worktree・計画・一時ファイルの置き場）ディレクトリ全体が git に無視されているか（`_/worktrees/` だけの無視では足りない）を、`_/` 直下の探査パスで確かめる。`git check-ignore` の終了コードで判定する（`.gitignore` を grep しない）。`-v` 付きは否定パターンでも終了コード 0 を返すため、状態の判定には `-q` を使い、無視元を読むのは無視されているときだけにする。終了コードが 0・1 以外なら検査失敗として止める（fail-closed）。
 
 ```bash
-TARGET='<対象リポジトリの絶対パス>'
+TARGET="${TARGET:?環境変数 TARGET に対象リポジトリの絶対パスを渡す}"
 case "${TARGET}" in
   /*) ;;
   *) echo "エラー: 絶対パスでない（${TARGET}）。停止する" >&2; exit 1 ;;
@@ -88,9 +90,9 @@ esac
 case "${TARGET}" in
   *'<'*|*'>'*|*$'\n'*) echo "エラー: 未置換・改行を含むパスがある。停止する" >&2; exit 1 ;;
 esac
-PROBE='_/worktrees/.ignore-probe'
-git -C "${TARGET}" check-ignore -q --no-index -- "${PROBE}"
-rc=$?
+PROBE='_/.ignore-probe'
+rc=0
+git -C "${TARGET}" check-ignore -q --no-index -- "${PROBE}" || rc=$?
 case "${rc}" in
   0) ;;
   1) echo "propose: _/ が無視されていない。.gitignore への 1 行の追補を提案する"; exit 0 ;;
@@ -104,14 +106,14 @@ else
 fi
 ```
 
-`propose:` のときは、`.gitignore` の末尾へ `_/` を 1 行足す提案を Step 2 の構成案に含める。`ok:` のときは何もしない。
+`propose:` のときは、`.gitignore` の末尾へ `_/` を 1 行足す提案を、承認を求める提示（構成案・ギャップ一覧）に含める。`ok:` のときは何もしない。
 
 ## `_/` の追記
 
 承認を得たときだけ、`.gitignore` の末尾に `_/` を 1 行足す。承認が無い、または対話できない環境では書かずに、提案を報告して止める。コミットはしない。
 
 ```bash
-TARGET='<対象リポジトリの絶対パス>'
+TARGET="${TARGET:?環境変数 TARGET に対象リポジトリの絶対パスを渡す}"
 case "${TARGET}" in
   /*) ;;
   *) echo "エラー: 絶対パスでない（${TARGET}）。停止する" >&2; exit 1 ;;
@@ -119,7 +121,7 @@ esac
 case "${TARGET}" in
   *'<'*|*'>'*|*$'\n'*) echo "エラー: 未置換・改行を含むパスがある。停止する" >&2; exit 1 ;;
 esac
-APPROVED='<利用者が追補を明示で承認したら yes、それ以外は no>'
+APPROVED="${APPROVED:?環境変数 APPROVED に yes か no を渡す}"
 case "${APPROVED}" in
   yes) ;;
   no) echo "追記しない（承認が無い）。提案だけ報告する"; exit 0 ;;
@@ -138,4 +140,4 @@ echo "追記した: ${GI}（コミットはしない）"
 
 ## settings.json に入れないもの
 
-`WorktreeCreate` / `WorktreeRemove` の hook は settings.json に追補しない。実測では `WorktreeRemove` が発火せず、hook を使うと `.worktreeinclude` のコピーも失われる。入れるかの判断は #1327 に残している。既存の settings.json は変えない。
+`WorktreeCreate` / `WorktreeRemove` の hook は settings.json に追補しない。実測では `WorktreeRemove` が発火せず、hook を使うと `.worktreeinclude` のコピーも失われる。既存の settings.json は変えない。

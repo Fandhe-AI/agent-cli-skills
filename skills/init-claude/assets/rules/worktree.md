@@ -8,7 +8,7 @@ paths:
 
 # worktree 運用規約
 
-worktree の作成・削除・棚卸しは `manage-worktrees` スキルで行う。未導入なら `npx skills add Fandhe-AI/agent-cli-skills` で導入する。
+worktree の作成・削除・棚卸しは `manage-worktrees` スキルで行う。未導入なら、承認済みの固定版の導入手順（`init-claude`・`update-claude` が使う skills CLI の固定版）で導入する。未固定の `npx skills add` は実行しない。
 
 ## 作成
 
