@@ -22,15 +22,15 @@ function fences() {
 const scriptOf = (f) => f.match(/^SCRIPT="\$\{SKILL_DIR\}\/scripts\/([\w.-]+)"$/m)?.[1]
 const auditFence = () => fences().find((f) => scriptOf(f) === AUDIT_NAME)
 
-test('フェンスが 3 本（create・list・audit）あり、スクリプトごとの正規形と逐語で一致して起動行で終わる', () => {
+test('フェンスが 4 本（create・list・remove・audit）あり、スクリプトごとの正規形と逐語で一致して起動行で終わる', () => {
   const fs = fences()
-  assert.equal(fs.length, 3)
+  assert.equal(fs.length, 4)
   for (const f of fs) {
     const name = scriptOf(f)
     assert.ok([SCRIPT_NAME, AUDIT_NAME].includes(name), `未知のスクリプト: ${name}`)
     assert.ok(f.startsWith(canonicalBlock(name)), '正規形の前半と逐語で一致しない')
     const last = f.trimEnd().split('\n').pop()
-    assert.match(last, name === AUDIT_NAME ? /^bash "\$\{SCRIPT\}"$/ : /^bash "\$\{SCRIPT\}" (create|list)/)
+    assert.match(last, name === AUDIT_NAME ? /^bash "\$\{SCRIPT\}"$/ : /^bash "\$\{SCRIPT\}" (create|list|remove)/)
   }
 })
 
