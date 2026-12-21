@@ -515,12 +515,11 @@ export function createAgentHost({ adapter, cfg }) {
       else if (/^error/.test(r.reason ?? '')) log(`⚠️ ${label}: worktree のメタ情報を消せない（${r.reason}）`)
     }
   }
-  /** 直接実行する worktree-remove.sh の対象のパス（remove の --path・sweep の候補）。--require-missing は空（lock を外さない）。 */
+  /** 直接実行する worktree-remove.sh の対象のパス（remove の --path・sweep の候補）。メタの掃除に使う（実体不在・未登録は removeOwnWorktreeMeta が再確認する）。 */
   const removeTargets = (spec, input) => {
     if (spec.script !== 'worktree-remove.sh') return []
     const a = spec.argv
     if (a[0] === 'remove') {
-      if (a.includes('--require-missing')) return []
       const i = a.indexOf('--path')
       return i >= 0 && typeof a[i + 1] === 'string' ? [a[i + 1]] : []
     }
@@ -574,7 +573,8 @@ export function createAgentHost({ adapter, cfg }) {
     writeLog(logDir, 'exec.json', { script: spec.script, argv: spec.argv, ret: spec.ret, stdinBytes: input.length, cwd: mainRoot })
     const started = Date.now()
     const targets = removeTargets(spec, input)
-    const unlocked = await unlockOwn(targets, label)
+    // --require-missing は lock を外さない（メタの掃除だけ対象にする）
+    const unlocked = spec.argv.includes('--require-missing') ? [] : await unlockOwn(targets, label)
     if (unlocked.length > 0) rec.unlocked = unlocked
     let r
     try {
@@ -654,7 +654,7 @@ export function createAgentHost({ adapter, cfg }) {
     } finally {
       await relockOwn(unlocked, label)
     }
-    if (!s1.refused && !p.remove.argv.includes('--require-missing')) await dropOwnMeta([p.path], label)
+    if (!s1.refused) await dropOwnMeta([p.path], label)
     if (s1.refused) return refuse(s1.refused)
     const raw = interpretExecResult('line:WORKTREE_REMOVE_RESULT', s1.r)
     const base = { code: s1.r.code, timedOut: s1.r.timedOut, overflow: s1.r.overflow }

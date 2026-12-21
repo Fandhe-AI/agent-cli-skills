@@ -12,7 +12,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gitEnv, makeRepo } from './lib/worktree-sandbox.mjs'
@@ -157,8 +157,8 @@ test('両対応の否定（#1306）: _/worktrees-backup・.meta・置き場を�
   const d = setup('old-1', ['_', 'worktrees'])
   const out = join(d.repo.root, 'moved-wts')
   rmSync(out, { recursive: true, force: true })
-  mkdirSync(out)
-  symlinkSync(out, join(d.main, '_', 'worktrees-link'))
-  assert.deepEqual(recover(join(d.main, '_', 'worktrees-link', 'old-1'), d.main), d.fetchOnly)
+  renameSync(join(d.main, '_', 'worktrees'), out)
+  symlinkSync(out, join(d.main, '_', 'worktrees'))
+  assert.deepEqual(recover(join(d.main, '_', 'worktrees', 'old-1'), d.main), d.fetchOnly)
   assert.throws(() => checkRecoverGit(d.main, { commonDir: join(d.main, '.git'), worktree: join(d.main, '_', 'worktrees', '.meta'), gitdir: d.gitdir }), /recoverGit/)
 })
