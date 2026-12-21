@@ -505,10 +505,10 @@ test('main（#861）: 隔離 worktree の作成に設定の timeoutsSec.worktree
     const made = []
     const a = makeFakeAdapterModule({ reply: () => ({ ok: true }) })
     const x = deps({ mod: a, workflow: flow() })
-    x.d.createWorktree = async (p) => { made.push(p); return { path: `${p.mainRoot}/.claude/worktrees/${p.runId}-${p.n}` } }
+    x.d.createWorktree = async (p) => { made.push(p); return { path: `${p.mainRoot}/_/worktrees/${p.runId}-${p.n}` } }
     assert.equal(await main(['--tool', 'codex', '--args', argsFile({ parent: 1 }), '--config', argsFile(config), '--no-build-check'], x.d), 0, x.err.join(''))
     assert.equal(made.length, 1)
-    assert.equal(a.calls[0].cwd, `${x.mainRoot}/.claude/worktrees/${RUN_ID}-1`)
+    assert.equal(a.calls[0].cwd, `${x.mainRoot}/_/worktrees/${RUN_ID}-1`)
     return made[0]
   }
   const custom = await run({ ...base, timeoutsSec: { ...base.timeoutsSec, worktree: { fetch: 7, git: 3 } } })

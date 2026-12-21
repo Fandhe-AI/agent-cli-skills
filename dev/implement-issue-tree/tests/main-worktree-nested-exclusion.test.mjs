@@ -302,3 +302,14 @@ test('必要空き容量: 旧来の膨張値（38 GiB。ネスト混入 16 件�
   const freeDiskBytesAtStart = 40 * GIB
   assert.equal(shouldSuppressForFreeDisk(freeDiskBytesAtStart, required), true)
 })
+
+// #1306: Codex ランナーの置き場 <main>/_/worktrees/ の残骸も、メインの du から差し引く対象（旧置き場と同じ）
+test('selectNestedLinkedWorktreePaths: _/worktrees/ 配下の isolation worktree も旧置き場と同じく返す', () => {
+  const mainPath = '/repo'
+  const entries = [
+    { path: mainPath, isMain: true },
+    { path: '/repo/_/worktrees/wf_x-1', isMain: false },
+    { path: '/repo/.claude/worktrees/wf_x-2', isMain: false },
+  ]
+  assert.deepEqual(new Set(selectNestedLinkedWorktreePaths(mainPath, entries)), new Set(['/repo/_/worktrees/wf_x-1', '/repo/.claude/worktrees/wf_x-2']))
+})
