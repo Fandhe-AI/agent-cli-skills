@@ -10,6 +10,10 @@ model: sonnet
 
 worktree を `<main worktree のルート>/_/worktrees/<slug>` に集めて作り、メタ情報と `git worktree list` を突き合わせて一覧する。作成と一覧の処理はこのスキルの `scripts/worktree.sh`（SKILL.md と同じディレクトリ）が行う。削除と棚卸しは別の手順で扱う。
 
+## 前提条件
+
+`bash`・`git`・`jq`・`date`・`mktemp` が必要で、認証（`gh auth` 等）は要らない。どれかが無いときはスクリプトが終了コード 1 で停止するので、導入してから再実行する。
+
 ## 使いどころ
 
 - 並行作業や調査のために、リポジトリの外へ散らさず `_/worktrees/` に worktree を作りたいとき。
@@ -109,4 +113,4 @@ bash "${SCRIPT}" list
 
 ## sandbox 環境での実行
 
-このスキルは sandbox 環境で実行できる。ネットワーク越しの操作を行わず、ユーザー指定の引数を含めてワークスペース外への書き込みも行わない。ただし create は `.git`（worktree の管理領域と refs）と `_/` へ書き込む。`.git` が読み取り専用の sandbox（Codex の既定）では失敗するため、対話セッションでは承認による昇格を求め、`codex exec` など昇格できない環境では書けなかったことを報告して止める。
+このスキルは sandbox 環境で実行できる。ネットワーク越しの操作を行わず、ユーザー指定の引数を含めてワークスペース外への書き込みも行わない。ただしワークスペースが linked worktree のときは、create が外にある main worktree の `_/` と共有の管理領域（main の `.git`）へ書くため、範囲外への書き込みになり得る。また create は `.git`（worktree の管理領域と refs）と `_/` へ書き込む。`.git` が読み取り専用の sandbox（Codex の既定）では失敗するため、対話セッションでは承認による昇格を求め、`codex exec` など昇格できない環境では書けなかったことを報告して止める。

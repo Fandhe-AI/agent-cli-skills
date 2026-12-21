@@ -115,7 +115,7 @@ cmd_create() {
       --arg branch "${branch}" --arg base "${base}" --arg baseSha "${base_sha}" --arg createdAt "${created}" --arg tool "${tool}" \
       '{schemaVersion:1, slug:$slug, path:$path, purpose:$purpose, issue:(if $issue=="" then null else $issue end),
         branch:$branch, base:$base, baseSha:$baseSha, createdAt:$createdAt, createdBy:$tool}' >"${tmp}" \
-     && mv -- "${tmp}" "${meta}"; then
+      && mv -- "${tmp}" "${meta}"; then
     printf 'path=%s\nmeta=%s\n' "${path}" "${meta}"
   else
     rm -f -- "${tmp}"
