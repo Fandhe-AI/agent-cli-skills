@@ -43,6 +43,14 @@ model: sonnet
 | make-operations-idempotent | architecture | 採る | クラッシュ・再試行の中で走る操作を設計する | `references/architecture.md#make-operations-idempotent` |
 | migrate-callers-then-delete-legacy-apis | architecture | 条件付き | 内部 API を置き換える。旧 API を同じ波で消す | `references/architecture.md#migrate-callers-then-delete-legacy-apis` |
 | separate-before-serializing-shared-state | architecture | 採る | 並行する書き手が同じファイル・ブランチ・キーに書く | `references/architecture.md#separate-before-serializing-shared-state` |
+| prove-it-works | verification | 採る | 作業を終えて完了を宣言する前。実物で確かめる | `references/verification.md#prove-it-works` |
+| fix-root-causes | verification | 採る | デバッグ。症状から最初に誤った場所へ遡る | `references/verification.md#fix-root-causes` |
+| sequence-verifiable-units | verification | 採る | 一括の編集・移行。コミットと PR の積み方 | `references/verification.md#sequence-verifiable-units` |
+| test-behavior-not-implementation | verification | 採る | テストを書く・変える・残す | `references/verification.md#test-behavior-not-implementation` |
+| explain-the-number | verification | 条件付き | 計測した数値を信じる・報告する・それで動く前 | `references/verification.md#explain-the-number` |
+| guard-the-context-window | delegation | 採る | 大きな出力・長いファイル・分散の計画で context が埋まる | `references/delegation.md#guard-the-context-window` |
+| never-block-on-the-human | delegation | 条件付き | 承認済みの範囲内で、元に戻せる判断を確認すべきか迷った | `references/delegation.md#never-block-on-the-human` |
+| encode-lessons-in-structure | meta | 条件付き | 同じ指示・訂正を 2 回目に書こうとしている | `references/meta.md#encode-lessons-in-structure` |
 
 ## 規約との関係
 
