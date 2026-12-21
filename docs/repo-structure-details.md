@@ -24,7 +24,9 @@ skills/                               -- スキル本体（各ディレクトリ
     sample/                           -- 引数例・ツリー例
     scripts/                          -- 観測（observe-pr.sh・fetch-tree.sh・repo-scan.sh・human-result.sh・declared-deps.sh・measure-*.sh）、封筒つき出力と launcher（lib/signed-output.sh・run-verified.sh）、push・PR（pr-push.sh・base-merge.sh・reply-resolve.sh）、マージ前検証（merge-gate.sh・merge-guard-hook.sh）、worktree 掃除と回復（worktree-remove.sh・recover-prep.sh）、状態書き込み（state.sh）、生成物 implement-issue-tree.js（直接編集禁止・開発ファイルは dev/ 側）。純関数は lib/*-lib.sh（source 専用）。各スクリプトの契約は冒頭コメントと references/script-trust-model.md
   implement-review/
+    references/                       -- review-principles.md（原則の観点と止める指摘の証拠の基準。本文は dev-principles を参照）
   implement-review-pr/
+    references/                       -- review-principles.md（原則の観点と止める指摘の証拠の基準。本文は dev-principles を参照）
   init-claude/
     assets/                           -- rules/context-budget.md（context 予算規約の雛形の正本。調整せずそのまま写す。update-claude の写しはこれとバイト同一）
     references/                       -- rule-templates.md（Step 3-3 の雛形: context-budget.md の写し方と CLAUDE.md の Rules 表の行・out-of-scope-tracking.md の雛形骨子）
