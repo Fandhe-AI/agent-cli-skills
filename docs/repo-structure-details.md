@@ -86,12 +86,8 @@ dev/                                  -- 開発専用（配布物 skills/ の外
     tests/                            -- node:test 回帰テスト（合格形・1 項目ずつの変異で不合格・型付き scalar × 文字列の位置の直積と引用符つきの対照・concurrency の group 必須・実行できる全 bash〔/bin/bash 3.2 と PATH の bash 5〕で結果が一致すること・上流テンプレートの実物 fixture〔fixtures/〕・PyYAML による oracle〔値の型まで str を要求〕・空ファイルとエラー JSON・使い方の誤り・出力に内容を含めないこと）。guards-scan・guards-classify を偽 gh で実行〔fail-closed・バッチ幅・rate〕、SKILL.md の SKILL_DIR フェンス、tools/compare-rest-graphql.sh は REST との新旧突き合わせ・読み取り専用
   manage-worktrees/
     tests/                            -- node:test 回帰テスト（create・list・remove〔保持・拒否・prune〕・reject〔拒否・exit 3・symlink〕・audit・audit-flavor〔stat/date の shim〕・skill-dir-fence。/bin/bash 3.2 と PATH の bash の両方）
-  sweep-sync-prs/
-    tests/                            -- node:test 回帰テスト（gql-classify.jq の null・エラー分類表、gql-scan.sh を偽 gh で実行〔値は変数渡し・不正名は gh 0 回・失敗は判定不能・/bin/bash 3.2〕、api-budget.md と SKILL.md の関数を偽 gh で実行〔残量ゲート・rate limit の 403/429 を判定不能に・保護ゲートの 4 語・条件付き取得〕）
   sync-skills-lock/
     tests/                            -- node:test 回帰テスト（checker・restore・scope-guard・version-pin・exit-codes〔終了コード・source の安全弁・submodule 配下の lock〕・skill-dir-fence〔Step 4 の SKILL_DIR フェンス〕等）
-  sweep-main-red/
-    tests/                            -- node:test 回帰テスト（gql-classify.jq の管理対象の判定〔上流 main-red-issue の目印の形〕・HEAD の push run による状態と判定不能、gql-scan.sh を偽 gh で実行〔値は変数渡し・不正値は gh 0 回・/bin/bash 3.2〕、api-budget.md の関数と sweep-sync-prs のバイト一致、SKILL_DIR フェンス）
   update-claude/
     tests/                            -- node:test 回帰テスト（version-pin・context-budget-asset〔init-claude と同一のテスト〕・context-budget-replace〔references/rules-update.md の診断と旧雛形の差し替えを一時ディレクトリで実行。fixtures/ の過去の雛形だけを承認後に差し替え、調整済み・symlink は上書きしない〕）
   update-codex/
@@ -145,8 +141,6 @@ docs/rules/                           -- rule 名ごとの詳細（rules を予�
   skills/                             -- skills/ へのシンボリックリンク（一部実ディレクトリ）
     create-skill/                     -- リポジトリ管理スキル（実ディレクトリ、sample/ に SKILL 雛形）
     create-agent/                     -- リポジトリ管理スキル（実ディレクトリ、sample/ に Agent 雛形）
-    sweep-sync-prs/                   -- リポジトリ管理スキル（実ディレクトリ、references/ に詰まり類型の判定表・API の使い分けと残量ゲート）、scripts/ に棚卸し・鮮度判定の GraphQL 一括取得〔gql-scan.sh・gql-classify.jq。読み取り専用〕
-    sweep-main-red/                   -- リポジトリ管理スキル（実ディレクトリ、references/ に main の赤の類型と対処・API の見積り）、scripts/ に main-red-issue の issue の棚卸しと HEAD の push run の判定の GraphQL 一括取得〔gql-scan.sh・gql-classify.jq。読み取り専用〕
     github-docs                       -- 参照スキル（symlink）
     anthropic-claude-code             -- 参照スキル（symlink）
     anthropic-claude-code-extend      -- 参照スキル（symlink）
