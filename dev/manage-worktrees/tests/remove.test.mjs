@@ -109,6 +109,20 @@ for (const bash of BASHES) {
     } finally { repo.cleanup() }
   })
 
+  test(`remove: assume-unchanged / skip-worktree の追跡ファイルがあれば残す (${bash})`, () => {
+    const repo = makeRepo()
+    try {
+      mk(bash, repo, 'a'); mk(bash, repo, 'b')
+      for (const s of ['a', 'b']) { writeFileSync(join(wtPath(repo, s), 't.txt'), '1'); commit(wtPath(repo, s), repo, 't') }
+      git(wtPath(repo, 'a'), ['update-index', '--assume-unchanged', 't.txt'], repo.env)
+      git(wtPath(repo, 'b'), ['update-index', '--skip-worktree', 't.txt'], repo.env)
+      writeFileSync(join(wtPath(repo, 'a'), 't.txt'), '2')
+      writeFileSync(join(wtPath(repo, 'b'), 't.txt'), '2')
+      assert.match(assertKept(bash, repo, 'a').stderr, /assume-unchanged/)
+      assert.match(assertKept(bash, repo, 'b').stderr, /assume-unchanged/)
+    } finally { repo.cleanup() }
+  })
+
   test(`remove: 理由は全件出す (${bash})`, () => {
     const repo = makeRepo()
     try {

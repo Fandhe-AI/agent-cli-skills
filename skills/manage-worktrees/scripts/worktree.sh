@@ -323,6 +323,17 @@ cmd_remove() {
           [[ "${nu}" -eq 0 ]] || add_reason "未追跡ファイルがある（${nu} 件）"
           [[ "${ni}" -eq 0 ]] || add_reason "無視ファイルがある（${ni} 件）"
         fi
+        # assume-unchanged / skip-worktree の追跡ファイルは status に出ない。該当があれば内容を保証できないので残す。
+        local lsv nh=0
+        if lsv="$(git -c core.fsmonitor=false --no-optional-locks -C "${path}" ls-files -v -z 2>/dev/null | tr '\0' '\n')"; then
+          while IFS= read -r line; do
+            [[ -n "${line}" ]] || continue
+            case "${line:0:1}" in [a-z]|S) nh=$((nh + 1)) ;; esac
+          done <<<"${lsv}"
+          [[ "${nh}" -eq 0 ]] || add_reason "assume-unchanged / skip-worktree のファイルがある（${nh} 件。変更を検査できない）"
+        else
+          add_reason "git ls-files に失敗した（検査不能）"
+        fi
         if sm="$(git -c core.fsmonitor=false --no-optional-locks -C "${path}" submodule status --recursive 2>/dev/null)"; then
           while IFS= read -r st; do
             [[ -n "${st}" && "${st:0:1}" != "-" ]] || continue

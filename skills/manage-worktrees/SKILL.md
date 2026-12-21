@@ -129,7 +129,7 @@ case "${TARGET_OPT}" in
     esac ;;
   *) echo "エラー: TARGET_OPT は --slug か --path だけ。停止する" >&2; exit 1 ;;
 esac
-bash "${SCRIPT}" remove "${TARGET_OPT}" "${TARGET}" ${DRY_OPT}
+bash "${SCRIPT}" remove "${TARGET_OPT}" "${TARGET}" ${DRY_OPT:+"${DRY_OPT}"}
 ```
 
 #### list
