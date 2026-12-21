@@ -24,4 +24,4 @@ Step 4-1 で `opencode.jsonc`・plugin・agents を配置するときの背景�
 - `opencode debug config --standalone` では、プロジェクトの設定ファイルのソースに `worktree.directory` が `_/worktrees` のまま残る（グローバルのソースは `null`）。未知キーは黙って捨てられるため、検証で確かめる（`verification.md`）。
 - プロジェクトの設定は、グローバル設定の `worktree.directory` より優先される。
 - `_/` が git に無視されていないと、worktree が未追跡として見える。`git -C "<target>" check-ignore -q _/worktrees/probe` で確かめ、無視されていなければ `.gitignore` か `.git/info/exclude` への追記を**提案するだけ**にする。
-- worktree だけを断られたとき: このスキルは `opencode.jsonc` を丸ごと配るため、生成後に端末で `worktree` キーを手で消す（`opencode.jsonc` への `edit` は deny されるためエージェントは消せない）。後から `update-opencode` の `--scope rules` で作り直す方法もある。
+- worktree だけを断られたとき: 配置前に `worktree` キーを除いた設定を生成して置く（承認前に未承認の項目を書かない）。雛形はコメントなしの JSON なので `jq 'del(.worktree)' "${ASSETS}/opencode/opencode.jsonc" > "${TARGET}/opencode.jsonc"` で作れる。いったん配置して後から消す手順は使わない（`opencode.jsonc` への `edit` は deny されるためエージェントは消せず、`update-opencode` の `--scope rules` は既存キーを削除しない）。
