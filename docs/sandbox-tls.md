@@ -90,6 +90,7 @@ SKILL.md との二重管理になり乖離します。
 | `comment-code` | 一部要 | 補強モードと整理モードの候補抽出・書き直しはローカル完結。整理 Step 5 のビルド・テスト（対象リポのコマンド）が依存取得でネットワークを使い得るため、その実行のみコマンド単位で sandbox 無効にする。スクリプトの一時ファイルは `TMPDIR` に作り終了時に消す |
 | `create-commit` | 不要 | `git status` / `git diff` / `git commit` 等ローカル操作のみで完結（`git push` を含まない） |
 | `create-plan` | 不要 | コードベース調査と `_/local-plans/` へのファイル作成のみで完結 |
+| `create-verification-skill` | 一部要 | 聞き取り・生成・保守の照合はローカル完結。通しの実行と保守の実地の確認で、対象リポのコマンド（依存の取得・起動・操作）がネットワークや localhost のポートを使い得るため、その実行のみコマンド単位で sandbox 無効にする。証拠の置き場は `mktemp -d` |
 | `dev-principles` | 不要 | references を読むだけで、ネットワークも書き込みも使わない |
 | `manage-worktrees` | 不要 | `git worktree add` / `remove` / `prune` と `_/` 配下への書き込み・`git worktree list` のみでネットワークを使わない（Codex の既定 sandbox では `.git` に書けず create・remove が失敗するため SKILL.md に明記。linked worktree 起動時は main worktree の `_/` と共有 `.git` へ書くため範囲外書き込みになり得る） |
 | `update-docs` | 不要 | 差分検出と CLAUDE.md か AGENTS.md（ある方）の更新はローカルの `git log` / ファイル I/O のみで完結 |
