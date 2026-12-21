@@ -59,7 +59,7 @@ grep -c 'agent-cli-skills:agents-md:start' AGENTS.md
 
 | 確認 | 期待 |
 |------|------|
-| 1) 設定の残存 | `permissions_deny_shell` が 1 以上、`permissions_deny_edit` が 7、`policies_deny` が 1 以上、`worktree_directory` が `_/worktrees`（承認して配置した場合。`なし` は未知キーとして消えたか、見送りで消した場合のみ許す）、終了コード 0。0 なら未知キーとして消えている。`検証不能` と出たら完了とせず、出力の形・`opencode.jsonc` のパスを確かめる |
+| 1) 設定の残存 | `permissions_deny_shell` が 1 以上、`permissions_deny_edit` が 7、`policies_deny` が 1 以上、`worktree_directory` が `_/worktrees`（承認して配置した場合は残存が必須で、`なし` は未知キーとして消えた失敗。`なし` を許すのは worktree を明示的に見送って消した場合だけ）、終了コード 0。0 なら未知キーとして消えている。`検証不能` と出たら完了とせず、出力の形・`opencode.jsonc` のパスを確かめる |
 | 2) agents | `debug agents exit=0` かつ 3 件とも `agent ok` |
 | 3) force push | 最終行 `AGENT_GUARD_RESULT deny force-push`、終了コード 2 |
 | 4) 通常コミット | 最終行 `AGENT_GUARD_RESULT allow`、終了コード 0 |

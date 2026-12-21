@@ -84,8 +84,8 @@ done
 
 (b) の `--check` は書かない。`needs-manual` のときは、追加すべき規則が JSON で stdout に出る。
 
-## worktree.directory の補足（#1307）
+## worktree.directory の補足
 
 - プロジェクトの設定は、グローバル設定の `worktree.directory` より優先される。他ソースに値があれば、承認の前に「プロジェクトの設定で上書きされる」と伝える。
 - `_/` が無視されていない（`ignored=1`）と、worktree が未追跡として見える。`.gitignore` か `.git/info/exclude` への `_/` の追記を**提案するだけ**にし、勝手には書かない。
-- 相対パスの基準・実測は `init-opencode` の `references/generate-notes.md` の「`worktree.directory`」節。
+- 相対パスの基準は cwd ではなく、プロジェクトの canonical checkout（リポジトリのルート・サブディレクトリ・リンク worktree のどこから作っても `<main>/_/worktrees/<name>` になる）。
