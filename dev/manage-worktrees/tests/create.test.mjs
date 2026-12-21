@@ -56,6 +56,19 @@ for (const bash of BASHES) {
     } finally { repo.cleanup() }
   })
 
+  test(`create: 既定の base は呼び出し元 worktree の HEAD で解決する (${bash})`, () => {
+    const repo = makeRepo()
+    try {
+      assert.equal(run(bash, repo, ['create', '--slug', 'first', '--purpose', 'p']).status, 0)
+      const first = join(repo.root, '_/worktrees/first')
+      git(first, ['commit', '--allow-empty', '-m', 'x'], repo.env)
+      const sha = git(first, ['rev-parse', 'HEAD'], repo.env).trim()
+      assert.equal(run(bash, repo, ['create', '--slug', 'second', '--purpose', 'p'], { cwd: first }).status, 0)
+      const meta = JSON.parse(readFileSync(join(repo.root, '_/worktrees/.meta/second.json'), 'utf8'))
+      assert.equal(meta.baseSha, sha)
+    } finally { repo.cleanup() }
+  })
+
   test(`create: purpose のシェル特殊文字は展開されず逐語で入る (${bash})`, () => {
     const repo = makeRepo()
     try {

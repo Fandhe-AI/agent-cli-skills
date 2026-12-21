@@ -73,7 +73,7 @@ cmd_create() {
   local root
   root="$(main_root)"
   local base_sha
-  base_sha="$(git -C "${root}" rev-parse --verify --quiet "${base}^{commit}")" || die "base を commit に解決できない: ${base}"
+  base_sha="$(git rev-parse --verify --quiet "${base}^{commit}")" || die "base を commit に解決できない: ${base}"
   if git -C "${root}" show-ref --verify --quiet "refs/heads/${branch}"; then die "ブランチが既にある: ${branch}"; fi
 
   local d_us="${root}/_" d_wt="${root}/_/worktrees" d_meta="${root}/_/worktrees/.meta"
@@ -98,7 +98,7 @@ cmd_create() {
 
   if [[ -e "${path}" || -L "${path}" ]]; then die "作成先が既にある: ${path}"; fi
   if [[ -e "${meta}" || -L "${meta}" ]]; then die "メタ情報が既にある: ${meta}"; fi
-  if git -C "${root}" worktree list --porcelain | grep -Fxq -- "worktree ${path}"; then die "worktree として登録済み: ${path}"; fi
+  if grep -Fxq -- "worktree ${path}" <<<"$(git -C "${root}" worktree list --porcelain)"; then die "worktree として登録済み: ${path}"; fi
 
   mkdir -p -- "${d_meta}"
   check_plain_dir "${d_us}"; check_plain_dir "${d_wt}"; check_plain_dir "${d_meta}"
@@ -186,7 +186,7 @@ cmd_list() {
     for f in "${d_meta}"/*.json; do
       [[ -f "${f}" ]] || continue
       s="${f##*/}"; s="${s%.json}"
-      if ! printf '%s' "${seen}" | grep -Fxq -- "${s}"; then
+      if ! grep -Fxq -- "${s}" <<<"${seen}"; then
         rows="${rows}orphan-meta"$'\t'"$(sanitize "${d_wt}/${s}")"$'\t\t\t\t'"$(sanitize "${s}")"$'\t\t\t\t\n'
       fi
     done

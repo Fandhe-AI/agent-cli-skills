@@ -22,7 +22,7 @@
 - purpose: 必須。UTF-8 で 1500 バイト（約 500 文字）以内。制御文字は拒否。
 - issue: `N` か `owner/repo#N`。tool: `^[A-Za-z0-9._-]{1,64}$`（既定 `unknown`）。
 - branch: 既定 `wt/<slug>`。`git check-ref-format --branch` を通り、`-` で始まらず、既存でないこと（既存ブランチは流用しない）。
-- base: 既定 `HEAD`。`-` で始まらず、commit に解決できること。ref と解決した sha の両方を記録する。
+- base: 既定 `HEAD`（呼び出し元の cwd で解決する。linked worktree から呼べばその HEAD）。`-` で始まらず、commit に解決できること。ref と解決した sha の両方を記録する。
 - `_`・`_/worktrees`・`_/worktrees/.meta` が symlink か通常ディレクトリでなければ拒否する。作成先・メタ情報・porcelain への登録（prunable を含む）のどれかが既にあれば止まる。
 - `_/worktrees/<slug>` を `git check-ignore` で確かめ、1（無視されていない）なら exit 3、それ以外の失敗は exit 1（fail-closed）。`info/exclude` は書き換えない。
 - worktree は作れたがメタ情報を書けなかったときは exit 1。worktree は消さない。成功時の stdout は `path=<絶対パス>` と `meta=<絶対パス>` の 2 行。
