@@ -1014,3 +1014,22 @@ test('merge 段の cwd（Phase 4）: req.merge があるときだけ exec・resu
   assert.equal(c2.cwd, outside, '修復のターンも同じ cwd で続く')
   assert.equal(c3.argv.includes('--skip-git-repo-check'), false, 'マージしない段には付けない')
 })
+
+test('recoverGit（#1306）: 新しい置き場 _/worktrees と旧置き場 .claude/worktrees の直下は通し、_/worktrees-backup・.meta・外のパスは codex を起動せず拒否する', async () => {
+  const t = setup({ turns: [okTurn(), okTurn(), okTurn()] })
+  const g = join(t.mainRoot, '.git')
+  const gd = join(g, 'worktrees', 'old-1')
+  for (const dir of ['_', '.claude']) {
+    const wt = join(t.mainRoot, dir, 'worktrees', 'old-1')
+    await t.adapter.run(t.req({ label: 'recover:#2', recoverGit: { commonDir: g, worktree: wt, gitdir: gd } }))
+  }
+  const ok = t.calls().map((c) => c.argv.find((x) => x.startsWith('permissions=')))
+  assert.equal(ok.length, 2)
+  assert.ok(ok[0].includes(JSON.stringify(join(t.mainRoot, '_', 'worktrees', 'old-1'))))
+  assert.ok(ok[1].includes(JSON.stringify(join(t.mainRoot, '.claude', 'worktrees', 'old-1'))))
+  const before = t.calls().length
+  for (const bad of [join(t.mainRoot, '_', 'worktrees-backup', 'old-1'), join(t.mainRoot, '_', 'worktrees', '.meta'), join(t.mainRoot, '_', 'old-1'), join(t.mainRoot, 'x', 'worktrees', 'old-1')]) {
+    await assert.rejects(t.adapter.run(t.req({ label: 'recover:#2', recoverGit: { commonDir: g, worktree: bad, gitdir: gd } })), (e) => e instanceof AdapterError && e.kind === 'denied', bad)
+  }
+  assert.equal(t.calls().length, before, '拒否は codex を起動しない')
+})

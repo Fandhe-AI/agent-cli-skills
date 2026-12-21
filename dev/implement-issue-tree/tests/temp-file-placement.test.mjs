@@ -260,6 +260,12 @@ test('diffMainWorktreeUntracked: .claude/worktrees/ に前方一致しないパ�
   assert.deepEqual(result.added, ['.claude/worktrees-backup/junk'])
 })
 
+test('diffMainWorktreeUntracked（#1306）: _/worktrees/ 配下（Codex ランナーの isolation worktree と .meta）は除外し、_/worktrees-backup/ は除外しない', () => {
+  const baseline = { observed: true, paths: [] }
+  const end = { observed: true, paths: ['_/worktrees/wf_x-1/', '_/worktrees/.meta/wf_x-1.json', '_/worktrees-backup/junk', '/repo/.lines'] }
+  assert.deepEqual(diffMainWorktreeUntracked(baseline, end, '').added, ['_/worktrees-backup/junk', '/repo/.lines'])
+})
+
 // --- (f) formatMainWorktreeUntrackedWarning ---
 
 test('formatMainWorktreeUntrackedWarning: added が空なら空文字を返す（警告を出さない）', () => {

@@ -85,7 +85,7 @@ async function runThroughRunner({ args, leaves }) {
       // git に触れない worktree（通し番号の確認だけ）
       createWorktree: ({ mainRoot: m, runId, n }) => {
         worktrees.push(n)
-        return { path: `${m}/.claude/worktrees/${runId}-${n}` }
+        return { path: `${m}/_/worktrees/${runId}-${n}` }
       },
       // 実物の spawnScript で偽の launcher を起動する。出力は既定応答表から作る
       spawnScript: (file, argv, opts, ctx) => {
@@ -124,7 +124,7 @@ for (const c of CASES) {
 
     // 隔離の段の worktreePath は、ランナーが作ったパスに置き換わる（stub-run 側は既定応答の書き写しのまま）。
     // ランナー側のパスが作った worktree のどれかであることを確かめてから、両側のパスを伏せて比べる
-    const made = new Set(got.worktrees.map((n) => `${got.mainRoot}/.claude/worktrees/${RUN_ID}-${n}`))
+    const made = new Set(got.worktrees.map((n) => `${got.mainRoot}/_/worktrees/${RUN_ID}-${n}`))
     for (const w of got.result?.ephemeralWorktrees ?? []) assert.ok(made.has(w.path), `ランナーが作ったパスに置き換わる: ${w.path}`)
     const masked = (r) => (r && Array.isArray(r.ephemeralWorktrees) ? { ...r, ephemeralWorktrees: r.ephemeralWorktrees.map((w) => ({ ...w, path: '<worktree>' })) } : r)
     assert.deepEqual(masked(got.result), masked(ref.result), '終端状態（ホストの return 値。worktree のパスを除く）')
@@ -167,7 +167,7 @@ for (const c of CASES) {
     // isolation: 'worktree' の呼び出しだけ worktree を作り、その呼び出しの通し番号を使う
     assert.equal(got.worktrees.length, got.calls.filter((x) => x.opts.isolation === 'worktree').length)
     for (const r of got.adapterCalls) {
-      if (r.cwd !== got.mainRoot) assert.ok(r.cwd.startsWith(`${got.mainRoot}/.claude/worktrees/${RUN_ID}-`), r.cwd)
+      if (r.cwd !== got.mainRoot) assert.ok(r.cwd.startsWith(`${got.mainRoot}/_/worktrees/${RUN_ID}-`), r.cwd)
     }
     // 追加の書き込み可パス（MEDIUM-4）: 生成物の state:load（状態ファイルの初期化をモデルが行う段）だけが
     // <main>/_/issue-trees を受け取る（27c90eb で直した初回の初期化の経路）。他の段は空

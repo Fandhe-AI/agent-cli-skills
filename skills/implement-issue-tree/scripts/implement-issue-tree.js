@@ -5024,14 +5024,14 @@ return{observed:false}
 
 
 
-const l_='.claude/worktrees/'
+const xD=['.claude/worktrees/','_/worktrees/']
 
 
 function oE(a,b,c){
 if(!a?.observed|| !b?.observed)return{observed:false,added:[],baselineCount:0}
 const d=new Set(a.paths)
 const e=b.paths.filter(
-(p)=> !d.has(p)&&p!==c&& !p.startsWith(l_),
+(p)=> !d.has(p)&&p!==c&& !xD.some((x)=>p.startsWith(x)),
 )
 return{observed:true,added:e,baselineCount:a.paths.length}
 }
@@ -7282,9 +7282,9 @@ if(a.length>0)log(`ツリー外の前提イシュー: open ${H3.open.length} 件
 const y4=new Map()
 const Ud={labels:RL??[],matched:[],unknown:[],absent:[]}
 
-const xD=Pc.nodes.filter((n)=>n.state==='open').map((n)=>n.number).sort((a,b)=>a-b).join(',')
-if(RL&&xD){
-const f=await vo(RL,Km,xD)
+const xE=Pc.nodes.filter((n)=>n.state==='open').map((n)=>n.number).sort((a,b)=>a-b).join(',')
+if(RL&&xE){
+const f=await vo(RL,Km,xE)
 if(f.pending.length>0){
 
 const a=f.pending.map((i)=>c0(RL[i- 1]))

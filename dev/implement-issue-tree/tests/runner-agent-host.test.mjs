@@ -189,15 +189,15 @@ test('isolation: worktree は通し番号で作った worktree を cwd にし、
   const made = []
   const { agent, calls } = makeHost({
     reply: () => ({ ok: true, n: 1 }),
-    cfg: { createWorktree: (p) => { made.push(p); return { path: `${p.mainRoot}/.claude/worktrees/${p.runId}-${p.n}` } } },
+    cfg: { createWorktree: (p) => { made.push(p); return { path: `${p.mainRoot}/_/worktrees/${p.runId}-${p.n}` } } },
   })
   await agent('a', { label: 'state:x', schema: SCHEMA })
   await agent(withSpec({ v: 1, script: 'nope.sh', argv: [], ret: 'envelope' }), { label: 'y', schema: SCHEMA })
   await agent('b', { label: 'impl:#2', schema: SCHEMA, isolation: 'worktree' })
   assert.deepEqual(made, [{ mainRoot, runId: RUN_ID, n: 3 }], '通し番号は隔離しない呼び出し・仕様の段も数える')
   const req = calls.at(-1)
-  assert.equal(req.cwd, `${mainRoot}/.claude/worktrees/${RUN_ID}-3`)
-  assert.ok(req.prompt.includes(`隔離 worktree は ${mainRoot}/.claude/worktrees/${RUN_ID}-3 である`))
+  assert.equal(req.cwd, `${mainRoot}/_/worktrees/${RUN_ID}-3`)
+  assert.ok(req.prompt.includes(`隔離 worktree は ${mainRoot}/_/worktrees/${RUN_ID}-3 である`))
   assert.equal(agent.stats.calls, 3)
 
   const failing = makeHost({ reply: () => ({ ok: true, n: 1 }), cfg: { createWorktree: () => { throw new Error('git worktree add が失敗した') } } })
@@ -208,10 +208,10 @@ test('isolation: worktree は通し番号で作った worktree を cwd にし、
 test('isolation: worktree の作成関数は非同期（worktree.mjs の createWorktree は Promise を返す）。待ってから cwd にし、拒否は例外（#861）', async () => {
   const { agent, calls } = makeHost({
     reply: () => ({ ok: true, n: 1 }),
-    cfg: { createWorktree: async (p) => { await new Promise((r) => setTimeout(r, 5)); return { path: `${p.mainRoot}/.claude/worktrees/${p.runId}-${p.n}` } } },
+    cfg: { createWorktree: async (p) => { await new Promise((r) => setTimeout(r, 5)); return { path: `${p.mainRoot}/_/worktrees/${p.runId}-${p.n}` } } },
   })
   await agent('b', { label: 'impl:#2', schema: SCHEMA, isolation: 'worktree' })
-  assert.equal(calls[0].cwd, `${mainRoot}/.claude/worktrees/${RUN_ID}-1`)
+  assert.equal(calls[0].cwd, `${mainRoot}/_/worktrees/${RUN_ID}-1`)
   const failing = makeHost({ reply: () => ({ ok: true, n: 1 }), cfg: { createWorktree: async () => { throw new Error('git fetch が 300 ms で時間切れになった') } } })
   await assert.rejects(failing.agent('b', { label: 'impl:#2', schema: SCHEMA, isolation: 'worktree' }), /時間切れ/)
   assert.equal(failing.calls.length, 0)
@@ -224,7 +224,7 @@ test('worktreeGitdir（HIGH-2）: 作成関数が返した gitdir を検証し�
   let turn = 0
   const { agent, calls } = makeHost({
     reply: () => (turn++ === 0 ? 'not json' : { ok: true, n: 1 }),
-    cfg: { createWorktree: (p) => ({ path: `${p.mainRoot}/.claude/worktrees/${p.runId}-${p.n}`, gitdir: gd }) },
+    cfg: { createWorktree: (p) => ({ path: `${p.mainRoot}/_/worktrees/${p.runId}-${p.n}`, gitdir: gd }) },
   })
   await agent('b', { label: 'impl:#2', schema: SCHEMA, isolation: 'worktree' })
   assert.equal(calls.length, 2)
@@ -232,7 +232,7 @@ test('worktreeGitdir（HIGH-2）: 作成関数が返した gitdir を検証し�
   await agent('a', { label: 'plan:#2', schema: SCHEMA })
   assert.equal(calls.at(-1).worktreeGitdir, null, '隔離しない段は null')
 
-  const noGd = makeHost({ reply: () => ({ ok: true, n: 1 }), cfg: { createWorktree: (p) => ({ path: `${p.mainRoot}/.claude/worktrees/w` }) } })
+  const noGd = makeHost({ reply: () => ({ ok: true, n: 1 }), cfg: { createWorktree: (p) => ({ path: `${p.mainRoot}/_/worktrees/w` }) } })
   await noGd.agent('b', { label: 'impl:#2', schema: SCHEMA, isolation: 'worktree' })
   assert.equal(noGd.calls[0].worktreeGitdir, null, 'path から推測しない')
 
@@ -240,7 +240,7 @@ test('worktreeGitdir（HIGH-2）: 作成関数が返した gitdir を検証し�
   mkdirSync(outside, { recursive: true })
   for (const bad of [outside, wtRoot, join(mainRoot, '.git'), join(gd, 'x'), 'rel/x']) {
     if (bad.endsWith('/x') && bad.startsWith('/')) mkdirSync(bad, { recursive: true })
-    const h = makeHost({ reply: () => ({ ok: true, n: 1 }), cfg: { createWorktree: (p) => ({ path: `${p.mainRoot}/.claude/worktrees/w`, gitdir: bad }) } })
+    const h = makeHost({ reply: () => ({ ok: true, n: 1 }), cfg: { createWorktree: (p) => ({ path: `${p.mainRoot}/_/worktrees/w`, gitdir: bad }) } })
     await assert.rejects(h.agent('b', { label: 'impl:#2', schema: SCHEMA, isolation: 'worktree' }), /git ディレクトリ/, bad)
     assert.equal(h.calls.length, 0, `アダプタを呼ばない: ${bad}`)
   }
@@ -710,7 +710,7 @@ test('固定（P0）: 食い違いの後の隔離の段は worktree を作らず
   const { pinFiles } = await import('../../../skills/implement-issue-tree/runner/lib/pins.mjs')
   const made = []
   const { agent, calls } = makeHost({
-    cfg: { skillDir: sd, runDir, pins: pinFiles([guard]), createWorktree: (p) => { made.push(p.n); return { path: `${p.mainRoot}/.claude/worktrees/${p.runId}-${p.n}` } } },
+    cfg: { skillDir: sd, runDir, pins: pinFiles([guard]), createWorktree: (p) => { made.push(p.n); return { path: `${p.mainRoot}/_/worktrees/${p.runId}-${p.n}` } } },
     reply: () => ({ ok: true, n: 1 }),
   })
   writeFileSync(guard, 'exit 0 # changed\n')
@@ -748,83 +748,87 @@ test('readTmpOf（PR #851 の P1）: ツリーのページの段（plan:issue-tr
   assert.deepEqual(b.calls[1].readTmpOf, [])
 })
 
-test('recoverGit（PR #851 の P1）: recover:#N にだけ、プロンプトの recover-prep.sh の行（ちょうど 1 つ）の --worktree を検証して渡す。決められなければ base の取得の分だけ、行が無い・2 つ以上なら null', async () => {
-  const mr = join(root, `rec-main-${Math.random().toString(16).slice(2)}`)
-  const wt = join(mr, '.claude', 'worktrees', 'old-1')
-  mkdirSync(wt, { recursive: true })
-  mkdirSync(join(mr, '.git', 'worktrees', 'old-1'), { recursive: true })
-  writeFileSync(join(mr, '.git', 'worktrees', 'old-1', 'gitdir'), `${wt}/.git\n`)
-  mkdirSync(join(mr, '.claude', 'worktrees', 'unreg'), { recursive: true })
-  mkdirSync(join(mr, 'outside'), { recursive: true })
-  const line = (rest) => `bash '${skillDir}/scripts/run-verified.sh' ${'c'.repeat(64)} recover-prep.sh${rest}`
-  const P = (rest, extra = '') => `イシュー #2 の回復\n手順:\n\`\`\`sh\n${line(rest)}\n\`\`\`\n${extra}`
-  const { agent, calls } = makeHost({ cfg: { mainRoot: mr }, reply: () => ({ ok: true, n: 1 }) })
-  const cases = [
-    ['recover:#2', P(` --base 'main' --worktree '${wt}' --branch 'feat/2-x'`), { commonDir: join(mr, '.git'), worktree: wt, gitdir: join(mr, '.git', 'worktrees', 'old-1') }],
-    ['recover:#2', P(" --base 'main' --branch 'feat/2-x'"), { commonDir: join(mr, '.git'), worktree: null, gitdir: null }],
-    // 未登録・.claude/worktrees の外・実体が無い（dead）は base の取得の分だけ
-    ['recover:#2', P(` --base 'main' --worktree '${join(mr, '.claude', 'worktrees', 'unreg')}'`), { commonDir: join(mr, '.git'), worktree: null, gitdir: null }],
-    ['recover:#2', P(` --base 'main' --worktree '${join(mr, 'outside')}'`), { commonDir: join(mr, '.git'), worktree: null, gitdir: null }],
-    ['recover:#2', P(` --base 'main' --worktree '${join(mr, '.claude', 'worktrees', 'gone')}'`), { commonDir: join(mr, '.git'), worktree: null, gitdir: null }],
-    ['recover:#2', P(` --base 'main' --worktree '${mr}'`), { commonDir: join(mr, '.git'), worktree: null, gitdir: null }],
-    // タイトル等に同じ形の行が混ざって 2 つになれば何も足さない
-    ['recover:#2', P(` --base 'main' --worktree '${wt}'`, line(` --base 'main' --worktree '${join(mr, 'outside')}'`)), null],
-    ['recover:#2', 'recover-prep.sh を実行する', null],
-    ['recover:#2', P(` --base 'main' --worktree '${wt}'; touch /tmp/x`), null],
-    // 回復の段でなければ何も足さない
-    ['plan:#2', P(` --base 'main' --worktree '${wt}'`), null],
-    ['recover:#2-retry', P(` --base 'main' --worktree '${wt}'`), null],
-  ]
-  for (const [label, prompt] of cases) await agent(prompt, { label, schema: SCHEMA })
-  cases.forEach(([label, , want], i) => assert.deepEqual(calls[i].recoverGit, want, `${i}: ${label}`))
-  // .claude/worktrees 自体が symlink（実体が別の場所）なら worktree は足さず base の取得の分だけ（アダプタが拒否する形を渡さない）
-  const mr2 = join(root, `rec-main2-${Math.random().toString(16).slice(2)}`)
-  const real2 = join(root, `rec-wts-${Math.random().toString(16).slice(2)}`)
-  mkdirSync(join(real2, 'old-1'), { recursive: true })
-  mkdirSync(join(mr2, '.claude'), { recursive: true })
-  symlinkSync(real2, join(mr2, '.claude', 'worktrees'))
-  mkdirSync(join(mr2, '.git', 'worktrees', 'old-1'), { recursive: true })
-  writeFileSync(join(mr2, '.git', 'worktrees', 'old-1', 'gitdir'), `${join(real2, 'old-1')}/.git\n`)
-  const h2 = makeHost({ cfg: { mainRoot: mr2 }, reply: () => ({ ok: true, n: 1 }) })
-  await h2.agent(P(` --base 'main' --worktree '${join(mr2, '.claude', 'worktrees', 'old-1')}'`), { label: 'recover:#2', schema: SCHEMA })
-  assert.deepEqual(h2.calls[0].recoverGit, { commonDir: join(mr2, '.git'), worktree: null, gitdir: null })
-})
+for (const dotDir of ['.claude', '_']) {
+  test(`recoverGit（PR #851 の P1・${dotDir}/worktrees）: recover:#N にだけ、プロンプトの recover-prep.sh の行（ちょうど 1 つ）の --worktree を検証して渡す。決められなければ base の取得の分だけ、行が無い・2 つ以上なら null`, async () => {
+    const mr = join(root, `rec-main-${Math.random().toString(16).slice(2)}`)
+    const wt = join(mr, dotDir, 'worktrees', 'old-1')
+    mkdirSync(wt, { recursive: true })
+    mkdirSync(join(mr, '.git', 'worktrees', 'old-1'), { recursive: true })
+    writeFileSync(join(mr, '.git', 'worktrees', 'old-1', 'gitdir'), `${wt}/.git\n`)
+    mkdirSync(join(mr, dotDir, 'worktrees', 'unreg'), { recursive: true })
+    mkdirSync(join(mr, 'outside'), { recursive: true })
+    const line = (rest) => `bash '${skillDir}/scripts/run-verified.sh' ${'c'.repeat(64)} recover-prep.sh${rest}`
+    const P = (rest, extra = '') => `イシュー #2 の回復\n手順:\n\`\`\`sh\n${line(rest)}\n\`\`\`\n${extra}`
+    const { agent, calls } = makeHost({ cfg: { mainRoot: mr }, reply: () => ({ ok: true, n: 1 }) })
+    const cases = [
+      ['recover:#2', P(` --base 'main' --worktree '${wt}' --branch 'feat/2-x'`), { commonDir: join(mr, '.git'), worktree: wt, gitdir: join(mr, '.git', 'worktrees', 'old-1') }],
+      ['recover:#2', P(" --base 'main' --branch 'feat/2-x'"), { commonDir: join(mr, '.git'), worktree: null, gitdir: null }],
+      // 未登録・置き場の外・実体が無い（dead）は base の取得の分だけ
+      ['recover:#2', P(` --base 'main' --worktree '${join(mr, dotDir, 'worktrees', 'unreg')}'`), { commonDir: join(mr, '.git'), worktree: null, gitdir: null }],
+      ['recover:#2', P(` --base 'main' --worktree '${join(mr, 'outside')}'`), { commonDir: join(mr, '.git'), worktree: null, gitdir: null }],
+      ['recover:#2', P(` --base 'main' --worktree '${join(mr, dotDir, 'worktrees', 'gone')}'`), { commonDir: join(mr, '.git'), worktree: null, gitdir: null }],
+      ['recover:#2', P(` --base 'main' --worktree '${mr}'`), { commonDir: join(mr, '.git'), worktree: null, gitdir: null }],
+      // タイトル等に同じ形の行が混ざって 2 つになれば何も足さない
+      ['recover:#2', P(` --base 'main' --worktree '${wt}'`, line(` --base 'main' --worktree '${join(mr, 'outside')}'`)), null],
+      ['recover:#2', 'recover-prep.sh を実行する', null],
+      ['recover:#2', P(` --base 'main' --worktree '${wt}'; touch /tmp/x`), null],
+      // 回復の段でなければ何も足さない
+      ['plan:#2', P(` --base 'main' --worktree '${wt}'`), null],
+      ['recover:#2-retry', P(` --base 'main' --worktree '${wt}'`), null],
+    ]
+    for (const [label, prompt] of cases) await agent(prompt, { label, schema: SCHEMA })
+    cases.forEach(([label, , want], i) => assert.deepEqual(calls[i].recoverGit, want, `${i}: ${label}`))
+    // .claude/worktrees 自体が symlink（実体が別の場所）なら worktree は足さず base の取得の分だけ（アダプタが拒否する形を渡さない）
+    const mr2 = join(root, `rec-main2-${Math.random().toString(16).slice(2)}`)
+    const real2 = join(root, `rec-wts-${Math.random().toString(16).slice(2)}`)
+    mkdirSync(join(real2, 'old-1'), { recursive: true })
+    mkdirSync(join(mr2, dotDir), { recursive: true })
+    symlinkSync(real2, join(mr2, dotDir, 'worktrees'))
+    mkdirSync(join(mr2, '.git', 'worktrees', 'old-1'), { recursive: true })
+    writeFileSync(join(mr2, '.git', 'worktrees', 'old-1', 'gitdir'), `${join(real2, 'old-1')}/.git\n`)
+    const h2 = makeHost({ cfg: { mainRoot: mr2 }, reply: () => ({ ok: true, n: 1 }) })
+    await h2.agent(P(` --base 'main' --worktree '${join(mr2, dotDir, 'worktrees', 'old-1')}'`), { label: 'recover:#2', schema: SCHEMA })
+    assert.deepEqual(h2.calls[0].recoverGit, { commonDir: join(mr2, '.git'), worktree: null, gitdir: null })
+  })
+}
 
 // PR #851 のレビュー指摘: mainRoot の途中に symlink がある（macOS の /tmp → /private/tmp 等）と、.claude/worktrees の realpath が
 // 解決していない join(mainRoot, …) と一致せず、実体が直下にある worktree でも WIP コミットの書き込みを足さなかった。
 // run.mjs は mainRoot を realpath にしてから渡すのでランナーの経路では起きないが、関数の単体でも realpath 同士で比べる。
 // アダプタの検証（checkRecoverGit）も同じ基準で受け、.claude/worktrees 自体が symlink なら従来どおり base の取得だけにする
-test('recoverGit（PR #851 のレビュー指摘）: mainRoot の途中に symlink があっても、実体が .claude/worktrees の直下の worktree は足し、アダプタの検証も通る', () => {
-  const real = join(root, `rec-real-${Math.random().toString(16).slice(2)}`)
-  const link = join(root, `rec-link-${Math.random().toString(16).slice(2)}`)
-  const wtReal = join(real, '.claude', 'worktrees', 'old-1')
-  mkdirSync(wtReal, { recursive: true })
-  mkdirSync(join(real, '.git', 'worktrees', 'old-1'), { recursive: true })
-  writeFileSync(join(real, '.git', 'worktrees', 'old-1', 'gitdir'), `${wtReal}/.git\n`)
-  symlinkSync(real, link)
-  const line = (wt) => `bash '${skillDir}/scripts/run-verified.sh' ${'c'.repeat(64)} recover-prep.sh --base 'main' --worktree '${wt}'`
-  const want = { commonDir: join(real, '.git'), worktree: wtReal, gitdir: join(real, '.git', 'worktrees', 'old-1') }
-  for (const wt of [join(link, '.claude', 'worktrees', 'old-1'), wtReal]) {
-    const got = recoverGitFor('recover:#2', line(wt), { skillDir, mainRoot: link })
-    assert.deepEqual(got, want, wt)
-    assert.deepEqual(checkRecoverGit(link, got), want, 'アダプタの検証も同じ mainRoot で通る')
-  }
-  // 解決済みの mainRoot でも同じ結果（従来の経路）
-  assert.deepEqual(recoverGitFor('recover:#2', line(wtReal), { skillDir, mainRoot: real }), want)
-  // .claude/worktrees 自体が外を指す symlink なら、mainRoot の途中の symlink と重なっても base の取得だけ（801e987 の判定）
-  const real3 = join(root, `rec-real3-${Math.random().toString(16).slice(2)}`)
-  const out3 = join(root, `rec-out3-${Math.random().toString(16).slice(2)}`)
-  const link3 = join(root, `rec-link3-${Math.random().toString(16).slice(2)}`)
-  mkdirSync(join(out3, 'old-1'), { recursive: true })
-  mkdirSync(join(real3, '.claude'), { recursive: true })
-  symlinkSync(out3, join(real3, '.claude', 'worktrees'))
-  mkdirSync(join(real3, '.git', 'worktrees', 'old-1'), { recursive: true })
-  writeFileSync(join(real3, '.git', 'worktrees', 'old-1', 'gitdir'), `${join(out3, 'old-1')}/.git\n`)
-  symlinkSync(real3, link3)
-  const got3 = recoverGitFor('recover:#2', line(join(link3, '.claude', 'worktrees', 'old-1')), { skillDir, mainRoot: link3 })
-  assert.deepEqual(got3, { commonDir: join(real3, '.git'), worktree: null, gitdir: null })
-  assert.deepEqual(checkRecoverGit(link3, got3), got3)
-})
+for (const [dotDir, wtName] of [['.claude', 'worktrees'], ['_', 'worktrees']]) {
+  test(`recoverGit（PR #851 のレビュー指摘）: mainRoot の途中に symlink があっても、実体が ${dotDir}/${wtName} の直下の worktree は足し、アダプタの検証も通る`, () => {
+    const real = join(root, `rec-real-${Math.random().toString(16).slice(2)}`)
+    const link = join(root, `rec-link-${Math.random().toString(16).slice(2)}`)
+    const wtReal = join(real, dotDir, wtName, 'old-1')
+    mkdirSync(wtReal, { recursive: true })
+    mkdirSync(join(real, '.git', 'worktrees', 'old-1'), { recursive: true })
+    writeFileSync(join(real, '.git', 'worktrees', 'old-1', 'gitdir'), `${wtReal}/.git\n`)
+    symlinkSync(real, link)
+    const line = (wt) => `bash '${skillDir}/scripts/run-verified.sh' ${'c'.repeat(64)} recover-prep.sh --base 'main' --worktree '${wt}'`
+    const want = { commonDir: join(real, '.git'), worktree: wtReal, gitdir: join(real, '.git', 'worktrees', 'old-1') }
+    for (const wt of [join(link, dotDir, wtName, 'old-1'), wtReal]) {
+      const got = recoverGitFor('recover:#2', line(wt), { skillDir, mainRoot: link })
+      assert.deepEqual(got, want, wt)
+      assert.deepEqual(checkRecoverGit(link, got), want, 'アダプタの検証も同じ mainRoot で通る')
+    }
+    // 解決済みの mainRoot でも同じ結果（従来の経路）
+    assert.deepEqual(recoverGitFor('recover:#2', line(wtReal), { skillDir, mainRoot: real }), want)
+    // .claude/worktrees 自体が外を指す symlink なら、mainRoot の途中の symlink と重なっても base の取得だけ（801e987 の判定）
+    const real3 = join(root, `rec-real3-${Math.random().toString(16).slice(2)}`)
+    const out3 = join(root, `rec-out3-${Math.random().toString(16).slice(2)}`)
+    const link3 = join(root, `rec-link3-${Math.random().toString(16).slice(2)}`)
+    mkdirSync(join(out3, 'old-1'), { recursive: true })
+    mkdirSync(join(real3, dotDir), { recursive: true })
+    symlinkSync(out3, join(real3, dotDir, wtName))
+    mkdirSync(join(real3, '.git', 'worktrees', 'old-1'), { recursive: true })
+    writeFileSync(join(real3, '.git', 'worktrees', 'old-1', 'gitdir'), `${join(out3, 'old-1')}/.git\n`)
+    symlinkSync(real3, link3)
+    const got3 = recoverGitFor('recover:#2', line(join(link3, dotDir, wtName, 'old-1')), { skillDir, mainRoot: link3 })
+    assert.deepEqual(got3, { commonDir: join(real3, '.git'), worktree: null, gitdir: null })
+    assert.deepEqual(checkRecoverGit(link3, got3), got3)
+  })
+}
 
 // ---- Phase 4（実リポジトリでの通し確認）で見つかった 4 件 ----
 
@@ -852,16 +856,16 @@ test('worktreePath（Phase 4）: 隔離 worktree の段の値の worktreePath �
   let reply = (req) => ({ pushed: false, worktreePath: `${req.cwd} absolute path?` })
   const { agent } = makeHost({
     reply: (req) => reply(req),
-    cfg: { log: (m) => logs.push(m), createWorktree: (p) => ({ path: `${p.mainRoot}/.claude/worktrees/${p.runId}-${p.n}` }) },
+    cfg: { log: (m) => logs.push(m), createWorktree: (p) => ({ path: `${p.mainRoot}/_/worktrees/${p.runId}-${p.n}` }) },
   })
-  const want = `${mainRoot}/.claude/worktrees/${RUN_ID}-1`
+  const want = `${mainRoot}/_/worktrees/${RUN_ID}-1`
   assert.deepEqual(await agent('fix', { label: 'fix:#5', schema: WT_SCHEMA, isolation: 'worktree' }), { pushed: false, worktreePath: want })
   const warned = logs.filter((m) => m.includes('worktreePath'))
   assert.equal(warned.length, 1, logs.join('\n'))
   assert.match(warned[0], /fix:#5/)
   // 同じ値なら黙って通す
   reply = (req) => ({ pushed: true, worktreePath: req.cwd })
-  assert.deepEqual(await agent('fix', { label: 'fix:#5', schema: WT_SCHEMA, isolation: 'worktree' }), { pushed: true, worktreePath: `${mainRoot}/.claude/worktrees/${RUN_ID}-2` })
+  assert.deepEqual(await agent('fix', { label: 'fix:#5', schema: WT_SCHEMA, isolation: 'worktree' }), { pushed: true, worktreePath: `${mainRoot}/_/worktrees/${RUN_ID}-2` })
   assert.equal(logs.filter((m) => m.includes('worktreePath')).length, 1)
   // キーが無い値には足さない
   reply = () => ({ pushed: true })
@@ -933,7 +937,7 @@ function hostFor(main, spawn) {
   return createAgentHost({ adapter: mod.createAdapter({}), cfg: { config: config(), skillDir, mainRoot: main, runId: RUN_ID, spawnScript: spawn, createWorktree: (p) => realCreateWorktree({ ...p, fetch: false, lock: false }) } })
 }
 
-const wtDir = (main) => join(main, '.claude', 'worktrees')
+const wtDir = (main) => join(main, '_', 'worktrees')
 
 test('直接実行の worktree-remove.sh と recover-prep.sh は隔離 worktree の作成（git worktree add）と重ならない', async () => {
   const specs = {
@@ -975,4 +979,37 @@ test('スクリプトが失敗・時間切れで返っても、後続の隔離 w
   assert.ok(!hold.events.includes('spawn-end:state.sh'), 'state.sh が走っている間も add は進む')
   hold.release()
   await st
+})
+
+// ---- #1306: worktree-remove.sh の後、自分が書いたメタ情報だけを消す ----
+
+test('メタ情報の後始末（#1306）: worktree-remove.sh の直接実行で消えた worktree のメタ情報だけを消す。残った worktree のものは残す', async () => {
+  const repo = repoWithOrigin()
+  const main = realpathSync(repo.main)
+  const names = [`${RUN_ID}-1`, `${RUN_ID}-2`]
+  const gone = join(main, '_', 'worktrees', names[0])
+  const kept = join(main, '_', 'worktrees', names[1])
+  const spawn = async (_file, args) => {
+    if (args[2] === 'worktree-remove.sh') repo.git(main, 'worktree', 'remove', '--force', '--', gone) // スクリプトが消した体
+    return { code: 0, stdout: 'WORKTREE_REMOVE_RESULT {"ok":true,"retained":false}\n', stderr: '', timedOut: false, overflow: false }
+  }
+  const logs = []
+  const mod = makeFakeAdapterModule({ reply: () => ({ ok: true, n: 1 }) })
+  const agent = createAgentHost({ adapter: mod.createAdapter({}), cfg: { config: config(), skillDir, mainRoot: main, runId: RUN_ID, spawnScript: spawn, log: (x) => logs.push(x), createWorktree: (p) => realCreateWorktree({ ...p, fetch: false, lock: false }) } })
+  for (const n of [1, 2]) await agent('b', { label: `impl:#${n}`, schema: SCHEMA, isolation: 'worktree' })
+  const meta = (name) => join(main, '_', 'worktrees', '.meta', `${name}.json`)
+  assert.ok(existsSync(meta(names[0])) && existsSync(meta(names[1])), '前提: 作成時に書かれている')
+  const rm = withSpec({ v: 1, script: 'worktree-remove.sh', sha256: SHA, argv: ['sweep', '--file', 'f'], ret: 'line:WORKTREE_REMOVE_RESULT', stdinHex: hex(JSON.stringify([gone, kept])) })
+  await agent(rm, { label: 'worktree:sweep', schema: SWEEP })
+  assert.equal(existsSync(meta(names[0])), false, '消えた worktree のメタ情報は消える')
+  assert.equal(existsSync(meta(names[1])), true, '残った worktree のメタ情報は残る')
+  assert.ok(existsSync(kept))
+})
+
+test('メタ情報（#1306）: createWorktree が meta: null を返したら ⚠️ をログに出し、ランは続ける', async () => {
+  const logs = []
+  const { agent, calls } = makeHost({ reply: () => ({ ok: true, n: 1 }), cfg: { log: (x) => logs.push(x), createWorktree: (p) => ({ path: `${p.mainRoot}/_/worktrees/${p.runId}-${p.n}`, meta: null, metaError: 'EEXIST' }) } })
+  await agent('b', { label: 'impl:#2', schema: SCHEMA, isolation: 'worktree' })
+  assert.equal(calls.length, 1)
+  assert.ok(logs.some((l) => l.includes('⚠️') && l.includes('メタ情報') && l.includes('EEXIST')), logs.join('\n'))
 })
