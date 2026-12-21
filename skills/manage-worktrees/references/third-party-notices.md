@@ -1,6 +1,6 @@
 # 第三者の表示
 
-`scripts/audit.sh` は、cursor/plugins（https://github.com/cursor/plugins・commit 6e5454d）の pstack にある `worktree-audit.sh` の考え方（`stat -c %Y` で GNU と BSD を見分ける・worktree ごとに状態を集める）を参考にして独自に書いた。コードは取り込んでいない。
+`scripts/audit.sh` は、cursor/plugins（https://github.com/cursor/plugins・commit 6e5454d）の pstack にある `worktree-audit.sh` の考え方（`stat -c %Y` で GNU と BSD を見分ける・worktree ごとに状態を集める・wip → open PR → safe の分類順）を参考にして独自に書いた。コードは取り込んでいない。
 
 Copyright (c) 2026 Lauren Tan
 

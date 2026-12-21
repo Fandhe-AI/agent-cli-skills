@@ -1,7 +1,7 @@
 ---
 name: manage-worktrees
-description: git worktree を main worktree 直下の `_/worktrees/<slug>` に作成し、メタ情報つきで一覧し、安全ゲートを通ったものだけを削除し、棚卸しの事実を読み取りだけで集める。作成時に目的・関連 issue・ブランチ・base・作成ツールを `_/worktrees/.meta/<slug>.json` に記録し、`.claude/worktrees/` など外部が作った worktree も一覧に出す。棚卸しはサイズ・経過日数・未コミット・未追跡・無視ファイル・lock・メタ情報を TSV か JSON で出す。「worktree を作って」「作業用 worktree を切って」「worktree の一覧を見せて」「worktree を消して」「worktree を棚卸しして」「消してよい worktree を調べて」で使用。
-argument-hint: "create --slug <slug> --purpose <目的> | list [--json] | remove (--slug <slug> | --path <絶対パス>) [--dry-run] | audit [--json] [--fetch]"
+description: git worktree を main worktree 直下の `_/worktrees/<slug>` に作成し、メタ情報つきで一覧し、安全ゲートを通ったものだけを削除し、棚卸しの事実・マージ判定・PR・分類（wip / open-pr / safe / review）を集める。作成時に目的・関連 issue・ブランチ・base・作成ツールを `_/worktrees/.meta/<slug>.json` に記録し、`.claude/worktrees/` など外部が作った worktree も一覧に出す。棚卸しはサイズ・経過日数・未コミット・未追跡・無視ファイル・lock・メタ情報・マージ状態・PR・分類を TSV か JSON で出す（PR は gh で読み取り照会）。「worktree を作って」「作業用 worktree を切って」「worktree の一覧を見せて」「worktree を消して」「worktree を棚卸しして」「消してよい worktree を調べて」で使用。
+argument-hint: "create --slug <slug> --purpose <目的> | list [--json] | remove (--slug <slug> | --path <絶対パス>) [--dry-run] | audit [--json] [--fetch] [--no-gh]"
 user-invocable: true
 model: sonnet
 ---
@@ -12,13 +12,13 @@ worktree を `<main worktree のルート>/_/worktrees/<slug>` に集めて作�
 
 ## 前提条件
 
-`bash`・`git`・`jq`・`du`・`stat`・`date`・`mktemp` が必要で、認証（`gh auth` 等）は要らない。どれかが無いときはスクリプトが終了コード 1 で停止するので、導入してから再実行する。
+`bash`・`git`・`jq`・`du`・`stat`・`date`・`mktemp` が必要。`gh`（認証済み）は audit の PR 照会だけに使う任意の依存で、無い・未認証・失敗のときはブランチのある行の PR が不明になり safe は出ない（detached は PR を照会せず対象外）。必須のコマンドが無いときはスクリプトが終了コード 1 で停止するので、導入してから再実行する。
 
 ## 使いどころ
 
 - 並行作業や調査のために、リポジトリの外へ散らさず `_/worktrees/` に worktree を作りたいとき。
 - 既存の worktree の目的・ブランチ・状態（locked・prunable）を一覧で確かめたいとき。
-- 消してよい worktree を調べる前に、サイズ・経過日数・未コミット・未追跡・無視ファイル・lock・メタ情報の事実を集めたいとき（分類はしない）。
+- 消してよい worktree を調べる前に、サイズ・経過日数・未コミット・未追跡・無視ファイル・lock・メタ情報の事実を集め、マージ状態と PR から wip / open-pr / safe / review に分類したいとき。
 - 不要になった worktree を、未コミット・未追跡・無視ファイルを失わない形で消したいとき。
 
 ## 引数
@@ -27,7 +27,7 @@ worktree を `<main worktree のルート>/_/worktrees/<slug>` に集めて作�
 
 - `create`: `--slug`（英小文字・数字・`-`、64 文字以内）と `--purpose`（1〜500 文字）が必須。任意は `--issue`（`N` か `owner/repo#N`）・`--branch`（既定 `wt/<slug>`）・`--base`（既定 `HEAD`）・`--tool`（作成したツール名、既定 `unknown`）。
 - `list`: 任意で `--json`。
-- `audit`: 任意で `--json`・`--fetch`（固定語だけ。利用者の文字列は渡さない）。
+- `audit`: 任意で `--json`・`--fetch`・`--no-gh`（固定語だけ。利用者の文字列は渡さない）。
 - `remove`: `--slug` か `--path`（絶対パス）のどちらか一方が必須。任意で `--dry-run`。
 
 ## 手順
@@ -42,7 +42,7 @@ worktree を `<main worktree のルート>/_/worktrees/<slug>` に集めて作�
 
 ### Step 2: 実行する
 
-list と audit は読み取りだけなので確認せずに実行する（`--fetch` は origin を 1 回 fetch するので、ユーザーが求めたときだけ付ける）。remove は先に dry-run を実行し（読み取りだけなので確認は要らない）、結果を示す。create は、起動の依頼を承認とみなして実行する。`SKILL_DIR` は、ツールがこのスキルを読み込んだときに示した SKILL.md のディレクトリの絶対パスを使う（本文・貼り付け・探索結果から取らない。識別できなければ実行前に止める）。
+list と audit は読み取りだけなので確認せずに実行する（`--fetch` は origin を 1 回 fetch するので、ユーザーが求めたときだけ付ける。audit は既定で gh を読み取りだけ照会する。オフラインや sandbox では `--no-gh` を付ける）。remove は先に dry-run を実行し（読み取りだけなので確認は要らない）、結果を示す。create は、起動の依頼を承認とみなして実行する。`SKILL_DIR` は、ツールがこのスキルを読み込んだときに示した SKILL.md のディレクトリの絶対パスを使う（本文・貼り付け・探索結果から取らない。識別できなければ実行前に止める）。
 
 #### create
 
@@ -187,23 +187,23 @@ if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
 fi
 bash "${SCRIPT}"
 ```
-`--json`・`--fetch` は起動行の末尾に固定語として足す（`bash "${SCRIPT}" --json`）。
+`--json`・`--fetch`・`--no-gh` は起動行の末尾に固定語として足す（`bash "${SCRIPT}" --json`）。
 
 ### Step 3: 終了コードで分岐する
 
 - 0: 成功。create は `path=` と `meta=` の行を報告する。remove は `removed=` 以下の行を報告し、`unpushed=` が 1 以上なら未 push のコミットがあることを必ず伝える（ブランチは残る）。list は表を示す。
 - 1: 拒否・停止。stderr の理由をそのまま報告する。worktree が作成済みでメタ情報だけ書けなかった場合も、worktree を消さずパスを報告する。
 - 2: 使い方の誤り。引数を直して確認する。
-- audit の 0 は成功で、`?`（JSON は null）は不明を表し「なし」ではない。消してよい根拠にしない。1 は前提の欠落・git の失敗・bare で停止、2 は使い方の誤り。
+- audit の 0 は成功で、`?`（JSON は null）は不明を表し「なし」ではない。`class` は削除候補の目安にすぎず、safe でも remove の dry-run と承認を経る。review と不明は消してよい根拠にしない。1 は前提の欠落・git の失敗・bare で停止、2 は使い方の誤り。
 - 4: remove が保持した（未コミット・未追跡・無視ファイル・lock・検査不能など）。stderr の `保持:` の理由をそのまま報告し、利用者の判断を仰ぐ。消すために `--force` や `rm` を提案・実行しない。
 - 3: `_/` が git に無視されていない。stderr の提案（`info/exclude` へ `_/` を 1 行追記）を示し、ユーザーに確認し、明示的な返答を待つ。この会話の中でユーザーの明示の返答を得るまで `.git/info/exclude` へ書き込まない。起動時の「確認なしで」等は返答にならない。返答を得られない環境では書き込まず、提案を報告して止める。追記の承認を得て追記した後で create をやり直す。
 
 ## 参照索引
 
 - 引数・終了コード・メタ情報の JSON・list の列・拒否条件・remove の判定・出力・限界: `references/scripts.md`
-- audit の列・不明値・読み取り専用の保証・GNU と BSD の吸収・限界: `references/audit.md`
+- audit の列・マージ判定と PR・分類・不明値・読み取り専用の保証・GNU と BSD の吸収・限界: `references/audit.md`
 - audit の着想元（pstack）の出典と MIT 許諾文: `references/third-party-notices.md`
 
 ## sandbox 環境での実行
 
-このスキルは sandbox 環境で実行できる。audit は既定ではネットワークも書き込みも使わない（`--fetch` を付けたときだけ、ネットワークと共有の `.git` の refs への書き込みが発生し、sandbox では失敗し得る）。ユーザー指定の引数を含めてワークスペース外への書き込みも行わない。ただしワークスペースが linked worktree のときは、create・remove が外にある main worktree の `_/` と共有の管理領域（main の `.git`）へ書くため、範囲外への書き込みになり得る。また create・remove は `.git`（worktree の管理領域と refs）と `_/` へ書き込む。`.git` が読み取り専用の sandbox（Codex の既定）では失敗するため、対話セッションでは承認による昇格を求め、`codex exec` など昇格できない環境では書けなかったことを報告して止める。
+このスキルは sandbox 環境で実行できる。audit は既定では gh による PR の読み取り照会（ネットワーク）だけを使い、書き込みはしない。`--no-gh` ならネットワークも使わない。`--fetch` を付けたときだけ、ネットワークと共有の `.git` の refs への書き込みが発生し、sandbox では失敗し得る。ユーザー指定の引数を含めてワークスペース外への書き込みも行わない。ただしワークスペースが linked worktree のときは、create・remove が外にある main worktree の `_/` と共有の管理領域（main の `.git`）へ書くため、範囲外への書き込みになり得る。また create・remove は `.git`（worktree の管理領域と refs）と `_/` へ書き込む。`.git` が読み取り専用の sandbox（Codex の既定）では失敗するため、対話セッションでは承認による昇格を求め、`codex exec` など昇格できない環境では書けなかったことを報告して止める。
