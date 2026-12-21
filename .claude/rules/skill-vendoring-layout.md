@@ -8,7 +8,6 @@ paths:
   - ".github/workflows/update-external*.yml"
   - ".github/scripts/check-skill-structure.sh"
   - ".github/scripts/check_update_external_drift.py"
-  - ".claude/skills/sweep-sync-prs/SKILL.md"
   - "docs/rules/skill-vendoring-layout/**"
 applies_to: downstream リポジトリの構成を触る全作業
 ---
@@ -70,7 +69,7 @@ downstream リポジトリにおけるスキルの配置（`.claude/skills/<name
 
 - **本リポジトリ（`agent-cli-skills`）はこの方針の対象外。** 上流ソースとして
   `skills/<name>/` を実体、`.claude/skills/<name>` をそこへの symlink とする構成を維持する
-  （`create-skill` / `create-agent` / `sweep-sync-prs` / `sweep-main-red` の 4 件のみ実ディレクトリ。
+  （`create-skill` / `create-agent` の 2 件のみ実ディレクトリ。
   `.github/scripts/check-skill-structure.sh` が CI で検証している）
 
 ## 関連

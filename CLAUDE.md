@@ -53,8 +53,6 @@ docs/rules/                           -- rule 名ごとの詳細（rules を予�
   skills/                             -- skills/ へのシンボリックリンク（一部実ディレクトリ）
     create-skill/                     -- リポジトリ管理スキル（実ディレクトリ、sample/ に SKILL 雛形）
     create-agent/                     -- リポジトリ管理スキル（実ディレクトリ、sample/ に Agent 雛形）
-    sweep-sync-prs/                   -- リポジトリ管理スキル（実ディレクトリ、references/ に判定表・API 残量ゲート、scripts/ に GraphQL 一括取得）
-    sweep-main-red/                   -- リポジトリ管理スキル（実ディレクトリ、references/ に赤の類型と対処、scripts/ に GraphQL 一括取得）
     github-docs                       -- 参照スキル（symlink）
     anthropic-claude-code             -- 参照スキル（symlink）
     anthropic-claude-code-extend      -- 参照スキル（symlink）
@@ -105,7 +103,9 @@ contribute-skill, sync-skills-lock
 
 ### リポジトリ管理スキル（.claude/skills/ に配置）
 
-create-skill, create-agent, sweep-sync-prs, sweep-main-red
+create-skill, create-agent
+
+org を横断して影響する操作（同期 PR・main の赤の棚卸しなど）は Fandhe-AI/agent-org-ops で行う（sweep-sync-prs・sweep-main-red は移設済み）。
 
 管理スキルの frontmatter には `metadata.internal: "true"` を付ける（付けないと skills CLI の `--list` と `--all` に出て downstream に誤って配布されるため。新しく管理スキルを足すときも同じにする）。
 

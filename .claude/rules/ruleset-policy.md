@@ -11,7 +11,6 @@ paths:
   - ".github/scripts/check_update_external_drift.py"
   - "dev/setup-repo-guards/**"
   - "dev/implement-issue-tree/tests/merge-gate*.test.mjs"
-  - ".claude/skills/sweep-*/SKILL.md"
   - "docs/rules/ruleset-policy/**"
   - "docs/update-external-rollout.md"
   - "docs/skills-auto-merge-fleet-audit.md"
