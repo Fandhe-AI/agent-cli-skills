@@ -42,7 +42,7 @@
 ## 読み取り専用の保証
 
 - worktree 内の git は `--no-optional-locks -c core.fsmonitor=false` で呼ぶ。index を書き戻さず、worktree 側の設定による外部コマンドの実行を避ける。
-- status は `--porcelain=v2 -z --untracked-files=normal --ignored=traditional --ignore-submodules=none`。追跡の変更・未追跡・無視を別々に数える。
+- status は `--porcelain=v2 -z --untracked-files=all --ignored=traditional --ignore-submodules=none`。追跡の変更・未追跡・無視を別々に数える（未追跡ディレクトリ内の無視ファイルも見つけるため `all`）。トップレベル・共通 git ディレクトリ・管理領域の位置・HEAD が登録内容と一致しない worktree は、status・最終更新・経過日数を不明にする。
 - worktree・ブランチ・メタ情報・`info/exclude` を書かない。一時ファイルは `mktemp` の 1 つだけ（終了時に消す）。
 
 ## GNU と BSD の吸収

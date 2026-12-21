@@ -91,11 +91,13 @@ trap 'rm -f -- "${STATUS_TMP}"' EXIT
 
 d_wt="${root}/_/worktrees"; d_meta="${root}/_/worktrees/.meta"; d_cl="${root}/.claude/worktrees"
 GIT_RO=(git --no-optional-locks -c core.fsmonitor=false)
+ROOT_COMMON="$("${GIT_RO[@]}" -C "${root}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || ROOT_COMMON=""
+if [[ -n "${ROOT_COMMON}" ]]; then ROOT_COMMON="$(cd -P -- "${ROOT_COMMON}" 2>/dev/null && pwd -P)" || ROOT_COMMON=""; fi
 
 # worktree の status を 3 列（追跡の変更件数・未追跡・無視）に分けて S_* へ入れる。
 probe_status() {
   S_DIRTY="?"; S_UNTR="?"; S_IGN="?"
-  "${GIT_RO[@]}" -C "$1" status --porcelain=v2 -z --untracked-files=normal --ignored=traditional --ignore-submodules=none >"${STATUS_TMP}" 2>/dev/null || return 1
+  "${GIT_RO[@]}" -C "$1" status --porcelain=v2 -z --untracked-files=all --ignored=traditional --ignore-submodules=none >"${STATUS_TMP}" 2>/dev/null || return 1
   local rec skip=0 d=0 u=no i=no
   while IFS= read -r -d '' rec; do
     if [[ "${skip}" -eq 1 ]]; then skip=0; continue; fi
@@ -149,10 +151,17 @@ audit_one() {
   if [[ -d "${p}" ]]; then
     if v="$(du -sk -- "${p}" 2>/dev/null)"; then v="${v%%[[:space:]]*}"; if [[ "${v}" =~ ^[0-9]+$ ]]; then size="${v}"; fi; fi
     [[ "${size}" != "?" ]] || warn "${p}" "サイズ"
-    # 管理領域を失ったディレクトリは親リポジトリを探索されるため、トップレベルが自身と一致するときだけ git の値を使う。
-    local top="" real="" own=0
+    # 管理領域を失ったディレクトリは親リポジトリを探索され、登録先が別リポジトリに置き換わることもある。
+    # トップレベル・共通 git ディレクトリ・管理領域の位置・HEAD が登録内容と一致するときだけ git の値を使う。
+    local top="" real="" own=0 pcommon="" pgit="" live=""
     if top="$("${GIT_RO[@]}" -C "${p}" rev-parse --show-toplevel 2>/dev/null)" && real="$(cd -P -- "${p}" 2>/dev/null && pwd -P)" \
-      && [[ -n "${top}" && "$(cd -P -- "${top}" 2>/dev/null && pwd -P)" == "${real}" ]]; then own=1; fi
+      && [[ -n "${top}" && "$(cd -P -- "${top}" 2>/dev/null && pwd -P)" == "${real}" ]] \
+      && pcommon="$("${GIT_RO[@]}" -C "${p}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
+      && pgit="$("${GIT_RO[@]}" -C "${p}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" \
+      && [[ -n "${pcommon}" && -n "${pgit}" && "${pcommon}" == "${ROOT_COMMON}" && "$(dirname -- "${pgit}")" == "${ROOT_COMMON}/worktrees" ]]; then
+      if [[ "${head}" == "?" ]]; then own=1
+      elif live="$("${GIT_RO[@]}" -C "${p}" rev-parse --verify -q HEAD 2>/dev/null)" && [[ "${live}" == "${head}" ]]; then own=1; fi
+    fi
     if [[ "${own}" -eq 1 ]]; then
       if probe_status "${p}"; then dirty="${S_DIRTY}"; untr="${S_UNTR}"; ign="${S_IGN}"
       else warn "${p}" "status（変更・未追跡・無視）"; fi

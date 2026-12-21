@@ -26,6 +26,33 @@ function addWt(repo, path, branch) {
 }
 
 for (const bash of BASHES) {
+
+  test(`未追跡ディレクトリ内の無視ファイルも ignored=true にする (${bash})`, () => {
+    const repo = repoWithFiles()
+    try {
+      const w = addWt(repo, join(repo.root, '.claude/worktrees/ud'), 'ud')
+      mkdirSync(join(w, 'newdir'))
+      writeFileSync(join(w, 'newdir', 'a.txt'), 'x')
+      writeFileSync(join(w, 'newdir', 'hidden.secret'), 'x')
+      const row = byPath(rowsOf(runAudit(bash, repo, ['--json'])))[w]
+      assert.equal(row.untracked, true)
+      assert.equal(row.ignored, true)
+    } finally { repo.cleanup() }
+  })
+
+  test(`登録先が別リポジトリに置き換わると status・最終更新・経過日数を不明にする (${bash})`, () => {
+    const repo = repoWithFiles()
+    try {
+      const w = addWt(repo, join(repo.root, '.claude/worktrees/swap'), 'swap')
+      rmSync(join(w, '.git'))
+      git(w, ['init', '-q'], repo.env)
+      git(w, ['commit', '-q', '--allow-empty', '-m', 'other'], repo.env)
+      const r = runAudit(bash, repo, ['--json'])
+      const row = byPath(rowsOf(r))[w]
+      assert.deepEqual([row.dirty, row.untracked, row.ignored], [null, null, null])
+      assert.match(r.stderr, /git 管理領域がこの worktree と一致しない/)
+    } finally { repo.cleanup() }
+  })
   test(`置き場所 3 種を出し、main を含めない (${bash})`, () => {
     const repo = repoWithFiles()
     try {
