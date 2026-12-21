@@ -7,6 +7,7 @@
 # 参考: cursor/plugins pstack worktree-audit.sh（commit 6e5454d・MIT・Copyright (c) 2026 Lauren Tan。全文は references/third-party-notices.md）
 set -euo pipefail
 export LC_ALL=C
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
 
 die() { echo "エラー: $*" >&2; exit 1; }
 usage() { echo "使い方: audit.sh [--json] [--fetch]" >&2; exit 2; }
@@ -168,13 +169,14 @@ audit_one() {
       if idx="$("${GIT_RO[@]}" -C "${p}" rev-parse --path-format=absolute --git-path index 2>/dev/null)" && [[ -f "${idx}" ]]; then
         if last_ep="$(file_mtime "${idx}")"; then :; else last_ep=""; warn "${p}" "index の更新時刻"; fi
       fi
+      # 最終更新は own のときだけ確定する（不一致なら HEAD 時刻へも落とさず不明のまま）。
+      [[ -n "${last_ep}" ]] || last_ep="${hc_ep}"
+      if [[ -n "${last_ep}" ]]; then
+        last="$(epoch_iso "${last_ep}")" || last="?"
+        if [[ "${NOW}" -ge "${last_ep}" ]]; then age=$(((NOW - last_ep) / 86400)); else age=0; fi
+      fi
     else
       warn "${p}" "status（git 管理領域がこの worktree と一致しない）"
-    fi
-    [[ -n "${last_ep}" ]] || last_ep="${hc_ep}"
-    if [[ -n "${last_ep}" ]]; then
-      last="$(epoch_iso "${last_ep}")" || last="?"
-      if [[ "${NOW}" -ge "${last_ep}" ]]; then age=$(((NOW - last_ep) / 86400)); else age=0; fi
     fi
   else
     warn "${p}" "サイズ"; warn "${p}" "status（変更・未追跡・無視）"; warn "${p}" "最終更新"

@@ -50,9 +50,24 @@ for (const bash of BASHES) {
       const r = runAudit(bash, repo, ['--json'])
       const row = byPath(rowsOf(r))[w]
       assert.deepEqual([row.dirty, row.untracked, row.ignored], [null, null, null])
+      assert.equal(row.lastActivity, null)
+      assert.equal(row.ageDays, null)
       assert.match(r.stderr, /git 管理領域がこの worktree と一致しない/)
     } finally { repo.cleanup() }
   })
+  test(`継承した GIT_DIR・GIT_WORK_TREE・GIT_INDEX_FILE に左右されない (${bash})`, () => {
+    const repo = repoWithFiles()
+    const other = makeRepo()
+    try {
+      const w = addWt(repo, join(repo.root, '.claude/worktrees/envw'), 'envw')
+      const env = { GIT_DIR: join(other.root, '.git'), GIT_WORK_TREE: other.root, GIT_COMMON_DIR: join(other.root, '.git'), GIT_INDEX_FILE: join(other.root, '.git', 'index') }
+      const rows = byPath(rowsOf(runAudit(bash, repo, ['--json'], { env })))
+      assert.ok(rows[w], '登録した worktree が出る')
+      assert.equal(rows[w].branch, 'envw')
+      assert.equal(rows[w].dirty, 0)
+    } finally { repo.cleanup(); other.cleanup() }
+  })
+
   test(`置き場所 3 種を出し、main を含めない (${bash})`, () => {
     const repo = repoWithFiles()
     try {
