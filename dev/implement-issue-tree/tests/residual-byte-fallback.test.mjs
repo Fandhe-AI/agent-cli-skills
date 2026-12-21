@@ -40,6 +40,7 @@ const slicePath = join(sliceDir, 'implement-issue-tree-byte-fallback-defs.mjs')
 // ため、定義部は非 export のまま置き、切り出したスライス側で export 文を付与する。
 const SLICE_EXPORTS = [
   'buildPhysicalByteMeasureTargets',
+  'countResidualWorktrees',
   'sanitizeWorktreePath',
   'IMPL_SCHEMA',
   'REVIEW_SCHEMA',
@@ -51,6 +52,7 @@ writeFileSync(slicePath, `${definitionPart}\nexport { ${SLICE_EXPORTS.join(', ')
 const mod = await import(pathToFileURL(slicePath).href)
 const {
   buildPhysicalByteMeasureTargets,
+  countResidualWorktrees,
   IMPL_SCHEMA,
   REVIEW_SCHEMA,
   PR_CREATE_SCHEMA,
@@ -234,4 +236,17 @@ test('remeasureResidualBytesNow: implement worktree のみの追加測定が nul
   // stop verify-close」）。fail-closed の強さ（failed: true + 早期 return）は維持する。
   assert.match(nullBranchBody, /implementOnly: true/)
   assert.match(nullBranchBody, /return lastByteRemeasureOutcome/)
+})
+
+// #1306: Codex ランナーの worktree の置き場 <main>/_/worktrees/ でも、旧置き場と同じく残置の件数・バイト測定の対象に数える
+test('新しい置き場 _/worktrees/ の残置も、件数（countResidualWorktrees）とバイト測定の対象（buildPhysicalByteMeasureTargets）に数える', () => {
+  const entries = [
+    { path: '/repo', branch: 'main', isMain: true },
+    { path: '/repo/_/worktrees/wf_x-1', branch: 'worktree-wf_x-1', isMain: false },
+    { path: '/repo/.claude/worktrees/wf_y-1', branch: 'worktree-wf_y-1', isMain: false },
+  ]
+  assert.deepEqual(countResidualWorktrees(entries), { count: 2, paths: ['/repo/_/worktrees/wf_x-1', '/repo/.claude/worktrees/wf_y-1'] })
+  const result = buildPhysicalByteMeasureTargets(entries, 3)
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.paths.sort(), ['/repo/.claude/worktrees/wf_y-1', '/repo/_/worktrees/wf_x-1'])
 })

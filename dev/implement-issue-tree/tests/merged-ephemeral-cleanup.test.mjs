@@ -300,3 +300,13 @@ test('結合: 開始時の残置に検証できないパスがあっても、そ
   for (const c of eph) assert.ok(!c.prompt.includes('検証不可'), 'パスでない値を --exclude に渡さない')
   assert.equal(result.residualWorktrees.removedThisRun, 2)
 })
+
+test('selectEphemeralRemovalTargets（#1306）: 保護パスが <main>/_/worktrees/ 配下でも除外が効き、削除プロセスへ exclude として渡る', async () => {
+  const f = await fresh('eph-sel-newparent')
+  const P = '/w/_/worktrees'
+  const ledger = [L(2, 'review', `${P}/wf_a-1`), L(2, 'pr-create', `${P}/wf_a-2`), L(2, 'review', `${P}/wf_a-3`), L(3, 'review', `${P}/wf_o-1`), L(2, 'implement', `${P}/wf_i-1`)]
+  const out = selFull(f, { ledger, otherWorktreePaths: new Set([`${P}/wf_st-1`]), excludePaths: new Set([`${P}/wf_a-3`]) })
+  assert.deepEqual(out.map((t) => t.path), [`${P}/wf_a-1`, `${P}/wf_a-2`])
+  for (const t of out) assert.ok([`${P}/wf_o-1`, `${P}/wf_st-1`, `${P}/wf_a-3`, `${P}/wf_i-1`].every((x) => t.exclude.includes(x)), [...t.exclude].join(','))
+  assert.match(f.worktreeRemoveRest('ephemeral', `${P}/wf_a-1`, '', H1, '', false, [`${P}/wf_o-1`]), new RegExp(`--path '${P}/wf_a-1' --head '${H1}' --exclude '${P}/wf_o-1'$`))
+})

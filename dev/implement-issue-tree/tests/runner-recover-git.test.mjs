@@ -12,7 +12,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gitEnv, makeRepo } from './lib/worktree-sandbox.mjs'
@@ -26,10 +26,10 @@ const line = (wt) => `bash '${SKILL_DIR}/scripts/run-verified.sh' ${'c'.repeat(6
 const recover = (wt, mainRoot) => recoverGitFor('recover:#2', `イシュー #2 の回復\n\`\`\`sh\n${line(wt)}\n\`\`\`\n`, { skillDir: SKILL_DIR, mainRoot })
 
 /** 実 git のメイン worktree と、.claude/worktrees 直下の付属 worktree（ブランチ feat/2-x）。 */
-function setup(name = 'old-1') {
+function setup(name = 'old-1', parent = ['.claude', 'worktrees']) {
   const repo = makeRepo()
   const main = realpathSync(repo.main)
-  const wt = join(main, '.claude', 'worktrees', name)
+  const wt = join(main, ...parent, name)
   repo.addWorktree(name, { dir: wt, branch: 'feat/2-x' })
   const gitdir = join(main, '.git', 'worktrees', name)
   const want = { commonDir: join(main, '.git'), worktree: wt, gitdir }
@@ -129,4 +129,36 @@ test('#866: 末尾の /・/./・// の綴りのまま recover-prep.sh を実行�
     assert.deepEqual([res.resolved, res.source, res.wip, res.wipCommitted], [true, 'worktree', 'committed', true], `${wt}: ${m[1]}`)
     assert.notEqual(s.repo.head(s.wt), before, `${wt}: WIP コミットが積まれる`)
   }
+})
+
+// ---- 新しい置き場 <main>/_/worktrees/ と旧置き場の両対応（#1306） ----
+
+for (const parent of [['_', 'worktrees'], ['.claude', 'worktrees']]) {
+  test(`両対応（${parent.join('/')}）: 直下の旧 worktree と gitdir を返し、アダプタの検証も通る`, () => {
+    const s = setup('old-1', parent)
+    const got = recover(s.wt, s.main)
+    assert.deepEqual(got, s.want)
+    assert.deepEqual(checkRecoverGit(s.main, got), s.want)
+  })
+}
+
+test('両対応の否定（#1306）: _/worktrees-backup・.meta・置き場をまたぐ symlink・symlink の _/worktrees は fetch のみ', () => {
+  const a = setup('old-1', ['_', 'worktrees-backup'])
+  assert.deepEqual(recover(a.wt, a.main), a.fetchOnly)
+  const b = setup('old-1', ['_', 'worktrees'])
+  mkdirSync(join(b.main, '_', 'worktrees', '.meta'), { recursive: true })
+  assert.deepEqual(recover(join(b.main, '_', 'worktrees', '.meta'), b.main), b.fetchOnly)
+  // _/worktrees/cross -> .claude/worktrees/old-1（実体の親が別の置き場）
+  const c = setup('old-1', ['.claude', 'worktrees'])
+  mkdirSync(join(c.main, '_', 'worktrees'), { recursive: true })
+  symlinkSync(c.wt, join(c.main, '_', 'worktrees', 'cross'))
+  assert.deepEqual(recover(join(c.main, '_', 'worktrees', 'cross'), c.main), c.fetchOnly)
+  // _/worktrees 自体が外を指す symlink
+  const d = setup('old-1', ['_', 'worktrees'])
+  const out = join(d.repo.root, 'moved-wts')
+  rmSync(out, { recursive: true, force: true })
+  renameSync(join(d.main, '_', 'worktrees'), out)
+  symlinkSync(out, join(d.main, '_', 'worktrees'))
+  assert.deepEqual(recover(join(d.main, '_', 'worktrees', 'old-1'), d.main), d.fetchOnly)
+  assert.throws(() => checkRecoverGit(d.main, { commonDir: join(d.main, '.git'), worktree: join(d.main, '_', 'worktrees', '.meta'), gitdir: d.gitdir }), /recoverGit/)
 })

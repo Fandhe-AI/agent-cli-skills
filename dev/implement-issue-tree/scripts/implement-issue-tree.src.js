@@ -4110,7 +4110,7 @@ const HIGH_WATER_SCHEMA_VERSION = 2
 const HIGH_WATER_DECAY_MIN_SAMPLES = 3
 const HIGH_WATER_DECAY_RATIO = 4
 
-// メイン worktree 配下に作られたネストした linked worktree（前ランの残置等）のパス集合を返す純粋関数（Issue #496）。isolation worktree は `<main>/.claude/worktrees/<runId>-N` に作られるため、前ランの残骸が残っているとメイン worktree の du に丸ごと含まれ、実際には無関係な二重計上になる。1 件でも検証不能なパスが混在する場合は null を返し観測失敗として扱う（hasUnverifiedResidualPath と同じ fail-closed 方針）。戻り値はメイン自身を含まない。
+// メイン worktree 配下に作られたネストした linked worktree（前ランの残置等）のパス集合を返す純粋関数（Issue #496）。isolation worktree は Claude Code では `<main>/.claude/worktrees/<runId>-N`、Codex ランナーでは `<main>/_/worktrees/<runId>-N` に作られるため、前ランの残骸が残っているとメイン worktree の du に丸ごと含まれ、実際には無関係な二重計上になる。1 件でも検証不能なパスが混在する場合は null を返し観測失敗として扱う（hasUnverifiedResidualPath と同じ fail-closed 方針）。戻り値はメイン自身を含まない。
 // 戻り値は他の採用パスに包含されない最上位のパスのみに限る。呼び出し側（measureMainWorktreeContentBytes）は各パスの du を合算してメインの総量から差し引くため、
 // `/repo/wt` と `/repo/wt/inner` を両方返すと inner を二重に控除し、メイン見積りが過小（空き容量ゲートの予約が不足する危険側）になる。
 function selectNestedLinkedWorktreePaths(mainPath, entries) {
@@ -4834,7 +4834,7 @@ async function measureResidualWorktreeBytes(paths) {
   return measured === null ? null : measured.kib
 }
 
-// メイン worktree の「全体 − .git − ネストした linked worktree」（新規 linked worktree の消費容量見積り）を測定する。linked worktree は object store 共有のため素の du だと数倍〜数十倍の過大予約になる（PR #390）。加えて、メイン worktree 配下（`<main>/.claude/worktrees/…`）に前ランの linked worktree が残置していると、その中身がメイン worktree の du に丸ごと二重
+// メイン worktree の「全体 − .git − ネストした linked worktree」（新規 linked worktree の消費容量見積り）を測定する。linked worktree は object store 共有のため素の du だと数倍〜数十倍の過大予約になる（PR #390）。加えて、メイン worktree 配下（`<main>/.claude/worktrees/…` か `<main>/_/worktrees/…`）に前ランの linked worktree が残置していると、その中身がメイン worktree の du に丸ごと二重
 // 計上され、1 worktree あたりの予約が数十 GiB まで膨らみ得る（Issue #496）。ネスト分は残置バイト軸（measureResidualWorktreeBytesDetailed）で別途個別に計上済みのため、ここで除外しても容量が計上から漏れることはない。差し引き後の値も過大評価になり得るため clampPerWorktreeByteReserve でクランプする。entries は呼び出し元が渡す scanOrphanWorktrees() の結果（ラン開始時に 1 度だけ取得したもの）を再利用し、この関数内では再スキャンしない。
 //
 // 測定順序は必ず「メイン → .git → ネスト」の順に固定する。ネストしたパスは du 実行までの間に並行 cleanup（他 worktree の merged 確定・sweepClosedWorktrees 等）で消え得るが、 measureResidualWorktreeBytesDetailed は消えたパスを missing として扱い kib 計上を 0 にするだけで測定失敗にはしない。ネストを先に測ると、消えた分だけ「メインから引く量」が減って過小評価（危険側）になる。逆にメインを先に測っておけば、その後ネストが消えても差し引く
@@ -5022,16 +5022,16 @@ async function scanMainWorktreeUntracked(label) {
   }
 }
 
-// isolation worktree がメイン worktree 配下に作る未追跡パスの接頭辞（Issue #497 レビュー指摘）。 selectNestedLinkedWorktreePaths のコメントにある通り `<main>/.claude/worktrees/<runId>-N` に作られ、git はこれをネストした別リポジトリの境界として単一の未追跡ディレクトリ（末尾 "/" 付き、--untracked-files=all でも中身は展開されない）で報告する。本スキル自身が
+// isolation worktree がメイン worktree 配下に作る未追跡パスの接頭辞（Issue #497 レビュー指摘）。 selectNestedLinkedWorktreePaths のコメントにある通り `<main>/.claude/worktrees/<runId>-N`（Codex ランナーは `<main>/_/worktrees/<runId>-N` と `_/worktrees/.meta/`）に作られ、git はこれをネストした別リポジトリの境界として単一の未追跡ディレクトリ（末尾 "/" 付き、--untracked-files=all でも中身は展開されない）で報告する。本スキル自身が
 // ラン中に正規に作る isolation worktree であり、削除を促す「残置ジャンク」ではないため、 diffMainWorktreeUntracked の added からは除外する（STATE_FILE と同じ「正規に生成されるパスの除外」という位置付け）。
-const ISOLATION_WORKTREE_PREFIX = '.claude/worktrees/'
+const ISOLATION_WORKTREE_PREFIXES = ['.claude/worktrees/', '_/worktrees/']
 
-// baseline（ラン開始時）と end（ラン終了時）の観測差分から「本ラン中に新規出現した未追跡ファイル」を求める純粋関数（テスト対象）。stateFile はホストが正規に書き込む状態ファイルであり、下流リポで _/ が gitignore されていない場合に誤検出しないよう除外する。mktemp が状態ファイル名にサフィックスを付けて作る一時ファイル（"<stateFile>.XXXXXX" 相当）は書き戻し失敗の痕跡であり続く警告対象として残す（意図的に除外しない）。ISOLATION_WORKTREE_PREFIX 配下のパスも同様に正規パスとして除外する（上記コメント参照）。
+// baseline（ラン開始時）と end（ラン終了時）の観測差分から「本ラン中に新規出現した未追跡ファイル」を求める純粋関数（テスト対象）。stateFile はホストが正規に書き込む状態ファイルであり、下流リポで _/ が gitignore されていない場合に誤検出しないよう除外する。mktemp が状態ファイル名にサフィックスを付けて作る一時ファイル（"<stateFile>.XXXXXX" 相当）は書き戻し失敗の痕跡であり続く警告対象として残す（意図的に除外しない）。ISOLATION_WORKTREE_PREFIXES 配下のパスも同様に正規パスとして除外する（上記コメント参照）。
 function diffMainWorktreeUntracked(baseline, end, stateFile) {
   if (!baseline?.observed || !end?.observed) return { observed: false, added: [], baselineCount: 0 }
   const baselineSet = new Set(baseline.paths)
   const added = end.paths.filter(
-    (p) => !baselineSet.has(p) && p !== stateFile && !p.startsWith(ISOLATION_WORKTREE_PREFIX),
+    (p) => !baselineSet.has(p) && p !== stateFile && !ISOLATION_WORKTREE_PREFIXES.some((x) => p.startsWith(x)),
   )
   return { observed: true, added, baselineCount: baseline.paths.length }
 }

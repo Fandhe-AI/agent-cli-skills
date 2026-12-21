@@ -352,7 +352,7 @@ test('preamble: 形式の指示は additionalProperties: true の object（動�
 })
 
 test('preamble: worktree の通知は絶対パスだけ受け付ける', () => {
-  assert.match(buildWorktreeNotice('/m/.claude/worktrees/wf_x-1'), /\/m\/\.claude\/worktrees\/wf_x-1/)
+  assert.match(buildWorktreeNotice('/m/_/worktrees/wf_x-1'), /\/m\/_\/worktrees\/wf_x-1/)
   for (const bad of ['rel/path', '', undefined, 3]) assert.throws(() => buildWorktreeNotice(bad), /絶対パス/)
 })
 

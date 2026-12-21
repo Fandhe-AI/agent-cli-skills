@@ -14,7 +14,7 @@ argument-hint: "<対象リポジトリのパス（省略時はカレントディ
 任意のリポジトリに OpenCode 向けの体系を初期セットアップする。作るものは次のとおり。
 
 - `AGENTS.md` の管理区間（日本語出力・Conventional Commits・`--no-verify` 禁止・計画承認後の実装）
-- `opencode.jsonc`（`permissions` / `policies`。典型形の force push と `--no-verify` を deny する補助の宣言層）
+- `opencode.jsonc`（`permissions` / `policies`。典型形の force push と `--no-verify` を deny する補助の宣言層。`worktree.directory` も `_/worktrees` へ向ける）
 - `.opencode/plugins/agent-guard/index.js` と `.opencode/hooks/agent-guard.sh`（主判定のガード）
 - `.opencode/agents/*.md`（標準サブエージェント。researcher / implementer / reviewer）
 - ワークフロースキル 9 件（`.agents/skills/` と `skills-lock.json`）
@@ -110,7 +110,7 @@ head -20 skills-lock.json 2>/dev/null || true
 | 区分 | 作るもの | 補足 |
 |------|---------|------|
 | AGENTS.md | 管理区間（新規作成・追記・差し替えのどれか） | `agents-md-block.sh --check` で結果語彙を先に示す。管理区間の外は変えない |
-| 設定 | `opencode.jsonc`（直下） | `permissions` / `policies` で典型形の deny。字面一致のため順序違いは止められない補助層。ガード本体・plugin・設定ファイルへの edit の deny も含む（エージェントが置換してガードを無効にするのを防ぐ） |
+| 設定 | `opencode.jsonc`（直下） | `permissions` / `policies` で典型形の deny と `worktree.directory: "_/worktrees"`（承認の対象）。字面一致のため順序違いは止められない補助層。ガード本体・plugin・設定ファイルへの edit の deny も含む（エージェントが置換してガードを無効にするのを防ぐ） |
 | ガード | `.opencode/hooks/agent-guard.sh` と `.opencode/plugins/agent-guard/index.js` | 主判定。plugin が `agent-guard.sh` を呼び、deny ならコマンドを止める。判定は 1 本の bash スクリプトに集約。サブエージェントには、マージ・承認（マージキュー投入を含む）・リポジトリ設定の変更に加え、認証情報の読み出し（`gh auth token`・環境変数の一覧・`hosts.yml` 等）と `git pull`（引数・引用符内に書いただけでも止める）も止める |
 | agents | `.opencode/agents/` の `researcher.md`・`implementer.md`・`reviewer.md` | researcher / reviewer は shell 不可の読み取り専用 |
 | スキル | 未導入のワークフロースキル（9 件のうち） | `.agents/skills/` に導入。OpenCode 上の動作は保証しない（Step 6 参照） |
@@ -154,6 +154,7 @@ cp "${ASSETS}/opencode/agents/"*.md "${TARGET}/.opencode/agents/"
 - `opencode.jsonc` は補助層で、plugin（主判定）が読み込めない状態でも典型形の force push と `--no-verify` だけは止める。字面一致のため順序違いは plugin が止める。ガード本体・plugin・設定ファイルへの `edit` の deny も入り、main のエージェントにも効く（効き方と対象パスの全一覧は `references/generate-notes.md`）
 - 資産の更新経路は `cp`・`mkdir` とスクリプトなどシェルコマンドだけで、`edit` の deny の対象外である。
   OpenCode のセッション内でこのスキルを実行するエージェントは、write・edit のツールで資産を書かず、記載のコマンドで書く。コマンドが拒否されたら、そのコマンドを利用者に提示して端末で実行してもらう
+- `_/` が無視されているか `git -C "${TARGET}" check-ignore -q _/worktrees/probe` で確かめ、無視されていなければ `.gitignore` か `.git/info/exclude` への `_/` の追記を提案するだけにする（勝手に書かない。基準・断られたときの扱いは `references/generate-notes.md` の「`worktree.directory`」）
 - 生成する `opencode.jsonc` にはコメントを書かない（コメントがあると、後から利用者が規則を足したときに `update-opencode` の自動マージが手動経路になる）。plugin は素の object export で、`ask` は使わず deny だけを使う（理由は `references/generate-notes.md`）
 - agents の本文は、対象リポジトリの言語・構成に合わせて必要なら追記する（承認済みの範囲で）
 - 秘密情報（トークン・パスワード）をどのファイルにも書かない

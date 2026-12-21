@@ -11,7 +11,7 @@
 import { mock, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BASE_ARGS, importDefinitions } from './lib/stub-run.mjs'
 import { makeFakeAdapterModule } from './lib/fake-adapter.mjs'
@@ -53,10 +53,10 @@ async function cleanupPromptOf(issue, patch, options) {
 }
 
 /** 実 git のメイン worktree・.claude/worktrees 直下の付属 worktree・状態ファイルを作る。 */
-function setup({ issue = 2, name = `${RUN_ID}-2`, record } = {}) {
+function setup({ issue = 2, name = `${RUN_ID}-2`, record, parent = ['.claude', 'worktrees'] } = {}) {
   const repo = makeRepo()
   const main = realpathSync(repo.main)
-  const wt = join(main, '.claude', 'worktrees', name)
+  const wt = join(main, ...parent, name)
   repo.addWorktree(name, { dir: wt, branch: `feat/${issue}-x` })
   const gitdir = join(main, '.git', 'worktrees', name)
   const stateFile = join(main, '_', 'issue-trees', `${PARENT}.json`)
@@ -635,4 +635,64 @@ test('掃除の予算: 2 段で 1 つの予算。remove の実処理で使った
   } finally {
     mock.timers.reset()
   }
+})
+
+// ---- 新しい置き場 <main>/_/worktrees/ と旧置き場 <main>/.claude/worktrees/ の両対応（#1306） ----
+
+for (const parent of [['_', 'worktrees'], ['.claude', 'worktrees']]) {
+  const rel = parent.join('/')
+  test(`両対応（${rel}）: 直下の worktree は直接実行で消え、状態の worktree が空になる`, async () => {
+    const s = setup({ parent })
+    // ランナーが書いたメタ情報（新しい置き場のときだけ。後始末が自分のものだけを消すことも確かめる）
+    const meta = join(s.main, '_', 'worktrees', '.meta', `${basename(s.wt)}.json`)
+    if (parent[0] === '_') {
+      mkdirSync(dirname(meta), { recursive: true })
+      writeFileSync(meta, JSON.stringify({ schemaVersion: 1, path: s.wt, createdBy: 'implement-issue-tree' }))
+    }
+    const { prompt, label } = await cleanupPromptOf(2, { status: 'merged', worktree: s.wt }, { cleanupWorktree: s.wt })
+    const h = makeHost(s.main, s.repo.root)
+    const got = await h.agent(prompt, { label, phase: 'State', model: 'haiku', effort: 'low', schema: CLEANUP_SCHEMA })
+    assert.equal(h.calls.length, 0)
+    assert.deepEqual(got, { ok: true, retained: false, branchSha: '', worktree: 'removed' }, h.logs.join('\n'))
+    assert.equal(existsSync(s.wt), false)
+    if (parent[0] === '_') assert.equal(existsSync(meta), false, 'メタ情報も消える')
+    assert.equal(s.state().items['2'].worktree, '')
+  })
+
+  test(`両対応（${rel}）: 置き場自体が外を指す symlink なら拒否する`, async () => {
+    const t = setup({ parent })
+    const real = join(t.repo.root, `elsewhere-${rel.replace('/', '-')}`)
+    renameSync(join(t.main, ...parent), real)
+    symlinkSync(real, join(t.main, ...parent))
+    const p = await cleanupPromptOf(2, { status: 'merged', worktree: t.wt }, { cleanupWorktree: t.wt })
+    await assertRefused(t, p.prompt, p.label, `${rel} が symlink`, /がメイン worktree の外を指す/)
+    assert.equal(existsSync(join(real, `${RUN_ID}-2`)), true)
+  })
+}
+
+test('両対応の否定（#1306）: 置き場の兄弟名・.meta・置き場をまたぐ symlink は拒否する', async () => {
+  // 兄弟名 _/worktrees-backup/x
+  const s = setup()
+  const bak = join(s.main, '_', 'worktrees-backup', `${RUN_ID}-9`)
+  const bakWt = s.repo.addWorktree('bak', { dir: bak }).path
+  writeFileSync(s.stateFile, `${JSON.stringify({ items: { 2: { worktree: bakWt } } })}\n`)
+  const p1 = await cleanupPromptOf(2, { status: 'merged', worktree: bakWt }, { cleanupWorktree: bakWt })
+  await assertRefused(s, p1.prompt, p1.label, '_/worktrees-backup', /の直下でない/)
+  // .meta
+  const t = setup({ parent: ['_', 'worktrees'] })
+  const meta = join(t.main, '_', 'worktrees', '.meta')
+  mkdirSync(meta, { recursive: true })
+  writeFileSync(t.stateFile, `${JSON.stringify({ items: { 2: { worktree: meta } } })}\n`)
+  const p2 = await cleanupPromptOf(2, { status: 'merged', worktree: meta }, { cleanupWorktree: meta })
+  await assertRefused(t, p2.prompt, p2.label, '.meta', /worktree を指さない/)
+  assert.equal(existsSync(meta), true)
+  // _/worktrees/x -> .claude/worktrees/y（実体が別の置き場）
+  const u = setup({ parent: ['.claude', 'worktrees'] })
+  mkdirSync(join(u.main, '_', 'worktrees'), { recursive: true })
+  const cross = join(u.main, '_', 'worktrees', 'cross-1')
+  symlinkSync(u.wt, cross)
+  writeFileSync(u.stateFile, `${JSON.stringify({ items: { 2: { worktree: cross } } })}\n`)
+  const p3 = await cleanupPromptOf(2, { status: 'merged', worktree: cross }, { cleanupWorktree: cross })
+  await assertRefused(u, p3.prompt, p3.label, '置き場をまたぐ symlink', /symlink で外を指す/)
+  assert.equal(existsSync(u.wt), true)
 })

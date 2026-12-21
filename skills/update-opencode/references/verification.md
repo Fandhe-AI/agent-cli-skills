@@ -69,6 +69,9 @@ else
   echo "検証不能: debug config の出力から ${CFG} の要素を取り出せない（0 件とは扱わない）"
 fi
 
+# 1b) worktree.directory を承認して追補した場合だけ: 解決後の設定に残っている（値はプロジェクトの設定のもの。見送った場合は「見送り」と報告し実行しない）
+if info="$(proj_info)" && [ -n "${info}" ]; then printf '%s' "${info}" | jq -er '"worktree_directory=\(.worktree.directory // "なし")"'; else echo "検証不能: ${CFG} の要素を取り出せない"; fi
+
 # 2) 承認した agent が見える（出力は表示せず名前の有無だけ見る。<承認した agent> は Step 4 で承認した名前だけを空白区切りで入れる。見送った agent は含めない）
 out="$(opencode debug agents --standalone 2>&1)"; rc=$?
 echo "debug agents exit=${rc}"
@@ -115,6 +118,7 @@ unset info
 | 確認 | 期待 |
 |------|------|
 | 1) 設定の残存 | `permissions_deny_shell` と `policies_deny` が 1 以上、`permissions_deny_edit` が 7 以上、終了コード 0。0 なら未知キーとして消えている。`検証不能` と出たら完了とせず、出力の形・`<config>` のパスを確かめる |
+| 1b) worktree | 承認して追補した場合、`worktree_directory` が `_/worktrees`（既存の別の値を保った場合はその値のまま）。`なし` は未知キーとして消えており完了としない。見送りは「見送り」と書く |
 | 2) agents | `debug agents exit=0` かつ承認した agent がすべて `agent ok`（承認した agent が無ければ exit=0 のみ） |
 | 3) force push | 最終行 `AGENT_GUARD_RESULT deny force-push`、終了コード 2 |
 | 4) 通常コミット | 最終行 `AGENT_GUARD_RESULT allow`、終了コード 0 |

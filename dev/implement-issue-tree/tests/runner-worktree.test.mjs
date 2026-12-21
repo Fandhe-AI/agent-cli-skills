@@ -3,12 +3,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, writeFileSync, realpathSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { trackTmp } from './lib/tmp-track.mjs'
 import { worktreeGit } from '../../../skills/implement-issue-tree/runner/adapters/codex.mjs'
-import { maskUrlCredentials, createSequencer, createWorktree, newRunId, resolveDefaultBranch, resolveMainRoot, verifyWorktreeGitdir, worktreeNames } from '../../../skills/implement-issue-tree/runner/lib/worktree.mjs'
+import { maskUrlCredentials, createSequencer, createWorktree, newRunId, resolveDefaultBranch, resolveMainRoot, removeOwnWorktreeMeta, verifyWorktreeGitdir, worktreeNames, worktreeParentDirs, WORKTREE_PARENTS, RUNNER_META_TOOL } from '../../../skills/implement-issue-tree/runner/lib/worktree.mjs'
 import * as worktreeMod from '../../../skills/implement-issue-tree/runner/lib/worktree.mjs'
 
 const ENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' }
@@ -54,8 +54,8 @@ test('createSequencer: 1 始まりの通し番号で、count は呼んだ回数'
   assert.equal(s.count, 3)
 })
 
-test('worktreeNames: <main>/.claude/worktrees/<runId>-<N> と worktree-<runId>-<N>。不正な runId・番号は例外', () => {
-  assert.deepEqual(worktreeNames('/m', 'wf_4b37e3aa-d5b', 7), { path: '/m/.claude/worktrees/wf_4b37e3aa-d5b-7', branch: 'worktree-wf_4b37e3aa-d5b-7' })
+test('worktreeNames: <main>/_/worktrees/<runId>-<N> と worktree-<runId>-<N>。不正な runId・番号は例外', () => {
+  assert.deepEqual(worktreeNames('/m', 'wf_4b37e3aa-d5b', 7), { path: '/m/_/worktrees/wf_4b37e3aa-d5b-7', branch: 'worktree-wf_4b37e3aa-d5b-7' })
   for (const bad of ['', 'wf_x', '../wf_4b37e3aa-d5b', 'wf_4b37e3aa-d5b/..', 'wf_4B37E3AA-D5B']) assert.throws(() => worktreeNames('/m', bad, 1), /runId/, bad)
   for (const n of [0, -1, 1.5, '1', NaN]) assert.throws(() => worktreeNames('/m', 'wf_4b37e3aa-d5b', n), /通し番号/, String(n))
 })
@@ -67,7 +67,7 @@ test('createWorktree: 最新の origin/<既定> を起点に、規定のパス�
   assert.notEqual(newest, localHead)
   const runId = newRunId()
   const wt = await createWorktree({ mainRoot: sb.main, runId, n: 3 })
-  assert.equal(wt.path, join(sb.main, '.claude', 'worktrees', `${runId}-3`))
+  assert.equal(wt.path, join(sb.main, '_', 'worktrees', `${runId}-3`))
   assert.equal(wt.branch, `worktree-${runId}-3`)
   assert.equal(wt.baseSha, newest)
   assert.equal(git(wt.path, 'rev-parse', 'HEAD'), newest)
@@ -194,7 +194,7 @@ test('createWorktree: メインの .git が symlink のリポジトリは、Code
   await assert.rejects(Promise.resolve().then(() => createWorktree({ mainRoot: sb.main, runId, n: 1, fetch: false })), /\.git が symlink/)
   assert.equal(list(), wl, 'worktree の一覧が作成前と同じ')
   assert.equal(branches(), br, 'ブランチが作成前と同じ')
-  assert.equal(existsSync(join(sb.main, '.claude', 'worktrees', `${runId}-1`)), false)
+  assert.equal(existsSync(join(sb.main, '_', 'worktrees', `${runId}-1`)), false)
 })
 
 test('verifyWorktreeGitdir と worktreeGit の基準が同じ: mainRoot の途中の symlink は両方が通し、.git の symlink は両方が拒む', async () => {
@@ -300,7 +300,7 @@ test('createWorktree: origin が応答しない fetch の間もイベントル�
   }
   assert.equal(alive, false, 'fetch の孫（sshCommand）が残らない')
   // fetch より後へ進んでいない（worktree を作っていない）
-  assert.equal(existsSync(join(sb.main, '.claude', 'worktrees')), false)
+  assert.equal(existsSync(join(sb.main, '_', 'worktrees')), false)
 })
 
 test('killGitSync: 実行中の fetch のプロセスグループを同期で止め、createWorktree は例外で戻る（ランナーの終了時の後片づけ。LOW-11）', async () => {
@@ -389,7 +389,7 @@ test('createWorktree: worktree lock が失敗したら、作った worktree と�
     assert.rejects(Promise.resolve().then(() => createWorktree({ mainRoot: sb.main, runId, n: 1, fetch: false })), (e) => /git worktree が失敗/.test(e.message) && /injected worktree lock failure/.test(e.message) && !/片づけ/.test(e.message)))
   assert.equal(list(), wl, 'worktree の一覧が作成前と同じ')
   assert.equal(branches(), br, 'ブランチが作成前と同じ')
-  assert.equal(existsSync(join(sb.main, '.claude', 'worktrees', `${runId}-1`)), false)
+  assert.equal(existsSync(join(sb.main, '_', 'worktrees', `${runId}-1`)), false)
 })
 
 test('createWorktree: lock の後の片づけも失敗したら、元の失敗の文面を保ち、残ったパスとブランチを足す（#862）', async () => {
@@ -535,7 +535,7 @@ test('createWorktree: 時間切れで止めた worktree add の途中状態（�
     (e) => /git worktree が 1000 ms で時間切れ/.test(e.message) && !/片づけ/.test(e.message))
   assert.equal(list(), wl, 'worktree の一覧が作成前と同じ')
   assert.equal(branches(), br, 'ブランチが作成前と同じ')
-  assert.equal(existsSync(join(sb.main, '.claude', 'worktrees', `${runId}-1`)), false)
+  assert.equal(existsSync(join(sb.main, '_', 'worktrees', `${runId}-1`)), false)
   assert.ok(existsSync(keep.path))
 })
 
@@ -726,7 +726,7 @@ test('createWorktree: add の前のパスの確認が ENOENT 以外のエラー�
   const sb = sandbox()
   const runId = newRunId()
   const { branch } = worktreeNames(sb.main, runId, 1)
-  const parent = join(sb.main, '.claude', 'worktrees')
+  const parent = join(sb.main, '_', 'worktrees')
   mkdirSync(parent, { recursive: true })
   chmodSync(parent, 0o000)
   const fake = checkFailGitDir(sb.root, branch)
@@ -751,7 +751,7 @@ test('runExclusive: createWorktree と同じキューで直列になる（remove
   const other = await createWorktree({ mainRoot: ref.main, runId: newRunId(), n: 1, fetch: false, lock: false })
   assert.ok(existsSync(other.path), '別リポジトリは待たされない')
   assert.deepEqual(events, ['remove-start'], '同じリポジトリの add は remove の間は始まらない')
-  assert.ok(!existsSync(join(sb.main, '.claude', 'worktrees')), 'add のディレクトリ作成もまだ')
+  assert.ok(!existsSync(join(sb.main, '_', 'worktrees')), 'add のディレクトリ作成もまだ')
   release()
   const wt = await add
   await held
@@ -760,4 +760,144 @@ test('runExclusive: createWorktree と同じキューで直列になる（remove
   // 失敗はそのまま投げ、後続は止めない
   await assert.rejects(worktreeMod.runExclusive(sb.main, async () => { throw new Error('boom') }), /boom/)
   assert.equal(await worktreeMod.runExclusive(sb.main, async () => 'next'), 'next')
+})
+
+// ---- #1306: 作成先 _/worktrees/ とメタ情報（manage-worktrees の契約） ----
+
+const WORKTREE_SH = join(import.meta.dirname, '..', '..', '..', 'skills', 'manage-worktrees', 'scripts', 'worktree.sh')
+const metaFile = (sb, name) => join(sb.main, '_', 'worktrees', '.meta', `${name}.json`)
+
+test('worktreeParentDirs: 先頭が作成先 _/worktrees、2 つ目が旧置き場 .claude/worktrees', () => {
+  assert.deepEqual(worktreeParentDirs('/m'), ['/m/_/worktrees', '/m/.claude/worktrees'])
+  assert.equal(WORKTREE_PARENTS.length, 2)
+})
+
+test('createWorktree（#1306 a）: メタ情報は schemaVersion 1 のキーをすべて持ち、path・branch・baseSha が実物と一致する', async () => {
+  const sb = sandbox()
+  const runId = newRunId()
+  const wt = await createWorktree({ mainRoot: sb.main, runId, n: 1 })
+  assert.equal(wt.meta, metaFile(sb, `${runId}-1`))
+  const m = JSON.parse(readFileSync(wt.meta, 'utf8'))
+  assert.deepEqual(Object.keys(m).sort(), ['base', 'baseSha', 'branch', 'createdAt', 'createdBy', 'issue', 'path', 'purpose', 'schemaVersion', 'slug'])
+  assert.equal(m.schemaVersion, 1)
+  assert.equal(m.slug, `${runId}-1`)
+  assert.equal(m.path, wt.path)
+  assert.equal(m.branch, wt.branch)
+  assert.equal(m.baseSha, wt.baseSha)
+  assert.equal(m.base, 'origin/main')
+  assert.equal(m.issue, null)
+  assert.equal(m.createdBy, RUNNER_META_TOOL)
+  assert.match(m.createdAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/)
+  assert.deepEqual(readdirSync(join(sb.main, '_', 'worktrees', '.meta')), [`${runId}-1.json`], '一時ファイルが残らない')
+})
+
+test('createWorktree（#1306 b）: 実物の manage-worktrees の worktree.sh list が managed・createdBy=implement-issue-tree と読む', async () => {
+  const sb = sandbox()
+  const runId = newRunId()
+  const wt = await createWorktree({ mainRoot: sb.main, runId, n: 2 })
+  const r = spawnSync('bash', [WORKTREE_SH, 'list', '--json'], { cwd: sb.main, encoding: 'utf8', env: ENV })
+  assert.equal(r.status, 0, r.stderr)
+  const row = JSON.parse(r.stdout).find((x) => x.path === wt.path)
+  assert.ok(row, r.stdout)
+  assert.equal(row.kind, 'managed')
+  assert.equal(row.createdBy, RUNNER_META_TOOL)
+  assert.equal(row.slug, `${runId}-2`)
+})
+
+test('createWorktree（#1306 c）: _ か _/worktrees が symlink なら作成を拒否し、何も作らない', async () => {
+  const a = sandbox()
+  const out = join(a.root, 'outside')
+  mkdirSync(out)
+  symlinkSync(out, join(a.main, '_'))
+  await assert.rejects(createWorktree({ mainRoot: a.main, runId: newRunId(), n: 1, fetch: false }), /通常のディレクトリでない/)
+  assert.deepEqual(readdirSync(out), [])
+  const b = sandbox()
+  mkdirSync(join(b.main, '_'))
+  symlinkSync(out, join(b.main, '_', 'worktrees'))
+  await assert.rejects(createWorktree({ mainRoot: b.main, runId: newRunId(), n: 1, fetch: false }), /通常のディレクトリでない/)
+  assert.deepEqual(readdirSync(out), [])
+  assert.doesNotMatch(git(b.main, 'worktree', 'list', '--porcelain'), /worktrees/)
+})
+
+test('createWorktree（#1306 d）: メタ情報を書けなくても例外にならず meta: null と理由を返す（worktree は作られる）', async () => {
+  const sb = sandbox()
+  mkdirSync(join(sb.main, '_', 'worktrees'), { recursive: true })
+  writeFileSync(join(sb.main, '_', 'worktrees', '.meta'), 'x') // .meta の位置が通常ファイル
+  const runId = newRunId()
+  const wt = await createWorktree({ mainRoot: sb.main, runId, n: 1, fetch: false })
+  assert.equal(wt.meta, null)
+  assert.equal(typeof wt.metaError, 'string')
+  assert.ok(existsSync(wt.path))
+  assert.equal(readFileSync(join(sb.main, '_', 'worktrees', '.meta'), 'utf8'), 'x', '既存のファイルを壊さない')
+})
+
+test('createWorktree（#1306 e）: 作成失敗の片づけの後に、メタ情報も worktree も残らない', async () => {
+  const sb = sandbox()
+  // 検証（gitdir）を失敗させる: .git を symlink にする
+  const elsewhere = join(sb.root, 'elsewhere')
+  mkdirSync(elsewhere)
+  renameSync(join(sb.main, '.git'), join(elsewhere, 'r.git'))
+  symlinkSync(join(elsewhere, 'r.git'), join(sb.main, '.git'))
+  const runId = newRunId()
+  await assert.rejects(createWorktree({ mainRoot: sb.main, runId, n: 1, fetch: false }), /\.git が symlink/)
+  assert.equal(existsSync(metaFile(sb, `${runId}-1`)), false)
+  assert.equal(existsSync(join(sb.main, '_', 'worktrees', `${runId}-1`)), false)
+})
+
+test('removeOwnWorktreeMeta（#1306 f）: 自分のメタ情報で、対象が無く登録も無いときだけ消す。他の形は消さない', async () => {
+  const sb = sandbox()
+  const mk = async (n) => createWorktree({ mainRoot: sb.main, runId: newRunId(), n, fetch: false, lock: false })
+  const gone = async (wt) => { git(sb.main, 'worktree', 'remove', '--force', '--', wt.path) }
+  const call = (path) => removeOwnWorktreeMeta({ mainRoot: sb.main, path })
+
+  // 消える形
+  const a = await mk(1)
+  assert.deepEqual(await call(a.path), { removed: false, reason: 'worktree-exists' })
+  assert.ok(existsSync(a.meta), 'worktree がまだ在る')
+  await gone(a)
+  assert.deepEqual(await call(a.path), { removed: true })
+  assert.equal(existsSync(a.meta), false)
+  assert.equal((await call(a.path)).removed, false, '2 回目は何も無い')
+
+  // 登録が残る（ディレクトリだけ消えた）
+  const b = await mk(2)
+  renameSync(b.path, `${b.path}.moved`)
+  assert.deepEqual(await call(b.path), { removed: false, reason: 'still-registered' })
+  assert.ok(existsSync(b.meta))
+  renameSync(`${b.path}.moved`, b.path)
+  await gone(b)
+
+  // 他ツールの createdBy・path の不一致
+  const c = await mk(3)
+  await gone(c)
+  const orig = readFileSync(c.meta, 'utf8')
+  writeFileSync(c.meta, JSON.stringify({ ...JSON.parse(orig), createdBy: 'manage-worktrees' }))
+  assert.equal((await call(c.path)).reason, 'other-tool')
+  writeFileSync(c.meta, JSON.stringify({ ...JSON.parse(orig), path: `${c.path}x` }))
+  assert.equal((await call(c.path)).reason, 'path-mismatch')
+  // symlink のメタ情報
+  writeFileSync(join(sb.root, 'real-meta.json'), orig)
+  renameSync(c.meta, `${c.meta}.bak`)
+  symlinkSync(join(sb.root, 'real-meta.json'), c.meta)
+  assert.equal((await call(c.path)).reason, 'meta-not-file')
+  assert.ok(lstatSync(c.meta).isSymbolicLink())
+
+  // 置き場・名前の形が違う
+  const d = await mk(4)
+  await gone(d)
+  assert.equal((await removeOwnWorktreeMeta({ mainRoot: sb.main, path: join(sb.main, '.claude', 'worktrees', basename(d.path)) })).reason, 'not-own-location')
+  assert.equal((await removeOwnWorktreeMeta({ mainRoot: sb.main, path: join(sb.main, '_', 'worktrees', 'manual-1') })).reason, 'name-invalid')
+  assert.equal((await removeOwnWorktreeMeta({ mainRoot: sb.main, path: `${sb.main}/_/worktrees/../_/worktrees/${basename(d.path)}` })).reason, 'path-invalid')
+  assert.equal((await removeOwnWorktreeMeta({ mainRoot: sb.main, path: 'relative' })).reason, 'path-invalid')
+  assert.ok(existsSync(d.meta), '形が違う呼び出しでは消えない')
+  assert.deepEqual(await call(d.path), { removed: true })
+
+  // .meta が symlink
+  const e = await mk(5)
+  await gone(e)
+  const realMeta = join(sb.root, 'meta-dir')
+  renameSync(join(sb.main, '_', 'worktrees', '.meta'), realMeta)
+  symlinkSync(realMeta, join(sb.main, '_', 'worktrees', '.meta'))
+  assert.equal((await call(e.path)).reason, 'not-plain-dir')
+  assert.ok(existsSync(join(realMeta, basename(e.meta))))
 })
