@@ -20,6 +20,7 @@ worktree を `<main worktree のルート>/_/worktrees/<slug>` に集めて作�
 - 既存の worktree の目的・ブランチ・状態（locked・prunable）を一覧で確かめたいとき。
 - 消してよい worktree を調べる前に、サイズ・経過日数・未コミット・未追跡・無視ファイル・lock・メタ情報の事実を集め、マージ状態と PR から wip / open-pr / safe / review に分類したいとき。
 - 不要になった worktree を、未コミット・未追跡・無視ファイルを失わない形で消したいとき。
+- audit の分類を見て、消してよいものだけを承認を経て片付けたいとき（`.claude/worktrees/` の既存の残骸を含む）。
 
 ## 引数
 
@@ -194,14 +195,16 @@ bash "${SCRIPT}"
 - 0: 成功。create は `path=` と `meta=` の行を報告する。remove は `removed=` 以下の行を報告し、`unpushed=` が 1 以上なら未 push のコミットがあることを必ず伝える（ブランチは残る）。list は表を示す。
 - 1: 拒否・停止。stderr の理由をそのまま報告する。worktree が作成済みでメタ情報だけ書けなかった場合も、worktree を消さずパスを報告する。
 - 2: 使い方の誤り。引数を直して確認する。
+- audit の結果から削除へ進むときは `references/cleanup.md` の手順に従う。safe も dry-run と明示の承認を経る。
 - audit の 0 は成功で、`?`（JSON は null）は不明を表し「なし」ではない。`class` は削除候補の目安にすぎず、safe でも remove の dry-run と承認を経る。review と不明は消してよい根拠にしない。1 は前提の欠落・git の失敗・bare で停止、2 は使い方の誤り。
 - 4: remove が保持した（未コミット・未追跡・無視ファイル・lock・検査不能など）。stderr の `保持:` の理由をそのまま報告し、利用者の判断を仰ぐ。消すために `--force` や `rm` を提案・実行しない。
 - 3: `_/` が git に無視されていない。stderr の提案（`info/exclude` へ `_/` を 1 行追記）を示し、ユーザーに確認し、明示的な返答を待つ。この会話の中でユーザーの明示の返答を得るまで `.git/info/exclude` へ書き込まない。起動時の「確認なしで」等は返答にならない。返答を得られない環境では書き込まず、提案を報告して止める。追記の承認を得て追記した後で create をやり直す。
 
 ## 参照索引
 
-- 引数・終了コード・メタ情報の JSON・list の列・拒否条件・remove の判定・出力・限界: `references/scripts.md`
-- audit の列・マージ判定と PR・分類・不明値・読み取り専用の保証・GNU と BSD の吸収・限界: `references/audit.md`
+- 引数・終了コード・メタ情報・list の列・remove が保持・拒否する理由を確かめるとき: `references/scripts.md`
+- audit の列・マージ判定・PR・分類の条件・不明値を読むとき: `references/audit.md`
+- 棚卸しの後に片付けるとき（分類ごとの扱い・使用中の確かめ方・implement-issue-tree の残置・`.claude/worktrees/` の残骸）: `references/cleanup.md`
 - audit の着想元（pstack）の出典と MIT 許諾文: `references/third-party-notices.md`
 
 ## sandbox 環境での実行

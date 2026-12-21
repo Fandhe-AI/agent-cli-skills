@@ -60,7 +60,7 @@ skills/                               -- スキル本体（各ディレクトリ
     scripts/                          -- skills-lock-update.sh（Step 4〜5.5 を 1 スキル分実行する。SKILL.md は SKILL_DIR 基準で呼ぶだけ。終了コード 0 承認へ / 1 停止 / 3 skip / 4 checker の承認待ち）
   manage-worktrees/
     scripts/                          -- audit.sh（棚卸しの事実・マージ判定・PR・分類を出す。純関数は lib/audit-classify.sh）・worktree.sh（create / list / remove〔安全ゲート付き・force なし〕。_/worktrees/<slug> に worktree を作りメタ情報 .meta/<slug>.json を書く。終了コード 0 成功 / 1 拒否 / 2 使い方 / 3 _/ が無視されていない / 4 remove が保持）
-    references/                       -- scripts.md・audit.md・third-party-notices.md
+    references/                       -- scripts.md・audit.md・cleanup.md・third-party-notices.md
 dev/                                  -- 開発専用（配布物 skills/ の外・下流へ配布されない）。dev/<name>/tests/ が skills/<name>/ のテスト
   comment-code/
     tests/                            -- node:test 回帰テスト（言語別の strip・scan、trim-verify の NG 経路〔実行時に読まれる doc の要目視・指示コメントの保護語・docstring だけの本体・ヒアドキュメント・行内コード・doctest・保護語・引数〕、SKILL_DIR フェンス、sh の文脈追跡〔#1118 の再現・main の挙動の固定・bash ラベル付きコーパス fixtures/sh-corpus・awk 実装ごと〕）
