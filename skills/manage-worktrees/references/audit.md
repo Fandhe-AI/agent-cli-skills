@@ -14,7 +14,7 @@
 
 - `WT_AUDIT_NOW`: 現在時刻の epoch 秒（テスト用）。無ければ `date +%s`。
 - `--fetch`: origin があれば `fetch --quiet --no-tags --no-write-fetch-head origin` を 1 回だけ行う（`--prune` なし・`GIT_TERMINAL_PROMPT=0`）。origin が無い・失敗したときは警告して続行する。既定では何も更新しない。
-- `--no-gh`: PR を照会しない。`pr` 列は全行不明になり、safe は出ない。gh が無い・origin が github.com の URL でないときも同じ（警告を 1 回出す）。
+- `--no-gh`: PR を照会しない。ブランチのある行の `pr` 列は不明になり、safe は出ない。detached は PR 照会の対象外で、`--no-gh` でも `pr` は `-` のまま（clean かつ origin/HEAD の祖先なら safe が出る）。gh が無い・origin が github.com の URL でないときも同じ（警告を 1 回出す）。
 
 ## 列（TSV は見出し行つき、`--json` は同じキーの配列）
 

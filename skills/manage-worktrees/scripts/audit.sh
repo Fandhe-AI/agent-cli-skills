@@ -2,7 +2,7 @@
 # audit.sh: main 以外の全 worktree の棚卸し用の事実を、読み取りだけで TSV か JSON に集める。
 # 使い方: audit.sh [--json] [--fetch] [--no-gh]（--fetch は origin を 1 回 fetch する。既定は何も更新しない）
 # - マージ判定（origin/HEAD への祖先判定と PR の状態）と分類（wip / open-pr / safe / review）も出す。
-#   PR の照会は gh pr list の読み取りだけ。--no-gh で止めると PR 列は不明になり safe は出ない
+#   PR の照会は gh pr list の読み取りだけ。--no-gh で止めるとブランチのある行の PR 列は不明になり safe は出ない（detached は PR 照会の対象外で pr=- のまま）
 # - 不明な値は TSV で ?・JSON で null。「なし」と区別する。bash 3.2 と 5 の両方で動く
 # - 終了コード: 0 成功（項目単位の不明も 0） / 1 前提の欠落・git の失敗 / 2 使い方の誤り
 # 詳細: references/audit.md
