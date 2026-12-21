@@ -100,7 +100,7 @@ npx skills add Fandhe-AI/agent-cli-skills --skill create-commit -a codex -y
 
 ## リポジトリ構成
 
-Claude Code では、スキルは原則として `skills/` 配下に実体があり、`.claude/skills/` からシンボリックリンクで参照されます。例外が 2 種あります: リポジトリ管理スキル（create-skill / create-agent / sweep-sync-prs / sweep-main-red）は `.claude/skills/` 内の実ディレクトリで `skills/` 側に対応物を持たず、参照スキル（github-docs / anthropic-claude-code / anthropic-claude-code-extend / openai-codex / hermes-agent / google-gemini-cli / meta-muse-code / opencode-usage / opencode-build）は `.agents/skills/` に実体を持ちます。Codex・OpenCode へは `init-codex` / `init-opencode`（既存体系は `update-codex` / `update-opencode`）で `.agents/skills/` に導入します。Agents・Rules・その他ディレクトリツリーの詳細は [CLAUDE.md](./CLAUDE.md) を参照してください。
+Claude Code では、スキルは原則として `skills/` 配下に実体があり、`.claude/skills/` からシンボリックリンクで参照されます。例外が 2 種あります: リポジトリ管理スキル（create-skill / create-agent）は `.claude/skills/` 内の実ディレクトリで `skills/` 側に対応物を持たず、参照スキル（github-docs / anthropic-claude-code / anthropic-claude-code-extend / openai-codex / hermes-agent / google-gemini-cli / meta-muse-code / opencode-usage / opencode-build）は `.agents/skills/` に実体を持ちます。Codex・OpenCode へは `init-codex` / `init-opencode`（既存体系は `update-codex` / `update-opencode`）で `.agents/skills/` に導入します。Agents・Rules・その他ディレクトリツリーの詳細は [CLAUDE.md](./CLAUDE.md) を参照してください。
 
 ## スキル一覧
 
@@ -119,7 +119,7 @@ Claude Code では、スキルは原則として `skills/` 配下に実体があ
 | **implement-review** | コード変更に対して品質・アーキテクチャ・セキュリティの読み取り専用レビューを行う |
 | **implement-review-pr** | PR の CI ステータス・タイトル規約・コード品質・セキュリティを包括的にレビューする |
 | **update-docs** | コード変更差分に基づいて CLAUDE.md のスキル一覧やリポジトリ構成を更新する |
-| **manage-worktrees** | git worktree を `_/worktrees/<slug>` に作成しメタ情報つきで一覧する（`scripts/worktree.sh` の create / list） |
+| **manage-worktrees** | git worktree を `_/worktrees/<slug>` に作成しメタ情報つきで一覧し、安全ゲートを通ったものだけ削除する（`scripts/worktree.sh` の create / list / remove） |
 | **update-issue-tree** | 既存 Issue ツリーを棚卸し・整理（closed 親下の付け替え・孤児再配置・phase ラベル同期・owner ラベルの再判定と承認後の適用） |
 
 **注記:** `create-html-report` / `setup-firebase-hosting` は [Fandhe-AI/agent-util-skills](https://github.com/Fandhe-AI/agent-util-skills) へ移設しました。
@@ -130,8 +130,8 @@ Claude Code では、スキルは原則として `skills/` 配下に実体があ
 |--------|------|
 | **create-skill** | 新規スキルを scaffold し、symlink 作成・update-docs 実行まで自動化する（skill-explorer/skill-author/skill-reviewer/frontmatter-linter へ委譲） |
 | **create-agent** | 新規サブエージェントを scaffold する（agent-author へ委譲、dotclaude-via-temp 準拠） |
-| **sweep-sync-prs** | Fandhe-AI 組織のスキル同期 PR を棚卸しし、詰まりの類型ごとに対処して全件マージまで見届ける（下流へは配布しない） |
-| **sweep-main-red** | Fandhe-AI 組織の main の赤（main-red-issue が起票した issue）を棚卸しし、類型ごとに対処して main が緑に戻り issue が close されるまで見届ける（下流へは配布しない） |
+
+**注記:** `sweep-sync-prs` / `sweep-main-red` は Fandhe-AI/agent-org-ops（org 横断操作用の private リポジトリ）へ移設しました。org を横断して影響する操作はそちらで行います。
 
 ### エージェントセットアップ
 
