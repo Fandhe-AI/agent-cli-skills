@@ -16,3 +16,12 @@ Step 4-1 で `opencode.jsonc`・plugin・agents を配置するときの背景�
 
 - 生成する `opencode.jsonc` にはコメントを書かない。コメントがあると、後から利用者が規則を足したときに `update-opencode` の自動マージが `needs-manual`（手動経路）になるため、説明はこの SKILL.md に置く
 - plugin は package.json も import も要らない素の object export。`ask` は使わない（`--auto` 下で自動承認されるため、deny だけを使う）
+
+## `worktree.directory`
+
+- 雛形は `"worktree": { "directory": "_/worktrees" }` を持つ。OpenCode が作る新しいローカル worktree の親ディレクトリで、未設定だとリポジトリの外（OpenCode のデータディレクトリ）に作られる。既存の worktree は動かない。
+- 相対パスの基準は、公式ドキュメントでは「プロジェクトの保存済みの canonical checkout」。実測（OpenCode v2.5.1、使い捨てリポジトリと XDG 4 変数の隔離、`opencode api --standalone worktree.create`。body は `{"projectID": ..., "name": ...}`）で、リポジトリのルート・サブディレクトリ・既存のリンク worktree の中の 3 か所から呼んだ結果、作成先はどれも `<main>/_/worktrees/<name>` だった。基準は cwd ではなく canonical checkout である。
+- `opencode debug config --standalone` では、プロジェクトの設定ファイルのソースに `worktree.directory` が `_/worktrees` のまま残る（グローバルのソースは `null`）。未知キーは黙って捨てられるため、検証で確かめる（`verification.md`）。
+- プロジェクトの設定は、グローバル設定の `worktree.directory` より優先される。
+- `_/` が git に無視されていないと、worktree が未追跡として見える。`git -C "<target>" check-ignore -q _/worktrees/probe` で確かめ、無視されていなければ `.gitignore` か `.git/info/exclude` への追記を**提案するだけ**にする。
+- worktree だけを断られたとき: このスキルは `opencode.jsonc` を丸ごと配るため、生成後に端末で `worktree` キーを手で消す（`opencode.jsonc` への `edit` は deny されるためエージェントは消せない）。後から `update-opencode` の `--scope rules` で作り直す方法もある。

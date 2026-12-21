@@ -24,3 +24,13 @@ update-opencode の SKILL.md から移した詳細。該当する節だけを読
 
 自分の規則が既に配列の前の方にあり、その後ろに利用者の規則がある場合も、出力には再追加分として含まれる。貼ると同じ規則が前後に 2 つ残るが、
 最後に一致した規則が勝つため害はない（前の古い複製を消すかは利用者が決める。消さなくても `unchanged` になる）。
+
+## 5-2 の `--scope`
+
+| scope | 対象 | 備考 |
+|-------|------|------|
+| `rules`（既定） | `permissions` / `policies` の deny 規則 | 従来の挙動 |
+| `worktree` | `worktree.directory` | 既存の値は問わず変えない。`worktree` がオブジェクトでなければ `error-not-object`（書かない） |
+| `all` | 両方 | 片方でも書けば `merged`、両方追加なしなら `unchanged` |
+
+`needs-manual` の stdout が `worktree` を含むときの貼り方は、配列の要素とは別である。出力が `{"worktree":{"directory":...}}` なら、最上位に `"worktree": {...}` をキーごと貼る。出力が `{"directory":...}` を含む形で既存の `worktree` がある場合は、既存の `worktree` の中へ `"directory": "..."` だけを貼る。貼った後に同じ scope で `--check` を再実行し、`unchanged` になることを確認する。

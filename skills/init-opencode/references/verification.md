@@ -22,7 +22,7 @@ proj_info() {
 if info="$(proj_info)" && [ -n "${info}" ]; then
   printf '%s' "${info}" | jq -er '
     def arr(k): (.[k] // []) | if type == "array" then . else error("\(k) が配列でない") end;
-    "permissions_deny_shell=\([arr("permissions")[] | select(.action=="shell" and .effect=="deny")] | length) permissions_deny_edit=\([arr("permissions")[] | select(.action=="edit" and .effect=="deny")] | length) policies_deny=\([arr("policies")[] | select(.effect=="deny")] | length)"'
+    "permissions_deny_shell=\([arr("permissions")[] | select(.action=="shell" and .effect=="deny")] | length) permissions_deny_edit=\([arr("permissions")[] | select(.action=="edit" and .effect=="deny")] | length) policies_deny=\([arr("policies")[] | select(.effect=="deny")] | length) worktree_directory=\(.worktree.directory // "なし")"'
   echo "exit=$?"
 else
   echo "検証不能: debug config の出力から ${CFG} の要素を取り出せない（0 件とは扱わない）"
@@ -59,7 +59,7 @@ grep -c 'agent-cli-skills:agents-md:start' AGENTS.md
 
 | 確認 | 期待 |
 |------|------|
-| 1) 設定の残存 | `permissions_deny_shell` が 1 以上、`permissions_deny_edit` が 7、`policies_deny` が 1 以上、終了コード 0。0 なら未知キーとして消えている。`検証不能` と出たら完了とせず、出力の形・`opencode.jsonc` のパスを確かめる |
+| 1) 設定の残存 | `permissions_deny_shell` が 1 以上、`permissions_deny_edit` が 7、`policies_deny` が 1 以上、`worktree_directory` が `_/worktrees`（承認して配置した場合。`なし` は未知キーとして消えたか、見送りで消した場合のみ許す）、終了コード 0。0 なら未知キーとして消えている。`検証不能` と出たら完了とせず、出力の形・`opencode.jsonc` のパスを確かめる |
 | 2) agents | `debug agents exit=0` かつ 3 件とも `agent ok` |
 | 3) force push | 最終行 `AGENT_GUARD_RESULT deny force-push`、終了コード 2 |
 | 4) 通常コミット | 最終行 `AGENT_GUARD_RESULT allow`、終了コード 0 |

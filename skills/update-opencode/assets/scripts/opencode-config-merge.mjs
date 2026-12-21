@@ -2,10 +2,11 @@
 // opencode.jsonc へ、このスキルが配る deny 規則だけを追補するマージスクリプト。
 // update-opencode が対象リポジトリで実行する（node 単体・依存パッケージ無し）。
 //
-//   node opencode-config-merge.mjs --target <設定ファイル> --template <assets/opencode/opencode.jsonc> [--check]
+//   node opencode-config-merge.mjs --target <設定ファイル> --template <assets/opencode/opencode.jsonc> [--scope rules|worktree|all] [--check]
 //
-// 境界: 対象リポジトリの設定ファイルのうち、`permissions` / `policies` 配列の末尾への追加
-// だけを担う。それ以外のキー・利用者が足した規則・配列内の順序は一切変えない。
+// 境界: `--scope` で選んだキー（rules は `permissions` / `policies` 配列の末尾への追加、worktree は
+// `worktree.directory` が無いときだけの追加）だけを担う。既存の `worktree.directory` は値を問わず
+// 変えない。既定は rules。それ以外のキー・利用者が足した規則・配列内の順序は一切変えない。
 //
 // 識別規則: template の `permissions` / `policies` の各要素（オブジェクト）を「自分の規則」とし、
 // 「キー順に依らない深い等価」で照合する。自分の規則が既存とみなされるのは、target の同じ配列で
@@ -23,7 +24,7 @@
 // 気づかれない。壊すくらいなら止める。
 //
 // 結果語彙（最後の 1 行 `OPENCODE_CONFIG_MERGE_RESULT <語彙>`）と終了コード:
-//   created                 0  target が無く、template をそのまま作成した
+//   created                 0  target が無く作成した（all は template の原文、他は scope のキーだけ）
 //   merged                  0  不足していた規則を末尾へ追加して書いた
 //   unchanged               0  追加すべき規則が無い（書かない・mtime も不変）
 //   needs-manual            3  コメント / 末尾カンマがあり不足規則あり。書かず JSON を stdout へ
@@ -51,6 +52,7 @@ import { randomBytes } from 'node:crypto'
 
 const RESULT = 'OPENCODE_CONFIG_MERGE_RESULT'
 const KEYS = ['permissions', 'policies']
+const SCOPES = ['rules', 'worktree', 'all']
 const EXIT = { 'needs-manual': 3, 'error-usage': 2 }
 
 function finish(word) {
@@ -129,7 +131,7 @@ export function deepEqual(a, b) {
 }
 
 // target の各配列に対して不足している自分の規則を { permissions: [...], policies: [...] } で返す。
-// 配列でないものは null を返して呼び出し側に型エラーとして扱わせる。
+// 配列でないものは { error } を返して呼び出し側に型エラーとして扱わせる。
 export function missingRules(targetObj, templateObj) {
   const missing = {}
   for (const key of KEYS) {
@@ -147,11 +149,27 @@ export function missingRules(targetObj, templateObj) {
   return { missing }
 }
 
+// target に足す worktree.directory を { worktree: { directory } } で返す。足すものが無ければ空オブジェクト。
+// 既存の directory は値を問わず保つ（kept: true）。worktree がオブジェクトでなければ { error }。
+export function missingWorktree(targetObj, templateObj) {
+  const dir = templateObj.worktree?.directory
+  if (typeof dir !== 'string') return { error: 'template に worktree.directory（文字列）が無い' }
+  const cur = targetObj.worktree
+  if (cur === undefined) return { missing: { worktree: { directory: dir } } }
+  if (typeof cur !== 'object' || cur === null || Array.isArray(cur)) return { error: 'target の worktree がオブジェクトでない' }
+  if (cur.directory !== undefined) return { missing: {}, kept: true }
+  return { missing: { worktree: { directory: dir } }, partial: true }
+}
+
 function parseArgs(argv) {
-  const a = { check: false }
+  const a = { check: false, scope: 'rules' }
   for (let i = 0; i < argv.length; i++) {
     const v = argv[i]
     if (v === '--check') a.check = true
+    else if (v === '--scope') {
+      if (i + 1 >= argv.length || !SCOPES.includes(argv[i + 1])) return null
+      a.scope = argv[++i]
+    }
     else if (v === '--target' || v === '--template') {
       if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) return null
       a[v.slice(2)] = argv[++i]
@@ -162,7 +180,7 @@ function parseArgs(argv) {
 
 function main() {
   const args = parseArgs(process.argv.slice(2))
-  if (!args) fail('error-usage', '使い方: node opencode-config-merge.mjs --target <設定ファイル> --template <opencode.jsonc> [--check]')
+  if (!args) fail('error-usage', '使い方: node opencode-config-merge.mjs --target <設定ファイル> --template <opencode.jsonc> [--scope rules|worktree|all] [--check]')
   const target = resolve(args.target)
 
   let templateRaw
@@ -170,9 +188,14 @@ function main() {
   let templateObj
   try { templateObj = JSON.parse(stripJsonc(templateRaw).text) } catch { fail('error-invalid-json', 'template が JSON として読めない') }
   if (typeof templateObj !== 'object' || templateObj === null || Array.isArray(templateObj)) fail('error-not-object', 'template の最上位がオブジェクトでない')
-  for (const key of KEYS) {
-    if (templateObj[key] !== undefined && !Array.isArray(templateObj[key])) fail('error-not-array', `template の ${key} が配列でない`)
+  const doRules = args.scope !== 'worktree'
+  const doWt = args.scope !== 'rules'
+  if (doRules) {
+    for (const key of KEYS) {
+      if (templateObj[key] !== undefined && !Array.isArray(templateObj[key])) fail('error-not-array', `template の ${key} が配列でない`)
+    }
   }
+  if (doWt && typeof templateObj.worktree?.directory !== 'string') fail('error-not-object', 'template に worktree.directory（文字列）が無い')
 
   let st = null
   try { st = lstatSync(target) } catch (e) { if (e.code !== 'ENOENT') fail('error-io', `target を調べられない: ${e.code}`) }
@@ -183,7 +206,14 @@ function main() {
     if (!args.check) {
       mkdirSync(dirname(target), { recursive: true })
       // 新規作成は umask に従う（シェル版 2 本と同じ 0666 & ~umask）。既存ファイルの置換は元のモードを引き継ぐ（下の merged 経路）。
-      atomicWrite(target, templateRaw.endsWith('\n') ? templateRaw : `${templateRaw}\n`, 0o666 & ~process.umask(), null)
+      let body = templateRaw.endsWith('\n') ? templateRaw : `${templateRaw}\n`
+      if (args.scope !== 'all') {
+        const keys = args.scope === 'rules' ? KEYS : ['worktree']
+        const proj = { $schema: templateObj.$schema }
+        for (const k of keys) if (templateObj[k] !== undefined) proj[k] = templateObj[k]
+        body = `${JSON.stringify(proj, null, 2)}\n`
+      }
+      atomicWrite(target, body, 0o666 & ~process.umask(), null)
     }
     finish('created')
   }
@@ -197,20 +227,28 @@ function main() {
   try { obj = JSON.parse(stripped.text) } catch { fail('error-invalid-json', 'target が JSON として読めない') }
   if (typeof obj !== 'object' || obj === null || Array.isArray(obj)) fail('error-not-object', 'target の最上位がオブジェクトでない')
 
-  const r = missingRules(obj, templateObj)
-  if (r.error) fail('error-not-array', r.error)
-  const total = KEYS.reduce((n, k) => n + r.missing[k].length, 0)
-  if (total === 0) finish('unchanged')
+  const add = {}
+  if (doRules) {
+    const r = missingRules(obj, templateObj)
+    if (r.error) fail('error-not-array', r.error)
+    for (const k of KEYS) if (r.missing[k].length > 0) add[k] = r.missing[k]
+  }
+  if (doWt) {
+    const w = missingWorktree(obj, templateObj)
+    if (w.error) fail('error-not-object', w.error)
+    if (w.kept) console.error('既存の worktree.directory を保つ（値は変えない）')
+    if (w.missing.worktree) add.worktree = w.missing.worktree
+  }
+  if (Object.keys(add).length === 0) finish('unchanged')
 
   if (stripped.hasComment || stripped.hasTrailingComma) {
-    // 自動編集するとコメントを失う。追加すべき規則だけを出して人手に委ねる。
-    const out = {}
-    for (const k of KEYS) if (r.missing[k].length > 0) out[k] = r.missing[k]
-    console.log(JSON.stringify(out, null, 2))
+    // 自動編集するとコメントを失う。追加すべきものだけを出して人手に委ねる。
+    console.log(JSON.stringify(add, null, 2))
     finish('needs-manual')
   }
 
-  for (const k of KEYS) if (r.missing[k].length > 0) obj[k] = [...(obj[k] ?? []), ...r.missing[k]]
+  for (const k of KEYS) if (add[k]) obj[k] = [...(obj[k] ?? []), ...add[k]]
+  if (add.worktree) obj.worktree = { ...(obj.worktree ?? {}), ...add.worktree }
   if (!args.check) atomicWrite(target, `${JSON.stringify(obj, null, 2)}\n`, st.mode & 0o777, raw)
   finish('merged')
 }
