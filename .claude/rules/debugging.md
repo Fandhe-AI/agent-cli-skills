@@ -1,17 +1,17 @@
 ---
-description: 根本原因デバッグ規約。根本原因の調査を終える前に修正コードを書かない。実装系スキル・Agent が守る。
+description: 根本原因デバッグ規約。実装系スキル・Agent が守る。
 ---
 
 # 根本原因デバッグ規約
 
-根本原因の調査を終える前に修正コードを書かない。症状への当て推量的な修正は禁止。対象は implement-issue / implement-issue-tree / sub-investigator と実装を行う全 Agent（詳細は `docs/rules/debugging/phase-details.md`）。
+根本原因の調査を終える前に修正コードを書かない。症状への当て推量的な修正は禁止。適用対象と詳細は `docs/rules/debugging/phase-details.md`。
 
 | Phase | やること |
 |-------|---------|
 | 1 根本原因調査 | エラー・スタックトレースを全文読み、最小再現手順・直近の差分・データフローから発生箇所を特定する |
 | 2 パターン分析 | 正常な類似実装を探し、失敗ケースとの構造的差分を列挙する |
-| 3 仮説と検証 | 仮説を**文字で記述**し、一度に 1 変数だけ変えて検証する。外れたら Phase 1 に戻る |
-| 4 修正 | 可能なら失敗テストを先に作る。根本原因への単一集中修正を行い、`./verification.md` の 5 段階ゲートで確認する |
+| 3 仮説と検証 | 仮説を**文字で記述**し、一度に 1 変数だけ変えて検証する。外れたら Phase 1 に戻る。同じ前提の修正が同一箇所で 2 回落ちたら前提を 1 文で書き、先に検証する |
+| 4 修正 | 可能なら失敗テストを先に作る。根本原因への単一集中修正を行い、`./verification.md` の 5 段階ゲートで確認する。同じ型の欠陥は全箇所で直す |
 
 ## エスカレーション則
 
@@ -23,4 +23,4 @@ description: 根本原因デバッグ規約。根本原因の調査を終える�
 - エラーを抑制・隠蔽して「解決済み」と報告すること
 - 同一バグへの修正を 4 回以上試みること
 
-関連: `./verification.md`・`./conventional-commits.md`（修正コミットは `fix`）
+関連: `./verification.md`・`dev-principles/references/` の `core.md#attack-the-premise`・`verification.md#fix-root-causes`

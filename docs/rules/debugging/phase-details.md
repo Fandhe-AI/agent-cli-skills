@@ -58,3 +58,19 @@
 - `.claude/rules/verification.md` — 修正後の完了ゲート規約
 - `.claude/rules/security.md` — セキュリティ問題の調査・エスカレーション
 - `.claude/rules/conventional-commits.md` — 修正コミットの記述規約（`fix` type）
+
+## 規約本文から移した記述
+
+Issue #1312 で `.claude/rules/debugging.md` の常時ロード分を減らすため、次を本文から移した。
+
+- 適用対象: 「対象は implement-issue / implement-issue-tree / sub-investigator と実装を行う全 Agent（詳細は `docs/rules/debugging/phase-details.md`）。」
+- 関連の記述: `./conventional-commits.md`（修正コミットは `fix`）
+- description の「根本原因の調査を終える前に修正コードを書かない。」は、本文 1 行目と本ファイルの冒頭近くに同じ文がある。
+
+## 前提を疑う・同じ型の欠陥を全箇所で直す
+
+規約の Phase 3・4 に足した 2 点の詳細。出典は `skills/dev-principles/references/core.md#attack-the-premise` と `skills/dev-principles/references/verification.md#fix-root-causes`。
+
+- 同じ前提の修正が同一箇所で 2 回落ちたら、失敗した修正が共通に置いた前提を 1 文で書く。前提が偽なら結果が変わる観測を決め、その前提を直接検証する。失敗の大きさだけでなく分布を見る。
+- これは 3 回目の修正の前に挟む手順にすぎない。3 回失敗したときのエスカレーションと、4 回以上の修正の禁止は変わらない。
+- 同じ型の欠陥は、該当する箇所をすべて探して直す。存在すべきでない状態へのガード・再試行・握りつぶしは不具合を隠すだけなので、その状態を生んだ原因を直す。
