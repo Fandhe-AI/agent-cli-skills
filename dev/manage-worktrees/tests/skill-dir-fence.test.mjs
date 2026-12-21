@@ -18,14 +18,14 @@ function fences() {
   return [...md.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]).filter((f) => f.includes("SKILL_NAME='manage-worktrees'"))
 }
 
-test('フェンスが 2 本（create・list）あり、正規形と逐語で一致して起動行で終わる', () => {
+test('フェンスが 3 本（create・list・remove）あり、正規形と逐語で一致して起動行で終わる', () => {
   const fs = fences()
-  assert.equal(fs.length, 2)
+  assert.equal(fs.length, 3)
   const canon = canonicalBlock(SCRIPT_NAME)
   for (const f of fs) {
     assert.ok(f.startsWith(canon), '正規形の前半と逐語で一致しない')
     const last = f.trimEnd().split('\n').pop()
-    assert.match(last, /^bash "\$\{SCRIPT\}" (create|list)/)
+    assert.match(last, /^bash "\$\{SCRIPT\}" (create|list|remove)/)
   }
 })
 
