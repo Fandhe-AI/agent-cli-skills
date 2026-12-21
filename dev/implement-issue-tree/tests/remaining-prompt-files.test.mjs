@@ -243,3 +243,15 @@ for (const name of ['close', 'monitor', 'plan', 'recover', 'tree-fetch', 'declar
     }
   })
 }
+
+const PRINCIPLES = ['sequence-verifiable-units', 'laziness-protocol', 'build-the-lever', 'test-behavior-not-implementation']
+
+test('plan: 実装の原則の補足は呼び出し文より前にあり、recover-implement の展開後にも同じ原則名がある', () => {
+  const raw = RAWS.plan()
+  const call = raw.indexOf('【プロンプト取得】')
+  assert.ok(raw.indexOf('dev-principles') > 0 && raw.indexOf('dev-principles') < call)
+  for (const n of PRINCIPLES) assert.ok(raw.indexOf(n) > 0 && raw.indexOf(n) < call, n)
+  const { text } = expandPromptCall(RAWS['recover-implement']())
+  assert.ok(text.includes('dev-principles'))
+  for (const n of PRINCIPLES) assert.ok(text.includes(n), n)
+})

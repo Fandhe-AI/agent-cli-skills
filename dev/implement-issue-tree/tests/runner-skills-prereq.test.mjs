@@ -19,7 +19,7 @@ const PROMPTS = join(REPO, 'skills', 'implement-issue-tree', 'prompts')
 const SRC = [join(REPO, 'dev', 'implement-issue-tree', 'scripts', 'implement-issue-tree.src.js'), ...readdirSync(PROMPTS).filter((f) => f.endsWith('.md')).map((f) => join(PROMPTS, f))].map((f) => readFileSync(f, 'utf8')).join('\n')
 const SKILLS = join(REPO, 'skills')
 // src に名前が出るが手順を委ねない言及（「create-plan / implement-issue の計画粒度」）。必須にしない理由は lib の冒頭
-const MENTION_ONLY = ['create-plan', 'implement-issue']
+const MENTION_ONLY = ['create-plan', 'dev-principles', 'implement-issue']
 
 const uniqSorted = (xs) => [...new Set(xs)].sort()
 

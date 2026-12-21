@@ -8,7 +8,7 @@ import { importDefinitions, runScript, BASE_ARGS, source } from './lib/stub-run.
 import { expandPromptCall, PROMPTS_DIR, promptFileToken } from './lib/prompt-expand.mjs'
 
 const H = await importDefinitions(
-  ['implementPrompt', 'PROMPT_FILES', 'COMMON', 'commitlintCheckInstruction', 'NO_PUSH_STEP', 'NO_REWRITE_PUSHED', 'routingTitleCheck', 'IMPL_STEP4', 'IMPL_STEP8'],
+  ['implementPrompt', 'PROMPT_FILES', 'COMMON', 'commitlintCheckInstruction', 'NO_PUSH_STEP', 'NO_REWRITE_PUSHED', 'routingTitleCheck', 'IMPL_STEP4', 'IMPL_STEP8', 'IMPL_PRINCIPLES', 'IMPL_STEP6'],
   'implement-prompt-file',
 )
 const item = { number: 42, title: 'サンプル' }
@@ -73,4 +73,19 @@ for (const [name, v] of [['欠落', undefined], ['不一致', '0'.repeat(16)], [
 
 test('照合は新規 Implement の 1 か所だけ（回復 Implement は recoverImplementPrompt がまだファイルを使わないため対象外）', () => {
   assert.equal(source.split("promptTokenOk(PROMPT_FILES, 'implement'").length - 1, 1)
+})
+
+const PRINCIPLE_NAMES = ['sequence-verifiable-units', 'laziness-protocol', 'build-the-lever', 'test-behavior-not-implementation']
+
+test('展開後: 実装の原則が手順 3 と手順 4 の間にあり、手順 6 は単位ごとのコミットと失敗テストの先行コミットを許す', () => {
+  const { text } = expandPromptCall(H.implementPrompt(item, 'plan'))
+  const from = text.indexOf('3. ')
+  const to = text.indexOf('4. 完了条件')
+  const sec = text.slice(from, to)
+  assert.ok(sec.includes('dev-principles'))
+  for (const n of PRINCIPLE_NAMES) assert.ok(sec.includes(n), n)
+  const step6 = text.slice(text.indexOf('6. 実装が完了したら'))
+  assert.equal(step6.includes('実装コミットを 1 つ'), false)
+  assert.ok(step6.includes('失敗を確かめたテストを修正より先に'))
+  assert.equal((text.match(/create-commit スキルに従/g) ?? []).length, 1)
 })
