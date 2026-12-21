@@ -249,7 +249,7 @@ frontmatter のキーは Claude Code の subagent 定義仕様に従い `name` �
 対象リポのパス構成に合わせてカスタマイズする。
 
 `code-comment-style.md` と `out-of-scope-tracking.md` が不足している場合は、
-`init-claude` スキルの雛形骨子（前者は SKILL.md の 3-3、後者は `references/rule-templates.md`）を参照して生成する。
+`init-claude` スキルの雛形骨子（どちらも `references/rule-templates.md`）を参照して生成する。
 生成時は対象リポの言語・構成（ドキュメンテーションコメント形式・ディレクトリ構成等）に合わせて調整する。
 
 既存の `code-comment-style.md` が旧版のときは、承認を得たうえで更新する（上書き確認の対象）。
