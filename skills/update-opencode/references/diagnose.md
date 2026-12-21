@@ -30,8 +30,18 @@ echo "exit=$?"
 
 # (b) 設定（template の deny 規則が <config> にあるか）
 node "${ASSETS}/scripts/opencode-config-merge.mjs" \
-  --target "<config>" --template "${ASSETS}/opencode/opencode.jsonc" --check
+  --target "<config>" --template "${ASSETS}/opencode/opencode.jsonc" --scope rules --check
 echo "exit=$?"
+
+# (b') worktree.directory（<config> にあるか。別承認の項目なので scope を分ける）
+node "${ASSETS}/scripts/opencode-config-merge.mjs" \
+  --target "<config>" --template "${ASSETS}/opencode/opencode.jsonc" --scope worktree --check
+echo "exit=$?"
+# グローバル設定など他ソースの worktree.directory の有無（パスと有無だけ。値・全文は出さない）
+opencode debug config --standalone \
+  | jq -er '.[] | select((.info | type) == "object") | "\(.path) worktree.directory=\(if .info.worktree.directory != null then "あり" else "なし" end)"'
+# `_/` が無視されているか（終了コード 0 なら無視済み）
+git -C "<target>" check-ignore -q _/worktrees/probe; echo "ignored=$?"
 
 # (c) ガードと plugin（assets との一致）
 cmp -s "${ASSETS}/hooks/agent-guard.sh" .opencode/hooks/agent-guard.sh \
@@ -63,10 +73,19 @@ done
 | (a) | `created` / `appended` / `replaced` | 区間を作る・追記・差し替えが必要（`replaced` は区間の中身が現状と違う） |
 | (a) | `unchanged` | 最新 |
 | (a) | `error-*` | マーカーが片方だけ・2 組以上・フェンス閉じ忘れ・シンボリックリンク等。ファイルは変わっていない。原因を報告して、この項目は対象外にする |
-| (b) | `created`（0） | 設定ファイルが無く、template をそのまま作る |
+| (b) | `created`（0） | 設定ファイルが無く、scope に対応するキーだけで作る（`$schema` を含み、コメントは除く。既定の `rules` では `worktree` を書かない） |
 | (b) | `merged`（0） | 不足する規則を各配列の末尾へ追加する。自分の規則が、自分の規則以外の全要素より後ろにあるときだけ既存とみなす。利用者の規則が自分の規則より後ろにあれば、自分の規則を末尾へ再追加する（最後に一致した規則が勝つため、後ろの allow に負けないようにする） |
 | (b) | `unchanged`（0） | 追加すべき規則が無い |
+| (b') | `merged`（0）/ `created`（0） | `worktree.directory` を足す（`merged` は最上位の末尾か既存 `worktree` の中へ。`created` は設定ファイルが無い） |
+| (b') | `unchanged`（0） | 追加なし。既存の `worktree.directory` は値を問わず保つ（stderr に 1 行出る） |
+| (b') | `needs-manual`（3）/ `error-not-object`（1） | コメントあり（Step 5-2）/ `worktree` がオブジェクトでない。後者は書かず報告する |
 | (b) | `needs-manual`（3） | コメントまたは末尾カンマがあり、不足規則がある。自動では書かない（Step 5-2 参照） |
 | (b) | `error-*`（1）/ `error-usage`（2） | JSON が読めない・配列でない・symlink 等。中止して報告する |
 
 (b) の `--check` は書かない。`needs-manual` のときは、追加すべき規則が JSON で stdout に出る。
+
+## worktree.directory の補足
+
+- プロジェクトの設定は、グローバル設定の `worktree.directory` より優先される。他ソースに値があれば、承認の前に「プロジェクトの設定で上書きされる」と伝える。
+- `_/` が無視されていない（`ignored=1`）と、worktree が未追跡として見える。`.gitignore` か `.git/info/exclude` への `_/` の追記を**提案するだけ**にし、勝手には書かない。
+- 相対パスの基準は cwd ではなく、プロジェクトの canonical checkout（リポジトリのルート・サブディレクトリ・リンク worktree のどこから作っても `<main>/_/worktrees/<name>` になる）。

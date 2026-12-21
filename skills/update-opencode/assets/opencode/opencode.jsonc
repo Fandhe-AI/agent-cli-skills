@@ -33,5 +33,8 @@
     { "action": "tool.use", "resource": "edit:*/opencode.jsonc", "effect": "deny" },
     { "action": "tool.use", "resource": "edit:opencode.json", "effect": "deny" },
     { "action": "tool.use", "resource": "edit:*/opencode.json", "effect": "deny" }
-  ]
+  ],
+  "worktree": {
+    "directory": "_/worktrees"
+  }
 }

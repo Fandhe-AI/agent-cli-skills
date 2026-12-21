@@ -166,6 +166,12 @@ describe('opencode.jsonc', () => {
     assert.deepEqual(blockedBy(allowed, editPol, 'edit:'), [])
   })
 
+  it('worktree.directory は相対パスの _/worktrees だけを持つ', () => {
+    assert.deepEqual(cfg.worktree, { directory: '_/worktrees' })
+    const d = cfg.worktree.directory
+    assert.ok(!d.startsWith('/') && !d.startsWith('~') && !d.split('/').includes('..'))
+  })
+
   it('ask / allow の規則を含まない（ガードは deny のみ）', () => {
     for (const r of [...cfg.permissions, ...cfg.policies]) assert.equal(r.effect, 'deny')
   })

@@ -99,7 +99,7 @@ head -20 skills-lock.json 2>/dev/null || true
 
 診断コマンド (a)〜(e)（AGENTS.md の管理区間・設定・ガードと plugin・agents・9 スキルの導入状況を、assets との `--check` と `cmp` で調べる）は、`references/diagnose.md` の「Step 3 の診断コマンド」を読んで実行する。結果語彙の表は同ファイルの「Step 3 の結果語彙」。要点は次のとおり。
 
-- (a) `created` / `appended` / `replaced` は追補が必要、`unchanged` は最新。(b) `created` / `merged`（0）は不足の追補（`merged` は各配列の末尾へ足す）、`unchanged`（0）は追加なし。`--check` は書かない
+- (a) `created` / `appended` / `replaced` は追補が必要、`unchanged` は最新。(b) `created` / `merged`（0）は不足の追補（(b') は scope を worktree にした同じ診断）（`merged` は各配列の末尾へ足す）、`unchanged`（0）は追加なし。`--check` は書かない
 - (a) の `error-*` はファイルが変わっておらず、原因を報告してこの項目を対象外にする。(b) の `needs-manual`（3）は自動では書かない（Step 5-2）。(b) の `error-*`（1）/ `error-usage`（2）は中止して報告する
 
 ### Step 4: ギャップ一覧を提示して承認を得る
@@ -110,7 +110,8 @@ head -20 skills-lock.json 2>/dev/null || true
 | 区分 | 現状 | 追補の内容 | 備考 |
 |------|------|-----------|------|
 | AGENTS.md | (a) の語彙 | 管理区間の作成・追記・差し替え | 区間の外は変えない |
-| 設定 | (b) の語彙・対象 `<config>` | 不足する deny 規則を末尾へ追加 | 下記の追加位置を明示する |
+| 設定 | (b) の語彙・対象 `<config>` | 不足する deny 規則を末尾へ追加（`--scope rules`） | 下記の追加位置を明示する |
+| worktree 置き場 | (b') の語彙・グローバル設定の有無・`_/` の無視 | `worktree.directory: "_/worktrees"` を追加（`--scope worktree`） | 好みの項目なので設定と別に承認を取る。既存の値は変えない。グローバル設定より優先される |
 | ガード | 不在 / 差分 / 一致 | 不在なら追加。差分があれば差分を提示して差し替えの可否を問う | 利用者が変更している可能性がある |
 | plugin | 不在 / 差分 / 一致 | 同上 | 同上 |
 | agents | 不在のものだけ | 不在の agent を追加 | 既存の同名ファイルは上書きしない。差分は提示のみ。利用者の agent は触らない |
@@ -162,16 +163,13 @@ echo "exit=$?"
 
 ```bash
 node "<skill-dir>/assets/scripts/opencode-config-merge.mjs" \
-  --target "<config>" --template "<skill-dir>/assets/opencode/opencode.jsonc"
+  --target "<config>" --template "<skill-dir>/assets/opencode/opencode.jsonc" \
+  --scope "<rules|worktree|all>"
 echo "exit=$?"
 ```
 
-結果語彙と終了コードの表は `references/apply-results.md` の「5-2」。`created` / `merged` / `unchanged`（0）は成功。`error-usage`（2）はコマンドを見直す。`error-changed`（1）は 5-1 と同じく 1 回だけ再実行し、続けて出るなら中断する。その他の `error-*`（1）は中止して原因を報告し、手で書き直して続行しない。
-`needs-manual`（3）は**何も書かれていない。** stdout の JSON は**不足分だけ**で全件ではない。利用者に提示し、各配列の**末尾**へ出力の配列の**要素だけ**を貼るよう案内する（外側の `{` `}` やキー名は貼らない）。既存の自分の規則は消さず、全件を貼り直さない。貼った後に `--check` を再実行して `unchanged` になることを確認し、ならなければ貼り間違いとして原因を一緒に探す。
-
-
-`needs-manual` の理由は、コメントや末尾カンマを JSON として書き戻すと消えるためである。
-未知キーは OpenCode が黙って捨てるので、壊れた設定は気づかれない。壊すくらいなら止める。
+`--scope` は Step 4 で承認された項目だけを渡す（両方なら `all`、片方なら `rules` か `worktree`）。結果語彙と終了コードの表は `references/apply-results.md` の「5-2」。`created` / `merged` / `unchanged`（0）は成功。`error-usage`（2）はコマンドを見直す。`error-changed`（1）は 5-1 と同じく 1 回だけ再実行し、続けて出るなら中断する。その他の `error-*`（1）は中止して原因を報告し、手で書き直して続行しない。
+`needs-manual`（3）は何も書かれていない。貼り方は `references/apply-results.md` の「5-2」（コメントや末尾カンマを書き戻すと消えるため止める）。
 
 #### 5-3. ガード・plugin・agents
 

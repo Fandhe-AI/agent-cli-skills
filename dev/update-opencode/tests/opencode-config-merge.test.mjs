@@ -37,9 +37,9 @@ const write = (dir, obj, name = 'opencode.jsonc') => { const p = join(dir, name)
 const read = (p) => JSON.parse(readFileSync(p, 'utf8'))
 
 describe('opencode-config-merge', { concurrency: true }, () => {
-  it('target が無ければ template をそのまま作成する', async () => {
+  it('--scope all で target が無ければ template をそのまま作成する', async () => {
     const d = tmp(); const t = join(d, 'opencode.jsonc')
-    const r = await merge(t)
+    const r = await merge(t, ['--scope', 'all'])
     assert.equal(r.word, 'created'); assert.equal(r.code, 0)
     assert.equal(readFileSync(t, 'utf8'), readFileSync(TEMPLATE, 'utf8'))
     assert.deepEqual(readdirSync(d), ['opencode.jsonc'])
@@ -405,5 +405,124 @@ describe('opencode-config-merge', { concurrency: true }, () => {
     // 通常の親ディレクトリでは警告しない（対照）
     const t = write(d, { permissions: [userAllow] }, 'plain.jsonc')
     assert.doesNotMatch((await run(process.execPath, [SCRIPT, '--target', t, '--template', TEMPLATE])).stderr, /シンボリックリンク/)
+  })
+
+  describe('worktree scope（#1307）', { concurrency: true }, () => {
+    const W = ['--scope', 'worktree']
+    const wt = { directory: '_/worktrees' }
+    // stderr も見たいので別途直接実行する。
+    async function mergeErr(t, extra) {
+      try { const r = await run(process.execPath, [SCRIPT, '--target', t, '--template', TEMPLATE, ...extra]); return r.stderr } catch (e) { return e.stderr ?? '' }
+    }
+
+    it('worktree が無ければ末尾へ足し、他のキーは不変。2 回目は unchanged で mtime も不変', async () => {
+      const d = tmp(); const t = write(d, { model: 'a/b', permissions: [userAllow] })
+      const r = await merge(t, W)
+      assert.equal(r.word, 'merged'); assert.equal(r.code, 0)
+      const o = read(t)
+      assert.deepEqual(Object.keys(o), ['model', 'permissions', 'worktree'])
+      assert.deepEqual(o.worktree, wt); assert.deepEqual(o.permissions, [userAllow])
+      const old = new Date(2020, 0, 1); utimesSync(t, old, old)
+      const r2 = await merge(t, W)
+      assert.equal(r2.word, 'unchanged'); assert.equal(statSync(t).mtimeMs, old.getTime())
+    })
+
+    it('worktree はあるが directory が無ければ directory だけ足し、他のキーは残す', async () => {
+      const d = tmp(); const t = write(d, { worktree: { foo: 1 } })
+      assert.equal((await merge(t, W)).word, 'merged')
+      assert.deepEqual(read(t).worktree, { foo: 1, directory: '_/worktrees' })
+    })
+
+    for (const v of ['../wt', '/abs/path']) {
+      it(`既存の directory（${v}）は書き換えず unchanged、stderr に保つ旨が出る`, async () => {
+        const d = tmp(); const t = write(d, { worktree: { directory: v } })
+        const before = readFileSync(t, 'utf8')
+        const r = await merge(t, W)
+        assert.equal(r.word, 'unchanged'); assert.equal(r.code, 0)
+        assert.equal(readFileSync(t, 'utf8'), before)
+        const err = await mergeErr(t, W)
+        assert.match(err, /保つ/); assert.ok(!err.includes(v))
+      })
+    }
+
+    for (const v of [null, [1], 'x']) {
+      it(`worktree が ${JSON.stringify(v)} なら error-not-object で書かない`, async () => {
+        const d = tmp(); const t = write(d, { worktree: v })
+        const before = readFileSync(t, 'utf8')
+        const r = await merge(t, W)
+        assert.equal(r.word, 'error-not-object'); assert.equal(r.code, 1)
+        assert.equal(readFileSync(t, 'utf8'), before)
+      })
+    }
+
+    it('コメント付きで worktree が無ければ needs-manual（3）。追加分を stdout へ出し書かない', async () => {
+      const d = tmp(); const t = write(d, '{\n  // メモ\n  "model": "a/b"\n}\n')
+      const before = readFileSync(t, 'utf8')
+      const r = await merge(t, W)
+      assert.equal(r.word, 'needs-manual'); assert.equal(r.code, 3)
+      assert.deepEqual(JSON.parse(r.stdout.slice(0, r.stdout.lastIndexOf('OPENCODE_CONFIG_MERGE_RESULT'))), { worktree: wt })
+      assert.equal(readFileSync(t, 'utf8'), before)
+    })
+
+    it('コメント付きで worktree はあるが directory が無ければ、貼る JSON は directory だけ', async () => {
+      const d = tmp(); const t = write(d, '{\n  // メモ\n  "worktree": { "foo": 1 }\n}\n')
+      const r = await merge(t, W)
+      assert.equal(r.word, 'needs-manual')
+      assert.deepEqual(JSON.parse(r.stdout.slice(0, r.stdout.lastIndexOf('OPENCODE_CONFIG_MERGE_RESULT'))), { worktree: { directory: '_/worktrees' } })
+    })
+
+    it('既定の scope（rules）と --scope rules は worktree を足さない', async () => {
+      for (const extra of [[], ['--scope', 'rules']]) {
+        const d = tmp(); const t = write(d, { model: 'a/b' })
+        assert.equal((await merge(t, extra)).word, 'merged')
+        assert.equal(read(t).worktree, undefined)
+      }
+    })
+
+    it('--scope all は不足する側だけを足す（両方 / 規則だけ / worktree だけ）', async () => {
+      const d1 = tmp(); const t1 = write(d1, { model: 'a/b' })
+      assert.equal((await merge(t1, ['--scope', 'all'])).word, 'merged')
+      const o1 = read(t1); assert.deepEqual(o1.permissions, own.permissions); assert.deepEqual(o1.worktree, wt)
+      const d2 = tmp(); const t2 = write(d2, { worktree: { directory: 'x' } })
+      assert.equal((await merge(t2, ['--scope', 'all'])).word, 'merged')
+      const o2 = read(t2); assert.deepEqual(o2.permissions, own.permissions); assert.equal(o2.worktree.directory, 'x')
+      const d3 = tmp(); const t3 = write(d3, { permissions: own.permissions, policies: own.policies })
+      assert.equal((await merge(t3, ['--scope', 'all'])).word, 'merged')
+      assert.deepEqual(read(t3).worktree, wt)
+      assert.equal((await merge(t3, ['--scope', 'all'])).word, 'unchanged')
+    })
+
+    it('target が無いとき: rules は worktree 無し、worktree は $schema と worktree だけ', async () => {
+      const d1 = tmp(); const t1 = join(d1, 'opencode.jsonc')
+      assert.equal((await merge(t1, ['--scope', 'rules'])).word, 'created')
+      assert.equal(read(t1).worktree, undefined); assert.ok(read(t1).permissions)
+      const d2 = tmp(); const t2 = join(d2, 'opencode.jsonc')
+      assert.equal((await merge(t2, W)).word, 'created')
+      assert.deepEqual(read(t2), { $schema: own.$schema, worktree: wt })
+    })
+
+    it('--check --scope worktree は書かずに語彙だけ返す', async () => {
+      const d = tmp(); const t = write(d, { model: 'a/b' })
+      const before = readFileSync(t, 'utf8')
+      assert.equal((await merge(t, [...W, '--check'])).word, 'merged')
+      assert.equal(readFileSync(t, 'utf8'), before)
+      const none = join(d, 'none.jsonc')
+      assert.equal((await merge(none, [...W, '--check'])).word, 'created'); assert.deepEqual(readdirSync(d).sort(), ['opencode.jsonc'])
+    })
+
+    it('--scope の値が不正か欠けていれば error-usage（2）', async () => {
+      const d = tmp(); const t = write(d, { model: 'a/b' })
+      for (const extra of [['--scope', 'bogus'], ['--scope']]) {
+        const r = await merge(t, extra)
+        assert.equal(r.word, 'error-usage'); assert.equal(r.code, 2)
+      }
+    })
+
+    it('template に worktree が無ければ --scope worktree は error-not-object', async () => {
+      const d = tmp(); const t = write(d, { model: 'a/b' })
+      const tpl = write(d, { $schema: own.$schema, permissions: [] }, 'old-template.jsonc')
+      const r = await merge(t, W, tpl)
+      assert.equal(r.word, 'error-not-object'); assert.equal(r.code, 1)
+    })
   })
 })
