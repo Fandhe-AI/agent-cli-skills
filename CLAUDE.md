@@ -83,11 +83,11 @@ main の役割は **対話・計画・委譲・報告** に徹する。token を
 
 `ruleset-policy.md` は `paths:` 付きだが、ruleset を変更する作業は（`gh api` だけの作業でも）変更の前に**必ず読む**（`setup-repo-guards` の実行、一括適用、required check 名の変更に伴う PUT を含む）。`paths:` に当たらない作業（他リポの ruleset 操作など）では自動では読まれない。`strict` は必ず false。詳細・実測記録は `docs/rules/ruleset-policy/`。
 
-## Current Skills (30)
+## Current Skills (31)
 
-### 開発ワークフロー (14)
+### 開発ワークフロー (15)
 
-comment-code, create-commit, create-issue, create-issue-tree, create-plan, create-pr, dev-principles, implement-issue, implement-issue-tree, implement-review, implement-review-pr, manage-worktrees, update-docs, update-issue-tree
+comment-code, create-commit, create-issue, create-issue-tree, create-plan, create-pr, create-verification-skill, dev-principles, implement-issue, implement-issue-tree, implement-review, implement-review-pr, manage-worktrees, update-docs, update-issue-tree
 
 ### GitHub Projects 管理 (7)
 
