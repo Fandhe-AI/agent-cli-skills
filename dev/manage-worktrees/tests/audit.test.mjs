@@ -55,6 +55,21 @@ for (const bash of BASHES) {
       assert.match(r.stderr, /git 管理領域がこの worktree と一致しない/)
     } finally { repo.cleanup() }
   })
+  test(`.git が同じ HEAD の別 worktree の管理領域を指すと status・最終更新・経過日数を不明にする (${bash})`, () => {
+    const repo = repoWithFiles()
+    try {
+      const w1 = addWt(repo, join(repo.root, '.claude/worktrees/one'), 'one')
+      const w2 = addWt(repo, join(repo.root, '.claude/worktrees/two'), 'two')
+      git(w2, ['reset', '-q', '--hard', 'one'], repo.env)
+      writeFileSync(join(w2, '.git'), readFileSync(join(w1, '.git'), 'utf8'))
+      const r = runAudit(bash, repo, ['--json'])
+      const row = byPath(rowsOf(r))[w2]
+      assert.deepEqual([row.dirty, row.untracked, row.ignored], [null, null, null])
+      assert.equal(row.lastActivity, null)
+      assert.equal(row.ageDays, null)
+      assert.match(r.stderr, /git 管理領域がこの worktree と一致しない/)
+    } finally { repo.cleanup() }
+  })
   test(`継承した GIT_DIR・GIT_WORK_TREE・GIT_INDEX_FILE に左右されない (${bash})`, () => {
     const repo = repoWithFiles()
     const other = makeRepo()

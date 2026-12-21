@@ -153,13 +153,14 @@ audit_one() {
     if v="$(du -sk -- "${p}" 2>/dev/null)"; then v="${v%%[[:space:]]*}"; if [[ "${v}" =~ ^[0-9]+$ ]]; then size="${v}"; fi; fi
     [[ "${size}" != "?" ]] || warn "${p}" "サイズ"
     # 管理領域を失ったディレクトリは親リポジトリを探索され、登録先が別リポジトリに置き換わることもある。
-    # トップレベル・共通 git ディレクトリ・管理領域の位置・HEAD が登録内容と一致するときだけ git の値を使う。
-    local top="" real="" own=0 pcommon="" pgit="" live=""
+    # トップレベル・共通 git ディレクトリ・管理領域の位置と gitdir の逆参照・HEAD が登録内容と一致するときだけ git の値を使う。
+    local top="" real="" gd="" own=0 pcommon="" pgit="" live=""
     if top="$("${GIT_RO[@]}" -C "${p}" rev-parse --show-toplevel 2>/dev/null)" && real="$(cd -P -- "${p}" 2>/dev/null && pwd -P)" \
       && [[ -n "${top}" && "$(cd -P -- "${top}" 2>/dev/null && pwd -P)" == "${real}" ]] \
       && pcommon="$("${GIT_RO[@]}" -C "${p}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
       && pgit="$("${GIT_RO[@]}" -C "${p}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" \
-      && [[ -n "${pcommon}" && -n "${pgit}" && "${pcommon}" == "${ROOT_COMMON}" && "$(dirname -- "${pgit}")" == "${ROOT_COMMON}/worktrees" ]]; then
+      && [[ -n "${pcommon}" && -n "${pgit}" && "${pcommon}" == "${ROOT_COMMON}" && "$(dirname -- "${pgit}")" == "${ROOT_COMMON}/worktrees" ]] \
+      && gd="$(head -n 1 -- "${pgit}/gitdir" 2>/dev/null)" && [[ -n "${gd}" && "$(cd -P -- "$(dirname -- "${gd}")" 2>/dev/null && pwd -P)/.git" == "${real}/.git" ]]; then
       if [[ "${head}" == "?" ]]; then own=1
       elif live="$("${GIT_RO[@]}" -C "${p}" rev-parse --verify -q HEAD 2>/dev/null)" && [[ "${live}" == "${head}" ]]; then own=1; fi
     fi
