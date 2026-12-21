@@ -13,9 +13,7 @@
 生成・編集した内容を書き込む前に、追加する内容を一時ファイル（`mktemp` が返す、リポジトリの外のパス）へ書き、次の検査を通す。パターンは create-commit の Step 2 (a) と同じ ERE である。一致した行は出力せず、`grep -c` 相当の件数と終了コードだけで判定する。終了コード 2 以上は「検出なし」ではなく検査失敗として中止する（fail-closed）。検出側・除外側を既知のサンプルで自己テストしてから走らせる。
 
 ```bash
-# 使い方: 検査したいファイルのパスを引数に渡す。パターンの変更はこの定義だけで行う。
-RE_CREDFILE='((^|/)\.env(\..+)?$|(^|/)(id_rsa|id_ed25519)(\..+)?$|\.(pem|p12|pfx|key)$)'
-RE_CREDFILE_OK='(\.(example|sample|template|pub)$)'
+# 使い方: 検査したいファイルのパスを引数に渡す（内容検査のみ。ファイル名は検査しない）。パターンの変更はこの定義だけで行う。
 RE_HIGH='sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]+|AIza[0-9A-Za-z_-]{35}|BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY|eyJ[A-Za-z0-9_=-]{8,}\.eyJ[A-Za-z0-9_=-]{8,}\.[A-Za-z0-9_=-]{8,}|[a-zA-Z][a-zA-Z0-9+.-]*://[^[:space:]/@]+:[^[:space:]/@]+@'
 RE_ASSIGN='(password|passwd|secret|client_secret|api_?key|[a-z_]*token|aws_secret_access_key|private_?key)[[:space:]]*[:=][[:space:]]*[^[:space:]]{8,}'
 RE_ASSIGN_OK='\$\{|\$\(|%[A-Za-z_]+%|process\.env|os\.environ|ENV\[|getenv|<[A-Za-z_][A-Za-z0-9_-]*>|\*\*\*|REDACTED|redacted|CHANGEME|changeme|placeholder|PLACEHOLDER|dummy|DUMMY|xxxx|XXXX|example\.com|your[-_]?(password|secret|key|token)'
@@ -29,18 +27,17 @@ stop() { echo "検査失敗: ${1}。検出なしと扱わず原因を調査す�
   && printf '+GITHUB_TOKEN=%s\n' "${tok}" | grep -qiE "${RE_ASSIGN}" \
   && printf '+GITHUB_TOKEN=%s\n' "${tok}" | grep -vE "${RE_ASSIGN_OK}" | grep -q . \
   && printf '+db: postgres://u:p@h:5432/d\n' | grep -qE "${RE_HIGH}" \
-  && printf '.env\n' | grep -E "${RE_CREDFILE}" | grep -vE "${RE_CREDFILE_OK}" | grep -q . \
-  && [ -z "$(printf '.env.example\n' | grep -E "${RE_CREDFILE}" | grep -vE "${RE_CREDFILE_OK}")" ] \
   && printf '+password: Hunter2Hunter2Hunter2\n' | grep -vE "${RE_ASSIGN_OK}" | grep -q . \
   && [ -z "$(printf '+password: ${DB_PASSWORD}\n' | grep -vE "${RE_ASSIGN_OK}")" ]
 } || stop "正規表現が機能していない"
 
 TOTAL=0
+[ "$#" -gt 0 ] || stop "検査対象が指定されていない"
 for f in "$@"; do
   [ -f "${f}" ] || stop "ファイルが無い"
-  rc=0; h=$(grep -cE "${RE_HIGH}" "${f}") || rc=$?
+  rc=0; h=$(grep -cE -- "${RE_HIGH}" "${f}") || rc=$?
   [ "${rc}" -le 1 ] || stop "高信頼パターンの検査が異常終了"
-  rc=0; m=$(grep -iE "${RE_ASSIGN}" "${f}") || rc=$?
+  rc=0; m=$(grep -iE -- "${RE_ASSIGN}" "${f}") || rc=$?
   [ "${rc}" -le 1 ] || stop "代入形パターンの検査が異常終了"
   a=0
   if [ -n "${m}" ]; then
@@ -71,7 +68,7 @@ echo "秘密情報パターンの一致: ${TOTAL} 件"
 
 ## 破壊的な操作（既定で行わない）
 
-対象: 本番や共有の環境への接続・DB の drop や reset・データの削除・デプロイ・外部への送信（メール・決済・Webhook 等）・push・ワークスペースの外への書き込み（証拠の置き場を除く）。
+対象: 本番や共有の環境への接続・DB の drop や reset・データの削除・デプロイ・外部への送信（メール・決済・Webhook 等）・push・ワークスペースの外への書き込み（証拠の置き場および本手順が指定する `mktemp` / `mktemp -d` の一時領域を除く）。
 
 検証に必要になったら、次の安全上の確認で止める。この確認は、起動時の承認（「確認なしで」等）でも省けない。
 
