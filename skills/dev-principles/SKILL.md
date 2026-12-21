@@ -44,8 +44,6 @@ model: sonnet
 | migrate-callers-then-delete-legacy-apis | architecture | 条件付き | 内部 API を置き換える。旧 API を同じ波で消す | `references/architecture.md#migrate-callers-then-delete-legacy-apis` |
 | separate-before-serializing-shared-state | architecture | 採る | 並行する書き手が同じファイル・ブランチ・キーに書く | `references/architecture.md#separate-before-serializing-shared-state` |
 
-verification・delegation・meta の群の原則は、別のイシューで同じ形式に追記する。
-
 ## 規約との関係
 
 対象リポジトリの規約（CLAUDE.md・AGENTS.md 等）があれば、それを優先する。原則は、承認フロー・完了の検証・セキュリティの確認・フック回避の禁止を緩める根拠にしない。
