@@ -20,7 +20,7 @@ audit の結果から remove までを、データを失わない順で進める
 | class | 扱い |
 |---|---|
 | safe | 使用中の確認を通ったものだけを dry-run へ進め、まとめて承認を得る。dry-run が exit 4 なら保持し、理由を報告する |
-| wip | 削除へ進めない。判断材料として、追跡ファイルの変更の要約・未追跡の件数・無視ファイルの有無だけを示す（`git -C "<path>" status --short`・`git -C "<path>" diff --stat`。ファイル名や diff の本文は転載しない）。選択肢を番号付きで示す: (1) 保持する、(2) 利用者がコミットか push をしてから棚卸しし直す、(3) 利用者が自分で片付ける。無視ファイルだけが残る worktree（node_modules 等）も remove は必ず保持する |
+| wip | 削除へ進めない。判断材料として、追跡ファイルの変更の要約・未追跡の件数・無視ファイルの有無だけを示す（`TARGET='<path>'` で単一引用符の代入をしてから `git -C "${TARGET}" status --short` と `git -C "${TARGET}" diff --shortstat` を実行し、ファイル名は出さない。diff の本文も転載しない）。選択肢を番号付きで示す: (1) 保持する、(2) 利用者がコミットか push をしてから棚卸しし直す、(3) 利用者が自分で片付ける。無視ファイルだけが残る worktree（node_modules 等）も remove は必ず保持する |
 | open-pr | 保持する。PR 番号だけを示す |
 | review | 保持する。理由になった列（locked・prunable・`merged` の `no`/`?`・`pr` の `?`・remote）を示す。辿れない detached（remove が保持する）、PR を照会できない、ブランチ名の再利用などは利用者の確認事項として列挙する |
 
@@ -33,8 +33,8 @@ audit の結果から remove までを、データを失わない順で進める
 **いずれか 1 つでも当たる、または確かめられない（コマンドが無い・失敗した）ときは保持する（fail-closed）。**
 
 - **lock**: `git worktree list --porcelain` の `locked` 行の理由に `(pid <N>)` があれば、`<N>` が `^[0-9]+$` に一致するときだけ `ps -p "<N>"` で生存を確かめる。生きていれば使用中。生きていなくても unlock はせず、事実を報告して利用者に委ねる。理由の文は表示せず、pid の有無と生死だけを伝える。
-- **プロセスのカレントディレクトリ**: そのパスの配下を cwd にしているプロセスが無いことを `lsof -a -d cwd -Fn` 等で確かめる（Linux は `/proc/*/cwd` も使える）。パスは SKILL.md Step 1 の許可形式を通したものだけを二重引用符で渡す。`lsof` が無い・失敗したときは不明として保持する。remove 自身が拒否するのは呼び出し元の cwd が対象の中にある場合だけで、他のプロセスは見ない。
-- **implement-issue-tree の状態ファイル**（`_/issue-trees/*.json` がある場合）: パスが `items.<N>.worktree` 等に載っていれば保持する（`grep -F -l -- "<パス>"`）。状態ファイルが直近に更新されている（`updatedAt` か mtime）ときはランが走っている可能性があるので、`.claude/worktrees/` と `_/worktrees/` の detached の worktree を今回の対象から外す（ラン中の使い捨て worktree は状態ファイルに載る前に存在し得る）。読めないときは不明として保持する。
+- **プロセスのカレントディレクトリ**: そのパスの配下を cwd にしているプロセスが無いことを 引数なしの `lsof -a -d cwd -Fn` の出力（`n` で始まる行）を、対象パスと一致する、または `<path>/` で始まるかで照合して確かめる（Linux は `/proc/*/cwd` も使える）。パスは SKILL.md Step 1 の許可形式を通したものだけを `TARGET='<path>'` と単一引用符で代入し、以降は `"${TARGET}"` で参照する。`lsof` が無い・失敗したときは不明として保持する。remove 自身が拒否するのは呼び出し元の cwd が対象の中にある場合だけで、他のプロセスは見ない。
+- **implement-issue-tree の状態ファイル**（`_/issue-trees/*.json` がある場合）: パスが `items.<N>.worktree` 等に載っていれば保持する（`TARGET='<パス>'` と代入した上で `grep -F -l -- "${TARGET}"`）。状態ファイルが直近に更新されている（`updatedAt` か mtime）ときはランが走っている可能性があるので、`.claude/worktrees/` と `_/worktrees/` の detached の worktree を今回の対象から外す（ラン中の使い捨て worktree は状態ファイルに載る前に存在し得る）。読めないときは不明として保持する。
 - **直近の活動**: `ageDays` が 0 なら使用中の可能性がある。利用者に確かめるまで保持する。
 - **名前**: `wf_*`・`agent-*`・`<runId>-N` などの名前は、保持側に倒す根拠にだけ使う。削除の根拠にしない。
 
@@ -64,4 +64,4 @@ implement-issue-tree は実装 worktree の絶対パスを状態ファイル `_/
 - 消したもの: `removed=`・`unpushed`・`meta-removed`・`prune`。
 - 保持したもの: パス・class・保持の理由・利用者の確認事項。
 - 不明だったもの: どの確認が成立しなかったか（「なし」と報告しない）。
-- 秘密情報やファイル名の一覧は出さない。wip でも件数と diff の stat にとどめる。
+- 秘密情報やファイル名の一覧は出さない。wip でも件数と `git diff --shortstat` の集計（ファイル名を含まない）にとどめる。
