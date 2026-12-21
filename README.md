@@ -114,6 +114,7 @@ Claude Code では、スキルは原則として `skills/` 配下に実体があ
 | **create-issue-tree** | タスク要件を Phase 分割して GitHub Issue ツリーを新規作成（既定 2h 粒度分解（--granularity で変更可）・Phase 階層化） |
 | **create-plan** | コードベースを調査し、実装計画を `_/local-plans/` に作成する |
 | **create-pr** | 変更内容のセキュリティチェック後、Conventional Commits 形式で PR を作成する |
+| **dev-principles** | 設計・実装・レビューの開発原則の索引（pstack 由来・6 ツール中立。core・architecture の 16 件を references に収める） |
 | **implement-issue** | GitHub Issue を取得し、計画作成 → ユーザー承認 → 実装 → テストの流れで開発する |
 | **implement-issue-tree** | Issue ツリーを post-order DFS で自動開発（並列実行対応・Phase 自動消化） |
 | **implement-review** | コード変更に対して品質・アーキテクチャ・セキュリティの読み取り専用レビューを行う |
