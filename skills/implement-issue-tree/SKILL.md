@@ -381,9 +381,7 @@ open のサブイシューが残っている場合、または受入基準が未
 
 ## 中断・失敗からの再開
 
-実行中の状態は `_/issue-trees/<親イシュー番号>.json` に自動保存される。セッションが中断・強制終了した場合でも、**同じ `args` で再実行するだけで再開できる**。状態ファイルの `status` 遷移表・worktree の自動削除・実装エージェントによる既存 PR / リモートブランチの再利用手順は以下を参照。
-
-詳細: [references/recovery.md](references/recovery.md)
+実行中の状態は `_/issue-trees/<親>.json` に自動保存される。中断しても**同じ `args` で再実行するだけで再開できる**。`status` 遷移表・worktree 削除・既存 PR / ブランチの再利用は [references/recovery.md](references/recovery.md)。契約と判断ログ（`<親>.log.jsonl`・書き込み専用）の読み返しは [references/run-contract-log.md](references/run-contract-log.md)。
 
 ## 実装対象外（out-of-scope）の扱い
 

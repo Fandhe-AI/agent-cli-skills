@@ -424,3 +424,14 @@ test('静的: state.sh の verify の分岐は、trap・日時・一時ファイ
   // 書き込みのモードは --nonce / --page を拒否する
   assert.match(src, /\[ -z "\$\{nonce\}\$\{page\}" \] \|\| usage/)
 })
+
+// Issue #1318: 最上位の contract はホストが読まない（verify の封筒・項目ハッシュ・高水位は contract の有無で変わらない）
+for (const bash of BASHES) {
+  test(`[${bash}] 最上位に contract があっても verify の封筒（payload）は変わらない`, { skip: !jq }, () => {
+    const items = { 42: { status: 'merged', pr: 1371 }, 7: { status: 'pending', pr: 0, note: 'n' } }
+    const base = { parent: 1, perWorktreeByteReserveHighWater: 4096, perWorktreeByteReserveHighWaterVersion: 2, items }
+    const plain = envelope(sandbox(base).verify(bash)).payload
+    const withContract = envelope(sandbox({ ...base, contract: { version: 1, done: 'merged', allowed: ['worktree'], recordedAt: '2026-01-01T00:00:00Z' } }).verify(bash)).payload
+    assert.deepEqual(withContract, plain)
+  })
+}
