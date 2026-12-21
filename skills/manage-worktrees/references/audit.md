@@ -38,9 +38,10 @@
 | `merged` | `ancestor`（HEAD が origin/HEAD の祖先）・`pr`（squash 等で、PR が MERGED かつ HEAD・base が一致）・`no`・`?` |
 | `pr` | `open:N`・`merged:N`・`closed:N`・`none`・`-`（detached は照会しない）・`?`。番号と state だけで、タイトル等の自由文は出さない |
 | `class` | `wip`・`open-pr`・`safe`・`review`（null にならない） |
+| `hidden` | assume-unchanged・skip-worktree のビットが付いた追跡ファイルの有無（`git ls-files -v` のタグが小文字・`S`・未知なら yes。名前は出さない）。これらの変更は `dirty` に出ない |
 
-- 不明は TSV で `?`、JSON で null。「なし」と区別し、消してよい根拠にしない。ディレクトリが無い（prunable）・status や du の失敗・git の管理領域がその worktree と一致しない場合は該当列を不明にして行を出し、stderr に `警告:` を出す。
-- JSON の型: `sizeKB`・`ageDays`・`dirty` は数値、`untracked`・`ignored`・`locked`・`prunable` は真偽値、他は文字列（`merged`・`pr` の不明は null）。
+- 不明は TSV で `?`、JSON で null。「なし」と区別し、消してよい根拠にしない。ディレクトリが無い（prunable）・status や ls-files や du の失敗・git の管理領域がその worktree と一致しない場合は該当列を不明にして行を出し、stderr に `警告:` を出す。
+- JSON の型: `sizeKB`・`ageDays`・`dirty` は数値、`untracked`・`ignored`・`locked`・`prunable`・`hidden` は真偽値、他は文字列（`merged`・`pr` の不明は null）。
 - 値の制御文字は空白に置き換える。worktree の無いメタ情報（orphan-meta）は出さない（`worktree.sh list` が出す）。
 
 ## マージ判定と PR
@@ -58,17 +59,18 @@
 |---|---|---|
 | 1 | `wip` | `dirty` が 1 以上、`untracked`・`ignored` のどれかが yes（不明は陽性にしない） |
 | 2 | `open-pr` | `pr` が `open:N` |
-| 3 | `safe` | `dirty`=0・未追跡なし・無視なし・非 locked・非 prunable で、`pr` が `none`・`merged:N`・`closed:N`・`-` のどれか、かつ `merged` が `ancestor` か `pr` |
+| 3 | `safe` | `dirty`=0・未追跡なし・無視なし・`hidden` なし・非 locked・非 prunable で、`pr` が `none`・`merged:N`・`closed:N`・`-` のどれか、かつ `merged` が `ancestor` か `pr` |
 | 4 | `review` | 上のどれにも当たらない |
 
 - 不明（`?`）は safe の根拠にしない。gh が使えず `pr` が不明なら、祖先でも review。locked と prunable は review。
+- `hidden` が yes・不明なら review（変更の有無を status で確かめられない）。wip・open-pr の判定は変えない。sparse-checkout の worktree は除外したファイルに skip-worktree が付くので、常に review になる。
 - `create` 直後でコミットの無い `wt/<slug>` は、clean なら origin/HEAD の祖先なので safe になる（失うデータが無い）。
 - `safe` は削除の候補にすぎない。実削除は `worktree.sh remove` の dry-run と承認を経る（分類は remove の判定に連動しない）。
 
 ## 読み取り専用の保証
 
 - worktree 内の git は `--no-optional-locks -c core.fsmonitor=false` で呼ぶ。index を書き戻さず、worktree 側の設定による外部コマンドの実行を避ける。
-- status は `--porcelain=v2 -z --untracked-files=all --ignored=traditional --ignore-submodules=none`。追跡の変更・未追跡・無視を別々に数える（未追跡ディレクトリ内の無視ファイルも見つけるため `all`）。トップレベル・共通 git ディレクトリ・管理領域の位置・HEAD が登録内容と一致しない worktree は、status・最終更新・経過日数を不明にする。
+- status は `--porcelain=v2 -z --untracked-files=all --ignored=traditional --ignore-submodules=none`。追跡の変更・未追跡・無視を別々に数える（未追跡ディレクトリ内の無視ファイルも見つけるため `all`）。assume-unchanged・skip-worktree は `ls-files -v -z` で調べる。トップレベル・共通 git ディレクトリ・管理領域の位置・HEAD が登録内容と一致しない worktree は、status・`hidden`・最終更新・経過日数を不明にする。パスは両辺とも実体パス（`cd -P` と `pwd -P`）に正規化してから比べるので、`.git/worktrees` が symlink の先にあっても照合できる。
 - gh は `pr list` の読み取りだけ。worktree・ブランチ・メタ情報・`info/exclude` を書かない。一時ファイルは `mktemp` の 1 つだけ（終了時に消す）。
 
 ## GNU と BSD の吸収

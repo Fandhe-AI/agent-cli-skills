@@ -51,6 +51,9 @@ main_root() {
   (cd -P -- "${first#worktree }" && pwd -P) || die "main worktree のパスへ移れない"
 }
 
+# ディレクトリの実体パスを返す。空・存在しないときは return 1（cd "" は成功してしまうため空を先に弾く）。
+real_dir() { [[ -n "$1" ]] || return 1; (cd -P -- "$1" 2>/dev/null && pwd -P); }
+
 # 制御文字を空白に置き換える（端末エスケープの注入を防ぐ）。
 sanitize() { printf '%s' "$1" | tr '[:cntrl:]' ' '; }
 
@@ -100,7 +103,9 @@ trap 'rm -f -- "${STATUS_TMP}"' EXIT
 d_wt="${root}/_/worktrees"; d_meta="${root}/_/worktrees/.meta"; d_cl="${root}/.claude/worktrees"
 GIT_RO=(git --no-optional-locks -c core.fsmonitor=false)
 ROOT_COMMON="$("${GIT_RO[@]}" -C "${root}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || ROOT_COMMON=""
-if [[ -n "${ROOT_COMMON}" ]]; then ROOT_COMMON="$(cd -P -- "${ROOT_COMMON}" 2>/dev/null && pwd -P)" || ROOT_COMMON=""; fi
+ROOT_COMMON="$(real_dir "${ROOT_COMMON}")" || ROOT_COMMON=""
+# worktree の管理領域を置く親（.git/worktrees）の実体。symlink の先に置かれていても照合できるように正規化する。
+ROOT_WTS=""; [[ -z "${ROOT_COMMON}" ]] || ROOT_WTS="$(real_dir "${ROOT_COMMON}/worktrees")" || ROOT_WTS=""
 
 # 判定の基準 ref（origin/HEAD）・PR 照会の可否を 1 回だけ解決する。解決できなければ BASE_REF は空・GH_REPO_ARG は空。
 BASE_REF=""; BASE_NAME=""; GH_REPO_ARG=""
@@ -141,12 +146,24 @@ probe_status() {
   S_DIRTY="${d}"; S_UNTR="${u}"; S_IGN="${i}"
 }
 
+# assume-unchanged・skip-worktree の追跡ファイルの有無を S_HIDDEN（yes|no）へ。失敗は return 1。
+# ls-files -v のタグが H（通常）・M（unmerged。status 側で数える）以外なら yes（小文字・S・未知のタグを含む）。
+probe_hidden() {
+  S_HIDDEN="?"
+  "${GIT_RO[@]}" -C "$1" ls-files -v -z >"${STATUS_TMP}" 2>/dev/null || return 1
+  local rec h=no
+  while IFS= read -r -d '' rec; do
+    case "${rec}" in "H "*|"M "*) ;; *) h=yes; break ;; esac
+  done <"${STATUS_TMP}"
+  S_HIDDEN="${h}"
+}
+
 ROWS=""
 
 audit_one() {
   local p="$1" head="$2" br="$3" det="$4" lck="$5" prn="$6"
   local loc=other slug="" meta=no brs size="?" last="?" age="?" hc="?" remote="?" yn_l=no yn_p=no
-  local dirty="?" untr="?" ign="?" hc_ep="" last_ep="" v idx anc="?" pr="?" pmatch=no
+  local dirty="?" untr="?" ign="?" hidden="?" hc_ep="" last_ep="" v idx anc="?" pr="?" pmatch=no
 
   if [[ "${p}" == "${d_wt}/"* && "${p#"${d_wt}/"}" != */* ]]; then
     loc="_/worktrees"; slug="${p#"${d_wt}/"}"
@@ -197,19 +214,21 @@ audit_one() {
     [[ "${size}" != "?" ]] || warn "${p}" "サイズ"
     # 管理領域を失ったディレクトリは親リポジトリを探索され、登録先が別リポジトリに置き換わることもある。
     # トップレベル・共通 git ディレクトリ・管理領域の位置と gitdir の逆参照・HEAD が登録内容と一致するときだけ git の値を使う。
+    # パスは両辺とも実体パスに正規化してから比べる（symlink 経由の表記の違いで一致・不一致を誤らない）。
     local top="" real="" gd="" own=0 pcommon="" pgit="" live=""
-    if top="$("${GIT_RO[@]}" -C "${p}" rev-parse --show-toplevel 2>/dev/null)" && real="$(cd -P -- "${p}" 2>/dev/null && pwd -P)" \
-      && [[ -n "${top}" && "$(cd -P -- "${top}" 2>/dev/null && pwd -P)" == "${real}" ]] \
-      && pcommon="$("${GIT_RO[@]}" -C "${p}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
-      && pgit="$("${GIT_RO[@]}" -C "${p}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" \
-      && [[ -n "${pcommon}" && -n "${pgit}" && "${pcommon}" == "${ROOT_COMMON}" && "$(dirname -- "${pgit}")" == "${ROOT_COMMON}/worktrees" ]] \
-      && gd="$(head -n 1 -- "${pgit}/gitdir" 2>/dev/null)" && [[ -n "${gd}" && "$(cd -P -- "$(dirname -- "${gd}")" 2>/dev/null && pwd -P)/.git" == "${real}/.git" ]]; then
+    if top="$("${GIT_RO[@]}" -C "${p}" rev-parse --show-toplevel 2>/dev/null)" && real="$(real_dir "${p}")" \
+      && [[ "$(real_dir "${top}")" == "${real}" ]] \
+      && pcommon="$("${GIT_RO[@]}" -C "${p}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && pcommon="$(real_dir "${pcommon}")" \
+      && pgit="$("${GIT_RO[@]}" -C "${p}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" && pgit="$(real_dir "${pgit}")" \
+      && [[ -n "${ROOT_COMMON}" && -n "${ROOT_WTS}" && "${pcommon}" == "${ROOT_COMMON}" && "$(dirname -- "${pgit}")" == "${ROOT_WTS}" ]] \
+      && gd="$(head -n 1 -- "${pgit}/gitdir" 2>/dev/null)" && [[ -n "${gd}" && "$(real_dir "$(dirname -- "${gd}")")/.git" == "${real}/.git" ]]; then
       if [[ "${head}" == "?" ]]; then own=1
       elif live="$("${GIT_RO[@]}" -C "${p}" rev-parse --verify -q HEAD 2>/dev/null)" && [[ "${live}" == "${head}" ]]; then own=1; fi
     fi
     if [[ "${own}" -eq 1 ]]; then
       if probe_status "${p}"; then dirty="${S_DIRTY}"; untr="${S_UNTR}"; ign="${S_IGN}"
       else warn "${p}" "status（変更・未追跡・無視）"; fi
+      if probe_hidden "${p}"; then hidden="${S_HIDDEN}"; else warn "${p}" "assume-unchanged・skip-worktree"; fi
       if idx="$("${GIT_RO[@]}" -C "${p}" rev-parse --path-format=absolute --git-path index 2>/dev/null)" && [[ -f "${idx}" ]]; then
         if last_ep="$(file_mtime "${idx}")"; then :; else last_ep=""; warn "${p}" "index の更新時刻"; fi
       fi
@@ -226,9 +245,9 @@ audit_one() {
     warn "${p}" "サイズ"; warn "${p}" "status（変更・未追跡・無視）"; warn "${p}" "最終更新"
   fi
 
-  wa_classify "${dirty}" "${untr}" "${ign}" "${yn_l}" "${yn_p}" "${pr}" "${WA_MERGED}"
+  wa_classify "${dirty}" "${untr}" "${ign}" "${yn_l}" "${yn_p}" "${pr}" "${WA_MERGED}" "${hidden}"
 
-  ROWS="${ROWS}$(sanitize "${p}")"$'\t'"${loc}"$'\t'"$(sanitize "${brs}")"$'\t'"${head}"$'\t'"${size}"$'\t'"${last}"$'\t'"${age}"$'\t'"${hc}"$'\t'"${dirty}"$'\t'"${untr}"$'\t'"${ign}"$'\t'"${yn_l}"$'\t'"${yn_p}"$'\t'"${meta}"$'\t'"$(sanitize "${slug}")"$'\t'"$(sanitize "${remote}")"$'\t'"$(sanitize "${WA_MERGED}")"$'\t'"$(sanitize "${pr}")"$'\t'"${WA_CLASS}"$'\n'
+  ROWS="${ROWS}$(sanitize "${p}")"$'\t'"${loc}"$'\t'"$(sanitize "${brs}")"$'\t'"${head}"$'\t'"${size}"$'\t'"${last}"$'\t'"${age}"$'\t'"${hc}"$'\t'"${dirty}"$'\t'"${untr}"$'\t'"${ign}"$'\t'"${yn_l}"$'\t'"${yn_p}"$'\t'"${meta}"$'\t'"$(sanitize "${slug}")"$'\t'"$(sanitize "${remote}")"$'\t'"$(sanitize "${WA_MERGED}")"$'\t'"$(sanitize "${pr}")"$'\t'"${WA_CLASS}"$'\t'"${hidden}"$'\n'
 }
 
 recs=()
@@ -256,7 +275,7 @@ while [[ "${n}" -lt "${#recs[@]}" ]]; do
 done
 flush
 
-HEADER=$'path\tlocation\tbranch\thead\tsizeKB\tlastActivity\tageDays\theadCommitted\tdirty\tuntracked\tignored\tlocked\tprunable\tmeta\tslug\tremote\tmerged\tpr\tclass'
+HEADER=$'path\tlocation\tbranch\thead\tsizeKB\tlastActivity\tageDays\theadCommitted\tdirty\tuntracked\tignored\tlocked\tprunable\tmeta\tslug\tremote\tmerged\tpr\tclass\thidden'
 if [[ "${json}" -eq 1 ]]; then
   printf '%s' "${ROWS}" | jq -R -s '
     def s: if . == "?" then null else . end;
@@ -265,7 +284,7 @@ if [[ "${json}" -eq 1 ]]; then
     split("\n") | map(select(length > 0) | split("\t")) | map({
       path: .[0], location: .[1], branch: .[2], head: (.[3] | s), sizeKB: (.[4] | n), lastActivity: (.[5] | s),
       ageDays: (.[6] | n), headCommitted: (.[7] | s), dirty: (.[8] | n), untracked: (.[9] | b), ignored: (.[10] | b),
-      locked: (.[11] | b), prunable: (.[12] | b), meta: .[13], slug: .[14], remote: (.[15] | s), merged: (.[16] | s), pr: (.[17] | s), class: .[18] })'
+      locked: (.[11] | b), prunable: (.[12] | b), meta: .[13], slug: .[14], remote: (.[15] | s), merged: (.[16] | s), pr: (.[17] | s), class: .[18], hidden: (.[19] | b) })'
 else
   printf '%s\n%s' "${HEADER}" "${ROWS}"
 fi

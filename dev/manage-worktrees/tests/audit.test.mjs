@@ -1,7 +1,7 @@
 // audit.sh の収集・不明値・読み取り専用・fetch・出力形式を確かめる。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { writeFileSync, rmSync, mkdirSync, readFileSync, utimesSync, statSync } from 'node:fs'
+import { writeFileSync, rmSync, mkdirSync, readFileSync, utimesSync, statSync, renameSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { BASHES, makeRepo, run, git } from './lib/sandbox.mjs'
 import { runAudit, snapshot } from './lib/audit.mjs'
@@ -68,6 +68,25 @@ for (const bash of BASHES) {
       assert.equal(row.lastActivity, null)
       assert.equal(row.ageDays, null)
       assert.match(r.stderr, /git 管理領域がこの worktree と一致しない/)
+    } finally { repo.cleanup() }
+  })
+  test(`管理領域が symlink の先にあっても実体パスで照合し、status・最終更新を出す (${bash})`, () => {
+    const repo = repoWithFiles()
+    try {
+      const w = addWt(repo, join(repo.root, '.claude/worktrees/ln'), 'ln')
+      const store = join(repo.base, 'store')
+      mkdirSync(store)
+      renameSync(join(repo.root, '.git/worktrees'), join(store, 'worktrees'))
+      symlinkSync(join(store, 'worktrees'), join(repo.root, '.git/worktrees'))
+      // 相対の commondir は実体側から辿られるため、絶対パスにして git として有効な配置にする
+      writeFileSync(join(store, 'worktrees/ln/commondir'), `${join(repo.root, '.git')}\n`)
+      assert.equal(git(w, ['rev-parse', '--path-format=absolute', '--git-dir'], repo.env).trim(), join(store, 'worktrees/ln'))
+      const r = runAudit(bash, repo, ['--json'])
+      const row = byPath(rowsOf(r))[w]
+      assert.deepEqual([row.dirty, row.untracked, row.ignored], [0, false, false])
+      assert.equal(typeof row.ageDays, 'number')
+      assert.doesNotMatch(r.stderr, /一致しない/)
+      assert.equal(row.hidden, false)
     } finally { repo.cleanup() }
   })
   test(`継承した GIT_DIR・GIT_WORK_TREE・GIT_INDEX_FILE に左右されない (${bash})`, () => {
@@ -248,8 +267,8 @@ for (const bash of BASHES) {
       assert.deepEqual([typeof row.sizeKB, typeof row.ageDays, typeof row.dirty], ['number', 'number', 'number'])
       assert.deepEqual([typeof row.untracked, typeof row.ignored, typeof row.locked, typeof row.prunable], ['boolean', 'boolean', 'boolean', 'boolean'])
       const lines = runAudit(bash, repo, []).stdout.trimEnd().split('\n')
-      assert.equal(lines[0].split('\t').length, 19)
-      assert.equal(lines[1].split('\t').length, 19)
+      assert.equal(lines[0].split('\t').length, 20)
+      assert.equal(lines[1].split('\t').length, 20)
       assert.equal(lines.length, 2)
     } finally { repo.cleanup() }
   })
