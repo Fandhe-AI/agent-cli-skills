@@ -50,3 +50,20 @@ applies_to に列挙したスキルは代表例である。コードやファイ
 - `.claude/rules/debugging.md` — 修正前の根本原因調査規約
 - `.claude/rules/security.md` — セキュリティ観点での完了条件
 - `.claude/rules/conventional-commits.md` — コミット前の品質確認
+
+## 規約本文から移した記述
+
+Issue #1312 で `.claude/rules/verification.md` の常時ロード分を減らすため、次を本文から移した。
+
+- 適用対象の列挙: 「implement-issue / implement-issue-tree / implement-review / implement-review-pr / create-pr と、」
+- 特定の例: 「（例: `npm test`・`pytest`）」
+- 宣言の例: 「（例: `npm test` を実行。全 22 件パス、失敗 0 件、終了コード 0）」
+- description の「テスト出力・終了コード等の証拠なしに「完了した」「動作する」と宣言しない。」は、本文 1 行目と本ファイルの冒頭近くに同じ文がある。
+
+## 観測の方法を疑う・数値の根拠
+
+規約の読取・宣言に足した 2 点の詳細。出典は `skills/dev-principles/references/verification.md#prove-it-works` と `#explain-the-number`。
+
+- 代理（ファイルの更新時刻・自己申告・キャッシュされた出力・「コンパイルが通る」）は証拠にしない。検査が落ちた・結果がおかしいときは、システムより先に観測の方法を疑う。
+- 数値を根拠にするときは、計測の前に判断とノイズの下限を決める。律速要因は、実行中に取ったプロファイルやカウンタから答える。数値が別のものを測っていた可能性は、証拠で 1 つずつ消す。実行回数・ばらつき・律速要因を数値と一緒に残す。
+- 条件付きの原則であり、計測を伴わない作業には適用しない。
