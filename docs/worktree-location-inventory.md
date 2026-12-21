@@ -14,7 +14,7 @@ git grep -n -e 'maxResidualWorktree' -e 'info/exclude' -e 'ISOLATION_WORKTREE_PR
 ```
 
 - `.claude/worktrees/` 配下の複製（隔離 worktree そのもの。未追跡で `.git/info/exclude` により無視される）は、`git grep` が追跡ファイルしか見ないため自然に対象外になる。作業ディレクトリ自体が複製の下にあるので、`grep -r` や `rg` で親を辿らない。
-- join 形（`'.claude', 'worktrees'`）のヒットは 0 件。字面の検索だけで足りた。
+- join 形（`'.claude', 'worktrees'`）は多数ヒットする。字面の `claude/worktrees` だけでは拾えない箇所（`worktree.mjs:223,304` など）があるので、2 本目のコマンドも必ず併用する。
 
 ## 区分の判定基準
 
