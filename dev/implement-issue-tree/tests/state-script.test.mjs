@@ -405,6 +405,8 @@ for (const bash of BASHES) {
       { ...CONTRACT, ctl: 'a\u0001b' },
       { ...CONTRACT, deep: { a: { b: { c: 1 } } } },
       { ...CONTRACT, long: 'x'.repeat(201) },
+      { ...CONTRACT, nest: { ['k'.repeat(201)]: 1 } },
+      { ...CONTRACT, nest: { 'a\u0001b': 1 } },
       { ...CONTRACT, many: Array.from({ length: 101 }, () => 1) },
       'text',
       [],
