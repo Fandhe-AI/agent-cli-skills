@@ -76,20 +76,20 @@ async function run(bash, target, block, extra = []) {
 const count = (s, needle) => s.split(needle).length - 1
 
 describe("agents-md-block", { concurrency: true }, () => {
-// 雛形の内容: worktree 運用・_/ の無視・原則の索引を含み、ツール固有の記述・マーカー・コードフェンスを含まない。
-describe('雛形の内容', () => {
-  const tpl = readFileSync(TEMPLATE, 'utf8')
-  it('worktree 運用・_/ の無視・原則の索引の要点を含む', () => {
-    for (const token of ['manage-worktrees', '_/worktrees/', 'dev-principles', '.gitignore', '--force']) {
-      assert.ok(tpl.includes(token), `${token} が無い`)
-    }
+  // 雛形の内容: worktree 運用・_/ の無視・原則の索引を含み、ツール固有の記述・マーカー・コードフェンスを含まない。
+  describe('雛形の内容', () => {
+    const tpl = readFileSync(TEMPLATE, 'utf8')
+    it('worktree 運用・_/ の無視・原則の索引の要点を含む', () => {
+      for (const token of ['manage-worktrees', '_/worktrees/', 'dev-principles', '.gitignore', '--force']) {
+        assert.ok(tpl.includes(token), `${token} が無い`)
+      }
+    })
+    it('ツール固有の記述・マーカー・コードフェンスを含まない', () => {
+      for (const token of ['.claude/', 'CLAUDE.md', '```', 'agent-cli-skills:agents-md']) {
+        assert.ok(!tpl.includes(token), `${token} を含む`)
+      }
+    })
   })
-  it('ツール固有の記述・マーカー・コードフェンスを含まない', () => {
-    for (const token of ['.claude/', 'CLAUDE.md', '```', 'agent-cli-skills:agents-md']) {
-      assert.ok(!tpl.includes(token), `${token} を含む`)
-    }
-  })
-})
 
 for (const bash of BASHES) describe(`[${bash}]`, { concurrency: true }, () => {
   const tag = `[${bash}]`
