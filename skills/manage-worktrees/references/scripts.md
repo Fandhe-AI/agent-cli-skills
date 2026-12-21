@@ -43,7 +43,7 @@ worktree の外に置く。mktemp と mv で原子的に書く。
 
 ## list の出力
 
-main worktree のルートは `git worktree list --porcelain` の先頭エントリで解決する。出力は見出し行つきの TSV。`--json` は同じ列のオブジェクトの配列。列は `kind`・`path`・`branch`（detached は `(detached)`）・`head`（12 桁）・`flags`（bare・locked・prunable をカンマ区切り）・`slug`・`purpose`・`issue`・`createdAt`・`createdBy`。値の制御文字は空白にする。
+main worktree のルートは `git worktree list --porcelain -z`（NUL 区切り・パスを引用しない）の先頭エントリで解決する。出力は見出し行つきの TSV。`--json` は同じ列のオブジェクトの配列。列は `kind`・`path`・`branch`（detached は `(detached)`）・`head`（12 桁）・`flags`（bare・locked・prunable をカンマ区切り）・`slug`・`purpose`・`issue`・`createdAt`・`createdBy`。値の制御文字は空白にする。
 
 | kind | 意味 |
 |---|---|

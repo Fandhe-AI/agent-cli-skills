@@ -84,3 +84,17 @@ for (const bash of BASHES) {
     } finally { repo.cleanup() }
   })
 }
+
+for (const bash of BASHES) {
+  test(`list: 日本語名の外部 worktree を引用なしのパスで出す (${bash})`, () => {
+    const repo = makeRepo()
+    try {
+      mkdirSync(join(repo.root, '.claude/worktrees'), { recursive: true })
+      const p = join(repo.root, '.claude/worktrees/日本語')
+      git(repo.root, ['worktree', 'add', '-q', '-b', 'jp', p], repo.env)
+      const r = run(bash, repo, ['list', '--json'])
+      assert.equal(r.status, 0, r.stderr)
+      assert.ok(rows(r).some((x) => x.kind === 'unmanaged' && x.path === p), r.stdout)
+    } finally { repo.cleanup() }
+  })
+}

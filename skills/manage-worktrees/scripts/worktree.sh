@@ -14,19 +14,30 @@ usage() { echo "使い方: worktree.sh create --slug S --purpose T [--issue R] [
 command -v git >/dev/null 2>&1 || die "git が無い"
 command -v jq >/dev/null 2>&1 || die "jq が無い"
 
-# main worktree のルート（porcelain の先頭エントリ）を実体のパスで返す。
+# main worktree のルート（porcelain -z の先頭エントリ）を実体のパスで返す。-z は NUL 区切りでパスを引用しない。
 main_root() {
-  local out first
-  out="$(git worktree list --porcelain)" || die "git worktree list に失敗した"
-  first="$(printf '%s\n' "${out}" | sed -n '1p')"
+  local rec first="" n=0 bare=0
+  while IFS= read -r -d '' rec; do
+    if [[ "${n}" -eq 0 ]]; then first="${rec}"; fi
+    n=$((n + 1))
+    [[ -n "${rec}" ]] || break
+    [[ "${rec}" != bare ]] || bare=1
+  done < <(git worktree list --porcelain -z 2>/dev/null)
   case "${first}" in
     "worktree "*) ;;
-    *) die "main worktree を解決できない" ;;
+    *) die "main worktree を解決できない（git 2.36 以上が必要）" ;;
   esac
-  if printf '%s\n' "${out}" | awk 'BEGIN{r=0} /^$/{exit} /^bare$/{r=1} END{exit !r}'; then
-    die "bare リポジトリは対象外"
-  fi
+  [[ "${bare}" -eq 0 ]] || die "bare リポジトリは対象外"
   (cd -P -- "${first#worktree }" && pwd -P) || die "main worktree のパスへ移れない"
+}
+
+# 登録済み worktree に完全一致のパスがあるかを返す（porcelain -z で比較する）。
+is_registered() {
+  local rec
+  while IFS= read -r -d '' rec; do
+    [[ "${rec}" != "worktree $2" ]] || return 0
+  done < <(git -C "$1" worktree list --porcelain -z 2>/dev/null)
+  return 1
 }
 
 # 制御文字を空白に置き換える。
@@ -98,7 +109,7 @@ cmd_create() {
 
   if [[ -e "${path}" || -L "${path}" ]]; then die "作成先が既にある: ${path}"; fi
   if [[ -e "${meta}" || -L "${meta}" ]]; then die "メタ情報が既にある: ${meta}"; fi
-  if grep -Fxq -- "worktree ${path}" <<<"$(git -C "${root}" worktree list --porcelain)"; then die "worktree として登録済み: ${path}"; fi
+  if is_registered "${root}" "${path}"; then die "worktree として登録済み: ${path}"; fi
 
   mkdir -p -- "${d_meta}"
   check_plain_dir "${d_us}"; check_plain_dir "${d_wt}"; check_plain_dir "${d_meta}"
@@ -131,9 +142,9 @@ cmd_list() {
       *) usage ;;
     esac
   done
-  local root porcelain
+  local root
   root="$(main_root)"
-  porcelain="$(git -C "${root}" worktree list --porcelain)" || die "git worktree list に失敗した"
+  git -C "${root}" worktree list --porcelain -z >/dev/null || die "git worktree list に失敗した"
 
   local rows="" seen="" idx=0
   local p="" head="" br="" det=0 bare=0 lck=0 prn=0 have=0
@@ -167,7 +178,7 @@ cmd_list() {
   }
 
   local line
-  while IFS= read -r line || [[ -n "${line}" ]]; do
+  while IFS= read -r -d '' line; do
     case "${line}" in
       "worktree "*) flush; p="${line#worktree }"; head=""; br=""; det=0; bare=0; lck=0; prn=0; have=1 ;;
       "HEAD "*) head="${line#HEAD }"; head="${head:0:12}" ;;
@@ -178,7 +189,7 @@ cmd_list() {
       prunable*) prn=1 ;;
       "") flush; have=0 ;;
     esac
-  done <<<"${porcelain}"
+  done < <(git -C "${root}" worktree list --porcelain -z)
   flush
 
   if [[ -d "${d_meta}" && ! -L "${d_meta}" ]]; then
