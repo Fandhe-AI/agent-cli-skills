@@ -30,8 +30,8 @@ skills/                               -- スキル本体（各ディレクトリ
   implement-review-pr/
     references/                       -- review-principles.md（原則の観点と止める指摘の証拠の基準。本文は dev-principles を参照）
   init-claude/
-    assets/                           -- rules/context-budget.md（context 予算規約の雛形の正本。調整せずそのまま写す。update-claude の写しはこれとバイト同一）
-    references/                       -- rule-templates.md（Step 3-3 の雛形: context-budget.md の写し方と CLAUDE.md の Rules 表の行・out-of-scope-tracking.md の雛形骨子）
+    assets/                           -- rules/context-budget.md・rules/worktree.md（context 予算規約と worktree 運用規約〔`paths:` 付き〕の雛形の正本。調整せずそのまま写す。update-claude の写しはこれとバイト同一）
+    references/                       -- rule-templates.md（Step 3-3 の雛形: context-budget.md の写し方と CLAUDE.md の Rules 表の行・code-comment-style.md・out-of-scope-tracking.md の雛形骨子）・worktree-setup.md（worktree.md の写し方・CLAUDE.md に入れる 2 行・`_/` の無視の診断と承認後の追記）
   init-codex/
     assets/                           -- hooks（agent-guard.sh 共通ガード・codex-pretooluse.sh・codex-session-start.sh）・codex（hooks.json・rules・agents）・scripts/agents-md-block.sh（AGENTS.md 管理区間）
     references/                       -- 結果語彙の表・経路 B（退避と案内）・検証コマンド・ガードの限界・skills CLI の固定
@@ -43,8 +43,8 @@ skills/                               -- スキル本体（各ディレクトリ
   update-issue-tree/
     scripts/                          -- reassign-sub-issue.sh（closed 親下の残置 open issue 付け替え・孤児再配置。DELETE→POST を単一プロセスで冪等に実行し、書き込みの直前に WRITE_INTERVAL_SEC 秒待つ。cross-repository sub-issue は非対応で exit 2。孤児経路で本文に起票マーカーがあれば exit 12 で止まり --allow-creation-marker の承認でだけ続行）、reassign-lib.sh（Step 3/4 の呼び出し側共有ヘルパー。計画配列の存在・型検証と終了ステータス解釈。両フェンスが自己完結的に source する）、apply-owner-relabel.sh（Step 7.5 の承認済み owner:human 除去。前提の追記 → 読み直し → ラベル除去の順を 1 プロセスで守り、題名・本文は sha256 で承認に束縛・失敗時はラベルを残す・書き込みの前に WRITE_INTERVAL_SEC 秒待つ・依存の判定は同梱フィルタ）、update-root-body.sh（Step 8 のルート本文部分更新。マーカー間の管理ブロックのみ差し替え・既存本文は保持・マーカー無し本文は旧 Phase 表を details へ退避して移行・exit 4/5 で fail-closed）、human-blockers.sh・tree-lib.sh・declared-deps-filter.jq（Step 9 の人手の待ち行列の数え上げ。create-issue-tree の同名ファイルの写しで直接編集しない・読み取り専用）
   update-claude/
-    assets/                           -- rules/context-budget.md（init-claude の正本の写し）
-    references/                       -- rules-update.md（Step 2-2・4-2 の詳細: context-budget.md の有無の診断と追加〔dotclaude-via-temp 経由でも最終配置先を確かめる〕・旧雛形〔過去に配った雛形と sha256 が一致〕の承認後の差し替え〔それ以外の既存は上書きせず中身も比べない〕・code-comment-style.md の旧版判定）
+    assets/                           -- rules/context-budget.md・rules/worktree.md（init-claude の正本の写し）
+    references/                       -- rules-update.md（Step 2-2・4-2 の詳細: context-budget.md の有無の診断と追加〔dotclaude-via-temp 経由でも最終配置先を確かめる〕・旧雛形〔過去に配った雛形と sha256 が一致〕の承認後の差し替え〔それ以外の既存は上書きせず中身も比べない〕・code-comment-style.md の旧版判定）、worktree-update.md（worktree.md・CLAUDE.md の 2 行・`_/` の診断と追補。settings.json の Worktree 系 hook は入れない）
   update-codex/
     assets/                           -- init-codex と同じ資産（hooks・codex・scripts/agents-md-block.sh）・scripts/codex-hooks-merge.sh（hooks.json のマージ）
   update-opencode/
@@ -84,7 +84,7 @@ dev/                                  -- 開発専用（配布物 skills/ の外
   create-pr/
     tests/                            -- node:test 回帰テスト（SKILL.md の静的検査: git push が Step 2 のセキュリティチェックより後・gh pr create より前・前提条件に push 済みの要求が無い・force 系の push をしない・sandbox 節の git push と .git 書き込み・Step 4 の Test plan の小見出し 3 つ〔実行した確認・省いた手順と理由・未検証の範囲〕の順と、空でも「なし」と書く規則）
   init-claude/
-    tests/                            -- node:test 回帰テスト（version-pin・context-budget-asset〔正本の sha256 と長さの固定・update-claude の写しと正本の一致・テスト自体の一致・参照〕）
+    tests/                            -- node:test 回帰テスト（version-pin・context-budget-asset〔正本の sha256 と長さの固定・update-claude の写しと正本の一致・テスト自体の一致・参照〕・worktree-template〔worktree.md の写しの一致・paths・Worktree 系 hook を入れないこと・両 references のフェンス一致。update-claude と同一〕）
   init-codex/
     tests/                            -- node:test 回帰テスト（agent-guard・codex-adapter・agents-md-block・asset-sync・version-pin）
   init-opencode/
@@ -96,7 +96,7 @@ dev/                                  -- 開発専用（配布物 skills/ の外
   sync-skills-lock/
     tests/                            -- node:test 回帰テスト（checker・restore・scope-guard・version-pin・exit-codes〔終了コード・source の安全弁・submodule 配下の lock〕・skill-dir-fence〔Step 4 の SKILL_DIR フェンス〕等）
   update-claude/
-    tests/                            -- node:test 回帰テスト（version-pin・context-budget-asset〔init-claude と同一のテスト〕・context-budget-replace〔references/rules-update.md の診断と旧雛形の差し替えを一時ディレクトリで実行。fixtures/ の過去の雛形だけを承認後に差し替え、調整済み・symlink は上書きしない〕）
+    tests/                            -- node:test 回帰テスト（version-pin・context-budget-asset〔init-claude と同一のテスト〕・worktree-template〔init-claude と同一のテスト〕・gitignore-underscore〔references の `_/` の診断・追記フェンスを使い捨ての git リポで実行。否定パターン・info/exclude・symlink・承認なしを確かめる〕・context-budget-replace〔references/rules-update.md の診断と旧雛形の差し替えを一時ディレクトリで実行。fixtures/ の過去の雛形だけを承認後に差し替え、調整済み・symlink は上書きしない〕）
   update-codex/
     tests/                            -- node:test 回帰テスト（asset-sync・codex-hooks-merge・version-pin）
   update-docs/
