@@ -8,6 +8,7 @@
 |---|---|
 | `create --slug S --purpose T [--issue R] [--branch B] [--base REF] [--tool N]` | `<main ルート>/_/worktrees/S` に worktree を作り、メタ情報を書く |
 | `list [--json]` | 読み取り専用。何も作らず書かない |
+| `remove (--slug S \| --path P) [--dry-run]` | 安全ゲートを通った worktree だけを消す。`--force`・再帰 `rm` は使わない |
 
 | 終了コード | 意味 |
 |---|---|
@@ -15,6 +16,7 @@
 | 1 | 拒否・停止（入力の不正・衝突・包含違反・git の失敗・check-ignore の検査失敗） |
 | 2 | 使い方の誤り（不明なサブコマンド・オプション、必須引数の欠落） |
 | 3 | `_/` が無視されていない。`info/exclude` への追記を提案して止まる（何も書かない） |
+| 4 | remove が保持した（安全ゲートに当たった。何も消さない） |
 
 ## create の検証
 
@@ -55,7 +57,32 @@ main worktree のルートは `git worktree list --porcelain -z`（NUL 区切り
 
 porcelain の取得に失敗したら exit 1（空の一覧にしない）。
 
+## remove の判定
+
+対象は `--slug`（`_/worktrees/<slug>`）か `--path`（絶対パス・制御文字と `.`/`..` の成分なし・symlink でない・main ルートの配下）。`git worktree list --porcelain -z` の登録と完全一致しなければ拒否する。
+
+- 拒否（exit 1・何も消さない）: 入力の不正、未登録、main worktree、bare、main ルートの外、`_`・`_/worktrees`・対象が symlink、porcelain の取得失敗、削除後も残っていたとき。
+- 保持（exit 4・何も消さない）: stderr に `保持: <理由>` を全件出す。理由は次の語彙。
+  - カレントディレクトリが対象の中にある / lock されている / 実体が無い（`git worktree prune` の対象。中を検査できない）
+  - `.git` の構成を検証できない・git のトップレベルが対象と一致しない・`git status` や submodule の検査に失敗した（検査不能）
+  - 未コミットの変更（staged を含む）・未追跡ファイル・無視ファイル（件数だけ出し、ファイル名は出さない）
+  - 初期化済みの submodule を含む / detached の HEAD がどのブランチ・リモート・タグからも辿れない
+  - `git worktree remove`（force なし）が拒否した
+- `.git` は worktree の中で git を呼ぶ前にファイルの読み取りだけで照合する（`gitdir:` が共通 dir の `worktrees/<id>` を指し、逆向きの `gitdir` が一致し、`config.worktree` が無いこと）。status は `--untracked-files=all --ignored=matching` を明示し、利用者の `status.showUntrackedFiles` に左右されない。
+- 削除の後、実際に 1 件消したときだけ `git worktree prune` を 1 回実行する。prune は全体に効くので、実体なしで detached か HEAD が 0 の登録（コミットの唯一の参照かもしれない）が他にあれば `prune=skipped` にする。
+- メタ情報は、削除が確かめられた後に `_/worktrees/.meta/<slug>.json` が通常ファイルで `path` が対象と一致するときだけ消す。一致しなければ残して警告する。
+- ブランチは消さない。未 push は通知だけ（ブロックしない）。リモート追跡 ref が 1 本も無ければ `unknown`。
+
+## remove の出力
+
+- `--dry-run`（exit 0）: `would-remove=` `branch=` `unpushed=` `meta=`（無ければ `none`）。何も書かない。保持なら dry-run でも exit 4。
+- 本削除（exit 0）: `removed=` `branch=` `unpushed=` `meta-removed=`（無ければ `none`）`prune=`（`done`・`skipped`・`failed`）。
+
 ## 限界
+
+- remove は確認と削除の間の変更（TOCTOU）を防げない。git が原子的な手段を持たず、直前の再検査は `git worktree remove` が未追跡と変更について行うが、無視ファイルは git が検査しない。
+- 無視ファイルがあると必ず保持する。残すか消すかは利用者が手で決める。
+- main ルートの外にある worktree は remove の対象外。
 
 - メタ情報の `path` は main ルートの実体のパスで比較する。リポジトリを移動すると invalid-meta になる。
 - purpose の文字数は UTF-8 のバイト数で近似する。
