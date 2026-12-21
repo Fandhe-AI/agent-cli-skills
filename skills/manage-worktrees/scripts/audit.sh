@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # audit.sh: main 以外の全 worktree の棚卸し用の事実を、読み取りだけで TSV か JSON に集める。
-# 使い方: audit.sh [--json] [--fetch]（--fetch は origin を 1 回 fetch する。既定は何も更新しない）
+# 使い方: audit.sh [--json] [--fetch] [--no-gh]（--fetch は origin を 1 回 fetch する。既定は何も更新しない）
+# - マージ判定（origin/HEAD への祖先判定と PR の状態）と分類（wip / open-pr / safe / review）も出す。
+#   PR の照会は gh pr list の読み取りだけ。--no-gh で止めると PR 列は不明になり safe は出ない
 # - 不明な値は TSV で ?・JSON で null。「なし」と区別する。bash 3.2 と 5 の両方で動く
 # - 終了コード: 0 成功（項目単位の不明も 0） / 1 前提の欠落・git の失敗 / 2 使い方の誤り
 # 詳細: references/audit.md
@@ -10,14 +12,15 @@ export LC_ALL=C
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
 
 die() { echo "エラー: $*" >&2; exit 1; }
-usage() { echo "使い方: audit.sh [--json] [--fetch]" >&2; exit 2; }
+usage() { echo "使い方: audit.sh [--json] [--fetch] [--no-gh]" >&2; exit 2; }
 warn() { echo "警告: $1: $2 を調べられなかった" >&2; }
 
-json=0; fetch=0
+json=0; fetch=0; nogh=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --json) json=1; shift ;;
     --fetch) fetch=1; shift ;;
+    --no-gh) nogh=1; shift ;;
     *) usage ;;
   esac
 done
@@ -26,6 +29,10 @@ NOW="${WT_AUDIT_NOW:-}"
 if [[ -n "${WT_AUDIT_NOW+x}" && ! "${NOW}" =~ ^[0-9]+$ ]]; then echo "エラー: WT_AUDIT_NOW は数字（epoch 秒）だけ" >&2; exit 2; fi
 
 for c in git jq du stat date mktemp; do command -v "${c}" >/dev/null 2>&1 || die "${c} が無い"; done
+
+SELF_DIR="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=lib/audit-classify.sh
+. "${SELF_DIR}/lib/audit-classify.sh" || die "lib/audit-classify.sh を読み込めない"
 
 # main worktree のルートを実体のパスで返す（worktree.sh の main_root と同じ契約）。
 main_root() {
@@ -95,6 +102,28 @@ GIT_RO=(git --no-optional-locks -c core.fsmonitor=false)
 ROOT_COMMON="$("${GIT_RO[@]}" -C "${root}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || ROOT_COMMON=""
 if [[ -n "${ROOT_COMMON}" ]]; then ROOT_COMMON="$(cd -P -- "${ROOT_COMMON}" 2>/dev/null && pwd -P)" || ROOT_COMMON=""; fi
 
+# 判定の基準 ref（origin/HEAD）・PR 照会の可否を 1 回だけ解決する。解決できなければ BASE_REF は空・GH_REPO_ARG は空。
+BASE_REF=""; BASE_NAME=""; GH_REPO_ARG=""
+if sym="$("${GIT_RO[@]}" -C "${root}" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null)" && [[ "${sym}" == refs/remotes/origin/?* ]] \
+  && "${GIT_RO[@]}" -C "${root}" rev-parse --verify -q "${sym}^{commit}" >/dev/null 2>&1; then
+  BASE_REF="${sym}"; BASE_NAME="${sym#refs/remotes/origin/}"
+fi
+if [[ "${nogh}" -eq 0 ]]; then
+  if ! command -v gh >/dev/null 2>&1; then echo "警告: gh が無いため PR を照会しない" >&2
+  elif ourl="$("${GIT_RO[@]}" -C "${root}" remote get-url origin 2>/dev/null)" && wa_github_repo "${ourl}"; then GH_REPO_ARG="github.com/${WA_REPO}"
+  else echo "警告: origin が github.com の URL ではないため PR を照会しない" >&2; fi
+fi
+
+# ブランチの PR を読み取りで照会し、cross-repo を除いた「number state oid base」の行を PR_ROWS へ。失敗は return 1。
+query_prs() {
+  local out
+  out="$(GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 gh pr list -R "${GH_REPO_ARG}" --state all --head="$1" --limit 100 \
+    --json number,state,headRefOid,baseRefName,isCrossRepository 2>/dev/null)" || return 1
+  PR_ROWS="$(printf '%s' "${out}" | jq -r 'if type != "array" then error("not array") else .[] |
+    if type != "object" then "bad" elif .isCrossRepository == true then empty elif .isCrossRepository == false
+    then "\(.number) \(.state) \(.headRefOid) \(.baseRefName)" else "bad" end end' 2>/dev/null)" || return 1
+}
+
 # worktree の status を 3 列（追跡の変更件数・未追跡・無視）に分けて S_* へ入れる。
 probe_status() {
   S_DIRTY="?"; S_UNTR="?"; S_IGN="?"
@@ -117,7 +146,7 @@ ROWS=""
 audit_one() {
   local p="$1" head="$2" br="$3" det="$4" lck="$5" prn="$6"
   local loc=other slug="" meta=no brs size="?" last="?" age="?" hc="?" remote="?" yn_l=no yn_p=no
-  local dirty="?" untr="?" ign="?" hc_ep="" last_ep="" v idx
+  local dirty="?" untr="?" ign="?" hc_ep="" last_ep="" v idx anc="?" pr="?" pmatch=no
 
   if [[ "${p}" == "${d_wt}/"* && "${p#"${d_wt}/"}" != */* ]]; then
     loc="_/worktrees"; slug="${p#"${d_wt}/"}"
@@ -148,6 +177,20 @@ audit_one() {
       else warn "${p}" "remote"; fi
     fi
   fi
+
+  if [[ "${head}" != "?" ]]; then
+    if [[ -n "${BASE_REF}" ]]; then
+      local arc=0
+      "${GIT_RO[@]}" -C "${root}" merge-base --is-ancestor "${head}" "${BASE_REF}" >/dev/null 2>&1 || arc=$?
+      case "${arc}" in 0) anc=yes ;; 1) anc=no ;; esac
+    fi
+    if [[ "${det}" -eq 1 || -z "${br}" ]]; then pr="-"
+    elif [[ -n "${GH_REPO_ARG}" ]]; then
+      if query_prs "${br}" && wa_pr_summary "${head}" "${BASE_NAME}" "${PR_ROWS}"; then pr="${WA_PR}"; pmatch="${WA_PR_MATCH}"
+      else pr="?"; pmatch=no; warn "${p}" "PR"; fi
+    fi
+  fi
+  wa_merged "${anc}" "${pr}" "${pmatch}"
 
   if [[ -d "${p}" ]]; then
     if v="$(du -sk -- "${p}" 2>/dev/null)"; then v="${v%%[[:space:]]*}"; if [[ "${v}" =~ ^[0-9]+$ ]]; then size="${v}"; fi; fi
@@ -183,7 +226,9 @@ audit_one() {
     warn "${p}" "サイズ"; warn "${p}" "status（変更・未追跡・無視）"; warn "${p}" "最終更新"
   fi
 
-  ROWS="${ROWS}$(sanitize "${p}")"$'\t'"${loc}"$'\t'"$(sanitize "${brs}")"$'\t'"${head}"$'\t'"${size}"$'\t'"${last}"$'\t'"${age}"$'\t'"${hc}"$'\t'"${dirty}"$'\t'"${untr}"$'\t'"${ign}"$'\t'"${yn_l}"$'\t'"${yn_p}"$'\t'"${meta}"$'\t'"$(sanitize "${slug}")"$'\t'"$(sanitize "${remote}")"$'\n'
+  wa_classify "${dirty}" "${untr}" "${ign}" "${yn_l}" "${yn_p}" "${pr}" "${WA_MERGED}"
+
+  ROWS="${ROWS}$(sanitize "${p}")"$'\t'"${loc}"$'\t'"$(sanitize "${brs}")"$'\t'"${head}"$'\t'"${size}"$'\t'"${last}"$'\t'"${age}"$'\t'"${hc}"$'\t'"${dirty}"$'\t'"${untr}"$'\t'"${ign}"$'\t'"${yn_l}"$'\t'"${yn_p}"$'\t'"${meta}"$'\t'"$(sanitize "${slug}")"$'\t'"$(sanitize "${remote}")"$'\t'"$(sanitize "${WA_MERGED}")"$'\t'"$(sanitize "${pr}")"$'\t'"${WA_CLASS}"$'\n'
 }
 
 recs=()
@@ -211,7 +256,7 @@ while [[ "${n}" -lt "${#recs[@]}" ]]; do
 done
 flush
 
-HEADER=$'path\tlocation\tbranch\thead\tsizeKB\tlastActivity\tageDays\theadCommitted\tdirty\tuntracked\tignored\tlocked\tprunable\tmeta\tslug\tremote'
+HEADER=$'path\tlocation\tbranch\thead\tsizeKB\tlastActivity\tageDays\theadCommitted\tdirty\tuntracked\tignored\tlocked\tprunable\tmeta\tslug\tremote\tmerged\tpr\tclass'
 if [[ "${json}" -eq 1 ]]; then
   printf '%s' "${ROWS}" | jq -R -s '
     def s: if . == "?" then null else . end;
@@ -220,7 +265,7 @@ if [[ "${json}" -eq 1 ]]; then
     split("\n") | map(select(length > 0) | split("\t")) | map({
       path: .[0], location: .[1], branch: .[2], head: (.[3] | s), sizeKB: (.[4] | n), lastActivity: (.[5] | s),
       ageDays: (.[6] | n), headCommitted: (.[7] | s), dirty: (.[8] | n), untracked: (.[9] | b), ignored: (.[10] | b),
-      locked: (.[11] | b), prunable: (.[12] | b), meta: .[13], slug: .[14], remote: (.[15] | s) })'
+      locked: (.[11] | b), prunable: (.[12] | b), meta: .[13], slug: .[14], remote: (.[15] | s), merged: (.[16] | s), pr: (.[17] | s), class: .[18] })'
 else
   printf '%s\n%s' "${HEADER}" "${ROWS}"
 fi

@@ -121,6 +121,7 @@ for (const bash of BASHES) {
       assert.deepEqual(pick('untr'), [0, true, false])
       assert.deepEqual(pick('ign'), [0, false, true])
       assert.deepEqual(pick('ren'), [1, true, false])
+      assert.deepEqual(['clean', 'dirty', 'untr', 'ign', 'ren'].map((k) => m[p[k]].class), ['review', 'wip', 'wip', 'wip', 'wip'])
       assert.ok(!r.stdout.includes('zzz-hidden') && !r.stderr.includes('zzz-hidden'))
     } finally { repo.cleanup() }
   })
@@ -247,8 +248,8 @@ for (const bash of BASHES) {
       assert.deepEqual([typeof row.sizeKB, typeof row.ageDays, typeof row.dirty], ['number', 'number', 'number'])
       assert.deepEqual([typeof row.untracked, typeof row.ignored, typeof row.locked, typeof row.prunable], ['boolean', 'boolean', 'boolean', 'boolean'])
       const lines = runAudit(bash, repo, []).stdout.trimEnd().split('\n')
-      assert.equal(lines[0].split('\t').length, 16)
-      assert.equal(lines[1].split('\t').length, 16)
+      assert.equal(lines[0].split('\t').length, 19)
+      assert.equal(lines[1].split('\t').length, 19)
       assert.equal(lines.length, 2)
     } finally { repo.cleanup() }
   })
