@@ -16,6 +16,8 @@ skills/                               -- スキル本体（各ディレクトリ
   create-plan/
     references/                       -- design-principles.md（設計の原則の計画での当て方。本文は dev-principles を参照）
   create-pr/
+  create-verification-skill/
+    references/                       -- template.md（配置規則・検証スキルと機能マップの雛形）・maintain.md（保守の手順）・project-{cli,server,web,library}.md（種類別の既定）・safety.md（秘密情報・隔離・破壊的操作）・third-party-notices.md（出典と MIT）
   implement-issue/
   implement-issue-tree/
     references/                       -- 引数の詳細（args-reference.md は索引で、本体は主題別の args-reference/ 4 本）・opt-in テスト宣言の詳細（optin-tests.md）・base 取り込み専用ループ（base-merge.md）・cancel された run の残存 check の検知と対処（residual-check.md。residual-check-detection テストが (A) のスクリプトを抽出して実行）・API 残量ゲートと使用回数の見積り（api-rate-limit.md）・自動マージ設計（automerge-design.md は索引で、本体は主題別の automerge-design/ 10 本）・検証手順・復旧（recovery.md は索引で、本体は主題別の recovery/ 6 本）・エージェント呼び出し数の予算（agent-call-budget.md は索引で、本体は agent-call-budget/ 2 本）・レポート書式・スクリプト実行の信頼モデル（script-trust-model.md は索引で、本体は主題別の script-trust-*.md 14 本。各 30KB 以内。上の 4 つの索引も主題別ファイルは各 30KB 以内）・テストの流し方と変異テストの使い方（testing.md は索引で、本体は主題別の testing/ 3 本）・Codex 版ランナーの使い方・前提・終了コード・制約（runners.md）、SKILL.md から逐語で移した本文（skill-details.md 索引と skill-details-<主題>.md）
