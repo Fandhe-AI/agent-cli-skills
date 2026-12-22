@@ -17,15 +17,20 @@ usage() { echo "使い方: worktree.sh create --slug S --purpose T [--issue R] [
 command -v git >/dev/null 2>&1 || die "git が無い"
 command -v jq >/dev/null 2>&1 || die "jq が無い"
 
+SELF_DIR="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=lib/worktree-guard.sh
+. "${SELF_DIR}/lib/worktree-guard.sh" || die "lib/worktree-guard.sh を読み込めない"
+
 # main worktree のルート（porcelain -z の先頭エントリ）を実体のパスで返す。-z は NUL 区切りでパスを引用しない。
 main_root() {
   local rec first="" n=0 bare=0
+  wg_cwd_check || die "カレントの worktree の .git と管理領域（commondir）が一致しない。git を呼ばずに止める"
   while IFS= read -r -d '' rec; do
     if [[ "${n}" -eq 0 ]]; then first="${rec}"; fi
     n=$((n + 1))
     [[ -n "${rec}" ]] || break
     [[ "${rec}" != bare ]] || bare=1
-  done < <(git worktree list --porcelain -z 2>/dev/null)
+  done < <(git -C "${WG_TOP:-.}" worktree list --porcelain -z 2>/dev/null)
   case "${first}" in
     "worktree "*) ;;
     *) die "main worktree を解決できない（git 2.36 以上が必要）" ;;
@@ -81,11 +86,11 @@ cmd_create() {
   [[ "${tool}" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || die "tool は [A-Za-z0-9._-]{1,64}"
   [[ -n "${branch}" ]] || branch="wt/${slug}"
   [[ "${branch}" != -* ]] || die "branch が - で始まる"
-  git check-ref-format --branch "${branch}" >/dev/null 2>&1 || die "不正なブランチ名: ${branch}"
   [[ "${base}" != -* ]] || die "base が - で始まる"
 
   local root
   root="$(main_root)"
+  git check-ref-format --branch "${branch}" >/dev/null 2>&1 || die "不正なブランチ名: ${branch}"
   local base_sha
   base_sha="$(git rev-parse --verify --quiet "${base}^{commit}")" || die "base を commit に解決できない: ${base}"
   if git -C "${root}" show-ref --verify --quiet "refs/heads/${branch}"; then die "ブランチが既にある: ${branch}"; fi
@@ -217,6 +222,8 @@ cmd_list() {
 # - 保持（exit 4）: lock・実体なし・未コミット・未追跡・無視ファイル・submodule・検査不能・辿れない detached・cwd が対象内
 # - ブランチは消さない。未 push は通知のみ。prune は 1 件消したときだけ（全体に効く）
 cmd_remove() {
+  # 対象の中の設定・フックを動かさない（index を書き戻さなければ post-index-change も走らない）
+  local GIT_RO=(git --no-optional-locks -c core.fsmonitor=false)
   local slug="" tpath="" dry=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -276,6 +283,9 @@ cmd_remove() {
   [[ "${foundidx}" -ne 0 ]] || die "main worktree は消せない"
   [[ "${t_bare}" -eq 0 ]] || die "bare は対象外"
 
+  local common
+  common="$(cd -P -- "${root}" && cd -P -- "$(git rev-parse --git-common-dir)" && pwd -P)" || common=""
+
   local reasons=""
   add_reason() { reasons="${reasons}$1"$'\n'; }
   local cur
@@ -285,29 +295,31 @@ cmd_remove() {
   if [[ "${t_prn}" -eq 1 || ! -d "${path}" ]]; then
     add_reason "実体が無い（git worktree prune の対象。中を検査できない）"
   else
-    local ok=1 l1="" l2="" gd="" common="" gl="${path}/.git" g
-    if [[ -f "${gl}" && ! -L "${gl}" ]]; then
-      { IFS= read -r l1 || true; IFS= read -r l2 || true; } <"${gl}"
-      common="$(cd -P -- "${root}" && cd -P -- "$(git rev-parse --git-common-dir)" && pwd -P)" || common=""
-      gd="${l1#gitdir: }"
-      if [[ -z "${common}" || "${l1}" != "gitdir: "* || -n "${l2}" || "${gd}" != "${common}/worktrees/"* || "${gd#"${common}/worktrees/"}" == */* \
-            || -L "${gd}" || ! -d "${gd}" || -e "${gd}/config.worktree" ]]; then ok=0
-      else
-        g=""; { IFS= read -r g || true; } <"${gd}/gitdir" 2>/dev/null || true
-        [[ "${g}" == "${gl}" ]] || ok=0
-      fi
-    else
-      ok=0
-    fi
-    if [[ "${ok}" -eq 0 ]]; then
+    if ! wg_target_check "${path}" "${common}"; then
       add_reason ".git の構成を検証できない（検査不能）"
     else
-      local top out rc=0 nm=0 nu=0 ni=0 st sm
-      top="$(git -c core.fsmonitor=false --no-optional-locks -C "${path}" rev-parse --show-toplevel 2>/dev/null)" || top=""
+      local top out rc=0 nm=0 nu=0 ni=0 base raw
+      top="$("${GIT_RO[@]}" -C "${path}" rev-parse --show-toplevel 2>/dev/null)" || top=""
       if [[ -z "${top}" || "$(cd -P -- "${top}" 2>/dev/null && pwd -P)" != "${path}" ]]; then
         add_reason "git のトップレベルが対象と一致しない（検査不能）"
       else
-        out="$(git -c core.fsmonitor=false --no-optional-locks -C "${path}" status --porcelain=v1 -z --untracked-files=all --ignored=matching --ignore-submodules=none 2>/dev/null | tr '\0' '\n')" || rc=$?
+        # submodule の中へは降りない。gitlink の変更と初期化済みの submodule は index から調べる。
+        if out="$("${GIT_RO[@]}" -C "${path}" ls-files -v -s -z 2>/dev/null | tr '\n\0' '\001\n')"; then
+          wg_scan_index "${path}" "${WG_ADMIN}" "${out}"
+          [[ "${WG_HIDDEN}" -eq 0 ]] || add_reason "assume-unchanged / skip-worktree のファイルがある（${WG_HIDDEN} 件。変更を検査できない）"
+          [[ "${WG_SUBS}" -eq 0 ]] || add_reason "初期化済みの submodule を含む"
+          base="${t_head}"
+          if [[ "${base}" =~ ^0+$ ]]; then base="$(git -C "${root}" hash-object -t tree /dev/null 2>/dev/null)" || base=""; fi
+          if [[ -n "${base}" ]] && raw="$("${GIT_RO[@]}" -C "${path}" diff-index --cached --raw --no-renames --no-ext-diff --ignore-submodules=none "${base}" -- 2>/dev/null)"; then
+            wg_scan_gitlinks "${raw}"
+            nm="${WG_SUB_CHANGED}"
+          else
+            add_reason "submodule を検査できない（検査不能）"
+          fi
+        else
+          add_reason "git ls-files に失敗した（検査不能）"
+        fi
+        out="$("${GIT_RO[@]}" -C "${path}" status --porcelain=v1 -z --untracked-files=all --ignored=matching --ignore-submodules=all 2>/dev/null | tr '\0' '\n')" || rc=$?
         if [[ "${rc}" -ne 0 ]]; then
           add_reason "git status に失敗した（検査不能）"
         else
@@ -319,29 +331,10 @@ cmd_remove() {
               *) nm=$((nm + 1)) ;;
             esac
           done <<<"${out}"
-          [[ "${nm}" -eq 0 ]] || add_reason "未コミットの変更がある（${nm} 件）"
-          [[ "${nu}" -eq 0 ]] || add_reason "未追跡ファイルがある（${nu} 件）"
-          [[ "${ni}" -eq 0 ]] || add_reason "無視ファイルがある（${ni} 件）"
         fi
-        # assume-unchanged / skip-worktree の追跡ファイルは status に出ない。該当があれば内容を保証できないので残す。
-        local lsv nh=0
-        if lsv="$(git -c core.fsmonitor=false --no-optional-locks -C "${path}" ls-files -v -z 2>/dev/null | tr '\0' '\n')"; then
-          while IFS= read -r line; do
-            [[ -n "${line}" ]] || continue
-            case "${line:0:1}" in [a-z]|S) nh=$((nh + 1)) ;; esac
-          done <<<"${lsv}"
-          [[ "${nh}" -eq 0 ]] || add_reason "assume-unchanged / skip-worktree のファイルがある（${nh} 件。変更を検査できない）"
-        else
-          add_reason "git ls-files に失敗した（検査不能）"
-        fi
-        if sm="$(git -c core.fsmonitor=false --no-optional-locks -C "${path}" submodule status --recursive 2>/dev/null)"; then
-          while IFS= read -r st; do
-            [[ -n "${st}" && "${st:0:1}" != "-" ]] || continue
-            add_reason "初期化済みの submodule を含む"; break
-          done <<<"${sm}"
-        else
-          add_reason "submodule を検査できない（検査不能）"
-        fi
+        [[ "${nm}" -eq 0 ]] || add_reason "未コミットの変更がある（${nm} 件）"
+        [[ "${nu}" -eq 0 ]] || add_reason "未追跡ファイルがある（${nu} 件）"
+        [[ "${ni}" -eq 0 ]] || add_reason "無視ファイルがある（${ni} 件）"
         if [[ "${t_det}" -eq 1 ]]; then
           local refs
           if refs="$(git -C "${root}" for-each-ref --count=1 --contains "${t_head}" refs/heads refs/remotes refs/tags 2>/dev/null)"; then
@@ -382,7 +375,7 @@ cmd_remove() {
   fi
 
   local err
-  err="$(git -C "${root}" worktree remove -- "${path}" 2>&1)" || {
+  err="$("${GIT_RO[@]}" -C "${root}" worktree remove -- "${path}" 2>&1)" || {
     echo "保持: git worktree remove が拒否した: $(sanitize "${err}")" >&2
     exit 4
   }
@@ -391,7 +384,9 @@ cmd_remove() {
   fi
 
   local prune="skipped"
-  if [[ "${risky}" -eq 0 ]]; then
+  if ! wg_no_admin_links "${common}"; then
+    echo "警告: 管理領域（worktrees）に symlink がある、または検査できないため prune をスキップした" >&2
+  elif [[ "${risky}" -eq 0 ]]; then
     if git -C "${root}" worktree prune; then prune="done"; else echo "警告: git worktree prune に失敗した" >&2; prune="failed"; fi
   else
     echo "警告: コミットの唯一の参照かもしれない実体なしの登録があるため prune をスキップした" >&2

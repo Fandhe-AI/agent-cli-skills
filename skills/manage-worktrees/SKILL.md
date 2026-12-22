@@ -209,4 +209,9 @@ bash "${SCRIPT}"
 
 ## sandbox 環境での実行
 
-このスキルは sandbox 環境で実行できる。audit は既定では gh による PR の読み取り照会（ネットワーク）だけを使い、書き込みはしない。`--no-gh` ならネットワークも使わない。`--fetch` を付けたときだけ、ネットワークと共有の `.git` の refs への書き込みが発生し、sandbox では失敗し得る。ユーザー指定の引数を含めてワークスペース外への書き込みも行わない。ただしワークスペースが linked worktree のときは、create・remove が外にある main worktree の `_/` と共有の管理領域（main の `.git`）へ書くため、範囲外への書き込みになり得る。また create・remove は `.git`（worktree の管理領域と refs）と `_/` へ書き込む。`.git` が読み取り専用の sandbox（Codex の既定）では失敗するため、対話セッションでは承認による昇格を求め、`codex exec` など昇格できない環境では書けなかったことを報告して止める。
+このスキルは sandbox 環境で実行できる。使う資源は次のとおり。
+
+- ネットワーク: audit だけが使う（既定は gh による PR の読み取り照会、`--fetch` は origin の fetch）。`--no-gh` を付け、`--fetch` を付けなければ使わない。
+- 書き込み先: create・remove は main worktree の `_/` と共有の `.git`（worktree の管理領域と refs）、`audit --fetch` は共有の `.git` の refs。list と既定の audit はリポジトリへ書き込まない。ワークスペースが linked worktree のときは、main worktree の `_/` と `.git` がワークスペースの外になり得る。
+
+これらに書き込む権限が無いときは、対話セッションでは承認を得てから必要な権限で実行し直す。承認を得られない環境では、書けなかったことを報告して止める。

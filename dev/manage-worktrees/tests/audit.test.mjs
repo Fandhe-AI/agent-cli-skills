@@ -70,7 +70,7 @@ for (const bash of BASHES) {
       assert.match(r.stderr, /git 管理領域がこの worktree と一致しない/)
     } finally { repo.cleanup() }
   })
-  test(`管理領域が symlink の先にあっても実体パスで照合し、status・最終更新を出す (${bash})`, () => {
+  test(`管理領域の親（.git/worktrees）が symlink なら status・最終更新を不明にする (${bash})`, () => {
     const repo = repoWithFiles()
     try {
       const w = addWt(repo, join(repo.root, '.claude/worktrees/ln'), 'ln')
@@ -83,10 +83,8 @@ for (const bash of BASHES) {
       assert.equal(git(w, ['rev-parse', '--path-format=absolute', '--git-dir'], repo.env).trim(), join(store, 'worktrees/ln'))
       const r = runAudit(bash, repo, ['--json'])
       const row = byPath(rowsOf(r))[w]
-      assert.deepEqual([row.dirty, row.untracked, row.ignored], [0, false, false])
-      assert.equal(typeof row.ageDays, 'number')
-      assert.doesNotMatch(r.stderr, /一致しない/)
-      assert.equal(row.hidden, false)
+      assert.deepEqual([row.dirty, row.untracked, row.ignored, row.hidden, row.ageDays, row.class], [null, null, null, null, null, 'review'])
+      assert.match(r.stderr, /git 管理領域がこの worktree と一致しない/)
     } finally { repo.cleanup() }
   })
   test(`継承した GIT_DIR・GIT_WORK_TREE・GIT_INDEX_FILE に左右されない (${bash})`, () => {

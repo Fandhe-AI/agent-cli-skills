@@ -6,7 +6,7 @@
 # - 不明な値は TSV で ?・JSON で null。「なし」と区別する。bash 3.2 と 5 の両方で動く
 # - 終了コード: 0 成功（項目単位の不明も 0） / 1 前提の欠落・git の失敗 / 2 使い方の誤り
 # 詳細: references/audit.md
-# 参考: cursor/plugins pstack worktree-audit.sh（commit 6e5454d・MIT・Copyright (c) 2026 Lauren Tan。全文は references/third-party-notices.md）
+# 参考: cursor/plugins pstack worktree-audit.sh（commit 6e5454d・MIT。表示は references/third-party-notices.md）
 set -euo pipefail
 export LC_ALL=C
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
@@ -33,16 +33,19 @@ for c in git jq du stat date mktemp; do command -v "${c}" >/dev/null 2>&1 || die
 SELF_DIR="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=lib/audit-classify.sh
 . "${SELF_DIR}/lib/audit-classify.sh" || die "lib/audit-classify.sh を読み込めない"
+# shellcheck source=lib/worktree-guard.sh
+. "${SELF_DIR}/lib/worktree-guard.sh" || die "lib/worktree-guard.sh を読み込めない"
 
 # main worktree のルートを実体のパスで返す（worktree.sh の main_root と同じ契約）。
 main_root() {
   local rec first="" n=0 bare=0
+  wg_cwd_check || die "カレントの worktree の .git と管理領域（commondir）が一致しない。git を呼ばずに止める"
   while IFS= read -r -d '' rec; do
     if [[ "${n}" -eq 0 ]]; then first="${rec}"; fi
     n=$((n + 1))
     [[ -n "${rec}" ]] || break
     [[ "${rec}" != bare ]] || bare=1
-  done < <(git worktree list --porcelain -z 2>/dev/null)
+  done < <(git -C "${WG_TOP:-.}" worktree list --porcelain -z 2>/dev/null)
   case "${first}" in
     "worktree "*) ;;
     *) die "main worktree を解決できない（git 2.36 以上が必要）" ;;
@@ -104,8 +107,6 @@ d_wt="${root}/_/worktrees"; d_meta="${root}/_/worktrees/.meta"; d_cl="${root}/.c
 GIT_RO=(git --no-optional-locks -c core.fsmonitor=false)
 ROOT_COMMON="$("${GIT_RO[@]}" -C "${root}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || ROOT_COMMON=""
 ROOT_COMMON="$(real_dir "${ROOT_COMMON}")" || ROOT_COMMON=""
-# worktree の管理領域を置く親（.git/worktrees）の実体。symlink の先に置かれていても照合できるように正規化する。
-ROOT_WTS=""; [[ -z "${ROOT_COMMON}" ]] || ROOT_WTS="$(real_dir "${ROOT_COMMON}/worktrees")" || ROOT_WTS=""
 
 # 判定の基準 ref（origin/HEAD）・PR 照会の可否を 1 回だけ解決する。解決できなければ BASE_REF は空・GH_REPO_ARG は空。
 BASE_REF=""; BASE_NAME=""; GH_REPO_ARG=""
@@ -129,10 +130,10 @@ query_prs() {
     then "\(.number) \(.state) \(.headRefOid) \(.baseRefName)" else "bad" end end' 2>/dev/null)" || return 1
 }
 
-# worktree の status を 3 列（追跡の変更件数・未追跡・無視）に分けて S_* へ入れる。
+# worktree の status を 3 列（追跡の変更件数・未追跡・無視）に分けて S_* へ入れる。submodule は見ない（probe_index で調べる）。
 probe_status() {
   S_DIRTY="?"; S_UNTR="?"; S_IGN="?"
-  "${GIT_RO[@]}" -C "$1" status --porcelain=v2 -z --untracked-files=all --ignored=traditional --ignore-submodules=none >"${STATUS_TMP}" 2>/dev/null || return 1
+  "${GIT_RO[@]}" -C "$1" status --porcelain=v2 -z --untracked-files=all --ignored=traditional --ignore-submodules=all >"${STATUS_TMP}" 2>/dev/null || return 1
   local rec skip=0 d=0 u=no i=no
   while IFS= read -r -d '' rec; do
     if [[ "${skip}" -eq 1 ]]; then skip=0; continue; fi
@@ -146,16 +147,15 @@ probe_status() {
   S_DIRTY="${d}"; S_UNTR="${u}"; S_IGN="${i}"
 }
 
-# assume-unchanged・skip-worktree の追跡ファイルの有無を S_HIDDEN（yes|no）へ。失敗は return 1。
-# ls-files -v のタグが H（通常）・M（unmerged。status 側で数える）以外なら yes（小文字・S・未知のタグを含む）。
-probe_hidden() {
+# index から assume-unchanged・skip-worktree の有無を S_HIDDEN（yes|no）へ、submodule の状態を WG_SUBS・WG_SUB_CHANGED へ。失敗は return 1。
+probe_index() {
+  local out raw
   S_HIDDEN="?"
-  "${GIT_RO[@]}" -C "$1" ls-files -v -z >"${STATUS_TMP}" 2>/dev/null || return 1
-  local rec h=no
-  while IFS= read -r -d '' rec; do
-    case "${rec}" in "H "*|"M "*) ;; *) h=yes; break ;; esac
-  done <"${STATUS_TMP}"
-  S_HIDDEN="${h}"
+  out="$("${GIT_RO[@]}" -C "$1" ls-files -v -s -z 2>/dev/null | tr '\n\0' '\001\n')" || return 1
+  wg_scan_index "$1" "$2" "${out}"
+  if [[ "${WG_HIDDEN}" -eq 0 ]]; then S_HIDDEN=no; else S_HIDDEN=yes; fi
+  raw="$("${GIT_RO[@]}" -C "$1" diff-index --cached --raw --no-renames --no-ext-diff --ignore-submodules=none HEAD -- 2>/dev/null)" || return 1
+  wg_scan_gitlinks "${raw}"
 }
 
 ROWS=""
@@ -212,24 +212,31 @@ audit_one() {
   if [[ -d "${p}" ]]; then
     if v="$(du -sk -- "${p}" 2>/dev/null)"; then v="${v%%[[:space:]]*}"; if [[ "${v}" =~ ^[0-9]+$ ]]; then size="${v}"; fi; fi
     [[ "${size}" != "?" ]] || warn "${p}" "サイズ"
-    # 管理領域を失ったディレクトリは親リポジトリを探索され、登録先が別リポジトリに置き換わることもある。
-    # トップレベル・共通 git ディレクトリ・管理領域の位置と gitdir の逆参照・HEAD が登録内容と一致するときだけ git の値を使う。
-    # パスは両辺とも実体パスに正規化してから比べる（symlink 経由の表記の違いで一致・不一致を誤らない）。
-    local top="" real="" gd="" own=0 pcommon="" pgit="" live=""
-    if top="$("${GIT_RO[@]}" -C "${p}" rev-parse --show-toplevel 2>/dev/null)" && real="$(real_dir "${p}")" \
-      && [[ "$(real_dir "${top}")" == "${real}" ]] \
-      && pcommon="$("${GIT_RO[@]}" -C "${p}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && pcommon="$(real_dir "${pcommon}")" \
-      && pgit="$("${GIT_RO[@]}" -C "${p}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" && pgit="$(real_dir "${pgit}")" \
-      && [[ -n "${ROOT_COMMON}" && -n "${ROOT_WTS}" && "${pcommon}" == "${ROOT_COMMON}" && "$(dirname -- "${pgit}")" == "${ROOT_WTS}" ]] \
-      && gd="$(head -n 1 -- "${pgit}/gitdir" 2>/dev/null)" && [[ -n "${gd}" && "$(real_dir "$(dirname -- "${gd}")")/.git" == "${real}/.git" ]]; then
+    # .git・管理領域・commondir をファイルの読み取りだけで照合し、通ったときだけ中で git を呼ぶ。
+    # トップレベルと HEAD も登録内容と一致するときだけ git の値を使う。
+    local top="" own=0 live=""
+    if wg_target_check "${p}" "${ROOT_COMMON}" \
+      && top="$("${GIT_RO[@]}" -C "${p}" rev-parse --show-toplevel 2>/dev/null)" && [[ -n "${top}" && "${top}" -ef "${p}" ]]; then
       if [[ "${head}" == "?" ]]; then own=1
       elif live="$("${GIT_RO[@]}" -C "${p}" rev-parse --verify -q HEAD 2>/dev/null)" && [[ "${live}" == "${head}" ]]; then own=1; fi
     fi
     if [[ "${own}" -eq 1 ]]; then
       if probe_status "${p}"; then dirty="${S_DIRTY}"; untr="${S_UNTR}"; ign="${S_IGN}"
       else warn "${p}" "status（変更・未追跡・無視）"; fi
-      if probe_hidden "${p}"; then hidden="${S_HIDDEN}"; else warn "${p}" "assume-unchanged・skip-worktree"; fi
-      if idx="$("${GIT_RO[@]}" -C "${p}" rev-parse --path-format=absolute --git-path index 2>/dev/null)" && [[ -f "${idx}" ]]; then
+      if probe_index "${p}" "${WG_ADMIN}"; then
+        hidden="${S_HIDDEN}"
+        [[ "${dirty}" == "?" ]] || dirty=$((dirty + WG_SUB_CHANGED))
+        # 初期化済みの submodule は中を調べないので、ほかに変更が無くても clean と言わない。
+        if [[ "${WG_SUBS}" -gt 0 ]]; then
+          [[ "${dirty}" != 0 ]] || dirty="?"
+          warn "${p}" "submodule の中（初期化済み）"
+        fi
+      else
+        [[ "${dirty}" != 0 ]] || dirty="?"
+        warn "${p}" "assume-unchanged・skip-worktree・submodule"
+      fi
+      idx="${WG_ADMIN}/index"
+      if [[ -f "${idx}" ]]; then
         if last_ep="$(file_mtime "${idx}")"; then :; else last_ep=""; warn "${p}" "index の更新時刻"; fi
       fi
       # 最終更新は own のときだけ確定する（不一致なら HEAD 時刻へも落とさず不明のまま）。
