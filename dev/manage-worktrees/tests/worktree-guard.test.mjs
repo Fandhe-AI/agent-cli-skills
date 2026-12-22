@@ -1,7 +1,7 @@
 // lib/worktree-guard.sh の照合を、本物の worktree の管理情報を 1 か所ずつ崩して検査する。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, cpSync, mkdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
@@ -57,23 +57,6 @@ for (const bash of BASHES) {
     for (const [name, edit] of Object.entries(REJECT)) withWt((c) => { edit(c); assert.equal(call(bash, 'wg_target_check', c.w, c.common), 1, name) })
     withWt((c) => assert.equal(call(bash, 'wg_target_check', c.w, ''), 1, '共通領域が空'))
   })
-
-  test(`wg_no_admin_links: symlink が無いと確かめられたときだけ通す (${bash})`, () => withWt(({ repo, common }) => {
-    const d = join(common, 'worktrees')
-    const ok = () => call(bash, 'wg_no_admin_links', common)
-    assert.equal(ok(), 0)
-    for (const n of ['x', '.x', '..x', '日本 語']) {
-      symlinkSync('/nonexistent', join(d, n)); assert.equal(ok(), 1, n)
-      unlinkSync(join(d, n)); assert.equal(ok(), 0, n)
-    }
-    if (process.getuid?.() !== 0) {
-      chmodSync(d, 0o300)
-      try { assert.equal(ok(), 1, '読めない') } finally { chmodSync(d, 0o700) }
-    }
-    renameSync(d, join(repo.base, 'store')); assert.equal(ok(), 0, 'worktrees が無い')
-    symlinkSync(join(repo.base, 'store'), d); assert.equal(ok(), 1, 'worktrees 自体が symlink')
-    assert.equal(call(bash, 'wg_no_admin_links', ''), 1)
-  }))
 
   test(`wg_scan_gitlinks: 追加・削除・付け替えだけを数える (${bash})`, () => {
     const z = '0'.repeat(40)

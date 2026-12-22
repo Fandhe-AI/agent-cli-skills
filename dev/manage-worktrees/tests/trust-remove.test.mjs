@@ -87,7 +87,7 @@ for (const bash of BASHES) {
     assert.match(run(bash, repo, ['remove', '--slug', 'nodir', '--dry-run']).stderr, /未コミットの変更がある（1 件）/)
   }))
 
-  test(`remove: 管理領域の親に symlink があれば prune せず、リンク先を残す (${bash})`, () => withRepo({}, (repo) => {
+  test(`remove: 別の管理エントリが symlink でも、リンク先を残す (${bash})`, () => withRepo({}, (repo) => {
     const w = addWt(repo, 'a')
     const victim = join(repo.base, 'victim')
     mkdirSync(victim)
@@ -96,8 +96,6 @@ for (const bash of BASHES) {
     const r = run(bash, repo, ['remove', '--slug', 'a'])
     assert.equal(r.status, 0, r.stderr)
     assert.ok(existsSync(join(victim, 'keep')), 'リンク先の中身が消えた')
-    assert.match(r.stdout, /^prune=skipped$/m)
-    assert.match(r.stderr, /^警告: .*symlink.*prune/m)
     assert.ok(!existsSync(w))
     git(repo.root, ['worktree', 'prune'], repo.env)
     assert.ok(!existsSync(join(victim, 'keep')), '陽性対照: 素の prune はリンク先を消す')
@@ -160,7 +158,6 @@ for (const bash of BASHES) {
     assert.equal(run(bash, repo, ['create', '--slug', 'c', '--purpose', 'p'], { cwd }).status, 0)
     const r = run(bash, repo, ['remove', '--slug', 'c'], { cwd })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /^prune=done$/m)
     assert.ok(!existsSync(wtPath(repo, 'c')))
   }))
 }

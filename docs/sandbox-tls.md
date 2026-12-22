@@ -92,7 +92,7 @@ SKILL.md との二重管理になり乖離します。
 | `create-plan` | 不要 | コードベース調査と `_/local-plans/` へのファイル作成のみで完結 |
 | `create-verification-skill` | 一部要 | 聞き取り・生成・保守の照合はローカル完結。通しの実行と保守の実地の確認で、対象リポのコマンド（依存の取得・起動・操作）がネットワークや localhost のポートを使い得るため、その実行のみコマンド単位で sandbox 無効にする。証拠の置き場は `mktemp -d` |
 | `dev-principles` | 不要 | references を読むだけで、ネットワークも書き込みも使わない |
-| `manage-worktrees` | 不要 | `git worktree add` / `remove` / `prune` と `_/` 配下への書き込み・`git worktree list` のみでネットワークを使わない（Codex の既定 sandbox では `.git` に書けず create・remove が失敗する。SKILL.md には書き込み先と権限が足りないときの扱いを書く。linked worktree 起動時は main worktree の `_/` と共有 `.git` へ書くため範囲外書き込みになり得る） |
+| `manage-worktrees` | 不要 | `git worktree add` / `remove` と `_/` 配下への書き込み・`git worktree list` のみでネットワークを使わない（Codex の既定 sandbox では `.git` に書けず create・remove が失敗する。SKILL.md には書き込み先と権限が足りないときの扱いを書く。linked worktree 起動時は main worktree の `_/` と共有 `.git` へ書くため範囲外書き込みになり得る） |
 | `update-docs` | 不要 | 差分検出と CLAUDE.md か AGENTS.md（ある方）の更新はローカルの `git log` / ファイル I/O のみで完結 |
 | `create-issue-tree` | 要（本スキルは主に API 経由） | `gh issue create` / `gh label create` / `gh api .../sub_issues` で Issue ツリーを新規作成 |
 | `update-issue-tree` | 要（本スキルは主に API 経由） | `gh issue create` / `gh issue edit` / `gh api .../sub_issues`（`scripts/reassign-sub-issue.sh`・`scripts/apply-owner-relabel.sh` 経由含む）でツリーを更新 |

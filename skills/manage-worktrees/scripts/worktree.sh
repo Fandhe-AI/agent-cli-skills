@@ -220,7 +220,7 @@ cmd_list() {
 
 # 証拠で消してよいと確かめられた worktree だけを消す。--force も再帰 rm も使わず、git が拒めば残す。
 # - 保持（exit 4）: lock・実体なし・未コミット・未追跡・無視ファイル・submodule・進行中の操作・固有の ref・検査不能・辿れない detached・cwd が対象内
-# - ブランチは消さない。未 push は通知のみ。prune は 1 件消したときだけ（全体に効く）
+# - ブランチは消さない。未 push は通知のみ。git worktree prune は呼ばない（実体が一時的に無い別の worktree の管理領域まで消す）
 cmd_remove() {
   local slug="" tpath="" dry=0
   while [[ $# -gt 0 ]]; do
@@ -254,14 +254,12 @@ cmd_remove() {
   [[ ! -L "${path}" ]] || die "${path} は symlink のため拒否する"
 
   git -C "${root}" worktree list --porcelain -z >/dev/null || die "git worktree list に失敗した"
-  local found=0 foundidx=0 idx=0 risky=0 t_head="" t_br="" t_det=0 t_lck=0 t_prn=0 t_bare=0
+  local found=0 foundidx=0 idx=0 t_head="" t_br="" t_det=0 t_lck=0 t_prn=0 t_bare=0
   local p="" head="" br="" det=0 bare=0 lck=0 prn=0 have=0 line
   rm_flush() {
     [[ "${have}" -eq 1 ]] || return 0
     if [[ "${p}" == "${path}" ]]; then
       found=1; foundidx="${idx}"; t_head="${head}"; t_br="${br}"; t_det="${det}"; t_lck="${lck}"; t_prn="${prn}"; t_bare="${bare}"
-    elif [[ "${prn}" -eq 1 && ( "${det}" -eq 1 || -z "${br}" || "${head}" =~ ^0+$ ) ]]; then
-      risky=1
     fi
     idx=$((idx + 1))
   }
@@ -292,7 +290,7 @@ cmd_remove() {
   if [[ "${cur}" == "${path}" || "${cur}" == "${path}/"* ]]; then add_reason "カレントディレクトリが対象の中にある"; fi
   if [[ "${t_lck}" -eq 1 ]]; then add_reason "lock されている"; fi
   if [[ "${t_prn}" -eq 1 || ! -d "${path}" ]]; then
-    add_reason "実体が無い（git worktree prune の対象。中を検査できない）"
+    add_reason "実体が無い（移動や取り外しのこともある。中を検査できない）"
   else
     if ! wg_target_check "${path}" "${common}"; then
       add_reason ".git の構成を検証できない（検査不能）"
@@ -389,15 +387,6 @@ cmd_remove() {
     die "削除後も worktree が残っている: ${path}"
   fi
 
-  local prune="skipped"
-  if ! wg_no_admin_links "${common}"; then
-    echo "警告: 管理領域（worktrees）に symlink がある、または検査できないため prune をスキップした" >&2
-  elif [[ "${risky}" -eq 0 ]]; then
-    if git -C "${root}" worktree prune; then prune="done"; else echo "警告: git worktree prune に失敗した" >&2; prune="failed"; fi
-  else
-    echo "警告: コミットの唯一の参照かもしれない実体なしの登録があるため prune をスキップした" >&2
-  fi
-
   local meta_removed="none"
   if [[ "${meta}" != none ]]; then
     if jq -e --arg p "${path}" 'type=="object" and .path == $p' "${meta}" >/dev/null 2>&1; then
@@ -406,7 +395,7 @@ cmd_remove() {
       echo "警告: メタ情報の path が一致しない（または読めない）ため残した: ${meta}" >&2
     fi
   fi
-  printf 'removed=%s\nbranch=%s\nunpushed=%s\nmeta-removed=%s\nprune=%s\n' "${path}" "${branch}" "${unpushed}" "${meta_removed}" "${prune}"
+  printf 'removed=%s\nbranch=%s\nunpushed=%s\nmeta-removed=%s\n' "${path}" "${branch}" "${unpushed}" "${meta_removed}"
 }
 
 [[ $# -ge 1 ]] || usage

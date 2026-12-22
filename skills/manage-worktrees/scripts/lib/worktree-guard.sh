@@ -90,18 +90,6 @@ wg_cwd_check() {
   WG_TOP="${d:-/}"
 }
 
-# wg_no_admin_links COMMON: COMMON/worktrees 自体と全エントリに symlink が無いと確かめられたときだけ return 0。
-# git worktree prune は、エントリが symlink だとリンク先の中身を消す。
-wg_no_admin_links() {
-  local d="$1/worktrees" e
-  [[ -n "$1" && -d "$1" && ! -L "${d}" ]] || return 1
-  [[ -e "${d}" ]] || return 0
-  [[ -d "${d}" && -r "${d}" && -x "${d}" ]] || return 1
-  for e in "${d}"/* "${d}"/.[!.]* "${d}"/..?*; do
-    [[ ! -L "${e}" ]] || return 1
-  done
-}
-
 # wg_empty_dir DIR: symlink でない実ディレクトリで、空だと確かめられたときだけ return 0。
 wg_empty_dir() {
   local e
