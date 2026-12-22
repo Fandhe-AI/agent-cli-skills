@@ -7,7 +7,6 @@ paths:
   - "skills-lock.json"
   - ".github/workflows/update-external*.yml"
   - ".github/scripts/check-skill-structure.sh"
-  - ".github/scripts/check_update_external_drift.py"
   - "docs/rules/skill-vendoring-layout/**"
 applies_to: downstream リポジトリの構成を触る全作業
 ---

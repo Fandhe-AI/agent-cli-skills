@@ -8,7 +8,6 @@ paths:
   - "skills/implement-issue-tree/SKILL.md"
   - "skills/implement-issue-tree/references/**"
   - "skills/implement-issue-tree/scripts/**/merge-gate*.sh"
-  - ".github/scripts/check_update_external_drift.py"
   - "dev/setup-repo-guards/**"
   - "dev/implement-issue-tree/tests/merge-gate*.test.mjs"
   - "docs/rules/ruleset-policy/**"
