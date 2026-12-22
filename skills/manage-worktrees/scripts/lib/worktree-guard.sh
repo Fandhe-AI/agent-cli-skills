@@ -3,7 +3,7 @@
 # - 信頼境界: 対象 worktree・その管理エントリ（<共通>/worktrees/<id>/）・submodule は信頼しない。共通の config は信頼する
 # - 契約: exit しない。ファイルの読み取りだけで判定し、確かめられなければ return 1
 #   （例外: wg_unseen_loss は git と find を呼ぶ。wg_target_check を通った対象にだけ使う。wg_worktree_list は git を呼ぶ）
-# - 前提: 呼び出し元が LC_ALL=C と pipefail を設定している。bash 3.2 互換。set・trap は置かない
+# - 前提: 呼び出し元が LC_ALL=C にしている。bash 3.2 互換。set・trap は置かない
 # 詳細: references/scripts.md
 
 # 対象に使う git。index を書き戻さず fsmonitor を呼ばない。stat の比較を緩める config で変更を見落とさない。
@@ -92,18 +92,16 @@ wg_cwd_check() {
   WG_TOP="${d:-/}"
 }
 
-# wg_worktree_list DIR: `git worktree list --porcelain -z` を、改行を \001、NUL を改行に置き換えて WG_LIST へ。
-# git が失敗すれば return 1（process substitution は失敗を伝えず、空や途中までの一覧で進んでしまう）。パスは wg_path で元へ戻す。
+# wg_worktree_list DIR: `git worktree list --porcelain -z` の項目を配列 WG_LIST へ。git が失敗すれば return 1。
+# process substitution は終了コードを伝えないので、成功したときだけ付く終端の印（git は出さない項目）で確かめる。
 wg_worktree_list() {
-  # shellcheck disable=SC2034  # source 元が読む結果変数
-  WG_LIST="$(git -C "$1" worktree list --porcelain -z 2>/dev/null | tr '\n\0' '\001\n')"
-}
-
-# wg_path LINE: WG_LIST の「worktree <path>」の行から、元のパスを WG_PATH へ。
-wg_path() {
-  local soh=$'\001' nl=$'\n'
-  WG_PATH="${1#worktree }"
-  WG_PATH="${WG_PATH//${soh}/${nl}}"
+  local rec
+  WG_LIST=()
+  while IFS= read -r -d '' rec; do
+    if [[ "${rec}" == "wg-end" ]]; then return 0; fi
+    WG_LIST+=("${rec}")
+  done < <(git -C "$1" worktree list --porcelain -z 2>/dev/null && printf 'wg-end\0')
+  return 1
 }
 
 # wg_empty_dir DIR: symlink でない実ディレクトリで、空だと確かめられたときだけ return 0。

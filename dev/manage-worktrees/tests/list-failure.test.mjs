@@ -62,15 +62,15 @@ for (const bash of BASHES) {
     })
   }
 
-  test(`パスに改行と lock の理由の改行があっても、項目を取り違えず実際のパスを調べる (${bash})`, () => {
+  for (const c of ['\n', '\x01']) test(`パスに制御文字 ${JSON.stringify(c)} と lock の理由の改行があっても、項目を取り違えず実際のパスを調べる (${bash})`, () => {
     const repo = makeRepo()
     try {
-      const w = join(repo.root, 'x\ny')
+      const w = join(repo.root, `x${c}y`)
       git(repo.root, ['worktree', 'add', '-q', '-b', 'nl', w], repo.env)
       git(repo.root, ['worktree', 'lock', '--reason', 'r\nworktree /evil', w], repo.env)
       const rows = JSON.parse(runAudit(bash, repo, ['--json', '--no-gh']).stdout)
-      assert.deepEqual(rows.map((x) => [x.path, x.branch, x.locked, typeof x.sizeKB]), [[w.replace('\n', ' '), 'nl', true, 'number']])
-      assert.deepEqual(JSON.parse(run(bash, repo, ['list', '--json']).stdout).map((x) => [x.kind, x.path]), [['main', repo.root], ['unmanaged', w.replace('\n', ' ')]])
+      assert.deepEqual(rows.map((x) => [x.path, x.branch, x.locked, typeof x.sizeKB]), [[w.replace(c, ' '), 'nl', true, 'number']])
+      assert.deepEqual(JSON.parse(run(bash, repo, ['list', '--json']).stdout).map((x) => [x.kind, x.path]), [['main', repo.root], ['unmanaged', w.replace(c, ' ')]])
     } finally { repo.cleanup() }
   })
 }

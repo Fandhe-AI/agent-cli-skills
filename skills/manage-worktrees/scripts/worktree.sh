@@ -26,26 +26,23 @@ main_root() {
   local rec first="" bare=0
   wg_cwd_check || die "カレントの worktree の .git と管理領域（commondir）が一致しない。git を呼ばずに止める"
   wg_worktree_list "${WG_TOP:-.}" || die "main worktree を解決できない（git worktree list に失敗した。git 2.36 以上が必要）"
-  while IFS= read -r rec; do
+  for rec in ${WG_LIST[@]+"${WG_LIST[@]}"}; do
     [[ -n "${rec}" ]] || break
     [[ -n "${first}" ]] || first="${rec}"
     [[ "${rec}" != bare ]] || bare=1
-  done <<<"${WG_LIST}"
+  done
   [[ "${first}" == "worktree "* ]] || die "main worktree を解決できない"
   [[ "${bare}" -eq 0 ]] || die "bare リポジトリは対象外"
-  wg_path "${first}"
-  (cd -P -- "${WG_PATH}" && pwd -P) || die "main worktree のパスへ移れない"
+  (cd -P -- "${first#worktree }" && pwd -P) || die "main worktree のパスへ移れない"
 }
 
 # 登録済み worktree に完全一致のパスがあるかを返す。一覧を取れなければ exit 1。
 is_registered() {
   local rec
   wg_worktree_list "$1" || die "git worktree list に失敗した（登録の有無を確かめられない: $2）"
-  while IFS= read -r rec; do
-    [[ "${rec}" == "worktree "* ]] || continue
-    wg_path "${rec}"
-    [[ "${WG_PATH}" != "$2" ]] || return 0
-  done <<<"${WG_LIST}"
+  for rec in ${WG_LIST[@]+"${WG_LIST[@]}"}; do
+    [[ "${rec}" != "worktree $2" ]] || return 0
+  done
   return 1
 }
 
@@ -187,9 +184,9 @@ cmd_list() {
   }
 
   local line
-  while IFS= read -r line; do
+  for line in ${WG_LIST[@]+"${WG_LIST[@]}"}; do
     case "${line}" in
-      "worktree "*) flush; wg_path "${line}"; p="${WG_PATH}"; head=""; br=""; det=0; bare=0; lck=0; prn=0; have=1 ;;
+      "worktree "*) flush; p="${line#worktree }"; head=""; br=""; det=0; bare=0; lck=0; prn=0; have=1 ;;
       "HEAD "*) head="${line#HEAD }"; head="${head:0:12}" ;;
       "branch "*) br="${line#branch }"; br="${br#refs/heads/}" ;;
       detached) det=1 ;;
@@ -198,7 +195,7 @@ cmd_list() {
       prunable*) prn=1 ;;
       "") flush; have=0 ;;
     esac
-  done <<<"${WG_LIST}"
+  done
   flush
 
   if [[ -d "${d_meta}" && ! -L "${d_meta}" ]]; then
@@ -264,9 +261,9 @@ cmd_remove() {
     fi
     idx=$((idx + 1))
   }
-  while IFS= read -r line; do
+  for line in ${WG_LIST[@]+"${WG_LIST[@]}"}; do
     case "${line}" in
-      "worktree "*) rm_flush; wg_path "${line}"; p="${WG_PATH}"; head=""; br=""; det=0; bare=0; lck=0; prn=0; have=1 ;;
+      "worktree "*) rm_flush; p="${line#worktree }"; head=""; br=""; det=0; bare=0; lck=0; prn=0; have=1 ;;
       "HEAD "*) head="${line#HEAD }" ;;
       "branch "*) br="${line#branch }"; br="${br#refs/heads/}" ;;
       detached) det=1 ;;
@@ -275,7 +272,7 @@ cmd_remove() {
       prunable*) prn=1 ;;
       "") rm_flush; have=0 ;;
     esac
-  done <<<"${WG_LIST}"
+  done
   rm_flush
   [[ "${found}" -eq 1 ]] || die "worktree として登録されていない: ${path}"
   [[ "${foundidx}" -ne 0 ]] || die "main worktree は消せない"

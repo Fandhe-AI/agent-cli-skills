@@ -45,15 +45,14 @@ main_root() {
   local rec first="" bare=0
   wg_cwd_check || die "カレントの worktree の .git と管理領域（commondir）が一致しない。git を呼ばずに止める"
   wg_worktree_list "${WG_TOP:-.}" || die "main worktree を解決できない（git worktree list に失敗した。git 2.36 以上が必要）"
-  while IFS= read -r rec; do
+  for rec in ${WG_LIST[@]+"${WG_LIST[@]}"}; do
     [[ -n "${rec}" ]] || break
     [[ -n "${first}" ]] || first="${rec}"
     [[ "${rec}" != bare ]] || bare=1
-  done <<<"${WG_LIST}"
+  done
   [[ "${first}" == "worktree "* ]] || die "main worktree を解決できない"
   [[ "${bare}" -eq 0 ]] || die "bare リポジトリは対象外"
-  wg_path "${first}"
-  (cd -P -- "${WG_PATH}" && pwd -P) || die "main worktree のパスへ移れない"
+  (cd -P -- "${first#worktree }" && pwd -P) || die "main worktree のパスへ移れない"
 }
 
 # ディレクトリの実体パスを返す。空・存在しないときは return 1（cd "" は成功してしまうため空を先に弾く）。
@@ -314,9 +313,8 @@ audit_one() {
   ROWS="${ROWS}$(sanitize "${p}")"$'\t'"${loc}"$'\t'"$(sanitize "${brs}")"$'\t'"${head}"$'\t'"${size}"$'\t'"${last}"$'\t'"${age}"$'\t'"${hc}"$'\t'"${dirty}"$'\t'"${untr}"$'\t'"${ign}"$'\t'"${yn_l}"$'\t'"${yn_p}"$'\t'"${meta}"$'\t'"$(sanitize "${slug}")"$'\t'"$(sanitize "${remote}")"$'\t'"$(sanitize "${WA_MERGED}")"$'\t'"$(sanitize "${pr}")"$'\t'"${WA_CLASS}"$'\t'"${hidden}"$'\n'
 }
 
-recs=()
 wg_worktree_list "${root}" || die "git worktree list に失敗した"
-while IFS= read -r rec; do recs+=("${rec}"); done <<<"${WG_LIST}"
+recs=(${WG_LIST[@]+"${WG_LIST[@]}"})
 
 idx=0
 p=""; head=""; br=""; det=0; lck=0; prn=0; have=0
@@ -329,7 +327,7 @@ n=0
 while [[ "${n}" -lt "${#recs[@]}" ]]; do
   line="${recs[${n}]}"; n=$((n + 1))
   case "${line}" in
-    "worktree "*) flush; wg_path "${line}"; p="${WG_PATH}"; head=""; br=""; det=0; lck=0; prn=0; have=1 ;;
+    "worktree "*) flush; p="${line#worktree }"; head=""; br=""; det=0; lck=0; prn=0; have=1 ;;
     "HEAD "*) head="${line#HEAD }" ;;
     "branch "*) br="${line#branch }"; br="${br#refs/heads/}" ;;
     detached) det=1 ;;
