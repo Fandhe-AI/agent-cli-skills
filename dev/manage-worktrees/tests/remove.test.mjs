@@ -1,7 +1,7 @@
 // worktree.sh remove の安全ゲート。残すべきものが残り、消してよいものだけが消えることを確かめる。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { writeFileSync, mkdirSync, existsSync, rmSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync } from 'node:fs'
+import { writeFileSync, mkdirSync, existsSync, rmSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, chmodSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { BASHES, SCRIPT, makeRepo, run, git } from './lib/sandbox.mjs'
@@ -291,6 +291,45 @@ for (const bash of BASHES) {
       assert.ok(existsSync(metaPath(repo, 'a')))
       assert.match(r.stderr, /メタ情報/)
     } finally { repo.cleanup() }
+  })
+
+  test(`remove: 削除後にメタ情報を消せなければ exit 1 で、残ったパスを知らせる (${bash})`, () => {
+    const repo = makeRepo()
+    try {
+      mk(bash, repo, 'a')
+      // .meta の *.json の削除だけ失敗する偽の rm（権限では root で再現しない）
+      const bin = join(repo.base, 'frm'); const realRm = spawnSync('sh', ['-c', 'command -v rm'], { encoding: 'utf8' }).stdout.trim()
+      mkdirSync(bin)
+      writeFileSync(join(bin, 'rm'), `#!/bin/bash
+for a in "$@"; do case "$a" in */.meta/*.json) echo "rm: $a: Permission denied" >&2; exit 1 ;; esac; done
+exec '${realRm}' "$@"
+`)
+      chmodSync(join(bin, 'rm'), 0o755)
+      const r = run(bash, { ...repo, env: { ...repo.env, PATH: `${bin}:${repo.env.PATH}` } }, ['remove', '--slug', 'a'])
+      assert.equal(r.status, 1, r.stderr + r.stdout)
+      assert.equal(r.stdout, '')
+      assert.match(r.stderr, /^エラー: worktree は削除済み/m)
+      assert.ok(r.stderr.includes(metaPath(repo, 'a')), r.stderr)
+      assert.ok(!existsSync(wtPath(repo, 'a')))
+      assert.ok(!porcelain(repo).includes(wtPath(repo, 'a')))
+      assert.ok(existsSync(metaPath(repo, 'a')))
+    } finally { repo.cleanup() }
+  })
+
+  test(`remove: .meta を検索できなければ、何も消さず exit 1 (${bash})`, { skip: process.getuid?.() === 0 }, () => {
+    const repo = makeRepo()
+    const d = join(repo.root, '_/worktrees/.meta')
+    try {
+      mk(bash, repo, 'a')
+      chmodSync(d, 0o600)
+      for (const extra of [['--dry-run'], []]) {
+        const r = run(bash, repo, ['remove', '--slug', 'a', ...extra])
+        assert.equal(r.status, 1, r.stderr + r.stdout)
+        assert.equal(r.stdout, '')
+        assert.match(r.stderr, /^エラー: .*\.meta/m)
+      }
+      assert.ok(existsSync(wtPath(repo, 'a')))
+    } finally { chmodSync(d, 0o755); repo.cleanup() }
   })
 
   for (const gone of [['away'], ['away', 'det']]) test(`remove: 実体が一時的に無い別の worktree（${gone.join('・')}）の管理領域に触れず、戻せば元どおり使える (${bash})`, () => {

@@ -193,7 +193,7 @@ bash "${SCRIPT}"
 ### Step 3: 終了コードで分岐する
 
 - 0: 成功。create は `path=` と `meta=` の行を報告する。remove は `removed=` 以下の行を報告し、`unpushed=` が 1 以上なら未 push のコミットがあることを必ず伝える（ブランチは残る）。list は表を示す。
-- 1: 拒否・停止。stderr の理由をそのまま報告する。worktree が作成済みでメタ情報だけ書けなかった場合も、worktree を消さずパスを報告する。
+- 1: 拒否・停止。stderr の理由をそのまま報告する。worktree が作成済みでメタ情報だけ書けなかった場合も、worktree を消さずパスを報告する。remove で worktree は削除済みだがメタ情報が残った場合は、remove を再実行せず、残ったパスと直し方を報告する。
 - 2: 使い方の誤り。引数を直して確認する。
 - audit の結果から削除へ進むときは `references/cleanup.md` の手順に従う。safe も dry-run と明示の承認を経る。
 - audit の 0 は成功で、`?`（JSON は null）は不明を表し「なし」ではない。`class` は削除候補の目安にすぎず、safe でも remove の dry-run と承認を経る。review と不明は消してよい根拠にしない。1 は前提の欠落・git の失敗・bare で停止、2 は使い方の誤り。

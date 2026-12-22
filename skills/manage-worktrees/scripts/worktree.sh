@@ -199,6 +199,7 @@ cmd_list() {
   flush
 
   if [[ -d "${d_meta}" && ! -L "${d_meta}" ]]; then
+    [[ -r "${d_meta}" && -x "${d_meta}" ]] || die "${d_meta} を読めない（メタ情報の有無を確かめられない）"
     local f s
     for f in "${d_meta}"/*.json; do
       [[ -f "${f}" ]] || continue
@@ -368,6 +369,8 @@ cmd_remove() {
     mslug="${path#"${d_wt}/"}"
     [[ "${mslug}" != .meta ]] || die ".meta は対象にできない"
     check_plain_dir "${d_meta}"
+    # 検索できないと下の -f が偽になり、メタ情報を残したまま「無し」と報告してしまう。
+    [[ ! -d "${d_meta}" || -x "${d_meta}" ]] || die "${d_meta} を検索できない（メタ情報の有無を確かめられない）。何も消していない"
     if [[ -f "${d_meta}/${mslug}.json" && ! -L "${d_meta}/${mslug}.json" ]]; then meta="${d_meta}/${mslug}.json"; fi
   fi
   if [[ "${dry}" -eq 1 ]]; then
@@ -388,7 +391,9 @@ cmd_remove() {
   local meta_removed="none"
   if [[ "${meta}" != none ]]; then
     if jq -e --arg p "${path}" 'type=="object" and .path == $p' "${meta}" >/dev/null 2>&1; then
-      rm -f -- "${meta}" && meta_removed="${meta}"
+      # && の左に置くと set -e が効かず、削除の失敗が成功に見える。
+      rm -f -- "${meta}" || die "worktree は削除済み（${path}）だがメタ情報が残った（${meta}）。権限などの原因を直し、このファイルを手で削除する（残ると同じ slug の create が拒否される）"
+      meta_removed="${meta}"
     else
       echo "警告: メタ情報の path が一致しない（または読めない）ため残した: ${meta}" >&2
     fi
