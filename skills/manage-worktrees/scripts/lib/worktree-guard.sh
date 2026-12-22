@@ -1,4 +1,4 @@
-# shellcheck shell=bash disable=SC2034
+# shellcheck shell=bash
 # worktree-guard.sh: worktree.sh と audit.sh が、対象 worktree の中で git を呼ぶ前に行う照合（source 専用）。
 # - 信頼境界: 対象 worktree・その管理エントリ（<共通>/worktrees/<id>/）・submodule は信頼しない。共通の config は信頼する
 # - 契約: exit しない。ファイルの読み取りだけで判定し、確かめられなければ return 1
@@ -61,6 +61,7 @@ wg_target_check() {
   if wg_read_line "${WG_ADMIN}/gitdir" && [[ "${WG_LINE}" == ?*/.git ]]; then b="${WG_LINE%/.git}"; fi
   [[ -z "${b}" || "${b}" == /* ]] || b="${WG_ADMIN}/${b}"
   if [[ -n "${b}" && "${b}" -ef "$1" && ! -e "${WG_ADMIN}/config.worktree" && ! -L "${WG_ADMIN}/config.worktree" ]]; then
+    # shellcheck disable=SC2034  # source 元が読む結果変数
     [[ "$1/.GIT" -ef "$1/.git" ]] || WG_CASE="core.ignorecase=false"
     return 0
   fi
@@ -87,12 +88,14 @@ wg_cwd_check() {
       wg_entry_check "${WG_GITDIR}" "${c}" || return 1
     fi
   fi
+  # shellcheck disable=SC2034  # source 元が読む結果変数
   WG_TOP="${d:-/}"
 }
 
 # wg_worktree_list DIR: `git worktree list --porcelain -z` を、改行を \001、NUL を改行に置き換えて WG_LIST へ。
 # git が失敗すれば return 1（process substitution は失敗を伝えず、空や途中までの一覧で進んでしまう）。パスは wg_path で元へ戻す。
 wg_worktree_list() {
+  # shellcheck disable=SC2034  # source 元が読む結果変数
   WG_LIST="$(git -C "$1" worktree list --porcelain -z 2>/dev/null | tr '\n\0' '\001\n')"
 }
 
