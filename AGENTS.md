@@ -49,8 +49,8 @@ Fandhe-AI/actions の reusable workflow を `@latest` で呼び出す wrapper）
   **`Fandhe-AI/actions`（組織内の上流リポジトリ）への参照は例外で、可変タグ `@latest` を
   使う**（2026-08-18・オーナー判断。pin の手動更新コストを避けるための組織方針であり、
   `@latest` への統一・SHA pin の除去を指摘しない）。`latest` は上流の
-  `move-latest-tag.yml` が main への push ごとに付け替え、その鮮度は本リポの
-  `update-external-drift.yml`（軸 2）が日次で実測する。**SHA pin の行末注記は由来を
+  `move-latest-tag.yml` が main への push ごとに付け替え、その鮮度の乖離検知は
+  Fandhe-AI/agent-org-ops で行う。**SHA pin の行末注記は由来を
   正確に示す**（2026-08-19・オーナー判断）: リリースタグから導出した SHA には由来タグを
   `# vX.Y.Z`（SHA と一致する正確なリリースタグ）で注記し、`# v4` 等の可動メジャータグや
   `# main` をタグ由来 SHA に書かない（誤った更新方針の示唆になる）。main 追従の SHA pin

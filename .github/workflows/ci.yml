@@ -132,18 +132,15 @@ jobs:
           fi
 
   # --------------------------------------------------
-  # py-tests（update-external 乖離検知の判定ロジック回帰テスト）
+  # py-tests（.github/scripts/ の検査スクリプトの回帰テスト）
   # --------------------------------------------------
-  # .github/scripts/check_update_external_drift.py の純粋関数（分類・latest タグの
-  # 鮮度判定・軸 4 のジョブ単位判定）を fixture に対して実行する（イシュー #260）。
-  # 検知ワークフロー本体は日次 schedule で走るため、壊れても PR 時点では気づけない。
-  # 特に「submodule ジョブの既定 true を誤検知しない」というジョブ単位判定は
-  # ファイル全体 grep への退行が起きやすく、退行しても検知ジョブは緑のまま
-  # 誤ったレポートを出し続ける。ここで PR ごとに固定する。
+  # check-tool-neutral.sh と check-skill-structure.sh の判定を、それぞれの
+  # test_check_*.py で fixture に対して実行する。検査が緩んでも検査ジョブ自体は
+  # 緑のままになるため、ここで PR ごとに固定する。
   py-tests:
     name: Python unit tests
     runs-on: ubuntu-latest
-    # PyYAML の取得と unittest のみ。hang 検知の保険として 5 分で打ち切る。
+    # unittest のみ。hang 検知の保険として 5 分で打ち切る。
     timeout-minutes: 5
     permissions:
       contents: read
@@ -160,11 +157,8 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Run drift checker unit tests
+      - name: Run check script unit tests
         run: |
-          # runner イメージ同梱の PyYAML 有無は契約されていないため明示的に入れる。
-          python3 -m pip install --disable-pip-version-check --quiet 'PyYAML==6.0.2'
-          python3 .github/scripts/test_check_update_external_drift.py
           python3 .github/scripts/test_check_tool_neutral.py
           python3 .github/scripts/test_check_skill_structure.py
 
