@@ -21,13 +21,13 @@ export LC_ALL
 US=$(printf '\\037')
 nl() { printf '%s' "$1" | sed 's/@@/\\
 /g'; }
-while IFS="$US" read -r fn a b c d e f g; do
+while IFS="$US" read -r fn a b c d e f g h; do
   rc=0
   case "$fn" in
     repo) wa_github_repo "$a" || rc=$?; res=$WA_REPO ;;
     pr) wa_pr_summary "$a" "$b" "$(nl "$c")" || rc=$?; res="$WA_PR $WA_PR_MATCH" ;;
     merged) wa_merged "$a" "$b" "$c"; res=$WA_MERGED ;;
-    class) wa_classify "$a" "$b" "$c" "$d" "$e" "$f" "$g"; res=$WA_CLASS ;;
+    class) wa_classify "$a" "$b" "$c" "$d" "$e" "$f" "$g" "$h"; res=$WA_CLASS ;;
     *) echo "unknown fn $fn" >&2; exit 8 ;;
   esac
   printf '%s %s\\n' "$rc" "$res"
@@ -46,8 +46,8 @@ function table(bash, rows) {
 const row = (n, st, oid = A, base = 'main') => `${n} ${st} ${oid} ${base}`
 const J = (...r) => r.join(NL)
 
-// class: DIRTY UNTR IGN LOCKED PRUNABLE PR MERGED → 期待
-const C = (d, u, i, l, p, pr, m, exp) => ['class', d, u, i, l, p, pr, m, exp]
+// class: DIRTY UNTR IGN LOCKED PRUNABLE PR MERGED → 期待（HIDDEN は省略時 no）
+const C = (d, u, i, l, p, pr, m, exp, h = 'no') => ['class', d, u, i, l, p, pr, m, h, exp]
 
 const CASES = [
   // wip
@@ -78,6 +78,13 @@ const CASES = [
   C('0', 'no', 'no', 'no', 'yes', 'none', 'ancestor', '0 review'),
   C('', 'no', 'no', 'no', 'no', 'none', 'ancestor', '0 review'),
   C('0', 'no', 'no', 'no', 'no', 'bogus', 'ancestor', '0 review'),
+  // assume-unchanged・skip-worktree（HIDDEN）は yes・不明・空なら safe にしない。wip・open-pr の優先は変えない
+  C('0', 'no', 'no', 'no', 'no', 'none', 'ancestor', '0 review', 'yes'),
+  C('0', 'no', 'no', 'no', 'no', '-', 'ancestor', '0 review', 'yes'),
+  C('0', 'no', 'no', 'no', 'no', 'merged:7', 'pr', '0 review', '?'),
+  C('0', 'no', 'no', 'no', 'no', 'none', 'ancestor', '0 review', ''),
+  C('1', 'no', 'no', 'no', 'no', 'none', 'ancestor', '0 wip', 'yes'),
+  C('0', 'no', 'no', 'no', 'no', 'open:5', 'no', '0 open-pr', 'yes'),
   // wa_merged
   ['merged', 'yes', 'none', 'no', '0 ancestor'],
   ['merged', 'yes', '?', 'no', '0 ancestor'],

@@ -155,6 +155,25 @@ for (const bash of BASHES) {
     } finally { repo.cleanup() }
   })
 
+  test(`assume-unchanged・skip-worktree のファイルがあれば変更が status に出なくても safe にしない (${bash})`, () => {
+    const repo = repoWithOrigin()
+    try {
+      writeFileSync(join(repo.root, 't.txt'), 'one\n')
+      git(repo.root, ['add', 't.txt'], repo.env)
+      git(repo.root, ['commit', '-q', '-m', 't'], repo.env)
+      git(repo.root, ['update-ref', 'refs/remotes/origin/main', 'HEAD'], repo.env)
+      const cl = addWt(repo, 'cl'); const au = addWt(repo, 'au'); const sw = addWt(repo, 'sw')
+      git(au.path, ['update-index', '--assume-unchanged', 't.txt'], repo.env)
+      git(sw.path, ['update-index', '--skip-worktree', 't.txt'], repo.env)
+      for (const w of [au, sw]) writeFileSync(join(w.path, 't.txt'), 'changed\n')
+      const m = byPath(rowsOf(runAudit(bash, repo, ['--json'])))
+      const ws = [cl, au, sw]
+      assert.deepEqual(ws.map((w) => [m[w.path].dirty, m[w.path].merged, m[w.path].pr]), Array(3).fill([0, 'ancestor', 'none']))
+      assert.deepEqual(ws.map((w) => m[w.path].class), ['safe', 'review', 'review'])
+      assert.deepEqual(ws.map((w) => m[w.path].hidden), [false, true, true])
+    } finally { repo.cleanup() }
+  })
+
   test(`偽 gh を有効にしても読み取り専用で、JSON の型と TSV の列数が合う (${bash})`, () => {
     const repo = repoWithOrigin()
     try {
@@ -165,8 +184,8 @@ for (const bash of BASHES) {
       assert.deepEqual(snapshot(repo.base), before)
       assert.deepEqual([typeof x.merged, typeof x.pr, typeof x.class], ['string', 'string', 'string'])
       const lines = runAudit(bash, repo, []).stdout.trimEnd().split('\n')
-      assert.equal(lines[0].split('\t').length, 19)
-      assert.equal(lines[1].split('\t').length, 19)
+      assert.equal(lines[0].split('\t').length, 20)
+      assert.equal(lines[1].split('\t').length, 20)
     } finally { repo.cleanup() }
   })
 }

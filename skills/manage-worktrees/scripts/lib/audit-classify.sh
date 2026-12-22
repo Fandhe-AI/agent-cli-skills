@@ -57,13 +57,14 @@ wa_merged() {
   else WA_MERGED="?"; fi
 }
 
-# wa_classify DIRTY UNTR IGN LOCKED PRUNABLE PR MERGED: WA_CLASS は wip・open-pr・safe・review（先に当たった順）。
+# wa_classify DIRTY UNTR IGN LOCKED PRUNABLE PR MERGED HIDDEN: WA_CLASS は wip・open-pr・safe・review（先に当たった順）。
+# HIDDEN は assume-unchanged・skip-worktree の追跡ファイルの有無（yes|no|?。省略は ?）。その変更は status に出ないので no のときだけ safe にする。
 wa_classify() {
-  local dirty="$1" untr="$2" ign="$3" lck="$4" prn="$5" pr="$6" mg="$7"
+  local dirty="$1" untr="$2" ign="$3" lck="$4" prn="$5" pr="$6" mg="$7" hid="${8:-?}"
   if [[ "${dirty}" =~ ^[1-9][0-9]*$ || "${untr}" == yes || "${ign}" == yes ]]; then WA_CLASS=wip; return 0; fi
   case "${pr}" in open:*) WA_CLASS=open-pr; return 0 ;; esac
   WA_CLASS=review
-  [[ "${dirty}" == 0 && "${untr}" == no && "${ign}" == no && "${lck}" == no && "${prn}" == no ]] || return 0
+  [[ "${dirty}" == 0 && "${untr}" == no && "${ign}" == no && "${lck}" == no && "${prn}" == no && "${hid}" == no ]] || return 0
   case "${pr}" in none|merged:*|closed:*|-) ;; *) return 0 ;; esac
   case "${mg}" in ancestor|pr) WA_CLASS=safe ;; esac
   return 0
