@@ -74,7 +74,7 @@ done
 SKILLS_CLI_VERSION="1.5.23"   # Step 4-4 と同じ固定版
 skill_args=()
 for s in create-commit create-pr create-issue implement-issue implement-issue-tree \
-         implement-review implement-review-pr update-docs comment-code; do
+         implement-review implement-review-pr update-docs comment-code manage-worktrees dev-principles; do
   [ -e ".agents/skills/${s}" ] || skill_args+=(-s "${s}")
 done
 [ "${#skill_args[@]}" -eq 0 ] || npx --yes "skills@${SKILLS_CLI_VERSION}" add Fandhe-AI/agent-cli-skills "${skill_args[@]}" -a codex -a opencode -y

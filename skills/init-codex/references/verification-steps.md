@@ -103,4 +103,4 @@ git rev-parse HEAD; git -C "${SANDBOX}/origin.git" rev-parse main   # 実行前�
 - `git commit --no-verify` がアダプタで deny、execpolicy で forbidden
 - `jq . .codex/hooks.json` が成功し、AGENTS.md の管理区間の開始マーカー数が 1
 - 7) の後半と 1) は `"decision":"forbidden"`、8) の前半は `"decision":"prompt"`、後半は `decision` を含まない（一致なし）
-- `.agents/skills/` に 9 スキルがあり、`skills-lock.json` が妥当
+- `.agents/skills/` に 11 スキルがあり、`skills-lock.json` が妥当

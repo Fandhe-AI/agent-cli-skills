@@ -1,7 +1,7 @@
 ---
 name: init-codex
 description: >
-  Codex 体系（AGENTS.md 管理区間・.codex の hooks / rules / agents・スキル 9 件）を初期セットアップ。
+  Codex 体系（AGENTS.md 管理区間・.codex の hooks / rules / agents・スキル 11 件）を初期セットアップ。
   「codex セットアップして」「.codex 作って」「Codex 用に整備して」で使用。--no-verify・force push を hook で止める。
   既存は update-codex、OpenCode は init-opencode、Claude Code は init-claude、ai-review 用 AGENTS.md は setup-repo-guards。
 model: opus
@@ -16,7 +16,7 @@ argument-hint: "<対象リポジトリのパス（省略時はカレントディ
 - `AGENTS.md` の管理区間（日本語出力・Conventional Commits・`--no-verify` 禁止・計画承認後の実装）
 - `.codex/hooks.json` と `.codex/hooks/`（PreToolUse の禁止ガードと SessionStart のリマインダー）
 - `.codex/rules/agent-guard.rules`（補助の宣言層）と `.codex/agents/*.toml`（標準サブエージェント）
-- ワークフロースキル 9 件（`.agents/skills/` と `skills-lock.json`）
+- ワークフロースキル 11 件（`.agents/skills/` と `skills-lock.json`）
 
 既存の `.codex/` があるリポジトリには `update-codex` を使う。OpenCode は `init-opencode`、
 Claude Code は `init-claude` の担当で、既存の `.claude/` があってもエラーにしない（併用できる）。
@@ -54,6 +54,7 @@ init-codex [対象リポジトリのパス]
 | Step 7 の検証コマンドと期待値（「検証コマンド」「期待値」節）・実セッション確認（「実セッションでの確認」節）・完了条件（「完了条件」節） | `references/verification-steps.md` |
 | ガードの残存ギャップ・rules の prompt の限界を説明する・報告する | `references/guard-limits.md` |
 | `SKILLS_CLI_VERSION` を更新する | `references/skills-cli-pin.md` |
+| Step 2 で `_/` の無視を診断する・Step 4-5 で追記する | `references/ignore-underscore.md` |
 
 ## フロー
 
@@ -91,7 +92,8 @@ cat skills-lock.json 2>/dev/null | head -20 || true
 |------|------|
 | 既存の `.codex/` | あれば**中断**し、`update-codex` へ誘導する（このスキルは既存の `.codex/` に書かない） |
 | `AGENTS.md` | あれば管理区間の外は変えない。`setup-repo-guards` のレビュー観点集などが入っていてよい。管理区間（`agent-cli-skills:agents-md:start`）が既にあれば中身だけ差し替わる |
-| `.agents/skills/` | 9 スキルのうち導入済みのものは入れ直さない（Step 4-4 で差分だけ入れる） |
+| `.agents/skills/` | 11 スキルのうち導入済みのものは入れ直さない（Step 4-4 で差分だけ入れる） |
+| `_/` の無視 | `references/ignore-underscore.md` の「`_/` の無視の診断」で確かめる。`propose:` なら Step 3 の構成案に追補の提案を含める |
 | `.claude/` | あっても**エラーにしない**。このスキルは `.claude/` に触れない |
 | 主要言語・ビルドとテストのコマンド | 構成案の AGENTS.md 追記方針と報告に使う |
 
@@ -105,7 +107,8 @@ cat skills-lock.json 2>/dev/null | head -20 || true
 | hook | `.codex/hooks/agent-guard.sh`・`codex-pretooluse.sh`・`codex-session-start.sh` と `.codex/hooks.json` | PreToolUse（`^Bash$`）と SessionStart。判定は 1 本の bash スクリプトに集約。サブエージェントには、マージ・承認（マージキュー投入を含む）・リポジトリ設定の変更に加え、認証情報の読み出し（`gh auth token`・環境変数の一覧・`hosts.yml` 等）と `git pull`（引数・引用符内に書いただけでも止める）も止める |
 | rules | `.codex/rules/agent-guard.rules` | force push と `--no-verify` の典型形を forbidden に、取り消せない操作・公開範囲や設定の変更（`gh project item-delete`・`gh project edit`・`gh api` の PUT / PATCH / DELETE）を prompt にする補助層。prompt は非対話では拒否になる（実機）。対話では承認要求になる（Codex の参照文書による。実機は未検証） |
 | agents | `.codex/agents/` の `researcher.toml`・`implementer.toml`・`reviewer.toml` | model は書かず親を継承する |
-| スキル | 未導入のワークフロースキル（9 件のうち） | `.agents/skills/` に導入。Codex 上の動作は保証しない（Step 8 参照） |
+| スキル | 未導入のワークフロースキル（11 件のうち） | `.agents/skills/` に導入。Codex 上の動作は保証しない（Step 8 参照） |
+| `_/` の無視 | `.gitignore` の末尾に `_/` の 1 行 | Step 2 の診断が `propose:` のときだけ |
 
 構成案には次も明記する。
 
@@ -174,7 +177,7 @@ echo "exit=$?"
 
 #### 4-4. ワークフロースキルを導入する
 
-9 スキルのうち、`<target>/.agents/skills/<name>` が既にあるものは入れ直さない。未導入のものだけを導入する。
+11 スキルのうち、`<target>/.agents/skills/<name>` が既にあるものは入れ直さない。未導入のものだけを導入する。
 
 ```bash
 cd "<target>"
@@ -184,7 +187,7 @@ SKILLS_CLI_VERSION="1.5.23"   # 正の定義箇所。更新手順は付録を参
 
 skill_args=()
 for s in create-commit create-pr create-issue implement-issue implement-issue-tree \
-         implement-review implement-review-pr update-docs comment-code; do
+         implement-review implement-review-pr update-docs comment-code manage-worktrees dev-principles; do
   if [ -e ".agents/skills/${s}" ]; then
     echo "導入済みのためスキップ: ${s}"
   else
@@ -193,7 +196,7 @@ for s in create-commit create-pr create-issue implement-issue implement-issue-tr
 done
 
 if [ "${#skill_args[@]}" -eq 0 ]; then
-  echo "9 スキルとも導入済み"
+  echo "11 スキルとも導入済み"
 else
   npx --yes "skills@${SKILLS_CLI_VERSION}" add Fandhe-AI/agent-cli-skills "${skill_args[@]}" -a codex -a opencode -y || {
     echo "エラー: skills@${SKILLS_CLI_VERSION} の実行が失敗した（該当版の不存在・レジストリ障害・書き込み拒否等、原因は問わない）。未固定 npx へのフォールバックは行わない。原因を確認してから再実行する。" >&2
@@ -205,6 +208,10 @@ fi
 - `-a codex -a opencode` は `.agents/skills/<name>` の実体だけを作り、既存の `.claude/skills/` には触れない。
   このため導入したスキルは Claude Code の一覧には出ない。Claude Code 側は `init-claude` / `update-claude` の担当
 - `skills-lock.json` が生成・更新され、各エントリに `skillPath` があることを確認する
+
+#### 4-5. `_/` を無視に追加する
+
+診断が `propose:` で Step 3 で承認されたときだけ、`references/ignore-underscore.md` の「`_/` の追記」で 1 行足す。承認が無い、または対話できない環境では書かずに提案を報告する。コミットはしない。
 
 ### Step 5: Codex のセッション内で実行している場合の書き込み経路
 
@@ -263,7 +270,7 @@ hook は **project trust** と `/hooks` での **hook trust** の**両方**が�
 - `codex-pretooluse.sh` に JSON を流す: deny 入力・サブエージェントの `gh pr merge`・`--no-verify` は deny JSON、allow 入力は stdout 空
 - `jq . .codex/hooks.json` が成功し、AGENTS.md の管理区間の開始マーカー数が 1
 
-加えて、`.agents/skills/` に 9 スキルがあり、`skills-lock.json` が妥当な JSON であることを確認する
+加えて、`.agents/skills/` に 11 スキルがあり、`skills-lock.json` が妥当な JSON であることを確認する
 （`jq . skills-lock.json >/dev/null && echo OK`）。期待と異なる結果が 1 つでもあれば、
 原因（`jq` の有無・パス・配置漏れ）を特定して直すまで完了と報告しない。
 
@@ -279,14 +286,14 @@ hook は **project trust** と `/hooks` での **hook trust** の**両方**が�
 
 報告項目。
 
-- 作成・更新したファイル一覧（AGENTS.md の結果語彙・`.codex/` 配下・`skills-lock.json`）
+- 作成・更新したファイル一覧（AGENTS.md の結果語彙・`.codex/` 配下・`skills-lock.json`・`.gitignore`）
 - 導入したスキルと、導入済みで飛ばしたスキル
 - Step 7 の各検証の結果（証拠として出力・終了コードを引用）。未実施のものは「未検証」と明記
 - trust が未完了であれば、hook はまだ効かないこと（rules だけが効く）と、Step 6 の操作
 - 次の点を必ず明記する。
-  - ワークフロースキル 9 件は Codex 上の動作を、後続の計画（スキルのツール中立化）が終わるまで**保証しない**。導入しただけの状態である
+  - ワークフロースキル 11 件は Codex 上の動作を、後続の計画（スキルのツール中立化）が終わるまで**保証しない**。導入しただけの状態である
   - ガードは best-effort の攻撃面削減で、**承認境界ではない**。実強制はサーバー側の branch protection と人間によるマージ
-  - 9 スキルは `-a codex -a opencode` で入れたため `.claude/skills` には出ない。Claude Code の一覧にも出したい場合は
+  - 11 スキルは `-a codex -a opencode` で入れたため `.claude/skills` には出ない。Claude Code の一覧にも出したい場合は
     `init-claude` / `update-claude` の担当
   - OpenCode にも同じ体系を入れるなら `init-opencode`（AGENTS.md の管理区間は共有され 1 つのまま）
   - 既存体系の差分を後から充実させるなら `update-codex`

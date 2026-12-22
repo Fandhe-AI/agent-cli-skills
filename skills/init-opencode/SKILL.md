@@ -1,7 +1,7 @@
 ---
 name: init-opencode
 description: >
-  OpenCode 体系（opencode.jsonc・.opencode の agents / plugin ガード・AGENTS.md 管理区間・スキル 9 件）を初期セットアップ。
+  OpenCode 体系（opencode.jsonc・.opencode の agents / plugin ガード・AGENTS.md 管理区間・スキル 11 件）を初期セットアップ。
   「opencode セットアップして」「opencode.jsonc 作って」「OpenCode 用に整備して」で使用。--no-verify・force push を plugin で止める。
   既存は update-opencode、Codex は init-codex、Claude Code は init-claude。
 model: opus
@@ -17,7 +17,7 @@ argument-hint: "<対象リポジトリのパス（省略時はカレントディ
 - `opencode.jsonc`（`permissions` / `policies`。典型形の force push と `--no-verify` を deny する補助の宣言層。`worktree.directory` も `_/worktrees` へ向ける）
 - `.opencode/plugins/agent-guard/index.js` と `.opencode/hooks/agent-guard.sh`（主判定のガード）
 - `.opencode/agents/*.md`（標準サブエージェント。researcher / implementer / reviewer）
-- ワークフロースキル 9 件（`.agents/skills/` と `skills-lock.json`）
+- ワークフロースキル 11 件（`.agents/skills/` と `skills-lock.json`）
 
 既存の OpenCode 設定や `.opencode/` の agents・plugins があるリポジトリには `update-opencode` を使う。
 Codex は `init-codex`、Claude Code は `init-claude` の担当で、既存の `.claude/` があってもエラーにしない（併用できる）。
@@ -55,6 +55,7 @@ init-opencode [対象リポジトリのパス]
 | Step 5 の検証コマンドと期待値（「検証コマンド」「期待値」節）・実セッション確認（「実セッションでの確認」節）・完了条件（「完了条件」節） | `references/verification.md` |
 | researcher / reviewer の `read` の deny の範囲・plugin の待ち時間・ガードの残存ギャップを説明する・報告する | `references/guard-gaps.md` |
 | `SKILLS_CLI_VERSION` を更新する | `references/skills-cli-pin.md` |
+| Step 4-1 で `_/` の無視を診断する | `references/ignore-underscore.md` |
 
 ## フロー
 
@@ -96,7 +97,7 @@ head -20 skills-lock.json 2>/dev/null || true
 | `opencode.jsonc` / `opencode.json` / `.opencode/opencode.jsonc` | どれか 1 つでもあれば**中断**し、`update-opencode` へ誘導する（このスキルは既存の設定に書かない） |
 | `.opencode/agents/`・`.opencode/plugins/`・`.opencode/hooks/` | どれかがあれば**中断**し、`update-opencode` へ誘導する。`.opencode/` が他の内容（`skills/` 等）だけなら続行する |
 | `AGENTS.md` | あれば管理区間の外は変えない。`setup-repo-guards` のレビュー観点集などが入っていてよい。管理区間（`agent-cli-skills:agents-md:start`）が既にあれば中身だけ差し替わる |
-| `.agents/skills/` | 9 スキルのうち導入済みのものは入れ直さない（Step 4-4 で差分だけ入れる） |
+| `.agents/skills/` | 11 スキルのうち導入済みのものは入れ直さない（Step 4-4 で差分だけ入れる） |
 | `.claude/` | あっても**エラーにしない**。このスキルは `.claude/` に触れない |
 | 主要言語・ビルドとテストのコマンド | 構成案の AGENTS.md 追記方針と報告に使う |
 
@@ -113,13 +114,13 @@ head -20 skills-lock.json 2>/dev/null || true
 | 設定 | `opencode.jsonc`（直下） | `permissions` / `policies` で典型形の deny と `worktree.directory: "_/worktrees"`（承認の対象）。字面一致のため順序違いは止められない補助層。ガード本体・plugin・設定ファイルへの edit の deny も含む（エージェントが置換してガードを無効にするのを防ぐ） |
 | ガード | `.opencode/hooks/agent-guard.sh` と `.opencode/plugins/agent-guard/index.js` | 主判定。plugin が `agent-guard.sh` を呼び、deny ならコマンドを止める。判定は 1 本の bash スクリプトに集約。サブエージェントには、マージ・承認（マージキュー投入を含む）・リポジトリ設定の変更に加え、認証情報の読み出し（`gh auth token`・環境変数の一覧・`hosts.yml` 等）と `git pull`（引数・引用符内に書いただけでも止める）も止める |
 | agents | `.opencode/agents/` の `researcher.md`・`implementer.md`・`reviewer.md` | researcher / reviewer は shell 不可の読み取り専用 |
-| スキル | 未導入のワークフロースキル（9 件のうち） | `.agents/skills/` に導入。OpenCode 上の動作は保証しない（Step 6 参照） |
+| スキル | 未導入のワークフロースキル（11 件のうち） | `.agents/skills/` に導入。OpenCode 上の動作は保証しない（Step 6 参照） |
 
 構成案には次も明記する。
 
 - ガードは best-effort の攻撃面削減で、承認境界ではない（注意事項参照）
-- 9 スキルは `.claude/skills` には出ない（Claude Code 側は `init-claude` / `update-claude` の担当）
-- OpenCode の組み込みスキル ID（`opencode`・`report`・`browser`）と同名のスキルは警告なしで上書きされる。9 スキルは該当しない
+- 11 スキルは `.claude/skills` には出ない（Claude Code 側は `init-claude` / `update-claude` の担当）
+- OpenCode の組み込みスキル ID（`opencode`・`report`・`browser`）と同名のスキルは警告なしで上書きされる。11 スキルは該当しない
 
 AGENTS.md の結果語彙を事前に確認する。
 
@@ -154,7 +155,7 @@ cp "${ASSETS}/opencode/agents/"*.md "${TARGET}/.opencode/agents/"
 - `opencode.jsonc` は補助層で、plugin（主判定）が読み込めない状態でも典型形の force push と `--no-verify` だけは止める。字面一致のため順序違いは plugin が止める。ガード本体・plugin・設定ファイルへの `edit` の deny も入り、main のエージェントにも効く（効き方と対象パスの全一覧は `references/generate-notes.md`）
 - 資産の更新経路は `cp`・`mkdir` とスクリプトなどシェルコマンドだけで、`edit` の deny の対象外である。
   OpenCode のセッション内でこのスキルを実行するエージェントは、write・edit のツールで資産を書かず、記載のコマンドで書く。コマンドが拒否されたら、そのコマンドを利用者に提示して端末で実行してもらう
-- `_/` が無視されているか `git -C "${TARGET}" check-ignore -q _/worktrees/probe` で確かめ、無視されていなければ `.gitignore` か `.git/info/exclude` への `_/` の追記を提案するだけにする（勝手に書かない。基準・断られたときの扱いは `references/generate-notes.md` の「`worktree.directory`」）
+- `_/` の無視は `references/ignore-underscore.md` の「`_/` の無視の診断」で確かめ、`propose:` なら `.gitignore` への `_/` の追記を提案するだけにする（勝手に書かない。基準・断られたときの扱いは `references/generate-notes.md` の「`worktree.directory`」）
 - 生成する `opencode.jsonc` にはコメントを書かない（コメントがあると、後から利用者が規則を足したときに `update-opencode` の自動マージが手動経路になる）。plugin は素の object export で、`ask` は使わず deny だけを使う（理由は `references/generate-notes.md`）
 - agents の本文は、対象リポジトリの言語・構成に合わせて必要なら追記する（承認済みの範囲で）
 - 秘密情報（トークン・パスワード）をどのファイルにも書かない
@@ -185,7 +186,7 @@ echo "exit=$?"
 
 #### 4-4. ワークフロースキルを導入する
 
-9 スキルのうち、`<target>/.agents/skills/<name>` が既にあるものは入れ直さない。未導入のものだけを導入する。
+11 スキルのうち、`<target>/.agents/skills/<name>` が既にあるものは入れ直さない。未導入のものだけを導入する。
 
 ```bash
 cd "<target>"
@@ -195,7 +196,7 @@ SKILLS_CLI_VERSION="1.5.23"   # 正の定義箇所。更新手順は付録を参
 
 skill_args=()
 for s in create-commit create-pr create-issue implement-issue implement-issue-tree \
-         implement-review implement-review-pr update-docs comment-code; do
+         implement-review implement-review-pr update-docs comment-code manage-worktrees dev-principles; do
   if [ -e ".agents/skills/${s}" ]; then
     echo "導入済みのためスキップ: ${s}"
   else
@@ -204,7 +205,7 @@ for s in create-commit create-pr create-issue implement-issue implement-issue-tr
 done
 
 if [ "${#skill_args[@]}" -eq 0 ]; then
-  echo "9 スキルとも導入済み"
+  echo "11 スキルとも導入済み"
 else
   npx --yes "skills@${SKILLS_CLI_VERSION}" add Fandhe-AI/agent-cli-skills "${skill_args[@]}" -a codex -a opencode -y || {
     echo "エラー: skills@${SKILLS_CLI_VERSION} の実行が失敗した（該当版の不存在・レジストリ障害等、原因は問わない）。未固定 npx へのフォールバックは行わない。原因を確認してから再実行する。" >&2
@@ -240,7 +241,7 @@ OpenCode・Claude Code・端末から実行している場合は、この節を�
 - 3)〜5) ガードに JSON を流す: force push は `deny force-push`（終了コード 2）、通常コミットは `allow`（0）、サブエージェントのマージは `deny`（2）
 - 6) AGENTS.md の管理区間の開始マーカー数が 1
 
-加えて、`.agents/skills/` に 9 スキルがあり、`skills-lock.json` が妥当な JSON であることを確認する
+加えて、`.agents/skills/` に 11 スキルがあり、`skills-lock.json` が妥当な JSON であることを確認する
 （`jq . skills-lock.json >/dev/null && echo OK`）。期待と異なる結果が 1 つでもあれば、
 原因（`jq` の有無・パス・配置漏れ・設定形式の取り違え）を特定して直すまで完了と報告しない。
 `opencode` が無く 1) 2) を実行できなかった場合は「未検証」と書く。
@@ -262,9 +263,9 @@ OpenCode・Claude Code・端末から実行している場合は、この節を�
 - Step 5 の各検証の結果（証拠として出力・終了コードを引用）。未実施のものは「未検証」と明記
 - 次の点を必ず明記する。
   - ガード本体・plugin・設定ファイルへの `edit` は deny される（main のエージェントにも効く）。これらを変えたいときは `update-opencode` か、人間が端末・エディタで行う
-  - ワークフロースキル 9 件は OpenCode 上の動作を、後続の計画（スキルのツール中立化）が終わるまで**保証しない**。導入しただけの状態である
+  - ワークフロースキル 11 件は OpenCode 上の動作を、後続の計画（スキルのツール中立化）が終わるまで**保証しない**。導入しただけの状態である
   - ガードは best-effort の攻撃面削減で、**承認境界ではない**。実強制はサーバー側の branch protection と人間によるマージ
-  - 9 スキルは `-a codex -a opencode` で入れたため `.claude/skills` には出ない。Claude Code の一覧にも出したい場合は
+  - 11 スキルは `-a codex -a opencode` で入れたため `.claude/skills` には出ない。Claude Code の一覧にも出したい場合は
     `init-claude` / `update-claude` の担当
   - Codex にも同じ体系を入れるなら `init-codex`（AGENTS.md の管理区間は共有され 1 つのまま）
   - 既存体系の差分を後から充実させるなら `update-opencode`
