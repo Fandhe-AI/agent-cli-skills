@@ -50,6 +50,7 @@ docs/rules/                           -- rule 名ごとの詳細（rules を予�
     github-actions.md                 -- GitHub Actions のキャッシュ方針
     tool-neutral-skills.md            -- 6 ツール中立のスキル本文規約
     context-budget.md                 -- context を増やさない予算規約（SKILL.md・CLAUDE.md・rules・MEMORY のサイズ）
+    worktree.md                       -- worktree 運用規約。worktree を作成・削除・棚卸しする前に必ず読む（`paths:` 付き。置き場は `_/worktrees/`、操作は `manage-worktrees`）
   skills/                             -- skills/ へのシンボリックリンク（一部実ディレクトリ）
     create-skill/                     -- リポジトリ管理スキル（実ディレクトリ、sample/ に SKILL 雛形）
     create-agent/                     -- リポジトリ管理スキル（実ディレクトリ、sample/ に Agent 雛形）
@@ -115,6 +116,8 @@ github-docs, anthropic-claude-code, anthropic-claude-code-extend, openai-codex, 
 
 ## Conventions
 
+- 開発原則: 設計・実装・レビュー・デバッグで判断に迷ったら、`dev-principles` の索引から場面に合う原則を選び、`references/<群>.md` の該当節だけを読む（本書と rules の規約が優先）
+
 ### Conventional Commits
 
 全スキルで `type(scope): subject` 形式を徹底。
@@ -154,22 +157,9 @@ description: <one-line description>
 ---
 ```
 
-## Adding a New Skill
+## Adding a New Skill / Agent
 
-1. `create-skill` スキルを呼び出す（scaffold・symlink・update-docs まで自動化）。
-   または手動で行う場合:
-   1. `skills/<name>/SKILL.md` を作成（frontmatter + 手順）
-   2. `.claude/skills/<name>` にシンボリックリンクを作成:
-      `ln -s ../../skills/<name> .claude/skills/<name>`
-   3. `update-docs` スキルで CLAUDE.md のスキル一覧・構成を更新
-
-## Adding a New Agent
-
-1. `create-agent` スキルを呼び出す（dotclaude-via-temp 準拠で scaffold）。
-   または手動で行う場合:
-   1. `_/dotclaude/agents/<category>/<name>.md` に frontmatter + 手順を作成
-   2. `mv` で `.claude/agents/<category>/<name>.md` に移動
-   3. `update-docs` スキルで CLAUDE.md の構造ツリーを更新
+手順は `docs/claude-md-details.md`（スキルは `create-skill`、Agent は `create-agent`）。
 
 ## Adding a New Repository
 
