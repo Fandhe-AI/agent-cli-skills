@@ -3,7 +3,7 @@
 # 使い方: worktree.sh create --slug S --purpose T [--issue R] [--branch B] [--base REF] [--tool N]
 #         worktree.sh list [--json]
 #         worktree.sh remove (--slug S | --path P) [--dry-run]
-# - 前提: git と jq が使える。bash 3.2 と 5 の両方で動く
+# - 前提: git と jq（remove は find も）が使える。bash 3.2 と 5 の両方で動く
 # - 終了コード: 0 成功 / 1 拒否・停止 / 2 使い方の誤り / 3 _/ が git に無視されていない（提案のみ・何も書かない）
 #   / 4 remove が保持した（安全ゲートに当たった。何も消さない）
 # 詳細: references/scripts.md
@@ -233,6 +233,7 @@ cmd_remove() {
   done
   if [[ -n "${slug}" && -n "${tpath}" ]]; then usage; fi
   if [[ -z "${slug}" && -z "${tpath}" ]]; then usage; fi
+  command -v find >/dev/null 2>&1 || die "find が無い"
 
   local root
   root="$(main_root)"

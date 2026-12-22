@@ -1,11 +1,11 @@
 // status に出ないまま git worktree remove が通って失われるものを、remove は保持し audit は safe にしないことを確かめる。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { BASHES, git, run } from './lib/sandbox.mjs'
-import { runAudit } from './lib/audit.mjs'
+import { ghlessBin, runAudit } from './lib/audit.mjs'
 import { addWt, trustRepo } from './lib/trust.mjs'
 
 const isRoot = process.getuid?.() === 0
@@ -87,6 +87,18 @@ for (const bash of BASHES) {
     assert.deepEqual([row.dirty, row.untracked, row.ignored, row.hidden, row.class], [0, false, false, false, 'safe'])
     assert.ok(!row.stderr.includes(`警告: ${w}`), row.stderr)
     assert.equal(run(bash, repo, ['remove', '--slug', 'a']).status, 0)
+  }))
+
+  test(`remove: find が無ければ保持ではなく exit 1 で止まる (${bash})`, () => withRepo((repo) => {
+    const w = addWt(repo, 'a')
+    const bin = ghlessBin(repo)
+    rmSync(join(bin, 'find'))
+    repo.env = { ...repo.env, PATH: bin }
+    const r = run(bash, repo, ['remove', '--slug', 'a'])
+    assert.equal(r.status, 1, r.stderr)
+    assert.match(r.stderr, /^エラー: find が無い/)
+    assert.ok(existsSync(w))
+    assert.equal(run(bash, repo, ['list']).status, 0)
   }))
 
   test(`remove: --path の末尾の / をいくつ付けても symlink を拒否する (${bash})`, () => withRepo((repo) => {
