@@ -18,6 +18,8 @@ worktree の作成・削除・棚卸しは `manage-worktrees` スキルで行う
 
 ## 削除
 
+この節は、エージェントや利用者が手で消すときの手順。`implement-issue-tree` など worktree を自分で作ったツールが、自分のスクリプトで検証ゲートを通して行う回収（merged 後の削除・Recover）は、そのツールに任せる。
+
 - 消す前に audit で棚卸しする。safe だけを、remove の dry-run → 明示の承認 → run の順で進める。
 - wip・open-pr・review・不明（`?`）は保持し、事実を示して利用者に委ねる。
 - `implement-issue-tree` の状態ファイル（`_/issue-trees/*.json`）に載る worktree は消さない。
@@ -25,7 +27,7 @@ worktree の作成・削除・棚卸しは `manage-worktrees` スキルで行う
 
 ## 禁止
 
-次は提案も実行もしない。
+手で行う操作（エージェントが自分で実行するコマンドと、利用者への提案）では、次は提案も実行もしない。例外は、worktree を作ったツールのスクリプトが、自分の検証ゲートの中で実行する場合だけ。そのツールの代わりに同じコマンドを手で実行して、ゲートを迂回しない。
 
 - `git worktree remove --force`・`rm -rf`・`git clean`・`git worktree unlock`
 - 全体の `git worktree prune`・ブランチの強制削除（`git branch -D`）
