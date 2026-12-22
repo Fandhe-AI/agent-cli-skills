@@ -48,7 +48,7 @@ export function fakeGh(repo) {
 export function ghlessBin(repo) {
   const f = fakeGh(repo)
   const dir = join(f.dir, 'nogh'); mkdirSync(dir, { recursive: true })
-  for (const c of ['git', 'jq', 'du', 'stat', 'date', 'mktemp', 'tr', 'dirname', 'head', 'rm', 'cat', 'bash', 'sh', 'env']) {
+  for (const c of ['git', 'jq', 'du', 'find', 'stat', 'date', 'mktemp', 'tr', 'dirname', 'head', 'rm', 'cat', 'bash', 'sh', 'env']) {
     const p = which(c)
     if (p && !existsSync(join(dir, c))) symlinkSync(p, join(dir, c))
   }
