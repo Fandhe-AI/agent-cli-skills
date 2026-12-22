@@ -1,7 +1,7 @@
 // worktree.sh list の突き合わせ。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { writeFileSync, rmSync, mkdirSync, readdirSync } from 'node:fs'
+import { writeFileSync, rmSync, mkdirSync, readdirSync, chmodSync } from 'node:fs'
 import { join } from 'node:path'
 import { BASHES, makeRepo, run, git } from './lib/sandbox.mjs'
 
@@ -58,6 +58,20 @@ for (const bash of BASHES) {
       assert.match(by.lk.flags, /locked/)
       assert.equal(by.det.branch, '(detached)')
     } finally { repo.cleanup() }
+  })
+
+  for (const mode of [0o600, 0o300]) test(`list: .meta を読めない（mode ${mode.toString(8)}）なら、0 件に見せず exit 1 (${bash})`, { skip: process.getuid?.() === 0 }, () => {
+    const repo = makeRepo()
+    const d = join(repo.root, '_/worktrees/.meta')
+    try {
+      assert.equal(run(bash, repo, ['create', '--slug', 'm1', '--purpose', 'p']).status, 0)
+      writeFileSync(join(d, 'orph.json'), '{}')
+      chmodSync(d, mode)
+      const r = run(bash, repo, ['list', '--json'])
+      assert.equal(r.status, 1, r.stderr + r.stdout)
+      assert.equal(r.stdout, '')
+      assert.match(r.stderr, /^エラー: .*\.meta/m)
+    } finally { chmodSync(d, 0o755); repo.cleanup() }
   })
 
   test(`list: 何も作らない・.meta が無くても動く (${bash})`, () => {

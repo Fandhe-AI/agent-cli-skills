@@ -1,7 +1,7 @@
 // audit.sh の収集・不明値・読み取り専用・fetch・出力形式を確かめる。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { writeFileSync, rmSync, mkdirSync, readFileSync, utimesSync, statSync, renameSync, symlinkSync } from 'node:fs'
+import { writeFileSync, rmSync, mkdirSync, readFileSync, utimesSync, statSync, renameSync, symlinkSync, chmodSync } from 'node:fs'
 import { join } from 'node:path'
 import { BASHES, makeRepo, run, git } from './lib/sandbox.mjs'
 import { runAudit, snapshot } from './lib/audit.mjs'
@@ -163,6 +163,18 @@ for (const bash of BASHES) {
       const line = t.stdout.split('\n').find((s) => s.startsWith(g))
       assert.ok(line.split('\t').includes('?'))
     } finally { repo.cleanup() }
+  })
+
+  test(`meta: .meta を検索できなければ no にせず不明にする (${bash})`, { skip: process.getuid?.() === 0 }, () => {
+    const repo = repoWithFiles()
+    const d = join(repo.root, '_/worktrees/.meta')
+    try {
+      assert.equal(run(bash, repo, ['create', '--slug', 'm1', '--purpose', 'p']).status, 0)
+      chmodSync(d, 0o600)
+      const r = runAudit(bash, repo, ['--json', '--no-gh'])
+      assert.equal(byPath(rowsOf(r))[join(repo.root, '_/worktrees/m1')].meta, null)
+      assert.match(r.stderr, /^警告: .*メタ情報/m)
+    } finally { chmodSync(d, 0o755); repo.cleanup() }
   })
 
   test(`meta: 壊れた JSON と path 不一致は invalid (${bash})`, () => {

@@ -217,7 +217,8 @@ audit_one() {
   if [[ "${p}" == "${d_wt}/"* && "${p#"${d_wt}/"}" != */* ]]; then
     loc="_/worktrees"; slug="${p#"${d_wt}/"}"
     local mp="${d_meta}/${slug}.json" mpath
-    if [[ -e "${mp}" || -L "${mp}" ]]; then
+    if [[ -d "${d_meta}" && ! -x "${d_meta}" ]]; then meta="?"; warn "${p}" "メタ情報"
+    elif [[ -e "${mp}" || -L "${mp}" ]]; then
       if mpath="$(jq -r 'select(type=="object") | (.path // "" | tostring)' "${mp}" 2>/dev/null)" && [[ "${mpath}" == "${p}" ]]; then meta=yes; else meta=invalid; fi
     fi
   elif [[ "${p}" == "${d_cl}/"* && "${p#"${d_cl}/"}" != */* ]]; then
@@ -347,7 +348,7 @@ if [[ "${json}" -eq 1 ]]; then
     split("\n") | map(select(length > 0) | split("\t")) | map({
       path: .[0], location: .[1], branch: .[2], head: (.[3] | s), sizeKB: (.[4] | n), lastActivity: (.[5] | s),
       ageDays: (.[6] | n), headCommitted: (.[7] | s), dirty: (.[8] | n), untracked: (.[9] | b), ignored: (.[10] | b),
-      locked: (.[11] | b), prunable: (.[12] | b), meta: .[13], slug: .[14], remote: (.[15] | s), merged: (.[16] | s), pr: (.[17] | s), class: .[18], hidden: (.[19] | b) })'
+      locked: (.[11] | b), prunable: (.[12] | b), meta: (.[13] | s), slug: .[14], remote: (.[15] | s), merged: (.[16] | s), pr: (.[17] | s), class: .[18], hidden: (.[19] | b) })'
 else
   printf '%s\n%s' "${HEADER}" "${ROWS}"
 fi
