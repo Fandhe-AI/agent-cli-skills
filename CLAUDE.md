@@ -50,6 +50,7 @@ docs/rules/                           -- rule 名ごとの詳細（rules を予�
     github-actions.md                 -- GitHub Actions のキャッシュ方針
     tool-neutral-skills.md            -- 6 ツール中立のスキル本文規約
     context-budget.md                 -- context を増やさない予算規約（SKILL.md・CLAUDE.md・rules・MEMORY のサイズ）
+    worktree.md                       -- worktree 運用規約。worktree を作成・削除・棚卸しする前に必ず読む（`paths:` 付き。置き場は `_/worktrees/`、操作は `manage-worktrees`）
   skills/                             -- skills/ へのシンボリックリンク（一部実ディレクトリ）
     create-skill/                     -- リポジトリ管理スキル（実ディレクトリ、sample/ に SKILL 雛形）
     create-agent/                     -- リポジトリ管理スキル（実ディレクトリ、sample/ に Agent 雛形）
@@ -114,6 +115,8 @@ org を横断して影響する操作（同期 PR・main の赤の棚卸しな�
 github-docs, anthropic-claude-code, anthropic-claude-code-extend, openai-codex, hermes-agent, google-gemini-cli, meta-muse-code, opencode-usage, opencode-build
 
 ## Conventions
+
+- 開発原則: 設計・実装・レビュー・デバッグで判断に迷ったら、`dev-principles` の索引から場面に合う原則を選び、`references/<群>.md` の該当節だけを読む（本書と rules の規約が優先）
 
 ### Conventional Commits
 
