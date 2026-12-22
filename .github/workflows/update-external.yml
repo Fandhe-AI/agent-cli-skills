@@ -14,8 +14,7 @@
 # - `latest` は上流の `.github/workflows/move-latest-tag.yml` が main への push ごとに
 #   付け替える。呼び出し側での参照更新は発生しない
 # - タグが古いコミットへ据え置かれる（= mover の故障）と全下流が静かに古い実装で動き
-#   続けるため、本リポの日次乖離検知（`update-external-drift.yml` の軸 2）が
-#   `latest` と上流 main の一致を毎日実測する
+#   続ける。この乖離の検知は Fandhe-AI/agent-org-ops で行う
 # - 入力契約: 移行時点の `.github/workflows/update-external.yml` を contents API で取得し
 #   `on.workflow_call` を確認。inputs 11 件（target / runner-json / base-branch /
 #   enable-submodule / enable-skills / submodule-auto-merge{,-allowlist} /

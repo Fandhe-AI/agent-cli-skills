@@ -1,6 +1,6 @@
 # SYNC-CI-ABSENT 5 リポへの update-external.yml 導入
 
-`.github/workflows/update-external-drift.yml`（乖離検知）の軸 3 が「`.agents/skills` と
+乖離検知の軸 3 が「`.agents/skills` と
 `skills-lock.json` を vendor 済みだが `update-external.yml` を持たない」リポジトリを
 5 件（分類 `SYNC-CI-ABSENT`）検出していた。イシュー #342 の成果物として、採用した導入案
 （A / B / C の評価）と 5 リポへの導入手順・実測結果を記録する。
@@ -9,6 +9,10 @@
 （イシュー #256）は本ドキュメントの対象外。実際の導入実行では **5 リポすべて**の初回 run が
 `Update agent skills` まで success しており、この事象の再燃は観測していない
 （「実施記録」節を参照）。
+
+> **2026-12-22 追記**: 乖離の検知は非公開の Fandhe-AI/agent-org-ops で行う。検知の workflow・スクリプト・テストと、
+> 定期実行の生存（軸 5）の判定仕様・復旧手順の文書は同リポジトリへ移し、本リポジトリからは削除した。
+> 本書の「乖離検知」「軸 N」は移設先の検知を指し、実行結果の記録は移設前のものである。
 
 > **2026-12-12 追記**: 本書は 2026-08-18 時点の導入記録である。`Fandhe-AI/actions` の参照は現在 `@latest` で、
 > 例外はない（オーナー決定 2026-12-11。Fandhe-AI 組織の内部は信用し @latest で参照する）。そのため、
@@ -31,7 +35,7 @@
 
 **採用: 案 A — 5 件とも通常の wrapper（日次 schedule + workflow_dispatch）を導入する。**
 
-- **却下 B**（低活動リポは `workflow_dispatch` のみ）: `docs/update-external-schedule.md`
+- **却下 B**（低活動リポは `workflow_dispatch` のみ）: 乖離検知（agent-org-ops）
   の軸 5 判定仕様は「`on:` に `schedule` を持つ」リポのみを対象とし、`workflow_dispatch`
   のみの wrapper を明示的に対象外としている。案 B は「同期が死んでいても検知されない」
   状態を作り、本イシューが解こうとしている無告知停止をむしろ悪化させる。
@@ -40,7 +44,7 @@
   恒久対策として不採用と決定済み。加えて `actions: write` を持つ PAT が新たに必要で、
   資格情報の境界を広げる。#304 の決定を本イシューで覆さない。
 - 案 A の残リスク（低活動 3 リポで schedule が自動無効化され得る）は、#304 が採用した
-  「軸 5 で検知 → `docs/update-external-schedule.md` の復旧手順で人手再有効化」で担保する。
+  「軸 5 で検知 → agent-org-ops の復旧手順で人手再有効化」で担保する。
 
 この評価結果はイシュー #342 へコメントとして記録済み（2026-08-18）。
 
@@ -171,7 +175,7 @@ jobs:
 
 - `python3 -c "import yaml,sys; yaml.safe_load(open(sys.argv[1], encoding='utf-8'))"` →
   パース成功。
-- `.github/scripts/check_update_external_drift.py` の `classify_workflow` に上記
+- 乖離検知スクリプト（現在は agent-org-ops）の `classify_workflow` に上記
   テンプレート（`<SHA>` を実測 SHA へ置換したもの）を通した結果:
 
   ```text
@@ -227,7 +231,7 @@ jobs:
    抜き出したファイルには「テンプレートの機械検証」節が含まれないため、スナップショットの
    SHA を誤って書き換える経路が構造的に無い。置換後は
    `grep -nE '<SHA>|<YYYY-MM-DD>' wrapper.yml` が 0 件であることを確認する。
-5. 置換後の内容を `.github/scripts/check_update_external_drift.py` の `classify_workflow`
+5. 置換後の内容を agent-org-ops の乖離検知スクリプトの `classify_workflow`
    に通し、`kind == 'WRAPPER'` かつ `pin == "${SHA}"` かつ `has_schedule == True` を、
    置換漏れがないことの機械的な確認として実行してから PUT / コミットへ進む。
 
@@ -384,7 +388,7 @@ run [32088779994](https://github.com/Fandhe-AI/agent-cli-skills/actions/runs/320
 |---|---|---|
 | 同期 PR が下流の lint（`private-repo-01` の editorconfig / lychee、`private-repo-03` の markdownlint）で赤になる | 同期 PR がマージできない | 受入条件は「PR が作成されること」。事象を記録し後続イシューを起票する |
 | `private-repo-01` で外部 App の required check が起動しない | 導入 PR が恒久的にマージ不能 | ruleset を緩めず、状況をイシューへ記録して停止・エスカレーションする |
-| 低活動 3 リポで schedule が自動無効化される | 同期が止まる | 軸 5 が検知 → `docs/update-external-schedule.md` の復旧手順。導入直後は猶予判定で偽陽性なし |
+| 低活動 3 リポで schedule が自動無効化される | 同期が止まる | 軸 5 が検知 → agent-org-ops の復旧手順。導入直後は猶予判定で偽陽性なし |
 | `private-repo-04` の submodule ジョブ失敗 | 日次 run が赤 → 将来 SCHEDULE-FAILING | **解消済み（対処不要）**。同リポは `enable-submodule: false` を明示して導入したため submodule ジョブは常に `skipped` になり、失敗経路自体が無い（実測: 初回 run・`target=all` run とも `Update submodule references = skipped`）。将来 `enable-submodule` を有効化する別イシューを立てる際に、このリスクを再評価する |
 | 導入直後に `PIN-STALE` として再登場 | レポート件数は `SYNC-CI-ABSENT` 単独では減らない | 判定ゲートは `SYNC-CI-ABSENT == 0` のみ。**解消済み**: 参照を `@latest` へ統一したため pin の鮮度という概念自体が無くなった（2026-08-18） |
 
@@ -404,10 +408,10 @@ run [32088779994](https://github.com/Fandhe-AI/agent-cli-skills/actions/runs/320
 
 - イシュー #342 — 本ドキュメントの元イシュー
 - イシュー #256 — `.claude/skills` 実ディレクトリでの checkout 失敗
-- イシュー #304 — `docs/update-external-schedule.md`（軸 5・復旧手順）
+- イシュー #304 — 軸 5・復旧手順（文書は agent-org-ops）
 - イシュー #341 — 乖離検知レポート issue
 - イシュー #343 — pin 自動追従（取り下げ。`@latest` へ移行）
 - イシュー #344 — `SYNC-CI-ABSENT` 判定文言の陳腐化修正
 - `.claude/rules/ruleset-policy.md` — ブランチ ruleset 方針
 - `.claude/rules/debugging.md` — 根本原因デバッグ規約
-- `.github/scripts/check_update_external_drift.py` — 判定ロジック本体
+- Fandhe-AI/agent-org-ops — 乖離検知の判定ロジック本体
