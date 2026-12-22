@@ -7,7 +7,6 @@ paths:
   - "skills-lock.json"
   - ".github/workflows/update-external*.yml"
   - ".github/scripts/check-skill-structure.sh"
-  - "docs/rules/skill-vendoring-layout/**"
 applies_to: downstream リポジトリの構成を触る全作業
 ---
 
@@ -39,7 +38,7 @@ downstream リポジトリにおけるスキルの配置（`.claude/skills/<name
 `.claude/skills` 自体は全 32 リポで実ディレクトリ。配下エントリは全て symlink が 14 リポ・混在が 16 リポ・全て
 実ディレクトリが 2 リポで、混在は特定リポの事故ではなくフリート全体で常態である。個別更新（`npx skills update
 <name> --project`）したスキルだけ配置が変わるが、その状態を正として受け入れる（revert しない）。
-リポジトリ名つきの表と経緯は `docs/rules/skill-vendoring-layout/fleet-measurement.md`。
+リポジトリ名つきの表と経緯は Fandhe-AI/agent-org-ops の `docs/rules/skill-vendoring-layout/fleet-measurement.md` にある。
 
 ## How to apply
 

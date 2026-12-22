@@ -35,8 +35,9 @@ Fandhe-AI 配下リポジトリへの一括適用、required check 名の変更�
 測定日 2026-08-17 に 5 リポジトリを測り、いずれも既定ブランチの head に `push` イベントの run が
 0 件（`push_total == 0`）で補償策不成立だった。5 リポとも `autoMerge: true` は非推奨で、使う場合は
 `skills/implement-issue-tree/references/automerge-design/base-ci-probe-verdict.md` の「不成立時の扱い（3 択・順に推奨）」の 3. を必須とする。記録はスナップ
-ショットであり、`autoMerge` 運用を開始・再開するたびに再測する。測定手順・注記・リポジトリごとの
-判定表は `docs/rules/ruleset-policy/compensation-measurements.md`。
+ショットであり、`autoMerge` 運用を開始・再開するたびに再測する。測定手順・注記は
+`docs/rules/ruleset-policy/compensation-measurements.md`。
+リポジトリごとの判定表は Fandhe-AI/agent-org-ops にある。
 
 ## strict 以外の必須構成（自動マージ opt-in 時）
 
