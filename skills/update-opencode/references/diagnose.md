@@ -85,6 +85,7 @@ done
 
 ## worktree.directory の補足
 
+- Step 3 で `ignore-underscore.md` の「`_/` の無視の診断」を実行し、`propose:` なら Step 4 のギャップ一覧に含める。
 - プロジェクトの設定は、グローバル設定の `worktree.directory` より優先される。他ソースに値があれば、承認の前に「プロジェクトの設定で上書きされる」と伝える。
 - `_/` が無視されていない（診断が `propose:`）と、worktree が未追跡として見える。`.gitignore` への `_/` の追記を**提案するだけ**にし、勝手には書かない。
 - 相対パスの基準は cwd ではなく、プロジェクトの canonical checkout（リポジトリのルート・サブディレクトリ・リンク worktree のどこから作っても `<main>/_/worktrees/<name>` になる）。

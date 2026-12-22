@@ -34,7 +34,7 @@ for (const skill of SKILLS) {
         found += 1;
         assert.deepEqual(l.replace(/\\\n/g, ' ').trim().split(/\s+/), EXPECTED, `${skill}/${f}`);
       }
-      assert.ok(!/9 ?(件|スキル)/.test(text), `${skill}/${f} に古い件数が残る`);
+      assert.ok(!/(?<![0-9])9 ?(件|スキル)/.test(text), `${skill}/${f} に古い件数が残る`);
     }
     assert.ok(found > 0, `${skill} に一覧が無い`);
   });
