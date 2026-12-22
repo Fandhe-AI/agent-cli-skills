@@ -391,7 +391,6 @@ cmd_remove() {
   local meta_removed="none"
   if [[ "${meta}" != none ]]; then
     if jq -e --arg p "${path}" 'type=="object" and .path == $p' "${meta}" >/dev/null 2>&1; then
-      # && の左に置くと set -e が効かず、削除の失敗が成功に見える。
       rm -f -- "${meta}" || die "worktree は削除済み（${path}）だがメタ情報が残った（${meta}）。権限などの原因を直し、このファイルを手で削除する（残ると同じ slug の create が拒否される）"
       meta_removed="${meta}"
     else
