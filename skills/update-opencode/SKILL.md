@@ -2,7 +2,7 @@
 name: update-opencode
 description: >
   既存の OpenCode 体系を診断し差分を承認後に追補。「opencode 体系アップデート」「.opencode 充実させて」「opencode.jsonc 更新して」で使用。
-  対象は opencode.jsonc の deny 規則・plugin ガード・.opencode/agents・AGENTS.md 管理区間・スキル 9 件。
+  対象は opencode.jsonc の deny 規則・plugin ガード・.opencode/agents・AGENTS.md 管理区間・スキル 11 件。
   新規は init-opencode、Codex は update-codex、Claude Code は update-claude。利用者の規則・agent は消さない。
 model: opus
 user-invocable: true
@@ -18,7 +18,7 @@ argument-hint: "<対象リポジトリのパス（省略時はカレントディ
 - 設定ファイル（`permissions` / `policies` の deny 規則。補助の宣言層）
 - ガード（`.opencode/hooks/agent-guard.sh` と `.opencode/plugins/agent-guard/index.js`。主判定）
 - `.opencode/agents/*.md`（標準サブエージェント。researcher / implementer / reviewer）
-- ワークフロースキル 9 件（`.agents/skills/` と `skills-lock.json`）
+- ワークフロースキル 11 件（`.agents/skills/` と `skills-lock.json`）
 
 利用者が足した規則・agent・設定は消さない。OpenCode の設定も `.opencode/agents`・`.opencode/plugins`・`.opencode/hooks` も無いリポジトリでは `init-opencode` を使う。
 Codex は `update-codex`、Claude Code は `update-claude` の担当で、既存の `.claude/` があってもエラーにしない（併用できる）。
@@ -97,7 +97,7 @@ head -20 skills-lock.json 2>/dev/null || true
 
 次のコマンドはどれも何も書かない。
 
-診断コマンド (a)〜(e)（AGENTS.md の管理区間・設定・ガードと plugin・agents・9 スキルの導入状況を、assets との `--check` と `cmp` で調べる）は、`references/diagnose.md` の「Step 3 の診断コマンド」を読んで実行する。結果語彙の表は同ファイルの「Step 3 の結果語彙」。要点は次のとおり。
+診断コマンド (a)〜(e)（AGENTS.md の管理区間・設定・ガードと plugin・agents・11 スキルの導入状況を、assets との `--check` と `cmp` で調べる）は、`references/diagnose.md` の「Step 3 の診断コマンド」を読んで実行する。結果語彙の表は同ファイルの「Step 3 の結果語彙」。要点は次のとおり。
 
 - (a) `created` / `appended` / `replaced` は追補が必要、`unchanged` は最新。(b) `created` / `merged`（0）は不足の追補（(b') は scope を worktree にした同じ診断）（`merged` は各配列の末尾へ足す）、`unchanged`（0）は追加なし。`--check` は書かない
 - (a) の `error-*` はファイルが変わっておらず、原因を報告してこの項目を対象外にする。(b) の `needs-manual`（3）は自動では書かない（Step 5-2）。(b) の `error-*`（1）/ `error-usage`（2）は中止して報告する
@@ -126,8 +126,8 @@ head -20 skills-lock.json 2>/dev/null || true
 - 設定の追加は `opencode-config-merge.mjs` だけで行い、手で編集しない
 - **edit の deny が加わる**: 配る deny 規則には、ガード本体・plugin・設定ファイルへの `edit` の deny が含まれる。追加後は main のエージェントも、write・edit・patch のツールでこれらを書き換えられなくなる（このスキルのシェルコマンドは対象外）。承認前に利用者へ伝える（対象パスは `references/guard-gaps.md` の「承認前に伝える edit の deny の対象」）
 - ガードは best-effort の攻撃面削減で、承認境界ではない（注意事項参照）
-- 9 スキルは `.claude/skills` には出ない（Claude Code 側は `update-claude` の担当）
-- OpenCode の組み込みスキル ID（`opencode`・`report`・`browser`）と同名のスキルは警告なしで上書きされる。9 スキルは該当しない
+- 11 スキルは `.claude/skills` には出ない（Claude Code 側は `update-claude` の担当）
+- OpenCode の組み込みスキル ID（`opencode`・`report`・`browser`）と同名のスキルは警告なしで上書きされる。11 スキルは該当しない
 
 差分の提示には `diff -u "<assets の該当ファイル>" "<target の該当ファイル>"` を使う。出力に秘密が含まれていないかを確認してから見せる。
 
@@ -177,7 +177,7 @@ echo "exit=$?"
 
 - plugin は `import.meta.url` から `../../hooks/agent-guard.sh` を解決するため、相対配置を崩さない
 - 差し替えは `diff -u` を見せて承認された名前だけを `approved_replace` に入れる。承認がなければ配列は空のままで、ガード・plugin のどちらにも触れない（`chmod +x` もガードを配置したときだけ走る）
-- `approved_add`・`approved_replace`・`approved_agents` と 5-4 の `approved_skills` は、Step 4 で承認された項目の名前だけをエージェントが埋める。配列に無いものは、不在・未導入でも追加しない。既知の名前（ガード・plugin の `guard` / `plugin`、標準 3 agent、標準 9 スキル）に無い名前は警告して処理しない
+- `approved_add`・`approved_replace`・`approved_agents` と 5-4 の `approved_skills` は、Step 4 で承認された項目の名前だけをエージェントが埋める。配列に無いものは、不在・未導入でも追加しない。既知の名前（ガード・plugin の `guard` / `plugin`、標準 3 agent、標準 11 スキル）に無い名前は警告して処理しない
 - 既存の同名 agent は上書きしない。差分は提示するだけで、取り込むかは利用者が決める。利用者が作った別名の agent には触れない
 - `ask` は使わない（`--auto` 下で自動承認されるため、deny だけを使う）
 - 秘密情報（トークン・パスワード）をどのファイルにも書かない
@@ -195,13 +195,13 @@ SKILLS_CLI_VERSION="1.5.23"   # 正の定義箇所。更新手順は付録を参
 # Step 4 で承認された未導入スキル名だけを入れる（承認結果からエージェントが埋める。
 # 例: create-commit だけ承認したなら (create-commit)。全件を並べない・承認なしなら空にする）
 approved_skills=(create-commit)
-known_skills=" create-commit create-pr create-issue implement-issue implement-issue-tree implement-review implement-review-pr update-docs comment-code "
+known_skills=" create-commit create-pr create-issue implement-issue implement-issue-tree implement-review implement-review-pr update-docs comment-code manage-worktrees dev-principles "
 
 skill_args=()
 for s in "${approved_skills[@]}"; do
   case "${known_skills}" in
     *" ${s} "*) ;;
-    *) echo "警告: 標準 9 スキルに無い名前のため処理しない: ${s}" >&2; continue ;;
+    *) echo "警告: 標準 11 スキルに無い名前のため処理しない: ${s}" >&2; continue ;;
   esac
   if [ -e ".agents/skills/${s}" ]; then
     echo "導入済みのためスキップ: ${s}"
@@ -243,7 +243,7 @@ OpenCode・Claude Code・端末から実行している場合は、この節を�
 - `検証不能` は「同一」ではなく未検証で、出力の形・`<config>` のパスを直して再実行する。`debug config` は全文を表示・保存しない
 
 加えて、追加を承認したスキルが `.agents/skills/` にあり、`skills-lock.json` が妥当な JSON であること（`jq . skills-lock.json >/dev/null && echo OK`）を確認する。
-標準 3 agent・9 スキルの全件存在は要求しない。承認されなかった項目は検証の対象外として「見送り」と書き、失敗として扱わない（未承認の項目を入れて埋めない）。`opencode` が無く 1) 2) 7) を実行できなかった場合は「未検証」と書く。`検証不能` と出た項目も未検証として扱い、合格と書かない。
+標準 3 agent・11 スキルの全件存在は要求しない。承認されなかった項目は検証の対象外として「見送り」と書き、失敗として扱わない（未承認の項目を入れて埋めない）。`opencode` が無く 1) 2) 7) を実行できなかった場合は「未検証」と書く。`検証不能` と出た項目も未検証として扱い、合格と書かない。
 
 3)〜5) は plugin を介さずガードを直接検査するもので、plugin が実セッションで呼ばれることの証明ではない。実セッションでの確認を案内する場合は、**対象リポジトリでは危険なコマンドを実行させない**。実リモートから切り離した使い捨てリポジトリだけで行い（手順は `references/verification.md` の「実セッションでの確認」）、使い捨てを用意できないときは「未検証」と報告する。`rm -rf` は案内しない。
 
@@ -256,7 +256,7 @@ OpenCode・Claude Code・端末から実行している場合は、この節を�
 - 次の点を明記する。
   - 追加した deny 規則は各配列の末尾にあり、最後に一致した規則が勝つため、利用者の allow より優先される
   - ガード本体・plugin・設定ファイルへの `edit` は deny される（main のエージェントにも効く）。変えたいときは人間が端末・エディタで行う
-  - ワークフロースキル 9 件は OpenCode 上の動作を後続の計画（スキルのツール中立化）が終わるまで**保証しない**
+  - ワークフロースキル 11 件は OpenCode 上の動作を後続の計画（スキルのツール中立化）が終わるまで**保証しない**
   - ガードは best-effort の攻撃面削減で、**承認境界ではない**。実強制はサーバー側の branch protection と人間によるマージ
   - Codex にも同じ体系を入れるなら `init-codex` / `update-codex`（AGENTS.md の管理区間は共有され 1 つのまま）
 
@@ -310,6 +310,7 @@ OpenCode・Claude Code・端末から実行している場合は、この節を�
 | 場面 | 読むファイル |
 |------|-------------|
 | Step 2 の `debug config` の読み方、Step 3 の診断コマンドと結果語彙 | `references/diagnose.md` |
+| Step 3 の `_/` の無視の診断 | `references/ignore-underscore.md` |
 | Step 5-1・5-2 の結果語彙と終了コードの表 | `references/apply-results.md` |
 | Step 5-3 のガード・plugin・agents の配置コマンド | `references/apply-place.md` |
 | Step 5 の更新前の控え、Step 6 の検証コマンド・期待値、実セッションでの確認 | `references/verification.md` |

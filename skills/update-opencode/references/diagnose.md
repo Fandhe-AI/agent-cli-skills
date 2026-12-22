@@ -40,8 +40,7 @@ echo "exit=$?"
 # グローバル設定など他ソースの worktree.directory の有無（パスと有無だけ。値・全文は出さない）
 opencode debug config --standalone \
   | jq -er '.[] | select((.info | type) == "object") | "\(.path) worktree.directory=\(if .info.worktree.directory != null then "あり" else "なし" end)"'
-# `_/` が無視されているか（終了コード 0 なら無視済み）
-git -C "<target>" check-ignore -q _/worktrees/probe; echo "ignored=$?"
+# `_/` の無視は ignore-underscore.md の「`_/` の無視の診断」で確かめる
 
 # (c) ガードと plugin（assets との一致）
 cmp -s "${ASSETS}/hooks/agent-guard.sh" .opencode/hooks/agent-guard.sh \
@@ -57,9 +56,9 @@ for a in researcher implementer reviewer; do
   else echo "agent 差分あり: ${a}"; fi
 done
 
-# (e) 9 スキルの導入状況
+# (e) 11 スキルの導入状況
 for s in create-commit create-pr create-issue implement-issue implement-issue-tree \
-         implement-review implement-review-pr update-docs comment-code; do
+         implement-review implement-review-pr update-docs comment-code manage-worktrees dev-principles; do
   [ -e ".agents/skills/${s}" ] && echo "導入済み: ${s}" || echo "未導入: ${s}"
 done
 ```
@@ -87,5 +86,5 @@ done
 ## worktree.directory の補足
 
 - プロジェクトの設定は、グローバル設定の `worktree.directory` より優先される。他ソースに値があれば、承認の前に「プロジェクトの設定で上書きされる」と伝える。
-- `_/` が無視されていない（`ignored=1`）と、worktree が未追跡として見える。`.gitignore` か `.git/info/exclude` への `_/` の追記を**提案するだけ**にし、勝手には書かない。
+- `_/` が無視されていない（診断が `propose:`）と、worktree が未追跡として見える。`.gitignore` への `_/` の追記を**提案するだけ**にし、勝手には書かない。
 - 相対パスの基準は cwd ではなく、プロジェクトの canonical checkout（リポジトリのルート・サブディレクトリ・リンク worktree のどこから作っても `<main>/_/worktrees/<name>` になる）。

@@ -95,4 +95,4 @@ git ls-remote origin   # 実行前の sha を控える
 - `opencode debug agents --standalone` が終了コード 0 で、3 agent が見える
 - ガードが force push で deny、通常コミットで allow、サブエージェントのマージで deny を返す
 - AGENTS.md の管理区間の開始マーカー数が 1
-- `.agents/skills/` に 9 スキルがあり、`skills-lock.json` が妥当
+- `.agents/skills/` に 11 スキルがあり、`skills-lock.json` が妥当

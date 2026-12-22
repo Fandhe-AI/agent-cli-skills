@@ -135,4 +135,4 @@ echo "追記した: ${GI}（コミットはしない）"
 
 ## settings.json に入れないもの
 
-`WorktreeCreate` / `WorktreeRemove` の hook は settings.json の雛形に入れない。実測では `WorktreeRemove` が発火せず、hook を使うと `.worktreeinclude` のコピーも失われる。対話と Workflow での挙動は未検証。
+`WorktreeCreate` / `WorktreeRemove` の hook は settings.json の雛形に入れない。実測では `WorktreeRemove` は対話の終了時に Remove を選んだときだけ発火し、`-p`・Agent・Workflow では発火せず worktree が残る。hook を使うと `.worktreeinclude` のコピーも失われる。対話で Keep を選んだときと `cleanupPeriodDays` のスイープは未検証。

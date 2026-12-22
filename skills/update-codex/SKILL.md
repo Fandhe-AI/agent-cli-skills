@@ -1,7 +1,7 @@
 ---
 name: update-codex
 description: >
-  既存の Codex 体系（AGENTS.md 管理区間・.codex の hooks / rules / agents・スキル 9 件）を診断し承認後に追補。
+  既存の Codex 体系（AGENTS.md 管理区間・.codex の hooks / rules / agents・スキル 11 件）を診断し承認後に追補。
   「codex 体系アップデート」「.codex 充実させて」「Codex 整備して」で使用。利用者の hooks・agent は消さない。
   新規は init-codex、OpenCode は update-opencode、Claude Code は update-claude、ai-review 用 AGENTS.md は setup-repo-guards。
 model: opus
@@ -18,7 +18,7 @@ argument-hint: "<対象リポジトリのパス（省略時はカレントディ
 - `.codex/hooks.json`（自エントリだけを追加・更新し、利用者が足したエントリは順序を含めて変えない）
 - `.codex/hooks/*.sh` と `.codex/rules/agent-guard.rules`（`assets/` との差分）
 - `.codex/agents/*.toml`（無いものだけ追加候補）
-- ワークフロースキル 9 件の導入状況（`.agents/skills/`）
+- ワークフロースキル 11 件の導入状況（`.agents/skills/`）
 
 `.codex/` が無いリポジトリには（AGENTS.md の管理区間の有無に関わらず）`init-codex` を使う。OpenCode は `update-opencode`、
 Claude Code は `update-claude` の担当で、既存の `.claude/` があってもエラーにしない（併用できる）。
@@ -57,6 +57,8 @@ update-codex [対象リポジトリのパス]
 | Step 7 の検証コマンド・期待値・実セッション確認 | `references/verification-steps.md` |
 | ガードの残存ギャップを説明する・報告する | `references/guard-limits.md` |
 | `SKILLS_CLI_VERSION` を更新する | `references/skills-cli-pin.md` |
+| Step 2-3〜2-5 の診断コマンド | `references/diagnose.md` |
+| Step 2 で `_/` の無視を診断する・Step 4-5 で追記する | `references/ignore-underscore.md` |
 
 ## フロー
 
@@ -144,57 +146,11 @@ jq '[.hooks[]?[]?.hooks[]? | select(((.command // "") | tostring
 
 hooks.json が無いときはこの控えは 0 とする。
 
-#### 2-3. hooks スクリプトと rules
+#### 2-3〜2-5. hooks スクリプト・rules・agents・ワークフロースキル
 
-```bash
-for f in agent-guard.sh codex-pretooluse.sh codex-session-start.sh; do
-  if [ -f ".codex/hooks/${f}" ]; then
-    cmp -s "${ASSETS}/hooks/${f}" ".codex/hooks/${f}" && echo "同一: ${f}" || echo "差分あり: ${f}"
-  else
-    echo "なし: ${f}"
-  fi
-done
-if [ -f .codex/rules/agent-guard.rules ]; then
-  cmp -s "${ASSETS}/codex/rules/agent-guard.rules" .codex/rules/agent-guard.rules \
-    && echo "同一: agent-guard.rules" || echo "差分あり: agent-guard.rules"
-else
-  echo "なし: agent-guard.rules"
-fi
-```
+`references/diagnose.md` の 2-3〜2-5 を読んで実行する（読み取りだけ）。「差分あり」は `diff -u` を示して承認を取り、「なし」は追加候補にする。既存の同名 agent は上書きせず、標準 3 agent 以外には触れない。導入済みのスキルは入れ直さない。
 
-「差分あり」のファイルは、`diff -u .codex/hooks/<f> "${ASSETS}/hooks/<f>"` の結果を示す。
-利用者が手で変更している可能性があるため、差し替えは差分を提示して承認を取る（Step 3 で個別に確認する）。
-「なし」のファイルは追加候補。
-
-#### 2-4. agents
-
-```bash
-for a in researcher implementer reviewer; do
-  if [ -f ".codex/agents/${a}.toml" ]; then
-    cmp -s "${ASSETS}/codex/agents/${a}.toml" ".codex/agents/${a}.toml" \
-      && echo "同一: ${a}.toml" || echo "差分あり: ${a}.toml"
-  else
-    echo "なし: ${a}.toml"
-  fi
-done
-ls .codex/agents 2>/dev/null
-```
-
-- 無い標準 agent（`researcher.toml`・`implementer.toml`・`reviewer.toml`）だけを追加候補にする
-- 既存の同名ファイルは**差分を示すだけで上書きしない**。利用者が望んだ場合に限り、利用者自身が反映する
-- 上記 3 つ以外の agent ファイルは利用者のものとして触れない
-
-#### 2-5. ワークフロースキル 9 件
-
-```bash
-for s in create-commit create-pr create-issue implement-issue implement-issue-tree \
-         implement-review implement-review-pr update-docs comment-code; do
-  [ -e ".agents/skills/${s}" ] && echo "導入済み: ${s}" || echo "未導入: ${s}"
-done
-cat skills-lock.json 2>/dev/null | head -20 || true
-```
-
-未導入のものだけを追加候補にする。導入済みのスキルは入れ直さない。
+`_/` の無視は `references/ignore-underscore.md` の「`_/` の無視の診断」で確かめる（`propose:` ならギャップに加える）。
 
 #### 2-6. trust 状態（案内のみ）
 
@@ -214,6 +170,7 @@ trust の状態はこのスキルが読み書きせず、確認方法を案内�
 | rules | なし / 差分あり / 同一 | 追加、または差分提示のうえ差し替え。旧版（force push と `--no-verify` の forbidden だけ）からの差し替えでは、取り消せない操作・公開範囲や設定の変更（`gh project item-delete`・`gh project edit`・`gh api` の PUT / PATCH / DELETE）の prompt が加わる | 同上。非対話の Codex では、この prompt により `gh project edit`（PRIVATE や説明だけの変更を含む）と `gh api` の PUT / PATCH / DELETE も拒否される。差し替えは `agent-guard.rules` 全体で、利用者が足した規則は消える。利用者の規則は別名の `.rules` ファイルに置く（このスキルは `agent-guard.rules` だけを扱い、他の `.rules` は触れない） |
 | agents | 無いもの / 差分ありのもの | 無いものだけ追加。差分ありは提示のみ | なし（上書きしない） |
 | スキル | 未導入の一覧 | 未導入のものだけ `.agents/skills/` に追加 | なし（既存は触れない） |
+| `_/` の無視 | 診断の `ok:` / `propose:` | `propose:` なら `.gitignore` の末尾に `_/` の 1 行 | 既存の行は変えない |
 | trust | 案内のみ | Step 6 の操作を案内 | なし |
 
 ギャップ一覧には次も明記する。
@@ -288,13 +245,13 @@ SKILLS_CLI_VERSION="1.5.23"   # 正の定義箇所。更新手順は付録を参
 # Step 3 で承認された未導入スキル名だけを入れる（承認結果からエージェントが埋める。
 # 例: create-commit だけ承認したなら (create-commit)。全件を並べない・承認なしなら空にする）
 approved_skills=(create-commit)
-known_skills=" create-commit create-pr create-issue implement-issue implement-issue-tree implement-review implement-review-pr update-docs comment-code "
+known_skills=" create-commit create-pr create-issue implement-issue implement-issue-tree implement-review implement-review-pr update-docs comment-code manage-worktrees dev-principles "
 
 skill_args=()
 for s in "${approved_skills[@]}"; do
   case "${known_skills}" in
     *" ${s} "*) ;;
-    *) echo "警告: 標準 9 スキルに無い名前のため処理しない: ${s}" >&2; continue ;;
+    *) echo "警告: 標準 11 スキルに無い名前のため処理しない: ${s}" >&2; continue ;;
   esac
   if [ -e ".agents/skills/${s}" ]; then
     echo "導入済みのためスキップ: ${s}"
@@ -313,10 +270,14 @@ else
 fi
 ```
 
-- `approved_skills` は Step 3 で承認されたスキル名だけをエージェントが埋める。配列に無いものは未導入でも追加しない。標準 9 スキルに無い名前は警告して処理しない（経路 B の同名配列も同じ）
+- `approved_skills` は Step 3 で承認されたスキル名だけをエージェントが埋める。配列に無いものは未導入でも追加しない。標準 11 スキルに無い名前は警告して処理しない（経路 B の同名配列も同じ）
 - `-a codex -a opencode` は `.agents/skills/<name>` の実体だけを作り、既存の `.claude/skills/` には触れない。
   Claude Code 側は `init-claude` / `update-claude` の担当
 - `skills-lock.json` は（エントリが既に残っていれば変わらないことがあるが）更新される場合があり、各エントリに `skillPath` があることを確認する
+
+#### 4-5. `_/` を無視に追加する
+
+診断が `propose:` で承認されたときだけ、`references/ignore-underscore.md` の「`_/` の追記」で 1 行足す。承認が無い、または対話できない環境では書かずに提案を報告する。コミットはしない。
 
 ### Step 5: Codex のセッション内で実行している場合の書き込み経路
 
@@ -389,15 +350,15 @@ hook スクリプトや hooks.json を更新すると、更新した hook は再
 報告項目。
 
 - 診断で見つけたギャップと、承認・見送りの内訳
-- 作成・更新したファイル一覧（AGENTS.md の結果語彙・hooks.json の結果語彙・`.codex/` 配下・`skills-lock.json`）
+- 作成・更新したファイル一覧（AGENTS.md の結果語彙・hooks.json の結果語彙・`.codex/` 配下・`skills-lock.json`・`.gitignore`）
 - 追加したスキルと、導入済みで飛ばしたスキル
 - 上書きしなかったもの（差分を示しただけの agent・見送った差し替え）
 - Step 7 の各検証の結果（証拠として出力・終了コードを引用）。未実施のものは「未検証」と明記
 - trust が未完了であれば、hook はまだ効かないこと（rules だけが効く）と、Step 6 の操作
 - 次の点を必ず明記する。
-  - ワークフロースキル 9 件は Codex 上の動作を、後続の計画（スキルのツール中立化）が終わるまで**保証しない**
+  - ワークフロースキル 11 件は Codex 上の動作を、後続の計画（スキルのツール中立化）が終わるまで**保証しない**
   - ガードは best-effort の攻撃面削減で、**承認境界ではない**。実強制はサーバー側の branch protection と人間によるマージ
-  - 9 スキルは `-a codex -a opencode` で入れたため `.claude/skills` には出ない。Claude Code 側は `update-claude` の担当
+  - 11 スキルは `-a codex -a opencode` で入れたため `.claude/skills` には出ない。Claude Code 側は `update-claude` の担当
   - OpenCode 側の体系は `update-opencode`（AGENTS.md の管理区間は共有され 1 つのまま）
 
 ## 検証

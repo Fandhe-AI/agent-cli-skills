@@ -142,4 +142,4 @@ echo "追記した: ${GI}（コミットはしない）"
 
 ## settings.json に入れないもの
 
-`WorktreeCreate` / `WorktreeRemove` の hook は settings.json に追補しない。実測では `WorktreeRemove` が発火せず、hook を使うと `.worktreeinclude` のコピーも失われる。既存の settings.json は変えない。
+`WorktreeCreate` / `WorktreeRemove` の hook は settings.json に追補しない。実測では `WorktreeRemove` は対話の終了時に Remove を選んだときだけ発火し、`-p`・Agent・Workflow では発火せず worktree が残る。hook を使うと `.worktreeinclude` のコピーも失われる。既存の settings.json は変えない。

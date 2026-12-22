@@ -34,10 +34,10 @@ skills/                               -- スキル本体（各ディレクトリ
     references/                       -- rule-templates.md（Step 3-3 の雛形: context-budget.md の写し方と CLAUDE.md の Rules 表の行・code-comment-style.md・out-of-scope-tracking.md の雛形骨子）・worktree-setup.md（worktree.md の写し方・CLAUDE.md に入れる 2 行・`_/` の無視の診断と承認後の追記）
   init-codex/
     assets/                           -- hooks（agent-guard.sh 共通ガード・codex-pretooluse.sh・codex-session-start.sh）・codex（hooks.json・rules・agents）・scripts/agents-md-block.sh（AGENTS.md 管理区間）
-    references/                       -- 結果語彙の表・経路 B（退避と案内）・検証コマンド・ガードの限界・skills CLI の固定
+    references/                       -- 結果語彙の表・経路 B（退避と案内）・検証コマンド・ガードの限界・skills CLI の固定・ignore-underscore.md（`_/` の診断と承認後の追記）
   init-opencode/
     assets/                           -- opencode（plugins/agent-guard・opencode.jsonc・agents）・hooks/agent-guard.sh（共通ガード）・scripts/agents-md-block.sh（AGENTS.md 管理区間）
-    references/                       -- 配置の補足・結果語彙の表・検証コマンド・ガードの限界・skills CLI の固定
+    references/                       -- 配置の補足・結果語彙の表・検証コマンド・ガードの限界・skills CLI の固定・ignore-underscore.md（`_/` の診断）
   update-docs/
     scripts/                          -- select-target.sh（更新対象の選択。CLAUDE.md があれば claude、無く AGENTS.md があれば agents、同一ファイルは agents、どちらも無ければ none）、agents-section.sh（AGENTS.md の update-docs 専用区間だけを追記・差し替え。区間外はバイト不変・マーカー不整合と agents-md 区間との入れ子は書かず停止・32 KiB 超は警告）、tree-dest.sh（CLAUDE.md の構造ツリーの詳細を書く先の判定。CLAUDE.md に置き場所の宣言があればそれだけを使う declared〔危ない宣言は error-declared〕、無ければ docs/repo-structure/ があれば split〔両方あっても優先〕、docs/repo-structure-details.md だけなら details、無ければ claude。--base で変更のあったトップレベルのディレクトリごとの書く先〔対応するファイルが無ければ既存は skip・新規は ask〕・CLAUDE.md が 20000 バイト超で警告・読み取り専用。手順は references/tree-details.md）
   update-issue-tree/
@@ -47,8 +47,10 @@ skills/                               -- スキル本体（各ディレクトリ
     references/                       -- rules-update.md（Step 2-2・4-2 の詳細: context-budget.md の有無の診断と追加〔dotclaude-via-temp 経由でも最終配置先を確かめる〕・旧雛形〔過去に配った雛形と sha256 が一致〕の承認後の差し替え〔それ以外の既存は上書きせず中身も比べない〕・code-comment-style.md の旧版判定）、worktree-update.md（worktree.md・CLAUDE.md の 2 行・`_/` の診断と追補。settings.json の Worktree 系 hook は入れない）
   update-codex/
     assets/                           -- init-codex と同じ資産（hooks・codex・scripts/agents-md-block.sh）・scripts/codex-hooks-merge.sh（hooks.json のマージ）
+    references/                       -- init-codex と同じ主題に加え、apply-assets.md（配置コマンド）・diagnose.md（診断コマンド）
   update-opencode/
     assets/                           -- init-opencode と同じ資産（opencode・hooks・scripts/agents-md-block.sh）・scripts/opencode-config-merge.mjs（opencode.jsonc のマージ）
+    references/                       -- 診断・追補・検証の手順・ガードの限界・skills CLI の固定・ignore-underscore.md（`_/` の診断）
   setup-repo-guards/
     scripts/                          -- verify-ai-review-wrapper.sh（Step 1 で commit SHA 固定取得した ai-review wrapper の配置前検査。allow-list 方式〔with の値はキーごとの 1 行 plain scalar・types / branches は要素ごとの完全一致・文字列の位置〔name・ジョブ ID・group・with の文字列キー・branches の要素〕では引用符なしで null・真偽値・数値・日付に解決される値を拒否〔YAML 1.1 と 1.2 の和集合・引用符で囲めば許可〕・concurrency は任意だがあれば group 必須〕・ジョブ構造は状態機械で追い uses・権限・provider を現在のジョブへ束縛・uses 完全一致 1 件・特権トリガー／run／secrets: inherit／過剰権限を拒否・ファイル内容は出力しない・exit 0 合格 / 1 不合格 / 2 使い方の誤り）。guards-scan.sh・guards-classify.jq（一括適用の読み取りを GraphQL のエイリアスで束ねる読み取り専用スクリプトと分類フィルタ。判定不能は unknown / limit に倒し、rate で残量ゲート）
     references/                       -- graphql-reads.md（GraphQL に寄せる読み取りと REST に残すものの境界・フィールド対応・fail-closed の写像・残量ゲート・新旧の突き合わせ）
@@ -86,7 +88,7 @@ dev/                                  -- 開発専用（配布物 skills/ の外
   init-claude/
     tests/                            -- node:test 回帰テスト（version-pin・context-budget-asset〔正本の sha256 と長さの固定・update-claude の写しと正本の一致・テスト自体の一致・参照〕・worktree-template〔worktree.md の写しの一致・paths・Worktree 系 hook を入れないこと・両 references のフェンス一致。update-claude と同一〕）
   init-codex/
-    tests/                            -- node:test 回帰テスト（agent-guard・codex-adapter・agents-md-block・asset-sync・version-pin）
+    tests/                            -- node:test 回帰テスト（agent-guard・codex-adapter・agents-md-block・asset-sync・version-pin・skill-list-and-ignore〔4 スキルの導入対象の一覧と `_/` の診断〕）
   init-opencode/
     tests/                            -- node:test 回帰テスト（opencode-plugin・opencode-config・asset-sync・version-pin）
   setup-repo-guards/
