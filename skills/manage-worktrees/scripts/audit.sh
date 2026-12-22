@@ -42,20 +42,18 @@ SELF_DIR="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 
 # main worktree のルートを実体のパスで返す（worktree.sh の main_root と同じ契約）。
 main_root() {
-  local rec first="" n=0 bare=0
+  local rec first="" bare=0
   wg_cwd_check || die "カレントの worktree の .git と管理領域（commondir）が一致しない。git を呼ばずに止める"
-  while IFS= read -r -d '' rec; do
-    if [[ "${n}" -eq 0 ]]; then first="${rec}"; fi
-    n=$((n + 1))
+  wg_worktree_list "${WG_TOP:-.}" || die "main worktree を解決できない（git worktree list に失敗した。git 2.36 以上が必要）"
+  while IFS= read -r rec; do
     [[ -n "${rec}" ]] || break
+    [[ -n "${first}" ]] || first="${rec}"
     [[ "${rec}" != bare ]] || bare=1
-  done < <(git -C "${WG_TOP:-.}" worktree list --porcelain -z 2>/dev/null)
-  case "${first}" in
-    "worktree "*) ;;
-    *) die "main worktree を解決できない（git 2.36 以上が必要）" ;;
-  esac
+  done <<<"${WG_LIST}"
+  [[ "${first}" == "worktree "* ]] || die "main worktree を解決できない"
   [[ "${bare}" -eq 0 ]] || die "bare リポジトリは対象外"
-  (cd -P -- "${first#worktree }" && pwd -P) || die "main worktree のパスへ移れない"
+  wg_path "${first}"
+  (cd -P -- "${WG_PATH}" && pwd -P) || die "main worktree のパスへ移れない"
 }
 
 # ディレクトリの実体パスを返す。空・存在しないときは return 1（cd "" は成功してしまうため空を先に弾く）。
@@ -131,7 +129,6 @@ cleanup() {
 }
 
 root="$(main_root)"
-git -C "${root}" worktree list --porcelain -z >/dev/null 2>&1 || die "git worktree list に失敗した"
 
 STATUS_TMP="$(mktemp)" || die "一時ファイルを作れない"
 trap cleanup EXIT
@@ -318,7 +315,8 @@ audit_one() {
 }
 
 recs=()
-while IFS= read -r -d '' rec; do recs+=("${rec}"); done < <(git -C "${root}" worktree list --porcelain -z)
+wg_worktree_list "${root}" || die "git worktree list に失敗した"
+while IFS= read -r rec; do recs+=("${rec}"); done <<<"${WG_LIST}"
 
 idx=0
 p=""; head=""; br=""; det=0; lck=0; prn=0; have=0
@@ -331,7 +329,7 @@ n=0
 while [[ "${n}" -lt "${#recs[@]}" ]]; do
   line="${recs[${n}]}"; n=$((n + 1))
   case "${line}" in
-    "worktree "*) flush; p="${line#worktree }"; head=""; br=""; det=0; lck=0; prn=0; have=1 ;;
+    "worktree "*) flush; wg_path "${line}"; p="${WG_PATH}"; head=""; br=""; det=0; lck=0; prn=0; have=1 ;;
     "HEAD "*) head="${line#HEAD }" ;;
     "branch "*) br="${line#branch }"; br="${br#refs/heads/}" ;;
     detached) det=1 ;;

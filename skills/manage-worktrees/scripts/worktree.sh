@@ -21,30 +21,31 @@ SELF_DIR="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=lib/worktree-guard.sh
 . "${SELF_DIR}/lib/worktree-guard.sh" || die "lib/worktree-guard.sh を読み込めない"
 
-# main worktree のルート（porcelain -z の先頭エントリ）を実体のパスで返す。-z は NUL 区切りでパスを引用しない。
+# main worktree のルート（git worktree list の先頭エントリ）を実体のパスで返す。
 main_root() {
-  local rec first="" n=0 bare=0
+  local rec first="" bare=0
   wg_cwd_check || die "カレントの worktree の .git と管理領域（commondir）が一致しない。git を呼ばずに止める"
-  while IFS= read -r -d '' rec; do
-    if [[ "${n}" -eq 0 ]]; then first="${rec}"; fi
-    n=$((n + 1))
+  wg_worktree_list "${WG_TOP:-.}" || die "main worktree を解決できない（git worktree list に失敗した。git 2.36 以上が必要）"
+  while IFS= read -r rec; do
     [[ -n "${rec}" ]] || break
+    [[ -n "${first}" ]] || first="${rec}"
     [[ "${rec}" != bare ]] || bare=1
-  done < <(git -C "${WG_TOP:-.}" worktree list --porcelain -z 2>/dev/null)
-  case "${first}" in
-    "worktree "*) ;;
-    *) die "main worktree を解決できない（git 2.36 以上が必要）" ;;
-  esac
+  done <<<"${WG_LIST}"
+  [[ "${first}" == "worktree "* ]] || die "main worktree を解決できない"
   [[ "${bare}" -eq 0 ]] || die "bare リポジトリは対象外"
-  (cd -P -- "${first#worktree }" && pwd -P) || die "main worktree のパスへ移れない"
+  wg_path "${first}"
+  (cd -P -- "${WG_PATH}" && pwd -P) || die "main worktree のパスへ移れない"
 }
 
-# 登録済み worktree に完全一致のパスがあるかを返す（porcelain -z で比較する）。
+# 登録済み worktree に完全一致のパスがあるかを返す。一覧を取れなければ exit 1。
 is_registered() {
   local rec
-  while IFS= read -r -d '' rec; do
-    [[ "${rec}" != "worktree $2" ]] || return 0
-  done < <(git -C "$1" worktree list --porcelain -z 2>/dev/null)
+  wg_worktree_list "$1" || die "git worktree list に失敗した（登録の有無を確かめられない: $2）"
+  while IFS= read -r rec; do
+    [[ "${rec}" == "worktree "* ]] || continue
+    wg_path "${rec}"
+    [[ "${WG_PATH}" != "$2" ]] || return 0
+  done <<<"${WG_LIST}"
   return 1
 }
 
@@ -152,7 +153,7 @@ cmd_list() {
   done
   local root
   root="$(main_root)"
-  git -C "${root}" worktree list --porcelain -z >/dev/null || die "git worktree list に失敗した"
+  wg_worktree_list "${root}" || die "git worktree list に失敗した"
 
   local rows="" seen="" idx=0
   local p="" head="" br="" det=0 bare=0 lck=0 prn=0 have=0
@@ -186,9 +187,9 @@ cmd_list() {
   }
 
   local line
-  while IFS= read -r -d '' line; do
+  while IFS= read -r line; do
     case "${line}" in
-      "worktree "*) flush; p="${line#worktree }"; head=""; br=""; det=0; bare=0; lck=0; prn=0; have=1 ;;
+      "worktree "*) flush; wg_path "${line}"; p="${WG_PATH}"; head=""; br=""; det=0; bare=0; lck=0; prn=0; have=1 ;;
       "HEAD "*) head="${line#HEAD }"; head="${head:0:12}" ;;
       "branch "*) br="${line#branch }"; br="${br#refs/heads/}" ;;
       detached) det=1 ;;
@@ -197,7 +198,7 @@ cmd_list() {
       prunable*) prn=1 ;;
       "") flush; have=0 ;;
     esac
-  done < <(git -C "${root}" worktree list --porcelain -z)
+  done <<<"${WG_LIST}"
   flush
 
   if [[ -d "${d_meta}" && ! -L "${d_meta}" ]]; then
@@ -253,7 +254,7 @@ cmd_remove() {
   check_plain_dir "${d_us}"; check_plain_dir "${d_wt}"
   [[ ! -L "${path}" ]] || die "${path} は symlink のため拒否する"
 
-  git -C "${root}" worktree list --porcelain -z >/dev/null || die "git worktree list に失敗した"
+  wg_worktree_list "${root}" || die "git worktree list に失敗した"
   local found=0 foundidx=0 idx=0 t_head="" t_br="" t_det=0 t_lck=0 t_prn=0 t_bare=0
   local p="" head="" br="" det=0 bare=0 lck=0 prn=0 have=0 line
   rm_flush() {
@@ -263,9 +264,9 @@ cmd_remove() {
     fi
     idx=$((idx + 1))
   }
-  while IFS= read -r -d '' line; do
+  while IFS= read -r line; do
     case "${line}" in
-      "worktree "*) rm_flush; p="${line#worktree }"; head=""; br=""; det=0; bare=0; lck=0; prn=0; have=1 ;;
+      "worktree "*) rm_flush; wg_path "${line}"; p="${WG_PATH}"; head=""; br=""; det=0; bare=0; lck=0; prn=0; have=1 ;;
       "HEAD "*) head="${line#HEAD }" ;;
       "branch "*) br="${line#branch }"; br="${br#refs/heads/}" ;;
       detached) det=1 ;;
@@ -274,7 +275,7 @@ cmd_remove() {
       prunable*) prn=1 ;;
       "") rm_flush; have=0 ;;
     esac
-  done < <(git -C "${root}" worktree list --porcelain -z)
+  done <<<"${WG_LIST}"
   rm_flush
   [[ "${found}" -eq 1 ]] || die "worktree として登録されていない: ${path}"
   [[ "${foundidx}" -ne 0 ]] || die "main worktree は消せない"

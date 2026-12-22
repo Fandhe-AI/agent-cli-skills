@@ -2,8 +2,8 @@
 # worktree-guard.sh: worktree.sh と audit.sh が、対象 worktree の中で git を呼ぶ前に行う照合（source 専用）。
 # - 信頼境界: 対象 worktree・その管理エントリ（<共通>/worktrees/<id>/）・submodule は信頼しない。共通の config は信頼する
 # - 契約: exit しない。ファイルの読み取りだけで判定し、確かめられなければ return 1
-#   （git と find を呼ぶのは wg_unseen_loss だけ。wg_target_check を通った対象にだけ使う）
-# - 前提: 呼び出し元が LC_ALL=C にしている。bash 3.2 互換。set・trap は置かない
+#   （例外: wg_unseen_loss は git と find を呼ぶ。wg_target_check を通った対象にだけ使う。wg_worktree_list は git を呼ぶ）
+# - 前提: 呼び出し元が LC_ALL=C と pipefail を設定している。bash 3.2 互換。set・trap は置かない
 # 詳細: references/scripts.md
 
 # 対象に使う git。index を書き戻さず fsmonitor を呼ばない。stat の比較を緩める config で変更を見落とさない。
@@ -90,6 +90,19 @@ wg_cwd_check() {
   WG_TOP="${d:-/}"
 }
 
+# wg_worktree_list DIR: `git worktree list --porcelain -z` を、改行を \001、NUL を改行に置き換えて WG_LIST へ。
+# git が失敗すれば return 1（process substitution は失敗を伝えず、空や途中までの一覧で進んでしまう）。パスは wg_path で元へ戻す。
+wg_worktree_list() {
+  WG_LIST="$(git -C "$1" worktree list --porcelain -z 2>/dev/null | tr '\n\0' '\001\n')"
+}
+
+# wg_path LINE: WG_LIST の「worktree <path>」の行から、元のパスを WG_PATH へ。
+wg_path() {
+  local soh=$'\001' nl=$'\n'
+  WG_PATH="${1#worktree }"
+  WG_PATH="${WG_PATH//${soh}/${nl}}"
+}
+
 # wg_empty_dir DIR: symlink でない実ディレクトリで、空だと確かめられたときだけ return 0。
 wg_empty_dir() {
   local e
@@ -124,8 +137,8 @@ wg_scan_index() {
 # wg_scan_gitlinks RAW: `diff-index --cached --raw --no-renames` の出力から、gitlink の追加・削除・付け替えを WG_SUB_CHANGED に足す。
 # status --ignore-submodules=all に出ないものだけを数える（型の変更 T と unmerged U は status が数える）。
 wg_scan_gitlinks() {
-  local om nm os ns st
-  while read -r om nm os ns st; do
+  local om nm st _
+  while read -r om nm _ _ st; do
     case "${om#:} ${nm}" in *160000*) ;; *) continue ;; esac
     case "${st}" in [ADM]*) WG_SUB_CHANGED=$((WG_SUB_CHANGED + 1)) ;; esac
   done <<<"$1"

@@ -81,13 +81,13 @@ main worktree のルートは `git worktree list --porcelain -z`（NUL 区切り
 | `invalid-meta` | メタ情報が JSON として読めない、または `path` が一致しない |
 | `orphan-meta` | `.meta/*.json` に対応する worktree が無い |
 
-porcelain の取得に失敗したら exit 1（空の一覧にしない）。
+`git worktree list` が失敗したら、途中まで出力があっても exit 1（空や途中までの一覧で進まない。create・remove・audit も同じ）。
 
 ## remove の判定
 
 対象は `--slug`（`_/worktrees/<slug>`）か `--path`（絶対パス・制御文字と `.`/`..` の成分なし・symlink でない・main ルートの配下）。`git worktree list --porcelain -z` の登録と完全一致しなければ拒否する。
 
-- 拒否（exit 1・何も消さない）: 入力の不正、未登録、main worktree、bare、main ルートの外、`_`・`_/worktrees`・対象が symlink、porcelain の取得失敗、削除後も残っていたとき。
+- 拒否（exit 1・何も消さない）: 入力の不正、未登録、main worktree、bare、main ルートの外、`_`・`_/worktrees`・対象が symlink、`git worktree list` の失敗。このほか、削除の後に登録が残っているか確かめられないときも exit 1（対象は消えていることがある。メタ情報は残す）。
 - 保持（exit 4・何も消さない）: stderr に `保持: <理由>` を全件出す。理由は次の語彙。
   - カレントディレクトリが対象の中にある / lock されている / 実体が無い（移動や取り外しのこともある。中を検査できない）
   - `.git` の構成を検証できない（「信頼境界」の照合に外れた）・git のトップレベルが対象と一致しない・`git status` や submodule の検査に失敗した（検査不能）
