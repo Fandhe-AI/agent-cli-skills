@@ -1,6 +1,6 @@
 # worktree.sh の契約
 
-このスキルの `scripts/worktree.sh`（SKILL.md と同じディレクトリ）の仕様。依存は git・jq・find・date・mktemp。対象の照合は `scripts/lib/worktree-guard.sh`（audit.sh と共用）。bash 3.2 と 5 の両方で動く。
+このスキルの `scripts/worktree.sh`（SKILL.md と同じディレクトリ）の仕様。依存は、存在を確かめる git・jq・find（find は remove だけ）と、存在を確かめない標準コマンドの date・mktemp・dirname・tr・rm・mkdir・mv・grep。対象の照合は `scripts/lib/worktree-guard.sh`（audit.sh と共用）。bash 3.2 と 5 の両方で動く。
 
 ## サブコマンドと終了コード
 

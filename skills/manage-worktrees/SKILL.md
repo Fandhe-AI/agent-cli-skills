@@ -12,7 +12,7 @@ worktree を `<main worktree のルート>/_/worktrees/<slug>` に集めて作�
 
 ## 前提条件
 
-`bash`・`git`・`jq`・`du`・`find`・`stat`・`date`・`mktemp` が必要。`gh`（認証済み）は audit の PR 照会だけに使う任意の依存で、無い・未認証・失敗のときはブランチのある行の PR が不明になり safe は出ない（detached は PR を照会せず対象外）。必須のコマンドが無いときはスクリプトが終了コード 1 で停止するので、導入してから再実行する。
+`bash`・`git`・`jq`・`du`・`find`・`stat`・`date`・`mktemp` が必要。ほかに標準コマンドの `dirname`・`tr`・`rm`・`mkdir`・`mv`・`grep` と、audit の通信（`--fetch` と PR の照会）で `sleep`・`env` を使う（これらは存在を確かめない）。`gh`（認証済み）は audit の PR 照会だけに使う任意の依存で、無い・未認証・失敗のときはブランチのある行の PR が不明になり safe は出ない（detached は PR を照会せず対象外）。スクリプトが存在を確かめるコマンドが無いときはスクリプトが終了コード 1 で停止するので、導入してから再実行する。
 
 ## 使いどころ
 
