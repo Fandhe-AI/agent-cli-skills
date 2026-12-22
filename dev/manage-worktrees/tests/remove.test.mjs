@@ -1,10 +1,11 @@
 // worktree.sh remove の安全ゲート。残すべきものが残り、消してよいものだけが消えることを確かめる。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { writeFileSync, mkdirSync, existsSync, rmSync, readdirSync, readFileSync, symlinkSync } from 'node:fs'
-import { join } from 'node:path'
+import { writeFileSync, mkdirSync, existsSync, rmSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { BASHES, SCRIPT, makeRepo, run, git } from './lib/sandbox.mjs'
+import { snapshot } from './lib/audit.mjs'
 
 const wtPath = (repo, s) => join(repo.root, '_/worktrees', s)
 const metaPath = (repo, s) => join(repo.root, '_/worktrees/.meta', `${s}.json`)
@@ -42,7 +43,7 @@ for (const bash of BASHES) {
       const r = run(bash, repo, ['remove', '--slug', 'a'])
       assert.equal(r.status, 0, r.stderr)
       assert.match(r.stdout, /^removed=/m)
-      assert.match(r.stdout, /^prune=done$/m)
+      assert.deepEqual(r.stdout.trimEnd().split('\n').map((l) => l.split('=')[0]), ['removed', 'branch', 'unpushed', 'meta-removed'])
       assert.match(r.stdout, /^unpushed=unknown$/m)
       assert.ok(!existsSync(wtPath(repo, 'a')))
       assert.ok(!existsSync(metaPath(repo, 'a')))
@@ -292,29 +293,57 @@ for (const bash of BASHES) {
     } finally { repo.cleanup() }
   })
 
-  test(`remove: prune は他の prunable 登録も片付け、detached の prunable があればスキップ (${bash})`, () => {
+  for (const gone of [['away'], ['away', 'det']]) test(`remove: 実体が一時的に無い別の worktree（${gone.join('・')}）の管理領域に触れず、戻せば元どおり使える (${bash})`, () => {
     const repo = makeRepo()
     try {
-      mk(bash, repo, 'gone'); mk(bash, repo, 'a')
-      rmSync(wtPath(repo, 'gone'), { recursive: true })
-      assert.equal(run(bash, repo, ['remove', '--slug', 'a']).status, 0)
-      assert.ok(!porcelain(repo).includes(wtPath(repo, 'gone')))
-    } finally { repo.cleanup() }
-    const repo2 = makeRepo()
-    try {
-      mk(bash, repo2, 'det'); mk(bash, repo2, 'a')
-      git(wtPath(repo2, 'det'), ['checkout', '-q', '--detach'], repo2.env)
-      rmSync(wtPath(repo2, 'det'), { recursive: true })
-      const r = run(bash, repo2, ['remove', '--slug', 'a'])
+      for (const s of [...gone, 'a']) mk(bash, repo, s)
+      const away = wtPath(repo, 'away'); const g = (...args) => git(away, args, repo.env)
+      const obj = (msg) => g('commit-tree', '-m', msg, 'HEAD^{tree}').trim()
+      const keep = obj('keep')
+      g('update-ref', 'refs/worktree/keep', keep)
+      writeFileSync(join(away, 'staged.txt'), 'staged\n')
+      g('add', 'staged.txt')
+      const admin = join(repo.root, '.git/worktrees')
+      mkdirSync(join(admin, 'away/rebase-merge'))
+      writeFileSync(join(admin, 'away/rebase-merge/autostash'), `${obj('autostash')}\n`)
+      if (gone.includes('det')) git(wtPath(repo, 'det'), ['checkout', '-q', '--detach'], repo.env)
+      const parked = join(repo.base, 'parked')
+      mkdirSync(parked)
+      for (const s of gone) renameSync(wtPath(repo, s), join(parked, s))
+      const content = () => gone.flatMap((s) => walk(join(admin, s))).map((f) => [f, statSync(f).isFile() ? readFileSync(f, 'hex') : ''])
+      const before = content()
+
+      const r = run(bash, repo, ['remove', '--slug', 'a'])
       assert.equal(r.status, 0, r.stderr)
-      assert.match(r.stdout, /^prune=skipped$/m)
-      assert.ok(porcelain(repo2).includes(wtPath(repo2, 'det')))
-    } finally { repo2.cleanup() }
+      assert.deepEqual(content(), before)
+      assert.deepEqual(readdirSync(admin).sort(), gone, '消した対象の管理領域だけが無くなる')
+
+      for (const s of gone) renameSync(join(parked, s), wtPath(repo, s))
+      assert.equal(g('diff', '--cached', '--name-only').trim(), 'staged.txt')
+      assert.equal(g('rev-parse', 'refs/worktree/keep').trim(), keep)
+    } finally { repo.cleanup() }
+  })
+
+  test(`remove: 対象の外は、管理領域・ref・config・別の worktree のどれも書き換えない (${bash})`, () => {
+    const repo = makeRepo()
+    try {
+      mk(bash, repo, 'b'); mk(bash, repo, 'a')
+      const before = snapshot(repo.root)
+      assert.equal(run(bash, repo, ['remove', '--slug', 'a']).status, 0)
+      const after = snapshot(repo.root)
+      const own = [wtPath(repo, 'a'), join(repo.root, '.git/worktrees/a'), metaPath(repo, 'a')]
+      // 中身が減った親ディレクトリの更新時刻だけは変わる
+      const parents = new Set(own.map((f) => dirname(f)))
+      const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+        .filter((f) => before[f] !== after[f] && !parents.has(f) && !own.some((o) => f === o || f.startsWith(`${o}/`)))
+      assert.deepEqual(changed, [])
+    } finally { repo.cleanup() }
   })
 }
 
-test('remove: スクリプトに --force 付きの worktree remove と再帰 rm が無い', () => {
+test('remove: スクリプトに --force 付きの worktree remove・worktree prune・再帰 rm が無い', () => {
   const src = readFileSync(SCRIPT, 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
   assert.ok(!/worktree remove[^\n]*(--force| -f\b)/.test(src))
+  assert.ok(!/worktree prune/.test(src))
   assert.ok(!/\brm\s+-[a-zA-Z]*[rR]/.test(src))
 })
