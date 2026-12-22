@@ -1,6 +1,6 @@
 # audit.sh の契約
 
-このスキルの `scripts/audit.sh`（SKILL.md と同じディレクトリ）の仕様。main 以外の全 worktree の事実を集め、マージ判定と分類（wip / open-pr / safe / review）まで行う。依存は git（2.36 以上）・jq・du・find・stat・date・mktemp（起動時に存在を確かめる）と、標準コマンドの sleep・env（通信の期限で使う）・dirname・tr・rm（存在は確かめない）、PR 照会用の gh（任意）。判定の純関数は `scripts/lib/audit-classify.sh`、対象の照合は `scripts/lib/worktree-guard.sh`。bash 3.2 と 5 の両方で動く。
+このスキルの `scripts/audit.sh`（SKILL.md と同じディレクトリ）の仕様。main 以外の全 worktree の事実を集め、マージ判定と分類（wip / open-pr / safe / review）まで行う。依存は、起動時に存在を確かめる git（2.36 以上）・jq・du・find・stat・date・mktemp、確かめずに使う標準コマンドの dirname・tr・rm と sleep・env（後の 2 つは通信する `--fetch` と PR の照会だけ）、PR 照会用の gh（任意）。判定の純関数は `scripts/lib/audit-classify.sh`、対象の照合は `scripts/lib/worktree-guard.sh`。bash 3.2 と 5 の両方で動く。
 
 ## 使い方と終了コード
 
