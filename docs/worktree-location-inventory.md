@@ -100,3 +100,14 @@ git grep -n -e 'maxResidualWorktree' -e 'info/exclude' -e 'ISOLATION_WORKTREE_PR
 
 - このリポジトリは追跡された `.gitignore` の `_/` で `_/worktrees/` を無視する。下流では保証されない（init-claude / init-codex の雛形は `_/` の ignore を保証しない）。ignore の保証は Phase 3（#1321〜#1323）で扱う。
 - 実際の移行（作成先の変更・両対応の実装）は #1306 ほかの担当で、本書は範囲を示すだけで何も変えない。
+
+## 決着（Phase 3・2026-12 時点）
+
+上の本文と表は基準コミット時点の記録で、書き換えない。未決着だった項目の結果は次のとおり。
+
+- **直す・両対応**: #1306（PR #1333）で済んだ。作成先は `_/worktrees/`。旧置き場は、掃除と復旧の対象として `WORKTREE_PARENTS` などで受け入れ続ける。確認は冒頭の 2 本の `git grep` で行い、「直す」の残りが 0 件であることを見る。
+- **#1297 待ち**: #1326・#1346 の実測（`docs/worktree-hook-probe.md`）で決着した。Claude Code の Workflow の隔離 worktree は既定の `.claude/worktrees/` のままで、フックは雛形に入れない。src.js のコメントは「Claude Code では `.claude/worktrees/`、Codex ランナーでは `_/worktrees/`」という事実の説明なので、「残す」に移す。
+- **下流への申し送り（`_/` の ignore）**: 次のスキルで扱った。
+  - init-claude / update-claude（#1347）: `_/` の無視の診断と承認後の追記。テストは `gitignore-underscore`。
+  - init-opencode（#1332）: `worktree.directory` と check-ignore による提案。
+  - init-codex / update-codex（#1349）: AGENTS.md の管理区間で `_/` の無視を提案する指示。診断手順そのものは未対応（#1349 で対象外にした）。
