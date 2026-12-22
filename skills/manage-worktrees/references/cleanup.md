@@ -1,10 +1,10 @@
 # 後片付けの手順
 
-audit の結果から remove までを、データを失わない順で進める手順。`references/audit.md` と `references/scripts.md` の契約に従い、この文書はそれを変えない。コマンドは SKILL.md の各フェンスを使い、ここには複製しない。
+audit の結果から remove までを、データを失わない順で進める手順。`references/audit.md` と `references/scripts.md` の契約に従い、この文書はそれを変えない。コマンドは SKILL.md の各フェンスを使い、ここには複製しない（wip の件数を見るフェンスだけはこの文書に置く）。
 
 ## 流れ
 
-1. audit を実行する。PR を照会できる環境では `--no-gh` を付けない。`--fetch` は利用者が求めたときだけ付ける。
+1. audit を実行する。PR を照会できる環境では `--no-gh` を付けない（ただし、対象リポジトリの規約が通信に明示の承認を求めていて未承認なら付ける。SKILL.md Step 2）。`--fetch` は利用者が求めたときだけ付ける。
 2. 各行に「使用中の確かめ方」を適用し、使用中か判定できないものを保持へ回す。
 3. 「分類ごとの扱い」で振り分ける。
 4. safe の行を remove の dry-run に通す（読み取りだけなので確認は要らない）。
@@ -20,7 +20,7 @@ audit の結果から remove までを、データを失わない順で進める
 | class | 扱い |
 |---|---|
 | safe | 使用中の確認を通ったものだけを dry-run へ進め、まとめて承認を得る。dry-run が exit 4 なら保持し、理由を報告する |
-| wip | 削除へ進めない。判断材料として、追跡ファイルの変更の要約・未追跡の件数・無視ファイルの有無だけを示す（`TARGET='<path>'` で単一引用符の代入をしてから `git -C "${TARGET}" status --short` と `git -C "${TARGET}" diff --shortstat` を実行し、ファイル名は出さない。diff の本文も転載しない）。選択肢を番号付きで示す: (1) 保持する、(2) 利用者がコミットか push をしてから棚卸しし直す、(3) 利用者が自分で片付ける。無視ファイルだけが残る worktree（node_modules 等）も remove は必ず保持する |
+| wip | 削除へ進めない。判断材料として、追跡ファイルの変更の要約・未追跡の件数・無視ファイルの有無だけを示す（下の「wip の件数の見方」のフェンスを使い、ファイル名は出さない。diff の本文も転載しない）。選択肢を番号付きで示す: (1) 保持する、(2) 利用者がコミットか push をしてから棚卸しし直す、(3) 利用者が自分で片付ける。無視ファイルだけが残る worktree（node_modules 等）も remove は必ず保持する |
 | open-pr | 保持する。PR 番号だけを示す |
 | review | 保持する。理由になった列（locked・prunable・`hidden`・`merged` の `no`/`?`・`pr` の `?`・remote）を示す。辿れない detached（remove が保持する）、PR を照会できない、ブランチ名の再利用などは利用者の確認事項として列挙する |
 
@@ -28,6 +28,27 @@ audit の結果から remove までを、データを失わない順で進める
 - `hidden` が true の行は、assume-unchanged・skip-worktree のファイルの変更が status に出ないので review に留まる。sparse-checkout の worktree は除外したファイルに skip-worktree が付くため、変更が無くても常にこの扱いになる。消すかどうかは利用者が中身を確かめて決める（ビットを外す操作はエージェントが提案も実行もしない）。
 - lock は外さない。prunable に対して全体の `git worktree prune` を勧めない（コミットの唯一の参照を失い得る）。
 - エージェントは `--force`・`rm`・`git clean`・unlock・ブランチの強制削除を提案も実行もしない。
+
+## wip の件数の見方
+
+`TARGET` へ対象の絶対パス（SKILL.md Step 1 の許可形式を通したもの）を単一引用符で代入して実行する。git の守りは `audit.sh` と同じ（index を書き戻さず、fsmonitor を呼ばない。diff は external diff と textconv も無効）。出力は件数と shortstat だけで、ファイル名は出ない。「調べられなかった」と出たら不明であり、0 件とは扱わない。成功して shortstat の行が無いのは、未ステージの追跡ファイルの差分が無いことを指す（ステージ済みの変更は `変更=` の件数に入る）。
+
+```bash
+(
+  TARGET='<path>'
+  unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+  if [[ "${TARGET}" != /* || ! -d "${TARGET}" ]]; then
+    echo "エラー: TARGET が既存の絶対パスでない。件数は不明" >&2; exit 1
+  fi
+  if ! out="$(git --no-optional-locks -c core.fsmonitor=false -C "${TARGET}" status --porcelain=v2 --untracked-files=all --ignore-submodules=none 2>/dev/null)"; then
+    echo "エラー: status を調べられなかった。件数は不明" >&2; exit 1
+  fi
+  printf '%s\n' "${out}" | awk '/^[12u] /{d++} /^[?] /{u++} END{printf "変更=%d 未追跡=%d\n", d+0, u+0}'
+  if ! git --no-optional-locks -c core.fsmonitor=false -C "${TARGET}" diff --no-ext-diff --no-textconv --ignore-submodules=none --shortstat 2>/dev/null; then
+    echo "エラー: diff を調べられなかった。shortstat は不明" >&2; exit 1
+  fi
+)
+```
 
 ## 使用中の worktree を消さない確かめ方
 
@@ -65,4 +86,4 @@ implement-issue-tree は実装 worktree の絶対パスを状態ファイル `_/
 - 消したもの: `removed=`・`unpushed`・`meta-removed`・`prune`。
 - 保持したもの: パス・class・保持の理由・利用者の確認事項。
 - 不明だったもの: どの確認が成立しなかったか（「なし」と報告しない）。
-- 秘密情報やファイル名の一覧は出さない。wip でも件数と `git diff --shortstat` の集計（ファイル名を含まない）にとどめる。
+- 秘密情報やファイル名の一覧は出さない。wip でも「wip の件数の見方」が出す件数と shortstat（ファイル名を含まない）にとどめる。
