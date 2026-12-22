@@ -11,8 +11,6 @@ paths:
   - "dev/setup-repo-guards/**"
   - "dev/implement-issue-tree/tests/merge-gate*.test.mjs"
   - "docs/rules/ruleset-policy/**"
-  - "docs/update-external-rollout.md"
-  - "docs/skills-auto-merge-fleet-audit.md"
 applies_to: setup-repo-guards, implement-issue-tree, ruleset を変更する全作業
 ---
 
@@ -20,7 +18,7 @@ applies_to: setup-repo-guards, implement-issue-tree, ruleset を変更する全�
 
 `implement-issue-tree` の並列ラン + 自動マージ（`autoMerge: true`）を成立させるベースブランチ ruleset の構成規約。ruleset の作成・変更（`setup-repo-guards`・一括適用・check 名変更に伴う PUT）で適用する。
 
-詳細は `docs/rules/ruleset-policy/`（見出しを grep して必要な節だけ読む）: `strict-rationale.md`／`required-config-and-apply.md`（本文の原文）／`required-checks-declarations.md`・`ai-review-covered-checks.md`（宣言と gate）／`bulk-update-overview.md`・`bulk-update-verification.md`（3 軸検証の原文・手順 A / B のコマンド）／`compensation-measurements.md`。
+詳細は `docs/rules/ruleset-policy/`（見出しを grep して必要な節だけ読む）: `strict-rationale.md`／`required-config-and-apply.md`（本文の原文）／`required-checks-declarations.md`・`ai-review-covered-checks.md`（宣言と gate）／`bulk-update-overview.md`・`bulk-update-verification.md`（3 軸検証の原文・手順 A / B のコマンド）／`compensation-measurements.md`（リポジトリ別の実測の表は Fandhe-AI/agent-org-ops にある）。
 
 ## strict は必ず false にする
 
