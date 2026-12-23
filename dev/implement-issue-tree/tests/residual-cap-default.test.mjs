@@ -572,14 +572,13 @@ test('measureResidualWorktreeBytesDetailed は存在しないパスを ENOENT �
   assert.match(source, /Number\.isInteger\(v\?\.err\) && v\.err === 0/)
 })
 
-test('測定スクリプトは du の終了コードを if の条件式で個別に検出し、入力読み取りの失敗が 0 件の正常測定に化けない（fail-open 防止）', () => {
+test('測定スクリプトは du の終了コードを個別に検出し、入力読み取りの失敗が 0 件の正常測定に化けない（fail-open 防止）', () => {
   // du | cut のパイプ直結は終了状態が cut のものになる fail-open（PR #390 codex-review P1）。
-  // また `duout=$(du ...); durc=$?` の素の代入は errexit 下で失敗時に即終了し err 計上へ到達
-  // しないため、終了状態は if の条件式で検査する（PR #390 codex-review P1 第 3 ラウンド）
-  assert.match(residualScript, /if duout=\$\(du -sk -- "\$\{real\}" 2>\/dev\/null\); then/)
-  assert.match(residualScript, /else\n\s*err=\$\(\(err \+ 1\)\)\n\s*fi/)
+  // 終了コードは du の直後に取り、標準エラーと一緒に受け取る。0 以外は「ENOENT だけが原因」と確かめられなければ err
+  assert.match(residualScript, /out=\$\(du -sk -- "\$\{real\}" 2>&3\); rc=\$\?;/)
+  assert.match(residualScript, /if \[ "\$\{rc\}" != 1 \] \|\| ! only_enoent "\$\{duerr\}"; then\n\s*err=\$\(\(err \+ 1\)\)\n\s*continue/)
+  assert.doesNotMatch(residualScript, /^\s*set -[a-z]*e/m, 'errexit 下では素の代入が失敗時に即終了し err 計上へ到達しない')
   assert.doesNotMatch(residualScript, /du -sk -- "\$\{(?:p|real)\}" 2>\/dev\/null \| cut/)
-  assert.doesNotMatch(residualScript, /durc=\$\?/)
   // 旧実装は jq を while ループへ直結すると jq の非 0 終了が「入力 0 件の正常測定」に化けた
   // （PR #390 codex-review P1）。パス一覧は標準入力の行として直接読み、jq の展開自体を持たない。
   // 空入力は count=0 で返り、ホストが送った件数との照合（count 不一致 = 転記失敗）で弾く

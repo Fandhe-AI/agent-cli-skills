@@ -3,7 +3,7 @@
 //
 // 検証する契約（ホスト側の判定ロジックは変えていないので、スクリプトは旧プロンプトのシェルと同じ意味を保つ）:
 //   - 存在しないパスは測定失敗にせず missing に数え、kib へは 0 として加算する
-//   - du の実失敗・出力欠損・許可文字集合外のパス・相対パスは err に数える（kib=0 に畳み込まない）
+//   - 走査中に消えたもの（ENOENT）だけが原因の du の失敗は err にしない。それ以外の du の実失敗・出力欠損・許可文字集合外のパス・相対パスは err に数える（kib=0 に畳み込まない）
 //   - count は処理した行数で、入力の件数と一致する（ホストが送った件数と突き合わせる）
 //   - 出力は 1 行の封筒 {nonce, payload, sha256}。sha256 は nonce + 改行 + payload の正規形の SHA-256
 //   - 入力はシェルに再評価されない（$(...)・バッククォート・; を含むパスは実行されず err になる）
@@ -310,6 +310,106 @@ for (const bash of BASHES) {
       } finally {
         rmSync(bin, { recursive: true, force: true })
       }
+    })
+  })
+
+  // 偽 du。stdout・stderr・終了コードを指定し、必要なら終了前に測定対象（$3）を消す
+  const NOENT = 'No such file or directory'
+  function runFakeDu(work, { out = '42\\t%s\\n', err = [], code = 1, removeRoot = false, env = {} }) {
+    const a = mkTree(work, 'wt-a', 8)
+    const root = realpathSync(a)
+    const errFile = join(work, 'stderr.txt')
+    writeFileSync(errFile, err.map((l) => l.replaceAll('@ROOT@', root) + '\n').join(''))
+    const bin = fakeBin({ du: `printf '${out}' "$3"; cat '${errFile}' >&2; ${removeRoot ? 'rm -r -- "$3"; ' : ''}exit ${code}` })
+    try {
+      return parseEnvelope(run(bash, RESIDUAL, ['--nonce', NONCE], { input: a, env: { PATH: `${bin}:${process.env.PATH}`, ...env } })).payload
+    } finally {
+      rmSync(bin, { recursive: true, force: true })
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+  const pick = (p) => [p.count, p.dup, p.err, p.kib, p.missing]
+
+  test(`${tag} residual: 走査中に消えたもの（ENOENT）だけが原因の du の失敗は、合計を採用して err にしない（BSD・GNU・busybox の文面）`, () => {
+    withWork((work) => {
+      for (const err of [
+        [`du: @ROOT@/x: ${NOENT}`, `du: @ROOT@/d y/z: ${NOENT}`],
+        [`du: cannot access '@ROOT@/x': ${NOENT}`, `du: cannot read directory '@ROOT@/d': ${NOENT}`],
+      ]) {
+        assert.deepEqual(pick(runFakeDu(work, { err })), [1, 0, 0, 42, 0], err.join(' | '))
+      }
+    })
+  })
+
+  test(`${tag} residual: 測定対象そのものが走査中に消えたら missing（途中までの合計は足さない）`, () => {
+    withWork((work) => {
+      const err = [`du: @ROOT@/x: ${NOENT}`, `du: @ROOT@: ${NOENT}`]
+      for (const out of ['42\\t%s\\n', '']) {
+        assert.deepEqual(pick(runFakeDu(work, { out, err, removeRoot: true })), [1, 0, 0, 0, 1], JSON.stringify(out))
+      }
+      // ENOENT 以外が混ざれば、対象が消えていても err
+      assert.deepEqual(pick(runFakeDu(work, { err: [...err, 'du: @ROOT@/p: Permission denied'], removeRoot: true })), [1, 0, 1, 0, 0])
+    })
+  })
+
+  test(`${tag} residual: du の失敗の原因が ENOENT だけと言えなければ err（権限・I/O・混在・原因不明・合計なし・走査の打ち切り）`, () => {
+    withWork((work) => {
+      const gone = `du: @ROOT@/x: ${NOENT}`
+      for (const [name, o] of [
+        ['権限', { err: ['du: @ROOT@/p: Permission denied'] }],
+        ['I/O', { err: ['du: @ROOT@/p: Input/output error'] }],
+        ['混在（後ろ）', { err: [gone, 'du: @ROOT@/p: Permission denied'] }],
+        ['混在（前）', { err: ['du: @ROOT@/p: Permission denied', gone] }],
+        ['stderr が空', { err: [] }],
+        ['空行だけ', { err: [''] }],
+        ['du 以外の文面', { err: [`sh: x: ${NOENT}`] }],
+        ['翻訳された文面', { err: ['du: @ROOT@/x: そのようなファイルやディレクトリはありません'] }],
+        ['パス名に ENOENT の文面を含む権限エラー', { err: [`du: @ROOT@/a: ${NOENT}: Permission denied`] }],
+        ['改行と ENOENT の文面を含むパス名の権限エラー', { err: [`du: @ROOT@/a: ${NOENT}`, 'du: b: Permission denied'] }],
+        ['合計が空', { out: '', err: [gone] }],
+        ['合計が数値でない', { out: 'abc\\t%s\\n', err: [gone] }],
+        ['走査の打ち切り（合計なし）', { out: '', err: [`du: fts_read: ${NOENT}`] }],
+        ['走査の打ち切り（途中の合計あり）', { err: [`du: fts_read failed: @ROOT@/x: ${NOENT}`] }],
+        ['終了コードが 1 でない', { err: [gone], code: 137 }],
+      ]) {
+        assert.deepEqual(pick(runFakeDu(work, o)), [1, 0, 1, 0, 0], name)
+      }
+    })
+  })
+
+  test(`${tag} residual: du には呼び出し側のロケールに関係なく LC_ALL=C が届く`, () => {
+    withWork((work) => {
+      const a = mkTree(work, 'wt-a', 8)
+      const bin = fakeBin({ du: '[ "$LC_ALL" = C ] || exit 1\nprintf "7\\t%s\\n" "$3"' })
+      try {
+        const env = { PATH: `${bin}:${process.env.PATH}`, LC_ALL: 'ja_JP.UTF-8', LANG: 'ja_JP.UTF-8' }
+        assert.deepEqual(pick(parseEnvelope(run(bash, RESIDUAL, ['--nonce', NONCE], { input: a, env })).payload), [1, 0, 0, 7, 0])
+      } finally {
+        rmSync(bin, { recursive: true, force: true })
+      }
+    })
+  })
+
+  test(`${tag} residual: 本物の du でも、読めないディレクトリは err のまま（名前が改行と ENOENT の文面を含む場合も）`, { skip: process.getuid?.() === 0 ? 'root では権限エラーにならない' : false }, () => {
+    withWork((work) => {
+      for (const name of ['locked', `a: ${NOENT}\ndu: b`]) {
+        const a = mkTree(work, 'wt-a', 8)
+        const locked = mkTree(a, name, 8)
+        chmodSync(locked, 0o000)
+        try {
+          assert.deepEqual(pick(parseEnvelope(run(bash, RESIDUAL, ['--nonce', NONCE], { input: a })).payload), [1, 0, 1, 0, 0], JSON.stringify(name))
+        } finally {
+          chmodSync(locked, 0o755)
+          rmSync(a, { recursive: true, force: true })
+        }
+      }
+    })
+  })
+
+  test(`${tag} residual: 消えたものが大量（2 万件）でも合計を採用する`, () => {
+    withWork((work) => {
+      const p = runFakeDu(work, { err: Array.from({ length: 20000 }, (_, i) => `du: @ROOT@/node_modules/pkg/f${i}: ${NOENT}`) })
+      assert.deepEqual(pick(p), [1, 0, 0, 42, 0])
     })
   })
 

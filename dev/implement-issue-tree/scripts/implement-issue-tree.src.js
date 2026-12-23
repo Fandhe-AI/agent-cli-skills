@@ -3423,7 +3423,7 @@ const ORPHAN_COUNT_SCHEMA = obj(['count'], {
 
 // 残置 worktree ディスク使用量（KiB）の返却スキーマ（measure-residual-bytes.sh の payload）。 maxResidualWorktreeBytes ゲート（第2軸・Issue #348 案 B）専用。du -sk は macOS 標準 du でも動く（-b は GNU 限定のため使わない）。モデルが読む description は短くし、根拠は次のコメントに置く（生成物のサイズ予算のため。コメントは生成物から除かれる）。
 //   kib: 実在したパス全件の du -sk 第 1 列の単純合計（存在しないパスは 0 として加算）
-//   err: スクリプトの ERR 値そのまま（du の非 0 終了・出力欠損・許可文字集合外のパスの件数）。ホストは
+//   err: スクリプトの ERR 値そのまま（du の非 0 終了〔走査中に消えたものだけが原因なら除く〕・出力欠損・許可文字集合外のパスの件数）。ホストは
 //        err === 0 のみ測定成功として受理し、ERR>0 の部分合計は kib として返されても採用しない
 //        （fail-closed の二重化。PR #390 codex-review P1）
 //   missing: 測定時点で既に存在しなかったパスの件数。並行 cleanup で消えたパスは 0 として扱い測定失敗に
