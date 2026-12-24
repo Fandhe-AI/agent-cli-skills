@@ -16,9 +16,11 @@ Hermes Agent — Nous Research が開発したオープンソース AI CLI エ�
 マルチ LLM プロバイダー対応、メッセージングプラットフォーム統合、MCP 連携、音声モード、スキルシステムを備える。
 CLI 操作・設定カスタマイズ・機能活用・デプロイ時に参照する。
 
-対象: Hermes Agent v1.0.3（2026-12-12、GitHub タグ v1.0.3 の `apps/docs/content/en/`、取得 2026-12-13。v1.0.0 までの取得元は `website/docs/`）。公式サイトは `hermesagent.com` へ移り、旧ドメイン `hermes-agent.nousresearch.com` は転送のみ（`Source:` は `https://hermesagent.com/docs/...`。ドメインの扱いは `references/getting-started/official-domains.md` を参照）。v1.0.0（2026-12-08）から追従済み。旧版（v1.0.2 / v1.0.0 / v0.23.1 / v0.22.2）の記述は各ページ Notes の `Migration (v0.22 -> v0.23)` や `v1.0.3: ...`・`v1.0.2: ...`・`v0.23.1 said ...` の履歴言及としてのみ残す。
+対象: Hermes Agent v1.0.8（2026-12-20、GitHub タグ v1.0.8 の `apps/docs/content/en/`、取得 2026-12-23〜24）。ただし全ページを照合したのは v1.0.3（2026-12-12、取得 2026-12-13）で、v1.0.8 は v1.0.3 からの差分だけを反映した（下の「v1.0.8 への追従は差分ベース」を参照。v1.0.0 までの取得元は `website/docs/`）。公式サイトは `hermesagent.com` へ移り、旧ドメイン `hermes-agent.nousresearch.com` は転送のみ（`Source:` は `https://hermesagent.com/docs/...`。ドメインの扱いは `references/getting-started/official-domains.md` を参照）。v1.0.0（2026-12-08）から追従済み。旧版（v1.0.2 / v1.0.0 / v0.23.1 / v0.22.2）の記述は各ページ Notes の `Migration (v0.22 -> v0.23)` や `v1.0.3: ...`・`v1.0.2: ...`・`v0.23.1 said ...` の履歴言及としてのみ残す。
 
-**未追従 / 据え置き**: v1.0.3 で全ページを公式と照合し、`Source:` を v1.0.3 の pin（取得 2026-12-13）に揃えた（v1.0.2 → v1.0.3 で公式に差分のあるページを引く 53 ファイルの更新は #2874、差分の無いページの pin 更新は #2873。どちらも main にマージ済み。`grep -rn "v1.0.3, retrieved 2026-12-13" references samples scripts` で確認できる）。v1.0.2 への追従は #2680〜#2682。例外: `guides/mcp-guide.md`・`guides/voice-mode-guide.md`・`reference/skills-hub.md` は `Source:` 行を持たないため pin で版を確かめられない。3 ページとも本文は v1.0.3 と照合済み（`voice-mode-guide.md` は公式 `guides/use-voice-mode-with-hermes` の v1.0.3 の差分〔設定例の `concise_responses`〕を #2874 で反映、他の 2 ページは公式側に v1.0.3 の差分なし）。feishu / wecom / weixin / wecom-callback / dingtalk / qqbot は v1.0.0 で plugin へ移った案内ページで、本文の設定詳細は v0.23.1 の core docs 由来のまま。`scripts/` の一部と `samples/docker-terminal.md` に v0.22.2 時点の注記が残る（コマンド・設定に影響しないことのみ確認、未再取得）。v1.0.2・v1.0.3 で公式の新規・削除ページは無い（v1.0.2 は `.md` → `.mdx` の改名 7 件のみで URL は不変、v1.0.3 は google-workspace のカタログページが `user-guide/skills/bundled/` から `optional/` へ移っただけ。google-workspace スキルは v1.0.3 で optional になった）。v1.0.0 の新設ページ: `user-guide/backup-and-transfer.md`（`hermes cloud` / Hermes Cloud）、`features/webapp-auth.md`、`features/execution-on-this-computer.md`、`integrations/nemo-relay.md`、`architecture/gateway-ssh-clients.md`。`features/web-dashboard.md` は非推奨で Webapp / Hermes Desktop に置き換え。Packaging & Releases 系 developer-guide ページ（contributing / stable-releases / shared-bundle-builds / relay-shared-metrics 等）と、スキルごとのカタログページ（`user-guide/skills/bundled/**`・`optional/**`）は未収録。
+**未追従 / 据え置き**（v1.0.8 の差分を反映したページは `Source:` に v1.0.8 を記す。以下は v1.0.3 追従時の記録）: v1.0.3 で全ページを公式と照合し、`Source:` を v1.0.3 の pin（取得 2026-12-13）に揃えた（v1.0.2 → v1.0.3 で公式に差分のあるページを引く 53 ファイルの更新は #2874、差分の無いページの pin 更新は #2873。どちらも main にマージ済み。`grep -rn "v1.0.3, retrieved 2026-12-13" references samples scripts` で確認できる）。v1.0.2 への追従は #2680〜#2682。`guides/mcp-guide.md`・`guides/voice-mode-guide.md` の出典は公式 `guides/use-mcp-with-hermes`・`guides/use-voice-mode-with-hermes`（v1.0.3 → v1.0.8 で差分なし）、`reference/skills-hub.md` の件数は v1.0.8 のカタログの行数。feishu / wecom / weixin / wecom-callback / dingtalk / qqbot は v1.0.0 で plugin へ移った案内ページで、本文の設定詳細は v0.23.1 の core docs 由来のまま。`scripts/` の一部と `samples/docker-terminal.md` に v0.22.2 時点の注記が残る（コマンド・設定に影響しないことのみ確認、未再取得）。v1.0.2・v1.0.3 で公式の新規・削除ページは無い（v1.0.2 は `.md` → `.mdx` の改名 7 件のみで URL は不変、v1.0.3 は google-workspace のカタログページが `user-guide/skills/bundled/` から `optional/` へ移っただけ。google-workspace スキルは v1.0.3 で optional になった）。v1.0.0 の新設ページ: `user-guide/backup-and-transfer.md`（`hermes cloud` / Hermes Cloud）、`features/webapp-auth.md`、`features/execution-on-this-computer.md`、`integrations/nemo-relay.md`、`architecture/gateway-ssh-clients.md`。`features/web-dashboard.md` は非推奨で Webapp / Hermes Desktop に置き換え。Packaging & Releases 系 developer-guide ページ（contributing / stable-releases / shared-bundle-builds 等）と、スキルごとのカタログページ（`user-guide/skills/bundled/**`・`optional/**`）は未収録。
+
+**v1.0.8 への追従は差分ベース**（2026-12-23）: 公式ドキュメントの v1.0.3 → v1.0.8 の差分を、収録ページが出典にしている公式ページへ反映した（v1.0.8 新設の mobile / advanced-settings / memory-explained / first-week / desktop-rig は追加）。差分の無い記述は v1.0.3 での照合のままで、全ページを v1.0.8 と照合し直してはいない。反映は要点で、全文の転記ではない（詳細は各ページの `Source:` の公式ページで確認する）。2026-12-24 に relay の connector contract / shared metrics、billing lifecycle、Chronos の cron contract を `references/architecture/` へ追加し、廃止された記述を直した。任意・同梱スキルは名前・説明・導入コマンドの一覧（`references/reference/` の 2 カタログ）のみで、個別ページの内容は未収録。ほかに未収録は、開発運用向けの developer-guide の一部（codebase-ownership・contributing・macos-bundle-updates・pm-audit-status・shared-bundle-builds・source-update-completion・stable-releases・worktree-ui-dev）。これらはリポジトリ内部の開発・配布・リリース運用だけのページで、拡張や連携の作成には不要なため対象外とした。機械照合で差が残っていた 94 ページは、2026-12-24 に差分を 1 か所ずつ読み比べ、反映または意図的に省く判断を済ませた（該当ページの `Source:` に `differences reviewed 2026-12-24` と記す）。
 
 ## ディレクトリ構成
 
@@ -28,6 +30,8 @@ skills/hermes-agent/
   references/
     getting-started/
       README.md
+      memory-explained.md
+      first-week.md
       installation.md
       quickstart.md
       learning-path.md
@@ -52,6 +56,7 @@ skills/hermes-agent/
       remote-config.md
     user-guide/
       README.md
+      mobile.md
       desktop.md
       multi-connection-desktop.md
       bot-mode.md
@@ -238,6 +243,10 @@ skills/hermes-agent/
       gateway-internals.md
       gateway-session-lifecycle.md
       gateway-monitoring.md
+      billing-lifecycle.md
+      chronos-managed-cron-contract.md
+      relay-connector-contract.md
+      relay-shared-metrics.md
       multiplexing-gateway.md
       session-storage.md
       state-db-recovery.md
@@ -254,6 +263,7 @@ skills/hermes-agent/
       trajectory-format.md
     developer-guide/
       README.md
+      desktop-rig.md
       plugins.md
       plugins-application-declarations.md
       plugins-catalog-submission.md
@@ -282,6 +292,7 @@ skills/hermes-agent/
       secret-source-plugin.md
     reference/
       README.md
+      advanced-settings.md
       faq.md
       skills-hub.md
       environment-variables.md
@@ -334,18 +345,18 @@ skills/hermes-agent/
 
 | タスク | カテゴリ | 参照 README |
 |--------|---------|------------|
-| インストール、クイックスタート、学習パス、Nix / Termux、更新、サポート対象プラットフォーム階層、公式ドメイン・フィッシング対策 | getting-started | [references/getting-started/README.md](references/getting-started/README.md) |
+| インストール、クイックスタート、学習パス、Nix / Termux、更新、サポート対象プラットフォーム階層、公式ドメイン・フィッシング対策、初週の使い方、メモリーの平易な解説 | getting-started | [references/getting-started/README.md](references/getting-started/README.md) |
 | CLI 起動オプション、TUI、スラッシュコマンド、profile コマンド、全 CLI コマンドリファレンス | cli | [references/cli/README.md](references/cli/README.md) |
 | config.yaml 設定、Terminal Backend (Docker/SSH/Modal 等)、モデル設定、managed scope、Remote Config、TTS/STT、Compression | configuration | [references/configuration/README.md](references/configuration/README.md) |
-| Hermes Desktop / Webapp、Backup & Transfer（`hermes cloud` / Hermes Cloud）、Bot Mode、Profiles、Sessions、Docker、Git worktrees、Local Models、Windows、OpenClaw / Claude Code / Codex / Cursor からの移行 (agent-importers, import-agent) | user-guide | [references/user-guide/README.md](references/user-guide/README.md) |
+| Hermes Desktop / Webapp、Backup & Transfer（`hermes cloud` / Hermes Cloud）、Bot Mode、Profiles、Sessions、Docker、Git worktrees、Local Models、Windows、OpenClaw / Claude Code / Codex / Cursor からの移行 (agent-importers, import-agent)、Hermes Mobile | user-guide | [references/user-guide/README.md](references/user-guide/README.md) |
 | Tools & Toolsets、Memory、Skills、MCP、Voice Mode、Plugin Catalog、Browser、Computer Use、Agent Screen、Execution on This Computer、Webapp Authentication、Web Dashboard（非推奨）、Personality | features | [references/features/README.md](references/features/README.md) |
 | Cron、Delegation、Kanban、Goals、Hooks、Loops、Heartbeat、Batch、Code Execution | automation | [references/automation/README.md](references/automation/README.md) |
 | Messaging Gateway、各プラットフォーム個別ページ (Telegram / Discord / Slack / WhatsApp / Teams / IRC 等)、サービス管理 | messaging | [references/messaging/README.md](references/messaging/README.md) |
 | セキュリティモデル、Dangerous Command Approval、egress proxy、secrets (Bitwarden / 1Password)、Container Isolation | security | [references/security/README.md](references/security/README.md) |
 | MCP 実践ガイド、Voice Mode、Bedrock / Azure / Gemini / Vertex、OAuth、cron 運用、Tips | guides | [references/guides/README.md](references/guides/README.md) |
 | agent loop、prompt assembly、compression、gateway / session storage / provider runtime、Config Backend、gateway local sessions / classic CLI / command parity / SSH clients 内部 | architecture | [references/architecture/README.md](references/architecture/README.md) |
-| plugin 開発、provider / tool / platform adapter 追加、Desktop Plugin SDK、Subagent Lifecycle API、Public Plugin API、browser vault / delegation provider プラグイン、skill 作成 | developer-guide | [references/developer-guide/README.md](references/developer-guide/README.md) |
-| FAQ、env vars、tools / toolsets、MCP config、model catalog、skills catalog、package management | reference | [references/reference/README.md](references/reference/README.md) |
+| plugin 開発、provider / tool / platform adapter 追加、Desktop Plugin SDK、Subagent Lifecycle API、Public Plugin API、browser vault / delegation provider プラグイン、skill 作成、Desktop Rig | developer-guide | [references/developer-guide/README.md](references/developer-guide/README.md) |
+| FAQ、env vars、tools / toolsets、MCP config、model catalog、skills catalog、package management、advanced settings（既定値一覧） | reference | [references/reference/README.md](references/reference/README.md) |
 | Nous Portal、プロバイダー、provider routing、fallback、credential pools、ACP、API server、NeMo Relay（トレース出力） | integrations | [references/integrations/README.md](references/integrations/README.md) |
 | 典型的な使い方を知りたい（チャット、MCP、音声、Docker、cron、webhook、Python library、移行等） | samples | [samples/README.md](samples/README.md) |
 | インストール・CLI コマンド・ゲートウェイ起動・認証・Cron 等を実行したい | scripts | [scripts/README.md](scripts/README.md) |

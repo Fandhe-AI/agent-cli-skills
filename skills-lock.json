@@ -5,31 +5,31 @@
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/anthropic-claude-code/SKILL.md",
-      "computedHash": "2562c8fe70d88ec9fa5f0809dd2ab636a93950a7583a71a93e67b3d6cd570814"
+      "computedHash": "1773b670c916b29b22cc10faaa6790270dcc1fdaff498c18897aabf374cb7f16"
     },
     "anthropic-claude-code-extend": {
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/anthropic-claude-code-extend/SKILL.md",
-      "computedHash": "e0735f19f21f1d171270b05e38ae84933505dcb06c2416949a9d643ca8c90ba1"
+      "computedHash": "410b49928046155cbd023d433f2c5c01f85cf98dd28e08599e834c26ad631ab7"
     },
     "github-docs": {
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/github-docs/SKILL.md",
-      "computedHash": "777cbd7e2137beeb42f66f0f13c90ed97b69ffe0dcc217ab2edeb423d2294d53"
+      "computedHash": "376783afff0d786c6fd596961ae272d26c1ace96ed7bc08037bebc7f6708b804"
     },
     "google-gemini-cli": {
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/google-gemini-cli/SKILL.md",
-      "computedHash": "1fc2f0ead7991c1ac11bb6b234a6e3e5d7599e404bb3be1a8d39ac4da52236f6"
+      "computedHash": "d9bd4e97c1c2e957a3ff503e9224e49ef27fd44ae188ac3edd8701f8224966db"
     },
     "hermes-agent": {
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/hermes-agent/SKILL.md",
-      "computedHash": "850e71b498382af9c4b28b9ccddf69a8fc7cafa46cadfdc06cdd8cf9e0b4b18b"
+      "computedHash": "136778c3fc3757132b011c40e80efd7db41118ac324e091eca937c2d03e2ee73"
     },
     "meta-muse-code": {
       "source": "Fandhe-AI/agent-reference-skills",
@@ -41,19 +41,19 @@
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/openai-codex/SKILL.md",
-      "computedHash": "76d1d53d005e6f8a1a67809f537239e739ffe77159072c5f58bf95aa0637b947"
+      "computedHash": "59fad1d17a419eda4e5f847a8350a5faaef44bc3c88c95cce100a2dc3646952b"
     },
     "opencode-build": {
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/opencode-build/SKILL.md",
-      "computedHash": "5011dc75f1197732eb77df6292ea75b137748a5d491acf1a757c96fb673110e5"
+      "computedHash": "cbbaa0a65d5984e979ca28fb4bf12d6bd60451cc67f88c0ecc521d713661c248"
     },
     "opencode-usage": {
       "source": "Fandhe-AI/agent-reference-skills",
       "sourceType": "github",
       "skillPath": "skills/opencode-usage/SKILL.md",
-      "computedHash": "437a6f6f8ccc18a5ac21820ecfa02185a43f341c83c3c0e83c09a1345237e830"
+      "computedHash": "2c44c0f93b044bd75dd7cac8d88c72f66f221854f72a3f5a229a472257d52d2d"
     }
   }
 }
