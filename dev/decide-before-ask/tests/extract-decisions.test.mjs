@@ -132,7 +132,7 @@ test('質問への回答と memory を candidate として書き、件数を返�
     scope: 'repo:example-org/sample-app', source: 'question-answer', decidedAt: AT, expiresAt: null,
     status: 'candidate', sessionOnly: false,
     evidence: { project: projectName(cwd), sessionId: 'session-1', file: null, line: 1 },
-    question: 'CI が成功したらマージするか', questionWithheld: null,
+    question: 'CI が成功したらマージするか', questionWithheld: null, hasNote: false, note: null, noteWithheld: null,
   })
   assert.match(second.id, /^m-[0-9a-f]{24}$/)
   assert.deepEqual({ ...second, id: null }, {
@@ -140,7 +140,7 @@ test('質問への回答と memory を candidate として書き、件数を返�
     scope: 'repo:example-org/sample-app', source: 'memory', decidedAt: '2000-01-02T03:04:05Z', expiresAt: null,
     status: 'candidate', sessionOnly: false,
     evidence: { project: projectName(cwd), sessionId: null, file: 'note.md', line: null },
-    question: null, questionWithheld: null,
+    question: null, questionWithheld: null, hasNote: false, note: null, noteWithheld: null,
   })
 })
 
@@ -314,7 +314,7 @@ test('memory の id は上限を掛ける前の文から作る', (t) => {
   assert.deepEqual([before.decision.length, after.decision, after.withheld], [2000, null, 'too-long'])
 })
 
-test('選択肢に添えたメモは類型とセッション限りの判定にだけ使う', (t) => {
+test('選択肢に添えたメモは判定と確認用の note にだけ使う', (t) => {
   const box = sandbox(t)
   const q = question('架空の質問')
   const noted = (id, annotations) => answered(id, [], {
@@ -332,7 +332,10 @@ test('選択肢に添えたメモは類型とセッション限りの判定に�
     [false, null, null, '進め方: 進める'],
     [false, null, null, '進め方: 進める'],
   ])
-  for (const text of [r.stdout, r.stderr, storeText(box)]) assert.ok(!text.includes('LEAKMARK'))
+  for (const text of [r.stdout, r.stderr]) assert.ok(!text.includes('LEAKMARK'))
+  assert.deepEqual(rows(box).map((row) => row.note), ['LEAKMARK 今回だけマージする', null, null])
+  assert.deepEqual(rows(box).map((row) => row.hasNote), [true, true, false])
+  assert.ok(rows(box).every((row) => !row.decision.includes('LEAKMARK')))
 })
 
 test('説明・自由記述・memory の本文は置き場にも出力にも残さず、質問文は出力しない', (t) => {

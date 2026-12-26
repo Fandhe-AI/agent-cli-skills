@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 判断の候補を一覧・有効化・見送りする CLI。symlink 経由でも動くよう main 判定を置かない。
-// - 使い方: confirm-decisions.mjs list | apply --ids <id,...> [--scope <範囲>] [--expires <日時>] | reject --ids <id,...>
+// - 使い方: confirm-decisions.mjs list | apply --ids <id,...> [--scope <範囲>] [--expires <日時>] [--decision <判断文>] | reject --ids <id,...>
 // - apply は records.jsonl だけ、reject は candidates.jsonl だけを書く
 // - 人が返答したかは確かめられない。呼び出しの規則は参照先
 // - 標準出力: JSON 1 行。標準エラーに値・パス・例外文を出さない
@@ -8,11 +8,22 @@
 // 契約の詳細: ../references/record-format.md
 import { parseArgs } from 'node:util'
 import { StoreError, loadCandidates, saveCandidates, saveRecords, withLock } from './lib/candidate-store.mjs'
+import { MAX_TEXT, cleanText } from './lib/candidates.mjs'
 import { RejectedError, applyCandidates, listCandidates, rejectCandidates } from './lib/confirm.mjs'
 import { RecordError, UsageError, isScope, isTime, loadRecords, resolveHome } from './lib/decision-records.mjs'
+import { mask } from './lib/mask.mjs'
 
-const USAGE = '使い方: confirm-decisions.mjs list | apply --ids <id,...> [--scope <範囲>] [--expires <UTC の日時>] | reject --ids <id,...>'
-const OPTIONS = { list: [], apply: ['ids', 'scope', 'expires'], reject: ['ids'] }
+const USAGE = '使い方: confirm-decisions.mjs list | apply --ids <id,...> [--scope <範囲>] [--expires <UTC の日時>] [--decision <判断文>] | reject --ids <id,...>'
+const OPTIONS = { list: [], apply: ['ids', 'scope', 'expires', 'decision'], reject: ['ids'] }
+
+// 利用者が指定した判断文。記録へ書く前に、抽出と同じ整形とマスクを通す。
+function readDecision(value) {
+  const result = mask(cleanText(value))
+  if (result.secret) throw new UsageError('--decision に秘密情報とみなす値がある')
+  const length = Array.from(result.text).length
+  if (length === 0 || length > MAX_TEXT) throw new UsageError(`--decision は 1〜${MAX_TEXT} 文字で指定する`)
+  return result.text
+}
 
 function readArgs([command, ...rest]) {
   if (!Object.hasOwn(OPTIONS, command ?? '')) throw new UsageError(USAGE)
@@ -36,11 +47,13 @@ function readArgs([command, ...rest]) {
   }
   const expires = values.expires?.[0]
   if (expires !== undefined && !isTime(expires)) throw new UsageError('--expires は YYYY-MM-DDTHH:MM:SSZ の UTC で指定する')
-  return { command, ids, scope, expires }
+  const decision = values.decision === undefined ? undefined : readDecision(values.decision[0])
+  if (decision !== undefined && ids.length !== 1) throw new UsageError('--decision は候補を 1 件だけ指定して使う')
+  return { command, ids, scope, expires, decision }
 }
 
 function confirm(argv, env) {
-  const { command, ids, scope, expires } = readArgs(argv)
+  const { command, ids, scope, expires, decision } = readArgs(argv)
   const home = resolveHome(env)
   if (command === 'list') return listCandidates(loadCandidates(home).rows, loadRecords(home), new Date())
 
@@ -48,7 +61,7 @@ function confirm(argv, env) {
     const { lines, rows } = loadCandidates(home)
     const records = loadRecords(home)
     if (command === 'apply') {
-      const applied = applyCandidates(rows, records, ids, { scope, expires, now: new Date() })
+      const applied = applyCandidates(rows, records, ids, { scope, expires, decision, now: new Date() })
       saveRecords(home, applied.records)
       return { result: 'applied', ids, superseded: applied.superseded }
     }

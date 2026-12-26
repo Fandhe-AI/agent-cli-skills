@@ -36,7 +36,7 @@ function sandbox(t) {
 
 const candidate = (id, over = {}) => ({
   id, category: 'merge', header: '進め方', decision: `進め方: ${id}`, withheld: null, scope: REPO,
-  source: 'question-answer', decidedAt: AT, expiresAt: null, status: 'candidate', sessionOnly: false,
+  source: 'question-answer', decidedAt: AT, expiresAt: null, status: 'candidate', sessionOnly: false, hasNote: false,
   evidence: { project: 'sample-project', sessionId: 'session-1', file: null, line: 1 }, ...over,
 })
 const record = (id, over = {}) => ({

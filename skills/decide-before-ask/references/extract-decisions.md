@@ -102,13 +102,15 @@ node "${SCRIPT}"
 | `sessionOnly` | セッション限りと読めるか |
 | `question` | 確認用のマスク済みの質問文。500 文字を超える分は省いて `…` を付ける。memory と秘密情報を検出した場合は `null`。欄の無い行は旧版 |
 | `questionWithheld` | 質問文に秘密情報を検出したら `secret`、他は `null` |
+| `hasNote` | 回答にメモがあったか。欄の無い質問の行は旧版で、有無が分からない |
+| `note` / `noteWithheld` | 確認用のマスク済みのメモ（500 文字まで）。秘密情報を検出したら `note` は `null`、`noteWithheld` は `secret` |
 | `evidence` | `project`・`sessionId`・`file`（memory のファイル名）・`line`。該当しないものは `null`（Codex の候補は `project` が `null`、OpenCode の候補は `project` と `line` が `null`） |
 
 候補の確認と有効化は `confirm-decisions.mjs`（`record-format.md`）。`category: null` と `decision: null` の候補は有効にできず、`scope: "unknown"` の候補は `--scope` が要る。
 
 ## 書き出す範囲
 
-- 質問文はマスクして確認用の `question` にだけ書く（`decision` には入れない）。選択肢の説明・`preview`・メモ（`annotations` の `notes`）・自由記述・memory の本文は書かない。質問文、選ばれた選択肢の説明、メモは、類型とセッション限りの判定に使う。`notes` は実ログで未確認
+- 質問文とメモ（`annotations` の `notes`、Codex の `user_note`）は、マスクして確認用の `question`・`note` にだけ書く（`decision` には入れない）。選択肢の説明・`preview`・自由記述・memory の本文は書かない。質問文、選ばれた選択肢の説明、メモは、類型とセッション限りの判定に使う。`notes` は実ログで未確認
 - 回答は label と照合する。単一選択は完全一致、複数選択は `, ` でつないだ label の列への分け方がちょうど 1 通りのときだけ採る（OpenCode の複数選択は回答の配列を使い、分け直さない）。それ以外は `freeform`
 - 書く文は、制御文字と書式文字を除いて空白を畳み、マスクする。切り詰めない（末尾の例外や禁止条件が消えるため）。2,000 文字（コードポイント）を超える文は持たない（`decision` は `null`、長すぎる見出しも `null`）
 

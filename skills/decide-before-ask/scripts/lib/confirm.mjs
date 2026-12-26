@@ -16,6 +16,9 @@ const REASONS = {
   decision: '決定の文が無い',
   truncated: '決定の文が切り詰められた可能性があるか、長すぎる',
   secret: '決定の文に秘密情報とみなす値がある',
+  note: '回答にメモがある（条件を含めた判断文を --decision で指定する）',
+  unverified: 'メモの有無が分からない古い形式（判断文を --decision で指定する）',
+  override: '--decision を使える候補でない（切り詰め・メモ・古い形式の候補だけ）',
   scope: '範囲が決まっていない（--scope で指定する）',
   'session-only': 'セッション限り（--expires が要る）',
   expired: '期限が切れている',
@@ -23,10 +26,10 @@ const REASONS = {
 }
 
 // 候補の行から記録の 8 キーだけを組み立てる。
-const toRecord = (candidate, { scope, expires }) => ({
+const toRecord = (candidate, { scope, expires, decision }) => ({
   id: candidate.id,
   category: candidate.category,
-  decision: candidate.decision,
+  decision: decision ?? candidate.decision,
   scope: scope ?? candidate.scope,
   source: candidate.source,
   decidedAt: candidate.decidedAt,
@@ -71,14 +74,24 @@ function context({ source, question, questionWithheld, evidence }, legacy) {
   }
 }
 
+// 保存された決定の文が、回答の全体を表していないかもしれない理由。利用者が完全な文を指定すれば解消する。
+function inexactReasons(candidate) {
+  const reasons = maybeTruncated(candidate) ? ['truncated'] : []
+  if (candidate.hasNote === true) reasons.push('note')
+  else if (candidate.hasNote !== false && candidate.source === 'question-answer') reasons.push('unverified')
+  return reasons
+}
+
 /** 候補を有効にできない理由の配列。空なら有効にできる。一覧の表示と apply の拒否で共用する。 */
-export function blockers(candidate, { scope, expires, now }) {
-  const record = toRecord(candidate, { scope, expires })
+export function blockers(candidate, { scope, expires, now, decision }) {
+  const record = toRecord(candidate, { scope, expires, decision })
   const reasons = []
   if (ALWAYS_ASK_CATEGORIES.includes(record.category)) reasons.push('always-ask')
   else if (!DECIDABLE_CATEGORIES.includes(record.category)) reasons.push('category')
   if (typeof record.decision !== 'string' || record.decision.trim() === '') reasons.push('decision')
-  if (maybeTruncated(candidate)) reasons.push('truncated')
+  const inexact = inexactReasons(candidate)
+  if (decision === undefined) reasons.push(...inexact)
+  else if (inexact.length === 0) reasons.push('override')
   if (typeof record.decision === 'string' && mask(record.decision).secret) reasons.push('secret')
   if (!isScope(record.scope)) reasons.push('scope')
   if (candidate.sessionOnly !== false && expires === undefined) reasons.push('session-only')
@@ -118,6 +131,8 @@ export function listCandidates(rows, records, now) {
     const { id, decision, withheld, source, decidedAt, expiresAt, sessionOnly } = row
     group.candidates.push({
       number: index + 1, id, withheld, ...shown(decision), source, decidedAt, expiresAt, sessionOnly,
+      hasNote: typeof row.hasNote === 'boolean' ? row.hasNote : null,
+      note: shown(row.note).decision,
       ...context(row, row.question === undefined),
       blockers: blockers(row, { now }),
       conflictsWith: active.filter((r) => sameTarget(r, row) && r.decision !== decision).map((r) => r.id),
@@ -152,12 +167,12 @@ function pendingIndexes(rows, records, ids) {
 /** 指定した候補を有効にした後の記録を返す。1 件でも不適なら RejectedError で、何も返さない。
  * - 期限付きの記録は、自分より後まで有効な記録を置き換えない（期限後にその記録が再び効く）
  * - 戻り値: records は書き込む全体、superseded は置き換えた記録の id */
-export function applyCandidates(rows, records, ids, { scope, expires, now }) {
+export function applyCandidates(rows, records, ids, { scope, expires, now, decision }) {
   const added = []
   pendingIndexes(rows, records, ids).forEach((at, index) => {
-    const reasons = blockers(rows[at], { scope, expires, now })
+    const reasons = blockers(rows[at], { scope, expires, now, decision })
     if (reasons.length > 0) throw refuse(index, reasons.map((reason) => REASONS[reason]).join('・'))
-    const record = toRecord(rows[at], { scope, expires })
+    const record = toRecord(rows[at], { scope, expires, decision })
     if (added.some((other) => sameTarget(other, record))) throw refuse(index, '類型と範囲が同じ候補を同時に指定している')
     // 残る記録より新しくないと、参照で選ばれないか矛盾になる。
     const shadowed = records.some((other) => other.status === 'active' && sameTarget(other, record) &&

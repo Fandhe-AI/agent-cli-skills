@@ -1,11 +1,11 @@
 // 回答と memory から候補を組み立てる純粋関数。ファイルもプロセスも触らない。
-// - 質問文はマスクして確認用に持つ。選択肢の説明・自由記述・memory の本文は判定にだけ使い、戻り値に含めない
+// - 質問文とメモはマスクして確認用に持つ。選択肢の説明・自由記述・memory の本文は判定にだけ使い、戻り値に含めない
 // 候補の形式と判定の規則: ../../references/extract-decisions.md
 import { createHash } from 'node:crypto'
 import { ALWAYS_ASK_CATEGORIES, DECIDABLE_CATEGORIES, isTime } from './decision-records.mjs'
 
 // 持てる決定の文の上限（コードポイント数）。超える文は切らずに持たない。
-const MAX_TEXT = 2000
+export const MAX_TEXT = 2000
 // 確認用に見せる文脈の上限。超える分は省く（決定の文には使わない）。
 const MAX_CONTEXT = 500
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
@@ -110,12 +110,13 @@ const safeSessionId = (value, mask) =>
 // ログ側の名前は、切らずにマスクだけを通す。
 const safeName = (value, mask) => mask(cleanText(value)).text
 
-function candidate({ id, category, header, decision, withheld, scope, source, decidedAt, sessionOnly, evidence, truncated = false, asked = null }) {
+function candidate({ id, category, header, decision, withheld, scope, source, decidedAt, sessionOnly, evidence, truncated = false, asked = null, hasNote = false, noted = null }) {
   return {
     id, category, header, decision, truncated, withheld, scope, source, decidedAt,
     expiresAt: sessionOnly ? decidedAt : null,
     status: 'candidate', sessionOnly, evidence,
     question: asked?.text ?? null, questionWithheld: asked?.withheld ?? null,
+    hasNote, note: noted?.text ?? null, noteWithheld: noted?.withheld ?? null,
   }
 }
 
@@ -166,9 +167,12 @@ export function questionCandidates({ toolUseId, result, scope, project, line, ma
     const labels = question[SELECTED] ?? matchLabels(answer, options.map((option) => option.label), question.multiSelect === true)
     const chosen = options.filter((option) => labels?.includes(option.label))
     const header = text(question.header)
-    const note = isObject(annotations) && Object.hasOwn(annotations, question.question)
-      ? text(annotations[question.question]?.notes)
-      : ''
+    const rawNote = isObject(annotations) && Object.hasOwn(annotations, question.question)
+      ? annotations[question.question]?.notes
+      : null
+    const note = text(rawNote)
+    // 文字列でないメモも、条件が無いとは言えないので「あり」にする。
+    const hasNote = typeof rawNote === 'string' ? cleanText(rawNote) !== '' : (rawNote ?? null) !== null
     const judged = cleanText(
       [header, question.question, answer, ...chosen.map((option) => text(option.description)), note].join(' '),
     )
@@ -192,6 +196,8 @@ export function questionCandidates({ toolUseId, result, scope, project, line, ma
       decidedAt: timestamp,
       sessionOnly: isSessionOnly(judged) || pointsAtTarget(cleanText(shownText)),
       asked: excerpt(question.question, mask),
+      hasNote,
+      noted: hasNote ? excerpt(note, mask) : null,
       evidence: { project: project === null ? null : safeName(project, mask), sessionId: safeSessionId(sessionId, mask), file: null, line },
     }))
   })

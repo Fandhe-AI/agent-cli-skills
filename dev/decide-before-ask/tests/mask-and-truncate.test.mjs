@@ -266,3 +266,65 @@ test('list は質問文と出どころを出し、古い行と秘密情報はそ
   assert.deepEqual(view('m-memory'), [null, null])
   assert.deepEqual(shown.get('q-new').evidence, { sessionId: 'session-1', line: 7 })
 })
+
+const noted = (notes) => ask({}, { result: { annotations: { 架空の質問: { notes } } } })
+
+test('回答のメモは有無とマスク済みの本文を持つ', () => {
+  const pick = (c) => [c.hasNote, c.note, c.noteWithheld]
+  assert.deepEqual(pick(noted(`${MAIL} の確認後だけ`)), [true, `${EMAIL_MARK} の確認後だけ`, null])
+  assert.deepEqual(pick(noted(`${OLD_SECRET} を使う`)), [true, null, 'secret'])
+  assert.deepEqual(pick(noted(1)), [true, null, null])
+  for (const empty of ['', '  ', null]) assert.deepEqual(pick(noted(empty)), [false, null, null])
+  assert.deepEqual(pick(ask()), [false, null, null])
+})
+
+test('メモ・切り詰め・旧形式の候補は、判断文を指定したときだけ有効にできる', (t) => {
+  const box = sandbox(t)
+  const qa = (id, category, over) => row(id, {
+    source: 'question-answer', category, hasNote: false, question: '架空の質問', ...over,
+  })
+  const old = row('q-old', { source: 'question-answer', category: 'delete' })
+  put(box, 'candidates.jsonl', [
+    qa('q-note', 'merge', { hasNote: true, note: `緑のときだけ ${MAIL}` }),
+    qa('q-cut', 'archive', { truncated: true, decision: null, withheld: 'too-long' }),
+    old,
+    qa('q-plain', 'bypass'),
+    qa('q-free', 'review-loop', { decision: null, withheld: 'freeform' }),
+  ])
+  const before = read(box, 'candidates.jsonl')
+  const { text, groups } = list(box)
+  assert.ok(!text.includes(MAIL))
+  const shown = new Map(groups.flatMap((g) => g.candidates).map((c) => [c.id, c]))
+  assert.deepEqual([shown.get('q-note').hasNote, shown.get('q-note').note], [true, `緑のときだけ ${EMAIL_MARK}`])
+  assert.deepEqual([shown.get('q-old').hasNote, shown.get('q-old').questionNote], [null, '質問文なし（古い形式）'])
+  assert.deepEqual(['q-note', 'q-cut', 'q-old', 'q-plain'].map((id) => shown.get(id).blockers),
+    [['note'], ['decision', 'truncated'], ['unverified'], []])
+
+  const apply = (...args) => cli(box, 'confirm-decisions', ['apply', ...args])
+  for (const id of ['q-note', 'q-cut', 'q-old']) assert.equal(apply('--ids', id).status, 3, id)
+  // 指定できるのは 1 件ずつで、対象外の候補・秘密情報・空・長すぎる文は拒む。
+  assert.equal(apply('--ids', 'q-note,q-old', '--decision', '文').status, 2)
+  for (const bad of ['  ', `${OLD_SECRET} を使う`, 'あ'.repeat(2001)]) {
+    const result = apply('--ids', 'q-note', '--decision', bad)
+    assert.equal(result.status, 2)
+    assert.ok(!result.stderr.includes(OLD_SECRET))
+  }
+  for (const id of ['q-plain', 'q-free']) assert.equal(apply('--ids', id, '--decision', '文').status, 3, id)
+  for (const id of ['q-note', 'q-cut', 'q-old']) {
+    assert.equal(apply('--ids', id, '--decision', `${id} の完全な文（本番は除く）`).status, 0, id)
+  }
+  const saved = read(box, 'records.jsonl').trimEnd().split('\n').map((line) => JSON.parse(line))
+  assert.deepEqual(saved.map((r) => r.decision), ['q-note', 'q-cut', 'q-old'].map((id) => `${id} の完全な文（本番は除く）`))
+  assert.equal(read(box, 'candidates.jsonl'), before)
+})
+
+test('旧版の行・記録・state.json を読んで抽出と一覧ができる', (t) => {
+  const box = sandbox(t)
+  put(box, 'candidates.jsonl', [row('q-old', { source: 'question-answer' })])
+  put(box, 'records.jsonl', [record('r-old', { category: 'delete' })])
+  writeFileSync(join(box.store, 'state.json'), `${JSON.stringify({ version: 1, files: {} })}\n`)
+  mkdirSync(join(box.home, '.claude', 'projects'), { recursive: true })
+  const extracted = cli(box, 'extract-decisions', [])
+  assert.equal(extracted.status, 0, extracted.stderr)
+  assert.equal(list(box).groups[0].candidates[0].id, 'q-old')
+})

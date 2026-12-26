@@ -154,7 +154,7 @@ test('session_message と session_part の回答がどちらも候補になる',
     id: null, category: 'merge', header: 'マージ', decision: 'マージ: squash でマージする', truncated: false, withheld: null,
     scope: 'repo:example-org/sample-app', source: 'question-answer', decidedAt: AT, expiresAt: null,
     status: 'candidate', sessionOnly: false,
-    evidence: { project: null, sessionId: 'ses_1', file: null, line: null }, question: 'CI が成功したらマージするか', questionWithheld: null,
+    evidence: { project: null, sessionId: 'ses_1', file: null, line: null }, question: 'CI が成功したらマージするか', questionWithheld: null, hasNote: false, note: null, noteWithheld: null,
   })
 })
 
