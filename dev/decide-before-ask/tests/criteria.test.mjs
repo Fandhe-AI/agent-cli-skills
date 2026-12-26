@@ -71,3 +71,20 @@ test('類型の見出しは 2 つの節の外に無い', () => {
   const inside = SECTIONS.reduce((sum, [title]) => sum + entries(text, title).length, 0)
   assert.equal(text.split('\n').filter((line) => line.startsWith('### ')).length, inside)
 })
+
+test('複数の類型で従う決定が食い違うときは聞く', () => {
+  const text = read()
+  const multi = sectionLines(text, '優先順位').find((line) => line.startsWith('1 つの操作が複数の類型'))
+  assert.ok(multi, '複数の類型の段落が無い')
+  assert.match(multi, /従う決定[^。]*食い違[^。]*聞く/)
+  const item = sectionLines(text, 'どの類型でも聞く条件').find((line) => line.includes('`conflict`'))
+  assert.ok(item, '矛盾の箇条が無い')
+  assert.match(item, /類型の間[^。]*食い違/)
+  assert.match(item, /別の類型の既定の決定/)
+})
+
+test('`bypass` はチェックが 0 件なら決めない', () => {
+  const { body } = entries(read(), '条件を満たせば決める類型').find((entry) => entry.id === 'bypass')
+  assert.match(labelContents(body, '自動で決める条件')[0], /チェックが 1 件以上実際に走り、すべて完了して成功している/)
+  assert.match(labelContents(body, '必ず聞く条件')[0], /チェックが 1 件も走っていない/)
+})
