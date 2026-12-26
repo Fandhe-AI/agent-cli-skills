@@ -31,6 +31,7 @@ export class UsageError extends Error {}
 export class RecordError extends Error {}
 
 export const isRepo = (value) => REPO.test(value)
+export const isScope = (value) => typeof value === 'string' && SCOPE.test(value)
 
 /** 置き場の絶対パスを返す。空文字と相対パスは UsageError。 */
 export function resolveHome(env) {
@@ -51,7 +52,7 @@ const CHECKS = {
   id: (v) => typeof v === 'string' && ID.test(v),
   category: (v) => CATEGORIES.includes(v),
   decision: (v) => typeof v === 'string' && v.trim() !== '',
-  scope: (v) => typeof v === 'string' && SCOPE.test(v),
+  scope: isScope,
   source: (v) => SOURCES.includes(v),
   decidedAt: isTime,
   expiresAt: (v) => v === null || isTime(v),

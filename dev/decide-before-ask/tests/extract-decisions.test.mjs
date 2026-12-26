@@ -185,6 +185,31 @@ test('records.jsonl にある id は足さず、records.jsonl は変えない', 
   assert.deepEqual([readFileSync(records, 'utf8'), statSync(records).mtimeMs, mode(records)], before)
 })
 
+test('抽出中に別の実行が同じ候補を先に書いたら、added と内訳に数えず duplicate にする', async (t) => {
+  const box = sandbox(t)
+  log(box, 'proj/a.jsonl', [simple('t1')])
+  output(run(box))
+  const first = storeText(box)
+  log(box, 'proj/b.jsonl', [simple('t2')])
+  rmSync(box.store, { recursive: true })
+
+  // ロックの前の読み取りより後で割り込ませるため、ログの本文をマスクする時点で書く。
+  const interrupting = (text) => {
+    if (text.includes('進める') && !existsSync(box.store)) {
+      mkdirSync(box.store)
+      writeFileSync(join(box.store, 'candidates.jsonl'), first)
+    }
+    return mask(text)
+  }
+  const { candidates } = await extract({ roots: [box.root], home: box.store, mask: interrupting })
+
+  assert.deepEqual(candidates, {
+    added: 1, duplicate: 1, sessionOnly: 0, withheld: 0, unknownScope: 1, uncategorized: 1,
+  })
+  assert.equal(rows(box).length, 2)
+  assert.ok(storeText(box).startsWith(first))
+})
+
 test('追記分だけを読み、行番号は先頭から数える。未完の末尾の行は完成後に読む', (t) => {
   const box = sandbox(t)
   const file = log(box, 'proj/a.jsonl', [simple('t1'), { type: 'summary' }])
