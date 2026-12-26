@@ -1,5 +1,5 @@
 // 書き出す文の秘密情報の検出とメールアドレスの置き換え。import に副作用は無い。
-// - パターンは create-commit Step 2 (a) と同じ考え方。プレースホルダの除外はしない（伏せすぎる側へ倒す）
+// - create-commit Step 2 (a) の形に、サービス別の形式と一般則を足す。プレースホルダは除外しない（伏せすぎる側へ倒す）
 // - 検出は網羅的でない。量指定子には上限を付ける（ReDoS 対策）
 // 詳細: ../../references/extract-decisions.md
 
@@ -68,10 +68,12 @@ export const FAKE_SECRETS = Object.freeze([
   ['"token', '": "', FILL],
   // 形式ごとの偽値は本体を小文字と数字にする（一般則に当たると、形式の欠けを検出できない）。
   ...[
-    ['fig', 'd_'], ['np', 'm_'], ['h', 'f_'], ['glp', 'at-'], ['py', 'pi-AgE'], ['sk_', 'live_'], ['sk_', 'test_'],
+    ['fig', 'd_'], ['np', 'm_'], ['h', 'f_'], ['glp', 'at-'], ['sk_', 'live_'], ['sk_', 'test_'],
     ['rk_', 'live_'], ['wh', 'sec_'], ['dop_', 'v1_'], ['lin_', 'api_'], ['ya', '29.'], ['xa', 'pp-1-'],
     ['hooks.', 'slack.com/services/'], ['Authorization: ', 'Bearer '], ['Authorization: ', 'Basic '], ['Bear', 'er '],
   ].map((prefix) => [...prefix, FILL.toLowerCase()]),
+  // 本体を区切って一般則から外す。
+  ['py', 'pi-', 'AgE', 'a1b2_'.repeat(4)],
   ['S', 'G.', FILL.toLowerCase(), '.', FILL.toLowerCase()],
   ['AS', 'IA', 'ABCD'.repeat(4)],
   // 一般則の偽値（未知の接頭辞）。

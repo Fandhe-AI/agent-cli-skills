@@ -3,6 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -20,7 +21,7 @@ const REPO = 'repo:example-org/sample-app'
 // 本体は小文字と数字だけにする（一般則に当たらず、形式ごとのパターンだけを確かめる）。
 const LOW = 'a1b2'.repeat(12)
 const PREFIXED = [
-  ['fig', 'd_', LOW], ['np', 'm_', LOW], ['glp', 'at-', LOW], ['py', 'pi-', 'AgE', LOW], ['h', 'f_', LOW],
+  ['fig', 'd_', LOW], ['np', 'm_', LOW], ['glp', 'at-', LOW], ['py', 'pi-', 'AgE', 'a1b2_'.repeat(4)], ['h', 'f_', LOW],
   ['sk_', 'live_', LOW], ['sk_', 'test_', LOW], ['rk_', 'live_', LOW], ['wh', 'sec_', LOW], ['dop_', 'v1_', LOW],
   ['lin_', 'api_', LOW], ['S', 'G.', LOW.slice(0, 22), '.', LOW], ['ya', '29.', LOW], ['xa', 'pp-1-', 'a1-22-', LOW],
   ['https://hooks.', 'slack.com/services/', 't00/b00/', LOW], ['AS', 'IA', 'ABCD'.repeat(4)],
@@ -73,6 +74,19 @@ test('長い決定は切らずに持ち、上限を超えたら文を持たな�
   assert.deepEqual([limit.decision.length, limit.truncated], [2000, false])
   const over = fromMemory('あ'.repeat(2001))
   assert.deepEqual([over.decision, over.truncated, over.withheld], [null, true, 'too-long'])
+})
+
+// id の元は切り詰めの扱いに依らない（変えると見送り・有効化の状態が失われる）。
+const digest = (prefix, parts) => `${prefix}-${createHash('sha256').update(parts.join('\0')).digest('hex').slice(0, 24)}`
+
+test('候補の id は project・名前・全文、呼び出しと質問の番号から作る', () => {
+  for (const text of ['短い', 'あ'.repeat(300), 'あ'.repeat(2001)]) {
+    assert.equal(fromMemory(text).id, digest('m', ['p', 'n.md', text]))
+    const q = { question: 'q', header: 'h', options: [{ label: text }] }
+    const result = { questions: [q], values: { q: text }, sessionId: 's', timestamp: AT }
+    const made = questionCandidates({ toolUseId: 't', result, scope: REPO, project: null, line: 1, mask })
+    assert.equal(made.candidates[0].id, digest('q', ['t', 0]))
+  }
 })
 
 test('質問への回答も同じ扱いにする', () => {
