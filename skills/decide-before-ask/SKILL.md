@@ -135,7 +135,7 @@ Step 4 で聞くときの例:
 | 場面 | 読むファイル |
 |------|-------------|
 | 記録の形式・類型・参照の規則・スクリプトの引数と終了コードを確かめる | `references/record-format.md` |
-| Claude Code と Codex の回答、memory から判断の候補を抽出する・候補の形式とマスクを確かめる | `references/extract-decisions.md` |
+| Claude Code・Codex・OpenCode の回答、memory から判断の候補を抽出する・候補の形式とマスクを確かめる | `references/extract-decisions.md` |
 | 抽出した候補を一覧し、利用者が選んだ分を有効にする・見送る | `references/record-format.md`（`confirm-decisions.mjs` と有効化の呼び出し規則） |
 | 類型ごとの自動で決める条件・既定の決定・聞く条件を確かめる | `references/criteria.md` |
 | 利用者への質問数を集計する・出力の読み方と数え方を確かめる | `references/measure-questions.md` |
@@ -159,4 +159,4 @@ Step 4 で聞くときの例:
 
 ## sandbox 環境での実行
 
-このスキルの主要フロー（判断記録の参照と質問数の計測）は sandbox 環境で実行できる。ネットワーク越しの操作は行わない。任意ステップの候補の抽出・有効化・見送りだけは、既定で `~/_/decisions/`（`DECIDE_BEFORE_ASK_HOME` で差し替え可）というワークスペース外へ書き込むため、書けない環境ではそのコマンド単位で sandbox 無効にして実行する。参照と計測は `~/_/decisions/` と `~/.claude/projects` を読むだけで、書き込まない。候補の抽出は、Codex のログ（`CODEX_HOME`、既定 `~/.codex`）も読む。
+このスキルの主要フロー（判断記録の参照と質問数の計測）は sandbox 環境で実行できる。ネットワーク越しの操作は行わない。任意ステップの候補の抽出・有効化・見送りだけは、既定で `~/_/decisions/`（`DECIDE_BEFORE_ASK_HOME` で差し替え可）というワークスペース外へ書き込むため、書けない環境ではそのコマンド単位で sandbox 無効にして実行する。参照と計測は `~/_/decisions/` と `~/.claude/projects` を読むだけで、書き込まない。候補の抽出は、Codex のログ（`CODEX_HOME`、既定 `~/.codex`）と OpenCode の DB（既定 `~/.local/share/opencode/opencode.db`）も読む。
