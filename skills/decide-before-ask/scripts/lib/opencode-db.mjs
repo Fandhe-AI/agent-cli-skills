@@ -27,7 +27,7 @@ export async function listOpencodeDbs(paths) {
   return { files: [...files], unreadable: found.unreadable }
 }
 
-/** `node:sqlite` を返す。無いか DB を URL で開けない Node では undefined。読み込み時の ExperimentalWarning は出さない。 */
+/** `node:sqlite` を返す。無いか URL のクエリが SQLite へ渡らない Node では undefined。読み込み時の ExperimentalWarning は出さない。 */
 export function loadSqlite() {
   const emit = process.emitWarning
   process.emitWarning = (warning, ...rest) => {
@@ -36,16 +36,17 @@ export function loadSqlite() {
   }
   try {
     const sqlite = process.getBuiltinModule?.('node:sqlite')
-    return sqlite && acceptsUrl(sqlite) ? sqlite : undefined
+    return sqlite && appliesUrlQuery(sqlite) ? sqlite : undefined
   } finally {
     process.emitWarning = emit
   }
 }
 
-// URL の対応は `node:sqlite` より後の版。open: false はファイルに触れずに引数の型だけを確かめる。
-function acceptsUrl({ DatabaseSync }) {
+// URL の対応は `node:sqlite` より後の版。クエリが捨てられると immutable が効かないため、実際に開いて確かめる。
+// `/dev/null` の下にファイルは作れないので、`mode=memory` が SQLite へ渡ったときだけ開ける。
+function appliesUrlQuery({ DatabaseSync }) {
   try {
-    new DatabaseSync(new URL('file:///probe.db'), { open: false })
+    new DatabaseSync(new URL('file:///dev/null/probe.db?mode=memory'), { readOnly: true }).close()
     return true
   } catch {
     return false

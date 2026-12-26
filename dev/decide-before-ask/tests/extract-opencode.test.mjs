@@ -23,6 +23,7 @@ const { loadSqlite, partEvents, readOpencodeDb } = await load('opencode-db')
 
 const sqlite = loadSqlite()
 const skipWithoutSqlite = { skip: !sqlite && 'この Node では node:sqlite を使えない' }
+const skipAsRoot = { skip: process.getuid?.() === 0 && 'root は権限を無視する' }
 const AT_MS = Date.parse('2000-06-01T00:00:00.000Z')
 const AT = new Date(AT_MS).toISOString()
 const FAKE_MAIL = ['someone', '@', 'example.invalid'].join('')
@@ -328,6 +329,38 @@ test('WAL の無い DB を読んでも、ディレクトリとファイルが変
   assert.deepEqual(snapshot([box.db]), before)
 })
 
+test('親ディレクトリが書き込み不可でも、空の -wal があっても、副ファイルを作らずに読む', {
+  skip: skipWithoutSqlite.skip || skipAsRoot.skip,
+}, (t) => {
+  const box = sandbox(t)
+  seed(box.db, (db) => db.session('ses_1').assistant('ses_1', simple('call_1')))
+  const dir = dirname(box.db)
+  for (const names of [['opencode.db'], ['opencode.db', 'opencode.db-wal']]) {
+    if (names.length > 1) writeFileSync(`${box.db}-wal`, '')
+    chmodSync(dir, 0o500)
+    try {
+      assert.equal(readOpencodeDb(box.db, { sqlite }).length, 1)
+      assert.deepEqual(readdirSync(dir).sort(), names)
+    } finally {
+      chmodSync(dir, 0o700)
+    }
+    assert.equal(readOpencodeDb(box.db, { sqlite }).length, 1)
+    assert.deepEqual(readdirSync(dir).sort(), names)
+  }
+})
+
+test('URL のクエリが SQLite へ渡らない Node では node:sqlite を使わない', skipWithoutSqlite, (t) => {
+  class DropsQuery extends sqlite.DatabaseSync {
+    constructor(url, options) {
+      super(fileURLToPath(url), options)
+    }
+  }
+  const original = process.getBuiltinModule
+  t.after(() => { process.getBuiltinModule = original })
+  process.getBuiltinModule = () => ({ DatabaseSync: DropsQuery })
+  assert.equal(loadSqlite(), undefined)
+})
+
 test('WAL の未反映の行を読み、DB と WAL は変わらない。追記だけでも読み直す', skipWithoutSqlite, (t) => {
   const box = sandbox(t)
   const db = writer(box.db)
@@ -425,8 +458,6 @@ test('既定の DB が無ければ続け、DB だけの環境でも成功する'
   assert.equal(output(run(box)).candidates.added, 1)
   assert.equal(run(box, ['--root', join(box.dir, 'none')]).status, 3)
 })
-
-const skipAsRoot = { skip: process.getuid?.() === 0 && 'root は権限を無視する' }
 
 test('既定の DB を確認できなければ、原因を示す固定文で 3', skipAsRoot, (t) => {
   const box = sandbox(t)
