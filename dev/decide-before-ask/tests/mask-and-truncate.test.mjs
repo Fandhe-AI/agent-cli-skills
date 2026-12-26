@@ -193,3 +193,18 @@ test('切り詰めた可能性のある候補は有効にできない', (t) => {
   assert.equal(cli(box, 'confirm-decisions', ['apply', '--ids', 'q-full']).status, 0)
   assert.equal(read(box, 'candidates.jsonl'), before)
 })
+
+test('代入形の別の書き方も伏せ、値の無い文は伏せない', () => {
+  const value = 'a1B2'.repeat(5)
+  const samples = [
+    ['Authorization: ', 'Bearer ', value], ['x-api', '-key: ', value], ['SECRET', '_KEY=', value],
+    ['STRIPE_SECRET', '_KEY=', value], ['--pass', 'word ', value], ['--tok', 'en ', value], ['--api', '-key=', value],
+    ['--client-sec', 'ret ', value], ['パスワード', 'は ', value], ['トークン', 'は', value], ['pass', 'word：', value],
+    ['パスワード', '：', value], ['redis:', '//:', value, '@localhost:6379'],
+  ].map((parts) => parts.join(''))
+  for (const sample of samples) assert.equal(mask(`例 ${sample} 以上`).secret, true, sample.slice(0, 12))
+  for (const text of [
+    'トークンの更新手順を確認する', 'パスワードは定期的に変える', 'トークンは GITHUB_TOKEN を使う',
+    '--token を指定して実行する', '--password-stdin を使う', 'redis://localhost:6379 に接続する',
+  ]) assert.deepEqual(mask(text), { secret: false, text }, text)
+})

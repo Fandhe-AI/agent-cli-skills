@@ -16,7 +16,7 @@ const SECRET_PATTERNS = [
   /BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY/,
   // JWT は 2 つ目の区切りまでで判定する。
   /eyJ[A-Za-z0-9_=-]{8,4096}\.eyJ[A-Za-z0-9_=-]{8}/,
-  /[a-zA-Z][a-zA-Z0-9+.-]{0,30}:\/\/[^\s/@:]{1,2000}:[^\s/@]{1,2000}@/,
+  /[a-zA-Z][a-zA-Z0-9+.-]{0,30}:\/\/[^\s/@:]{0,2000}:[^\s/@]{1,2000}@/,
   // 接頭辞で分かる形式。短い接頭辞は直前が英数字の語を除く。
   /figd_[A-Za-z0-9_-]{20,200}/,
   /(?<![A-Za-z0-9])(?:npm|hf)_[A-Za-z0-9]{20,200}/,
@@ -35,8 +35,14 @@ const SECRET_PATTERNS = [
   // 一般則: 接頭辞 + 区切り + 大文字・小文字・数字がすべて混ざる英数字 20 文字以上。
   // 本体に区切りを含めないので、kebab-case の名前やブランチ名には当たらない。
   /(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]{0,31}[_.-](?=[A-Za-z0-9]{0,200}?[A-Z])(?=[A-Za-z0-9]{0,200}?[a-z])(?=[A-Za-z0-9]{0,200}?[0-9])[A-Za-z0-9]{20}/,
-  // 代入形（鍵名 + 区切り + 値）。
-  /(?:password|passwd|secret|client_secret|api_?key|[a-z_]{0,40}token|aws_secret_access_key|private_?key)["'`]?\s{0,20}[:=]\s{0,20}\S{8}/i,
+  // 代入形（鍵名 + 区切り + 値）。鍵名は `SECRET_KEY` のような後ろの語を許し、区切りは全角も含める。
+  /(?:password|passwd|secret|api[_-]?key|[a-z_]{0,40}token|access[_-]?key|private[_-]?key)(?:[_-][a-z0-9]{1,20}){0,4}["'`]?\s{0,20}[:=：＝]\s{0,20}\S{8}/i,
+  // コマンドの引数（`--password 値`）。`--password-stdin` のような後ろに語が続く形は値を持たない。
+  /--(?:[a-z0-9]{1,20}-){0,4}(?:password|passwd|secret|token|api-?key|secret-key|access-key|private-key)(?:\s{1,20}|=)["'`]?(?!-)[!-~]{6,}/i,
+  // 日本語の鍵名と区切り記号（「パスワード：値」）。
+  /(?:パスワード|パスフレーズ|トークン|シークレット|秘密鍵|暗証番号|API ?キー|認証キー)\s{0,20}[:=：＝]\s{0,20}["'`「]?[!-~]{6,}/i,
+  // 日本語の地の文（「パスワードは 値」）。値は、数字か記号を含む ASCII の連続だけ。
+  /(?:パスワード|パスフレーズ|トークン|シークレット|秘密鍵|暗証番号|API ?キー|認証キー|password|token|secret)\s{0,20}(?:は|が)\s{0,20}["'`「]?(?=[!-~]{0,200}?[0-9!@#$%^&+=])[!-~]{6,}/i,
 ]
 
 const EMAIL = /[A-Za-z0-9._%+-]{1,256}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}/g
@@ -66,6 +72,13 @@ export const FAKE_SECRETS = Object.freeze([
     'aws_secret_access_key', 'private_key', 'privatekey',
   ].map((name) => [name, '=', FILL]),
   ['"token', '": "', FILL],
+  ['x-api', '-key: ', FILL],
+  ['SECRET', '_KEY=', FILL],
+  ['--pass', 'word ', FILL],
+  ['--tok', 'en ', FILL],
+  ['パスワード', 'は ', FILL],
+  ['pass', 'word：', FILL],
+  ['redis:', '//:', 'pw@localhost:6379'],
   // 形式ごとの偽値は本体を小文字と数字にする（一般則に当たると、形式の欠けを検出できない）。
   ...[
     ['fig', 'd_'], ['np', 'm_'], ['h', 'f_'], ['glp', 'at-'], ['sk_', 'live_'], ['sk_', 'test_'],
@@ -86,6 +99,7 @@ const PLAIN = [
   // sk- の直前が英数字の語は伏せない。
   ['task', '-run-the-whole-suite-before-merging を実行する'].join(''),
   'トークンの更新手順を確認する',
+  'パスワードは定期的に変える',
   'owner/repo の main へ直接 push しない',
   'decide-before-ask-criteria を見直す',
   'feature/ABC-1234-Update-OAuth2-token-refresh を削除する',
