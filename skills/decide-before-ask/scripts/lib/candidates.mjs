@@ -130,8 +130,10 @@ export function questionCandidates({ toolUseId, result, scope, project, line, ma
 }
 
 // 値が 1 行で完結する形だけを読む。ブロックスカラーや継続行は推測しない。
-function scalar(raw, next) {
-  if (/^\s+\S/.test(next ?? '')) return null
+function scalar(raw, next, indent) {
+  // 現在のキーより深い字下げの行だけが継続行。
+  const following = /^(\s*)\S/.exec(next ?? '')
+  if (following && following[1].length > indent.length) return null
   const value = raw.trim()
   if (value.startsWith('"')) {
     try {
@@ -164,8 +166,8 @@ export function parseMemory(source) {
     const [, indent, key, raw] = match
     const next = index + 1 < end ? lines[index + 1] : undefined
     if (indent === '') parent = key
-    if (indent === '' && key === 'description') description = scalar(raw, next)
-    if (indent !== '' && parent === 'metadata' && key === 'modified') modified = scalar(raw, next)
+    if (indent === '' && key === 'description') description = scalar(raw, next, indent)
+    if (indent !== '' && parent === 'metadata' && key === 'modified') modified = scalar(raw, next, indent)
   }
   if (!description) return { unknown: 'description' }
   return { description, modified: isTime(modified) ? modified : null }

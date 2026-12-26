@@ -277,8 +277,9 @@ test('秘密情報は文ごと伏せ、メールアドレスは置き換える',
   write(box, `proj/memory/${FAKE_VALUE}.md`, memory(`宛先は ${FAKE_MAIL}`))
   const r = run(box)
   assert.equal(output(r).candidates.withheld, 2)
-  // state.json のキーはファイルの実体パスなので、対象にしない。
-  for (const text of [r.stdout, r.stderr, storeText(box)]) assert.ok(!text.includes(FAKE_VALUE) && !text.includes(FAKE_MAIL))
+  for (const text of [r.stdout, r.stderr, storeText(box), storeText(box, 'state.json')]) {
+    assert.ok(!text.includes(FAKE_VALUE) && !text.includes(FAKE_MAIL))
+  }
   assert.ok(!storeText(box).includes(FAKE_VALUE.slice(0, 8)))
   const all = rows(box)
   assert.equal(all.filter((row) => row.withheld === 'secret' && row.decision === null && row.header === null).length, 2)
@@ -473,5 +474,7 @@ test('memory は引用符の有無を読み、推測が要る値は飛ばす', (
   }
   assert.deepEqual(parseMemory('本文だけ'), { unknown: 'frontmatter' })
   assert.equal(parseMemory(memory('x', 'modified: 2000-01-01T00:00:00Z\n')).modified, null)
+  const nested = memory('x', 'metadata:\n  modified: 2000-01-01T00:00:00Z\n  type: sample\n')
+  assert.equal(parseMemory(nested).modified, '2000-01-01T00:00:00Z')
   assert.equal(cleanText(' a\u0007b\u200Bc\n\td\u202E '), 'abc d')
 })

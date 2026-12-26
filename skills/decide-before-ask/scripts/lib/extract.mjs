@@ -1,5 +1,6 @@
 // ログと memory の未処理分から候補を作り、置き場へ書く。import に副作用は無い。
 // 差分処理と出力の規則: ../../references/extract-decisions.md
+import { createHash } from 'node:crypto'
 import { readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { loadStore, saveStore } from './candidate-store.mjs'
@@ -9,6 +10,9 @@ import { assertMaskWorks } from './mask.mjs'
 import { UNKNOWN_SCOPE, createScopeResolver } from './repo-scope.mjs'
 
 const REASONS = ['json', 'shape', 'question', 'answer', 'timestamp', 'frontmatter', 'description']
+
+// state.json のキー。パス名に含まれ得る秘密情報を置き場へ残さない。
+const stateKey = (path) => createHash('sha256').update(path).digest('hex')
 
 // project 名と一致する cwd がすべて同じリポジトリを指すときだけ、そのリポジトリにする。
 // 読んだ位置に依らないよう、毎回ログの先頭から引く。
@@ -89,9 +93,10 @@ export async function extract({ roots, home, limit = Infinity, mask }) {
     let info
     let result
     let cursor
+    const key = stateKey(target.path)
     try {
       info = await stat(target.path, { bigint: true })
-      const seen = store.files.get(target.path)
+      const seen = store.files.get(key)
       const now = { ino: String(info.ino), size: Number(info.size), mtimeMs: Number(info.mtimeMs) }
       if (seen && seen.ino === now.ino && seen.size === now.size && seen.mtimeMs === now.mtimeMs) {
         files.skipped++
@@ -107,7 +112,7 @@ export async function extract({ roots, home, limit = Infinity, mask }) {
       result = target.log
         ? await readLog(target, cursor, { resolve, mask })
         : await readMemory(target, info, { scopeOf, mask })
-      positions.set(target.path, { ...now, ...(target.log ? cursor : { offset: now.size, line: 0 }) })
+      positions.set(key, { ...now, ...(target.log ? cursor : { offset: now.size, line: 0 }) })
     } catch {
       files.unreadable++
       continue
