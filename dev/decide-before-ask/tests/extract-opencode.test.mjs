@@ -151,10 +151,10 @@ test('session_message と session_part の回答がどちらも候補になる',
   const first = rows(box).find((r) => r.category === 'merge')
   assert.match(first.id, /^q-[0-9a-f]{24}$/)
   assert.deepEqual({ ...first, id: null }, {
-    id: null, category: 'merge', header: 'マージ', decision: 'マージ: squash でマージする', withheld: null,
+    id: null, category: 'merge', header: 'マージ', decision: 'マージ: squash でマージする', truncated: false, withheld: null,
     scope: 'repo:example-org/sample-app', source: 'question-answer', decidedAt: AT, expiresAt: null,
     status: 'candidate', sessionOnly: false,
-    evidence: { project: null, sessionId: 'ses_1', file: null, line: null },
+    evidence: { project: null, sessionId: 'ses_1', file: null, line: null }, question: 'CI が成功したらマージするか', questionWithheld: null, hasNote: false, note: null, noteWithheld: null,
   })
 })
 
@@ -195,7 +195,7 @@ test('単一・複数選択・自由記述・未回答', skipWithoutSqlite, (t) 
     ['h3', null, 'freeform'],
     ['h4', null, 'freeform'],
   ])
-  assert.doesNotMatch(storeText(box), /架空の/)
+  assert.doesNotMatch(storeText(box), /架空の(?:説明|メモ|自由記述|本文)/)
 })
 
 test('error・running・streaming は候補にも unknown にも数えない', skipWithoutSqlite, (t) => {
@@ -490,7 +490,7 @@ test('秘密情報とメールアドレスをマスクし、文を残さず、�
     [null, 'secret'], ['h2: [メールアドレス] に送る', null], [null, 'freeform'],
   ])
   for (const text of [r.stdout, storeText(box), storeText(box, 'state.json')]) {
-    for (const hidden of [secret, FAKE_MAIL, '架空の']) assert.ok(!text.includes(hidden), hidden)
+    for (const hidden of [secret, FAKE_MAIL, '架空の説明', '架空のメモ', '架空の自由記述']) assert.ok(!text.includes(hidden), hidden)
   }
   assert.equal(mode(box.store), 0o700)
   for (const name of ['candidates.jsonl', 'state.json']) assert.equal(mode(join(box.store, name)), 0o600)

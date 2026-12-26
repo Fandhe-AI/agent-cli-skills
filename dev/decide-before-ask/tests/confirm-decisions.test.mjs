@@ -36,7 +36,7 @@ function sandbox(t) {
 
 const candidate = (id, over = {}) => ({
   id, category: 'merge', header: '進め方', decision: `進め方: ${id}`, withheld: null, scope: REPO,
-  source: 'question-answer', decidedAt: AT, expiresAt: null, status: 'candidate', sessionOnly: false,
+  source: 'question-answer', decidedAt: AT, expiresAt: null, status: 'candidate', sessionOnly: false, hasNote: false,
   evidence: { project: 'sample-project', sessionId: 'session-1', file: null, line: 1 }, ...over,
 })
 const record = (id, over = {}) => ({
@@ -282,7 +282,7 @@ test('一覧は類型と範囲でまとめ、通し番号と理由と食い違�
   assert.equal(shown[1].sessionOnly, true)
   assert.deepEqual(shown[2].conflictsWith, ['r-1'])
   assert.equal(shown[2].decision, '1 行目\n2 行目')
-  assert.equal('evidence' in shown[0], false)
+  assert.deepEqual(shown[0].evidence, { sessionId: 'session-1', line: 1 })
 })
 
 test('ロックがあると apply と reject は 3 で、list は動く', (t) => {

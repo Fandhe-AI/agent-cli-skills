@@ -1,10 +1,13 @@
 // 回答と memory から候補を組み立てる純粋関数。ファイルもプロセスも触らない。
-// - 質問文・選択肢の説明・自由記述・memory の本文は、判定にだけ使い、戻り値に含めない
+// - 質問文とメモはマスクして確認用に持つ。選択肢の説明・自由記述・memory の本文は判定にだけ使い、戻り値に含めない
 // 候補の形式と判定の規則: ../../references/extract-decisions.md
 import { createHash } from 'node:crypto'
 import { ALWAYS_ASK_CATEGORIES, DECIDABLE_CATEGORIES, isTime } from './decision-records.mjs'
 
-const MAX_TEXT = 200
+// 持てる決定の文の上限（コードポイント数）。超える文は切らずに持たない。
+export const MAX_TEXT = 2000
+// 確認用に見せる文脈の上限。超える分は省く（決定の文には使わない）。
+const MAX_CONTEXT = 500
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
 
 const KEYWORDS = {
@@ -52,6 +55,16 @@ const SESSION_ONLY = [
   /\b(?:just|only) once\b|\bonce only\b|\bone[- ]time\b/i,
 ]
 
+// 質問への回答が特定の対象を指す表現。あればその対象限りの回答とみなす。
+const SPECIFIC_TARGET = [
+  /(?<![A-Za-z0-9&])[#＃][0-9]{1,10}/,
+  /\/(?:pull|pulls|issues|merge_requests|commit)\/[0-9a-f]{1,40}/i,
+  /(?:\bPR|\bissue|\bpull request|プルリクエスト|イシュー) ?[0-9]{1,10}/i,
+  // コミットの sha。数字と英字の両方を含むものだけにする。
+  /(?<![A-Za-z0-9])(?=[0-9a-f]{0,39}?[0-9])(?=[0-9a-f]{0,39}?[a-f])[0-9a-f]{7,40}(?![A-Za-z0-9])/,
+  /当該|上記|同(?:じ)? ?(?:PR|issue|イシュー|ブランチ|コミット)/i,
+]
+
 /** 文から類型を 1 つ選ぶ。決められなければ null。 */
 export function classify(text) {
   const always = ALWAYS_ASK_CATEGORIES.find((name) => KEYWORDS[name].test(text))
@@ -63,29 +76,48 @@ export function classify(text) {
 
 export const isSessionOnly = (text) => SESSION_ONLY.some((pattern) => pattern.test(text))
 
+const pointsAtTarget = (text) => SPECIFIC_TARGET.some((pattern) => pattern.test(text))
+
 /** 制御文字と書式文字を除き、空白を 1 つに畳む。 */
 export function cleanText(value) {
   return value.replace(/(?!\s)\p{Cf}|\uFEFF/gu, '').replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').replace(/ {2,}/g, ' ').trim()
 }
 
-const truncate = (value) => Array.from(value).slice(0, MAX_TEXT).join('')
+// 切り詰めた文は末尾の例外や禁止条件を失うので、上限を超えたら全体を捨てて truncated にする。
+const fit = (value) => (Array.from(value).length > MAX_TEXT
+  ? { secret: false, text: null, truncated: true }
+  : { secret: false, text: value, truncated: false })
 
-// 切る前にマスクする（先に切ると秘密情報が途中で切れ、検出を抜ける）。
 function sanitize(value, mask) {
   const result = mask(cleanText(value))
-  return result.secret ? result : { secret: false, text: truncate(result.text) }
+  return result.secret ? result : fit(result.text)
+}
+
+// 確認する人に見せる文脈。全文をマスクしてから省く。
+function excerpt(value, mask) {
+  const result = mask(cleanText(value))
+  if (result.secret) return { text: null, withheld: 'secret' }
+  const points = Array.from(result.text)
+  const text = points.length > MAX_CONTEXT ? `${points.slice(0, MAX_CONTEXT).join('')}…` : result.text
+  return { text: text || null, withheld: null }
 }
 
 const digest = (prefix, parts) => `${prefix}-${createHash('sha256').update(parts.join('\0')).digest('hex').slice(0, 24)}`
 const safeId = (value, mask) => (typeof value === 'string' && SAFE_ID.test(value) && !mask(value).secret ? value : null)
+// OpenCode の sessionId は英大文字・小文字・数字が混ざるので、この形だけは mask の一般則を外す。
+export const safeSessionId = (value, mask) => (typeof value === 'string' && /^ses_[A-Za-z0-9]{1,60}$/.test(value)
+  ? (mask(value, { generic: false }).secret ? null : value)
+  : safeId(value, mask))
 // ログ側の名前は、切らずにマスクだけを通す。
 const safeName = (value, mask) => mask(cleanText(value)).text
 
-function candidate({ id, category, header, decision, withheld, scope, source, decidedAt, sessionOnly, evidence }) {
+function candidate({ id, category, header, decision, withheld, scope, source, decidedAt, sessionOnly, evidence, truncated = false, asked = null, hasNote = false, noted = null }) {
   return {
-    id, category, header, decision, withheld, scope, source, decidedAt,
+    id, category, header, decision, truncated, withheld, scope, source, decidedAt,
     expiresAt: sessionOnly ? decidedAt : null,
     status: 'candidate', sessionOnly, evidence,
+    question: asked?.text ?? null, questionWithheld: asked?.withheld ?? null,
+    hasNote, note: noted?.text ?? null, noteWithheld: noted?.withheld ?? null,
   }
 }
 
@@ -136,28 +168,39 @@ export function questionCandidates({ toolUseId, result, scope, project, line, ma
     const labels = question[SELECTED] ?? matchLabels(answer, options.map((option) => option.label), question.multiSelect === true)
     const chosen = options.filter((option) => labels?.includes(option.label))
     const header = text(question.header)
-    const note = isObject(annotations) && Object.hasOwn(annotations, question.question)
-      ? text(annotations[question.question]?.notes)
-      : ''
+    const rawNote = isObject(annotations) && Object.hasOwn(annotations, question.question)
+      ? annotations[question.question]?.notes
+      : null
+    const note = text(rawNote)
+    // 文字列でないメモも、条件が無いとは言えないので「あり」にする。
+    const hasNote = typeof rawNote === 'string' ? cleanText(rawNote) !== '' : (rawNote ?? null) !== null
     const judged = cleanText(
       [header, question.question, answer, ...chosen.map((option) => text(option.description)), note].join(' '),
     )
 
+    const shownText = [header, question.question, answer, note,
+      ...options.flatMap((option) => [option.label, text(option.description)])].join(' ')
     const maskedHeader = sanitize(header, mask)
     const joined = labels && sanitize(header === '' ? labels.join(', ') : `${header}: ${labels.join(', ')}`, mask)
     const hidden = maskedHeader.secret || Boolean(joined?.secret)
-    const withheld = hidden ? 'secret' : labels ? null : 'freeform'
+    const truncated = !hidden && Boolean(joined?.truncated)
+    const withheld = hidden ? 'secret' : !labels ? 'freeform' : truncated ? 'too-long' : null
     candidates.push(candidate({
       id: digest('q', [toolUseId, index]),
       category: classify(judged),
       header: hidden ? null : maskedHeader.text || null,
       decision: withheld ? null : joined.text || null,
+      truncated,
       withheld,
       scope,
       source: 'question-answer',
       decidedAt: timestamp,
-      sessionOnly: isSessionOnly(judged),
-      evidence: { project: project === null ? null : safeName(project, mask), sessionId: safeId(sessionId, mask), file: null, line },
+      sessionOnly: isSessionOnly(judged) || pointsAtTarget(cleanText(shownText)),
+      asked: excerpt(question.question, mask),
+      hasNote,
+      // Codex は自由記述をメモとして渡すので、label に合わない回答の本文は持たない。
+      noted: hasNote && labels ? excerpt(note, mask) : null,
+      evidence: { project: project === null ? null : safeName(project, mask), sessionId: safeSessionId(sessionId, mask), file: null, line },
     }))
   })
   return { candidates, unknown }
@@ -214,15 +257,16 @@ export function parseMemory(source) {
 export function memoryCandidate({ project, name, description, modifiedAt, scope, mask }) {
   const judged = cleanText(description)
   const result = mask(judged)
-  // id は切る前の文から作り、200 文字より後の変更も別の候補にする。
+  // id は上限を掛ける前の文から作る（長さの扱いを変えても id を保つ）。
   const full = result.secret ? '' : result.text
-  const decision = truncate(full) || null
+  const kept = fit(full)
   return candidate({
     id: digest('m', [project, name, full]),
     category: classify(judged),
     header: null,
-    decision,
-    withheld: result.secret ? 'secret' : null,
+    decision: kept.text || null,
+    truncated: kept.truncated,
+    withheld: result.secret ? 'secret' : kept.truncated ? 'too-long' : null,
     scope,
     source: 'memory',
     decidedAt: modifiedAt,

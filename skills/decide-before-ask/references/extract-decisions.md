@@ -88,31 +88,39 @@ node "${SCRIPT}"
 
 | キー | 値 |
 |------|----|
-| `id` | 質問は `q-`、memory は `m-` と SHA-256 の先頭 24 桁。元は、質問が結果の id と質問の番号、memory が project・ファイル名・マスク後で切る前の `description`（秘密情報を検出したら空） |
+| `id` | 質問は `q-`、memory は `m-` と SHA-256 の先頭 24 桁。元は、質問が結果の id と質問の番号、memory が project・ファイル名・マスク後の `description` の全文（秘密情報を検出したら空） |
 | `category` | `record-format.md` の類型のどれか。決められなければ `null` |
 | `header` | 質問の見出し。memory と伏せた場合は `null` |
 | `decision` | 「見出し: 選んだ選択肢」。memory は `description`。写せない場合は `null` |
-| `withheld` | `freeform`（自由記述）/ `secret`（秘密情報を検出）/ `null` |
+| `truncated` | 文が上限を超えて持てなかったら `true`。それ以外は `false`。この欄の無い行は旧版の抽出（200 文字で切っていた） |
+| `withheld` | `freeform`（自由記述）/ `secret`（秘密情報を検出）/ `too-long`（上限超え）/ `null` |
 | `scope` | `repo:<owner/repo>` か `unknown`。`org:` と `global` は作らない |
 | `source` | `question-answer` / `memory` |
 | `decidedAt` | 質問は結果の行の日時。memory は `metadata.modified`、無ければ mtime |
 | `expiresAt` | `sessionOnly` なら `decidedAt` と同じ値（そのまま有効にしても期限切れ）。それ以外は `null` |
 | `status` | 抽出時は `candidate`。`confirm-decisions.mjs reject` で見送ると `rejected` |
 | `sessionOnly` | セッション限りと読めるか |
+| `question` | 確認用のマスク済みの質問文。500 文字を超える分は省いて `…` を付ける。memory と秘密情報を検出した場合は `null`。欄の無い行は旧版 |
+| `questionWithheld` | 質問文に秘密情報を検出したら `secret`、他は `null` |
+| `hasNote` | 回答にメモがあったか。欄の無い質問の行は旧版で、有無が分からない |
+| `note` / `noteWithheld` | 確認用のマスク済みのメモ（500 文字まで）。回答が label に合わない（`freeform`）場合は持たない。秘密情報を検出したら `note` は `null`、`noteWithheld` は `secret` |
 | `evidence` | `project`・`sessionId`・`file`（memory のファイル名）・`line`。該当しないものは `null`（Codex の候補は `project` が `null`、OpenCode の候補は `project` と `line` が `null`） |
 
 候補の確認と有効化は `confirm-decisions.mjs`（`record-format.md`）。`category: null` と `decision: null` の候補は有効にできず、`scope: "unknown"` の候補は `--scope` が要る。
 
 ## 書き出す範囲
 
-- 質問文・選択肢の説明・`preview`・メモ（`annotations` の `notes`）・自由記述・memory の本文は書かない。質問文、選ばれた選択肢の説明、メモは、類型とセッション限りの判定にだけ使う。`notes` は実ログで未確認
+- 質問文とメモ（`annotations` の `notes`、Codex の `user_note`）は、マスクして確認用の `question`・`note` にだけ書く（`decision` には入れない）。選択肢の説明・`preview`・自由記述・memory の本文は書かない。質問文、選ばれた選択肢の説明、メモは、類型とセッション限りの判定に使う。`notes` は実ログで未確認
 - 回答は label と照合する。単一選択は完全一致、複数選択は `, ` でつないだ label の列への分け方がちょうど 1 通りのときだけ採る（OpenCode の複数選択は回答の配列を使い、分け直さない）。それ以外は `freeform`
-- 書く文は、制御文字と書式文字を除いて空白を畳み、マスクしてから 200 文字で切る
+- 書く文は、制御文字と書式文字を除いて空白を畳み、マスクする。切り詰めない（末尾の例外や禁止条件が消えるため）。2,000 文字（コードポイント）を超える文は持たない（`decision` は `null`、長すぎる見出しも `null`）
 
 ## マスク
 
 - 規則は `create-commit` のシークレット検出（Step 2 (a)）の高信頼パターンと代入形に合わせる。プレースホルダは除外しない
 - `sk-` は直前が英数字のものを対象にしない（`task-…` などの語で文全体を伏せないため）。この点は `create-commit` の規則より検出範囲が狭い
+- 上に加えて、接頭辞で分かる各サービスのトークン、認証ヘッダ（`Authorization`・`Bearer`）、一般則（接頭辞 + `_` `-` `.` + 英大文字・英小文字・数字がすべて混ざる英数字 20 文字以上）を検出する（正本は `scripts/lib/mask.mjs`）。一般則は CamelCase と数字を含む長いファイル名なども伏せる（伏せすぎる側へ倒す）。OpenCode の形の `sessionId`（`ses_` と英数字）は一般則だけを外し、他の検査は掛ける
+- 保存済みの文は、`confirm-decisions.mjs list`・`apply` と `lookup-decision.mjs` でも同じ検査を掛ける（保存したファイルは書き換えない）
+- 代入形は `SECRET_KEY` のように後ろに語が続く鍵名、`x-api-key`、コマンドの引数（`--password 値`）、日本語の地の文（「パスワードは 値」）、全角の区切りを含む。接続 URL はユーザー名が空の形も含む
 - 秘密情報を検出した文は全体を伏せる。メールアドレスは `[メールアドレス]` に置き換える。`evidence` の名前にも同じ検査を掛ける
 - 実行のたびに、置き場に触る前に偽のサンプルで自己テストする。失敗したら何も書かない
 - **パターン照合は網羅的ではない。** 候補を確認するときは、秘密情報が残っていないかも見る
@@ -126,6 +134,7 @@ node "${SCRIPT}"
   - 除外: 指示語の直後が、長く続く対象の名詞のとき。リポジトリ・リポ・プロジェクト・組織・スキル・規約・ルール・方針・種類・類型、repo・repository・project・org・organization・skill・rule・policy（複数形を含む）・kind of・type of。日本語の指示語の後に英語の名詞が来る形も同じ。「ルールセット」「リポート」のように別の語が続く形は除外しない
   - 指示代名詞の「これ」「それ」「あれ」もセッション限り。除くのは「これからは」「これからも」「これまで通り・どおり」「これまでも」「それぞれ」「あれば」だけ
   - 除外の名詞があっても、同じ文に別のセッション限りの表現（別の指示語や下の語）があれば検出する
+- 質問への回答は、質問文・見出し・全選択肢の label と説明・回答・メモのどれかが特定の対象を指せばセッション限りにする: `#番号`、PR・Issue・コミットの URL、「PR 12」「Issue 12」の形、コミットの sha（数字と英字が混ざる 7〜40 桁の 16 進）、「当該」「上記」「同 PR」「同じブランチ」等。memory には当てない
 - 指示語が無くても、次の形はセッション限りにする
   - 「本」「当」が付く PR・セッション・会話・タスク・ラン・作業
   - 「PR」「セッション」「会話」「タスク」「ラン」「作業」の後の「限り・中だけ・中のみ」、session only・session-only・for the session

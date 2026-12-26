@@ -168,3 +168,9 @@ test('Step 1 で見送ると判定した事項は、下の箇条にも後の Ste
   const step = readSkill().split('\n').find((item) => item.startsWith('類型は推奨案の操作で決める'))
   assert.match(step, /聞かないと判定した事項は、ここで手順を終え（下の箇条・Step 2・Step 4 へ回さない）/)
 })
+
+test('delete は、失われる内容が無いことをどの場合にも条件にする', () => {
+  const text = readFileSync(new URL('../../../skills/decide-before-ask/references/criteria.md', import.meta.url), 'utf8')
+  const section = text.split('### `delete`')[1].split('\n### ')[0]
+  assert.match(section, /自動で決める条件\*\*:\n  - 削除で失われる未コミット・未 push・未マージの内容が無いと確かめた（どの場合にも必要）\n  - あわせて、次のどちらか/)
+})
