@@ -39,7 +39,7 @@ tools:
 | E. 日本語スタイル | 出力・レポートが日本語で、見出し・箇条書きが既存スキルと揃い、英語・日本語の混在は統一されたパターンに沿う（`japanese-style.md`） |
 | F. 規約整合 | Conventional Commits（`type(scope): subject`）を使うスキルが正しく説明している。セキュリティチェック（OWASP Top 10・ハードコードされたシークレット）が必要なスキルに組み込まれている。承認フローが必要な場面（実装・破壊的操作）に承認ステップがある。`--no-verify` 禁止など既定の禁止事項に反しない |
 | G. 一貫性 | ディレクトリ名と `name` が一致し、見出し構成（`# スキル名`・`## フロー`・`### Step N`）が既存スキルと揃い、機能が既存スキルと重複しない（重複するなら差別化の説明がある） |
-| H. 6 ツール中立 | `.claude/rules/tool-neutral-skills.md` に従う。特定ツール固有の名前・置換変数・固定表記への依存、委譲のフォールバックと入出力形式、確認と承認（明示の返答を待つ・起動時の明示の承認があれば省略可・非対話なら書き込まずに止める。安全上の確認〔秘密情報検出・セキュリティ問題・破壊的操作〕は省略不可）、「sandbox 環境での実行」節（ネットワーク操作と、Codex 既定 sandbox で書けない `.git`・`.agents`・`.codex` への書き込み）を確認する。依存を疑う語は Agent ツール・`subagent_type`・`AskUserQuestion`・`ExitPlanMode`・`$ARGUMENTS`・`${CLAUDE_SKILL_DIR}`、Hermes・Gemini 固有名（`skill_manage`・`delegate_task`・`activate_skill`・`ask_user` 等）、「Claude が…」の主語、固定の共著者・生成表記。適用外は implement-issue-tree・init-claude・update-claude（N/A）。init/update の codex・opencode 系は対象ツールのツール名を書いてよい |
+| H. 6 ツール中立 | `.claude/rules/tool-neutral-skills.md` に従う。特定ツール固有の名前・置換変数・固定表記への依存、委譲のフォールバックと入出力形式、確認と承認（明示の返答を待つ・起動時の明示の承認があれば省略可・判断記録・判断軸で決めてよいのは同規約の「判断記録と判断軸」の範囲だけで、安全上の確認と計画承認は不可・非対話なら書き込まずに止める。安全上の確認〔秘密情報検出・セキュリティ問題・破壊的操作〕は省略不可）、「sandbox 環境での実行」節（ネットワーク操作と、Codex 既定 sandbox で書けない `.git`・`.agents`・`.codex` への書き込み）を確認する。依存を疑う語は Agent ツール・`subagent_type`・`AskUserQuestion`・`ExitPlanMode`・`$ARGUMENTS`・`${CLAUDE_SKILL_DIR}`、Hermes・Gemini 固有名（`skill_manage`・`delegate_task`・`activate_skill`・`ask_user` 等）、「Claude が…」の主語、固定の共著者・生成表記。適用外は implement-issue-tree・init-claude・update-claude（N/A）。init/update の codex・opencode 系は対象ツールのツール名を書いてよい |
 
 ## 手順
 
