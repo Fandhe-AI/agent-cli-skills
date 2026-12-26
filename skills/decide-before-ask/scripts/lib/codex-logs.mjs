@@ -26,8 +26,23 @@ export function exists(path) {
   }
 }
 
-/** root の下にログのディレクトリがあるか。 */
+/** root の下に `sessions` か `archived_sessions` があるか。種類は問わない（ディレクトリ以外は列挙で unreadable になる）。 */
 export const hasCodexLogs = (root) => LOG_DIRS.some((name) => exists(join(root, name)))
+
+/** root の下の `sessions` か `archived_sessions` がディレクトリ（symlink は先を見る）か。
+ * - エラー: どちらもディレクトリと確かめられず、権限などで確認できないものがあれば投げる */
+export function hasCodexLogDirectory(root) {
+  let failure
+  for (const name of LOG_DIRS) {
+    try {
+      if (statSync(join(root, name), { throwIfNoEntry: false })?.isDirectory()) return true
+    } catch (error) {
+      if (error.code !== 'ENOTDIR' && error.code !== 'ELOOP') failure = error
+    }
+  }
+  if (failure) throw failure
+  return false
+}
 
 /** 各 root の `sessions` と `archived_sessions` を再帰でたどり、rollout を列挙する。
  * - 戻り値: files は実体パスの昇順（dev と ino が同じものは 1 つ）。unreadable は開けない対象の数 */

@@ -7,7 +7,7 @@
 // 契約の詳細: ../references/extract-decisions.md
 import { parseArgs } from 'node:util'
 import { StoreError } from './lib/candidate-store.mjs'
-import { codexHome, exists, hasCodexLogs } from './lib/codex-logs.mjs'
+import { codexHome, exists, hasCodexLogDirectory, hasCodexLogs } from './lib/codex-logs.mjs'
 import { RecordError, UsageError, resolveHome } from './lib/decision-records.mjs'
 import { extract } from './lib/extract.mjs'
 import { defaultRoots } from './lib/log-sources.mjs'
@@ -36,21 +36,21 @@ function readArgs(argv) {
 }
 
 // 例外文はパスを含むため、原因を固定文へ置き換える。
-function hasReadableCodexLogs(root) {
+function checkCodexHome(check, root) {
   try {
-    return hasCodexLogs(root)
+    return check(root)
   } catch {
     throw new SourceError('Codex のホームを確認できない。CODEX_HOME・~/.codex・--codex-root の権限を確認する')
   }
 }
 
-/** 読む場所を決める。`--codex-root` で明示した場所にログが無ければ失敗にする。
+/** 読む場所を決める。`--codex-root` で明示した場所にログのディレクトリが無ければ失敗にする。
  * - Codex のログがあれば、存在しない既定の Claude Code の置き場は飛ばす */
 function sources({ roots, codexRoots }) {
-  if (codexRoots && !codexRoots.every(hasReadableCodexLogs)) {
-    throw new SourceError('--codex-root の下に sessions も archived_sessions も無い')
+  if (codexRoots && !codexRoots.every((root) => checkCodexHome(hasCodexLogDirectory, root))) {
+    throw new SourceError('--codex-root の下に sessions と archived_sessions のディレクトリが無い')
   }
-  const codex = codexRoots ?? [codexHome(process.env)].filter(hasReadableCodexLogs)
+  const codex = codexRoots ?? [codexHome(process.env)].filter((root) => checkCodexHome(hasCodexLogs, root))
   const claude = roots ?? (codex.length > 0 ? defaultRoots().filter(exists) : defaultRoots())
   return { roots: claude, codexRoots: codex }
 }

@@ -17,7 +17,7 @@ extract-decisions.mjs [--root <dir>]... [--codex-root <dir>]... [--limit-files <
 | `--limit-files` | 1 以上の整数。未処理のログと memory のうち、読めたものを N 件まで処理する。1 回まで |
 
 - `--root` と `--codex-root` は、それぞれの既定だけを置き換える
-- `--codex-root` で渡した場所に `sessions` も `archived_sessions` も無ければ失敗にする。既定と `CODEX_HOME` に無い場合（途中がディレクトリでない場合を含む）は Codex のログ 0 件として続ける
+- `--codex-root` で渡した場所に `sessions` と `archived_sessions` のどちらもディレクトリ（symlink は先を見る）でなければ失敗にする。既定と `CODEX_HOME` に無い場合（途中がディレクトリでない場合を含む）は Codex のログ 0 件として続ける
 - 権限などで Codex のホームを確認できない場合は、既定でも明示でも、パスを出さない固定文で失敗にする
 - 既定の `~/.claude/projects` が無くても、Codex のログがあれば続ける
 - Codex のログの形式と回答の扱いは `record-format.md` の「Codex のログの形式」

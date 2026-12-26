@@ -317,6 +317,24 @@ test('CODEX_HOME が通常ファイルなら Codex のログ 0 件として続�
   assert.equal(run(box, ['--codex-root', file]).status, 3)
 })
 
+test('明示した場所の sessions がディレクトリでなければ 3。片方がディレクトリなら続ける', (t) => {
+  const box = sandbox(t)
+  const file = write(join(box.dir, 'file'), '')
+  const [plain, linked] = ['plain', 'linked'].map((name) => join(box.dir, name))
+  write(join(plain, 'sessions'), '')
+  mkdirSync(linked)
+  symlinkSync(file, join(linked, 'sessions'))
+  for (const root of [plain, linked]) {
+    const r = run(box, ['--codex-root', root])
+    assert.equal(r.status, 3, r.stderr)
+    assert.equal(r.stdout, '')
+  }
+  log(box, [meta(), ...simple('call_1')], 'archived_sessions/rollout-a.jsonl', plain)
+  const out = output(run(box, ['--codex-root', plain]))
+  assert.equal(out.files.read, 1)
+  assert.equal(out.files.unreadable, 1)
+})
+
 const skipAsRoot = { skip: process.getuid?.() === 0 && 'root は権限を無視する' }
 
 test('Codex のホームを確認できなければ、原因を示す固定文で 3', skipAsRoot, (t) => {
