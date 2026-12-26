@@ -8,7 +8,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { UsageError, isTime } from './lib/decision-records.mjs'
-import { listLogFiles, mapLimit, readEvents } from './lib/log-sources.mjs'
+import { listLogFiles, mapLimit, preferOrigin, readEvents } from './lib/log-sources.mjs'
 
 const USAGE = '使い方: measure-questions.mjs [--root <dir>]... [--since <日時>] [--until <日時>]'
 const CONCURRENCY = 4
@@ -69,7 +69,9 @@ function merge(summaries) {
   const unknownLines = { json: 0, shape: 0, question: 0, answer: 0, timestamp: 0 }
   for (const summary of summaries) {
     for (const question of summary.questions) {
-      if (!questions.has(question.id)) questions.set(question.id, { ...question, answered: new Set() })
+      const first = questions.get(question.id)
+      if (first) first.skill = preferOrigin(first.skill, question.skill)
+      else questions.set(question.id, { ...question, answered: new Set() })
     }
     for (const [messageId, value] of summary.finals) keepLatest(finals, messageId, value)
     for (const reason of summary.unknown) unknownLines[reason]++

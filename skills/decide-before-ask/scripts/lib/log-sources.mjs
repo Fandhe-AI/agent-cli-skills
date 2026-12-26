@@ -81,12 +81,21 @@ const skillName = (value) => (typeof value === 'string' && SKILL_NAME.test(value
 const unknown = (reason) => ({ type: 'unknown', reason })
 
 // 質問の行の帰属。state はそのファイルで直前に起動したスキルと、その後の人の発言の有無。
+// rank は複製を統合するときの優先順位（大きい方を採る）。
 function originOf(line, state) {
   const attributed = skillName(line.attributionSkill)
-  if (attributed) return { origin: 'skill', name: attributed }
-  if (!state.launched) return { origin: 'spontaneous', name: null }
-  if (!state.name) return { origin: 'unknown', name: null }
-  return { origin: state.humanSpoke ? 'unknown' : 'skill', name: state.name }
+  if (attributed) return { rank: 3, origin: 'skill', name: attributed }
+  if (!state.launched) return { rank: 0, origin: 'spontaneous', name: null }
+  if (state.humanSpoke || !state.name) return { rank: 2, origin: 'unknown', name: state.name }
+  return { rank: 1, origin: 'skill', name: state.name }
+}
+
+/** 同じ質問の複製 2 つの帰属から 1 つを選ぶ。引数の順に依らない。
+ * - 順: rank が大きい方。同じなら名前のある方、名前が小さい方 */
+export function preferOrigin(a, b) {
+  if (a.rank !== b.rank) return a.rank > b.rank ? a : b
+  if (a.name === null || b.name === null) return a.name === null ? b : a
+  return b.name < a.name ? b : a
 }
 
 function launch(state, name) {
@@ -159,7 +168,13 @@ function lineEvents(raw, state) {
     return [unknown('json')]
   }
   if (!isObject(line) || typeof line.type !== 'string') return [unknown('shape')]
-  if ((line.type !== 'user' && line.type !== 'assistant') || line.isSidechain === true) return []
+  if (line.isSidechain === true) return []
+  // ターン中に送られた人の発言は、user の行が無くこの形だけで残ることがある。
+  if (line.type === 'attachment') {
+    if (line.attachment?.type === 'queued_command' && line.attachment.origin?.kind === 'human') state.humanSpoke = true
+    return []
+  }
+  if (line.type !== 'user' && line.type !== 'assistant') return []
   const content = line.message?.content
   if (typeof content !== 'string' && !Array.isArray(content)) return [unknown('shape')]
   return line.type === 'user' ? userEvents(line, state) : assistantEvents(line, state)

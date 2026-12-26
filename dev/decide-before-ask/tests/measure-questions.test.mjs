@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
-  linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -214,6 +214,82 @@ test('帰属: 自動で入る user 行は人の発言に数えない', (t) => {
   assert.equal(originOf(t, [launch('sample-skill'), human]).origin.unknown, 1)
 })
 
+const queued = (kind, over = {}, attachmentType = 'queued_command') => ({
+  type: 'attachment',
+  timestamp: AT,
+  attachment: { type: attachmentType, prompt: '架空の発言', ...(kind ? { origin: { kind } } : {}) },
+  ...over,
+})
+
+test('帰属: ターン中に送られた人の発言も人の発言に数える', (t) => {
+  const out = originOf(t, [launch('sample-skill'), queued('human')])
+  assert.deepEqual(out.origin, { skill: 0, spontaneous: 0, unknown: 1 })
+  assert.deepEqual(out.bySkill, { 'sample-skill': { derived: 0, uncertain: 1 } })
+})
+
+test('帰属: 人以外の queued_command などの attachment は人の発言に数えない', (t) => {
+  const automatic = [
+    queued('task-notification'),
+    queued('peer'),
+    queued(null),
+    queued('human', { isSidechain: true }),
+    queued('human', {}, 'other'),
+    { type: 'attachment' },
+  ]
+  const box = sandbox(t)
+  log(box.root, 'proj/a.jsonl', [launch('sample-skill'), ...automatic, ask('q1')])
+  const out = output(run(box))
+  assert.deepEqual(out.questions.origin, { skill: 1, spontaneous: 0, unknown: 0 })
+  assert.deepEqual(out.unknownLines, { json: 0, shape: 0, question: 0, answer: 0, timestamp: 0 })
+})
+
+// 同じ id の複製を、ファイル名の割り当てを全通りに入れ替えて集計する。
+function mergedOrigin(t, copies) {
+  const permutations = (items) =>
+    items.length < 2 ? [items] : items.flatMap((x, i) => permutations(items.toSpliced(i, 1)).map((p) => [x, ...p]))
+  const q = ask('q-copy')
+  const outputs = permutations(copies).map((order) => {
+    const box = sandbox(t)
+    order.forEach(({ before = [], over = {} }, i) =>
+      log(box.root, `proj/${'abc'[i]}.jsonl`, [...before, { ...q, ...over }]))
+    return output(run(box))
+  })
+  for (const out of outputs) assert.deepEqual(out, outputs[0])
+  const { origin, bySkill } = outputs[0].questions
+  return { origin, bySkill }
+}
+
+const result = (kind, bySkill = {}) => ({ origin: { skill: 0, spontaneous: 0, unknown: 0, [kind]: 1 }, bySkill })
+const derived = (name) => ({ [name]: { derived: 1, uncertain: 0 } })
+const uncertain = (name) => ({ [name]: { derived: 0, uncertain: 1 } })
+
+test('帰属: 複製の結果はファイル名の順に依らず、起動と発言を知る側を採る', (t) => {
+  const bare = {}
+  const launched = { before: [launch('b-skill')] }
+  const spoken = { before: [launch('b-skill'), user('人の発言')] }
+  const attributed = { over: { attributionSkill: 'z-skill' } }
+  assert.deepEqual(mergedOrigin(t, [bare, spoken]), result('unknown', uncertain('b-skill')))
+  assert.deepEqual(mergedOrigin(t, [bare, launched]), result('skill', derived('b-skill')))
+  assert.deepEqual(mergedOrigin(t, [bare, launched, spoken]), result('unknown', uncertain('b-skill')))
+  assert.deepEqual(mergedOrigin(t, [bare, spoken, attributed]), result('skill', derived('z-skill')))
+})
+
+test('帰属: 同じ順位の複製は、名前のあるもの、名前が小さいものを採る', (t) => {
+  const spoken = (name) => ({ before: [launch(name), user('人の発言')] })
+  assert.deepEqual(
+    mergedOrigin(t, [spoken('bad name'), spoken('b-skill'), spoken('a-skill')]),
+    result('unknown', uncertain('a-skill')),
+  )
+  assert.deepEqual(
+    mergedOrigin(t, [{ before: [launch('b-skill')] }, { before: [launch('a-skill')] }]),
+    result('skill', derived('a-skill')),
+  )
+  assert.deepEqual(
+    mergedOrigin(t, [{ over: { attributionSkill: 'b-skill' } }, { over: { attributionSkill: 'a-skill' } }]),
+    result('skill', derived('a-skill')),
+  )
+})
+
 test('帰属: 許可形式に合わない名前は不明にして出力しない', (t) => {
   const box = sandbox(t)
   log(box.root, 'proj/a.jsonl', [launch('LEAK bad name'), ask('q1'), command('LEAK/x'), ask('q2', ['一'], { attributionSkill: 'LEAK bad' })])
@@ -301,6 +377,26 @@ test('壊れた symlink と通常ファイル以外は unreadable に数えて�
   const out = output(run(box))
   assert.deepEqual(out.files, { read: 2, unreadable: 4 })
   assert.equal(out.questions.calls, 2)
+})
+
+const skipAsRoot = { skip: process.getuid?.() === 0 && 'root は権限に関係なく読める' }
+
+test('開けないファイルと一覧できない project は unreadable に数えて続ける', skipAsRoot, (t) => {
+  const box = sandbox(t)
+  log(box.root, 'proj/a.jsonl', [ask('q1')])
+  const file = log(box.root, 'proj/b.jsonl', [ask('q2')])
+  log(box.root, 'locked/c.jsonl', [ask('q3')])
+  const locked = join(box.root, 'locked')
+  try {
+    chmodSync(file, 0o000)
+    chmodSync(locked, 0o000)
+    const out = output(run(box))
+    assert.deepEqual(out.files, { read: 1, unreadable: 2 })
+    assert.equal(out.questions.calls, 1)
+  } finally {
+    chmodSync(file, 0o600)
+    chmodSync(locked, 0o700)
+  }
 })
 
 test('引数の誤りは 2、root を読めなければ 3 で、標準出力は空', (t) => {

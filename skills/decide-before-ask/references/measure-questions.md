@@ -78,8 +78,19 @@ measure-questions.mjs [--root <dir>]... [--since <日時>] [--until <日時>]
 | 5 | 直前の起動の後に人の発言がある | 不明（直前のスキル名を添える） |
 
 - 起動は、スキルを呼ぶツールの呼び出しと、`<command-message>` で始まる user の行。`<command-name>` で始まる行（組み込みコマンド）は数えない
-- 人の発言は、text を持つ user の行のうち、`isMeta`・`isCompactSummary`・`origin.kind` が `human` でない行を除いたもの。`origin` が無い行は、自動で入るタグで始まるものも除く
+- 人の発言は次の 2 つ
+  - text を持つ user の行のうち、`isMeta`・`isCompactSummary`・`origin.kind` が `human` でない行を除いたもの。`origin` が無い行は、自動で入るタグで始まるものも除く
+  - ターン中に送られた発言。`type` が `attachment`、`attachment.type` が `queued_command`、`attachment.origin.kind` が `human` の行
 - スキル名は英数字で始まる英数字・`.`・`_`・`:`・`-` の 128 文字以内だけを出力する
+
+同じ `id` の複製で判定が割れたら、ファイルの順に依らず次の順で 1 つを採る。
+
+1. `attributionSkill` によるスキル由来（表の 1）
+2. 不明（表の 3・5）
+3. 起動からのスキル由来（表の 4）
+4. 自発（表の 2）
+
+同じ順位で名前が違うときは、名前のあるものを採り、名前どうしは文字コード順で小さい方を採る。
 
 「不明」は多く出る。人の発言を挟んだ後の質問をスキル由来と断定しないためである。直前のスキル名で比べるときは `derived` と `uncertain` の和を使う。起動に失敗したスキルも「直前に起動した」とみなす。
 
@@ -101,14 +112,15 @@ measure-questions.mjs [--root <dir>]... [--since <日時>] [--until <日時>]
 | `answer` | 質問への結果がエラーでないのに `answers` がオブジェクトでない（その質問は未回答にもなる） |
 | `timestamp` | 質問の行・本文の行の日時が不正（集計に入れない） |
 
-user / assistant 以外の `type` の行と空行は対象外で、数えない。
+user / assistant 以外の `type` の行と空行は未知の形式に数えない。`attachment` の行は人の発言の判定にだけ使う（帰属）。
 
 ## 確かめたログの形式
 
 2026-12-26 に、キー名と型を確かめた。ログの形式は公式に安定とされていないため、`unknownLines` が増えたときや `calls` が想定より少ないときは形式の変化を疑う。
 
 - 1 行 1 JSON。区切りは LF だけで、文字列内に U+2028 / U+2029 を含む行がある
-- 行のキー: `type`・`timestamp`・`isSidechain`・`isMeta`・`isCompactSummary`・`origin.kind`・`attributionSkill`・`toolUseResult`・`message`
+- 行のキー: `type`・`timestamp`・`isSidechain`・`isMeta`・`isCompactSummary`・`origin.kind`・`attributionSkill`・`toolUseResult`・`message`・`attachment`
+- ターン中の発言などの `attachment` の行は `attachment.type` が `queued_command` で、`attachment.origin.kind` で送り元が分かる
 - assistant の行は 1 行 1 ブロックで、同じ `message.id` が複数行に分かれる
 - 質問の `input.questions[].question`（文字列）。回答は `toolUseResult.answers`（質問文をキーにしたオブジェクト）
 - 拒否は結果のブロックが `is_error: true` で、`toolUseResult` は文字列
