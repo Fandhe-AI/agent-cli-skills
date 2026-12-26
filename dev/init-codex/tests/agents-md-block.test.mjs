@@ -86,7 +86,7 @@ describe("agents-md-block", { concurrency: true }, () => {
     })
     it('decide-before-ask の索引は 1 行で、確認を省かず、計画承認の行が残る', () => {
       const lines = tpl.split('\n')
-      const index = lines.filter((l) => l.includes('decide-before-ask'))
+      const index = lines.filter((l) => l.includes('decide-before-ask') && !l.startsWith('- 使えるスキルは '))
       assert.equal(index.length, 1)
       assert.ok(index[0].startsWith('- 利用者に質問・確認する前に、`decide-before-ask` が導入されていれば'))
       assert.ok(index[0].includes('計画承認・安全上の確認・手順や規約が定める確認は省かず、記録を承認の代わりにしない'))
