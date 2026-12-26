@@ -61,6 +61,8 @@ function keepLatest(finals, messageId, value) {
 
 // 集計に使う値だけを持つ。読み取りの途中で失敗したファイルは null（途中までの結果を使わない）。
 async function summarize(file, hold) {
+  // 他のファイルで上限を超えていれば、開かずに失敗する。
+  hold(0)
   const summary = { questions: [], answers: [], finals: new Map(), unknown: {} }
   try {
     for await (const event of readEvents(file)) {

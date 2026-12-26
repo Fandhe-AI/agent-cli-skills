@@ -43,7 +43,7 @@ async function projectScope({ dir, project }, resolve, { lineBytes }) {
 }
 
 /** 1 ファイル分の集計。読み切ったファイルだけを全体へ足すため、分けて持つ。
- * - 引数: ids は既にある候補の id、used は他のファイルから貯めたバイト数
+ * - 引数: ids は既にある候補の id、used は既存の候補と他のファイルから貯めたバイト数
  * - エラー: 書く候補が置き場の上限を超えた時点で StoreError（書く段階で必ず失敗する量） */
 function fileTally({ ids, used, maxBytes }) {
   const tally = { rows: new Map(), reasons: {}, bytes: 0, duplicate: 0 }
@@ -148,7 +148,9 @@ export async function extract({
   const unknown = Object.fromEntries(REASONS.map((reason) => [reason, 0]))
   const positions = new Map(store.files)
   const added = []
-  let addedBytes = 0
+  // saveStore が書く大きさと合わせる。区切りの改行は、足す行があるときだけ書かれる。
+  const old = store.existing
+  let usedBytes = old?.length ? old.length + (old[old.length - 1] === 0x0a ? 0 : 1) : 0
   const targets = [
     ...logs.files.map((path) => ({ path, kind: 'claude' })),
     ...codexLogs.files.map((path) => ({ path, kind: 'codex' })),
@@ -160,7 +162,7 @@ export async function extract({
   targets.sort((a, b) => lastRead(a) - lastRead(b))
 
   for (const target of targets) {
-    const tally = fileTally({ ids: store.ids, used: addedBytes, maxBytes: caps.storeBytes })
+    const tally = fileTally({ ids: store.ids, used: usedBytes, maxBytes: caps.storeBytes })
     const { key, kind } = target
     try {
       let now
@@ -213,7 +215,7 @@ export async function extract({
     files.read++
     for (const [reason, count] of Object.entries(tally.reasons)) unknown[reason] += count
     counts.duplicate += tally.duplicate
-    addedBytes += tally.bytes
+    usedBytes += tally.bytes
     for (const [id, row] of tally.rows) {
       store.ids.add(id)
       added.push(row)

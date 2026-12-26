@@ -260,6 +260,39 @@ test('抽出は候補が置き場の上限を超えた時点で止まり、以�
   assert.equal(existsSync(join(box.store, 'state.json')), false)
 })
 
+test('置き場の上限の判定は、既存の候補と区切りの改行も数える', async (t) => {
+  const box = sandbox(t)
+  writeFileSync(join(box.root, 'proj', 'a.jsonl'), jsonl([answered('t1')]))
+  const codexRoot = join(box.dir, 'codex')
+  mkdirSync(join(codexRoot, 'sessions'), { recursive: true })
+  writeFileSync(join(codexRoot, 'sessions', 'rollout-a.jsonl.zst'), 'x')
+  const candidates = join(box.store, 'candidates.jsonl')
+  await extract({ roots: [box.root], home: box.store, mask })
+  const rowBytes = statSync(candidates).size
+  // 末尾に改行の無い既存の候補。state.json が同じ上限に収まる大きさにする。
+  const existing = JSON.stringify({ ...candidateRow('q-old'), pad: 'x'.repeat(5000) })
+  let opened = false
+  const run = (storeBytes, roots = [box.root]) => {
+    writeFileSync(candidates, existing)
+    rmSync(join(box.store, 'state.json'), { force: true })
+    opened = false
+    const createDecompress = () => {
+      opened = true
+      return new PassThrough()
+    }
+    return extract({ roots, codexRoots: [codexRoot], home: box.store, mask, createDecompress, limits: { storeBytes } })
+  }
+  const exact = Buffer.byteLength(existing) + 1 + rowBytes
+  await assert.rejects(run(exact - 1), StoreError)
+  assert.equal(opened, false)
+  assert.equal(readFileSync(candidates, 'utf8'), existing)
+  assert.equal(existsSync(join(box.store, 'state.json')), false)
+  assert.equal((await run(exact)).candidates.added, 1)
+  assert.equal(statSync(candidates).size, exact)
+  // 足す行が無ければ区切りも書かないため、既存が上限ちょうどでも失敗しない。
+  assert.equal((await run(Buffer.byteLength(existing), [])).candidates.added, 0)
+})
+
 test('重複した候補は、置き場の上限の判定に数えない', async (t) => {
   const box = sandbox(t)
   for (const name of ['a', 'b', 'c']) writeFileSync(join(box.root, 'proj', `${name}.jsonl`), jsonl([answered('t1')]))
