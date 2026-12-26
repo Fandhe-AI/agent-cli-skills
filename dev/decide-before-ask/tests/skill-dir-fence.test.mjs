@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -110,6 +110,29 @@ for (const bash of BASHES) {
         assert.equal(r.stdout, '')
       }
     }
+  })
+
+  test(`extract フェンスは git の不在で起動せず exit 1 (${bash})`, (t) => {
+    const work = sandbox(t)
+    const dir = makeSkillDir(join(work, 'user'), { [TARGETS.extract.script]: STUB })
+    const nodeOnly = join(work, 'node-only')
+    mkdirSync(nodeOnly)
+    symlinkSync(process.execPath, join(nodeOnly, 'node'))
+    const r = run(bash, work, filled(TARGETS.extract, dir), nodeOnly)
+    assert.equal(r.status, 1, r.stderr)
+    assert.match(r.stderr, /git が無い/)
+    assert.equal(r.stdout, '')
+  })
+
+  test(`apply フェンスの起動行を reject に替えると reject で起動する (${bash})`, (t) => {
+    const work = sandbox(t)
+    const dir = makeSkillDir(join(work, 'user'), { [TARGETS.apply.script]: STUB })
+    const src = filled(TARGETS.apply, dir)
+    const line = 'node "${SCRIPT}" apply --ids "${IDS}"'
+    assert.ok(src.includes(line))
+    const r = run(bash, work, src.replace(line, () => line.replace(' apply ', ' reject ')))
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stdout.trim(), 'REAL reject --ids q-aaaa,m-bbbb')
   })
 
   test(`参照フェンスは実物のスクリプトの結果と終了コードをそのまま返す (${bash})`, (t) => {
