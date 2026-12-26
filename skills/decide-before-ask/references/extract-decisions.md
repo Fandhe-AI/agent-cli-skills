@@ -37,7 +37,7 @@ extract-decisions.mjs [--root <dir>]... [--codex-root <dir>]... [--opencode-db <
 |------|------|
 | `files` | `read` / `skipped`（前回から変化なし）/ `remaining`（上限で残った）/ `unreadable` |
 | `candidates` | `added` / `duplicate` と、追加分のうち `sessionOnly` / `withheld` / `unknownScope` / `uncategorized` |
-| `unknown` | 解釈できなかった数。`json` / `shape` / `question` / `answer` / `timestamp` / `frontmatter` / `description` / `noQuestion`（質問ツールの呼び出しが無かった Codex のログのファイル数）/ `asyncQuestion`（回答との対応が残らない Codex の非同期の質問の呼び出し数）/ `compressed`（この Node では展開できない `.zst` のファイル数）/ `sqlite`（この Node で `node:sqlite` が使えず飛ばした OpenCode の DB の数）/ `schema`（必要な表・列が無い OpenCode の DB の数） |
+| `unknown` | 解釈できなかった数。`json` / `shape` / `question` / `answer` / `timestamp` / `frontmatter` / `description` / `noQuestion`（質問ツールの呼び出しが無かった Codex のログのファイル数）/ `asyncQuestion`（回答との対応が残らない Codex の非同期の質問の呼び出し数）/ `compressed`（この Node では展開できない `.zst` のファイル数）/ `sqlite`（この Node で `node:sqlite` が使えないか DB を URL で開けず（22.15.0 / 23.10.0 より前）飛ばした OpenCode の DB の数）/ `schema`（必要な表・列が無い OpenCode の DB の数） |
 
 | 終了コード | 状況 |
 |-----------|------|

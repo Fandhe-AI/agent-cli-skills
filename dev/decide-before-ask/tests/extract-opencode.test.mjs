@@ -19,10 +19,10 @@ const CLI = join(SCRIPTS, 'extract-decisions.mjs')
 const load = (name) => import(pathToFileURL(join(SCRIPTS, 'lib', `${name}.mjs`)).href)
 const { mask, FAKE_SECRETS } = await load('mask')
 const { extract } = await load('extract')
-const { partEvents, readOpencodeDb } = await load('opencode-db')
+const { loadSqlite, partEvents, readOpencodeDb } = await load('opencode-db')
 
-const sqlite = process.getBuiltinModule?.('node:sqlite')
-const skipWithoutSqlite = { skip: !sqlite && 'この Node には node:sqlite が無い' }
+const sqlite = loadSqlite()
+const skipWithoutSqlite = { skip: !sqlite && 'この Node では node:sqlite を使えない' }
 const AT_MS = Date.parse('2000-06-01T00:00:00.000Z')
 const AT = new Date(AT_MS).toISOString()
 const FAKE_MAIL = ['someone', '@', 'example.invalid'].join('')
@@ -252,6 +252,25 @@ test('回答の変換は質問でない部品を無視し、プロトタイプ�
   const [event] = partEvents(tool('call_1', [[question('__proto__'), ['進める']]]))
   assert.equal(Object.getPrototypeOf(event.result.values), Object.prototype)
   assert.equal(Object.getOwnPropertyDescriptor(event.result.values, '__proto__').value, '進める')
+})
+
+test('2 要素以上の回答に label でないものがあれば、連結が label と一致しても freeform', skipWithoutSqlite, (t) => {
+  const box = sandbox(t)
+  const q = question('q1', { header: 'h1', multiple: true, options: [option('A'), option('A, Z')] })
+  seed(box.db, (db) => db.session('ses_1').assistant('ses_1', tool('call_1', [[q, ['A', 'Z']]])))
+  const out = output(run(box))
+  assert.deepEqual(out.unknown, NONE)
+  assert.deepEqual(rows(box).map((r) => [r.decision, r.withheld]), [[null, 'freeform']])
+})
+
+test('DB を URL で開けない node:sqlite は使わない', (t) => {
+  class PathOnly {
+    constructor(path) {
+      if (typeof path !== 'string') throw new TypeError('ERR_INVALID_ARG_TYPE')
+    }
+  }
+  t.mock.method(process, 'getBuiltinModule', () => ({ DatabaseSync: PathOnly }))
+  assert.equal(loadSqlite(), undefined)
 })
 
 test('session_part の無い DB は session_message だけを読む', skipWithoutSqlite, (t) => {

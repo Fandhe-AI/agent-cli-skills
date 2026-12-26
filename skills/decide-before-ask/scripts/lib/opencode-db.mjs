@@ -1,7 +1,7 @@
 // OpenCode の SQLite の DB の列挙・読み取り・回答の変換。import に副作用は無い。
 // - DB と WAL へ書かない（WAL に中身があるときは、SQLite が `-shm` を作成・更新し得る）
 // - 読むのは session_v2・session_message・session_part の必要な列だけ（DB には認証情報の表もある）
-// 読む DB の形式と開き方: ../../references/record-format.md
+// 読む DB の形式: ../../references/record-format.md。開き方: ../../references/extract-decisions.md
 import { statSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -26,7 +26,7 @@ export async function listOpencodeDbs(paths) {
   return { files: [...files], unreadable: found.unreadable }
 }
 
-/** `node:sqlite` を返す。使えない Node では undefined。読み込み時の ExperimentalWarning は出さない。 */
+/** `node:sqlite` を返す。無いか DB を URL で開けない Node では undefined。読み込み時の ExperimentalWarning は出さない。 */
 export function loadSqlite() {
   const emit = process.emitWarning
   process.emitWarning = (warning, ...rest) => {
@@ -34,9 +34,20 @@ export function loadSqlite() {
     if (type !== 'ExperimentalWarning') emit.call(process, warning, ...rest)
   }
   try {
-    return process.getBuiltinModule?.('node:sqlite')
+    const sqlite = process.getBuiltinModule?.('node:sqlite')
+    return sqlite && acceptsUrl(sqlite) ? sqlite : undefined
   } finally {
     process.emitWarning = emit
+  }
+}
+
+// URL の対応は `node:sqlite` より後の版。open: false はファイルに触れずに引数の型だけを確かめる。
+function acceptsUrl({ DatabaseSync }) {
+  try {
+    new DatabaseSync(new URL('file:///probe.db'), { open: false })
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -80,7 +91,9 @@ function toResult(questions, answers) {
       (multiple === true || list.length <= 1)
     // 自由記述の「A, B」を 2 つの label と読まないよう、全要素が label のときだけ複数選択にする。
     const multiSelect = multiple === true && valid && list.every((item) => labels.has(item))
-    asked.push({ question, header, options, multiSelect })
+    // 2 要素以上に label でないものがあれば、連結した文が別の label と一致しても採らないよう選択肢を渡さない。
+    const mixed = valid && list.length > 1 && !multiSelect && Array.isArray(options)
+    asked.push({ question, header, options: mixed ? [] : options, multiSelect })
     if (Array.isArray(list) && list.length === 0) return
     values.push([question, valid ? list.join(', ') : null])
   })
