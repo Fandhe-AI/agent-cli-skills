@@ -29,7 +29,7 @@ tools: [Bash, Read, Write]     # 明示する場合は最小権限で必要な�
 ```
 
 - `name`・`description` は全ツールで効く。`model`・`user-invocable`・`argument-hint` は Claude Code 用で、他ツールは無視する（残してよいが手順を依存させない）。
-- `description` に `#` を含めるなら必ずクォートで囲む（YAML コメント扱いで内容が消える）。`:` の後にスペース+テキストが続く形も避ける。書き方は `./description-style.md`。
+- 1 行形式の `description` に `#` を含めるなら必ずクォートで囲む（YAML コメント扱いで内容が消える。`>` の中は不要）。`:` の後にスペース+テキストが続く形も避ける。書き方は `./description-style.md`。
 
 | ユースケース | model |
 |-----------|-------|

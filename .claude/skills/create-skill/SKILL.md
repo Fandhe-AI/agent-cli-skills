@@ -80,7 +80,7 @@ prompt: |
   必須項目:
     - frontmatter: name（ディレクトリ名と一致）, description（発火トリガー語を含む）, model, user-invocable
     - 本文: ## 使い方 → ## フロー（Step N）→ ## 検証 → ## 注意事項
-    - description に # を含む場合はクォートで囲む
+    - 1 行形式の description に # を含む場合はクォートで囲む（`>` の中は不要）
     - 作業を委譲する設計の場合は subagent_type を明記する
     - 同梱スクリプトを配置する場合はディレクトリ名を scripts/（複数形）とする
 ```
@@ -128,7 +128,7 @@ prompt: |
     - `name` がディレクトリ名と一致しているか
     - `model` が規定値（haiku/sonnet/opus）のいずれかか
     - `user-invocable` の有無と symlink の整合性
-    - `description` 内の `#` がクォートで囲まれているか
+    - 1 行形式の `description` 内の `#` がクォートで囲まれているか（`>` の中は不要）
   適用ルール: .claude/rules/skill-authoring.md
 ```
 
@@ -163,7 +163,7 @@ CLAUDE.md のスキル一覧・構造ツリーを更新するには:
 
 - **symlink の相対パス**: `.claude/skills/<name>` からの相対パスは `../../skills/<name>` とする（絶対パス不可）
 - **ディレクトリ名と name の一致**: frontmatter の `name:` はディレクトリ名と完全一致させる
-- **`#` を含む description**: YAML コメント扱いを防ぐためクォートで囲む（`.claude/rules/description-style.md` 参照）
+- **`#` を含む 1 行形式の description**: YAML コメント扱いを防ぐためクォートで囲む（`>` の中は不要）（`.claude/rules/description-style.md` 参照）
 - **スクリプト同梱時の命名**: スキルにスクリプトを同梱する場合はディレクトリ名を `scripts/`（複数形）に統一する（`script/` は使用しない）
 - **update-docs の実行**: スキル追加後は必ず `/update-docs` で `CLAUDE.md` を最新化する。update-docs が読み込んだ SKILL.md の場所（`SKILL_DIR`）を確かめられずに Step 0 で止まった場合は、指示ファイルの更新を未完了として報告する
 - **委譲の連鎖**: `skill-author` が別の Agent をさらに委譲する場合がある。承認フローが必要なスキルは事前に要件を確認する

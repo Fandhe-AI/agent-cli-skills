@@ -5,7 +5,7 @@ name: my-new-skill
 
 # description: ユーザーが「〜して」「〜作って」と言ったときに発火するトリガー語を含める。
 # 関連スキルへの導線もここに書く。
-# 重要: description の値に # を含む場合は必ずダブルクォートで囲む（YAML コメント扱いを防ぐ）。
+# 重要: 1 行形式の description の値に # を含む場合は必ずダブルクォートで囲む（YAML コメント扱いを防ぐ。> の中は不要）。
 #   NG 例: description: コミットを作成 # create-commit 参照
 #   OK 例: description: "コミットを作成。詳細は create-commit 参照"
 description: "このスキルが何をするかの一文説明。「〜して」「〜作って」「〜確認して」などのトリガー語を含める。"
