@@ -1,4 +1,4 @@
-// 候補の一覧・有効化・見送りの判定。読み書きをしない純粋関数で、現在時刻は引数で受ける。
+// 候補の一覧・有効化・見送りと、記録の撤回の判定。読み書きをしない純粋関数で、現在時刻は引数で受ける。
 // - 候補の行は id 以外が未検証なので、すべての値を疑う
 // 規則: ../../references/record-format.md
 import { ALWAYS_ASK_CATEGORIES, DECIDABLE_CATEGORIES, isScope, isTime, parseRecords } from './decision-records.mjs'
@@ -188,6 +188,16 @@ export function applyCandidates(rows, records, ids, { scope, expires, now, decis
     return { ...record, status: 'superseded' }
   })
   return { records: [...kept, ...added], superseded }
+}
+
+/** 指定した記録を参照されない状態にした全体を返す。1 件でも active の記録でなければ RejectedError で、何も返さない。 */
+export function revokeRecords(records, ids) {
+  ids.forEach((id, index) => {
+    if (!records.some((record) => record.id === id && record.status === 'active')) {
+      throw refuse(index, '有効な記録に無い')
+    }
+  })
+  return records.map((record) => (ids.includes(record.id) ? { ...record, status: 'superseded' } : record))
 }
 
 /** 見送りにする候補の行の位置を返す。類型を問わず、未処理の候補だけを受け付ける。 */

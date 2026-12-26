@@ -154,18 +154,20 @@
 
 ## `confirm-decisions.mjs` の使い方と終了コード
 
-このスキルの `scripts/confirm-decisions.mjs`（SKILL.md と同じディレクトリ）を Node で実行する。抽出した候補（`extract-decisions.md`）のうち、利用者が選んだ分だけを有効な記録にする。
+このスキルの `scripts/confirm-decisions.mjs`（SKILL.md と同じディレクトリ）を Node で実行する。抽出した候補（`extract-decisions.md`）のうち、利用者が選んだ分だけを有効な記録にする。有効にした記録は撤回できる。
 
 ```
 confirm-decisions.mjs list
 confirm-decisions.mjs apply --ids <id,...> [--scope <範囲>] [--expires <UTC の日時>] [--decision <判断文>]
 confirm-decisions.mjs reject --ids <id,...>
+confirm-decisions.mjs revoke --ids <id,...>
 ```
 
 | サブコマンド | 動作 | 書くファイル |
 |-------------|------|-------------|
 | `list` | 未処理の候補（`status` が `candidate` で、`id` が記録に無いもの）を類型と範囲ごとに出す | なし |
 | `apply` | 指定した候補を `active` の記録（8 キー）として足す | `records.jsonl` |
+| `revoke` | 指定した `active` の記録を `superseded`（参照されない状態）にする | `records.jsonl` |
 | `reject` | 指定した候補の `status` を `rejected` にする。次の抽出でも出ない。取り消しは無い | `candidates.jsonl` |
 
 - `--ids` は 1 回だけ指定する。候補の `id` をカンマ区切りで並べる。完全一致で、全件指定や一覧の番号は使えない
@@ -211,6 +213,7 @@ node "${SCRIPT}" list
 | `list` | `result: "list"` と `groups`・`hidden`（`applied` / `rejected` の件数） | 0 |
 | `apply` | `result: "applied"` と `ids`・`superseded`（置き換えた記録の `id`） | 0 |
 | `reject` | `result: "rejected"` と `ids` | 0 |
+| `revoke` | `result: "revoked"` と `ids` | 0 |
 | 引数・環境変数の誤り | なし | 2 |
 | 候補の拒否・ロック・置き場の破損・書き込み失敗 | なし | 3 |
 
@@ -245,11 +248,17 @@ node "${SCRIPT}" list
 
 ただし、新しい記録が期限付きのときは、それより後まで有効な記録（無期限を含む）を `active` のまま残す。期限内は `decidedAt` が新しい期限付きの記録が使われ、期限後は残した記録が再び効く。
 
+### 撤回
+
+- `revoke` の `--ids` は記録の `id`。`list` の `records[]` か `lookup-decision.mjs` の `id` で分かる。1 件でも存在しないか `active` でなければ、何も書かない（終了コード 3）
+- 撤回した記録は参照されない。同じ類型に別の `active`（広い範囲の記録や、期限付きの記録が切れるまで残した記録）があれば、次の参照はそれを返す。無ければ `none`
+- 撤回で `superseded` になった記録は戻らない。置き換えられた以前の記録も復活せず、同じ候補は有効化できない
+
 ### 排他制御
 
-- `apply` と `reject`、抽出の書き込みは、置き場の `.lock` を作ってから読み直して書く。取れなければ終了コード 3。`list` はロックを取らない
+- `apply`・`reject`・`revoke`、抽出の書き込みは、置き場の `.lock` を作ってから読み直して書く。取れなければ終了コード 3。`list` はロックを取らない
 - `.lock` が残ったときは、他の処理が動いていないことを利用者が確かめてから消す。エージェントの判断では消さない
-- `records.jsonl` がシンボリックリンクなら `apply` は書かない
+- `records.jsonl` がシンボリックリンクなら `apply` と `revoke` は書かない
 
 ## 有効化の呼び出し規則
 
@@ -303,4 +312,5 @@ node "${SCRIPT}" apply --ids "${IDS}"
 
 - `--scope`・`--expires` を足すときは、`IDS` と同じく単一引用符のプレースホルダに代入し、フェンス内で許可形式を確かめ、二重引用符で渡す。範囲は `^(global|org:[A-Za-z0-9][A-Za-z0-9_-]{0,38}|repo:[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9._-]{1,100})$`、日時は `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{3})?Z$`
 - `--decision` を足すときは `DECISION='<利用者が示した判断文>'` を代入し、起動行へ `--decision "${DECISION}"` を足す。文が単一引用符か改行を含むときは埋め込まず、含まない文を利用者に求める。起動行の前に `if [[ -z "${DECISION}" || "${DECISION}" == *$'\n'* ]]; then echo "エラー: DECISION が空か改行を含む。停止する" >&2; exit 1; fi` を置く
+- 撤回は、同じフェンスの起動行の `apply` を `revoke` に替え、`IDS` に記録の `id` を入れる（`--scope`・`--expires`・`--decision` は使えない）。対象の記録の決定と範囲を利用者へ示し、この会話の中で利用者が `id` を挙げて明示の返答をするまで `revoke` を実行しない。起動時の「確認なしで」等は返答にならない。返答を得られない環境では実行せず止めて報告する
 - 見送りは、同じフェンスの起動行の `apply` を `reject` に替える（`--scope`・`--expires`・`--decision` は使えない）。取り消せないので、この会話の中で利用者が `id` を挙げて明示の返答をするまで `reject` を実行しない。起動時の「確認なしで」等は返答にならない。返答を得られない環境では実行せず止めて報告する

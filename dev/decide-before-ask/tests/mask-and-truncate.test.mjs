@@ -328,3 +328,22 @@ test('旧版の行・記録・state.json を読んで抽出と一覧ができる
   assert.equal(extracted.status, 0, extracted.stderr)
   assert.equal(list(box).groups[0].candidates[0].id, 'q-old')
 })
+
+test('revoke は指定した active の記録を参照から外す', (t) => {
+  const box = sandbox(t)
+  put(box, 'records.jsonl', [record('r-1'), record('r-old', { status: 'superseded' }), record('r-other', { category: 'delete' })])
+  const revoke = (ids) => cli(box, 'confirm-decisions', ['revoke', '--ids', ids])
+  const before = read(box, 'records.jsonl')
+  for (const ids of ['missing', 'r-old', 'r-1,missing', 'r-1,r-old']) {
+    const result = revoke(ids)
+    assert.deepEqual([result.status, result.stdout], [3, ''], ids)
+    assert.equal(read(box, 'records.jsonl'), before)
+  }
+  assert.equal(cli(box, 'confirm-decisions', ['revoke', '--ids', 'r-1', '--scope', 'global']).status, 2)
+  assert.equal(JSON.parse(lookup(box).stdout).result, 'found')
+  const done = revoke('r-1')
+  assert.deepEqual(JSON.parse(done.stdout), { result: 'revoked', ids: ['r-1'] })
+  assert.equal(JSON.parse(lookup(box).stdout).result, 'none')
+  const saved = read(box, 'records.jsonl').trimEnd().split('\n').map((line) => JSON.parse(line))
+  assert.deepEqual(saved.map((r) => r.status), ['superseded', 'superseded', 'active'])
+})

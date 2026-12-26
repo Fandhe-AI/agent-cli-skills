@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// 判断の候補を一覧・有効化・見送りする CLI。symlink 経由でも動くよう main 判定を置かない。
-// - 使い方: confirm-decisions.mjs list | apply --ids <id,...> [--scope <範囲>] [--expires <日時>] [--decision <判断文>] | reject --ids <id,...>
-// - apply は records.jsonl だけ、reject は candidates.jsonl だけを書く
+// 判断の候補を一覧・有効化・見送りし、有効な記録を撤回する CLI。symlink 経由でも動くよう main 判定を置かない。
+// - 使い方: confirm-decisions.mjs list | apply --ids <id,...> [--scope <範囲>] [--expires <日時>] [--decision <判断文>] | reject --ids <id,...> | revoke --ids <id,...>
+// - apply と revoke は records.jsonl だけ、reject は candidates.jsonl だけを書く
 // - 人が返答したかは確かめられない。呼び出しの規則は参照先
 // - 標準出力: JSON 1 行。標準エラーに値・パス・例外文を出さない
 // - 終了コード: 0 成功 / 2 引数・環境変数の誤り / 3 それ以外の失敗
@@ -9,12 +9,12 @@
 import { parseArgs } from 'node:util'
 import { StoreError, loadCandidates, saveCandidates, saveRecords, withLock } from './lib/candidate-store.mjs'
 import { MAX_TEXT, cleanText } from './lib/candidates.mjs'
-import { RejectedError, applyCandidates, listCandidates, rejectCandidates } from './lib/confirm.mjs'
+import { RejectedError, applyCandidates, listCandidates, rejectCandidates, revokeRecords } from './lib/confirm.mjs'
 import { RecordError, UsageError, isScope, isTime, loadRecords, resolveHome } from './lib/decision-records.mjs'
 import { mask } from './lib/mask.mjs'
 
-const USAGE = '使い方: confirm-decisions.mjs list | apply --ids <id,...> [--scope <範囲>] [--expires <UTC の日時>] [--decision <判断文>] | reject --ids <id,...>'
-const OPTIONS = { list: [], apply: ['ids', 'scope', 'expires', 'decision'], reject: ['ids'] }
+const USAGE = '使い方: confirm-decisions.mjs list | apply --ids <id,...> [--scope <範囲>] [--expires <UTC の日時>] [--decision <判断文>] | reject --ids <id,...> | revoke --ids <id,...>'
+const OPTIONS = { list: [], apply: ['ids', 'scope', 'expires', 'decision'], reject: ['ids'], revoke: ['ids'] }
 
 // 利用者が指定した判断文。記録へ書く前に、抽出と同じ整形とマスクを通す。
 function readDecision(value) {
@@ -39,7 +39,7 @@ function readArgs([command, ...rest]) {
 
   const ids = values.ids?.[0].split(',')
   if (!ids || ids.includes('') || new Set(ids).size !== ids.length) {
-    throw new UsageError('--ids は候補の id を重複なくカンマ区切りで指定する')
+    throw new UsageError('--ids は id を重複なくカンマ区切りで指定する')
   }
   const scope = values.scope?.[0]
   if (scope !== undefined && !isScope(scope)) {
@@ -58,6 +58,10 @@ function confirm(argv, env) {
   if (command === 'list') return listCandidates(loadCandidates(home).rows, loadRecords(home), new Date())
 
   return withLock(home, () => {
+    if (command === 'revoke') {
+      saveRecords(home, revokeRecords(loadRecords(home), ids))
+      return { result: 'revoked', ids }
+    }
     const { lines, rows } = loadCandidates(home)
     const records = loadRecords(home)
     if (command === 'apply') {
