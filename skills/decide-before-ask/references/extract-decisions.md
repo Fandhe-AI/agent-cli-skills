@@ -43,7 +43,7 @@ extract-decisions.mjs [--root <dir>]... [--limit-files <N>]
 
 | キー | 値 |
 |------|----|
-| `id` | 質問は `q-`、memory は `m-` と SHA-256 の先頭 24 桁。元は、質問が結果の id と質問の番号、memory が project・ファイル名・マスク後の `decision` |
+| `id` | 質問は `q-`、memory は `m-` と SHA-256 の先頭 24 桁。元は、質問が結果の id と質問の番号、memory が project・ファイル名・マスク後で切る前の `description`（秘密情報を検出したら空） |
 | `category` | `record-format.md` の類型のどれか。決められなければ `null` |
 | `header` | 質問の見出し。memory と伏せた場合は `null` |
 | `decision` | 「見出し: 選んだ選択肢」。memory は `description`。写せない場合は `null` |
@@ -60,7 +60,7 @@ extract-decisions.mjs [--root <dir>]... [--limit-files <N>]
 
 ## 書き出す範囲
 
-- 質問文・選択肢の説明・`preview`・自由記述・memory の本文は書かない。質問文と、選ばれた選択肢の説明は、類型とセッション限りの判定にだけ使う
+- 質問文・選択肢の説明・`preview`・メモ（`annotations` の `notes`）・自由記述・memory の本文は書かない。質問文、選ばれた選択肢の説明、メモは、類型とセッション限りの判定にだけ使う。`notes` は実ログで未確認
 - 回答は label と照合する。単一選択は完全一致、複数選択は `, ` でつないだ label の列への分け方がちょうど 1 通りのときだけ採る。それ以外は `freeform`
 - 書く文は、制御文字と書式文字を除いて空白を畳み、マスクしてから 200 文字で切る
 
@@ -87,6 +87,7 @@ extract-decisions.mjs [--root <dir>]... [--limit-files <N>]
 
 - `state.json` はファイルごとに `ino`・`size`・`mtimeMs`・`offset`・`line` を持つ。前 3 つが同じなら読まない。キーはファイルの実体パスの SHA-256
 - ログは `offset` から読む。`ino` が変わるか、`size` が `offset` より小さければ先頭から読む。位置は改行で終わった行までしか進めない
+- 未読のファイルを先に読み、次に前回の処理時の `mtimeMs` が古い順に読む（`--limit-files` で分けても後ろのファイルに届く）
 - 重複は `id` で防ぐ。`candidates.jsonl`（`status` を問わない）と `records.jsonl` にある `id` は足さない
 - 既存の候補の行はそのまま残して末尾に足す。`candidates.jsonl`、`state.json` の順に、一時ファイルから rename で書く
 - 置き場は 0700、書くファイルは 0600

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
   appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync,
-  renameSync, rmSync, statSync, symlinkSync, writeFileSync,
+  renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -240,6 +240,69 @@ test('--limit-files を繰り返すと一括と同じ候補になり、読めな
   const key = (row) => [row.id, row.scope]
   assert.deepEqual(split.map(key), rows(box).map(key))
   assert.ok(split.every((row) => row.scope === 'repo:example-org/sample-app'))
+})
+
+test('--limit-files は、追記され続けるログがあっても未読と後ろのファイルへ進む', (t) => {
+  const box = sandbox(t)
+  const first = log(box, 'proj/a.jsonl', [simple('a1')])
+  const second = log(box, 'proj/b.jsonl', [simple('b1')])
+  // mtime を固定し、時刻の分解能に依らないようにする。
+  let time = 0
+  utimesSync(first, 1, 1)
+  utimesSync(second, 2, 2)
+  const append = (file, id) => {
+    appendFileSync(file, jsonl([simple(id)]))
+    time += 1000
+    utimesSync(file, time, time)
+  }
+  const step = () => output(run(box, ['--limit-files', '1'])).candidates.added
+
+  assert.equal(step(), 1)
+  append(first, 'a2')
+  assert.equal(step(), 1)
+  assert.deepEqual(rows(box).map((row) => row.evidence.line), [1, 1])
+  // どちらも読んだ後は、前回の処理が古い方から読む。
+  for (const n of [3, 4, 5]) {
+    append(first, `a${n}`)
+    append(second, `b${n}`)
+    step()
+  }
+  // a の 2・3 行目、b の 2・3 行目、a の 4・5 行目の順で読む。
+  assert.deepEqual(rows(box).map((row) => row.evidence.line), [1, 1, 2, 3, 2, 3, 4, 5])
+})
+
+test('memory の id は切り詰める前の文から作る', (t) => {
+  const box = sandbox(t)
+  const long = 'x'.repeat(200)
+  write(box, 'proj/memory/note.md', memory(long))
+  output(run(box))
+  write(box, 'proj/memory/note.md', memory(`${long} 今回だけ`))
+  const out = output(run(box))
+  assert.deepEqual([out.candidates.added, out.candidates.sessionOnly], [1, 1])
+  const [before, after] = rows(box)
+  assert.notEqual(before.id, after.id)
+  assert.equal(before.decision, after.decision)
+})
+
+test('選択肢に添えたメモは類型とセッション限りの判定にだけ使う', (t) => {
+  const box = sandbox(t)
+  const q = question('架空の質問')
+  const noted = (id, annotations) => answered(id, [], {
+    toolUseResult: { questions: [q], answers: { [q.question]: '進める' }, annotations },
+  })
+  log(box, 'proj/a.jsonl', [
+    noted('t1', { [q.question]: { notes: 'LEAKMARK 今回だけマージする' } }),
+    noted('t2', { [q.question]: { notes: 1 } }),
+    noted('t3', { '別の質問': { notes: '今回だけ' } }),
+  ])
+  const r = run(box)
+  assert.equal(output(r).candidates.sessionOnly, 1)
+  assert.deepEqual(rows(box).map((row) => [row.sessionOnly, row.expiresAt, row.category, row.decision]), [
+    [true, AT, 'merge', '進め方: 進める'],
+    [false, null, null, '進め方: 進める'],
+    [false, null, null, '進め方: 進める'],
+  ])
+  for (const text of [r.stdout, r.stderr, storeText(box)]) assert.ok(!text.includes('LEAKMARK'))
 })
 
 test('質問文・説明・自由記述・memory の本文は、置き場にも出力にも残さない', (t) => {

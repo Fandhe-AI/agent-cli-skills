@@ -87,13 +87,16 @@ export async function extract({ roots, home, limit = Infinity, mask }) {
   const targets = [
     ...logs.files.map((path) => ({ path, log: true })),
     ...memories.files.map((file) => ({ ...file, log: false })),
-  ]
+  ].map((target) => ({ ...target, key: stateKey(target.path) }))
+  // 上限で分けても全ファイルに届くよう、未読、次に前回の処理が古い順に読む。
+  const lastRead = ({ key }) => store.files.get(key)?.mtimeMs ?? -1
+  targets.sort((a, b) => lastRead(a) - lastRead(b))
 
   for (const target of targets) {
     let info
     let result
     let cursor
-    const key = stateKey(target.path)
+    const { key } = target
     try {
       info = await stat(target.path, { bigint: true })
       const seen = store.files.get(key)

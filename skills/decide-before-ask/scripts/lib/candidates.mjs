@@ -42,10 +42,12 @@ export function cleanText(value) {
   return value.replace(/(?!\s)\p{Cf}|\uFEFF/gu, '').replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').replace(/ {2,}/g, ' ').trim()
 }
 
+const truncate = (value) => Array.from(value).slice(0, MAX_TEXT).join('')
+
 // 切る前にマスクする（先に切ると秘密情報が途中で切れ、検出を抜ける）。
 function sanitize(value, mask) {
   const result = mask(cleanText(value))
-  return result.secret ? result : { secret: false, text: Array.from(result.text).slice(0, MAX_TEXT).join('') }
+  return result.secret ? result : { secret: false, text: truncate(result.text) }
 }
 
 const digest = (prefix, parts) => `${prefix}-${createHash('sha256').update(parts.join('\0')).digest('hex').slice(0, 24)}`
@@ -90,7 +92,7 @@ const text = (value) => (typeof value === 'string' ? value : '')
  * - 引数: result は readEvents の answer イベントの result。scope は解決済みの値
  * - 戻り値: candidates と、読めなかった理由の列 unknown。回答の無い質問は候補にしない */
 export function questionCandidates({ toolUseId, result, scope, project, line, mask }) {
-  const { questions, values, sessionId, timestamp } = result
+  const { questions, values, annotations, sessionId, timestamp } = result
   if (!Array.isArray(questions) || !isObject(values)) return { candidates: [], unknown: ['answer'] }
   if (!isTime(timestamp)) return { candidates: [], unknown: ['timestamp'] }
   const candidates = []
@@ -105,8 +107,11 @@ export function questionCandidates({ toolUseId, result, scope, project, line, ma
     const labels = matchLabels(answer, options.map((option) => option.label), question.multiSelect === true)
     const chosen = options.filter((option) => labels?.includes(option.label))
     const header = text(question.header)
+    const note = isObject(annotations) && Object.hasOwn(annotations, question.question)
+      ? text(annotations[question.question]?.notes)
+      : ''
     const judged = cleanText(
-      [header, question.question, answer, ...chosen.map((option) => text(option.description))].join(' '),
+      [header, question.question, answer, ...chosen.map((option) => text(option.description)), note].join(' '),
     )
 
     const maskedHeader = sanitize(header, mask)
@@ -178,10 +183,12 @@ export function parseMemory(source) {
  * - 引数: modifiedAt は metadata.modified が無いときの日時（mtime） */
 export function memoryCandidate({ project, name, description, modifiedAt, scope, mask }) {
   const judged = cleanText(description)
-  const result = sanitize(description, mask)
-  const decision = result.secret ? null : result.text || null
+  const result = mask(judged)
+  // id は切る前の文から作り、200 文字より後の変更も別の候補にする。
+  const full = result.secret ? '' : result.text
+  const decision = truncate(full) || null
   return candidate({
-    id: digest('m', [project, name, decision ?? '']),
+    id: digest('m', [project, name, full]),
     category: classify(judged),
     header: null,
     decision,

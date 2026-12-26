@@ -192,6 +192,7 @@ function assistantEvents(line, state) {
 const resultDetail = (line) => ({
   questions: line.toolUseResult.questions,
   values: line.toolUseResult.answers,
+  annotations: line.toolUseResult.annotations,
   cwd: line.cwd,
   sessionId: line.sessionId,
   timestamp: line.timestamp,
