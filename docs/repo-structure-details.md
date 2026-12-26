@@ -118,6 +118,7 @@ dev/                                  -- 開発専用（配布物 skills/ の外
 
 ```
 docs/rules/                           -- rule 名ごとの詳細（rules を予算内に保つため移した節。rule の索引から参照）
+docs/agents/                          -- agent 名ごとの詳細（agent が Read する移設先）
 .claude/
   agents/
     research/

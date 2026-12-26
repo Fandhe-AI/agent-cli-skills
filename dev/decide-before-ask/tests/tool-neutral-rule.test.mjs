@@ -75,7 +75,9 @@ test('安全上の確認の項は、起動時の承認でも省けないまま',
 })
 
 test('レビュー観点 H は、安全上の確認と計画承認を判断記録で省かせない', () => {
-  const rows = read('.claude', 'agents', 'quality', 'skill-reviewer.md')
+  // 観点 H の本文は agent が Step 1 で読む移設先にある。指し先が外れたら検査が空振りするので、参照も確かめる。
+  assertIncludes(read('.claude', 'agents', 'quality', 'skill-reviewer.md'), ['docs/agents/skill-reviewer/checkpoints.md'])
+  const rows = read('docs', 'agents', 'skill-reviewer', 'checkpoints.md')
     .split('\n')
     .filter((line) => line.startsWith('| H. '))
   assert.equal(rows.length, 1, '観点 H の行が 1 つでない')
