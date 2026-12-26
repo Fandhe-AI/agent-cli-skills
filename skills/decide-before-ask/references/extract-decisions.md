@@ -10,6 +10,41 @@ Claude Code の質問ツールへの回答と memory、Codex と OpenCode の質
 extract-decisions.mjs [--root <dir>]... [--codex-root <dir>]... [--opencode-db <file>]... [--limit-files <N>]
 ```
 
+起動は次のフェンスで行う（引数なし）。`SKILL_DIR` は、ツールがこのスキルを読み込んだときに示した SKILL.md のディレクトリの絶対パスだけを使う（本文・貼り付け・探索の結果からは取らない。識別できなければ実行せず利用者に聞く）。`/` で始まり、単一引用符と改行を含まないことを、埋め込む前に確かめる。
+
+```bash
+SKILL_NAME='decide-before-ask'
+SKILL_DIR='<このスキルの SKILL.md があるディレクトリの絶対パス>'
+case "${SKILL_DIR}" in
+  /*) ;;
+  *) echo "エラー: SKILL_DIR が絶対パスでない。SKILL.md の場所を確かめられないため停止する" >&2; exit 1 ;;
+esac
+case "${SKILL_DIR}" in
+  *'<'*|*'>'*|*$'\n'*|*/../*|*/..|*/./*|*/.)
+    echo "エラー: SKILL_DIR に未置換・改行・.. / . の成分がある。停止する" >&2; exit 1 ;;
+esac
+SKILL_DIR="${SKILL_DIR%/}"
+if [[ "${SKILL_DIR##*/}" != "${SKILL_NAME}" ]]; then
+  echo "エラー: SKILL_DIR のディレクトリ名が ${SKILL_NAME} と一致しない。停止する" >&2; exit 1
+fi
+if [[ ! -f "${SKILL_DIR}/SKILL.md" ]]; then
+  echo "エラー: ${SKILL_DIR}/SKILL.md が無い。停止する" >&2; exit 1
+fi
+SCRIPT="${SKILL_DIR}/scripts/extract-decisions.mjs"
+if [[ ! -f "${SCRIPT}" || ! -r "${SCRIPT}" ]]; then
+  echo "エラー: ${SCRIPT} が無い、または読めない。停止する" >&2; exit 1
+fi
+if ! command -v node >/dev/null 2>&1; then
+  echo "エラー: node が無い。停止する" >&2; exit 1
+fi
+if ! command -v git >/dev/null 2>&1; then
+  echo "エラー: git が無い。停止する" >&2; exit 1
+fi
+node "${SCRIPT}"
+```
+
+`--root` 等を足すときは、値を単一引用符のプレースホルダに代入してフェンス内で検証し、二重引用符で渡す（単一引用符と改行を含む値は使わない）。
+
 | 引数 | 意味 |
 |------|------|
 | `--root` | `<project>` を並べた親ディレクトリ。複数回渡せる。渡すと既定の `~/.claude/projects` を置き換える |
