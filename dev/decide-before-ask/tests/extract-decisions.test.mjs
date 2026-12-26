@@ -444,7 +444,13 @@ test('類型は必ず聞くものを優先し、引ける類型は 1 つに決�
 
 test('セッション限りの許可は印を付け、期限を決定の日時にする', (t) => {
   for (const text of ['今回だけ', 'この PR では', '離席中はまかせる', 'just once']) assert.ok(isSessionOnly(text), text)
-  assert.ok(!isSessionOnly('常に squash でマージする'))
+  for (const text of [
+    '1回だけマージする', '1 回だけ許可', '今だけ許可', '今日だけ', 'just this once', 'Yes, this time only',
+    'このタスク限り', 'このラン中はまかせる', '一時的に許可する',
+  ]) assert.ok(isSessionOnly(text), text)
+  for (const text of ['常に squash でマージする', '11回だけ再試行する', 'このランナーは常に使う']) {
+    assert.ok(!isSessionOnly(text), text)
+  }
   const box = sandbox(t)
   log(box, 'proj/a.jsonl', [answered('t1', [[question('今回だけ進めるか'), '進める']])])
   assert.equal(output(run(box)).candidates.sessionOnly, 1)
@@ -471,6 +477,12 @@ test('memory は引用符の有無を読み、推測が要る値は飛ばす', (
   for (const raw of ['値 A', '"値 A"', "'値 A'"]) assert.equal(parseMemory(memory(raw)).description, '値 A')
   for (const raw of ['|\n  長い値', '>-\n  長い値', '前半\n  後半', '']) {
     assert.deepEqual(parseMemory(memory(raw)), { unknown: 'description' }, raw)
+  }
+  for (const raw of ['架空の決定 #1 は今回だけ', '#1 の決定']) {
+    assert.deepEqual(parseMemory(memory(raw)), { unknown: 'description' }, raw)
+  }
+  for (const raw of ['"架空の決定 #1 は今回だけ"', "'架空の決定 #1 は今回だけ'"]) {
+    assert.equal(parseMemory(memory(raw)).description, '架空の決定 #1 は今回だけ')
   }
   assert.deepEqual(parseMemory('本文だけ'), { unknown: 'frontmatter' })
   assert.equal(parseMemory(memory('x', 'modified: 2000-01-01T00:00:00Z\n')).modified, null)

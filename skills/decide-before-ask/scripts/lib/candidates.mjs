@@ -24,7 +24,7 @@ const KEYWORDS = {
   'out-of-scope-finding': /スコープ外|out.of.scope/i,
 }
 const SESSION_ONLY =
-  /今回|このセッション|この会話|この ?PR|一度だけ|一回だけ|離席中|this session|this conversation|just once|only this time/i
+  /今回|このセッション|この会話|この ?PR|(?:(?<![0-9０-９])[1１]|一) ?[回度](?:だけ|限り|のみ)|今(?:だけ|のみ)|(?:今日|本日)(?:だけ|限り|のみ|中)|(?:この|今の) ?(?:タスク|ラン(?!ナー|タイム)|作業)|一時的|離席中|this session|this conversation|just (?:this )?once|only this time|this time only/i
 
 /** 文から類型を 1 つ選ぶ。決められなければ null。 */
 export function classify(text) {
@@ -148,7 +148,8 @@ function scalar(raw, next, indent) {
     return match ? match[1].replaceAll("''", "'") : null
   }
   if (/^[|>[{&*!]/.test(value)) return null
-  return value.split(/\s#/)[0].trim()
+  // 引用符の無い「 #」は、コメントか本文か決められない。
+  return /(^|\s)#/.test(value) ? null : value
 }
 
 /** memory の frontmatter から description と metadata.modified を読む。
