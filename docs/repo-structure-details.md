@@ -34,7 +34,7 @@ skills/                               -- スキル本体（各ディレクトリ
     references/                       -- review-principles.md（原則の観点と止める指摘の証拠の基準。本文は dev-principles を参照）
   init-claude/
     assets/                           -- rules/context-budget.md・rules/worktree.md（context 予算規約と worktree 運用規約〔`paths:` 付き〕の雛形の正本。調整せずそのまま写す。update-claude の写しはこれとバイト同一）
-    references/                       -- rule-templates.md（Step 3-3 の雛形: context-budget.md の写し方と CLAUDE.md の Rules 表の行・code-comment-style.md・out-of-scope-tracking.md の雛形骨子）・worktree-setup.md（worktree.md の写し方・CLAUDE.md に入れる 2 行・`_/` の無視の診断と承認後の追記）
+    references/                       -- rule-templates.md（Step 3-3 の雛形: context-budget.md の写し方と CLAUDE.md の Rules 表の行・code-comment-style.md・out-of-scope-tracking.md の雛形骨子）・worktree-setup.md（worktree.md の写し方・CLAUDE.md に入れる 3 行・`_/` の無視の診断と承認後の追記）
   init-codex/
     assets/                           -- hooks（agent-guard.sh 共通ガード・codex-pretooluse.sh・codex-session-start.sh）・codex（hooks.json・rules・agents）・scripts/agents-md-block.sh（AGENTS.md 管理区間）
     references/                       -- 結果語彙の表・経路 B（退避と案内）・検証コマンド・ガードの限界・skills CLI の固定・ignore-underscore.md（`_/` の診断と承認後の追記）
@@ -47,7 +47,7 @@ skills/                               -- スキル本体（各ディレクトリ
     scripts/                          -- reassign-sub-issue.sh（closed 親下の残置 open issue 付け替え・孤児再配置。DELETE→POST を単一プロセスで冪等に実行し、書き込みの直前に WRITE_INTERVAL_SEC 秒待つ。cross-repository sub-issue は非対応で exit 2。孤児経路で本文に起票マーカーがあれば exit 12 で止まり --allow-creation-marker の承認でだけ続行）、reassign-lib.sh（Step 3/4 の呼び出し側共有ヘルパー。計画配列の存在・型検証と終了ステータス解釈。両フェンスが自己完結的に source する）、apply-owner-relabel.sh（Step 7.5 の承認済み owner:human 除去。前提の追記 → 読み直し → ラベル除去の順を 1 プロセスで守り、題名・本文は sha256 で承認に束縛・失敗時はラベルを残す・書き込みの前に WRITE_INTERVAL_SEC 秒待つ・依存の判定は同梱フィルタ）、update-root-body.sh（Step 8 のルート本文部分更新。マーカー間の管理ブロックのみ差し替え・既存本文は保持・マーカー無し本文は旧 Phase 表を details へ退避して移行・exit 4/5 で fail-closed）、human-blockers.sh・tree-lib.sh・declared-deps-filter.jq（Step 9 の人手の待ち行列の数え上げ。create-issue-tree の同名ファイルの写しで直接編集しない・読み取り専用）
   update-claude/
     assets/                           -- rules/context-budget.md・rules/worktree.md（init-claude の正本の写し）
-    references/                       -- rules-update.md（Step 2-2・4-2 の詳細: context-budget.md の有無の診断と追加〔dotclaude-via-temp 経由でも最終配置先を確かめる〕・旧雛形〔過去に配った雛形と sha256 が一致〕の承認後の差し替え〔それ以外の既存は上書きせず中身も比べない〕・code-comment-style.md の旧版判定）、worktree-update.md（worktree.md・CLAUDE.md の 2 行・`_/` の診断と追補。settings.json の Worktree 系 hook は入れない）
+    references/                       -- rules-update.md（Step 2-2・4-2 の詳細: context-budget.md の有無の診断と追加〔dotclaude-via-temp 経由でも最終配置先を確かめる〕・旧雛形〔過去に配った雛形と sha256 が一致〕の承認後の差し替え〔それ以外の既存は上書きせず中身も比べない〕・code-comment-style.md の旧版判定）、worktree-update.md（worktree.md・CLAUDE.md の 3 行・`_/` の診断と追補。settings.json の Worktree 系 hook は入れない）
   update-codex/
     assets/                           -- init-codex と同じ資産（hooks・codex・scripts/agents-md-block.sh）・scripts/codex-hooks-merge.sh（hooks.json のマージ）
     references/                       -- init-codex と同じ主題に加え、apply-assets.md（配置コマンド）・diagnose.md（診断コマンド）
@@ -91,7 +91,7 @@ dev/                                  -- 開発専用（配布物 skills/ の外
   decide-before-ask/
     tests/                            -- node:test 回帰テスト（lookup-decision・extract-decisions・extract-codex・extract-opencode・confirm-decisions・measure-questions・criteria〔類型の定数との一致〕・skill-dir-fence〔起動フェンスの正規形との一致〕・tool-neutral-rule〔規約が省ける確認を広げていないこと〕）。データはすべて架空で、置き場は一時ディレクトリ
   init-claude/
-    tests/                            -- node:test 回帰テスト（version-pin・context-budget-asset〔正本の sha256 と長さの固定・update-claude の写しと正本の一致・テスト自体の一致・参照〕・worktree-template〔worktree.md の写しの一致・paths・Worktree 系 hook を入れないこと・両 references のフェンス一致。update-claude と同一〕）
+    tests/                            -- node:test 回帰テスト（version-pin・context-budget-asset〔正本の sha256 と長さの固定・update-claude の写しと正本の一致・テスト自体の一致・参照〕・worktree-template〔worktree.md の写しの一致・paths・Worktree 系 hook を入れないこと・両 references のフェンス一致・導入一覧の行・確認の前の索引の一致と検出条件・計画承認の記述の残存。update-claude と同一〕）
   init-codex/
     tests/                            -- node:test 回帰テスト（agent-guard・codex-adapter・agents-md-block・asset-sync・version-pin・skill-list-and-ignore〔4 スキルの導入対象の一覧と `_/` の診断〕）
   init-opencode/

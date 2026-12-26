@@ -3,6 +3,7 @@
 // このファイルは 2 スキル（dev/init-claude・dev/update-claude）でバイト同一に保つ。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
@@ -25,6 +26,8 @@ const section = (text, heading) => {
   assert.ok(m, `節 ${heading} が無い`);
   return m[0];
 };
+const LIST_LINE = { 'init-claude': /^- `decide-before-ask` — /m, 'update-claude': /^- `decide-before-ask`（/m };
+const ASK_INDEX = /^- 確認の前:.*`decide-before-ask`.*$/gm;
 const jsonFences = (text) => [...text.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1]);
 
 test('正本の worktree.md が frontmatter の paths と本文の要点を持つ', () => {
@@ -65,17 +68,18 @@ test('WorktreeCreate / WorktreeRemove の hook を雛形に入れない', () => 
   assert.ok(!/WorktreeCreate|WorktreeRemove/.test(readFileSync(CANONICAL, 'utf8')));
 });
 
-test('SKILL.md が asset・references を参照し、導入一覧に manage-worktrees と dev-principles がある', () => {
+test('SKILL.md が asset・references を参照し、導入一覧に manage-worktrees・dev-principles・decide-before-ask がある', () => {
   const skillMd = read(self, 'SKILL.md');
   assert.match(skillMd, /`assets\/rules\/worktree\.md`/);
   assert.ok(skillMd.includes(REF[self]), `SKILL.md に ${REF[self]} の索引が無い`);
   assert.match(skillMd, /`manage-worktrees`/);
   assert.match(skillMd, /`dev-principles`/);
+  assert.match(skillMd, LIST_LINE[self], '導入一覧に decide-before-ask の行が無い');
   assert.ok(Buffer.byteLength(skillMd) <= 30000, 'SKILL.md が 30,000 バイトを超えている');
   assert.ok(skillMd.split('\n').length <= 500, 'SKILL.md が 500 行を超えている');
 });
 
-test('references が CLAUDE.md に入れる 2 行と `_/` の診断・追記フェンスを持ち、両スキルで同一', () => {
+test('references が CLAUDE.md に入れる 3 行と `_/` の診断・追記フェンスを持ち、両スキルで同一', () => {
   const a = read('init-claude', REF['init-claude']);
   const b = read('update-claude', REF['update-claude']);
   for (const t of [a, b]) {
@@ -85,4 +89,42 @@ test('references が CLAUDE.md に入れる 2 行と `_/` の診断・追記フ�
   for (const h of ['`_/` の無視の診断', '`_/` の追記']) {
     assert.equal(section(a, h), section(b, h), `${h} が両スキルで違う`);
   }
+});
+
+test('確認の前の索引が両 references で同一の 1 行で、省かない確認を明記する', () => {
+  const lines = Object.entries(REF).map(([skill, ref]) => {
+    const found = read(skill, ref).match(ASK_INDEX) ?? [];
+    assert.equal(found.length, 1, `${skill} の索引が 1 行でない`);
+    return found[0];
+  });
+  assert.equal(lines[0], lines[1]);
+  for (const w of ['計画承認', '安全上の確認', '手順や規約が定める確認は省かない']) {
+    assert.ok(lines[0].includes(w), `索引に ${w} が無い`);
+  }
+});
+
+test('update-claude の索引の検出条件が、索引と言い換えに当たり一覧の行に当たらない', () => {
+  const ref = read('update-claude', REF['update-claude']);
+  const m = ref.match(/`grep -n '([^'\n]*decide-before-ask[^'\n]*)' CLAUDE\.md`/);
+  assert.ok(m, '診断表に decide-before-ask の grep が無い');
+  const status = (input) => spawnSync('grep', ['-n', m[1]], { input }).status;
+  for (const hit of [
+    ref.match(ASK_INDEX)?.[0],
+    '質問・確認の前に `decide-before-ask` の手順で判定する。',
+  ]) {
+    assert.equal(status(`${hit}\n`), 0, `当たらない: ${hit}`);
+  }
+  for (const miss of [
+    'create-pr, decide-before-ask, dev-principles',
+    '- 開発原則: 判断に迷ったら、`dev-principles` の索引から選ぶ',
+  ]) {
+    assert.equal(status(`${miss}\n`), 1, `当たる: ${miss}`);
+  }
+});
+
+test('計画承認の既存ゲートが SKILL.md の雛形に残る', () => {
+  for (const skill of Object.keys(PAIRS)) {
+    assert.ok(read(skill, 'SKILL.md').includes('implement-issue は計画承認後に実装'), `${skill} の SessionStart の雛形`);
+  }
+  assert.ok(read('init-claude', 'SKILL.md').includes('ユーザー承認フロー'), 'init の CLAUDE.md 骨子');
 });
