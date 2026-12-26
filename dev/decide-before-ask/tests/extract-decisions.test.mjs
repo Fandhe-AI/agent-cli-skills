@@ -633,7 +633,7 @@ test('長く続く対象を指す名詞は、指示語が付いてもセッシ�
   for (const text of [
     'このリポジトリでは常に squash でマージする', 'このリポでは常に squash', 'このプロジェクトの方針', 'この組織では必須',
     'このスキルは常に使う', 'この規約に従う', 'このルールを適用する', 'この方針で進める', 'この種類は任せる',
-    'この類型は任せる', 'このような変更は任せる', 'この場合はマージする', '今のルールのまま', 'その方針でよい',
+    'この類型は任せる', '今のルールのまま', 'その方針でよい',
     'この リポジトリでは常に squash', 'この repo では常に squash', 'in this repo always squash',
     'in this repository', 'this project', 'for these organizations', 'in this org', 'this skill', 'this rule',
     'these policies', 'this kind of change', 'this type of change', 'the current rule',
@@ -650,4 +650,24 @@ test('除外の名詞があっても、別のセッション限りの表現が�
     'このリポートは消してよい', 'このルールセットは削除してよい', 'このプロジェクトブランチは消してよい',
     'delete this report', 'delete this ruleset', 'delete this repo-local branch',
   ]) assert.ok(isSessionOnly(text), text)
+})
+
+test('場合・ようなと、指示代名詞・those もセッション限りにする', () => {
+  for (const text of [
+    'この場合はマージする', 'このような変更は任せる', 'これは消してよい', 'それをマージしてよい', 'あれは削除してよい',
+    'あのブランチは消してよい', 'これらは消してよい', 'それらを削除してよい', 'これらのブランチは消してよい',
+    'delete those branches', 'those can be merged',
+    // 一度きりを指し得る形は除かない。
+    'これからマージしてよい', 'これまでの変更は削除してよい', 'それ以外は削除してよい',
+    'このリポではこれを消してよい',
+  ]) assert.ok(isSessionOnly(text), text)
+})
+
+test('指示代名詞でも一度きりを指さない語は、セッション限りにしない', () => {
+  for (const text of [
+    'これからは常に squash でマージする', 'これからも squash でマージする', 'これまで通り squash でマージする',
+    'これまでどおり進める', 'それぞれのリポで squash する', '指摘があれば直す',
+    'これらのルールに従う', 'それらの方針で進める', 'あのリポジトリでは常に squash', 'those rules', 'those repositories',
+    'make sure that tests pass',
+  ]) assert.ok(!isSessionOnly(text), text)
 })
