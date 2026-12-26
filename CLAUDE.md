@@ -84,11 +84,11 @@ main の役割は **対話・計画・委譲・報告** に徹する。token を
 
 `ruleset-policy.md` は `paths:` 付きだが、ruleset を変更する作業は（`gh api` だけの作業でも）変更の前に**必ず読む**（`setup-repo-guards` の実行、一括適用、required check 名の変更に伴う PUT を含む）。`paths:` に当たらない作業（他リポの ruleset 操作など）では自動では読まれない。`strict` は必ず false。詳細・実測記録は `docs/rules/ruleset-policy/`。
 
-## Current Skills (31)
+## Current Skills (32)
 
-### 開発ワークフロー (15)
+### 開発ワークフロー (16)
 
-comment-code, create-commit, create-issue, create-issue-tree, create-plan, create-pr, create-verification-skill, dev-principles, implement-issue, implement-issue-tree, implement-review, implement-review-pr, manage-worktrees, update-docs, update-issue-tree
+comment-code, create-commit, create-issue, create-issue-tree, create-plan, create-pr, create-verification-skill, decide-before-ask, dev-principles, implement-issue, implement-issue-tree, implement-review, implement-review-pr, manage-worktrees, update-docs, update-issue-tree
 
 ### GitHub Projects 管理 (7)
 
@@ -106,7 +106,7 @@ contribute-skill, sync-skills-lock
 
 create-skill, create-agent
 
-org を横断して影響する操作（同期 PR・main の赤の棚卸しなど）は Fandhe-AI/agent-org-ops で行う（sweep-sync-prs・sweep-main-red は移設済み）。
+org を横断して影響する操作（同期 PR・main の赤の棚卸しなど）は Fandhe-AI/agent-org-ops で行う。
 
 管理スキルの frontmatter には `metadata.internal: "true"` を付ける（付けないと skills CLI の `--list` と `--all` に出て downstream に誤って配布されるため。新しく管理スキルを足すときも同じにする）。
 
