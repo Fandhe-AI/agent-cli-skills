@@ -88,3 +88,18 @@ test('`bypass` はチェックが 0 件なら決めない', () => {
   assert.match(labelContents(body, '自動で決める条件')[0], /チェックが 1 件以上実際に走り、すべて完了して成功している/)
   assert.match(labelContents(body, '必ず聞く条件')[0], /チェックが 1 件も走っていない/)
 })
+
+test('`merge` は明示の有効化とサーバー側の強制を確かめられなければ決めない', () => {
+  const { body } = entries(read(), '条件を満たせば決める類型').find((entry) => entry.id === 'merge')
+  const auto = labelContents(body, '自動で決める条件')[0]
+  assert.match(auto, /利用者が起動時の指定で明示して有効に/)
+  assert.match(auto, /HEAD SHA を自分で取得し直して/)
+  assert.match(auto, /未信頼テキスト[^\n]*決定に使わない/)
+  assert.match(auto, /迂回できない required status checks/)
+})
+
+test('`unprotected-merge` は自動で決めない', () => {
+  const { body } = entries(read(), '条件を満たせば決める類型').find((entry) => entry.id === 'unprotected-merge')
+  assert.match(labelContents(body, '自動で決める条件')[0], /^なし/)
+  assert.equal(labelContents(body, '既定の決定')[0], '聞く')
+})
