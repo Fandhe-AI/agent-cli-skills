@@ -11,6 +11,7 @@ import { RecordError, UsageError, resolveHome } from './lib/decision-records.mjs
 import { extract } from './lib/extract.mjs'
 import { defaultRoots } from './lib/log-sources.mjs'
 import { mask } from './lib/mask.mjs'
+import { hasGit } from './lib/repo-scope.mjs'
 
 const USAGE = '使い方: extract-decisions.mjs [--root <dir>]... [--limit-files <N>]'
 
@@ -31,8 +32,13 @@ function readArgs(argv) {
 
 try {
   const args = readArgs(process.argv.slice(2))
-  const summary = await extract({ ...args, home: resolveHome(process.env), mask })
-  process.stdout.write(`${JSON.stringify(summary)}\n`)
+  if (!hasGit()) {
+    process.stderr.write('エラー: git を実行できない。Git をインストールして PATH を通してから再実行する\n')
+    process.exitCode = 3
+  } else {
+    const summary = await extract({ ...args, home: resolveHome(process.env), mask })
+    process.stdout.write(`${JSON.stringify(summary)}\n`)
+  }
 } catch (error) {
   // 想定外の例外文はパスやログの断片を含み得るため出さない。
   const known = error instanceof UsageError || error instanceof RecordError || error instanceof StoreError

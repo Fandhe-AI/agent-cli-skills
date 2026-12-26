@@ -4,7 +4,7 @@ Claude Code の質問ツールへの回答と memory から、判断記録の候
 
 ## 使い方
 
-このスキルの `scripts/extract-decisions.mjs`（SKILL.md と同じディレクトリ）を Node で実行する。利用者が抽出を頼んだときだけ実行する。
+このスキルの `scripts/extract-decisions.mjs`（SKILL.md と同じディレクトリ）を Node で実行する。利用者が抽出を頼んだときだけ実行する。Node.js と Git が必要。
 
 ```
 extract-decisions.mjs [--root <dir>]... [--limit-files <N>]
@@ -33,9 +33,9 @@ extract-decisions.mjs [--root <dir>]... [--limit-files <N>]
 |-----------|------|
 | 0 | 成功 |
 | 2 | 引数・環境変数の誤り |
-| 3 | 置き場のファイルの破損・通常ファイル以外、マスクの自己テストの失敗、root を読めない、その他の失敗 |
+| 3 | `git` を実行できない、置き場のファイルの破損・通常ファイル以外、マスクの自己テストの失敗、root を読めない、その他の失敗 |
 
-終了コード 3 のうち、置き場の破損と自己テストの失敗では何も書かない。
+終了コード 3 のうち、`git` を実行できない場合、置き場の破損、自己テストの失敗では何も書かない。
 
 ## 候補の形式
 
@@ -91,6 +91,7 @@ extract-decisions.mjs [--root <dir>]... [--limit-files <N>]
 
 ## 由来のリポジトリ
 
+- 引くのに `git` を使う。抽出の前に 1 回だけ実行できるか確かめ、できなければ `unknown` にせず、案内を出して終了コード 3 で止める
 - 質問は結果の行の `cwd`、memory は同じ project のログで最初に出る `cwd` から引く。memory は、英数字以外を `-` に置き換えると project 名になる `cwd` だけを使う
 - `cwd` の `remote.origin.url` が `github.com` の SSH / HTTPS の URL のときだけ `owner/repo` を取る。URL は出力しない
 - 次は `unknown` になる（正常な結果）: ディレクトリが残っていない、origin が無い、`github.com` 以外、project のログが無い、リポジトリが 1 つに決まらない

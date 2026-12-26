@@ -7,6 +7,16 @@ import { isRepo } from './decision-records.mjs'
 
 export const UNKNOWN_SCOPE = 'unknown'
 
+/** `git` を実行できるか。実行できないと全件が `unknown` になるため、呼び出し元が先に確かめる。 */
+export function hasGit() {
+  try {
+    execFileSync('git', ['--version'], { stdio: 'ignore', timeout: 5000 })
+    return true
+  } catch {
+    return false
+  }
+}
+
 const GITHUB_URLS = [
   /^git@github\.com:([^/]+)\/([^/]+?)(?:\.git)?\/?$/,
   /^ssh:\/\/(?:[^/@]*@)?github\.com(?::\d{1,5})?\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/,

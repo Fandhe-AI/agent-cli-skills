@@ -451,6 +451,18 @@ test('引数と置き場の誤りは 2、root を読めなければ 3', (t) => {
   assert.ok(!existsSync(box.store))
 })
 
+test('git を実行できなければ案内して終了コード 3 で、何も書かない', (t) => {
+  const box = sandbox(t)
+  log(box, 'p/a.jsonl', [simple('toolu_1')])
+  const empty = join(box.dir, 'empty-path')
+  mkdirSync(empty)
+  const r = run(box, [], { PATH: empty })
+  assert.equal(r.status, 3)
+  assert.equal(r.stdout, '')
+  assert.match(r.stderr, /git を実行できない/)
+  assert.equal(existsSync(box.store), false)
+})
+
 test('範囲は由来のリポジトリだけにし、特定できなければ unknown。active は作らない', (t) => {
   const box = sandbox(t)
   const app = repo(box, 'app', 'git@github.com:example-org/sample-app.git')
