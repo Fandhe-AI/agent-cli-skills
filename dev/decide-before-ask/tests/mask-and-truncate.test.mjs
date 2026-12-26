@@ -408,6 +408,16 @@ test('list は伏せた印のある欄の本文を、残っていても出さな
   assert.ok(!text.includes(body))
 })
 
+test('伏せた印のある行の本文は、判断文の指定なしに記録へ入れない', (t) => {
+  const box = sandbox(t)
+  put(box, 'candidates.jsonl', [row('m-long', { withheld: 'too-long' })])
+  const before = read(box, 'candidates.jsonl')
+  assert.ok(list(box).groups[0].candidates[0].blockers.includes('decision'))
+  assert.equal(cli(box, 'confirm-decisions', ['apply', '--ids', 'm-long']).status, 3)
+  assert.equal(read(box, 'candidates.jsonl'), before)
+  assert.throws(() => read(box, 'records.jsonl'), { code: 'ENOENT' })
+})
+
 test('旧版の行・記録・state.json を読んで抽出と一覧ができる', (t) => {
   const box = sandbox(t)
   put(box, 'candidates.jsonl', [row('q-old', { source: 'question-answer' })])

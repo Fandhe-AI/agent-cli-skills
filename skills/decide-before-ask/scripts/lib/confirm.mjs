@@ -29,7 +29,7 @@ const REASONS = {
 const toRecord = (candidate, { scope, expires, decision }) => ({
   id: candidate.id,
   category: candidate.category,
-  decision: decision ?? candidate.decision,
+  decision: decision ?? (candidate.withheld ? null : candidate.decision),
   scope: scope ?? candidate.scope,
   source: candidate.source,
   decidedAt: candidate.decidedAt,
