@@ -29,7 +29,7 @@ const AT = new Date(AT_MS).toISOString()
 const FAKE_MAIL = ['someone', '@', 'example.invalid'].join('')
 const NONE = {
   json: 0, shape: 0, question: 0, answer: 0, timestamp: 0, frontmatter: 0, description: 0,
-  noQuestion: 0, asyncQuestion: 0, compressed: 0, sqlite: 0, schema: 0,
+  noQuestion: 0, asyncQuestion: 0, compressed: 0, sqlite: 0, schema: 0, oversize: 0,
 }
 
 const gitEnv = (home) => ({ PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: '1' })
@@ -154,7 +154,7 @@ test('session_message と session_part の回答がどちらも候補になる',
     id: null, category: 'merge', header: 'マージ', decision: 'マージ: squash でマージする', truncated: false, withheld: null,
     scope: 'repo:example-org/sample-app', source: 'question-answer', decidedAt: AT, expiresAt: null,
     status: 'candidate', sessionOnly: false,
-    evidence: { project: null, sessionId: 'ses_1', file: null, line: null }, question: 'CI が成功したらマージするか', questionWithheld: null, hasNote: false, note: null, noteWithheld: null,
+    evidence: { project: null, sessionId: 'ses_1', file: null, line: null }, question: 'CI が成功したらマージするか', questionWithheld: null, hasNote: false, note: null, noteWithheld: null, descriptions: ['squash でマージする: squash でマージする の説明'], descriptionsWithheld: null,
   })
 })
 

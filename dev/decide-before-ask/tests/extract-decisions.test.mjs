@@ -122,7 +122,7 @@ test('質問への回答と memory を candidate として書き、件数を返�
     candidates: { added: 2, duplicate: 0, sessionOnly: 0, withheld: 0, unknownScope: 0, uncategorized: 0 },
     unknown: {
       json: 0, shape: 0, question: 0, answer: 0, timestamp: 0, frontmatter: 0, description: 0,
-      noQuestion: 0, asyncQuestion: 0, compressed: 0, sqlite: 0, schema: 0,
+      noQuestion: 0, asyncQuestion: 0, compressed: 0, sqlite: 0, schema: 0, oversize: 0,
     },
   })
   const [first, second] = rows(box)
@@ -132,7 +132,7 @@ test('質問への回答と memory を candidate として書き、件数を返�
     scope: 'repo:example-org/sample-app', source: 'question-answer', decidedAt: AT, expiresAt: null,
     status: 'candidate', sessionOnly: false,
     evidence: { project: projectName(cwd), sessionId: 'session-1', file: null, line: 1 },
-    question: 'CI が成功したらマージするか', questionWithheld: null, hasNote: false, note: null, noteWithheld: null,
+    question: 'CI が成功したらマージするか', questionWithheld: null, hasNote: false, note: null, noteWithheld: null, descriptions: ['squash でマージする: squash でマージする の説明'], descriptionsWithheld: null,
   })
   assert.match(second.id, /^m-[0-9a-f]{24}$/)
   assert.deepEqual({ ...second, id: null }, {
@@ -140,7 +140,7 @@ test('質問への回答と memory を candidate として書き、件数を返�
     scope: 'repo:example-org/sample-app', source: 'memory', decidedAt: '2000-01-02T03:04:05Z', expiresAt: null,
     status: 'candidate', sessionOnly: false,
     evidence: { project: projectName(cwd), sessionId: null, file: 'note.md', line: null },
-    question: null, questionWithheld: null, hasNote: false, note: null, noteWithheld: null,
+    question: null, questionWithheld: null, hasNote: false, note: null, noteWithheld: null, descriptions: [], descriptionsWithheld: null,
   })
 })
 
@@ -338,11 +338,11 @@ test('選択肢に添えたメモは判定と確認用の note にだけ使う',
   assert.ok(rows(box).every((row) => !row.decision.includes('LEAKMARK')))
 })
 
-test('説明・自由記述・memory の本文は置き場にも出力にも残さず、質問文は出力しない', (t) => {
+test('選ばれていない説明・preview・自由記述・memory の本文は残さず、出力は件数だけ', (t) => {
   const box = sandbox(t)
   const mark = 'LEAKMARK'
   const q = question('架空の質問 1', {
-    options: [{ ...option('進める', `${mark} 説明`), preview: `${mark} preview` }, option('止める', `${mark} 別`)],
+    options: [{ ...option('進める', '選んだ説明'), preview: `${mark} preview` }, option('止める', `${mark} 別`)],
   })
   const free = question('架空の質問 2')
   log(box, 'proj/a.jsonl', [
@@ -357,6 +357,8 @@ test('説明・自由記述・memory の本文は置き場にも出力にも残�
   const free2 = rows(box).find((row) => row.withheld === 'freeform')
   assert.equal(free2.decision, null)
   assert.equal(free2.header, '進め方')
+  assert.deepEqual(rows(box).map((row) => row.descriptions), [['進める: 選んだ説明'], [], []])
+  assert.ok(!r.stdout.includes('選んだ説明'))
   for (const text of [r.stdout, r.stderr, storeText(box), storeText(box, 'state.json')]) assert.ok(!text.includes(mark))
 })
 

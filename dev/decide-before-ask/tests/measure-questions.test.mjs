@@ -86,7 +86,7 @@ test('呼び出し数と質問数を分けて数え、回答と対応づける',
       bySkill: {},
     },
     textQuestions: { approximate: true, note: '正規表現による概数', count: 0 },
-    unknownLines: { json: 0, shape: 0, question: 0, answer: 0, timestamp: 0 },
+    unknownLines: { json: 0, shape: 0, question: 0, answer: 0, timestamp: 0, oversize: 0 },
   })
 })
 
@@ -161,7 +161,7 @@ test('未知の形式は理由ごとに数えて集計を続け、対象外の t
     user([{ type: 'tool_result', tool_use_id: 'other-tool', content: 'x' }]),
     ask('q2'),
   ])
-  assert.deepEqual(out.unknownLines, { json: 1, shape: 1, question: 1, answer: 1, timestamp: 1 })
+  assert.deepEqual(out.unknownLines, { json: 1, shape: 1, question: 1, answer: 1, timestamp: 1, oversize: 0 })
   assert.equal(out.questions.calls, 2)
   assert.equal(out.questions.unanswered, 2)
 })
@@ -240,7 +240,7 @@ test('帰属: 人以外の queued_command などの attachment は人の発言�
   log(box.root, 'proj/a.jsonl', [launch('sample-skill'), ...automatic, ask('q1')])
   const out = output(run(box))
   assert.deepEqual(out.questions.origin, { skill: 1, spontaneous: 0, unknown: 0 })
-  assert.deepEqual(out.unknownLines, { json: 0, shape: 0, question: 0, answer: 0, timestamp: 0 })
+  assert.deepEqual(out.unknownLines, { json: 0, shape: 0, question: 0, answer: 0, timestamp: 0, oversize: 0 })
 })
 
 // 同じ id の複製を、ファイル名の割り当てを全通りに入れ替えて集計する。

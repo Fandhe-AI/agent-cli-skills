@@ -89,7 +89,7 @@ dev/                                  -- 開発専用（配布物 skills/ の外
   create-pr/
     tests/                            -- node:test 回帰テスト（SKILL.md の静的検査: git push が Step 2 のセキュリティチェックより後・gh pr create より前・前提条件に push 済みの要求が無い・force 系の push をしない・sandbox 節の git push と .git 書き込み・Step 4 の Test plan の小見出し 3 つ〔実行した確認・省いた手順と理由・未検証の範囲〕の順と、空でも「なし」と書く規則）
   decide-before-ask/
-    tests/                            -- node:test 回帰テスト（lookup-decision・extract-decisions・extract-codex・extract-opencode・confirm-decisions・measure-questions・criteria〔類型の定数との一致〕・skill-dir-fence〔起動フェンスの正規形との一致〕・tool-neutral-rule〔規約が省ける確認を広げていないこと〕・mask-and-truncate〔伏せる形式・長い決定・メモと撤回・旧版の行〕）。データはすべて架空で、置き場は一時ディレクトリ
+    tests/                            -- node:test 回帰テスト（lookup-decision・extract-decisions・extract-codex・extract-opencode・confirm-decisions・measure-questions・criteria〔類型の定数との一致〕・skill-dir-fence〔起動フェンスの正規形との一致〕・tool-neutral-rule〔規約が省ける確認を広げていないこと〕・mask-and-truncate〔伏せる形式・長い決定・回答の説明と判断文の必須・撤回・旧版の行〕・input-limits〔読む入力の大きさの上限〕）。データはすべて架空で、置き場は一時ディレクトリ
   init-claude/
     tests/                            -- node:test 回帰テスト（version-pin・context-budget-asset〔正本の sha256 と長さの固定・update-claude の写しと正本の一致・テスト自体の一致・参照〕・worktree-template〔worktree.md の写しの一致・paths・Worktree 系 hook を入れないこと・両 references のフェンス一致・導入一覧の行・確認の前の索引の一致と検出条件・計画承認の記述の残存。update-claude と同一〕）
   init-codex/
