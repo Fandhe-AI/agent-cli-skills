@@ -7,6 +7,7 @@ import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { SELECTED } from './candidates.mjs'
 import { createInspector } from './log-sources.mjs'
 
 /** `--opencode-db` を渡さないときの DB。 */
@@ -89,11 +90,12 @@ function toResult(questions, answers) {
     const labels = new Set(Array.isArray(options) ? options.map((option) => option?.label) : [])
     const valid = Array.isArray(list) && list.every((item) => typeof item === 'string') &&
       (multiple === true || list.length <= 1)
-    // 自由記述の「A, B」を 2 つの label と読まないよう、全要素が label のときだけ複数選択にする。
-    const multiSelect = multiple === true && valid && list.every((item) => labels.has(item))
-    // 2 要素以上に label でないものがあれば、連結した文が別の label と一致しても採らないよう選択肢を渡さない。
-    const mixed = valid && list.length > 1 && !multiSelect && Array.isArray(options)
-    asked.push({ question, header, options: mixed ? [] : options, multiSelect })
+    // 全要素が重複の無い label なら、連結せずに配列のまま選択済みとして渡す。
+    const selected = multiple === true && valid && new Set(list).size === list.length &&
+      list.every((item) => item !== '' && labels.has(item))
+    // 2 要素以上でそうでなければ、連結した文が別の label と一致しても採らないよう選択肢を渡さない。
+    const mixed = valid && list.length > 1 && !selected && Array.isArray(options)
+    asked.push({ question, header, options: mixed ? [] : options, ...(selected && { [SELECTED]: list }) })
     if (Array.isArray(list) && list.length === 0) return
     values.push([question, valid ? list.join(', ') : null])
   })

@@ -263,6 +263,24 @@ test('2 要素以上の回答に label でないものがあれば、連結が l
   assert.deepEqual(rows(box).map((r) => [r.decision, r.withheld]), [[null, 'freeform']])
 })
 
+test('検証済みの回答配列は、連結した文が 2 通りに分かれる選択肢でも分け直さない', skipWithoutSqlite, (t) => {
+  const box = sandbox(t)
+  const options = [option('A'), option('B'), option('A, B')]
+  const q = (text, header) => question(text, { header, multiple: true, options })
+  seed(box.db, (db) => db.session('ses_1').assistant('ses_1', tool('call_1', [
+    [q('q1', 'h1'), ['A', 'B']],
+    [q('q2', 'h2'), ['A, B']],
+    [q('q3', 'h3'), ['A', 'A']],
+  ])))
+  const out = output(run(box))
+  assert.deepEqual(out.unknown, NONE)
+  assert.deepEqual(rows(box).map((r) => [r.header, r.decision, r.withheld]), [
+    ['h1', 'h1: A, B', null],
+    ['h2', 'h2: A, B', null],
+    ['h3', null, 'freeform'],
+  ])
+})
+
 test('DB を URL で開けない node:sqlite は使わない', (t) => {
   class PathOnly {
     constructor(path) {

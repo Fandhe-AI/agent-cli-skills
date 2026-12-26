@@ -137,7 +137,7 @@
 - `error`・`streaming`・`running` は未回答。候補にも `unknown` にも数えない
 - `state.content` の文からは回答を読み取らない
 - 候補の `id` の元は `opencode:`、部品の `id`、`time.created`。複製と 2 表の二重持ちは `duplicate` になる
-- `decidedAt` は `time.completed`。複数選択（`multiple`）は、回答の全要素が label と一致するときだけ label の列として採る
+- `decidedAt` は `time.completed`。複数選択（`multiple`）は、回答の全要素が重複の無い label のときだけ、配列のまま label の列として採る（連結した文を分け直さない）
 
 | 状態 | 扱い |
 |------|------|
