@@ -220,7 +220,7 @@ node "${SCRIPT}" list
 
 `groups[]` は `category`・`scope`・`records`（同じ類型の `active` すべて。範囲の異なるものを含む）・`candidates` を持つ。`candidates[]` は `number`（一覧全体の通し番号）・`id`・`decision`・`withheld`・`source`・`decidedAt`・`expiresAt`・`sessionOnly`・`blockers`（有効にできない理由）・`conflictsWith`（範囲も同じで `decision` が違う記録の `id`）を持つ。`hasNote`（旧版の行は `null`）・`note`（マスク済み）・`noteWithheld`・`descriptions`（選んだ選択肢の「label: 説明」の配列。マスク済みで、1 件 500 文字を超える分は省いて `…` を付ける。欄の無い旧版の行は `null`）・`descriptionsWithheld` も持つ。`noteWithheld`・`descriptionsWithheld` は、秘密情報を含むため出さないとき `secret`、他は `null`。確認の文脈として `question`（マスク済みの質問文）・`questionNote`・`evidence`（`sessionId` と `line`。無ければ `null`）も持つ。`questionNote` は `質問文なし（古い形式）`（欄の無い旧版の回答の候補）・`秘密情報を含むため出さない`・`null` のどれか。
 
-`records[]` と `candidates[]` の `decision` は、出力の前にもう一度マスクする。秘密情報を検出したら `decision` を `null`、`withheld` を `secret` にする。メールアドレスは置き換える。
+`records[]` と `candidates[]` の `decision` は、出力の前にもう一度マスクする。秘密情報を検出したら `decision` を `null`、`withheld` を `secret` にする。メールアドレスは置き換える。`withheld`・`noteWithheld`・`questionWithheld`・`descriptionsWithheld` の印がある欄の本文は、行に残っていても出さない。
 
 ### 有効にできない候補
 

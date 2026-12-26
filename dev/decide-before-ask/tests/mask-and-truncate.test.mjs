@@ -384,6 +384,30 @@ test('list は説明と、伏せた旨を出し、欄の無い古い行も読む
   assert.deepEqual(view('q-old'), [null, null, null])
 })
 
+test('list は伏せた印のある欄の本文を、残っていても出さない', (t) => {
+  const box = sandbox(t)
+  const body = '残ってはいけない本文'
+  const qa = (id, over) => row(id, { source: 'question-answer', hasNote: false, question: '架空の質問', ...over })
+  put(box, 'candidates.jsonl', [
+    qa('q-note', { hasNote: true, note: `${body} 甲`, noteWithheld: 'secret' }),
+    qa('q-question', { question: `${body} 乙`, questionWithheld: 'secret' }),
+    qa('q-described', { descriptions: [`${body} 丙`], descriptionsWithheld: 'secret' }),
+    qa('q-decision', { decision: `${body} 丁`, withheld: 'secret' }),
+    qa('q-freeform', { decision: `${body} 戊`, withheld: 'freeform' }),
+    qa('q-long', { decision: `${body} 己`, withheld: 'too-long' }),
+  ])
+  const { text, groups } = list(box)
+  const shown = new Map(groups[0].candidates.map((c) => [c.id, c]))
+  const pick = (id, key, mark) => [shown.get(id)[key], shown.get(id)[mark]]
+  assert.deepEqual(pick('q-note', 'note', 'noteWithheld'), [null, 'secret'])
+  assert.deepEqual(pick('q-question', 'question', 'questionNote'), [null, '秘密情報を含むため出さない'])
+  assert.deepEqual(pick('q-described', 'descriptions', 'descriptionsWithheld'), [null, 'secret'])
+  assert.deepEqual(pick('q-decision', 'decision', 'withheld'), [null, 'secret'])
+  assert.deepEqual(pick('q-freeform', 'decision', 'withheld'), [null, 'freeform'])
+  assert.deepEqual(pick('q-long', 'decision', 'withheld'), [null, 'too-long'])
+  assert.ok(!text.includes(body))
+})
+
 test('旧版の行・記録・state.json を読んで抽出と一覧ができる', (t) => {
   const box = sandbox(t)
   put(box, 'candidates.jsonl', [row('q-old', { source: 'question-answer' })])

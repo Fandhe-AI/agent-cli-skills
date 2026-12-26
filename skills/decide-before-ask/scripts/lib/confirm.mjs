@@ -121,11 +121,12 @@ function material({ descriptions, descriptionsWithheld, note, noteWithheld }) {
   const results = valid ? descriptions.map(shown) : []
   const hidden = descriptionsWithheld === 'secret' || results.some((result) => result.withheld === 'secret')
   const shownNote = shown(note)
+  const noteHidden = noteWithheld === 'secret' || shownNote.withheld === 'secret'
   return {
     descriptions: valid && !hidden ? results.map((result) => result.decision) : null,
     descriptionsWithheld: hidden ? 'secret' : null,
-    note: shownNote.decision,
-    noteWithheld: noteWithheld === 'secret' || shownNote.withheld === 'secret' ? 'secret' : null,
+    note: noteHidden ? null : shownNote.decision,
+    noteWithheld: noteHidden ? 'secret' : null,
   }
 }
 
@@ -146,7 +147,7 @@ export function listCandidates(rows, records, now) {
     }
     const { id, decision, withheld, source, decidedAt, expiresAt, sessionOnly } = row
     group.candidates.push({
-      number: index + 1, id, withheld, ...shown(decision), source, decidedAt, expiresAt, sessionOnly,
+      number: index + 1, id, withheld, ...shown(withheld ? null : decision), source, decidedAt, expiresAt, sessionOnly,
       hasNote: typeof row.hasNote === 'boolean' ? row.hasNote : null,
       ...context(row, row.question === undefined),
       ...material(row),
