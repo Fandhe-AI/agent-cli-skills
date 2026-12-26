@@ -163,3 +163,8 @@ test('注意事項は、操作を伴う判断と操作の無い見送りで確�
   assert.match(line, /操作の無い見送りでは Step 1 の条件を満たした事項だけ/)
   assert.match(line, /安全ゲート・計画承認・対象リポジトリの規約が、判断軸と記録より常に優先する/)
 })
+
+test('Step 1 で見送ると判定した事項は、下の箇条にも後の Step にも回さない', () => {
+  const step = readSkill().split('\n').find((item) => item.startsWith('類型は推奨案の操作で決める'))
+  assert.match(step, /聞かないと判定した事項は、ここで手順を終え（下の箇条・Step 2・Step 4 へ回さない）/)
+})
