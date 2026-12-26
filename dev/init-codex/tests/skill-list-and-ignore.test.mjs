@@ -42,6 +42,12 @@ for (const skill of SKILLS) {
     assert.ok(found > 0, `${skill} に一覧が無い`);
   });
 
+  test(`${skill}: AGENTS.md 雛形のスキル一覧が導入対象とそろう`, () => {
+    const lines = read(skill, 'assets', 'agents-md-block.md').split('\n').filter((l) => l.startsWith('- 使えるスキルは '));
+    assert.equal(lines.length, 1);
+    assert.deepEqual(lines[0].replace(/^.*配下: /, '').replace(/。$/, '').split(' / '), EXPECTED);
+  });
+
   test(`${skill}: SKILL.md が 30,000 バイト・500 行以下で、診断の references を指す`, () => {
     const md = read(skill, 'SKILL.md');
     assert.ok(Buffer.byteLength(md) <= 30000);

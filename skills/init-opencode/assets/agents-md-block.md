@@ -4,7 +4,7 @@
 - コミットは Conventional Commits（`type(scope): subject`）に従う。type は feat / fix / docs / refactor / test / chore / style / build / ci / perf。
 - `--no-verify`（フック回避）と force push は禁止。hook でも機械的に止める。フックが失敗したら原因を直して再実行する。
 - 実装は計画を作ってユーザーが承認してから始める。承認なしで実装に入らない。
-- 使えるスキルは `.agents/skills/` 配下: create-commit / create-pr / create-issue / implement-issue / implement-issue-tree / implement-review / implement-review-pr / update-docs / comment-code / manage-worktrees / dev-principles。
+- 使えるスキルは `.agents/skills/` 配下: create-commit / create-pr / create-issue / implement-issue / implement-issue-tree / implement-review / implement-review-pr / update-docs / comment-code / manage-worktrees / dev-principles / decide-before-ask。
 - サブエージェントによるマージ・承認（approve）・リポジトリ設定の変更は hook で拒否される。これらは人間が行う。
 - worktree の作成・削除・棚卸しは `manage-worktrees` スキルで行い、置き場は main worktree 直下の `_/worktrees/<slug>` にする。`git worktree add` で他の場所へ作らない（ツールが自分で作る隔離 worktree は、そのツールに任せる）。`manage-worktrees` が未導入なら利用者に導入を提案し、未固定の `npx skills add` は実行しない。
 - worktree を消す前に audit で棚卸しし、safe のものだけを dry-run → 利用者の明示の承認 → 実行の順で消す。wip・open-pr・review・不明は残す。`_/issue-trees/*.json` に載る worktree は消さない。`git worktree remove --force`・`rm -rf`・`git clean`・`git worktree unlock`・全体の `git worktree prune`・`git branch -D` は、提案も実行もしない。これは手で消すときの規則で、例外は worktree を作ったツール（`implement-issue-tree` など）のスクリプトが自分の検証ゲートを通して行う回収（merged 後の削除・Recover）だけ（そのツールに任せる）。同じ操作を手で実行してゲートを迂回しない。
