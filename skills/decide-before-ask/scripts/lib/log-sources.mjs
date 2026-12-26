@@ -13,31 +13,44 @@ const AUTOMATIC_TEXT = ['<task-notification', '<local-command', '<command-name',
 /** `--root` を渡さないときのログの置き場。 */
 export const defaultRoots = () => [join(homedir(), '.claude', 'projects')]
 
+/** ログの列挙で使う、開けない対象の数と重複の記録。
+ * - inspect: stat の結果。開けなければ null を返し、unreadable に数える（同じパスは 1 回）
+ * - isFirst: 同じ実体（dev と ino）の 1 回目だけ true。種類を確かめた後に呼ぶ */
+export function createInspector() {
+  const seen = new Set()
+  let unreadable = 0
+  return {
+    get unreadable() {
+      return unreadable
+    },
+    fail() {
+      unreadable++
+    },
+    async inspect(path) {
+      try {
+        return await stat(path, { bigint: true })
+      } catch {
+        if (!seen.has(path)) unreadable++
+        seen.add(path)
+        return null
+      }
+    },
+    // 対象外の symlink が同じ実体のログを隠さないよう、種類の確認とは分ける。
+    isFirst(info) {
+      const key = `${info.dev}:${info.ino}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    },
+  }
+}
+
 /** 各 root の直下のディレクトリにある `*.jsonl` を列挙する。
  * - 戻り値: files は実体パスの昇順（dev と ino が同じものは 1 つ）。unreadable は開けない対象の数
  * - エラー: root 自体を読めなければ例外 */
 export async function listLogFiles(roots) {
-  const seen = new Set()
+  const found = createInspector()
   const files = []
-  let unreadable = 0
-
-  // 壊れた symlink などは unreadable に数える（同じパスは 1 回）。
-  async function inspect(path) {
-    try {
-      return await stat(path, { bigint: true })
-    } catch {
-      if (!seen.has(path)) unreadable++
-      seen.add(path)
-      return null
-    }
-  }
-  // 種類を確かめた後に呼ぶ。対象外の symlink が同じ実体のログを隠さないようにする。
-  function isFirst(info) {
-    const key = `${info.dev}:${info.ino}`
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  }
 
   // 別名で重ねて渡した root は、開けない対象を二重に数えないよう実体パスでまとめる。
   const realRoots = new Set()
@@ -46,26 +59,26 @@ export async function listLogFiles(roots) {
   for (const root of realRoots) {
     for (const project of await readdir(root)) {
       const dir = join(root, project)
-      const dirInfo = await inspect(dir)
-      if (!dirInfo?.isDirectory() || !isFirst(dirInfo)) continue
+      const dirInfo = await found.inspect(dir)
+      if (!dirInfo?.isDirectory() || !found.isFirst(dirInfo)) continue
       let names
       try {
         names = await readdir(dir)
       } catch {
-        unreadable++
+        found.fail()
         continue
       }
       for (const name of names.filter((n) => n.endsWith('.jsonl'))) {
         const path = join(dir, name)
-        const info = await inspect(path)
+        const info = await found.inspect(path)
         if (!info) continue
         // FIFO などは開くと戻らないことがあるため、通常ファイルだけを残す。
-        if (!info.isFile()) unreadable++
-        else if (isFirst(info)) files.push(await realpath(path).catch(() => path))
+        if (!info.isFile()) found.fail()
+        else if (found.isFirst(info)) files.push(await realpath(path).catch(() => path))
       }
     }
   }
-  return { files: files.sort(), unreadable }
+  return { files: files.sort(), unreadable: found.unreadable }
 }
 
 /** 各 root の `<project>/memory/*.md`（MEMORY.md を除く）を列挙する。
@@ -110,16 +123,17 @@ export async function listMemoryFiles(roots) {
   return { files: files.sort((a, b) => (a.path < b.path ? -1 : 1)), unreadable }
 }
 
-// readline は U+2028 / U+2029 でも行を切り JSON を壊すため、バイト 0x0A だけで分ける。
-// bytes は改行を含む長さ。terminated が false なのは、改行で終わらない末尾の行だけ。
-async function* readLines(file, start = 0) {
+/** バイトの列を行に分ける。
+ * - bytes は改行を含む長さ。terminated が false なのは、改行で終わらない末尾の行だけ
+ * - readline は U+2028 / U+2029 でも行を切り JSON を壊すため、バイト 0x0A だけで分ける */
+export async function* readLines(chunks) {
   let parts = []
   const line = (terminated) => {
     const buffer = Buffer.concat(parts)
     parts = []
     return { text: buffer.toString('utf8'), bytes: buffer.length + (terminated ? 1 : 0), terminated }
   }
-  for await (const chunk of createReadStream(file, { start })) {
+  for await (const chunk of chunks) {
     let from = 0
     for (let end = chunk.indexOf(0x0a); end !== -1; end = chunk.indexOf(0x0a, from)) {
       parts.push(chunk.subarray(from, end))
@@ -254,7 +268,7 @@ function lineEvents(raw, state) {
 export async function* readEvents(file, cursor) {
   const state = { launched: false, name: null, humanSpoke: false }
   let number = cursor?.line ?? 0
-  for await (const { text, bytes, terminated } of readLines(file, cursor?.offset ?? 0)) {
+  for await (const { text, bytes, terminated } of readLines(createReadStream(file, { start: cursor?.offset ?? 0 }))) {
     if (cursor && !terminated) return
     number++
     for (const event of lineEvents(text, state)) yield { ...event, line: number }
@@ -264,7 +278,7 @@ export async function* readEvents(file, cursor) {
 
 /** ログの先頭から読み、最初に現れる `cwd` を返す。無ければ null。 */
 export async function firstCwd(file) {
-  for await (const { text } of readLines(file)) {
+  for await (const { text } of readLines(createReadStream(file))) {
     try {
       const { cwd } = JSON.parse(text)
       if (typeof cwd === 'string' && cwd !== '') return cwd

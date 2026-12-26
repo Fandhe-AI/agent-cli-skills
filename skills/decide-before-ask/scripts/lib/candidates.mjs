@@ -115,7 +115,7 @@ const isObject = (value) => value !== null && typeof value === 'object' && !Arra
 const text = (value) => (typeof value === 'string' ? value : '')
 
 /** 質問ツールの結果 1 行から候補を作る。
- * - 引数: result は readEvents の answer イベントの result。scope は解決済みの値
+ * - 引数: result は readEvents / readCodexEvents の answer イベントの result。scope は解決済みの値。project は無ければ null
  * - 戻り値: candidates と、読めなかった理由の列 unknown。回答の無い質問は候補にしない */
 export function questionCandidates({ toolUseId, result, scope, project, line, mask }) {
   const { questions, values, annotations, sessionId, timestamp } = result
@@ -154,7 +154,7 @@ export function questionCandidates({ toolUseId, result, scope, project, line, ma
       source: 'question-answer',
       decidedAt: timestamp,
       sessionOnly: isSessionOnly(judged),
-      evidence: { project: safeName(project, mask), sessionId: safeId(sessionId, mask), file: null, line },
+      evidence: { project: project === null ? null : safeName(project, mask), sessionId: safeId(sessionId, mask), file: null, line },
     }))
   })
   return { candidates, unknown }
