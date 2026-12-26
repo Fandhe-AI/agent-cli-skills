@@ -76,11 +76,16 @@ extract-decisions.mjs [--root <dir>]... [--limit-files <N>]
 
 - 類型はキーワードで判定する（正本は `scripts/lib/candidates.mjs`）。必ず聞く類型に当たればそれを採る。引ける類型はちょうど 1 つに当たったときだけ採る
 - `unprotected-merge` に当たったら `merge` は数えない。`reversible-technical` は自動では付けない
-- 次の語があればセッション限りにする（正本は `scripts/lib/candidates.mjs`）。過検出は安全側
-  - 対象を指す形（「この」「今の」「本」「当」／ `this`・`current`）: PR（pull request）、セッション（session）、会話（conversation・chat）、タスク（task）、ラン（run）、作業（work・job・operation）
-  - 対象の語に限定の語が続く形: 「PR」「セッション」「会話」「タスク」「ラン」「作業」の後の「限り・中だけ・中のみ」、session only・session-only・for the session
-  - 今回（this time）、今だけ・今のみ（for now・for the time being・only now・just now）、今日・本日・当日の「だけ・限り・のみ・中」（today only・only today・just today・for today）
-  - 一時的（temporary・temporarily）、離席中（while away・while I'm AFK・in my absence）、1 回だけ・一度限り・一回きり（just once・only once・this once・once only・one-time・one time）
+- セッション限りの判定は、漏れが安全側（セッション限り）へ倒れる規則にする（正本は `scripts/lib/candidates.mjs`）
+  - 原則: 指示語（「この」「今の」「その」／ `this`・`these`・`current`）があればセッション限り。後ろの名詞は問わない
+  - 除外: 指示語の直後が、長く続く対象の名詞のとき。リポジトリ・リポ・プロジェクト・組織・スキル・規約・ルール・方針・種類・類型・場合・ような、repo・repository・project・org・organization・skill・rule・policy（複数形を含む）・kind of・type of。日本語の指示語の後に英語の名詞が来る形も同じ。「ルールセット」「リポート」のように別の語が続く形は除外しない
+  - 除外の名詞があっても、同じ文に別のセッション限りの表現（別の指示語や下の語）があれば検出する
+- 指示語が無くても、次の形はセッション限りにする
+  - 「本」「当」が付く PR・セッション・会話・タスク・ラン・作業
+  - 「PR」「セッション」「会話」「タスク」「ラン」「作業」の後の「限り・中だけ・中のみ」、session only・session-only・for the session
+  - 今回、今だけ・今のみ（for now・for the time being・only now・just now）、今日・本日・当日の「だけ・限り・のみ・中」（today only・only today・just today・for today）
+  - 一時的（temporary・temporarily）、離席中（while away・while I'm AFK・in my absence）、1 回だけ・一度限り・一回きり（just once・only once・once only・one-time・one time）
+- 過大に検出し得る（「そのまま」「その他」なども当たる）。逆に、除外の名詞への一度きりの許可（「このリポジトリは削除してよい」）は拾わない
 - この検出は語の一致による補助で、網羅ではない。候補は人の確認まで有効にならないので、確認の時点で期限の有無を人が見る
 
 ## 由来のリポジトリ

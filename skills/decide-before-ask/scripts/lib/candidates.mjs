@@ -23,34 +23,32 @@ const KEYWORDS = {
   'review-loop': /(?:レビュー|指摘)の?(?:指摘)?の?(?:ループ|連鎖)|review.?loop/i,
   'out-of-scope-finding': /スコープ外|out.of.scope/i,
 }
-// セッション限りと読める語。概念ごとに日本語形と英語形を並べる（列挙は references と揃える）。
-// 過少検出は危険側なので、指示語だけで対象を指す形（「この PR」「this PR」）もそのまま拾う。
-// 「本」「当」は、担当・基本・日本などの熟語の一部を除く。
+// セッション限りの判定。過少検出は危険側なので、指示語の付く対象は原則セッション限りとみなし、
+// 長く続く対象の名詞だけを除外する（除外を広げない。規則は references と揃える）。
+// 除外の名詞で始まる別の語（「ルールセット」「リポート」「repo-local」）は除外しない。
+const LASTING_EN = '(?:repo|project|org|organization|skill|rule)s?|repositor(?:y|ies)|polic(?:y|ies)|(?:kind|type)s? of'
+const LASTING_JA = `リポジトリ|リポ|プロジェクト|組織|スキル|規約|ルール|方針|種類|類型|場合|${LASTING_EN}`
+// 「本」「当」は対象の語を列挙し、担当・基本・日本などの熟語の一部を除く。
 // 対象の語に限定の語が続く形（「PR限り」）は指示語が無くても拾う。「プラン」「APR」の末尾は除く。
-const THIS_JA = '(?:この|今の|(?<![担基日相適見手正配該割妥不充台原根脚抜資標製弁本])[本当]) ?'
-const THIS_EN = '\\b(?:this|(?:the )?current) '
-const these = (ja, en) => [new RegExp(`${THIS_JA}(?:${ja})`, 'i'), new RegExp(`${THIS_EN}(?:${en})\\b`, 'i')]
 const SESSION_ONLY = [
-  these('PR(?![A-Za-z])', 'PR|pull request'),
-  these('セッション', 'session'),
-  these('会話', 'conversation|chat'),
-  these('タスク', 'task'),
-  these('ラン(?![ァ-ヶー])', 'run'),
-  these('作業', 'work|job|operation'),
-  [
-    /(?:(?<![A-Za-z])PR|セッション|会話|タスク|(?<![ァ-ヶー])ラン|作業) ?(?:限り|中だけ|中のみ)/i,
-    /\bsession[- ]only\b|\bfor the session\b/i,
-  ],
-  [/今回/, /\bthis time\b/i],
-  [/今(?:だけ|のみ)/, /\bfor now\b|\bfor the time being\b|\b(?:only|just) now\b/i],
-  [/(?:今日|本日|当日)(?:だけ|限り|のみ|中)/, /\btoday only\b|\b(?:only|just|for) today\b/i],
-  [/一時的/, /\btemporar(?:y|ily)\b/i],
-  [/離席中/, /\bwhile (?:I(?:['’]m| am) )?(?:away|AFK)\b|\bin my absence\b/i],
-  [
-    /(?:(?<![0-9０-９])[1１]|一) ?[回度](?:だけ|限り|のみ|きり)/,
-    /\b(?:just|only|this) once\b|\bonce only\b|\bone[- ]time\b/i,
-  ],
-].flat()
+  // 空白は先読みの中で読む（外に置くと、空白の有無を戻り読みして除外を抜ける）。
+  new RegExp(`(?:この|今の|その)(?! ?(?:ような|(?:${LASTING_JA})(?![A-Za-z0-9_ァ-ヶー一-龠々-])))`, 'i'),
+  new RegExp(`\\b(?:this|these|current)\\b(?! (?:${LASTING_EN})(?![\\w-]))`, 'i'),
+  /(?<![担基日相適見手正配該割妥不充台原根脚抜資標製弁本])[本当] ?(?:PR(?![A-Za-z])|セッション|会話|タスク|ラン(?![ァ-ヶー])|作業)/i,
+  /(?:(?<![A-Za-z])PR|セッション|会話|タスク|(?<![ァ-ヶー])ラン|作業) ?(?:限り|中だけ|中のみ)/i,
+  /\bsession[- ]only\b|\bfor the session\b/i,
+  /今回/,
+  /今(?:だけ|のみ)/,
+  /\bfor now\b|\bfor the time being\b|\b(?:only|just) now\b/i,
+  /(?:今日|本日|当日)(?:だけ|限り|のみ|中)/,
+  /\btoday only\b|\b(?:only|just|for) today\b/i,
+  /一時的/,
+  /\btemporar(?:y|ily)\b/i,
+  /離席中/,
+  /\bwhile (?:I(?:['’]m| am) )?(?:away|AFK)\b|\bin my absence\b/i,
+  /(?:(?<![0-9０-９])[1１]|一) ?[回度](?:だけ|限り|のみ|きり)/,
+  /\b(?:just|only) once\b|\bonce only\b|\bone[- ]time\b/i,
+]
 
 /** 文から類型を 1 つ選ぶ。決められなければ null。 */
 export function classify(text) {

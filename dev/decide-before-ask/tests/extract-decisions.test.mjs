@@ -511,7 +511,7 @@ test('セッション限りの許可は印を付け、期限を決定の日時�
     '1回だけマージする', '1 回だけ許可', '今だけ許可', '今日だけ', 'just this once', 'Yes, this time only',
     'このタスク限り', 'このラン中はまかせる', '一時的に許可する',
   ]) assert.ok(isSessionOnly(text), text)
-  for (const text of ['常に squash でマージする', '11回だけ再試行する', 'このランナーは常に使う']) {
+  for (const text of ['常に squash でマージする', '11回だけ再試行する']) {
     assert.ok(!isSessionOnly(text), text)
   }
   const box = sandbox(t)
@@ -611,12 +611,43 @@ test('セッション限りは対象の語に限定の語を付けた形も検�
 
 test('セッション限りは語の部分一致では検出しない', () => {
   for (const text of [
-    'このランナーは常に使う', '本ランナーを使う', '当ランタイムを使う', 'このランダムな値', '本番へマージする',
+    '本ランナーを使う', '当ランタイムを使う', '本番へマージする',
     '本番作業は常に確認する', '担当タスクを決める', '担当 PR を見る', '基本作業とする', '日本 PR 協会',
-    'この prompt を使う', 'この project の方針', 'this project', 'this process', 'this runner', 'this workflow',
+    'この project の方針', 'this project',
     'use formats consistently', 'for nowhere', 'temporal ordering', '11回だけ再試行する',
     '該当 PR をマージする', '該当タスク', '該当セッション', '割当タスク', '妥当作業', '不当タスク', '充当作業', '台本作業',
     '原本作業', '根本作業', '脚本作業', '抜本作業', '資本タスク', '標本作業', '製本作業', '弁当作業', '本当タスク',
     'プラン限りの機能', 'ベテラン中のみ', 'APR限り', '11回きり', 'for the sessions table',
   ]) assert.ok(!isSessionOnly(text), text)
+})
+
+test('指示語が付く名詞句は、列挙に無い名詞でもセッション限りにする', () => {
+  for (const text of [
+    'このプルリクはマージしてよい', 'このプルリクエストに限り削除してよい', 'このブランチは消してよい', 'この変更はマージしてよい',
+    '今のブランチは消してよい', 'その変更は削除してよい', 'この ブランチは消してよい', 'merge this branch', 'delete these files',
+    'このランナーは常に使う', 'このランダムな値', 'この prompt を使う', 'this process', 'this runner', 'this workflow',
+  ]) assert.ok(isSessionOnly(text), text)
+})
+
+test('長く続く対象を指す名詞は、指示語が付いてもセッション限りにしない', () => {
+  for (const text of [
+    'このリポジトリでは常に squash でマージする', 'このリポでは常に squash', 'このプロジェクトの方針', 'この組織では必須',
+    'このスキルは常に使う', 'この規約に従う', 'このルールを適用する', 'この方針で進める', 'この種類は任せる',
+    'この類型は任せる', 'このような変更は任せる', 'この場合はマージする', '今のルールのまま', 'その方針でよい',
+    'この リポジトリでは常に squash', 'この repo では常に squash', 'in this repo always squash',
+    'in this repository', 'this project', 'for these organizations', 'in this org', 'this skill', 'this rule',
+    'these policies', 'this kind of change', 'this type of change', 'the current rule',
+    // 除外の名詞だけの文は、一度きりの操作でも拾わない（確認の時に人が期限の有無を見る）。
+    'このリポジトリは削除してよい',
+  ]) assert.ok(!isSessionOnly(text), text)
+})
+
+test('除外の名詞があっても、別のセッション限りの表現があれば検出する', () => {
+  for (const text of [
+    'このリポでは今回だけ', 'このリポジトリではこのブランチを消してよい', 'in this repo, merge this branch',
+    'in this project, just for now',
+    // 除外の名詞で始まる別の語は除外しない。
+    'このリポートは消してよい', 'このルールセットは削除してよい', 'このプロジェクトブランチは消してよい',
+    'delete this report', 'delete this ruleset', 'delete this repo-local branch',
+  ]) assert.ok(isSessionOnly(text), text)
 })
