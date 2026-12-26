@@ -115,6 +115,7 @@ Claude Code では、スキルは原則として `skills/` 配下に実体があ
 | **create-plan** | コードベースを調査し、実装計画を `_/local-plans/` に作成する |
 | **create-pr** | 変更内容のセキュリティチェック後、Conventional Commits 形式で PR を作成する |
 | **create-verification-skill** | アプリを実際に起動・操作して変更を確かめる手順を、リポジトリ専用の `verify-<app>` スキルとして生成・保守する（プロジェクト種別ごとの既定・秘密情報と破壊的操作の安全規則つき） |
+| **decide-before-ask** | 利用者へ質問や承認を求める前に、必ず聞く事項か、判断記録と類型別の判断軸で決められる事項かを判定する（候補の抽出・確認と質問数の計測のスクリプトつき。記録はローカルだけに置く。計画承認と実行中のスキルの確認は省かない） |
 | **dev-principles** | 設計・実装・レビューの開発原則の索引（pstack 由来・6 ツール中立。core・architecture・verification・delegation・meta の 24 件を references に収める） |
 | **implement-issue** | GitHub Issue を取得し、計画作成 → ユーザー承認 → 実装 → テストの流れで開発する |
 | **implement-issue-tree** | Issue ツリーを post-order DFS で自動開発（並列実行対応・Phase 自動消化） |
