@@ -56,9 +56,9 @@ for a in researcher implementer reviewer; do
   else echo "agent 差分あり: ${a}"; fi
 done
 
-# (e) 11 スキルの導入状況
+# (e) 12 スキルの導入状況
 for s in create-commit create-pr create-issue implement-issue implement-issue-tree \
-         implement-review implement-review-pr update-docs comment-code manage-worktrees dev-principles; do
+         implement-review implement-review-pr update-docs comment-code manage-worktrees dev-principles decide-before-ask; do
   [ -e ".agents/skills/${s}" ] && echo "導入済み: ${s}" || echo "未導入: ${s}"
 done
 ```
