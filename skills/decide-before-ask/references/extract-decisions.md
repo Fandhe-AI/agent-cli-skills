@@ -88,11 +88,12 @@ node "${SCRIPT}"
 
 | キー | 値 |
 |------|----|
-| `id` | 質問は `q-`、memory は `m-` と SHA-256 の先頭 24 桁。元は、質問が結果の id と質問の番号、memory が project・ファイル名・マスク後で切る前の `description`（秘密情報を検出したら空） |
+| `id` | 質問は `q-`、memory は `m-` と SHA-256 の先頭 24 桁。元は、質問が結果の id と質問の番号、memory が project・ファイル名・マスク後の `description` の全文（秘密情報を検出したら空） |
 | `category` | `record-format.md` の類型のどれか。決められなければ `null` |
 | `header` | 質問の見出し。memory と伏せた場合は `null` |
 | `decision` | 「見出し: 選んだ選択肢」。memory は `description`。写せない場合は `null` |
-| `withheld` | `freeform`（自由記述）/ `secret`（秘密情報を検出）/ `null` |
+| `truncated` | 文が上限を超えて持てなかったら `true`。それ以外は `false`。この欄の無い行は旧版の抽出（200 文字で切っていた） |
+| `withheld` | `freeform`（自由記述）/ `secret`（秘密情報を検出）/ `too-long`（上限超え）/ `null` |
 | `scope` | `repo:<owner/repo>` か `unknown`。`org:` と `global` は作らない |
 | `source` | `question-answer` / `memory` |
 | `decidedAt` | 質問は結果の行の日時。memory は `metadata.modified`、無ければ mtime |
@@ -107,12 +108,14 @@ node "${SCRIPT}"
 
 - 質問文・選択肢の説明・`preview`・メモ（`annotations` の `notes`）・自由記述・memory の本文は書かない。質問文、選ばれた選択肢の説明、メモは、類型とセッション限りの判定にだけ使う。`notes` は実ログで未確認
 - 回答は label と照合する。単一選択は完全一致、複数選択は `, ` でつないだ label の列への分け方がちょうど 1 通りのときだけ採る（OpenCode の複数選択は回答の配列を使い、分け直さない）。それ以外は `freeform`
-- 書く文は、制御文字と書式文字を除いて空白を畳み、マスクしてから 200 文字で切る
+- 書く文は、制御文字と書式文字を除いて空白を畳み、マスクする。切り詰めない（末尾の例外や禁止条件が消えるため）。2,000 文字（コードポイント）を超える文は持たない（`decision` は `null`、長すぎる見出しも `null`）
 
 ## マスク
 
 - 規則は `create-commit` のシークレット検出（Step 2 (a)）の高信頼パターンと代入形に合わせる。プレースホルダは除外しない
 - `sk-` は直前が英数字のものを対象にしない（`task-…` などの語で文全体を伏せないため）。この点は `create-commit` の規則より検出範囲が狭い
+- 上に加えて、接頭辞で分かる各サービスのトークン、認証ヘッダ（`Authorization`・`Bearer`）、一般則（接頭辞 + `_` `-` `.` + 英大文字・英小文字・数字がすべて混ざる英数字 20 文字以上）を検出する（正本は `scripts/lib/mask.mjs`）。一般則は CamelCase と数字を含む長いファイル名なども伏せる（伏せすぎる側へ倒す）。OpenCode の `sessionId`（`ses_` 始まり）は一般則の対象にしない
+- 保存済みの文は、`confirm-decisions.mjs list`・`apply` と `lookup-decision.mjs` でも同じ検査を掛ける（保存したファイルは書き換えない）
 - 秘密情報を検出した文は全体を伏せる。メールアドレスは `[メールアドレス]` に置き換える。`evidence` の名前にも同じ検査を掛ける
 - 実行のたびに、置き場に触る前に偽のサンプルで自己テストする。失敗したら何も書かない
 - **パターン照合は網羅的ではない。** 候補を確認するときは、秘密情報が残っていないかも見る

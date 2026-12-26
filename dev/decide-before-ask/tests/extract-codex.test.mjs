@@ -113,7 +113,7 @@ test('sessions と archived_sessions の回答が候補になる', (t) => {
   const first = rows(box).find((r) => r.category === 'merge')
   assert.match(first.id, /^q-[0-9a-f]{24}$/)
   assert.deepEqual({ ...first, id: null }, {
-    id: null, category: 'merge', header: 'マージ', decision: 'マージ: squash でマージする', withheld: null,
+    id: null, category: 'merge', header: 'マージ', decision: 'マージ: squash でマージする', truncated: false, withheld: null,
     scope: 'repo:example-org/sample-app', source: 'question-answer', decidedAt: AT, expiresAt: null,
     status: 'candidate', sessionOnly: false,
     evidence: { project: null, sessionId: 'session-1', file: null, line: 4 },

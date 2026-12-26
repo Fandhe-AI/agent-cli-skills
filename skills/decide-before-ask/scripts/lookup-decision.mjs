@@ -9,6 +9,7 @@ import {
   ALWAYS_ASK_CATEGORIES, CATEGORIES, RecordError, UsageError,
   isRepo, loadRecords, resolveHome, selectDecision,
 } from './lib/decision-records.mjs'
+import { mask } from './lib/mask.mjs'
 
 const USAGE = '使い方: lookup-decision.mjs --category <類型> --repo <owner/repo>'
 
@@ -32,7 +33,12 @@ function lookup(argv, env) {
   const { category, repo } = readArgs(argv)
   // 記録を読む前に返すので、記録の有無や破損に左右されない。
   if (ALWAYS_ASK_CATEGORIES.includes(category)) return { result: 'always-ask', category }
-  return selectDecision(loadRecords(resolveHome(env)), { category, repo, now: new Date() })
+  const found = selectDecision(loadRecords(resolveHome(env)), { category, repo, now: new Date() })
+  if (found.result !== 'found') return found
+  // 秘密情報とみなす記録は出さずに失敗にする（呼び出し側は利用者に聞く）。
+  const masked = mask(found.decision)
+  if (masked.secret) throw new RecordError('records.jsonl の該当する記録に秘密情報とみなす値がある')
+  return { ...found, decision: masked.text }
 }
 
 try {

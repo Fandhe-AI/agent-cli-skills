@@ -2,6 +2,10 @@
 // - 候補の行は id 以外が未検証なので、すべての値を疑う
 // 規則: ../../references/record-format.md
 import { ALWAYS_ASK_CATEGORIES, DECIDABLE_CATEGORIES, isScope, isTime, parseRecords } from './decision-records.mjs'
+import { mask } from './mask.mjs'
+
+// 旧版はこの長さ（コードポイント数）で決定を切り、切った印を残さなかった。
+const LEGACY_LIMIT = 200
 
 /** 指定した候補を扱えない。文には --ids の位置と理由だけを入れる。 */
 export class RejectedError extends Error {}
@@ -10,13 +14,15 @@ const REASONS = {
   'always-ask': '必ず聞く類型',
   category: '類型が決まっていない',
   decision: '決定の文が無い',
+  truncated: '決定の文が切り詰められた可能性があるか、長すぎる',
+  secret: '決定の文に秘密情報とみなす値がある',
   scope: '範囲が決まっていない（--scope で指定する）',
   'session-only': 'セッション限り（--expires が要る）',
   expired: '期限が切れている',
   invalid: '記録にできない値がある',
 }
 
-// 候補の 12 キーから記録の 8 キーだけを組み立てる。
+// 候補の行から記録の 8 キーだけを組み立てる。
 const toRecord = (candidate, { scope, expires }) => ({
   id: candidate.id,
   category: candidate.category,
@@ -37,6 +43,17 @@ const isRecord = (record) => {
   }
 }
 
+// truncated が false の行だけは長さを問わない。欄の無い旧版の行と不正な値は長さで拒む側に倒す。
+const maybeTruncated = ({ truncated, decision }) => truncated === true ||
+  (truncated !== false && typeof decision === 'string' && Array.from(decision).length >= LEGACY_LIMIT)
+
+// 保存済みの決定は古い規則で伏せた可能性があるので、出力の前にもう一度検査する。
+function shown(decision) {
+  if (typeof decision !== 'string') return { decision: null }
+  const result = mask(decision)
+  return result.secret ? { decision: null, withheld: 'secret' } : { decision: result.text }
+}
+
 /** 候補を有効にできない理由の配列。空なら有効にできる。一覧の表示と apply の拒否で共用する。 */
 export function blockers(candidate, { scope, expires, now }) {
   const record = toRecord(candidate, { scope, expires })
@@ -44,6 +61,8 @@ export function blockers(candidate, { scope, expires, now }) {
   if (ALWAYS_ASK_CATEGORIES.includes(record.category)) reasons.push('always-ask')
   else if (!DECIDABLE_CATEGORIES.includes(record.category)) reasons.push('category')
   if (typeof record.decision !== 'string' || record.decision.trim() === '') reasons.push('decision')
+  if (maybeTruncated(candidate)) reasons.push('truncated')
+  if (typeof record.decision === 'string' && mask(record.decision).secret) reasons.push('secret')
   if (!isScope(record.scope)) reasons.push('scope')
   if (candidate.sessionOnly !== false && expires === undefined) reasons.push('session-only')
   const { expiresAt } = record
@@ -75,13 +94,13 @@ export function listCandidates(rows, records, now) {
     if (!group || !sameTarget(group, row)) {
       const related = active
         .filter((record) => record.category === row.category)
-        .map(({ id, scope, decision, decidedAt, expiresAt }) => ({ id, scope, decision, decidedAt, expiresAt }))
+        .map(({ id, scope, decision, decidedAt, expiresAt }) => ({ id, scope, ...shown(decision), decidedAt, expiresAt }))
       group = { category: row.category, scope: row.scope, records: related, candidates: [] }
       groups.push(group)
     }
     const { id, decision, withheld, source, decidedAt, expiresAt, sessionOnly } = row
     group.candidates.push({
-      number: index + 1, id, decision, withheld, source, decidedAt, expiresAt, sessionOnly,
+      number: index + 1, id, withheld, ...shown(decision), source, decidedAt, expiresAt, sessionOnly,
       blockers: blockers(row, { now }),
       conflictsWith: active.filter((r) => sameTarget(r, row) && r.decision !== decision).map((r) => r.id),
     })

@@ -128,14 +128,14 @@ test('質問への回答と memory を candidate として書き、件数を返�
   const [first, second] = rows(box)
   assert.match(first.id, /^q-[0-9a-f]{24}$/)
   assert.deepEqual({ ...first, id: null }, {
-    id: null, category: 'merge', header: 'マージ', decision: 'マージ: squash でマージする', withheld: null,
+    id: null, category: 'merge', header: 'マージ', decision: 'マージ: squash でマージする', truncated: false, withheld: null,
     scope: 'repo:example-org/sample-app', source: 'question-answer', decidedAt: AT, expiresAt: null,
     status: 'candidate', sessionOnly: false,
     evidence: { project: projectName(cwd), sessionId: 'session-1', file: null, line: 1 },
   })
   assert.match(second.id, /^m-[0-9a-f]{24}$/)
   assert.deepEqual({ ...second, id: null }, {
-    id: null, category: 'delete', header: null, decision: 'ログは 7 日で削除する', withheld: null,
+    id: null, category: 'delete', header: null, decision: 'ログは 7 日で削除する', truncated: false, withheld: null,
     scope: 'repo:example-org/sample-app', source: 'memory', decidedAt: '2000-01-02T03:04:05Z', expiresAt: null,
     status: 'candidate', sessionOnly: false,
     evidence: { project: projectName(cwd), sessionId: null, file: 'note.md', line: null },
@@ -299,9 +299,9 @@ test('--limit-files は、追記され続けるログがあっても未読と後
   assert.deepEqual(rows(box).map((row) => row.evidence.line), [1, 1, 2, 3, 2, 3, 4, 5])
 })
 
-test('memory の id は切り詰める前の文から作る', (t) => {
+test('memory の id は上限を掛ける前の文から作る', (t) => {
   const box = sandbox(t)
-  const long = 'x'.repeat(200)
+  const long = 'x'.repeat(2000)
   write(box, 'proj/memory/note.md', memory(long))
   output(run(box))
   write(box, 'proj/memory/note.md', memory(`${long} 今回だけ`))
@@ -309,7 +309,7 @@ test('memory の id は切り詰める前の文から作る', (t) => {
   assert.deepEqual([out.candidates.added, out.candidates.sessionOnly], [1, 1])
   const [before, after] = rows(box)
   assert.notEqual(before.id, after.id)
-  assert.equal(before.decision, after.decision)
+  assert.deepEqual([before.decision.length, after.decision, after.withheld], [2000, null, 'too-long'])
 })
 
 test('選択肢に添えたメモは類型とセッション限りの判定にだけ使う', (t) => {
@@ -359,12 +359,12 @@ test('秘密情報は文ごと伏せ、メールアドレスは置き換える',
   const box = sandbox(t)
   const withToken = question('q1', { header: 'h', options: [option(`${FAKE_VALUE} を使う`)] })
   const withMail = question('q2', { header: `連絡 ${FAKE_MAIL}`, options: [option('送る')] })
-  // 200 文字の切り口をまたぐ秘密情報も検出する。
+  // 上限をまたぐ位置の秘密情報も、長すぎる扱いより先に検出する。
   log(box, 'proj/a.jsonl', [
     answered('t1', [[withToken, `${FAKE_VALUE} を使う`]]),
     answered('t2', [[withMail, '送る']], { sessionId: FAKE_VALUE }),
   ])
-  write(box, 'proj/memory/long.md', memory(`${'あ'.repeat(190)} ${FAKE_VALUE}`))
+  write(box, 'proj/memory/long.md', memory(`${'あ'.repeat(1990)} ${FAKE_VALUE}`))
   write(box, `proj/memory/${FAKE_VALUE}.md`, memory(`宛先は ${FAKE_MAIL}`))
   const r = run(box)
   assert.equal(output(r).candidates.withheld, 2)

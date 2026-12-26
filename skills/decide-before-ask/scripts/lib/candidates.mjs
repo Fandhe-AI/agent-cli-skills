@@ -4,7 +4,8 @@
 import { createHash } from 'node:crypto'
 import { ALWAYS_ASK_CATEGORIES, DECIDABLE_CATEGORIES, isTime } from './decision-records.mjs'
 
-const MAX_TEXT = 200
+// 持てる決定の文の上限（コードポイント数）。超える文は切らずに持たない。
+const MAX_TEXT = 2000
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
 
 const KEYWORDS = {
@@ -68,22 +69,27 @@ export function cleanText(value) {
   return value.replace(/(?!\s)\p{Cf}|\uFEFF/gu, '').replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').replace(/ {2,}/g, ' ').trim()
 }
 
-const truncate = (value) => Array.from(value).slice(0, MAX_TEXT).join('')
+// 切り詰めた文は末尾の例外や禁止条件を失うので、上限を超えたら全体を捨てて truncated にする。
+const fit = (value) => (Array.from(value).length > MAX_TEXT
+  ? { secret: false, text: null, truncated: true }
+  : { secret: false, text: value, truncated: false })
 
-// 切る前にマスクする（先に切ると秘密情報が途中で切れ、検出を抜ける）。
 function sanitize(value, mask) {
   const result = mask(cleanText(value))
-  return result.secret ? result : { secret: false, text: truncate(result.text) }
+  return result.secret ? result : fit(result.text)
 }
 
 const digest = (prefix, parts) => `${prefix}-${createHash('sha256').update(parts.join('\0')).digest('hex').slice(0, 24)}`
 const safeId = (value, mask) => (typeof value === 'string' && SAFE_ID.test(value) && !mask(value).secret ? value : null)
+// OpenCode の sessionId は英大文字・小文字・数字が混ざるため、mask の一般則より先に形で認める。
+const safeSessionId = (value, mask) =>
+  (typeof value === 'string' && /^ses_[A-Za-z0-9]{1,60}$/.test(value) ? value : safeId(value, mask))
 // ログ側の名前は、切らずにマスクだけを通す。
 const safeName = (value, mask) => mask(cleanText(value)).text
 
-function candidate({ id, category, header, decision, withheld, scope, source, decidedAt, sessionOnly, evidence }) {
+function candidate({ id, category, header, decision, withheld, scope, source, decidedAt, sessionOnly, evidence, truncated = false }) {
   return {
-    id, category, header, decision, withheld, scope, source, decidedAt,
+    id, category, header, decision, truncated, withheld, scope, source, decidedAt,
     expiresAt: sessionOnly ? decidedAt : null,
     status: 'candidate', sessionOnly, evidence,
   }
@@ -146,18 +152,20 @@ export function questionCandidates({ toolUseId, result, scope, project, line, ma
     const maskedHeader = sanitize(header, mask)
     const joined = labels && sanitize(header === '' ? labels.join(', ') : `${header}: ${labels.join(', ')}`, mask)
     const hidden = maskedHeader.secret || Boolean(joined?.secret)
-    const withheld = hidden ? 'secret' : labels ? null : 'freeform'
+    const truncated = !hidden && Boolean(joined?.truncated)
+    const withheld = hidden ? 'secret' : !labels ? 'freeform' : truncated ? 'too-long' : null
     candidates.push(candidate({
       id: digest('q', [toolUseId, index]),
       category: classify(judged),
       header: hidden ? null : maskedHeader.text || null,
       decision: withheld ? null : joined.text || null,
+      truncated,
       withheld,
       scope,
       source: 'question-answer',
       decidedAt: timestamp,
       sessionOnly: isSessionOnly(judged),
-      evidence: { project: project === null ? null : safeName(project, mask), sessionId: safeId(sessionId, mask), file: null, line },
+      evidence: { project: project === null ? null : safeName(project, mask), sessionId: safeSessionId(sessionId, mask), file: null, line },
     }))
   })
   return { candidates, unknown }
@@ -214,15 +222,16 @@ export function parseMemory(source) {
 export function memoryCandidate({ project, name, description, modifiedAt, scope, mask }) {
   const judged = cleanText(description)
   const result = mask(judged)
-  // id は切る前の文から作り、200 文字より後の変更も別の候補にする。
+  // id は上限を掛ける前の文から作る（長さの扱いを変えても id を保つ）。
   const full = result.secret ? '' : result.text
-  const decision = truncate(full) || null
+  const kept = fit(full)
   return candidate({
     id: digest('m', [project, name, full]),
     category: classify(judged),
     header: null,
-    decision,
-    withheld: result.secret ? 'secret' : null,
+    decision: kept.text || null,
+    truncated: kept.truncated,
+    withheld: result.secret ? 'secret' : kept.truncated ? 'too-long' : null,
     scope,
     source: 'memory',
     decidedAt: modifiedAt,

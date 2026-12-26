@@ -9,12 +9,32 @@ const SECRET_PATTERNS = [
   /gh[pousr]_[A-Za-z0-9]{20,200}/,
   /github_pat_[A-Za-z0-9_]{20,200}/,
   /AKIA[0-9A-Z]{16}/,
+  // AWS の一時キー。
+  /(?<![A-Za-z0-9])ASIA[0-9A-Z]{16}/,
   /xox[baprs]-[A-Za-z0-9-]{1,200}/,
   /AIza[0-9A-Za-z_-]{35}/,
   /BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY/,
   // JWT は 2 つ目の区切りまでで判定する。
   /eyJ[A-Za-z0-9_=-]{8,4096}\.eyJ[A-Za-z0-9_=-]{8}/,
   /[a-zA-Z][a-zA-Z0-9+.-]{0,30}:\/\/[^\s/@:]{1,2000}:[^\s/@]{1,2000}@/,
+  // 接頭辞で分かる形式。短い接頭辞は直前が英数字の語を除く。
+  /figd_[A-Za-z0-9_-]{20,200}/,
+  /(?<![A-Za-z0-9])(?:npm|hf)_[A-Za-z0-9]{20,200}/,
+  /glpat-[A-Za-z0-9_-]{20,200}/,
+  /pypi-AgE[A-Za-z0-9_-]{16,200}/,
+  /(?<![A-Za-z0-9])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,200}/,
+  /whsec_[A-Za-z0-9+/=]{20,200}/,
+  /(?:dop_v1|lin_api)_[A-Za-z0-9]{20,200}/,
+  /(?<![A-Za-z0-9])SG\.[A-Za-z0-9_-]{16,200}\.[A-Za-z0-9_-]{16,200}/,
+  /(?<![A-Za-z0-9])ya29\.[A-Za-z0-9_-]{20,200}/,
+  /xapp-\d-[A-Za-z0-9-]{10,200}/,
+  /hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9/_-]{20,200}/i,
+  // HTTP の認証ヘッダ。ヘッダ名が無い Bearer は、数字を含む長い値だけ。
+  /authorization["'`]?\s{0,20}[:=]\s{0,20}["'`]?(?:bearer|basic|token)\s{1,20}[A-Za-z0-9._~+/=-]{8,200}/i,
+  /\bbearer\s{1,20}(?=[A-Za-z._~+/=-]{0,200}[0-9])[A-Za-z0-9._~+/=-]{16,200}/i,
+  // 一般則: 接頭辞 + 区切り + 大文字・小文字・数字がすべて混ざる英数字 20 文字以上。
+  // 本体に区切りを含めないので、kebab-case の名前やブランチ名には当たらない。
+  /(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]{0,31}[_.-](?=[A-Za-z0-9]{0,200}?[A-Z])(?=[A-Za-z0-9]{0,200}?[a-z])(?=[A-Za-z0-9]{0,200}?[0-9])[A-Za-z0-9]{20}/,
   // 代入形（鍵名 + 区切り + 値）。
   /(?:password|passwd|secret|client_secret|api_?key|[a-z_]{0,40}token|aws_secret_access_key|private_?key)["'`]?\s{0,20}[:=]\s{0,20}\S{8}/i,
 ]
@@ -46,6 +66,16 @@ export const FAKE_SECRETS = Object.freeze([
     'aws_secret_access_key', 'private_key', 'privatekey',
   ].map((name) => [name, '=', FILL]),
   ['"token', '": "', FILL],
+  // 形式ごとの偽値は本体を小文字と数字にする（一般則に当たると、形式の欠けを検出できない）。
+  ...[
+    ['fig', 'd_'], ['np', 'm_'], ['h', 'f_'], ['glp', 'at-'], ['py', 'pi-AgE'], ['sk_', 'live_'], ['sk_', 'test_'],
+    ['rk_', 'live_'], ['wh', 'sec_'], ['dop_', 'v1_'], ['lin_', 'api_'], ['ya', '29.'], ['xa', 'pp-1-'],
+    ['hooks.', 'slack.com/services/'], ['Authorization: ', 'Bearer '], ['Authorization: ', 'Basic '], ['Bear', 'er '],
+  ].map((prefix) => [...prefix, FILL.toLowerCase()]),
+  ['S', 'G.', FILL.toLowerCase(), '.', FILL.toLowerCase()],
+  ['AS', 'IA', 'ABCD'.repeat(4)],
+  // 一般則の偽値（未知の接頭辞）。
+  ...['zzq_', 'svc-', 'acme.'].map((prefix) => [prefix, FILL]),
 ].map((parts) => parts.join('')))
 
 const FAKE_EMAIL = ['someone', '@', 'example.invalid'].join('')
@@ -55,6 +85,11 @@ const PLAIN = [
   ['task', '-run-the-whole-suite-before-merging を実行する'].join(''),
   'トークンの更新手順を確認する',
   'owner/repo の main へ直接 push しない',
+  'decide-before-ask-criteria を見直す',
+  'feature/ABC-1234-Update-OAuth2-token-refresh を削除する',
+  '1218c086a1b2c3d4e5f60718293a4b5c6d7e8f90 を revert する',
+  'https://github.com/example-org/sample-app/issues/1366 を起票する',
+  'skills/decide-before-ask/scripts/lib/mask.mjs を直す',
 ]
 
 /** mask が偽の値を伏せ、普通の文を変えないことを確かめる。1 つでも外れたら例外。 */
