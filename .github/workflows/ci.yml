@@ -41,6 +41,14 @@ jobs:
       - name: Check tool neutrality
         run: bash .github/scripts/check-tool-neutral.sh --strict
 
+      # description の上限と frontmatter の形。設定は .github/scripts/skill-description-config.json、
+      # 検査の範囲と限界は check_skill_description.py の冒頭。
+      - name: Test the skill description check
+        run: python3 -I .github/scripts/test_check_skill_description.py
+
+      - name: Check skill descriptions
+        run: python3 -I .github/scripts/check_skill_description.py
+
   # --------------------------------------------------
   # js-tests（implement-issue-tree G0 ゲート等の決定的回帰テスト）
   # --------------------------------------------------

@@ -28,7 +28,8 @@ Claude の自動発火（コンテキストマッチ）でも同様に descripti
 - 英語 API 名・コマンド名はそのまま英語で記載する（`gh pr create`・`git commit` 等）
 - 冗長な助詞・繋ぎ言葉を避け、語の密度を上げる
 - 関連スキルへの導線を記載する（例: 「別リポへの貢献は contribute-skill」）
-- 長さの目安: 全角200字程度（`description` + `when_to_use` の合計は 1,536 文字上限）
+- 長さ: 推奨 400 字以内、上限 1,024 字（Agent Skills 仕様の値。改行・連続空白を 1 空白に畳んで数える）。`skills/` の測定は `python3 -I .github/scripts/check_skill_description.py <name>`
+- `when_to_use` は使わない（検査が不合格にする。Claude Code の一覧は `description` との合計を 1,536 文字で切り詰める）
 
 ## YAML の書き方
 
