@@ -17,7 +17,8 @@ extract-decisions.mjs [--root <dir>]... [--codex-root <dir>]... [--limit-files <
 | `--limit-files` | 1 以上の整数。未処理のログと memory のうち、読めたものを N 件まで処理する。1 回まで |
 
 - `--root` と `--codex-root` は、それぞれの既定だけを置き換える
-- `--codex-root` で渡した場所に `sessions` も `archived_sessions` も無ければ失敗にする。既定と `CODEX_HOME` に無い場合は Codex のログ 0 件として続ける
+- `--codex-root` で渡した場所に `sessions` も `archived_sessions` も無ければ失敗にする。既定と `CODEX_HOME` に無い場合（途中がディレクトリでない場合を含む）は Codex のログ 0 件として続ける
+- 権限などで Codex のホームを確認できない場合は、既定でも明示でも、パスを出さない固定文で失敗にする
 - 既定の `~/.claude/projects` が無くても、Codex のログがあれば続ける
 - Codex のログの形式と回答の扱いは `record-format.md` の「Codex のログの形式」
 - 置き場は `records.jsonl` と同じ（`record-format.md`）。書くのは `candidates.jsonl` と `state.json` だけ
@@ -37,8 +38,8 @@ extract-decisions.mjs [--root <dir>]... [--codex-root <dir>]... [--limit-files <
 | 終了コード | 状況 |
 |-----------|------|
 | 0 | 成功 |
-| 2 | 引数・環境変数の誤り |
-| 3 | `git` を実行できない、置き場のファイルの破損・通常ファイル以外、マスクの自己テストの失敗、root を読めない、`--codex-root` にログのディレクトリが無い、その他の失敗 |
+| 2 | 引数・環境変数の誤り（`--codex-root` の空文字を含む） |
+| 3 | `git` を実行できない、置き場のファイルの破損・通常ファイル以外、マスクの自己テストの失敗、root を読めない、`--codex-root` にログのディレクトリが無い、Codex のホームを確認できない、その他の失敗 |
 
 終了コード 3 のうち、`git` を実行できない場合、置き場の破損、自己テストの失敗では何も書かない。
 
@@ -105,7 +106,7 @@ extract-decisions.mjs [--root <dir>]... [--codex-root <dir>]... [--limit-files <
 ## 差分処理
 
 - `state.json` はファイルごとに `ino`・`size`・`mtimeMs`・`offset`・`line` を持つ。前 3 つが同じなら読まない。キーはファイルの実体パスの SHA-256
-- Codex のログは、変化していれば毎回先頭から読む（回答の行だけでは質問と `cwd` が分からないため）。読み済みの分は `duplicate` になる。壊れた `.zst`（展開できない・展開結果が空・末尾が改行で終わらない）は `files.unreadable`。行の境界でちょうど切れたものは検出できない
+- Codex のログは、変化していれば毎回先頭から読む（回答の行だけでは質問と `cwd` が分からないため）。読み済みの分は `duplicate` になる。壊れた `.zst`（展開できない・展開結果が空・末尾が改行で終わらない・最初のフレームより後ろにデータがある）は `files.unreadable`。行の境界でちょうど切れたものは検出できない
 - 展開できない `.zst`（`node:zlib` に zstd の無い Node）は `state.json` に記録せず、`--limit-files` の枠も使わない
 - Claude Code のログは `offset` から読む。`ino` が変わるか、`size` が `offset` より小さければ先頭から読む。位置は改行で終わった行までしか進めない
 - 未読のファイルを先に読み、次に前回の処理時の `mtimeMs` が古い順に読む（`--limit-files` で分けても後ろのファイルに届く）

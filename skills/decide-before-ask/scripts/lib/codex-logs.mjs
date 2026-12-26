@@ -1,6 +1,6 @@
 // Codex のセッションログ（rollout）の列挙・読み取り・回答の変換。import に副作用は無い。読み取りだけを行う。
 // 読むログの形式: ../../references/record-format.md
-import { createReadStream, lstatSync } from 'node:fs'
+import { createReadStream, lstatSync, statSync } from 'node:fs'
 import { readdir, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -16,8 +16,15 @@ const NOTE = 'user_note: '
 /** `--codex-root` を渡さないときの Codex のホーム。 */
 export const codexHome = (env) => env.CODEX_HOME || join(homedir(), '.codex')
 
-// 権限などのエラーは「無い」と扱わず投げる。
-const exists = (path) => lstatSync(path, { throwIfNoEntry: false }) !== undefined
+/** path があるか。途中がディレクトリでない場合も「無い」。権限などのエラーは投げる。 */
+export function exists(path) {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) !== undefined
+  } catch (error) {
+    if (error.code === 'ENOTDIR') return false
+    throw error
+  }
+}
 
 /** root の下にログのディレクトリがあるか。 */
 export const hasCodexLogs = (root) => LOG_DIRS.some((name) => exists(join(root, name)))
@@ -147,13 +154,15 @@ function lineEvents(raw, state) {
 /** 1 ファイルを先頭から読み、asked / answer / unknown のイベントを出す。line は行番号。
  * - 改行で終わった行だけを扱う。回答の行だけでは質問と cwd が分からないため、続きからは読まない
  * - 引数: createDecompress は `.zst` を展開するストリームの生成。`.zst` では必須
- * - エラー: 読み取りと展開の失敗、`.zst` の空の展開結果と改行の無い末尾は例外（呼び出し側は途中の結果を捨てる） */
+ * - エラー: 読み取りと展開の失敗、`.zst` の空の展開結果・改行の無い末尾・読み残しは例外（呼び出し側は途中の結果を捨てる） */
 export async function* readCodexEvents(path, { createDecompress = zlib.createZstdDecompress } = {}) {
   const state = { started: false, sessionId: null, cwd: null, pending: new Map() }
   // pipe() は読み取り側のエラーを伝えないので pipeline を使う。エラーは反復で投げられる。
   const compressed = path.endsWith('.zst')
+  const size = compressed ? statSync(path).size : 0
+  const decompress = compressed ? createDecompress() : null
   const chunks = compressed
-    ? pipeline(createReadStream(path), createDecompress(), () => {})
+    ? pipeline(createReadStream(path), decompress, () => {})
     : createReadStream(path)
   let number = 0
   for await (const { text, terminated } of readLines(chunks)) {
@@ -167,4 +176,6 @@ export async function* readCodexEvents(path, { createDecompress = zlib.createZst
   }
   // 切れた zstd の展開はエラーにならず、何も出ないことがある。
   if (compressed && number === 0) throw new Error('empty zstd')
+  // Node の展開は最初のフレームで終わり、後続のフレームや余分なバイトはエラーにならない。
+  if (compressed && decompress.bytesWritten !== size) throw new Error('unread zstd')
 }

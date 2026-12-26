@@ -5,10 +5,9 @@
 // - 標準出力: 件数だけの JSON 1 行。文・パス・例外文は出さない
 // - 終了コード: 0 成功 / 2 引数・環境変数の誤り / 3 それ以外の失敗
 // 契約の詳細: ../references/extract-decisions.md
-import { lstatSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { StoreError } from './lib/candidate-store.mjs'
-import { codexHome, hasCodexLogs } from './lib/codex-logs.mjs'
+import { codexHome, exists, hasCodexLogs } from './lib/codex-logs.mjs'
 import { RecordError, UsageError, resolveHome } from './lib/decision-records.mjs'
 import { extract } from './lib/extract.mjs'
 import { defaultRoots } from './lib/log-sources.mjs'
@@ -27,6 +26,8 @@ function readArgs(argv) {
   } catch {
     throw new UsageError(USAGE)
   }
+  // 空文字はカレントディレクトリのログを読むことになる。
+  if (values['codex-root']?.includes('')) throw new UsageError('--codex-root に空文字は指定できない')
   const limits = values['limit-files']
   if (limits && (limits.length !== 1 || !/^[1-9]\d{0,8}$/.test(limits[0]))) {
     throw new UsageError('--limit-files は 1 以上の整数を 1 回だけ指定する')
@@ -34,14 +35,22 @@ function readArgs(argv) {
   return { roots: values.root, codexRoots: values['codex-root'], limit: limits ? Number(limits[0]) : Infinity }
 }
 
+// 例外文はパスを含むため、原因を固定文へ置き換える。
+function hasReadableCodexLogs(root) {
+  try {
+    return hasCodexLogs(root)
+  } catch {
+    throw new SourceError('Codex のホームを確認できない。CODEX_HOME・~/.codex・--codex-root の権限を確認する')
+  }
+}
+
 /** 読む場所を決める。`--codex-root` で明示した場所にログが無ければ失敗にする。
  * - Codex のログがあれば、存在しない既定の Claude Code の置き場は飛ばす */
 function sources({ roots, codexRoots }) {
-  if (codexRoots && !codexRoots.every(hasCodexLogs)) {
+  if (codexRoots && !codexRoots.every(hasReadableCodexLogs)) {
     throw new SourceError('--codex-root の下に sessions も archived_sessions も無い')
   }
-  const codex = codexRoots ?? [codexHome(process.env)].filter(hasCodexLogs)
-  const exists = (path) => lstatSync(path, { throwIfNoEntry: false }) !== undefined
+  const codex = codexRoots ?? [codexHome(process.env)].filter(hasReadableCodexLogs)
   const claude = roots ?? (codex.length > 0 ? defaultRoots().filter(exists) : defaultRoots())
   return { roots: claude, codexRoots: codex }
 }

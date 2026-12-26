@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
-  appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync,
+  appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -232,6 +232,19 @@ test('途中で切れた .zst と空の .zst は unreadable に数え、読了�
   assert.deepEqual(JSON.parse(storeText(box, 'state.json')).files, {})
 })
 
+test('最初のフレームより後ろにデータがある .zst は unreadable に数え、読了にしない', skipWithoutZstd, (t) => {
+  const box = sandbox(t)
+  const whole = zlib.zstdCompressSync(jsonl([meta(), ...simple('call_1')]))
+  const second = zlib.zstdCompressSync(jsonl(['{broken']))
+  const tails = { two: second, garbage: Buffer.from('garbage'), cut: second.subarray(0, 8), large: Buffer.alloc(1 << 20, 1) }
+  for (const [name, tail] of Object.entries(tails)) {
+    write(join(box.codex, `sessions/rollout-${name}.jsonl.zst`), Buffer.concat([whole, tail]))
+  }
+  const out = output(run(box))
+  assert.deepEqual([out.files.read, out.files.unreadable, out.candidates.added], [0, 4, 0])
+  assert.deepEqual(JSON.parse(storeText(box, 'state.json')).files, {})
+})
+
 test('.zst の展開結果が改行で終わらないか空なら例外、素の .jsonl は読み飛ばす', async (t) => {
   const box = sandbox(t)
   const read = (path) => Array.fromAsync(readCodexEvents(path, { createDecompress: () => new PassThrough() }))
@@ -294,6 +307,42 @@ test('明示した場所にログのディレクトリが無ければ 3。どち
   assert.equal(run(empty).status, 3)
   assert.equal(run(empty, [], { CODEX_HOME: join(empty.dir, 'none') }).status, 3)
   assert.ok(!existsSync(empty.store))
+})
+
+test('CODEX_HOME が通常ファイルなら Codex のログ 0 件として続ける', (t) => {
+  const box = sandbox(t)
+  mkdirSync(join(box.home, '.claude', 'projects'), { recursive: true })
+  const file = write(join(box.dir, 'file'), '')
+  assert.equal(output(run(box, [], { CODEX_HOME: file })).files.read, 0)
+  assert.equal(run(box, ['--codex-root', file]).status, 3)
+})
+
+const skipAsRoot = { skip: process.getuid?.() === 0 && 'root は権限を無視する' }
+
+test('Codex のホームを確認できなければ、原因を示す固定文で 3', skipAsRoot, (t) => {
+  const box = sandbox(t)
+  log(box, [meta(), ...simple('call_1')])
+  chmodSync(box.codex, 0o000)
+  try {
+    for (const args of [[], ['--codex-root', box.codex]]) {
+      const r = run(box, args)
+      assert.equal(r.status, 3, r.stderr)
+      assert.match(r.stderr, /Codex のホームを確認できない/)
+      assert.ok(!r.stderr.includes(box.dir), r.stderr)
+    }
+    assert.ok(!existsSync(box.store))
+  } finally {
+    chmodSync(box.codex, 0o700)
+  }
+})
+
+test('--codex-root の空文字は 2 で、カレントディレクトリを読まない', (t) => {
+  const box = sandbox(t)
+  log(box, [meta(), ...simple('call_1')], 'sessions/rollout-cwd.jsonl', box.dir)
+  const r = run(box, ['--codex-root', ''])
+  assert.equal(r.status, 2, r.stderr)
+  assert.equal(r.stdout, '')
+  assert.ok(!existsSync(box.store))
 })
 
 test('秘密情報とメールアドレスをマスクし、文を残さず、置き場は 0700 / 0600', (t) => {
