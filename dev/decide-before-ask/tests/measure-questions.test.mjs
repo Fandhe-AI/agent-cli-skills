@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
-  chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, cpSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -443,4 +443,29 @@ test('mapLimit は同時実行数を上限以下に保ち、入力順で返す',
   }
   assert.deepEqual(await done, [0, 10, 20, 30, 40])
   assert.equal(max, 2)
+})
+
+// 上限の値だけを小さくした写しの CLI を実行する。
+function runLimited(box, limit) {
+  const copy = join(box.dir, `scripts-${limit}`)
+  cpSync(SCRIPTS, copy, { recursive: true })
+  const file = join(copy, 'lib', 'limits.mjs')
+  const source = readFileSync(file, 'utf8')
+  const replaced = source.replace(/measureEntries: [\d_]+/, `measureEntries: ${limit}`)
+  assert.notEqual(replaced, source, 'measureEntries が無い')
+  writeFileSync(file, replaced)
+  return spawnSync(process.execPath, [join(copy, 'measure-questions.mjs')],
+    { env: { PATH: process.env.PATH, HOME: box.home }, encoding: 'utf8', cwd: box.dir })
+}
+
+test('集計で持つ件数がファイルをまたいで上限を超えたら、切らずに固定の文で失敗する', (t) => {
+  const box = sandbox(t)
+  // 持つのは質問文 2 件・回答 1 件と回答のキー 2 件・本文 1 件・通常のツール結果 1 件。
+  log(box.root, 'proj/a.jsonl', [ask('q1', ['一', '二']), answer('q1', ['一', '二']), say('どうか。')])
+  log(box.root, 'proj/b.jsonl', [user([{ type: 'tool_result', tool_use_id: 'other', content: 'ok' }])])
+  const fits = output(runLimited(box, 7))
+  assert.deepEqual([fits.questions.total, fits.questions.answered, fits.textQuestions.count], [2, 2, 1])
+  const over = runLimited(box, 6)
+  assert.deepEqual([over.status, over.stdout], [3, ''])
+  assert.equal(over.stderr, 'エラー: 集計で持つ件数が上限を超えた。--root で読むログを減らす\n')
 })

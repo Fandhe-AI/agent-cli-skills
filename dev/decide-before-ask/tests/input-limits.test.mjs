@@ -54,6 +54,7 @@ test('上限の定数は、実在する数十 MB のログを読める大きさ�
   const MiB = 1024 * 1024
   assert.ok(LIMITS.lineBytes >= 64 * MiB && LIMITS.zstdBytes >= 512 * MiB)
   assert.ok(LIMITS.storeBytes >= 64 * MiB && LIMITS.memoryBytes >= MiB)
+  assert.ok(LIMITS.measureEntries >= 1_000_000)
 })
 
 test('長すぎる行は本文を持たずに長さだけを返し、続きの行は読める', async () => {
