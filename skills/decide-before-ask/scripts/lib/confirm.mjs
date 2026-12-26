@@ -1,0 +1,132 @@
+// 候補の一覧・有効化・見送りの判定。読み書きをしない純粋関数で、現在時刻は引数で受ける。
+// - 候補の行は id 以外が未検証なので、すべての値を疑う
+// 規則: ../../references/record-format.md
+import { ALWAYS_ASK_CATEGORIES, DECIDABLE_CATEGORIES, isScope, isTime, parseRecords } from './decision-records.mjs'
+
+/** 指定した候補を扱えない。文には --ids の位置と理由だけを入れる。 */
+export class RejectedError extends Error {}
+
+const REASONS = {
+  'always-ask': '必ず聞く類型',
+  category: '類型が決まっていない',
+  decision: '決定の文が無い',
+  scope: '範囲が決まっていない（--scope で指定する）',
+  'session-only': 'セッション限り（--expires が要る）',
+  expired: '期限が切れている',
+  invalid: '記録にできない値がある',
+}
+
+// 候補の 12 キーから記録の 8 キーだけを組み立てる。
+const toRecord = (candidate, { scope, expires }) => ({
+  id: candidate.id,
+  category: candidate.category,
+  decision: candidate.decision,
+  scope: scope ?? candidate.scope,
+  source: candidate.source,
+  decidedAt: candidate.decidedAt,
+  expiresAt: expires ?? candidate.expiresAt,
+  status: 'active',
+})
+
+const isRecord = (record) => {
+  try {
+    parseRecords(Buffer.from(`${JSON.stringify(record)}\n`))
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 候補を有効にできない理由の配列。空なら有効にできる。一覧の表示と apply の拒否で共用する。 */
+export function blockers(candidate, { scope, expires, now }) {
+  const record = toRecord(candidate, { scope, expires })
+  const reasons = []
+  if (ALWAYS_ASK_CATEGORIES.includes(record.category)) reasons.push('always-ask')
+  else if (!DECIDABLE_CATEGORIES.includes(record.category)) reasons.push('category')
+  if (typeof record.decision !== 'string' || record.decision.trim() === '') reasons.push('decision')
+  if (!isScope(record.scope)) reasons.push('scope')
+  if (candidate.sessionOnly !== false && expires === undefined) reasons.push('session-only')
+  const { expiresAt } = record
+  if (expiresAt !== null && !(isTime(expiresAt) && now.getTime() < Date.parse(expiresAt))) reasons.push('expired')
+  if (reasons.length === 0 && !isRecord(record)) reasons.push('invalid')
+  return reasons
+}
+
+/** 類型と範囲が同じか。範囲は lookup と同じく大文字小文字を区別しない。 */
+export const sameTarget = (a, b) =>
+  a.category === b.category && String(a.scope).toLowerCase() === String(b.scope).toLowerCase()
+
+const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
+const sortKeys = (row) =>
+  [String(row.category), String(row.scope).toLowerCase(), String(row.decidedAt), row.id]
+const byOrder = (a, b) => {
+  const right = sortKeys(b)
+  return sortKeys(a).reduce((result, key, index) => result || compare(key, right[index]), 0)
+}
+
+/** 未処理の候補を類型と範囲でまとめた出力オブジェクト。 */
+export function listCandidates(rows, records, now) {
+  const taken = new Set(records.map((record) => record.id))
+  const active = records.filter((record) => record.status === 'active')
+  const pending = rows.filter((row) => row.status === 'candidate' && !taken.has(row.id)).sort(byOrder)
+  const groups = []
+  pending.forEach((row, index) => {
+    let group = groups.at(-1)
+    if (!group || !sameTarget(group, row)) {
+      const related = active
+        .filter((record) => record.category === row.category)
+        .map(({ id, scope, decision, decidedAt, expiresAt }) => ({ id, scope, decision, decidedAt, expiresAt }))
+      group = { category: row.category, scope: row.scope, records: related, candidates: [] }
+      groups.push(group)
+    }
+    const { id, decision, withheld, source, decidedAt, expiresAt, sessionOnly } = row
+    group.candidates.push({
+      number: index + 1, id, decision, withheld, source, decidedAt, expiresAt, sessionOnly,
+      blockers: blockers(row, { now }),
+      conflictsWith: active.filter((r) => sameTarget(r, row) && r.decision !== decision).map((r) => r.id),
+    })
+  })
+  const hidden = {
+    applied: rows.filter((row) => taken.has(row.id)).length,
+    rejected: rows.filter((row) => row.status === 'rejected' && !taken.has(row.id)).length,
+  }
+  return { result: 'list', groups, hidden }
+}
+
+const refuse = (index, reason) => new RejectedError(`--ids の ${index + 1} 番目: ${reason}`)
+
+// ids の順に、未処理の候補の位置を返す。
+function pendingIndexes(rows, records, ids) {
+  const taken = new Set(records.map((record) => record.id))
+  return ids.map((id, index) => {
+    const at = rows.findIndex((row) => row.id === id)
+    if (at === -1) throw refuse(index, '候補に無い')
+    if (taken.has(id)) throw refuse(index, '有効化済み')
+    if (rows[at].status === 'rejected') throw refuse(index, '見送り済み')
+    if (rows[at].status !== 'candidate') throw refuse(index, '未処理の候補でない')
+    return at
+  })
+}
+
+/** 指定した候補を有効にした後の記録を返す。1 件でも不適なら RejectedError で、何も返さない。
+ * - 戻り値: records は書き込む全体、superseded は置き換えた記録の id */
+export function applyCandidates(rows, records, ids, { scope, expires, now }) {
+  const added = []
+  pendingIndexes(rows, records, ids).forEach((at, index) => {
+    const reasons = blockers(rows[at], { scope, expires, now })
+    if (reasons.length > 0) throw refuse(index, reasons.map((reason) => REASONS[reason]).join('・'))
+    const record = toRecord(rows[at], { scope, expires })
+    if (added.some((other) => sameTarget(other, record))) throw refuse(index, '類型と範囲が同じ候補を同時に指定している')
+    added.push(record)
+  })
+  const superseded = []
+  const kept = records.map((record) => {
+    if (record.status !== 'active' || !added.some((other) => sameTarget(other, record))) return record
+    superseded.push(record.id)
+    return { ...record, status: 'superseded' }
+  })
+  return { records: [...kept, ...added], superseded }
+}
+
+/** 見送りにする候補の行の位置を返す。類型を問わず、未処理の候補だけを受け付ける。 */
+export const rejectCandidates = pendingIndexes

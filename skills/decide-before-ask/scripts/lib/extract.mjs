@@ -137,6 +137,6 @@ export async function extract({ roots, home, limit = Infinity, mask }) {
     }
   }
 
-  saveStore(home, store, added, positions)
+  saveStore(home, added, positions)
   return { files, candidates: counts, unknown }
 }
