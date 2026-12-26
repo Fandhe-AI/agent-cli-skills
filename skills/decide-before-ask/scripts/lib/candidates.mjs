@@ -1,0 +1,192 @@
+// 回答と memory から候補を組み立てる純粋関数。ファイルもプロセスも触らない。
+// - 質問文・選択肢の説明・自由記述・memory の本文は、判定にだけ使い、戻り値に含めない
+// 候補の形式と判定の規則: ../../references/extract-decisions.md
+import { createHash } from 'node:crypto'
+import { ALWAYS_ASK_CATEGORIES, DECIDABLE_CATEGORIES, isTime } from './decision-records.mjs'
+
+const MAX_TEXT = 200
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
+
+const KEYWORDS = {
+  secrets: /秘密情報|シークレット|認証情報|トークン|API ?キー|API ?key|secret|credential|token/i,
+  cost: /費用|料金|課金|コスト|有料|予算|billing|pricing|\bcost/i,
+  legal: /法務|ライセンス|著作権|利用規約|license|\blegal/i,
+  visibility: /公開範囲|非公開|公開に|公開する|公開リポ|visibility|\bpublic\b|\bprivate\b/i,
+  'safety-gate': /安全ゲート|安全上の確認|safety.?gate/i,
+  'unprotected-merge':
+    /(?:保護[のが]?(?:ない|無い|なし)|未保護|unprotected).{0,30}(?:マージ|merge)|(?:マージ|merge).{0,30}(?:保護[のが]?(?:ない|無い|なし)|未保護|unprotected)/i,
+  merge: /マージ|\bmerge/i,
+  delete: /削除|消去|\bdelete|\bremove/i,
+  archive: /アーカイブ|\barchive/i,
+  bypass: /バイパス|迂回|bypass/i,
+  'ruleset-change': /ruleset|ルールセット|branch protection|ブランチ保護/i,
+  'review-loop': /(?:レビュー|指摘)の?(?:指摘)?の?(?:ループ|連鎖)|review.?loop/i,
+  'out-of-scope-finding': /スコープ外|out.of.scope/i,
+}
+const SESSION_ONLY =
+  /今回|このセッション|この会話|この ?PR|一度だけ|一回だけ|離席中|this session|this conversation|just once|only this time/i
+
+/** 文から類型を 1 つ選ぶ。決められなければ null。 */
+export function classify(text) {
+  const always = ALWAYS_ASK_CATEGORIES.find((name) => KEYWORDS[name].test(text))
+  if (always) return always
+  let matched = DECIDABLE_CATEGORIES.filter((name) => KEYWORDS[name]?.test(text))
+  if (matched.includes('unprotected-merge')) matched = matched.filter((name) => name !== 'merge')
+  return matched.length === 1 ? matched[0] : null
+}
+
+export const isSessionOnly = (text) => SESSION_ONLY.test(text)
+
+/** 制御文字と書式文字を除き、空白を 1 つに畳む。 */
+export function cleanText(value) {
+  return value.replace(/(?!\s)\p{Cf}|\uFEFF/gu, '').replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').replace(/ {2,}/g, ' ').trim()
+}
+
+// 切る前にマスクする（先に切ると秘密情報が途中で切れ、検出を抜ける）。
+function sanitize(value, mask) {
+  const result = mask(cleanText(value))
+  return result.secret ? result : { secret: false, text: Array.from(result.text).slice(0, MAX_TEXT).join('') }
+}
+
+const digest = (prefix, parts) => `${prefix}-${createHash('sha256').update(parts.join('\0')).digest('hex').slice(0, 24)}`
+const safeId = (value, mask) => (typeof value === 'string' && SAFE_ID.test(value) && !mask(value).secret ? value : null)
+// ログ側の名前は、切らずにマスクだけを通す。
+const safeName = (value, mask) => mask(cleanText(value)).text
+
+function candidate({ id, category, header, decision, withheld, scope, source, decidedAt, sessionOnly, evidence }) {
+  return {
+    id, category, header, decision, withheld, scope, source, decidedAt,
+    expiresAt: sessionOnly ? decidedAt : null,
+    status: 'candidate', sessionOnly, evidence,
+  }
+}
+
+/** 回答を label の列に分ける。分け方がちょうど 1 通り（同じ label は 1 回まで）でなければ null。 */
+export function matchLabels(answer, labels, multiSelect) {
+  const known = [...new Set(labels.filter((label) => label !== ''))]
+  if (!multiSelect) return known.includes(answer) ? [answer] : null
+  const memo = new Map()
+  // position 以降の分け方を最大 2 通りまで返す。
+  const split = (position) => {
+    if (memo.has(position)) return memo.get(position)
+    const found = []
+    for (const label of known) {
+      if (found.length > 1 || !answer.startsWith(label, position)) continue
+      const end = position + label.length
+      if (end === answer.length) found.push([label])
+      else if (answer.startsWith(', ', end)) found.push(...split(end + 2).map((rest) => [label, ...rest]))
+    }
+    memo.set(position, found.slice(0, 2))
+    return memo.get(position)
+  }
+  const ways = split(0)
+  return ways.length === 1 && new Set(ways[0]).size === ways[0].length ? ways[0] : null
+}
+
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+const text = (value) => (typeof value === 'string' ? value : '')
+
+/** 質問ツールの結果 1 行から候補を作る。
+ * - 引数: result は readEvents の answer イベントの result。scope は解決済みの値
+ * - 戻り値: candidates と、読めなかった理由の列 unknown。回答の無い質問は候補にしない */
+export function questionCandidates({ toolUseId, result, scope, project, line, mask }) {
+  const { questions, values, sessionId, timestamp } = result
+  if (!Array.isArray(questions) || !isObject(values)) return { candidates: [], unknown: ['answer'] }
+  if (!isTime(timestamp)) return { candidates: [], unknown: ['timestamp'] }
+  const candidates = []
+  const unknown = []
+  questions.forEach((question, index) => {
+    if (typeof question?.question !== 'string' || !Array.isArray(question.options)) return unknown.push('question')
+    if (!Object.hasOwn(values, question.question)) return
+    const answer = values[question.question]
+    if (typeof answer !== 'string') return unknown.push('answer')
+
+    const options = question.options.filter((option) => typeof option?.label === 'string')
+    const labels = matchLabels(answer, options.map((option) => option.label), question.multiSelect === true)
+    const chosen = options.filter((option) => labels?.includes(option.label))
+    const header = text(question.header)
+    const judged = cleanText(
+      [header, question.question, answer, ...chosen.map((option) => text(option.description))].join(' '),
+    )
+
+    const maskedHeader = sanitize(header, mask)
+    const joined = labels && sanitize(header === '' ? labels.join(', ') : `${header}: ${labels.join(', ')}`, mask)
+    const hidden = maskedHeader.secret || Boolean(joined?.secret)
+    const withheld = hidden ? 'secret' : labels ? null : 'freeform'
+    candidates.push(candidate({
+      id: digest('q', [toolUseId, index]),
+      category: classify(judged),
+      header: hidden ? null : maskedHeader.text || null,
+      decision: withheld ? null : joined.text || null,
+      withheld,
+      scope,
+      source: 'question-answer',
+      decidedAt: timestamp,
+      sessionOnly: isSessionOnly(judged),
+      evidence: { project: safeName(project, mask), sessionId: safeId(sessionId, mask), file: null, line },
+    }))
+  })
+  return { candidates, unknown }
+}
+
+// 値が 1 行で完結する形だけを読む。ブロックスカラーや継続行は推測しない。
+function scalar(raw, next) {
+  if (/^\s+\S/.test(next ?? '')) return null
+  const value = raw.trim()
+  if (value.startsWith('"')) {
+    try {
+      const parsed = JSON.parse(value)
+      return typeof parsed === 'string' ? parsed : null
+    } catch {
+      return null
+    }
+  }
+  if (value.startsWith("'")) {
+    const match = /^'((?:[^']|'')*)'$/.exec(value)
+    return match ? match[1].replaceAll("''", "'") : null
+  }
+  if (/^[|>[{&*!]/.test(value)) return null
+  return value.split(/\s#/)[0].trim()
+}
+
+/** memory の frontmatter から description と metadata.modified を読む。
+ * - 戻り値: `{ description, modified }`。読めなければ `{ unknown: 'frontmatter' | 'description' }` */
+export function parseMemory(source) {
+  const lines = source.replace(/^\uFEFF/, '').split(/\r?\n/)
+  const end = lines.indexOf('---', 1)
+  if (lines[0] !== '---' || end === -1) return { unknown: 'frontmatter' }
+  let description = null
+  let modified = null
+  let parent = null
+  for (let index = 1; index < end; index++) {
+    const match = /^(\s*)([A-Za-z_][\w-]*):(.*)$/.exec(lines[index])
+    if (!match) continue
+    const [, indent, key, raw] = match
+    const next = index + 1 < end ? lines[index + 1] : undefined
+    if (indent === '') parent = key
+    if (indent === '' && key === 'description') description = scalar(raw, next)
+    if (indent !== '' && parent === 'metadata' && key === 'modified') modified = scalar(raw, next)
+  }
+  if (!description) return { unknown: 'description' }
+  return { description, modified: isTime(modified) ? modified : null }
+}
+
+/** memory 1 件から候補を作る。
+ * - 引数: modifiedAt は metadata.modified が無いときの日時（mtime） */
+export function memoryCandidate({ project, name, description, modifiedAt, scope, mask }) {
+  const judged = cleanText(description)
+  const result = sanitize(description, mask)
+  const decision = result.secret ? null : result.text || null
+  return candidate({
+    id: digest('m', [project, name, decision ?? '']),
+    category: classify(judged),
+    header: null,
+    decision,
+    withheld: result.secret ? 'secret' : null,
+    scope,
+    source: 'memory',
+    decidedAt: modifiedAt,
+    sessionOnly: isSessionOnly(judged),
+    evidence: { project: safeName(project, mask), sessionId: null, file: safeName(name, mask), line: null },
+  })
+}

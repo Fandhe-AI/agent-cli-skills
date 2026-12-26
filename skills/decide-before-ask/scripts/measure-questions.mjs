@@ -4,11 +4,9 @@
 // - 標準出力: 集計だけの JSON 1 行。質問・回答・本文・パス・例外文は出さない
 // - 終了コード: 0 成功 / 2 引数の誤り / 3 root の読み取り失敗・想定外の失敗
 // 数え方と出力の詳細: ../references/measure-questions.md
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { UsageError, isTime } from './lib/decision-records.mjs'
-import { listLogFiles, mapLimit, preferOrigin, readEvents } from './lib/log-sources.mjs'
+import { defaultRoots, listLogFiles, mapLimit, preferOrigin, readEvents } from './lib/log-sources.mjs'
 
 const USAGE = '使い方: measure-questions.mjs [--root <dir>]... [--since <日時>] [--until <日時>]'
 const CONCURRENCY = 4
@@ -34,7 +32,7 @@ function readArgs(argv) {
   const since = readTime(values.since)
   const until = readTime(values.until)
   if (since && until && Date.parse(since) >= Date.parse(until)) throw new UsageError('--since は --until より前を指定する')
-  return { roots: values.root ?? [join(homedir(), '.claude', 'projects')], since, until }
+  return { roots: values.root ?? defaultRoots(), since, until }
 }
 
 const endsWithQuestion = (text) => {
