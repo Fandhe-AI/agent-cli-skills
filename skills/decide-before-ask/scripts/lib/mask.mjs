@@ -32,9 +32,6 @@ const SECRET_PATTERNS = [
   // HTTP の認証ヘッダ。ヘッダ名が無い Bearer は、数字を含む長い値だけ。
   /authorization["'`]?\s{0,20}[:=]\s{0,20}["'`]?(?:bearer|basic|token)\s{1,20}[A-Za-z0-9._~+/=-]{8,200}/i,
   /\bbearer\s{1,20}(?=[A-Za-z._~+/=-]{0,200}[0-9])[A-Za-z0-9._~+/=-]{16,200}/i,
-  // 一般則: 接頭辞 + 区切り + 大文字・小文字・数字がすべて混ざる英数字 20 文字以上。
-  // 本体に区切りを含めないので、kebab-case の名前やブランチ名には当たらない。
-  /(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]{0,31}[_.-](?=[A-Za-z0-9]{0,200}?[A-Z])(?=[A-Za-z0-9]{0,200}?[a-z])(?=[A-Za-z0-9]{0,200}?[0-9])[A-Za-z0-9]{20}/,
   // 代入形（鍵名 + 区切り + 値）。鍵名は `SECRET_KEY` のような後ろの語を許し、区切りは全角も含める。
   /(?:password|passwd|secret|api[_-]?key|[a-z_]{0,40}token|access[_-]?key|private[_-]?key)(?:[_-][a-z0-9]{1,20}){0,4}["'`]?\s{0,20}[:=：＝]\s{0,20}\S{8}/i,
   // コマンドの引数（`--password 値`）。`--password-stdin` のような後ろに語が続く形は値を持たない。
@@ -45,13 +42,20 @@ const SECRET_PATTERNS = [
   /(?:パスワード|パスフレーズ|トークン|シークレット|秘密鍵|暗証番号|API ?キー|認証キー|password|token|secret)\s{0,20}(?:は|が)\s{0,20}["'`「]?(?=[!-~]{0,200}?[0-9!@#$%^&+=])[!-~]{6}/i,
 ]
 
+// 一般則: 接頭辞 + 区切り + 大文字・小文字・数字がすべて混ざる英数字 20 文字以上。
+// 本体に区切りを含めないので、kebab-case の名前やブランチ名には当たらない。
+const GENERIC_PATTERN =
+  /(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]{0,31}[_.-](?=[A-Za-z0-9]{0,200}?[A-Z])(?=[A-Za-z0-9]{0,200}?[a-z])(?=[A-Za-z0-9]{0,200}?[0-9])[A-Za-z0-9]{20}/
+
 const EMAIL = /[A-Za-z0-9._%+-]{1,256}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}/g
 export const EMAIL_MARK = '[メールアドレス]'
 
 /** 文を検査する。
+ * - 引数: generic が false なら一般則だけを外す（形の決まった識別子用。他の検査は外さない）
  * - 戻り値: 秘密情報があれば `{ secret: true, text: null }`。無ければメールアドレスを置き換えた text */
-export function mask(value) {
-  if (SECRET_PATTERNS.some((pattern) => pattern.test(value))) return { secret: true, text: null }
+export function mask(value, { generic = true } = {}) {
+  const patterns = generic ? [...SECRET_PATTERNS, GENERIC_PATTERN] : SECRET_PATTERNS
+  if (patterns.some((pattern) => pattern.test(value))) return { secret: true, text: null }
   return { secret: false, text: value.replace(EMAIL, EMAIL_MARK) }
 }
 

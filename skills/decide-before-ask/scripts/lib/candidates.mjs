@@ -104,9 +104,10 @@ function excerpt(value, mask) {
 
 const digest = (prefix, parts) => `${prefix}-${createHash('sha256').update(parts.join('\0')).digest('hex').slice(0, 24)}`
 const safeId = (value, mask) => (typeof value === 'string' && SAFE_ID.test(value) && !mask(value).secret ? value : null)
-// OpenCode の sessionId は英大文字・小文字・数字が混ざるため、mask の一般則より先に形で認める。
-export const safeSessionId = (value, mask) =>
-  (typeof value === 'string' && /^ses_[A-Za-z0-9]{1,60}$/.test(value) ? value : safeId(value, mask))
+// OpenCode の sessionId は英大文字・小文字・数字が混ざるので、この形だけは mask の一般則を外す。
+export const safeSessionId = (value, mask) => (typeof value === 'string' && /^ses_[A-Za-z0-9]{1,60}$/.test(value)
+  ? (mask(value, { generic: false }).secret ? null : value)
+  : safeId(value, mask))
 // ログ側の名前は、切らずにマスクだけを通す。
 const safeName = (value, mask) => mask(cleanText(value)).text
 

@@ -358,3 +358,23 @@ test('revoke は指定した active の記録を参照から外す', (t) => {
   const saved = read(box, 'records.jsonl').trimEnd().split('\n').map((line) => JSON.parse(line))
   assert.deepEqual(saved.map((r) => r.status), ['superseded', 'superseded', 'active'])
 })
+
+// ses_ の後ろは英数字だけなので、その形に収まる既知形式の偽値を使う。
+const SESSION_SECRETS = [['AK', 'IA', 'ABCD'.repeat(4)], ['AS', 'IA', 'ABCD'.repeat(4)], ['AI', 'za', 'a1B2'.repeat(9).slice(0, 35)]]
+  .map((parts) => ['ses_', ...parts].join(''))
+
+test('ses_ 形式の sessionId も一般則以外の検査を通す', (t) => {
+  const normal = `ses_${MIXED}`
+  const made = (sessionId) => ask({}, { result: { sessionId } }).evidence.sessionId
+  for (const sample of SESSION_SECRETS) assert.equal(made(sample), null, sample.slice(0, 8))
+  assert.equal(made(normal), normal)
+
+  const box = sandbox(t)
+  const stored = [...SESSION_SECRETS, normal]
+  put(box, 'candidates.jsonl', stored.map((sessionId, i) =>
+    row(`q-${i}`, { evidence: { project: null, sessionId, file: null, line: null } })))
+  const { text, groups } = list(box)
+  for (const sample of SESSION_SECRETS) assert.ok(!text.includes(sample), sample.slice(0, 8))
+  const shown = new Map(groups[0].candidates.map((c) => [c.id, c.evidence.sessionId]))
+  assert.deepEqual(stored.map((_, i) => shown.get(`q-${i}`)), [null, null, null, normal])
+})
