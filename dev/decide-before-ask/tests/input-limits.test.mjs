@@ -2,9 +2,10 @@
 // データはすべて架空。置き場とログはテストごとの一時ディレクトリにする。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as zlib from 'node:zlib'
 
@@ -15,7 +16,7 @@ const { LIMITS, OversizeError } = await load('limits')
 const { readEvents, readLines, firstCwd } = await load('log-sources')
 const { readCodexEvents } = await load('codex-logs')
 const { loadCandidates, loadStore, saveRecords, saveStore, StoreError } = await load('candidate-store')
-const { loadRecords, RecordError } = await load('decision-records')
+const { loadRecords, RecordError, selectDecision } = await load('decision-records')
 const { loadSqlite, readOpencodeDb } = await load('opencode-db')
 const { extract } = await load('extract')
 const { mask } = await load('mask')
@@ -53,6 +54,7 @@ test('上限の定数は、実在する数十 MB のログを読める大きさ�
   const MiB = 1024 * 1024
   assert.ok(LIMITS.lineBytes >= 64 * MiB && LIMITS.zstdBytes >= 512 * MiB)
   assert.ok(LIMITS.storeBytes >= 64 * MiB && LIMITS.memoryBytes >= MiB)
+  assert.ok(LIMITS.measureEntries >= 1_000_000)
 })
 
 test('長すぎる行は本文を持たずに長さだけを返し、続きの行は読める', async () => {
@@ -201,3 +203,116 @@ test('OpenCode の DB は、大きすぎる値を読まずに数え、件数と�
     })
     assert.deepEqual([summary.files.read, summary.files.unreadable, summary.unknown.oversize], [0, 1, 1])
   })
+
+test('同じ範囲の記録が大量にあっても 1 件を選べる', () => {
+  const records = Array.from({ length: 500_000 }, (_, i) => record(`r-${i}`))
+  records.push({ ...record('r-latest'), decidedAt: '2000-07-01T00:00:00.000Z' })
+  const found = selectDecision(records, { category: 'merge', repo: 'sample/sample', now: new Date(AT) })
+  assert.deepEqual([found.result, found.id], ['found', 'r-latest'])
+})
+
+test('1 行に大量の質問があるログも、理由を件数に数えて読み切る', async (t) => {
+  const box = sandbox(t)
+  const line = answered('t1')
+  line.toolUseResult = { questions: Array(300_000).fill(0), answers: {} }
+  writeFileSync(join(box.root, 'proj', 'a.jsonl'), jsonl([line]))
+  const summary = await extract({ roots: [box.root], home: box.store, mask })
+  assert.deepEqual([summary.files.read, summary.files.unreadable, summary.unknown.question], [1, 0, 300_000])
+})
+
+const counting = () => {
+  const counter = { calls: 0 }
+  counter.mask = (...args) => {
+    counter.calls++
+    return mask(...args)
+  }
+  return counter
+}
+
+test('抽出は候補が置き場の上限を超えた時点で止まり、以後を読まず何も書かない', async (t) => {
+  const box = sandbox(t)
+  const questions = Array.from({ length: 1000 }, (_, i) => ({ question: `架空の質問 ${i}`, options: [{ label: '進める' }] }))
+  const line = answered('t1')
+  line.toolUseResult = { questions, answers: Object.fromEntries(questions.map((q) => [q.question, '進める'])) }
+  writeFileSync(join(box.root, 'proj', 'a.jsonl'), jsonl([line]))
+  const codexRoot = join(box.dir, 'codex')
+  mkdirSync(join(codexRoot, 'sessions'), { recursive: true })
+  writeFileSync(join(codexRoot, 'sessions', 'rollout-a.jsonl.zst'), 'x')
+  let opened = false
+  const createDecompress = () => {
+    opened = true
+    return new PassThrough()
+  }
+  const baseline = counting()
+  await extract({ roots: [], home: join(box.dir, 'baseline'), mask: baseline.mask })
+  const counter = counting()
+  await assert.rejects(
+    extract({
+      roots: [box.root], codexRoots: [codexRoot], home: box.store, mask: counter.mask, createDecompress,
+      limits: { storeBytes: 2000 },
+    }),
+    { name: 'Error', message: 'candidates.jsonl が大きさの上限を超える' },
+  )
+  assert.equal(opened, false)
+  // 上限は数件分なので、残りの質問は処理しない。
+  assert.ok(counter.calls - baseline.calls < 100, `mask の呼び出しが多い: ${counter.calls}`)
+  assert.equal(existsSync(join(box.store, 'candidates.jsonl')), false)
+  assert.equal(existsSync(join(box.store, 'state.json')), false)
+})
+
+test('置き場の上限の判定は、既存の候補と区切りの改行も数える', async (t) => {
+  const box = sandbox(t)
+  writeFileSync(join(box.root, 'proj', 'a.jsonl'), jsonl([answered('t1')]))
+  const codexRoot = join(box.dir, 'codex')
+  mkdirSync(join(codexRoot, 'sessions'), { recursive: true })
+  writeFileSync(join(codexRoot, 'sessions', 'rollout-a.jsonl.zst'), 'x')
+  const candidates = join(box.store, 'candidates.jsonl')
+  await extract({ roots: [box.root], home: box.store, mask })
+  const rowBytes = statSync(candidates).size
+  // 末尾に改行の無い既存の候補。state.json が同じ上限に収まる大きさにする。
+  const existing = JSON.stringify({ ...candidateRow('q-old'), pad: 'x'.repeat(5000) })
+  let opened = false
+  const run = (storeBytes, roots = [box.root]) => {
+    writeFileSync(candidates, existing)
+    rmSync(join(box.store, 'state.json'), { force: true })
+    opened = false
+    const createDecompress = () => {
+      opened = true
+      return new PassThrough()
+    }
+    return extract({ roots, codexRoots: [codexRoot], home: box.store, mask, createDecompress, limits: { storeBytes } })
+  }
+  const exact = Buffer.byteLength(existing) + 1 + rowBytes
+  await assert.rejects(run(exact - 1), StoreError)
+  assert.equal(opened, false)
+  assert.equal(readFileSync(candidates, 'utf8'), existing)
+  assert.equal(existsSync(join(box.store, 'state.json')), false)
+  assert.equal((await run(exact)).candidates.added, 1)
+  assert.equal(statSync(candidates).size, exact)
+  // 足す行が無ければ区切りも書かないため、既存が上限ちょうどでも失敗しない。
+  assert.equal((await run(Buffer.byteLength(existing), [])).candidates.added, 0)
+})
+
+test('重複した候補は、置き場の上限の判定に数えない', async (t) => {
+  const box = sandbox(t)
+  for (const name of ['a', 'b', 'c']) writeFileSync(join(box.root, 'proj', `${name}.jsonl`), jsonl([answered('t1')]))
+  await extract({ roots: [box.root], home: box.store, mask })
+  const storeBytes = statSync(join(box.store, 'candidates.jsonl')).size
+  rmSync(join(box.store, 'candidates.jsonl'))
+  rmSync(join(box.store, 'state.json'))
+  // state.json も同じ上限を受けるため、候補 1 件と位置の記録が入る大きさにする。
+  const summary = await extract({ roots: [box.root], home: box.store, mask, limits: { storeBytes: storeBytes + 500 } })
+  assert.deepEqual([summary.candidates.added, summary.candidates.duplicate], [1, 2])
+})
+
+test('読み切れなかったファイルの候補は、他のファイルの同じ回答を重複にしない', async (t) => {
+  const box = sandbox(t)
+  const codexRoot = join(box.dir, 'codex')
+  mkdirSync(join(codexRoot, 'sessions'), { recursive: true })
+  writeFileSync(join(codexRoot, 'sessions', 'rollout-a.jsonl'), jsonl([...codexRows('c1'), longTurn]))
+  writeFileSync(join(codexRoot, 'sessions', 'rollout-b.jsonl'), jsonl(codexRows('c1')))
+  const summary = await extract({
+    roots: [], codexRoots: [codexRoot], home: box.store, mask, limits: { lineBytes: 1000 },
+  })
+  assert.deepEqual([summary.files.read, summary.candidates.added, summary.candidates.duplicate], [1, 1, 0])
+})
