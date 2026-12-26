@@ -15,7 +15,7 @@ const { LIMITS, OversizeError } = await load('limits')
 const { readEvents, readLines, firstCwd } = await load('log-sources')
 const { readCodexEvents } = await load('codex-logs')
 const { loadCandidates, loadStore, saveRecords, saveStore, StoreError } = await load('candidate-store')
-const { loadRecords, RecordError } = await load('decision-records')
+const { loadRecords, RecordError, selectDecision } = await load('decision-records')
 const { loadSqlite, readOpencodeDb } = await load('opencode-db')
 const { extract } = await load('extract')
 const { mask } = await load('mask')
@@ -201,3 +201,19 @@ test('OpenCode の DB は、大きすぎる値を読まずに数え、件数と�
     })
     assert.deepEqual([summary.files.read, summary.files.unreadable, summary.unknown.oversize], [0, 1, 1])
   })
+
+test('同じ範囲の記録が大量にあっても 1 件を選べる', () => {
+  const records = Array.from({ length: 500_000 }, (_, i) => record(`r-${i}`))
+  records.push({ ...record('r-latest'), decidedAt: '2000-07-01T00:00:00.000Z' })
+  const found = selectDecision(records, { category: 'merge', repo: 'sample/sample', now: new Date(AT) })
+  assert.deepEqual([found.result, found.id], ['found', 'r-latest'])
+})
+
+test('1 行に大量の質問があるログも、理由を件数に数えて読み切る', async (t) => {
+  const box = sandbox(t)
+  const line = answered('t1')
+  line.toolUseResult = { questions: Array(300_000).fill(0), answers: {} }
+  writeFileSync(join(box.root, 'proj', 'a.jsonl'), jsonl([line]))
+  const summary = await extract({ roots: [box.root], home: box.store, mask })
+  assert.deepEqual([summary.files.read, summary.files.unreadable, summary.unknown.question], [1, 0, 300_000])
+})

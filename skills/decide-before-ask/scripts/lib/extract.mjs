@@ -51,8 +51,9 @@ async function readLog({ path }, cursor, { resolve, mask, caps }) {
     if (event.type !== 'answer' || !event.result || event.answers === null) continue
     const { id: toolUseId, result, line } = event
     const made = questionCandidates({ toolUseId, result, scope: resolve(result.cwd), project, line, mask })
-    candidates.push(...made.candidates)
-    unknown.push(...made.unknown)
+    // 件数は入力しだいなので、引数へ展開しない。
+    for (const row of made.candidates) candidates.push(row)
+    for (const reason of made.unknown) unknown.push(reason)
   }
   return { candidates, unknown }
 }
@@ -69,8 +70,9 @@ async function readCodexLog({ path }, { resolve, mask, createDecompress, caps })
     const { id: toolUseId, result, line } = event
     const scope = resolve(result.cwd)
     const made = questionCandidates({ toolUseId, result, scope, project: null, line, mask })
-    candidates.push(...made.candidates)
-    unknown.push(...made.unknown)
+    // 件数は入力しだいなので、引数へ展開しない。
+    for (const row of made.candidates) candidates.push(row)
+    for (const reason of made.unknown) unknown.push(reason)
   }
   if (!asked) unknown.push('noQuestion')
   return { candidates, unknown }
@@ -91,8 +93,9 @@ function readDatabase({ path }, { sqlite, resolve, mask, caps }) {
     const { id: toolUseId, result } = event
     const scope = resolve(result.cwd)
     const made = questionCandidates({ toolUseId, result, scope, project: null, line: null, mask })
-    candidates.push(...made.candidates)
-    unknown.push(...made.unknown)
+    // 件数は入力しだいなので、引数へ展開しない。
+    for (const row of made.candidates) candidates.push(row)
+    for (const reason of made.unknown) unknown.push(reason)
   }
   return { candidates, unknown }
 }
