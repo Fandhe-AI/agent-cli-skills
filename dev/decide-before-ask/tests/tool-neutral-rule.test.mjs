@@ -81,3 +81,10 @@ test('レビュー観点 H は、安全上の確認と計画承認を判断記�
   assert.equal(rows.length, 1, '観点 H の行が 1 つでない')
   assertIncludes(rows[0], ['判断記録と判断軸', '安全上の確認と計画承認は不可'])
 })
+
+// 自動で読み込まれるスキルの model 指定は、そのターンの残りの主のモデルを切り替えてしまう。
+test('SKILL.md の frontmatter は model を指定しない', () => {
+  const source = readFileSync(new URL('../../../skills/decide-before-ask/SKILL.md', import.meta.url), 'utf8')
+  const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(source)[1]
+  assert.doesNotMatch(frontmatter, /^model\s*:/m)
+})

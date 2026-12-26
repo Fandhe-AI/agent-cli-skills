@@ -37,6 +37,8 @@ tools: [Bash, Read, Write]     # 明示する場合は最小権限で必要な�
 | 判定・生成・レビュー・複数ファイル読解 | `sonnet` |
 | 複雑な計画立案・アーキテクチャ設計 | `opus` |
 
+例外: 会話の途中で自動で読み込まれ、判断を主のモデルに任せるスキルには `model` を書かない（指定はそのターンの残りのモデルを切り替える）。
+
 reference 型スキルの `reference/`・`references/` の書式は `./reference-template.md`。SKILL.md の公式仕様の一次情報は `.agents/skills/anthropic-claude-code-extend/references/`。
 
 ### sandbox 節の定型文
