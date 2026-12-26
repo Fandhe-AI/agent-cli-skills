@@ -17,7 +17,7 @@ export const LIMITS = Object.freeze({
   dbValueBytes: 64 * MiB,
   dbRows: 200_000,
   dbBytes: 512 * MiB,
-  // 計測が全ログにわたって持つ件数（質問文・回答と回答のキー・本文末尾の message）。数年分のログでも届かない大きさ。
+  // 計測が全ログにわたって持つ件数（質問文・回答と回答のキー・本文末尾の message）。1 ファイル数百件の実測で、数千ファイル分。
   measureEntries: 5_000_000,
 })
 
