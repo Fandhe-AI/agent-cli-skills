@@ -155,3 +155,11 @@ test('見送りの報告は、類型が無ければ「類型なし」と書く',
   const report = sectionLines(readSkill(), '報告の書式')
   assert.ok(report.some((line) => line.startsWith('判断: 類型なし → 見送った（')))
 })
+
+test('注意事項は、操作を伴う判断と操作の無い見送りで確認を省ける条件を分ける', () => {
+  const line = sectionLines(readSkill(), '注意事項').find((item) => item.startsWith('- 判断軸と記録で確認を省ける'))
+  assert.ok(line, '確認を省ける範囲の箇条が無い')
+  assert.match(line, /操作を伴う判断では「手順」の Step 2・3 の条件を満たした事項だけ/)
+  assert.match(line, /操作の無い見送りでは Step 1 の条件を満たした事項だけ/)
+  assert.match(line, /安全ゲート・計画承認・対象リポジトリの規約が、判断軸と記録より常に優先する/)
+})
