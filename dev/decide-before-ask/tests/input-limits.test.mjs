@@ -1,0 +1,203 @@
+// decide-before-ask が読む入力の大きさの上限の回帰テスト。上限は引数で小さくし、巨大なファイルは作らない。
+// データはすべて架空。置き場とログはテストごとの一時ディレクトリにする。
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import * as zlib from 'node:zlib'
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+const SCRIPTS = join(ROOT, 'skills', 'decide-before-ask', 'scripts')
+const load = (name) => import(pathToFileURL(join(SCRIPTS, 'lib', `${name}.mjs`)).href)
+const { LIMITS, OversizeError } = await load('limits')
+const { readEvents, readLines, firstCwd } = await load('log-sources')
+const { readCodexEvents } = await load('codex-logs')
+const { loadCandidates, loadStore, saveRecords, saveStore, StoreError } = await load('candidate-store')
+const { loadRecords, RecordError } = await load('decision-records')
+const { loadSqlite, readOpencodeDb } = await load('opencode-db')
+const { extract } = await load('extract')
+const { mask } = await load('mask')
+
+const AT = '2000-06-01T00:00:00.000Z'
+const sqlite = loadSqlite()
+
+function sandbox(t) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'limits-')))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const root = join(dir, 'projects')
+  const store = join(dir, 'decisions')
+  mkdirSync(join(root, 'proj', 'memory'), { recursive: true })
+  mkdirSync(store, { mode: 0o700 })
+  return { dir, root, store }
+}
+
+const collect = async (events) => {
+  const all = []
+  for await (const event of events) all.push(event)
+  return all
+}
+const jsonl = (rows) => rows.map((row) => `${typeof row === 'string' ? row : JSON.stringify(row)}\n`).join('')
+
+const answered = (id, extra = {}) => {
+  const q = { question: '架空の質問', header: 'h', options: [{ label: '進める' }] }
+  return {
+    type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id }] },
+    toolUseResult: { questions: [q], answers: { [q.question]: '進める' } }, sessionId: 's', timestamp: AT, ...extra,
+  }
+}
+const LONG = JSON.stringify({ type: 'user', message: { content: 'あ'.repeat(2000) } })
+
+test('上限の定数は、実在する数十 MB のログを読める大きさにする', () => {
+  const MiB = 1024 * 1024
+  assert.ok(LIMITS.lineBytes >= 64 * MiB && LIMITS.zstdBytes >= 512 * MiB)
+  assert.ok(LIMITS.storeBytes >= 64 * MiB && LIMITS.memoryBytes >= MiB)
+})
+
+test('長すぎる行は本文を持たずに長さだけを返し、続きの行は読める', async () => {
+  const chunks = ['ab\n123', '456', '789\ncd\nxxxxxxx'].map((part) => Buffer.from(part))
+  assert.deepEqual(await collect(readLines(chunks, { maxLineBytes: 5 })), [
+    { text: 'ab', bytes: 3, terminated: true },
+    { text: null, bytes: 10, terminated: true, oversize: true },
+    { text: 'cd', bytes: 3, terminated: true },
+    { text: null, bytes: 7, terminated: false, oversize: true },
+  ])
+  await assert.rejects(collect(readLines(chunks, { maxTotalBytes: 10 })), OversizeError)
+})
+
+test('Claude Code のログの長すぎる行は unknown にし、位置を進めて続きを読む', async (t) => {
+  const box = sandbox(t)
+  const path = join(box.root, 'proj', 'a.jsonl')
+  writeFileSync(path, jsonl([LONG, answered('t1')]))
+  const cursor = { offset: 0, line: 0 }
+  const events = await collect(readEvents(path, cursor, { maxLineBytes: 1000 }))
+  assert.deepEqual(events.map((e) => [e.type, e.reason ?? e.id, e.line]), [['unknown', 'oversize', 1], ['answer', 't1', 2]])
+  assert.deepEqual(cursor, { offset: readFileSync(path).length, line: 2 })
+  // 改行の無い末尾でも黙って捨てない。位置は進めない。
+  writeFileSync(path, LONG)
+  const tail = { offset: 0, line: 0 }
+  assert.deepEqual((await collect(readEvents(path, tail, { maxLineBytes: 1000 }))).map((e) => e.reason), ['oversize'])
+  assert.deepEqual(tail, { offset: 0, line: 0 })
+  writeFileSync(path, jsonl([LONG, { cwd: '/架空' }]))
+  assert.equal(await firstCwd(path, { maxLineBytes: 1000 }), '/架空')
+})
+
+const codexRows = (id) => {
+  const questions = [{ id: 'a', question: '架空の質問', header: 'h', options: [{ label: '進める' }] }]
+  return [
+    { type: 'session_meta', payload: { id: 's' } },
+    { type: 'response_item', payload: { type: 'function_call', name: 'request_user_input', call_id: id, arguments: JSON.stringify({ questions }) } },
+    { type: 'response_item', timestamp: AT, payload: { type: 'function_call_output', call_id: id, output: JSON.stringify({ answers: { a: { answers: ['進める'] } } }) } },
+  ]
+}
+const longTurn = { type: 'turn_context', payload: { cwd: `/${'a'.repeat(2000)}` } }
+
+test('Codex のログは、長すぎる行が 1 つでもあればファイル全体を失敗にする', async (t) => {
+  const box = sandbox(t)
+  const path = join(box.dir, 'rollout-a.jsonl')
+  // 作業場所の行を飛ばすと、別のリポジトリの範囲が付き得る。
+  writeFileSync(path, jsonl([longTurn, ...codexRows('c1')]))
+  await assert.rejects(collect(readCodexEvents(path, { maxLineBytes: 1000 })), OversizeError)
+  // 素の jsonl は読みながら処理するので、総量の上限を掛けない。
+  writeFileSync(path, jsonl(codexRows('c1')))
+  assert.equal((await collect(readCodexEvents(path, { maxTotalBytes: 10 }))).length, 2)
+})
+
+test('圧縮ログは展開後の総量が上限を超えたら失敗にする', { skip: !zlib.zstdCompressSync && 'zstd が無い' }, async (t) => {
+  const box = sandbox(t)
+  const path = join(box.dir, 'rollout-a.jsonl.zst')
+  writeFileSync(path, zlib.zstdCompressSync(Buffer.from(jsonl(codexRows('c1')))))
+  await assert.rejects(collect(readCodexEvents(path, { maxTotalBytes: 100 })), OversizeError)
+  assert.equal((await collect(readCodexEvents(path))).length, 2)
+})
+
+const candidateRow = (id) => ({ id, status: 'candidate' })
+const record = (id) => ({
+  id, category: 'merge', decision: '架空の決定', scope: 'global', source: 'memory', decidedAt: AT,
+  expiresAt: null, status: 'active',
+})
+
+test('置き場のファイルが上限を超えたら、記録なしにせず失敗にする', (t) => {
+  const box = sandbox(t)
+  writeFileSync(join(box.store, 'records.jsonl'), jsonl([record('r-1')]))
+  assert.throws(() => loadRecords(box.store, { maxBytes: 10 }), RecordError)
+  rmSync(join(box.store, 'records.jsonl'))
+  writeFileSync(join(box.store, 'candidates.jsonl'), jsonl([candidateRow('q-1')]))
+  assert.throws(() => loadCandidates(box.store, { maxBytes: 10 }), StoreError)
+  assert.throws(() => loadStore(box.store, { maxBytes: 10 }), StoreError)
+  rmSync(join(box.store, 'candidates.jsonl'))
+  writeFileSync(join(box.store, 'state.json'), '{"version":1,"files":{}}\n')
+  assert.throws(() => loadStore(box.store, { maxBytes: 10 }), StoreError)
+})
+
+test('書いた後に上限を超える内容は書かない', (t) => {
+  const box = sandbox(t)
+  assert.throws(() => saveRecords(box.store, [record('r-1')], { maxBytes: 10 }), StoreError)
+  assert.equal(existsSync(join(box.store, 'records.jsonl')), false)
+  assert.throws(() => saveStore(box.store, [candidateRow('q-1')], new Map(), { maxBytes: 10 }), StoreError)
+  assert.equal(existsSync(join(box.store, 'candidates.jsonl')), false)
+  assert.equal(existsSync(join(box.store, 'state.json')), false)
+  assert.equal(existsSync(join(box.store, '.lock')), false)
+})
+
+test('抽出は上限を超えた行とファイルを件数に数え、残りを続ける', async (t) => {
+  const box = sandbox(t)
+  writeFileSync(join(box.root, 'proj', 'a.jsonl'), jsonl([LONG, answered('t1')]))
+  writeFileSync(join(box.root, 'proj', 'memory', 'big.md'), `---\ndescription: 架空の大きい方針\n---\n${'x'.repeat(2000)}\n`)
+  writeFileSync(join(box.root, 'proj', 'memory', 'small.md'), '---\ndescription: 架空の方針\n---\n')
+  const codexRoot = join(box.dir, 'codex')
+  mkdirSync(join(codexRoot, 'sessions'), { recursive: true })
+  writeFileSync(join(codexRoot, 'sessions', 'rollout-a.jsonl'), jsonl([longTurn, ...codexRows('c1')]))
+  const options = {
+    roots: [box.root], codexRoots: [codexRoot], home: box.store, mask, limits: { lineBytes: 1000, memoryBytes: 1000 },
+  }
+  const first = await extract(options)
+  assert.deepEqual([first.files.read, first.files.unreadable, first.unknown.oversize], [2, 2, 3])
+  assert.equal(first.candidates.added, 2)
+  // 読めなかったファイルは位置を記録せず、次回も数える。
+  const second = await extract(options)
+  assert.deepEqual([second.files.skipped, second.files.unreadable, second.unknown.oversize], [2, 2, 2])
+})
+
+test('抽出は置き場が上限を超えると何も書かずに失敗する', async (t) => {
+  const box = sandbox(t)
+  writeFileSync(join(box.root, 'proj', 'a.jsonl'), jsonl([answered('t1')]))
+  const options = { roots: [box.root], home: box.store, mask, limits: { storeBytes: 10 } }
+  await assert.rejects(extract(options), StoreError)
+  assert.equal(existsSync(join(box.store, 'candidates.jsonl')), false)
+})
+
+test('OpenCode の DB は、大きすぎる値を読まずに数え、件数と総量の超過は失敗にする',
+  { skip: !sqlite && 'この Node では node:sqlite を使えない' }, async (t) => {
+    const box = sandbox(t)
+    const path = join(box.dir, 'opencode.db')
+    const db = new sqlite.DatabaseSync(path)
+    db.exec(`
+      CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT, time_created INTEGER);
+      CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, data TEXT);
+    `)
+    const part = (id) => ({
+      type: 'tool', id, name: 'question', time: { created: 1, completed: 2 },
+      state: {
+        status: 'completed', input: { questions: [{ question: '架空の質問', options: [{ label: '進める' }] }] },
+        metadata: { answers: [['進める']] },
+      },
+    })
+    db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?)').run('ses_1', `/${'d'.repeat(600)}`, 1)
+    const insert = db.prepare("INSERT INTO session_message VALUES (?, 'ses_1', 'assistant', ?, ?)")
+    insert.run('m1', 1, JSON.stringify({ content: [part('p1')] }))
+    insert.run('m2', 2, JSON.stringify({ content: [{ type: 'text', text: 'x'.repeat(2000) }] }))
+    db.close()
+    const events = readOpencodeDb(path, { sqlite, maxValueBytes: 500 })
+    assert.deepEqual(events.map((e) => [e.type, e.reason ?? null]), [['answer', null], ['unknown', 'oversize']])
+    // 大きすぎる作業場所は持たない。
+    assert.equal(events[0].result.cwd, null)
+    assert.throws(() => readOpencodeDb(path, { sqlite, maxValueBytes: 500, maxRows: 1 }), OversizeError)
+    assert.throws(() => readOpencodeDb(path, { sqlite, maxBytes: 100 }), OversizeError)
+
+    const summary = await extract({
+      roots: [], opencodeDbs: [path], home: box.store, mask, limits: { dbValueBytes: 500, dbRows: 1 },
+    })
+    assert.deepEqual([summary.files.read, summary.files.unreadable, summary.unknown.oversize], [0, 1, 1])
+  })

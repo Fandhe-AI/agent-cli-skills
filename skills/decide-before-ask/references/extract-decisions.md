@@ -72,15 +72,32 @@ node "${SCRIPT}"
 |------|------|
 | `files` | `read` / `skipped`（前回から変化なし）/ `remaining`（上限で残った）/ `unreadable` |
 | `candidates` | `added` / `duplicate` と、追加分のうち `sessionOnly` / `withheld` / `unknownScope` / `uncategorized` |
-| `unknown` | 解釈できなかった数。`json` / `shape` / `question` / `answer` / `timestamp` / `frontmatter` / `description` / `noQuestion`（質問ツールの呼び出しが無かった Codex のログのファイル数）/ `asyncQuestion`（回答との対応が残らない Codex の非同期の質問の呼び出し数）/ `compressed`（この Node では展開できない `.zst` のファイル数）/ `sqlite`（この Node で `node:sqlite` が使えないか DB を URL で開けない（22.15.0 / 23.10.0 より前）か URL のクエリが SQLite へ渡らず飛ばした OpenCode の DB の数）/ `schema`（必要な表・列が無い OpenCode の DB の数） |
+| `unknown` | 解釈できなかった数。`json` / `shape` / `question` / `answer` / `timestamp` / `frontmatter` / `description` / `noQuestion`（質問ツールの呼び出しが無かった Codex のログのファイル数）/ `asyncQuestion`（回答との対応が残らない Codex の非同期の質問の呼び出し数）/ `compressed`（この Node では展開できない `.zst` のファイル数）/ `sqlite`（この Node で `node:sqlite` が使えないか DB を URL で開けない（22.15.0 / 23.10.0 より前）か URL のクエリが SQLite へ渡らず飛ばした OpenCode の DB の数）/ `schema`（必要な表・列が無い OpenCode の DB の数）/ `oversize`（「入力の大きさの上限」を超えた行・ファイル・DB の値の数） |
 
 | 終了コード | 状況 |
 |-----------|------|
 | 0 | 成功 |
 | 2 | 引数・環境変数の誤り（`--codex-root`・`--opencode-db` の空文字を含む） |
-| 3 | `git` を実行できない、置き場のファイルの破損・通常ファイル以外、マスクの自己テストの失敗、root を読めない、ロックを取れない、`--codex-root` にログのディレクトリが無い、Codex のホームを確認できない、`--opencode-db` が無いか通常ファイルでない、OpenCode の DB を確認できない、その他の失敗 |
+| 3 | `git` を実行できない、置き場のファイルの破損・通常ファイル以外・大きさの上限超え（書いた後に超える場合を含む）、マスクの自己テストの失敗、root を読めない、ロックを取れない、`--codex-root` にログのディレクトリが無い、Codex のホームを確認できない、`--opencode-db` が無いか通常ファイルでない、OpenCode の DB を確認できない、その他の失敗 |
 
-終了コード 3 のうち、`git` を実行できない場合、置き場の破損、自己テストの失敗、ロックを取れない場合では何も書かない。
+終了コード 3 のうち、`git` を実行できない場合、置き場の破損と上限超え、自己テストの失敗、ロックを取れない場合では何も書かない。
+
+## 入力の大きさの上限
+
+正本は `scripts/lib/limits.mjs`。読む前か読みながら止め、超えた入力は「読めなかった」として扱う。`MiB` は 1,048,576 バイト。
+
+| 対象 | 上限 | 超えたとき |
+|------|------|-----------|
+| Claude Code のログの 1 行 | 64 MiB | その行だけを `unknown.oversize` に数え、続きを読む。位置は進む（改行の無い末尾は進めない） |
+| Codex のログの 1 行 | 64 MiB | ファイル全体を読まない（作業場所の行が欠けると、別のリポジトリの範囲が付き得る） |
+| `.zst` の展開後の総量 | 1 GiB | ファイル全体を読まない |
+| memory 1 件 | 1 MiB | そのファイルを読まない |
+| OpenCode の DB の 1 つの値（`data`・`directory`） | 64 MiB | `data` はその行を `unknown.oversize` に数える。`directory` は範囲を `unknown` にする |
+| OpenCode の DB の、読む対象の行数と値の合計 | 200,000 行・512 MiB | DB 全体を読まない |
+| `records.jsonl`・`candidates.jsonl`・`state.json` の各ファイル | 64 MiB | 終了コード 3 で、何も書かない。参照と確認も終了コード 3（記録なしにはしない） |
+
+- ファイル全体を読まなかった場合は、`files.unreadable` と `unknown.oversize` の両方に数え、`state.json` に位置を記録せず、`--limit-files` の枠も使わない
+- 置き場のファイルは、書いた後に上限を超える内容も書かない。`candidates.jsonl` が上限に達したら、他の処理が動いていないことを利用者が確かめ、不要な行を利用者が消す（消した候補は、元のログが変われば再び追加され得る）
 
 ## 候補の形式
 

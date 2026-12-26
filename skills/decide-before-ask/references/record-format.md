@@ -49,6 +49,7 @@
 - 壊れた行が 1 つでもあれば全体を失敗にする（黙って飛ばさない）
 - UTF-8 でないバイト列、BOM、空行は失敗にする（末尾の改行 1 つは許す。空のファイルは記録 0 件）
 - `records.jsonl` が通常ファイルでない、またはリンク先が無い場合は失敗にする
+- `records.jsonl` が 64 MiB を超える場合は失敗にする（上限の一覧は `extract-decisions.md` の「入力の大きさの上限」）
 - エラーは標準エラーに行番号・キー名・理由の種類だけを出し、記録の値と置き場のパスは出さない
 
 ## 参照の規則
@@ -69,7 +70,7 @@
 | 矛盾 | `result: "conflict"` と `category`・`scope`・`ids` | 0 |
 | 必ず聞く類型 | `result: "always-ask"` と `category`（記録は読まない） | 0 |
 | 引数・環境変数の誤り | なし | 2 |
-| 記録の破損・読み取り失敗・該当する記録の決定に秘密情報を検出・想定外の失敗 | なし | 3 |
+| 記録の破損・読み取り失敗・`records.jsonl` が 64 MiB を超える・該当する記録の決定に秘密情報を検出・想定外の失敗 | なし | 3 |
 
 呼び出し側の扱い:
 
@@ -215,7 +216,7 @@ node "${SCRIPT}" list
 | `reject` | `result: "rejected"` と `ids` | 0 |
 | `revoke` | `result: "revoked"` と `ids` | 0 |
 | 引数・環境変数の誤り | なし | 2 |
-| 候補の拒否・ロック・置き場の破損・書き込み失敗 | なし | 3 |
+| 候補の拒否・ロック・置き場の破損・置き場のファイルが 64 MiB を超える（書いた後に超える場合を含む）・書き込み失敗 | なし | 3 |
 
 `groups[]` は `category`・`scope`・`records`（同じ類型の `active` すべて。範囲の異なるものを含む）・`candidates` を持つ。`candidates[]` は `number`（一覧全体の通し番号）・`id`・`decision`・`withheld`・`source`・`decidedAt`・`expiresAt`・`sessionOnly`・`blockers`（有効にできない理由）・`conflictsWith`（範囲も同じで `decision` が違う記録の `id`）を持つ。`hasNote`（旧版の行は `null`）・`note`（マスク済み）・`noteWithheld`・`descriptions`（選んだ選択肢の「label: 説明」の配列。マスク済みで、1 件 500 文字を超える分は省いて `…` を付ける。欄の無い旧版の行は `null`）・`descriptionsWithheld` も持つ。`noteWithheld`・`descriptionsWithheld` は、秘密情報を含むため出さないとき `secret`、他は `null`。確認の文脈として `question`（マスク済みの質問文）・`questionNote`・`evidence`（`sessionId` と `line`。無ければ `null`）も持つ。`questionNote` は `質問文なし（古い形式）`（欄の無い旧版の回答の候補）・`秘密情報を含むため出さない`・`null` のどれか。
 

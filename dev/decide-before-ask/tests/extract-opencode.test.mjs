@@ -29,7 +29,7 @@ const AT = new Date(AT_MS).toISOString()
 const FAKE_MAIL = ['someone', '@', 'example.invalid'].join('')
 const NONE = {
   json: 0, shape: 0, question: 0, answer: 0, timestamp: 0, frontmatter: 0, description: 0,
-  noQuestion: 0, asyncQuestion: 0, compressed: 0, sqlite: 0, schema: 0,
+  noQuestion: 0, asyncQuestion: 0, compressed: 0, sqlite: 0, schema: 0, oversize: 0,
 }
 
 const gitEnv = (home) => ({ PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: '1' })
