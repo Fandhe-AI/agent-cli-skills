@@ -1,13 +1,17 @@
-// Claude Code のセッションログ（JSONL）の列挙・読み取り・イベント化と、並列数の上限。
+// Claude Code のセッションログ（JSONL）と memory の列挙・読み取り・イベント化と、並列数の上限。
 // import に副作用は無い。読み取りだけを行う。
 // 読むログの形式とイベントの意味: ../../references/measure-questions.md
 import { createReadStream } from 'node:fs'
 import { readdir, realpath, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { isTime } from './decision-records.mjs'
 
 const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 const AUTOMATIC_TEXT = ['<task-notification', '<local-command', '<command-name', '<bash-', '<system-reminder']
+
+/** `--root` を渡さないときのログの置き場。 */
+export const defaultRoots = () => [join(homedir(), '.claude', 'projects')]
 
 /** 各 root の直下のディレクトリにある `*.jsonl` を列挙する。
  * - 戻り値: files は実体パスの昇順（dev と ino が同じものは 1 つ）。unreadable は開けない対象の数
@@ -64,20 +68,67 @@ export async function listLogFiles(roots) {
   return { files: files.sort(), unreadable }
 }
 
-// readline は U+2028 / U+2029 でも行を切り JSON を壊すため、バイト 0x0A だけで分ける。
-async function* readLines(file) {
-  let parts = []
-  for await (const chunk of createReadStream(file)) {
-    let start = 0
-    for (let end = chunk.indexOf(0x0a); end !== -1; end = chunk.indexOf(0x0a, start)) {
-      parts.push(chunk.subarray(start, end))
-      yield Buffer.concat(parts).toString('utf8')
-      parts = []
-      start = end + 1
+/** 各 root の `<project>/memory/*.md`（MEMORY.md を除く）を列挙する。
+ * - 戻り値: files は実体パス順の `{ path, project, dir, name }`（dir は project のディレクトリ）。unreadable は開けない対象の数
+ * - エラー: root 自体を読めなければ例外 */
+export async function listMemoryFiles(roots) {
+  const seen = new Set()
+  const files = []
+  let unreadable = 0
+  const realRoots = new Set()
+  for (const root of roots) realRoots.add(await realpath(root))
+
+  for (const root of realRoots) {
+    for (const project of await readdir(root)) {
+      const dir = join(root, project)
+      const memory = join(dir, 'memory')
+      let names
+      try {
+        names = await readdir(memory)
+      } catch (error) {
+        // memory の無い project と、project でない直下のファイルは対象外。
+        if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') unreadable++
+        continue
+      }
+      for (const name of names.filter((n) => n.endsWith('.md') && n !== 'MEMORY.md')) {
+        try {
+          const path = await realpath(join(memory, name))
+          const info = await stat(path, { bigint: true })
+          if (!info.isFile()) {
+            unreadable++
+            continue
+          }
+          const key = `${info.dev}:${info.ino}`
+          if (!seen.has(key)) files.push({ path, project, dir, name })
+          seen.add(key)
+        } catch {
+          unreadable++
+        }
+      }
     }
-    if (start < chunk.length) parts.push(chunk.subarray(start))
   }
-  if (parts.length > 0) yield Buffer.concat(parts).toString('utf8')
+  return { files: files.sort((a, b) => (a.path < b.path ? -1 : 1)), unreadable }
+}
+
+// readline は U+2028 / U+2029 でも行を切り JSON を壊すため、バイト 0x0A だけで分ける。
+// bytes は改行を含む長さ。terminated が false なのは、改行で終わらない末尾の行だけ。
+async function* readLines(file, start = 0) {
+  let parts = []
+  const line = (terminated) => {
+    const buffer = Buffer.concat(parts)
+    parts = []
+    return { text: buffer.toString('utf8'), bytes: buffer.length + (terminated ? 1 : 0), terminated }
+  }
+  for await (const chunk of createReadStream(file, { start })) {
+    let from = 0
+    for (let end = chunk.indexOf(0x0a); end !== -1; end = chunk.indexOf(0x0a, from)) {
+      parts.push(chunk.subarray(from, end))
+      yield line(true)
+      from = end + 1
+    }
+    if (from < chunk.length) parts.push(chunk.subarray(from))
+  }
+  if (parts.length > 0) yield line(false)
 }
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -137,16 +188,29 @@ function assistantEvents(line, state) {
   return events
 }
 
+// 結果の行が持つ質問と回答。候補の抽出が使う。値の検査は呼び出し側が行う。
+const resultDetail = (line) => ({
+  questions: line.toolUseResult.questions,
+  values: line.toolUseResult.answers,
+  annotations: line.toolUseResult.annotations,
+  cwd: line.cwd,
+  sessionId: line.sessionId,
+  timestamp: line.timestamp,
+})
+
 function userEvents(line, state) {
   const { content } = line.message
   const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content.filter(isObject)
-  const events = blocks
-    .filter((b) => b.type === 'tool_result' && typeof b.tool_use_id === 'string')
+  const results = blocks.filter((b) => b.type === 'tool_result' && typeof b.tool_use_id === 'string')
+  // toolUseResult は行に 1 つなので、結果のブロックが 1 つのときだけ対応づける。
+  const detail = results.length === 1 && line.toolUseResult?.questions !== undefined ? resultDetail(line) : undefined
+  const events = results
     .map((b) => {
       const answers = line.toolUseResult?.answers
       if (b.is_error === true) return { type: 'answer', id: b.tool_use_id, answers: null }
       // 質問への結果かは全ファイルを統合するまで分からないため、形の不正は undefined で渡す。
-      return { type: 'answer', id: b.tool_use_id, answers: isObject(answers) ? Object.keys(answers) : undefined }
+      const keys = isObject(answers) ? Object.keys(answers) : undefined
+      return { type: 'answer', id: b.tool_use_id, answers: keys, ...(detail && { result: detail }) }
     })
 
   const texts = blocks.filter((b) => b.type === 'text' && typeof b.text === 'string').map((b) => b.text)
@@ -184,11 +248,31 @@ function lineEvents(raw, state) {
   return line.type === 'user' ? userEvents(line, state) : assistantEvents(line, state)
 }
 
-/** 1 ファイルを 1 行ずつ読み、question / answer / finalText / unknown のイベントを出す。
- * - エラー: 読み取りに失敗したら例外（呼び出し側は途中の結果を捨てる） */
-export async function* readEvents(file) {
+/** 1 ファイルを 1 行ずつ読み、question / answer / finalText / unknown のイベントを出す。line は行番号。
+ * - cursor: `{ offset, line }`（読み終えた位置）。渡すとその続きを読み、改行で終わった行だけを扱って cursor を進める
+ * - エラー: 読み取りに失敗したら例外（呼び出し側は途中の結果と cursor を捨てる） */
+export async function* readEvents(file, cursor) {
   const state = { launched: false, name: null, humanSpoke: false }
-  for await (const raw of readLines(file)) yield* lineEvents(raw, state)
+  let number = cursor?.line ?? 0
+  for await (const { text, bytes, terminated } of readLines(file, cursor?.offset ?? 0)) {
+    if (cursor && !terminated) return
+    number++
+    for (const event of lineEvents(text, state)) yield { ...event, line: number }
+    if (cursor) Object.assign(cursor, { offset: cursor.offset + bytes, line: number })
+  }
+}
+
+/** ログの先頭から読み、最初に現れる `cwd` を返す。無ければ null。 */
+export async function firstCwd(file) {
+  for await (const { text } of readLines(file)) {
+    try {
+      const { cwd } = JSON.parse(text)
+      if (typeof cwd === 'string' && cwd !== '') return cwd
+    } catch {
+      // 壊れた行と null の行は飛ばす。
+    }
+  }
+  return null
 }
 
 /** 同時実行数を limit 以下に保って fn を適用し、結果を入力順で返す。 */
