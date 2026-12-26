@@ -49,7 +49,7 @@ docs/rules/                           -- rule 名ごとの詳細（rules を予�
     skill-vendoring-layout.md         -- downstream のスキル配置方針（symlink / 実ディレクトリ混在を許容）
     github-actions.md                 -- GitHub Actions のキャッシュ方針
     tool-neutral-skills.md            -- 6 ツール中立のスキル本文規約
-    context-budget.md                 -- context を増やさない予算規約（SKILL.md・CLAUDE.md・rules・MEMORY のサイズ）
+    context-budget.md                 -- context を増やさない予算規約
     worktree.md                       -- worktree 運用規約。worktree を作成・削除・棚卸しする前に必ず読む（`paths:` 付き。置き場は `_/worktrees/`、操作は `manage-worktrees`）
   skills/                             -- skills/ へのシンボリックリンク（一部実ディレクトリ）
     create-skill/                     -- リポジトリ管理スキル（実ディレクトリ、sample/ に SKILL 雛形）
@@ -80,7 +80,7 @@ main の役割は **対話・計画・委譲・報告** に徹する。token を
 
 サブエージェントは `.claude/agents/<category>/<name>.md`（`research/`・`quality/` は読み取り専用、`author/` は作成・編集）。一覧と model は `ls .claude/agents/*/` と各 frontmatter を参照。
 
-ルールは `.claude/rules/*.md`（一覧は各ファイルの冒頭の `description`）。`paths:` を持つルールは該当パスの作業でだけロードされ（`tool-neutral-skills.md` は `skills/*/SKILL.md` と `skills/*/references/**` など、`skill-authoring.md` は `skills/*/SKILL.md` など）、`delegation.md`・`security.md`・`verification.md`・`debugging.md`・`conventional-commits.md`・`japanese-style.md`・`context-budget.md`（context の予算と消費を最小にする原則。SKILL.md 30 KB・CLAUDE.md 20 KB 等。詳細は `docs/context-budget.md`）は常時ロードされる。
+ルールは `.claude/rules/*.md`（一覧は各ファイルの冒頭の `description`）。`paths:` を持つルールは該当パスの作業でだけロードされ（`tool-neutral-skills.md` は `skills/*/SKILL.md` と `skills/*/references/**` など、`skill-authoring.md` は `skills/*/SKILL.md` など）、`delegation.md`・`security.md`・`verification.md`・`debugging.md`・`conventional-commits.md`・`japanese-style.md`・`context-budget.md` は常時ロードされる。
 
 `ruleset-policy.md` は `paths:` 付きだが、ruleset を変更する作業は（`gh api` だけの作業でも）変更の前に**必ず読む**（`setup-repo-guards` の実行、一括適用、required check 名の変更に伴う PUT を含む）。`paths:` に当たらない作業（他リポの ruleset 操作など）では自動では読まれない。`strict` は必ず false。詳細・実測記録は `docs/rules/ruleset-policy/`。
 
@@ -137,6 +137,8 @@ create-pr, implement-issue, implement-review, implement-review-pr で OWASP Top 
 ### ユーザー承認フロー
 
 implement-issue は計画作成後にユーザー承認を必須とする。承認なしで実装を開始してはならない。
+
+質問・確認の前に `decide-before-ask` の手順で判定する（計画承認・安全上の確認・手順や規約が定める確認は省かない）。
 
 ### 日本語出力
 

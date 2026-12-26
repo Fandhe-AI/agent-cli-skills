@@ -18,6 +18,9 @@ skills/                               -- スキル本体（各ディレクトリ
   create-pr/
   create-verification-skill/
     references/                       -- template.md（配置規則・検証スキルと機能マップの雛形）・maintain.md（保守の手順）・project-{cli,server,web,library}.md（種類別の既定）・safety.md（秘密情報・隔離・破壊的操作）・third-party-notices.md（出典と MIT）
+  decide-before-ask/
+    references/                       -- criteria.md（類型別の判断軸）・record-format.md（記録の形式・参照と有効化の規則）・extract-decisions.md（候補の抽出とマスク）・measure-questions.md（質問数の数え方）
+    scripts/                          -- lookup-decision.mjs（記録を 1 件引く。読み取り専用）・extract-decisions.mjs（ログと memory から候補を作る）・confirm-decisions.mjs（候補の一覧・有効化・見送り）・measure-questions.mjs（質問数の集計。読み取り専用）。共有の処理は lib/。契約は各ファイルの冒頭と references/
   implement-issue/
   implement-issue-tree/
     references/                       -- 引数の詳細（args-reference.md は索引で、本体は主題別の args-reference/ 4 本）・opt-in テスト宣言の詳細（optin-tests.md）・base 取り込み専用ループ（base-merge.md）・cancel された run の残存 check の検知と対処（residual-check.md。residual-check-detection テストが (A) のスクリプトを抽出して実行）・API 残量ゲートと使用回数の見積り（api-rate-limit.md）・自動マージ設計（automerge-design.md は索引で、本体は主題別の automerge-design/ 10 本）・検証手順・復旧（recovery.md は索引で、本体は主題別の recovery/ 6 本）・エージェント呼び出し数の予算（agent-call-budget.md は索引で、本体は agent-call-budget/ 2 本）・レポート書式・スクリプト実行の信頼モデル（script-trust-model.md は索引で、本体は主題別の script-trust-*.md 14 本。各 30KB 以内。上の 4 つの索引も主題別ファイルは各 30KB 以内）・テストの流し方と変異テストの使い方（testing.md は索引で、本体は主題別の testing/ 3 本）・Codex 版ランナーの使い方・前提・終了コード・制約（runners.md）、SKILL.md から逐語で移した本文（skill-details.md 索引と skill-details-<主題>.md）・無人実行の契約と判断ログ（run-contract-log.md。書き込み専用で、ゲートの判定には使わない）
@@ -85,6 +88,8 @@ dev/                                  -- 開発専用（配布物 skills/ の外
     tests/                            -- node:test 回帰テスト（tree-prefetch〔GraphQL 先読みを偽 gh と lib/gql-fixtures.cjs で実行・REST との本文一致・カーソルと 20 回上限・別リポジトリ・失敗時の REST 復帰・環境のキャッシュ無視〕・新規作成・--root 両経路とも scripts/ のスクリプトを直接実行・引数検証・edit 失敗の終了コード伝播・ライブラリ契約・Step 5〜7 の呼び出しフェンスは SKILL_DIR 基準〔正規形との一致・作業ディレクトリの囮を実行しない・ユーザー領域の配置〕・プレースホルダー残りで中止・ページング・一時ファイル削除・Step 3 雛形への --root マージ・閉じた人手 issue の再開と scanbody の正本との差分〔p3〕・コードフェンス内の行を見出しと誤認しない／閉じ忘れフェンスで中止・update-issue-tree の管理マーカー区間と退避 `<details>` を壊さない／マーカー不整合・同名見出しの重複で中止・owner ラベルの判定基準（区間マーカーと基準の行・暫定判定の確認）・create-phase-issues.sh を偽 gh〔lib/fake-gh.cjs〕で実行〔GraphQL のバッチ〔リクエスト数・alias 単位の失敗と記録・応答の喪失と再実行時の照合・rate limit の待ちと上限・バッチ上限・逐語性・書き込みの間隔〔wi: 件数に比例した待ち・不正値で gh 0 回・rate limit の回数に数えない〕〕・起票と紐付けの順・sub ごとの owner・題名本文を評価しない・## 前提 と依存抽出の一致・不正な spec は gh 0 回・途中失敗の再実行・状態ファイルとの食い違い〔作成済みの子の sub 件数・milestone〕で中止・既存 Phase 親の再利用・PATH の bash と /bin/bash 3.2〕・human-blockers.sh を偽 gh で実行〔数え方・別リポジトリ・取得失敗と応答の形の崩れで止まる・環境に左右されない・Step 7 のフェンスと終了コード表・同梱フィルタとの一致〕・検証フェンスの GraphQL の一括読み取りと、失敗・errors・形の崩れ・1 ページ超での REST の全ページ読みへの戻り〔z-gql・z-fallback・API 呼び出し回数〕・owner ラベルの 3 段分割と人の作業の雛形・再開の照合と --repo の明示〔resume-guards〕・list-decision-issues.sh を偽 gh で実行〔範囲内外・子孫・ページング・停止〕・未回答の決定の切り替えの文面の契約・起票マーカーの本文 1 行目・各フェンスが自分で代入していない変数を使わない静的検査と、Step 1・2.5・3 のフェンスを別シェルで偽 gh と実行〔fence-self-contained〕）
   create-pr/
     tests/                            -- node:test 回帰テスト（SKILL.md の静的検査: git push が Step 2 のセキュリティチェックより後・gh pr create より前・前提条件に push 済みの要求が無い・force 系の push をしない・sandbox 節の git push と .git 書き込み・Step 4 の Test plan の小見出し 3 つ〔実行した確認・省いた手順と理由・未検証の範囲〕の順と、空でも「なし」と書く規則）
+  decide-before-ask/
+    tests/                            -- node:test 回帰テスト（lookup-decision・extract-decisions・extract-codex・extract-opencode・confirm-decisions・measure-questions・criteria〔類型の定数との一致〕・skill-dir-fence〔起動フェンスの正規形との一致〕・tool-neutral-rule〔規約が省ける確認を広げていないこと〕）。データはすべて架空で、置き場は一時ディレクトリ
   init-claude/
     tests/                            -- node:test 回帰テスト（version-pin・context-budget-asset〔正本の sha256 と長さの固定・update-claude の写しと正本の一致・テスト自体の一致・参照〕・worktree-template〔worktree.md の写しの一致・paths・Worktree 系 hook を入れないこと・両 references のフェンス一致。update-claude と同一〕）
   init-codex/
@@ -147,6 +152,7 @@ docs/rules/                           -- rule 名ごとの詳細（rules を予�
     skill-vendoring-layout.md         -- downstream のスキル配置方針（.claude/skills は symlink / 実ディレクトリどちらでも可・配置差を理由に構成変更しない）
     github-actions.md                 -- GitHub Actions のキャッシュ方針（保存は main だけ・ルートの lockfile だけをハッシュ）
     tool-neutral-skills.md            -- 6 ツール中立のスキル本文規約（委譲・確認・引数・sandbox 節・同梱スクリプトは読み込んだ SKILL.md の場所から実行・静的検査）
+    context-budget.md                 -- context を増やさない予算規約（SKILL.md・CLAUDE.md・rules・MEMORY のサイズ）
   skills/                             -- skills/ へのシンボリックリンク（一部実ディレクトリ）
     create-skill/                     -- リポジトリ管理スキル（実ディレクトリ、sample/ に SKILL 雛形）
     create-agent/                     -- リポジトリ管理スキル（実ディレクトリ、sample/ に Agent 雛形）
