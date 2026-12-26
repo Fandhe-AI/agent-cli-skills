@@ -1,7 +1,7 @@
 ---
 name: update-codex
 description: >
-  既存の Codex 体系（AGENTS.md 管理区間・.codex の hooks / rules / agents・スキル 11 件）を診断し承認後に追補。
+  既存の Codex 体系（AGENTS.md 管理区間・.codex の hooks / rules / agents・スキル 12 件）を診断し承認後に追補。
   「codex 体系アップデート」「.codex 充実させて」「Codex 整備して」で使用。利用者の hooks・agent は消さない。
   新規は init-codex、OpenCode は update-opencode、Claude Code は update-claude、ai-review 用 AGENTS.md は setup-repo-guards。
 model: opus
@@ -18,7 +18,7 @@ argument-hint: "<対象リポジトリのパス（省略時はカレントディ
 - `.codex/hooks.json`（自エントリだけを追加・更新し、利用者が足したエントリは順序を含めて変えない）
 - `.codex/hooks/*.sh` と `.codex/rules/agent-guard.rules`（`assets/` との差分）
 - `.codex/agents/*.toml`（無いものだけ追加候補）
-- ワークフロースキル 11 件の導入状況（`.agents/skills/`）
+- ワークフロースキル 12 件の導入状況（`.agents/skills/`）
 
 `.codex/` が無いリポジトリには（AGENTS.md の管理区間の有無に関わらず）`init-codex` を使う。OpenCode は `update-opencode`、
 Claude Code は `update-claude` の担当で、既存の `.claude/` があってもエラーにしない（併用できる）。
@@ -239,19 +239,19 @@ echo "exit=$?"
 ```bash
 cd "<target>"
 # skills CLI (vercel-labs/skills) は固定版でのみ実行する（未固定 npx はレジストリ
-# 乗っ取り時の任意コード実行経路になる）。正の定義箇所・更新手順は付録を参照。
+# 乗っ取り時の任意コード実行経路になる）。
 SKILLS_CLI_VERSION="1.5.23"   # 正の定義箇所。更新手順は付録を参照
 
 # Step 3 で承認された未導入スキル名だけを入れる（承認結果からエージェントが埋める。
 # 例: create-commit だけ承認したなら (create-commit)。全件を並べない・承認なしなら空にする）
 approved_skills=(create-commit)
-known_skills=" create-commit create-pr create-issue implement-issue implement-issue-tree implement-review implement-review-pr update-docs comment-code manage-worktrees dev-principles "
+known_skills=" create-commit create-pr create-issue implement-issue implement-issue-tree implement-review implement-review-pr update-docs comment-code manage-worktrees dev-principles decide-before-ask "
 
 skill_args=()
 for s in "${approved_skills[@]}"; do
   case "${known_skills}" in
     *" ${s} "*) ;;
-    *) echo "警告: 標準 11 スキルに無い名前のため処理しない: ${s}" >&2; continue ;;
+    *) echo "警告: 標準 12 スキルに無い名前のため処理しない: ${s}" >&2; continue ;;
   esac
   if [ -e ".agents/skills/${s}" ]; then
     echo "導入済みのためスキップ: ${s}"
@@ -270,7 +270,7 @@ else
 fi
 ```
 
-- `approved_skills` は Step 3 で承認されたスキル名だけをエージェントが埋める。配列に無いものは未導入でも追加しない。標準 11 スキルに無い名前は警告して処理しない（経路 B の同名配列も同じ）
+- `approved_skills` は Step 3 で承認されたスキル名だけをエージェントが埋める。配列に無いものは未導入でも追加しない。標準 12 スキルに無い名前は警告して処理しない（経路 B の同名配列も同じ）
 - `-a codex -a opencode` は `.agents/skills/<name>` の実体だけを作り、既存の `.claude/skills/` には触れない。
   Claude Code 側は `init-claude` / `update-claude` の担当
 - `skills-lock.json` は（エントリが既に残っていれば変わらないことがあるが）更新される場合があり、各エントリに `skillPath` があることを確認する
@@ -356,9 +356,9 @@ hook スクリプトや hooks.json を更新すると、更新した hook は再
 - Step 7 の各検証の結果（証拠として出力・終了コードを引用）。未実施のものは「未検証」と明記
 - trust が未完了であれば、hook はまだ効かないこと（rules だけが効く）と、Step 6 の操作
 - 次の点を必ず明記する。
-  - ワークフロースキル 11 件は Codex 上の動作を、後続の計画（スキルのツール中立化）が終わるまで**保証しない**
+  - ワークフロースキル 12 件は Codex 上の動作を、後続の計画（スキルのツール中立化）が終わるまで**保証しない**
   - ガードは best-effort の攻撃面削減で、**承認境界ではない**。実強制はサーバー側の branch protection と人間によるマージ
-  - 11 スキルは `-a codex -a opencode` で入れたため `.claude/skills` には出ない。Claude Code 側は `update-claude` の担当
+  - 12 スキルは `-a codex -a opencode` で入れたため `.claude/skills` には出ない。Claude Code 側は `update-claude` の担当
   - OpenCode 側の体系は `update-opencode`（AGENTS.md の管理区間は共有され 1 つのまま）
 
 ## 検証

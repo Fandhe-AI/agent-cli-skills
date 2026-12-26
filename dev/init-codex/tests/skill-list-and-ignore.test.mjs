@@ -8,8 +8,10 @@ import { fileURLToPath } from 'node:url';
 
 const skillsDir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills');
 const SKILLS = ['init-codex', 'update-codex', 'init-opencode', 'update-opencode'];
-const EXPECTED = ['create-commit', 'create-pr', 'create-issue', 'implement-issue', 'implement-issue-tree',
+const BASE = ['create-commit', 'create-pr', 'create-issue', 'implement-issue', 'implement-issue-tree',
   'implement-review', 'implement-review-pr', 'update-docs', 'comment-code', 'manage-worktrees', 'dev-principles'];
+// decide-before-ask は Codex 側だけが導入対象（OpenCode 側は未追加）。
+const expectedFor = (skill) => (skill.endsWith('-codex') ? [...BASE, 'decide-before-ask'] : BASE);
 
 const read = (...p) => readFileSync(join(skillsDir, ...p), 'utf8');
 const docs = (skill) => ['SKILL.md', ...readdirSync(join(skillsDir, skill, 'references')).map((f) => `references/${f}`)]
@@ -23,7 +25,8 @@ const section = (text, heading) => {
 };
 
 for (const skill of SKILLS) {
-  test(`${skill}: スキル一覧がすべて 11 件でそろう`, () => {
+  const expected = expectedFor(skill);
+  test(`${skill}: スキル一覧がすべて ${expected.length} 件でそろう`, () => {
     let found = 0;
     for (const [f, text] of docs(skill)) {
       const lists = [
@@ -32,9 +35,11 @@ for (const skill of SKILLS) {
       ];
       for (const l of lists) {
         found += 1;
-        assert.deepEqual(l.replace(/\\\n/g, ' ').trim().split(/\s+/), EXPECTED, `${skill}/${f}`);
+        assert.deepEqual(l.replace(/\\\n/g, ' ').trim().split(/\s+/), expected, `${skill}/${f}`);
       }
-      assert.ok(!/(?<![0-9])9 ?(件|スキル)/.test(text), `${skill}/${f} に古い件数が残る`);
+      for (const m of text.matchAll(/(?<![0-9])(9|11|12) ?(?:件|スキル)/g)) {
+        assert.equal(Number(m[1]), expected.length, `${skill}/${f} に古い件数が残る`);
+      }
     }
     assert.ok(found > 0, `${skill} に一覧が無い`);
   });

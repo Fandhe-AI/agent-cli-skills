@@ -42,11 +42,11 @@ ls .codex/agents 2>/dev/null
 - 既存の同名ファイルは**差分を示すだけで上書きしない**。利用者が望んだ場合に限り、利用者自身が反映する
 - 上記 3 つ以外の agent ファイルは利用者のものとして触れない
 
-#### 2-5. ワークフロースキル 11 件
+#### 2-5. ワークフロースキル 12 件
 
 ```bash
 for s in create-commit create-pr create-issue implement-issue implement-issue-tree \
-         implement-review implement-review-pr update-docs comment-code manage-worktrees dev-principles; do
+         implement-review implement-review-pr update-docs comment-code manage-worktrees dev-principles decide-before-ask; do
   [ -e ".agents/skills/${s}" ] && echo "導入済み: ${s}" || echo "未導入: ${s}"
 done
 cat skills-lock.json 2>/dev/null | head -20 || true
