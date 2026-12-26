@@ -1,0 +1,6 @@
+{
+  "error_over": 1024,
+  "warn_over": 400,
+  "required_keys": ["name", "description", "user-invocable"],
+  "optional_keys": ["model", "argument-hint"]
+}
