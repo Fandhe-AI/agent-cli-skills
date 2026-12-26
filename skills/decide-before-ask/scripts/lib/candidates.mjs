@@ -197,6 +197,7 @@ export function questionCandidates({ toolUseId, result, scope, project, line, ma
       [header, question.question, answer, ...chosen.map((option) => text(option.description)), note].join(' '),
     )
 
+    // 未選択の選択肢は、対象を指す表現を探すときだけ見る。「今回だけ」を選ばなかった回答を期限付きにしないため。
     const shownText = [header, question.question, answer, note,
       ...options.flatMap((option) => [option.label, text(option.description)])].join(' ')
     const maskedHeader = sanitize(header, mask)
