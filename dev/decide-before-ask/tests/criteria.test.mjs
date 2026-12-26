@@ -103,3 +103,32 @@ test('`unprotected-merge` は自動で決めない', () => {
   assert.match(labelContents(body, '自動で決める条件')[0], /^なし/)
   assert.equal(labelContents(body, '既定の決定')[0], '聞く')
 })
+
+test('類型は推奨案の操作で決め、現状を変えない推奨案は聞かずに報告へ残す', () => {
+  const lines = sectionLines(read(), '優先順位')
+  const line = lines.find((item) => item.startsWith('類型は、実行しようとしている操作'))
+  assert.ok(line, '判定対象の段落が無い')
+  assert.match(line, /推奨案の操作/)
+  assert.match(line, /選ばない選択肢の操作では決めない/)
+  assert.match(line, /現状を変えない[^。]*失われるものや期限が無いと確かめられた[^。]*聞かず[^。]*報告に残す/)
+  assert.match(line, /優先順位 1[^。]*どの類型でも聞く条件[^。]*聞く/)
+
+  const skill = readFileSync(join(ROOT, 'skills', 'decide-before-ask', 'SKILL.md'), 'utf8')
+  assert.match(skill, /類型は推奨案の操作で決める/)
+  assert.doesNotMatch(skill, /残す（推奨）/)
+})
+
+test('`review-loop` は指摘を残さず直す場合を打ち切りにせず、規約の上限に従う', () => {
+  const { body } = entries(read(), '条件を満たせば決める類型').find((entry) => entry.id === 'review-loop')
+  const ask = labelContents(body, '必ず聞く条件')[0]
+  assert.match(ask, /指摘を残したままのマージ・Issue 化・bypass・受容/)
+  assert.match(ask, /指摘を残さず[^\n]*同じ PR を直し続ける[^\n]*PR を分けて直す[^\n]*打ち切りではない[^\n]*`reversible-technical`/)
+  assert.match(ask, /対象リポジトリの規約[^\n]*修正回数の上限[^\n]*利用者への切り替え[^\n]*優先順位 1/)
+})
+
+test('セキュリティの指摘を直さずに閉じる操作は、どの類型でも聞く', () => {
+  const lines = sectionLines(read(), 'どの類型でも聞く条件')
+  const item = lines.find((line) => line.startsWith('- ') && line.includes('セキュリティ'))
+  assert.ok(item, 'セキュリティの箇条が無い')
+  assert.match(item, /alert や指摘を、直さずに受容・対象外・誤検出として閉じる/)
+})
