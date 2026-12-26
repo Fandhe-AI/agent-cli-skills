@@ -120,7 +120,10 @@ test('質問への回答と memory を candidate として書き、件数を返�
   assert.deepEqual(output(run(box)), {
     files: { read: 2, skipped: 0, remaining: 0, unreadable: 0 },
     candidates: { added: 2, duplicate: 0, sessionOnly: 0, withheld: 0, unknownScope: 0, uncategorized: 0 },
-    unknown: { json: 0, shape: 0, question: 0, answer: 0, timestamp: 0, frontmatter: 0, description: 0 },
+    unknown: {
+      json: 0, shape: 0, question: 0, answer: 0, timestamp: 0, frontmatter: 0, description: 0,
+      noQuestion: 0, asyncQuestion: 0, compressed: 0,
+    },
   })
   const [first, second] = rows(box)
   assert.match(first.id, /^q-[0-9a-f]{24}$/)
