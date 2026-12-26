@@ -35,7 +35,11 @@ export async function listLogFiles(roots) {
     return true
   }
 
-  for (const root of roots) {
+  // 別名で重ねて渡した root は、開けない対象を二重に数えないよう実体パスでまとめる。
+  const realRoots = new Set()
+  for (const root of roots) realRoots.add(await realpath(root))
+
+  for (const root of realRoots) {
     for (const project of await readdir(root)) {
       const dir = join(root, project)
       const dirInfo = await inspect(dir)

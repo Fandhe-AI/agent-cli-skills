@@ -379,6 +379,18 @@ test('壊れた symlink と通常ファイル以外は unreadable に数えて�
   assert.equal(out.questions.calls, 2)
 })
 
+test('別名の root を重ねて渡しても unreadable は増えない', (t) => {
+  const box = sandbox(t)
+  log(box.root, 'proj/a.jsonl', [ask('q1')])
+  symlinkSync(join(box.dir, 'none'), join(box.root, 'proj', 'broken.jsonl'))
+  symlinkSync(join(box.dir, 'none'), join(box.root, 'broken-project'))
+  const alias = join(box.dir, 'alias')
+  symlinkSync(box.root, alias)
+  const out = output(run(box, ['--root', box.root, '--root', alias]))
+  assert.deepEqual(out.files, { read: 1, unreadable: 2 })
+  assert.equal(out.questions.total, 1)
+})
+
 const skipAsRoot = { skip: process.getuid?.() === 0 && 'root は権限に関係なく読める' }
 
 test('開けないファイルと一覧できない project は unreadable に数えて続ける', skipAsRoot, (t) => {
