@@ -91,7 +91,7 @@
 
 ### 公開ソースで確かめたこと（実ログの例では未検証）
 
-`openai/codex` の `codex-rs`。質問ツール `request_user_input` の呼び出しと回答は、手元の実ログに例が無かった（引数の形はツール定義で確認した）。<!-- tool-neutral: allow -->
+`openai/codex` の `codex-rs`。質問ツール `request_user_input` の呼び出しと回答は、手元の実ログに例が無かった（引数の形はツール定義で確認した）。
 
 - 引数: `questions[]`（`id`・`header`・`question`・`options[].label`・`options[].description`）
 - 回答の `output`: `{"answers":{"<質問の id>":{"answers":["<label>","user_note: <メモ>"]}}}`。未選択は空配列。自由回答は `None of the above` とメモ。取り消しなどは JSON でない文

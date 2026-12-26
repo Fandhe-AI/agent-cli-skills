@@ -105,7 +105,7 @@ extract-decisions.mjs [--root <dir>]... [--codex-root <dir>]... [--limit-files <
 ## 差分処理
 
 - `state.json` はファイルごとに `ino`・`size`・`mtimeMs`・`offset`・`line` を持つ。前 3 つが同じなら読まない。キーはファイルの実体パスの SHA-256
-- Codex のログは、変化していれば毎回先頭から読む（回答の行だけでは質問と `cwd` が分からないため）。読み済みの分は `duplicate` になる。壊れた `.zst` は `files.unreadable`
+- Codex のログは、変化していれば毎回先頭から読む（回答の行だけでは質問と `cwd` が分からないため）。読み済みの分は `duplicate` になる。壊れた `.zst`（展開できない・展開結果が空・末尾が改行で終わらない）は `files.unreadable`。行の境界でちょうど切れたものは検出できない
 - 展開できない `.zst`（`node:zlib` に zstd の無い Node）は `state.json` に記録せず、`--limit-files` の枠も使わない
 - Claude Code のログは `offset` から読む。`ino` が変わるか、`size` が `offset` より小さければ先頭から読む。位置は改行で終わった行までしか進めない
 - 未読のファイルを先に読み、次に前回の処理時の `mtimeMs` が古い順に読む（`--limit-files` で分けても後ろのファイルに届く）

@@ -10,6 +10,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as zlib from 'node:zlib'
 
@@ -19,7 +20,7 @@ const CLI = join(SCRIPTS, 'extract-decisions.mjs')
 const load = (name) => import(pathToFileURL(join(SCRIPTS, 'lib', `${name}.mjs`)).href)
 const { mask, FAKE_SECRETS } = await load('mask')
 const { extract } = await load('extract')
-const { codexHome, toAnswer } = await load('codex-logs')
+const { codexHome, readCodexEvents, toAnswer } = await load('codex-logs')
 
 const AT = '2000-06-01T00:00:00.000Z'
 const FAKE_MAIL = ['someone', '@', 'example.invalid'].join('')
@@ -218,6 +219,27 @@ test('.jsonl.zst を読み、壊れた .zst は unreadable に数える', skipWi
   // 圧縮が解かれて表現が変わっても、候補は増えない。
   log(box, [meta(), ...simple('call_1')])
   assert.equal(output(run(box)).candidates.added, 0)
+})
+
+test('途中で切れた .zst と空の .zst は unreadable に数え、読了にしない', skipWithoutZstd, (t) => {
+  const box = sandbox(t)
+  const whole = zlib.zstdCompressSync(jsonl([meta(), ...simple('call_1')]))
+  write(join(box.codex, `${ROLLOUT}.zst`), whole.subarray(0, Math.floor(whole.length / 2)))
+  write(join(box.codex, 'sessions/rollout-empty.jsonl.zst'), '')
+  const out = output(run(box))
+  assert.deepEqual([out.files.read, out.files.unreadable, out.candidates.added], [0, 2, 0])
+  assert.deepEqual(out.unknown, NONE)
+  assert.deepEqual(JSON.parse(storeText(box, 'state.json')).files, {})
+})
+
+test('.zst の展開結果が改行で終わらないか空なら例外、素の .jsonl は読み飛ばす', async (t) => {
+  const box = sandbox(t)
+  const read = (path) => Array.fromAsync(readCodexEvents(path, { createDecompress: () => new PassThrough() }))
+  const whole = jsonl([meta(), ...simple('call_1')])
+  for (const [name, content] of [['cut', `${whole}{"type":`], ['empty', '']]) {
+    await assert.rejects(read(write(join(box.dir, `${name}.jsonl.zst`), content)), name)
+    await read(write(join(box.dir, `${name}.jsonl`), content))
+  }
 })
 
 test('展開できない環境では compressed に数え、state.json に記録せず上限の枠も使わない', async (t) => {

@@ -147,17 +147,24 @@ function lineEvents(raw, state) {
 /** 1 ファイルを先頭から読み、asked / answer / unknown のイベントを出す。line は行番号。
  * - 改行で終わった行だけを扱う。回答の行だけでは質問と cwd が分からないため、続きからは読まない
  * - 引数: createDecompress は `.zst` を展開するストリームの生成。`.zst` では必須
- * - エラー: 読み取りと展開に失敗したら例外（呼び出し側は途中の結果を捨てる） */
+ * - エラー: 読み取りと展開の失敗、`.zst` の空の展開結果と改行の無い末尾は例外（呼び出し側は途中の結果を捨てる） */
 export async function* readCodexEvents(path, { createDecompress = zlib.createZstdDecompress } = {}) {
   const state = { started: false, sessionId: null, cwd: null, pending: new Map() }
   // pipe() は読み取り側のエラーを伝えないので pipeline を使う。エラーは反復で投げられる。
-  const chunks = path.endsWith('.zst')
+  const compressed = path.endsWith('.zst')
+  const chunks = compressed
     ? pipeline(createReadStream(path), createDecompress(), () => {})
     : createReadStream(path)
   let number = 0
   for await (const { text, terminated } of readLines(chunks)) {
-    if (!terminated) return
+    if (!terminated) {
+      // `.zst` は追記されないので、書きかけではなく途中で切れている。
+      if (compressed) throw new Error('truncated zstd')
+      return
+    }
     number++
     for (const event of lineEvents(text, state)) yield { ...event, line: number }
   }
+  // 切れた zstd の展開はエラーにならず、何も出ないことがある。
+  if (compressed && number === 0) throw new Error('empty zstd')
 }
