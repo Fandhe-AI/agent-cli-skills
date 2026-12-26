@@ -178,11 +178,36 @@ test('--scope で範囲の分からない候補を有効にできる', (t) => {
 
 test('セッション限りは将来の期限を指定したときだけ有効にできる', (t) => {
   const box = sandbox(t)
-  seed(box, [candidate('q-1', { sessionOnly: true, expiresAt: AT })], [record('old')])
+  seed(box, [candidate('q-1', { sessionOnly: true, decidedAt: LATER, expiresAt: AT })], [record('old')])
   fails(box, 3, 'apply', '--ids', 'q-1')
   fails(box, 3, 'apply', '--ids', 'q-1', '--expires', AT)
   ok(run(box, 'apply', '--ids', 'q-1', '--expires', FUTURE))
-  assert.equal(rows(box, 'records.jsonl')[1].expiresAt, FUTURE)
+  const [old, added] = rows(box, 'records.jsonl')
+  assert.equal(old.status, 'active')
+  assert.equal(added.expiresAt, FUTURE)
+})
+
+test('期限付きの有効化は常設の記録を残し、期限後はそれが再び効く', async (t) => {
+  const { selectDecision } = await load('decision-records')
+  const box = sandbox(t)
+  seed(box, [candidate('q-1', { sessionOnly: true, decidedAt: LATER })], [
+    record('forbid'), record('wide', { scope: 'global' }),
+    record('shorter', { expiresAt: '2998-01-01T00:00:00Z' }),
+  ])
+  assert.deepEqual(ok(run(box, 'apply', '--ids', 'q-1', '--expires', FUTURE)).superseded, ['shorter'])
+  assert.equal(lookup(box, 'merge').id, 'q-1')
+  const after = selectDecision(rows(box, 'records.jsonl'), {
+    category: 'merge', repo: 'example-org/sample-app', now: new Date(FUTURE),
+  })
+  assert.equal(after.id, 'forbid')
+})
+
+test('残る記録より新しくない期限付きの候補は拒否する', (t) => {
+  for (const decidedAt of [AT, LATER]) {
+    const box = sandbox(t)
+    seed(box, [candidate('q-1')], [record('forbid', { decidedAt })])
+    assert.match(fails(box, 3, 'apply', '--ids', 'q-1', '--expires', FUTURE), /残る記録より新しくない/)
+  }
 })
 
 test('過去の期限では既存の active が置き換わらない', (t) => {

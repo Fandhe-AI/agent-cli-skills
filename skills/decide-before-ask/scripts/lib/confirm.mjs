@@ -93,6 +93,10 @@ export function listCandidates(rows, records, now) {
   return { result: 'list', groups, hidden }
 }
 
+// 期限付きの record が切れた後も残すべき記録か。期限が record より後（無期限を含む）のもの。
+const outlives = (other, record) =>
+  record.expiresAt !== null && (other.expiresAt === null || Date.parse(other.expiresAt) > Date.parse(record.expiresAt))
+
 const refuse = (index, reason) => new RejectedError(`--ids の ${index + 1} 番目: ${reason}`)
 
 // ids の順に、未処理の候補の位置を返す。
@@ -109,6 +113,7 @@ function pendingIndexes(rows, records, ids) {
 }
 
 /** 指定した候補を有効にした後の記録を返す。1 件でも不適なら RejectedError で、何も返さない。
+ * - 期限付きの記録は、自分より後まで有効な記録を置き換えない（期限後にその記録が再び効く）
  * - 戻り値: records は書き込む全体、superseded は置き換えた記録の id */
 export function applyCandidates(rows, records, ids, { scope, expires, now }) {
   const added = []
@@ -117,11 +122,16 @@ export function applyCandidates(rows, records, ids, { scope, expires, now }) {
     if (reasons.length > 0) throw refuse(index, reasons.map((reason) => REASONS[reason]).join('・'))
     const record = toRecord(rows[at], { scope, expires })
     if (added.some((other) => sameTarget(other, record))) throw refuse(index, '類型と範囲が同じ候補を同時に指定している')
+    // 残る記録より新しくないと、参照で選ばれないか矛盾になる。
+    const shadowed = records.some((other) => other.status === 'active' && sameTarget(other, record) &&
+      outlives(other, record) && Date.parse(other.decidedAt) >= Date.parse(record.decidedAt))
+    if (shadowed) throw refuse(index, '期限付きで、残る記録より新しくない')
     added.push(record)
   })
   const superseded = []
   const kept = records.map((record) => {
-    if (record.status !== 'active' || !added.some((other) => sameTarget(other, record))) return record
+    const replaced = added.some((other) => sameTarget(other, record) && !outlives(record, other))
+    if (record.status !== 'active' || !replaced) return record
     superseded.push(record.id)
     return { ...record, status: 'superseded' }
   })
