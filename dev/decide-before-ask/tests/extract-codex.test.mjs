@@ -116,7 +116,7 @@ test('sessions と archived_sessions の回答が候補になる', (t) => {
     id: null, category: 'merge', header: 'マージ', decision: 'マージ: squash でマージする', truncated: false, withheld: null,
     scope: 'repo:example-org/sample-app', source: 'question-answer', decidedAt: AT, expiresAt: null,
     status: 'candidate', sessionOnly: false,
-    evidence: { project: null, sessionId: 'session-1', file: null, line: 4 }, question: 'CI が成功したらマージするか', questionWithheld: null, hasNote: false, note: null, noteWithheld: null,
+    evidence: { project: null, sessionId: 'session-1', file: null, line: 4 }, question: 'CI が成功したらマージするか', questionWithheld: null, hasNote: false, note: null, noteWithheld: null, descriptions: ['squash でマージする: squash でマージする の説明'], descriptionsWithheld: null,
   })
 })
 

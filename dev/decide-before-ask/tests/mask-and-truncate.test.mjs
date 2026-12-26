@@ -287,20 +287,22 @@ test('回答のメモは有無とマスク済みの本文を持つ', () => {
   assert.deepEqual(pick(freeform), [true, null, null])
 })
 
-test('メモ・切り詰め・旧形式の候補は、判断文を指定したときだけ有効にできる', (t) => {
+test('回答の候補は、判断文を指定したときだけ有効にできる', (t) => {
   const box = sandbox(t)
   const qa = (id, category, over) => row(id, {
     source: 'question-answer', category, hasNote: false, question: '架空の質問', ...over,
   })
-  const old = row('q-old', { source: 'question-answer', category: 'delete' })
   put(box, 'candidates.jsonl', [
     qa('q-note', 'merge', { hasNote: true, note: `緑のときだけ ${MAIL}` }),
     qa('q-cut', 'archive', { truncated: true, decision: null, withheld: 'too-long' }),
-    old,
+    row('q-old', { source: 'question-answer', category: 'delete' }),
     qa('q-plain', 'bypass'),
     qa('q-free', 'review-loop', { decision: null, withheld: 'freeform' }),
     qa('q-free-note', 'delete', { decision: null, withheld: 'freeform', hasNote: true }),
     qa('q-secret-note', 'delete', { decision: null, withheld: 'secret', hasNote: true }),
+    // source は未検証の値なので、memory と確かめられない行は判断文を求める。
+    qa('q-other', 'ruleset-change', { source: 'user-message' }),
+    row('m-plain', { category: 'out-of-scope-finding' }),
   ])
   const before = read(box, 'candidates.jsonl')
   const { text, groups } = list(box)
@@ -308,25 +310,78 @@ test('メモ・切り詰め・旧形式の候補は、判断文を指定した�
   const shown = new Map(groups.flatMap((g) => g.candidates).map((c) => [c.id, c]))
   assert.deepEqual([shown.get('q-note').hasNote, shown.get('q-note').note], [true, `緑のときだけ ${EMAIL_MARK}`])
   assert.deepEqual([shown.get('q-old').hasNote, shown.get('q-old').questionNote], [null, '質問文なし（古い形式）'])
-  assert.deepEqual(['q-note', 'q-cut', 'q-old', 'q-plain'].map((id) => shown.get(id).blockers),
-    [['note'], ['decision', 'truncated'], ['unverified'], []])
+  assert.deepEqual(['q-note', 'q-cut', 'q-old', 'q-plain', 'q-other', 'm-plain'].map((id) => shown.get(id).blockers),
+    [['needs-decision'], ['decision', 'needs-decision'], ['needs-decision'], ['needs-decision'], ['needs-decision'], []])
 
   const apply = (...args) => cli(box, 'confirm-decisions', ['apply', ...args])
-  for (const id of ['q-note', 'q-cut', 'q-old']) assert.equal(apply('--ids', id).status, 3, id)
-  // 指定できるのは 1 件ずつで、対象外の候補・秘密情報・空・長すぎる文は拒む。
+  const usable = ['q-note', 'q-cut', 'q-old', 'q-plain', 'q-other']
+  for (const id of usable) {
+    const refused = apply('--ids', id)
+    assert.equal(refused.status, 3, id)
+    assert.match(refused.stderr, /--decision/)
+  }
+  // 指定できるのは 1 件ずつで、秘密情報・空・長すぎる文は拒む。
   assert.equal(apply('--ids', 'q-note,q-old', '--decision', '文').status, 2)
   for (const bad of ['  ', `${OLD_SECRET} を使う`, 'あ'.repeat(2001)]) {
     const result = apply('--ids', 'q-note', '--decision', bad)
     assert.equal(result.status, 2)
     assert.ok(!result.stderr.includes(OLD_SECRET))
   }
-  for (const id of ['q-plain', 'q-free', 'q-free-note', 'q-secret-note']) assert.equal(apply('--ids', id, '--decision', '文').status, 3, id)
-  for (const id of ['q-note', 'q-cut', 'q-old']) {
+  for (const id of ['m-plain', 'q-free', 'q-free-note', 'q-secret-note']) assert.equal(apply('--ids', id, '--decision', '文').status, 3, id)
+  for (const id of usable) {
     assert.equal(apply('--ids', id, '--decision', `${id} の完全な文（本番は除く）`).status, 0, id)
   }
   const saved = read(box, 'records.jsonl').trimEnd().split('\n').map((line) => JSON.parse(line))
-  assert.deepEqual(saved.map((r) => r.decision), ['q-note', 'q-cut', 'q-old'].map((id) => `${id} の完全な文（本番は除く）`))
+  assert.deepEqual(saved.map((r) => r.decision), usable.map((id) => `${id} の完全な文（本番は除く）`))
   assert.equal(read(box, 'candidates.jsonl'), before)
+})
+
+const described = (options, answer = '進める', over = {}) => ask({ options, ...over }, { answer })
+
+test('候補は選んだ選択肢の説明だけを、マスクして上限つきで持つ', () => {
+  const options = [
+    { label: '進める', description: `${MAIL} の確認後に限る` },
+    { label: '止める', description: '選んでいない説明' },
+  ]
+  const pick = (c) => [c.descriptions, c.descriptionsWithheld]
+  const made = described(options)
+  assert.deepEqual(pick(made), [[`進める: ${EMAIL_MARK} の確認後に限る`], null])
+  // id と決定の文は、説明の有無で変えない。
+  const bare = described([{ label: '進める' }, { label: '止める' }])
+  assert.deepEqual([made.id, made.decision], [bare.id, bare.decision])
+  assert.deepEqual(pick(bare), [[], null])
+  // 複数選択は、選んだ分を選択肢の順に持つ。
+  const both = described([{ label: 'A', description: '甲' }, { label: 'B', description: '乙' }], 'A, B', { multiSelect: true })
+  assert.deepEqual(pick(both), [['A: 甲', 'B: 乙'], null])
+  // 1 つでも秘密情報なら、一部だけを出さない。
+  const hidden = described(
+    [{ label: 'A', description: '甲' }, { label: 'B', description: `${OLD_SECRET} を使う` }], 'A, B', { multiSelect: true })
+  assert.deepEqual(pick(hidden), [[], 'secret'])
+  assert.ok(!JSON.stringify(hidden).includes(OLD_SECRET))
+  const [long] = described([{ label: '進める', description: 'あ'.repeat(600) }]).descriptions
+  assert.deepEqual([Array.from(long).length, long.endsWith('…')], [501, true])
+  assert.deepEqual(pick(described(options, '自由な回答')), [[], null])
+})
+
+test('list は説明と、伏せた旨を出し、欄の無い古い行も読む', (t) => {
+  const box = sandbox(t)
+  const qa = (id, over) => row(id, { source: 'question-answer', hasNote: false, question: '架空の質問', ...over })
+  put(box, 'candidates.jsonl', [
+    qa('q-new', { descriptions: [`進める: ${MAIL} の確認後`], descriptionsWithheld: null }),
+    qa('q-hidden', { descriptions: [], descriptionsWithheld: 'secret', hasNote: true, note: null, noteWithheld: 'secret' }),
+    qa('q-raw', { descriptions: ['甲', `${OLD_SECRET} を使う`], hasNote: true, note: `${OLD_SECRET} も使う` }),
+    qa('q-bad', { descriptions: [{ value: OLD_SECRET }] }),
+    qa('q-old'),
+  ])
+  const { text, groups } = list(box)
+  assert.ok(!text.includes(OLD_SECRET) && !text.includes(MAIL))
+  const shown = new Map(groups[0].candidates.map((c) => [c.id, c]))
+  const view = (id) => [shown.get(id).descriptions, shown.get(id).descriptionsWithheld, shown.get(id).noteWithheld]
+  assert.deepEqual(view('q-new'), [[`進める: ${EMAIL_MARK} の確認後`], null, null])
+  assert.deepEqual(view('q-hidden'), [null, 'secret', 'secret'])
+  assert.deepEqual(view('q-raw'), [null, 'secret', 'secret'])
+  assert.deepEqual(view('q-bad'), [null, null, null])
+  assert.deepEqual(view('q-old'), [null, null, null])
 })
 
 test('旧版の行・記録・state.json を読んで抽出と一覧ができる', (t) => {
