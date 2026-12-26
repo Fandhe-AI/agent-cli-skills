@@ -282,7 +282,7 @@ test('一覧は類型と範囲でまとめ、通し番号と理由と食い違�
   assert.equal(shown[1].sessionOnly, true)
   assert.deepEqual(shown[2].conflictsWith, ['r-1'])
   assert.equal(shown[2].decision, '1 行目\n2 行目')
-  assert.equal('evidence' in shown[0], false)
+  assert.deepEqual(shown[0].evidence, { sessionId: 'session-1', line: 1 })
 })
 
 test('ロックがあると apply と reject は 3 で、list は動く', (t) => {

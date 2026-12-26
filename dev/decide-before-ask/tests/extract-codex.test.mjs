@@ -116,7 +116,7 @@ test('sessions と archived_sessions の回答が候補になる', (t) => {
     id: null, category: 'merge', header: 'マージ', decision: 'マージ: squash でマージする', truncated: false, withheld: null,
     scope: 'repo:example-org/sample-app', source: 'question-answer', decidedAt: AT, expiresAt: null,
     status: 'candidate', sessionOnly: false,
-    evidence: { project: null, sessionId: 'session-1', file: null, line: 4 },
+    evidence: { project: null, sessionId: 'session-1', file: null, line: 4 }, question: 'CI が成功したらマージするか', questionWithheld: null,
   })
 })
 
@@ -138,7 +138,7 @@ test('メモ付き・自由記述・未回答・複数の質問。メモは判�
     ['q2', null, 'freeform', false],
     ['q3', null, 'freeform', false],
   ])
-  assert.doesNotMatch(storeText(box), /架空の/)
+  assert.doesNotMatch(storeText(box), /架空の(?:説明|メモ|自由記述|本文)/)
 })
 
 test('cwd は turn_context で決め、親の session_meta が続いても自分の sessionId を使う', (t) => {
@@ -376,7 +376,7 @@ test('秘密情報とメールアドレスをマスクし、文を残さず、�
     [null, 'secret'], ['h2: [メールアドレス] に送る', null],
   ])
   for (const text of [r.stdout, storeText(box), storeText(box, 'state.json')]) {
-    for (const hidden of [secret, FAKE_MAIL, '架空の']) assert.ok(!text.includes(hidden), hidden)
+    for (const hidden of [secret, FAKE_MAIL, '架空の説明', '架空のメモ', '架空の自由記述']) assert.ok(!text.includes(hidden), hidden)
   }
   assert.equal(mode(box.store), 0o700)
   for (const name of ['candidates.jsonl', 'state.json']) assert.equal(mode(join(box.store, name)), 0o600)

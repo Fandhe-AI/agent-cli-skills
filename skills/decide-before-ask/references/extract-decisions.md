@@ -100,13 +100,15 @@ node "${SCRIPT}"
 | `expiresAt` | `sessionOnly` なら `decidedAt` と同じ値（そのまま有効にしても期限切れ）。それ以外は `null` |
 | `status` | 抽出時は `candidate`。`confirm-decisions.mjs reject` で見送ると `rejected` |
 | `sessionOnly` | セッション限りと読めるか |
+| `question` | 確認用のマスク済みの質問文。500 文字を超える分は省いて `…` を付ける。memory と秘密情報を検出した場合は `null`。欄の無い行は旧版 |
+| `questionWithheld` | 質問文に秘密情報を検出したら `secret`、他は `null` |
 | `evidence` | `project`・`sessionId`・`file`（memory のファイル名）・`line`。該当しないものは `null`（Codex の候補は `project` が `null`、OpenCode の候補は `project` と `line` が `null`） |
 
 候補の確認と有効化は `confirm-decisions.mjs`（`record-format.md`）。`category: null` と `decision: null` の候補は有効にできず、`scope: "unknown"` の候補は `--scope` が要る。
 
 ## 書き出す範囲
 
-- 質問文・選択肢の説明・`preview`・メモ（`annotations` の `notes`）・自由記述・memory の本文は書かない。質問文、選ばれた選択肢の説明、メモは、類型とセッション限りの判定にだけ使う。`notes` は実ログで未確認
+- 質問文はマスクして確認用の `question` にだけ書く（`decision` には入れない）。選択肢の説明・`preview`・メモ（`annotations` の `notes`）・自由記述・memory の本文は書かない。質問文、選ばれた選択肢の説明、メモは、類型とセッション限りの判定に使う。`notes` は実ログで未確認
 - 回答は label と照合する。単一選択は完全一致、複数選択は `, ` でつないだ label の列への分け方がちょうど 1 通りのときだけ採る（OpenCode の複数選択は回答の配列を使い、分け直さない）。それ以外は `freeform`
 - 書く文は、制御文字と書式文字を除いて空白を畳み、マスクする。切り詰めない（末尾の例外や禁止条件が消えるため）。2,000 文字（コードポイント）を超える文は持たない（`decision` は `null`、長すぎる見出しも `null`）
 
@@ -129,6 +131,7 @@ node "${SCRIPT}"
   - 除外: 指示語の直後が、長く続く対象の名詞のとき。リポジトリ・リポ・プロジェクト・組織・スキル・規約・ルール・方針・種類・類型、repo・repository・project・org・organization・skill・rule・policy（複数形を含む）・kind of・type of。日本語の指示語の後に英語の名詞が来る形も同じ。「ルールセット」「リポート」のように別の語が続く形は除外しない
   - 指示代名詞の「これ」「それ」「あれ」もセッション限り。除くのは「これからは」「これからも」「これまで通り・どおり」「これまでも」「それぞれ」「あれば」だけ
   - 除外の名詞があっても、同じ文に別のセッション限りの表現（別の指示語や下の語）があれば検出する
+- 質問への回答は、質問文・見出し・全選択肢の label と説明・回答・メモのどれかが特定の対象を指せばセッション限りにする: `#番号`、PR・Issue・コミットの URL、「PR 12」「Issue 12」の形、コミットの sha（数字と英字が混ざる 7〜40 桁の 16 進）、「当該」「上記」「同 PR」「同じブランチ」等。memory には当てない
 - 指示語が無くても、次の形はセッション限りにする
   - 「本」「当」が付く PR・セッション・会話・タスク・ラン・作業
   - 「PR」「セッション」「会話」「タスク」「ラン」「作業」の後の「限り・中だけ・中のみ」、session only・session-only・for the session

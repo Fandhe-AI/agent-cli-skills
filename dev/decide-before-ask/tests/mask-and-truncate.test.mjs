@@ -208,3 +208,61 @@ test('代入形の別の書き方も伏せ、値の無い文は伏せない', ()
     '--token を指定して実行する', '--password-stdin を使う', 'redis://localhost:6379 に接続する',
   ]) assert.deepEqual(mask(text), { secret: false, text }, text)
 })
+
+const ask = (over = {}, extra = {}) => {
+  const q = { question: '架空の質問', header: 'h', options: [{ label: '進める' }, { label: '止める' }], ...over }
+  const answer = extra.answer ?? '進める'
+  const result = { questions: [q], values: { [q.question]: answer }, sessionId: 's', timestamp: AT, ...extra.result }
+  return questionCandidates({ toolUseId: 't', result, scope: REPO, project: null, line: 3, mask }).candidates[0]
+}
+
+test('特定の対象を指す回答はセッション限りにする', () => {
+  const sha = ['1218c', '086'].join('')
+  const specific = [
+    { question: '#12 をマージするか' }, { header: 'PR 12' }, { question: `${sha} を revert するか` },
+    { question: 'https://github.com/example-org/sample-app/pull/12 を閉じるか' }, { question: '当該ブランチを消すか' },
+    { question: '上記の方針でよいか' }, { question: '同 PR に含めるか' },
+    { options: [{ label: '進める' }, { label: '止める', description: 'issue #7 を待つ' }] },
+  ]
+  for (const over of specific) {
+    const made = ask(over)
+    assert.deepEqual([made.sessionOnly, made.expiresAt], [true, AT], JSON.stringify(over))
+  }
+  for (const question of ['CI が成功したらマージするか', 'リポジトリの README を更新するか', 'deadbeef の表記を使うか']) {
+    assert.equal(ask({ question }).sessionOnly, false, question)
+  }
+})
+
+test('候補は質問文をマスクして持ち、長すぎる分は省き、秘密情報なら持たない', () => {
+  const plain = ask({ question: `宛先 ${MAIL} へ送るか` })
+  assert.deepEqual([plain.question, plain.questionWithheld], [`宛先 ${EMAIL_MARK} へ送るか`, null])
+  const long = ask({ question: 'あ'.repeat(600) })
+  assert.deepEqual([Array.from(long.question).length, long.question.endsWith('…')], [501, true])
+  const secret = ask({ question: `${OLD_SECRET} を使うか` })
+  assert.deepEqual([secret.question, secret.questionWithheld], [null, 'secret'])
+})
+
+test('list は質問文と出どころを出し、古い行と秘密情報はその旨を出す', (t) => {
+  const box = sandbox(t)
+  const qa = (id, over) => row(id, {
+    source: 'question-answer', hasNote: false,
+    evidence: { project: 'p', sessionId: 'session-1', file: null, line: 7 }, ...over,
+  })
+  put(box, 'candidates.jsonl', [
+    qa('q-new', { question: `宛先 ${MAIL} へ送るか`, questionWithheld: null }),
+    qa('q-old'),
+    qa('q-hidden', { question: null, questionWithheld: 'secret' }),
+    qa('q-raw', { question: `${OLD_SECRET} を使うか` }),
+    row('m-memory'),
+  ])
+  const { text, groups } = list(box)
+  assert.ok(!text.includes(OLD_SECRET) && !text.includes(MAIL))
+  const shown = new Map(groups[0].candidates.map((c) => [c.id, c]))
+  const view = (id) => [shown.get(id).question, shown.get(id).questionNote]
+  assert.deepEqual(view('q-new'), [`宛先 ${EMAIL_MARK} へ送るか`, null])
+  assert.deepEqual(view('q-old'), [null, '質問文なし（古い形式）'])
+  assert.deepEqual(view('q-hidden'), [null, '秘密情報を含むため出さない'])
+  assert.deepEqual(view('q-raw'), [null, '秘密情報を含むため出さない'])
+  assert.deepEqual(view('m-memory'), [null, null])
+  assert.deepEqual(shown.get('q-new').evidence, { sessionId: 'session-1', line: 7 })
+})

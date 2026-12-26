@@ -1,11 +1,13 @@
 // 回答と memory から候補を組み立てる純粋関数。ファイルもプロセスも触らない。
-// - 質問文・選択肢の説明・自由記述・memory の本文は、判定にだけ使い、戻り値に含めない
+// - 質問文はマスクして確認用に持つ。選択肢の説明・自由記述・memory の本文は判定にだけ使い、戻り値に含めない
 // 候補の形式と判定の規則: ../../references/extract-decisions.md
 import { createHash } from 'node:crypto'
 import { ALWAYS_ASK_CATEGORIES, DECIDABLE_CATEGORIES, isTime } from './decision-records.mjs'
 
 // 持てる決定の文の上限（コードポイント数）。超える文は切らずに持たない。
 const MAX_TEXT = 2000
+// 確認用に見せる文脈の上限。超える分は省く（決定の文には使わない）。
+const MAX_CONTEXT = 500
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
 
 const KEYWORDS = {
@@ -53,6 +55,16 @@ const SESSION_ONLY = [
   /\b(?:just|only) once\b|\bonce only\b|\bone[- ]time\b/i,
 ]
 
+// 質問への回答が特定の対象を指す表現。あればその対象限りの回答とみなす。
+const SPECIFIC_TARGET = [
+  /(?<![A-Za-z0-9&])[#＃][0-9]{1,10}/,
+  /\/(?:pull|pulls|issues|merge_requests|commit)\/[0-9a-f]{1,40}/i,
+  /(?:\bPR|\bissue|\bpull request|プルリクエスト|イシュー) ?[0-9]{1,10}/i,
+  // コミットの sha。数字と英字の両方を含むものだけにする。
+  /(?<![A-Za-z0-9])(?=[0-9a-f]{0,39}?[0-9])(?=[0-9a-f]{0,39}?[a-f])[0-9a-f]{7,40}(?![A-Za-z0-9])/,
+  /当該|上記|同(?:じ)? ?(?:PR|issue|イシュー|ブランチ|コミット)/i,
+]
+
 /** 文から類型を 1 つ選ぶ。決められなければ null。 */
 export function classify(text) {
   const always = ALWAYS_ASK_CATEGORIES.find((name) => KEYWORDS[name].test(text))
@@ -63,6 +75,8 @@ export function classify(text) {
 }
 
 export const isSessionOnly = (text) => SESSION_ONLY.some((pattern) => pattern.test(text))
+
+const pointsAtTarget = (text) => SPECIFIC_TARGET.some((pattern) => pattern.test(text))
 
 /** 制御文字と書式文字を除き、空白を 1 つに畳む。 */
 export function cleanText(value) {
@@ -79,6 +93,15 @@ function sanitize(value, mask) {
   return result.secret ? result : fit(result.text)
 }
 
+// 確認する人に見せる文脈。全文をマスクしてから省く。
+function excerpt(value, mask) {
+  const result = mask(cleanText(value))
+  if (result.secret) return { text: null, withheld: 'secret' }
+  const points = Array.from(result.text)
+  const text = points.length > MAX_CONTEXT ? `${points.slice(0, MAX_CONTEXT).join('')}…` : result.text
+  return { text: text || null, withheld: null }
+}
+
 const digest = (prefix, parts) => `${prefix}-${createHash('sha256').update(parts.join('\0')).digest('hex').slice(0, 24)}`
 const safeId = (value, mask) => (typeof value === 'string' && SAFE_ID.test(value) && !mask(value).secret ? value : null)
 // OpenCode の sessionId は英大文字・小文字・数字が混ざるため、mask の一般則より先に形で認める。
@@ -87,11 +110,12 @@ const safeSessionId = (value, mask) =>
 // ログ側の名前は、切らずにマスクだけを通す。
 const safeName = (value, mask) => mask(cleanText(value)).text
 
-function candidate({ id, category, header, decision, withheld, scope, source, decidedAt, sessionOnly, evidence, truncated = false }) {
+function candidate({ id, category, header, decision, withheld, scope, source, decidedAt, sessionOnly, evidence, truncated = false, asked = null }) {
   return {
     id, category, header, decision, truncated, withheld, scope, source, decidedAt,
     expiresAt: sessionOnly ? decidedAt : null,
     status: 'candidate', sessionOnly, evidence,
+    question: asked?.text ?? null, questionWithheld: asked?.withheld ?? null,
   }
 }
 
@@ -149,6 +173,8 @@ export function questionCandidates({ toolUseId, result, scope, project, line, ma
       [header, question.question, answer, ...chosen.map((option) => text(option.description)), note].join(' '),
     )
 
+    const shownText = [header, question.question, answer, note,
+      ...options.flatMap((option) => [option.label, text(option.description)])].join(' ')
     const maskedHeader = sanitize(header, mask)
     const joined = labels && sanitize(header === '' ? labels.join(', ') : `${header}: ${labels.join(', ')}`, mask)
     const hidden = maskedHeader.secret || Boolean(joined?.secret)
@@ -164,7 +190,8 @@ export function questionCandidates({ toolUseId, result, scope, project, line, ma
       scope,
       source: 'question-answer',
       decidedAt: timestamp,
-      sessionOnly: isSessionOnly(judged),
+      sessionOnly: isSessionOnly(judged) || pointsAtTarget(cleanText(shownText)),
+      asked: excerpt(question.question, mask),
       evidence: { project: project === null ? null : safeName(project, mask), sessionId: safeSessionId(sessionId, mask), file: null, line },
     }))
   })

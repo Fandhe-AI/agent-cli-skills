@@ -213,7 +213,7 @@ node "${SCRIPT}" list
 | 引数・環境変数の誤り | なし | 2 |
 | 候補の拒否・ロック・置き場の破損・書き込み失敗 | なし | 3 |
 
-`groups[]` は `category`・`scope`・`records`（同じ類型の `active` すべて。範囲の異なるものを含む）・`candidates` を持つ。`candidates[]` は `number`（一覧全体の通し番号）・`id`・`decision`・`withheld`・`source`・`decidedAt`・`expiresAt`・`sessionOnly`・`blockers`（有効にできない理由）・`conflictsWith`（範囲も同じで `decision` が違う記録の `id`）を持つ。
+`groups[]` は `category`・`scope`・`records`（同じ類型の `active` すべて。範囲の異なるものを含む）・`candidates` を持つ。`candidates[]` は `number`（一覧全体の通し番号）・`id`・`decision`・`withheld`・`source`・`decidedAt`・`expiresAt`・`sessionOnly`・`blockers`（有効にできない理由）・`conflictsWith`（範囲も同じで `decision` が違う記録の `id`）を持つ。確認の文脈として `question`（マスク済みの質問文）・`questionNote`・`evidence`（`sessionId` と `line`。無ければ `null`）も持つ。`questionNote` は `質問文なし（古い形式）`（欄の無い旧版の回答の候補）・`秘密情報を含むため出さない`・`null` のどれか。
 
 `records[]` と `candidates[]` の `decision` は、出力の前にもう一度マスクする。秘密情報を検出したら `decision` を `null`、`withheld` を `secret` にする。メールアドレスは置き換える。
 
@@ -251,7 +251,7 @@ node "${SCRIPT}" list
 
 スクリプトは人が返答したかを確かめられないため、呼び出し側が次を守る。
 
-1. `list` の結果を、番号・`id`・決定・範囲・日時・期限・セッション限りの印・食い違う記録とともに利用者へ示す
+1. `list` の結果を、番号・`id`・決定・質問文（無ければ `questionNote`）・出どころ（セッション ID と行番号）・範囲・日時・期限・セッション限りの印・食い違う記録とともに利用者へ示す
 2. この会話の中で利用者が `id` を挙げて明示の返答をするまで `confirm-decisions.mjs apply` を実行しない。起動時の「確認なしで」等は返答にならない。返答を得られない環境では実行せず止めて報告する
 3. 渡すのは利用者が挙げた `id` だけ。番号だけ、または「全部」という返答は、対応する `id` を示して確かめ直す
 4. `--scope`・`--expires` の値も、利用者が明示したものだけを使う。範囲を変えるときは、置き換わる記録を先に示す

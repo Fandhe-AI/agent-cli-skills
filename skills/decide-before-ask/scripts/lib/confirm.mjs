@@ -54,6 +54,23 @@ function shown(decision) {
   return result.secret ? { decision: null, withheld: 'secret' } : { decision: result.text }
 }
 
+// 確認用の質問文。欄の無い古い行は、質問への回答ならその旨を出す。
+function context({ source, question, questionWithheld, evidence }, legacy) {
+  const shownQuestion = typeof question === 'string' ? shown(question) : { decision: null }
+  const secret = questionWithheld === 'secret' || shownQuestion.withheld === 'secret'
+  const questionNote = secret ? '秘密情報を含むため出さない'
+    : legacy && source === 'question-answer' ? '質問文なし（古い形式）' : null
+  const { sessionId, line } = evidence ?? {}
+  return {
+    question: secret ? null : shownQuestion.decision,
+    questionNote,
+    evidence: {
+      sessionId: typeof sessionId === 'string' ? shown(sessionId).decision : null,
+      line: Number.isSafeInteger(line) ? line : null,
+    },
+  }
+}
+
 /** 候補を有効にできない理由の配列。空なら有効にできる。一覧の表示と apply の拒否で共用する。 */
 export function blockers(candidate, { scope, expires, now }) {
   const record = toRecord(candidate, { scope, expires })
@@ -101,6 +118,7 @@ export function listCandidates(rows, records, now) {
     const { id, decision, withheld, source, decidedAt, expiresAt, sessionOnly } = row
     group.candidates.push({
       number: index + 1, id, withheld, ...shown(decision), source, decidedAt, expiresAt, sessionOnly,
+      ...context(row, row.question === undefined),
       blockers: blockers(row, { now }),
       conflictsWith: active.filter((r) => sameTarget(r, row) && r.decision !== decision).map((r) => r.id),
     })
