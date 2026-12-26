@@ -18,7 +18,7 @@ model: sonnet
 | 場面 | 読むファイル |
 |------|-------------|
 | 記録の形式・類型・参照の規則・スクリプトの引数と終了コードを確かめる | `references/record-format.md` |
-| 回答と memory から判断の候補を抽出する・候補の形式とマスクを確かめる | `references/extract-decisions.md` |
+| Claude Code と Codex の回答、memory から判断の候補を抽出する・候補の形式とマスクを確かめる | `references/extract-decisions.md` |
 | 類型ごとの自動で決める条件・既定の決定・聞く条件を確かめる | `references/criteria.md` |
 | 利用者への質問数を集計する・出力の読み方と数え方を確かめる | `references/measure-questions.md` |
 
@@ -34,4 +34,4 @@ model: sonnet
 
 ## sandbox 環境での実行
 
-このスキルの主要フロー（判断記録の参照と質問数の計測）は sandbox 環境で実行できる。ネットワーク越しの操作は行わない。任意ステップの候補の抽出だけは、既定で `~/_/decisions/`（`DECIDE_BEFORE_ASK_HOME` で差し替え可）というワークスペース外へ書き込むため、書けない環境ではそのコマンド単位で sandbox 無効にして実行する。参照と計測は `~/_/decisions/` と `~/.claude/projects` を読むだけで、書き込まない。
+このスキルの主要フロー（判断記録の参照と質問数の計測）は sandbox 環境で実行できる。ネットワーク越しの操作は行わない。任意ステップの候補の抽出だけは、既定で `~/_/decisions/`（`DECIDE_BEFORE_ASK_HOME` で差し替え可）というワークスペース外へ書き込むため、書けない環境ではそのコマンド単位で sandbox 無効にして実行する。参照と計測は `~/_/decisions/` と `~/.claude/projects` を読むだけで、書き込まない。候補の抽出は、Codex のログ（`CODEX_HOME`、既定 `~/.codex`）も読む。
