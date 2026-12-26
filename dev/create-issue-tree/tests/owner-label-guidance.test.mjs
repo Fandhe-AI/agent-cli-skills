@@ -1026,12 +1026,25 @@ contract('判断記録: 導入済みなら一覧を作る前に引き、未導�
   ['下の一覧を作る前に、`decide-before-ask`', '下の一覧を作った後に、`decide-before-ask`'],
 ])
 
+test('判断記録: 箇条を確認の段落の後ろへ移すと順序の検査が失敗する', () => {
+  const b = recordBlock(MD)
+  const p = confirmPara(MD)
+  const moved = MD.replace(`${b}\n\n`, '').replace(p, `${p}\n\n${b}`)
+  assert.notEqual(moved, MD)
+  assert.throws(() => {
+    assert.ok(step(moved, 1).indexOf(recordBlock(moved)) < step(moved, 1).indexOf(confirmPara(moved)))
+  })
+})
+
 contract('判断記録: 取り消せない決定・公開範囲・法務・費用・人の承認・確かめられない事項は記録で決めない', (md) => {
   const b = recordBlock(md)
   inc(b, '取り消せない決定、公開範囲・法務・費用に関わる決定（元に戻せる形でも）、依頼者が明示した人の承認、`decide-before-ask` が必ず聞くと定める事項、これらに当たらないと確かめられない事項は、記録では決めない。')
   inc(b, '起票の時点で回答できるものは、記録があっても一覧に載せて聞き、')
   inc(b, '残った元に戻せる技術判断だけを')
+  inc(b, '成果物や判断材料を見てから行う承認は「人の決定の扱い」に従う。')
 }, [
+  ['承認は「人の決定の扱い」に従う。記録は、', '承認は記録で決める。記録は、'],
+  ['、成果物や判断材料を見てから行う承認は「人の決定の扱い」に従う', ''],
   ['依頼者が明示した人の承認、`decide-before-ask` が必ず聞く', '`decide-before-ask` が必ず聞く'],
   ['これらに当たらないと確かめられない事項は、記録では決めない', 'これらに当たらないと確かめられない事項は、記録で決める'],
   ['記録があっても一覧に載せて聞き、', '記録があれば一覧から除き、'],
