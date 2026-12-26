@@ -50,10 +50,10 @@ export async function listLogFiles(roots) {
       for (const name of names.filter((n) => n.endsWith('.jsonl'))) {
         const path = join(dir, name)
         const info = await inspect(path)
-        if (!info || !isFirst(info)) continue
+        if (!info) continue
         // FIFO などは開くと戻らないことがあるため、通常ファイルだけを残す。
         if (!info.isFile()) unreadable++
-        else files.push(await realpath(path).catch(() => path))
+        else if (isFirst(info)) files.push(await realpath(path).catch(() => path))
       }
     }
   }

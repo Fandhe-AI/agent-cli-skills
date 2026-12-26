@@ -269,8 +269,12 @@ test('質問・回答・本文・壊れた行・パスは成功時も失敗時�
     type: 'tool_use', id: 'q1', name: 'AskUserQuestion',
     input: { questions: [{ question: `${mark} 質問`, header: mark, options: [{ label: mark }] }] },
   }])
-  log(box.root, `${mark}/${mark}.jsonl`, [q, answer('q1', [`${mark} 質問`]), say(`${mark} よいか？`), `{ ${mark}`])
-  for (const args of [[], [`--${mark}`], ['--since', mark], ['--root', join(box.dir, mark)], [mark]]) {
+  const answered = answer('q1', [], { toolUseResult: { answers: { [`${mark} 質問`]: `${mark} 回答` } } })
+  log(box.root, `${mark}/${mark}.jsonl`, [q, answered, say(`${mark} よいか？`), `{ ${mark}`])
+  const ok = run(box)
+  assert.equal(output(ok).questions.answered, 1)
+  assert.ok(!ok.stdout.includes(mark), `stdout: ${ok.stdout}`)
+  for (const args of [[`--${mark}`], ['--since', mark], ['--root', join(box.dir, mark)], [mark]]) {
     const r = run(box, args)
     assert.ok(!r.stdout.includes(mark), `stdout: ${r.stdout}`)
     assert.ok(!r.stderr.includes(mark), `stderr: ${r.stderr}`)
@@ -288,12 +292,15 @@ test('ログ側のファイル一覧・内容・mtime を変えない', (t) => {
 test('壊れた symlink と通常ファイル以外は unreadable に数えて続ける', (t) => {
   const box = sandbox(t)
   log(box.root, 'proj/a.jsonl', [ask('q1')])
+  log(box.root, 'zz-proj/b.jsonl', [ask('q2')])
+  // ディレクトリを指す .jsonl は、指す先の project を隠さない。
+  symlinkSync(join(box.root, 'zz-proj'), join(box.root, 'proj', 'dir.jsonl'))
   symlinkSync(join(box.dir, 'none'), join(box.root, 'proj', 'broken.jsonl'))
   symlinkSync(join(box.dir, 'none'), join(box.root, 'broken-project'))
   mkdirSync(join(box.root, 'proj', 'x.jsonl'))
   const out = output(run(box))
-  assert.deepEqual(out.files, { read: 1, unreadable: 3 })
-  assert.equal(out.questions.calls, 1)
+  assert.deepEqual(out.files, { read: 2, unreadable: 4 })
+  assert.equal(out.questions.calls, 2)
 })
 
 test('引数の誤りは 2、root を読めなければ 3 で、標準出力は空', (t) => {
