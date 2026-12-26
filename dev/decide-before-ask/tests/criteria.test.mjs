@@ -132,3 +132,26 @@ test('セキュリティの指摘を直さずに閉じる操作は、どの類�
   assert.ok(item, 'セキュリティの箇条が無い')
   assert.match(item, /alert や指摘を、直さずに受容・対象外・誤検出として閉じる/)
 })
+
+const readSkill = () => readFileSync(join(ROOT, 'skills', 'decide-before-ask', 'SKILL.md'), 'utf8')
+
+test('依頼された操作や承認済みの計画の作業を見送る場合は聞く', () => {
+  const line = sectionLines(read(), '優先順位').find((item) => item.startsWith('類型は、実行しようとしている操作'))
+  assert.match(line, /利用者が依頼した操作[^。]*承認済みの計画[^。]*見送る場合[^。]*当てはめず[^。]*聞く/)
+  const step = readSkill().split('\n').find((item) => item.startsWith('類型は推奨案の操作で決める'))
+  assert.match(step, /利用者が依頼した操作[^。]*承認済みの計画[^。]*見送る場合[^。]*聞く/)
+})
+
+test('Step 4 の例は、本番デプロイが走るマージを必ず聞く条件として示す', () => {
+  const example = readSkill().split('Step 4 で聞くときの例:')[1].split('```')[1]
+  assert.match(example, /確認 1（merge）/)
+  assert.match(example, /1\. マージする（推奨）/)
+  assert.match(example, /決められない理由: .*必ず聞く条件/)
+  assert.doesNotMatch(example, /delete|削除/)
+})
+
+test('見送りの報告は、類型が無ければ「類型なし」と書く', () => {
+  assert.ok(sectionLines(read(), '報告に残すこと').some((line) => /見送り[^。]*「類型なし」/.test(line)))
+  const report = sectionLines(readSkill(), '報告の書式')
+  assert.ok(report.some((line) => line.startsWith('判断: 類型なし → 見送った（')))
+})
