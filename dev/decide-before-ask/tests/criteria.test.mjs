@@ -103,3 +103,68 @@ test('`unprotected-merge` は自動で決めない', () => {
   assert.match(labelContents(body, '自動で決める条件')[0], /^なし/)
   assert.equal(labelContents(body, '既定の決定')[0], '聞く')
 })
+
+test('類型は推奨案の操作で決め、現状を変えない推奨案は聞かずに報告へ残す', () => {
+  const lines = sectionLines(read(), '優先順位')
+  const line = lines.find((item) => item.startsWith('類型は、実行しようとしている操作'))
+  assert.ok(line, '判定対象の段落が無い')
+  assert.match(line, /推奨案の操作/)
+  assert.match(line, /選ばない選択肢の操作では決めない/)
+  assert.match(line, /現状を変えない[^。]*失われるものや期限が無いと確かめられた[^。]*聞かず[^。]*報告に残す/)
+  assert.match(line, /優先順位 1[^。]*どの類型でも聞く条件[^。]*聞く/)
+
+  const skill = readFileSync(join(ROOT, 'skills', 'decide-before-ask', 'SKILL.md'), 'utf8')
+  assert.match(skill, /類型は推奨案の操作で決める/)
+  assert.doesNotMatch(skill, /残す（推奨）/)
+})
+
+test('`review-loop` は指摘を残さず直す場合を打ち切りにせず、規約の上限に従う', () => {
+  const { body } = entries(read(), '条件を満たせば決める類型').find((entry) => entry.id === 'review-loop')
+  const ask = labelContents(body, '必ず聞く条件')[0]
+  assert.match(ask, /指摘を残したままのマージ・Issue 化・bypass・受容/)
+  assert.match(ask, /指摘を残さず[^\n]*同じ PR を直し続ける[^\n]*PR を分けて直す[^\n]*打ち切りではない[^\n]*`reversible-technical`/)
+  assert.match(ask, /対象リポジトリの規約[^\n]*修正回数の上限[^\n]*利用者への切り替え[^\n]*優先順位 1/)
+})
+
+test('セキュリティの指摘を直さずに閉じる操作は、どの類型でも聞く', () => {
+  const lines = sectionLines(read(), 'どの類型でも聞く条件')
+  const item = lines.find((line) => line.startsWith('- ') && line.includes('セキュリティ'))
+  assert.ok(item, 'セキュリティの箇条が無い')
+  assert.match(item, /alert や指摘を、直さずに受容・対象外・誤検出として閉じる/)
+})
+
+const readSkill = () => readFileSync(join(ROOT, 'skills', 'decide-before-ask', 'SKILL.md'), 'utf8')
+
+test('依頼された操作や承認済みの計画の作業を見送る場合は聞く', () => {
+  const line = sectionLines(read(), '優先順位').find((item) => item.startsWith('類型は、実行しようとしている操作'))
+  assert.match(line, /利用者が依頼した操作[^。]*承認済みの計画[^。]*見送る場合[^。]*当てはめず[^。]*聞く/)
+  const step = readSkill().split('\n').find((item) => item.startsWith('類型は推奨案の操作で決める'))
+  assert.match(step, /利用者が依頼した操作[^。]*承認済みの計画[^。]*見送る場合[^。]*聞く/)
+})
+
+test('Step 4 の例は、本番デプロイが走るマージを必ず聞く条件として示す', () => {
+  const example = readSkill().split('Step 4 で聞くときの例:')[1].split('```')[1]
+  assert.match(example, /確認 1（merge）/)
+  assert.match(example, /1\. マージする（推奨）/)
+  assert.match(example, /決められない理由: .*必ず聞く条件/)
+  assert.doesNotMatch(example, /delete|削除/)
+})
+
+test('見送りの報告は、類型が無ければ「類型なし」と書く', () => {
+  assert.ok(sectionLines(read(), '報告に残すこと').some((line) => /見送り[^。]*「類型なし」/.test(line)))
+  const report = sectionLines(readSkill(), '報告の書式')
+  assert.ok(report.some((line) => line.startsWith('判断: 類型なし → 見送った（')))
+})
+
+test('注意事項は、操作を伴う判断と操作の無い見送りで確認を省ける条件を分ける', () => {
+  const line = sectionLines(readSkill(), '注意事項').find((item) => item.startsWith('- 判断軸と記録で確認を省ける'))
+  assert.ok(line, '確認を省ける範囲の箇条が無い')
+  assert.match(line, /操作を伴う判断では「手順」の Step 2・3 の条件を満たした事項だけ/)
+  assert.match(line, /操作の無い見送りでは Step 1 の条件を満たした事項だけ/)
+  assert.match(line, /安全ゲート・計画承認・対象リポジトリの規約が、判断軸と記録より常に優先する/)
+})
+
+test('Step 1 で見送ると判定した事項は、下の箇条にも後の Step にも回さない', () => {
+  const step = readSkill().split('\n').find((item) => item.startsWith('類型は推奨案の操作で決める'))
+  assert.match(step, /聞かないと判定した事項は、ここで手順を終え（下の箇条・Step 2・Step 4 へ回さない）/)
+})
