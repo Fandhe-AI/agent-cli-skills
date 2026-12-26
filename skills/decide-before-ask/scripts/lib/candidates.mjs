@@ -111,6 +111,9 @@ export function matchLabels(answer, labels, multiSelect) {
   return ways.length === 1 && new Set(ways[0]).size === ways[0].length ? ways[0] : null
 }
 
+/** 質問に、検証済みの選択済み label の配列を持たせるキー。ログの JSON からは作れない。 */
+export const SELECTED = Symbol('selected')
+
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const text = (value) => (typeof value === 'string' ? value : '')
 
@@ -130,7 +133,7 @@ export function questionCandidates({ toolUseId, result, scope, project, line, ma
     if (typeof answer !== 'string') return unknown.push('answer')
 
     const options = question.options.filter((option) => typeof option?.label === 'string')
-    const labels = matchLabels(answer, options.map((option) => option.label), question.multiSelect === true)
+    const labels = question[SELECTED] ?? matchLabels(answer, options.map((option) => option.label), question.multiSelect === true)
     const chosen = options.filter((option) => labels?.includes(option.label))
     const header = text(question.header)
     const note = isObject(annotations) && Object.hasOwn(annotations, question.question)

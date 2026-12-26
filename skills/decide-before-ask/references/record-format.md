@@ -111,6 +111,46 @@
 - `output` が文字列でない・JSON でない・`answers` がオブジェクトでない・質問に無い id を含む場合は、その呼び出し全体を `unknown.answer` にする
 - `arguments` が読めない、`call_id` が無い、質問の id か質問文が 1 回の呼び出しで重複する場合は `unknown.question`
 
+## OpenCode の DB の形式
+
+抽出（`extract-decisions.md`）が読む OpenCode の SQLite の DB の形式。2026-12-26 に確かめた。変わると `unknown` の件数が増える。
+
+### 実際の DB で確かめたこと（表名・列名・キー名だけ。v2.5.1）
+
+- `session_v2`（`id`・`directory`・`time_created`）。`directory` は現在の作業場所で、セッションを移動すると書き換わり、`session_message` に `type: "location-switched"` の行が残る
+- `session_message`（`id`・`session_id`・`type`・`seq`・`data`）。`type: "assistant"` の `data` の `content[]` に部品が並ぶ
+
+### 公開ソースで確かめたこと（実例では未検証）
+
+`anomalyco/opencode` の v2.5.1 と v2.6.7。完了した質問は、手元の DB に例が無かった。
+
+- `session_part`（`message_id`・`session_id`・`ordinal`・`type`・`data`、1 行 1 部品）。部品をこちらへ分けると `session_message` の `content` は空になる。両方に残ることもある
+- ツールの部品: `{type: "tool", id, name, state, time: {created, completed}}`（時刻はミリ秒の整数）
+- 質問: `name: "question"` の `state.input.questions[]`（`question`・`header`・`options[].label`・`options[].description`・任意の `multiple`）
+- 回答: `state.status: "completed"` の `state.metadata.answers`。質問と同じ順の「文字列の配列」の配列。未回答は空配列、自由記述は label に無い文字列
+- `state.status` は `streaming` / `running` / `completed` / `error`（取り消しや拒否）
+- fork は部品を同じ `id`・同じ `time` のまま別のメッセージへ複製する
+
+### 読み方
+
+- 読むのは上の 3 表の挙げた列だけ。`session_message` と `session_part` の両方を読む。旧 v1 の表（`session`・`message`・`part`）は読まない
+- `error`・`streaming`・`running` は未回答。候補にも `unknown` にも数えない
+- `state.content` の文からは回答を読み取らない
+- 候補の `id` の元は `opencode:`、部品の `id`、`time.created`。複製と 2 表の二重持ちは `duplicate` になる
+- `decidedAt` は `time.completed`。複数選択（`multiple`）は、回答の全要素が重複の無い label のときだけ、配列のまま label の列として採る（連結した文を分け直さない）
+
+| 状態 | 扱い |
+|------|------|
+| `answers` の要素が空配列 | 未回答。候補にしない |
+| 要素が label | 回答 |
+| 要素が label に無い文字列 | `withheld: freeform` |
+| 要素が文字列の配列でない、`multiple` でないのに 2 要素以上 | 候補にせず `unknown.answer` |
+| `answers` が配列でない、質問と長さが違う | 呼び出し全体を `unknown.answer` |
+| 部品の `id` が無い、`questions` が空か配列でない、質問文が無いか重複 | `unknown.question` |
+| `time.created`・`time.completed` が整数でないか日時の範囲外 | `unknown.timestamp` |
+| `data` が JSON でない | `unknown.json` |
+| `content` が配列でない、`state` がオブジェクトでない、知らない `status` | `unknown.shape` |
+
 ## `confirm-decisions.mjs` の使い方と終了コード
 
 このスキルの `scripts/confirm-decisions.mjs`（SKILL.md と同じディレクトリ）を Node で実行する。抽出した候補（`extract-decisions.md`）のうち、利用者が選んだ分だけを有効な記録にする。
