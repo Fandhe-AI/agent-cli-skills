@@ -233,6 +233,17 @@ test('特定の対象を指す回答はセッション限りにする', () => {
   }
 })
 
+test('選ばれなかった選択肢の期限の語では、セッション限りにしない', () => {
+  const options = [
+    { label: '常に許可', description: '以後は確認せずに進める' },
+    { label: '今回だけ許可', description: '今回だけ進める' },
+  ]
+  const always = ask({ options }, { answer: '常に許可' })
+  assert.deepEqual([always.sessionOnly, always.expiresAt], [false, null])
+  const once = ask({ options }, { answer: '今回だけ許可' })
+  assert.deepEqual([once.sessionOnly, once.expiresAt], [true, AT])
+})
+
 test('候補は質問文をマスクして持ち、長すぎる分は省き、秘密情報なら持たない', () => {
   const plain = ask({ question: `宛先 ${MAIL} へ送るか` })
   assert.deepEqual([plain.question, plain.questionWithheld], [`宛先 ${EMAIL_MARK} へ送るか`, null])
