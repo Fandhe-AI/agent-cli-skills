@@ -143,7 +143,7 @@ Claude Code では、スキルは原則として `skills/` 配下に実体があ
 | **init-claude** | 任意のリポジトリに Claude Code の `.claude/` 体系（Agents・Rules・Skills・hooks）を初期セットアップ |
 | **update-claude** | 既存の `.claude/` 体系を診断し、理想形との差分を提示・追補する（破壊なし） |
 | **setup-repo-guards** | 対象リポジトリへ組織標準の CI ガード一式（ai-review / AGENTS.md / 必須チェック集約ジョブ / branch protection ruleset）を導入する |
-| **init-codex** | 任意のリポジトリに OpenAI Codex の体系（AGENTS.md・.codex の hooks / rules / agents・ワークフロースキル 11 件）を初期セットアップ |
+| **init-codex** | 任意のリポジトリに OpenAI Codex の体系（AGENTS.md・.codex の hooks / rules / agents・ワークフロースキル 12 件）を初期セットアップ |
 | **update-codex** | 既存の Codex 体系を診断し、ギャップを表で提示して承認後に追補する（利用者の設定は消さない） |
 | **init-opencode** | 任意のリポジトリに OpenCode の体系（opencode.jsonc・.opencode の agents / plugin ガード・AGENTS.md・ワークフロースキル 11 件）を初期セットアップ |
 | **update-opencode** | 既存の OpenCode 体系を診断し、差分を承認後に追補する（利用者の規則・agent は消さない） |

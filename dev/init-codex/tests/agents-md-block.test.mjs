@@ -84,6 +84,14 @@ describe("agents-md-block", { concurrency: true }, () => {
         assert.ok(tpl.includes(token), `${token} が無い`)
       }
     })
+    it('decide-before-ask の索引は 1 行で、確認を省かず、計画承認の行が残る', () => {
+      const lines = tpl.split('\n')
+      const index = lines.filter((l) => l.includes('decide-before-ask') && !l.includes('使えるスキルは'))
+      assert.equal(index.length, 1)
+      assert.ok(index[0].startsWith('- 利用者に質問・確認する前に、`decide-before-ask` が導入されていれば'))
+      assert.ok(index[0].includes('計画承認・安全上の確認・手順や規約が定める確認は省かず、記録を承認の代わりにしない'))
+      assert.ok(lines.includes('- 実装は計画を作ってユーザーが承認してから始める。承認なしで実装に入らない。'))
+    })
     it('ツール固有の記述・マーカー・コードフェンスを含まない', () => {
       for (const token of ['.claude/', 'CLAUDE.md', '```', 'agent-cli-skills:agents-md']) {
         assert.ok(!tpl.includes(token), `${token} を含む`)

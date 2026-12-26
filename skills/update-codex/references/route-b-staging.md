@@ -128,13 +128,13 @@ SKILLS_CLI_VERSION="1.5.23"   # Step 4-4 と同じ固定版
 # Step 3 で承認された未導入スキル名だけを入れる（承認結果からエージェントが埋める。
 # 例: create-commit だけ承認したなら (create-commit)。全件を並べない・承認なしなら空にする）
 approved_skills=(create-commit)
-known_skills=" create-commit create-pr create-issue implement-issue implement-issue-tree implement-review implement-review-pr update-docs comment-code manage-worktrees dev-principles "
+known_skills=" create-commit create-pr create-issue implement-issue implement-issue-tree implement-review implement-review-pr update-docs comment-code manage-worktrees dev-principles decide-before-ask "
 
 skill_args=()
 for s in "${approved_skills[@]}"; do
   case "${known_skills}" in
     *" ${s} "*) ;;
-    *) echo "警告: 標準 11 スキルに無い名前のため処理しない: ${s}" >&2; continue ;;
+    *) echo "警告: 標準 12 スキルに無い名前のため処理しない: ${s}" >&2; continue ;;
   esac
   [ -e ".agents/skills/${s}" ] || skill_args+=(-s "${s}")
 done
