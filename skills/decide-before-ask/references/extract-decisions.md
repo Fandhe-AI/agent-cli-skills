@@ -67,6 +67,7 @@ extract-decisions.mjs [--root <dir>]... [--limit-files <N>]
 ## マスク
 
 - 規則は `create-commit` のシークレット検出（Step 2 (a)）の高信頼パターンと代入形に合わせる。プレースホルダは除外しない
+- `sk-` は直前が英数字のものを対象にしない（`task-…` などの語で文全体を伏せないため）。この点は `create-commit` の規則より検出範囲が狭い
 - 秘密情報を検出した文は全体を伏せる。メールアドレスは `[メールアドレス]` に置き換える。`evidence` の名前にも同じ検査を掛ける
 - 実行のたびに、置き場に触る前に偽のサンプルで自己テストする。失敗したら何も書かない
 - **パターン照合は網羅的ではない。** 候補を確認するときは、秘密情報が残っていないかも見る
@@ -77,8 +78,9 @@ extract-decisions.mjs [--root <dir>]... [--limit-files <N>]
 - `unprotected-merge` に当たったら `merge` は数えない。`reversible-technical` は自動では付けない
 - 次の語があればセッション限りにする（正本は `scripts/lib/candidates.mjs`）。過検出は安全側
   - 対象を指す形（「この」「今の」「本」「当」／ `this`・`current`）: PR（pull request）、セッション（session）、会話（conversation・chat）、タスク（task）、ラン（run）、作業（work・job・operation）
+  - 対象の語に限定の語が続く形: 「PR」「セッション」「会話」「タスク」「ラン」「作業」の後の「限り・中だけ・中のみ」、session only・session-only・for the session
   - 今回（this time）、今だけ・今のみ（for now・for the time being・only now・just now）、今日・本日・当日の「だけ・限り・のみ・中」（today only・only today・just today・for today）
-  - 一時的（temporary・temporarily）、離席中（while away・while I'm AFK・in my absence）、1 回だけ・一度限り（just once・only once・this once・once only・one-time・one time）
+  - 一時的（temporary・temporarily）、離席中（while away・while I'm AFK・in my absence）、1 回だけ・一度限り・一回きり（just once・only once・this once・once only・one-time・one time）
 - この検出は語の一致による補助で、網羅ではない。候補は人の確認まで有効にならないので、確認の時点で期限の有無を人が見る
 
 ## 由来のリポジトリ

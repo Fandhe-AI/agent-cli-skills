@@ -26,6 +26,7 @@ const KEYWORDS = {
 // セッション限りと読める語。概念ごとに日本語形と英語形を並べる（列挙は references と揃える）。
 // 過少検出は危険側なので、指示語だけで対象を指す形（「この PR」「this PR」）もそのまま拾う。
 // 「本」「当」は、担当・基本・日本などの熟語の一部を除く。
+// 対象の語に限定の語が続く形（「PR限り」）は指示語が無くても拾う。「プラン」「APR」の末尾は除く。
 const THIS_JA = '(?:この|今の|(?<![担基日相適見手正配該割妥不充台原根脚抜資標製弁本])[本当]) ?'
 const THIS_EN = '\\b(?:this|(?:the )?current) '
 const these = (ja, en) => [new RegExp(`${THIS_JA}(?:${ja})`, 'i'), new RegExp(`${THIS_EN}(?:${en})\\b`, 'i')]
@@ -36,13 +37,17 @@ const SESSION_ONLY = [
   these('タスク', 'task'),
   these('ラン(?![ァ-ヶー])', 'run'),
   these('作業', 'work|job|operation'),
+  [
+    /(?:(?<![A-Za-z])PR|セッション|会話|タスク|(?<![ァ-ヶー])ラン|作業) ?(?:限り|中だけ|中のみ)/i,
+    /\bsession[- ]only\b|\bfor the session\b/i,
+  ],
   [/今回/, /\bthis time\b/i],
   [/今(?:だけ|のみ)/, /\bfor now\b|\bfor the time being\b|\b(?:only|just) now\b/i],
   [/(?:今日|本日|当日)(?:だけ|限り|のみ|中)/, /\btoday only\b|\b(?:only|just|for) today\b/i],
   [/一時的/, /\btemporar(?:y|ily)\b/i],
   [/離席中/, /\bwhile (?:I(?:['’]m| am) )?(?:away|AFK)\b|\bin my absence\b/i],
   [
-    /(?:(?<![0-9０-９])[1１]|一) ?[回度](?:だけ|限り|のみ)/,
+    /(?:(?<![0-9０-９])[1１]|一) ?[回度](?:だけ|限り|のみ|きり)/,
     /\b(?:just|only|this) once\b|\bonce only\b|\bone[- ]time\b/i,
   ],
 ].flat()
