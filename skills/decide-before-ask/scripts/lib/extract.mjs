@@ -129,14 +129,18 @@ export async function extract({ roots, home, limit = Infinity, mask }) {
       }
       store.ids.add(row.id)
       added.push(row)
-      counts.added++
-      if (row.sessionOnly) counts.sessionOnly++
-      if (row.withheld) counts.withheld++
-      if (row.scope === UNKNOWN_SCOPE) counts.unknownScope++
-      if (row.category === null) counts.uncategorized++
     }
   }
 
-  saveStore(home, added, positions)
+  // 件数は実際に書いた行で数える。読み取り後に別の実行が先に書いた行は duplicate にする。
+  const written = saveStore(home, added, positions)
+  counts.added = written.length
+  counts.duplicate += added.length - written.length
+  for (const row of written) {
+    if (row.sessionOnly) counts.sessionOnly++
+    if (row.withheld) counts.withheld++
+    if (row.scope === UNKNOWN_SCOPE) counts.unknownScope++
+    if (row.category === null) counts.uncategorized++
+  }
   return { files, candidates: counts, unknown }
 }

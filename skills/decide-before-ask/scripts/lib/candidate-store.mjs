@@ -135,11 +135,12 @@ export function saveRecords(home, records) {
 }
 
 /** ロック内で置き場を読み直し、まだ無い id の候補を末尾に足して位置を書く。既存の行はバイト単位で残す。
- * - 順: candidates.jsonl → state.json（間で止まっても次回は id で重複しない） */
+ * - 順: candidates.jsonl → state.json（間で止まっても次回は id で重複しない）
+ * - 戻り値: 実際に足した行 */
 export function saveStore(home, added, files) {
   mkdirSync(home, { recursive: true, mode: 0o700 })
   chmodSync(home, 0o700)
-  withLock(home, () => {
+  return withLock(home, () => {
     const { existing, ids } = loadStore(home)
     const fresh = added.filter((row) => !ids.has(row.id))
     const old = existing ?? Buffer.alloc(0)
@@ -147,5 +148,6 @@ export function saveStore(home, added, files) {
     const lines = fresh.map((row) => `${JSON.stringify(row)}\n`).join('')
     writeAtomic(join(home, 'candidates.jsonl'), Buffer.concat([old, Buffer.from(newline + lines)]))
     writeAtomic(join(home, 'state.json'), `${JSON.stringify({ version: 1, files: Object.fromEntries(files) })}\n`)
+    return fresh
   })
 }
