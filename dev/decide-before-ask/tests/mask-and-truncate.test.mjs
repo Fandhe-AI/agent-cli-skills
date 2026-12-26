@@ -242,6 +242,13 @@ test('候補は質問文をマスクして持ち、長すぎる分は省き、�
   assert.deepEqual([secret.question, secret.questionWithheld], [null, 'secret'])
 })
 
+test('list は OpenCode の形の sessionId も出す', (t) => {
+  const box = sandbox(t)
+  const sessionId = `ses_${MIXED}`
+  put(box, 'candidates.jsonl', [row('q-1', { evidence: { project: null, sessionId, file: null, line: null } })])
+  assert.equal(list(box).groups[0].candidates[0].evidence.sessionId, sessionId)
+})
+
 test('list は質問文と出どころを出し、古い行と秘密情報はその旨を出す', (t) => {
   const box = sandbox(t)
   const qa = (id, over) => row(id, {
@@ -276,6 +283,8 @@ test('回答のメモは有無とマスク済みの本文を持つ', () => {
   assert.deepEqual(pick(noted(1)), [true, null, null])
   for (const empty of ['', '  ', null]) assert.deepEqual(pick(noted(empty)), [false, null, null])
   assert.deepEqual(pick(ask()), [false, null, null])
+  const freeform = ask({}, { answer: '自由な回答', result: { annotations: { 架空の質問: { notes: '自由な本文' } } } })
+  assert.deepEqual(pick(freeform), [true, null, null])
 })
 
 test('メモ・切り詰め・旧形式の候補は、判断文を指定したときだけ有効にできる', (t) => {
@@ -290,6 +299,8 @@ test('メモ・切り詰め・旧形式の候補は、判断文を指定した�
     old,
     qa('q-plain', 'bypass'),
     qa('q-free', 'review-loop', { decision: null, withheld: 'freeform' }),
+    qa('q-free-note', 'delete', { decision: null, withheld: 'freeform', hasNote: true }),
+    qa('q-secret-note', 'delete', { decision: null, withheld: 'secret', hasNote: true }),
   ])
   const before = read(box, 'candidates.jsonl')
   const { text, groups } = list(box)
@@ -309,7 +320,7 @@ test('メモ・切り詰め・旧形式の候補は、判断文を指定した�
     assert.equal(result.status, 2)
     assert.ok(!result.stderr.includes(OLD_SECRET))
   }
-  for (const id of ['q-plain', 'q-free']) assert.equal(apply('--ids', id, '--decision', '文').status, 3, id)
+  for (const id of ['q-plain', 'q-free', 'q-free-note', 'q-secret-note']) assert.equal(apply('--ids', id, '--decision', '文').status, 3, id)
   for (const id of ['q-note', 'q-cut', 'q-old']) {
     assert.equal(apply('--ids', id, '--decision', `${id} の完全な文（本番は除く）`).status, 0, id)
   }

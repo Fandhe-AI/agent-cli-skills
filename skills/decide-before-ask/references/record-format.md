@@ -234,7 +234,7 @@ node "${SCRIPT}" list
 | `unverified` | `hasNote` の欄が無い旧版の回答の候補。メモの有無が分からないので `--decision` で指定する |
 | `override` | `--decision` を指定したが、`truncated`・`note`・`unverified` のどれでもない |
 
-`--decision` を指定すると、`truncated`・`note`・`unverified` と、保存された `decision` の欠落・秘密情報は指定した文で解消する。ほかの理由は残る。
+`--decision` を指定すると、`truncated`・`note`・`unverified` と、保存された `decision` の欠落・秘密情報は指定した文で解消する。ほかの理由は残る。`withheld` が `freeform`・`secret` の候補は、指定しても `decision` の理由で有効にできない。
 | `scope` | 範囲が `unknown`（`--scope` で指定する） |
 | `session-only` | セッション限り。将来の日時の `--expires` が要る（無期限にはできない） |
 | `expired` | 期限が現在以前 |

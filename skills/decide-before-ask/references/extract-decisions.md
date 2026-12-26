@@ -103,7 +103,7 @@ node "${SCRIPT}"
 | `question` | 確認用のマスク済みの質問文。500 文字を超える分は省いて `…` を付ける。memory と秘密情報を検出した場合は `null`。欄の無い行は旧版 |
 | `questionWithheld` | 質問文に秘密情報を検出したら `secret`、他は `null` |
 | `hasNote` | 回答にメモがあったか。欄の無い質問の行は旧版で、有無が分からない |
-| `note` / `noteWithheld` | 確認用のマスク済みのメモ（500 文字まで）。秘密情報を検出したら `note` は `null`、`noteWithheld` は `secret` |
+| `note` / `noteWithheld` | 確認用のマスク済みのメモ（500 文字まで）。回答が label に合わない（`freeform`）場合は持たない。秘密情報を検出したら `note` は `null`、`noteWithheld` は `secret` |
 | `evidence` | `project`・`sessionId`・`file`（memory のファイル名）・`line`。該当しないものは `null`（Codex の候補は `project` が `null`、OpenCode の候補は `project` と `line` が `null`） |
 
 候補の確認と有効化は `confirm-decisions.mjs`（`record-format.md`）。`category: null` と `decision: null` の候補は有効にできず、`scope: "unknown"` の候補は `--scope` が要る。
@@ -120,6 +120,7 @@ node "${SCRIPT}"
 - `sk-` は直前が英数字のものを対象にしない（`task-…` などの語で文全体を伏せないため）。この点は `create-commit` の規則より検出範囲が狭い
 - 上に加えて、接頭辞で分かる各サービスのトークン、認証ヘッダ（`Authorization`・`Bearer`）、一般則（接頭辞 + `_` `-` `.` + 英大文字・英小文字・数字がすべて混ざる英数字 20 文字以上）を検出する（正本は `scripts/lib/mask.mjs`）。一般則は CamelCase と数字を含む長いファイル名なども伏せる（伏せすぎる側へ倒す）。OpenCode の `sessionId`（`ses_` 始まり）は一般則の対象にしない
 - 保存済みの文は、`confirm-decisions.mjs list`・`apply` と `lookup-decision.mjs` でも同じ検査を掛ける（保存したファイルは書き換えない）
+- 代入形は `SECRET_KEY` のように後ろに語が続く鍵名、`x-api-key`、コマンドの引数（`--password 値`）、日本語の地の文（「パスワードは 値」）、全角の区切りを含む。接続 URL はユーザー名が空の形も含む
 - 秘密情報を検出した文は全体を伏せる。メールアドレスは `[メールアドレス]` に置き換える。`evidence` の名前にも同じ検査を掛ける
 - 実行のたびに、置き場に触る前に偽のサンプルで自己テストする。失敗したら何も書かない
 - **パターン照合は網羅的ではない。** 候補を確認するときは、秘密情報が残っていないかも見る

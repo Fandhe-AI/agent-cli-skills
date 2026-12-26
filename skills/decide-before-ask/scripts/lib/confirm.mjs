@@ -1,6 +1,7 @@
 // 候補の一覧・有効化・見送りと、記録の撤回の判定。読み書きをしない純粋関数で、現在時刻は引数で受ける。
 // - 候補の行は id 以外が未検証なので、すべての値を疑う
 // 規則: ../../references/record-format.md
+import { safeSessionId } from './candidates.mjs'
 import { ALWAYS_ASK_CATEGORIES, DECIDABLE_CATEGORIES, isScope, isTime, parseRecords } from './decision-records.mjs'
 import { mask } from './mask.mjs'
 
@@ -68,7 +69,7 @@ function context({ source, question, questionWithheld, evidence }, legacy) {
     question: secret ? null : shownQuestion.decision,
     questionNote,
     evidence: {
-      sessionId: typeof sessionId === 'string' ? shown(sessionId).decision : null,
+      sessionId: safeSessionId(sessionId, mask),
       line: Number.isSafeInteger(line) ? line : null,
     },
   }
@@ -92,6 +93,8 @@ export function blockers(candidate, { scope, expires, now, decision }) {
   const inexact = inexactReasons(candidate)
   if (decision === undefined) reasons.push(...inexact)
   else if (inexact.length === 0) reasons.push('override')
+  // 自由記述と秘密情報で伏せた回答は、判断文を指定しても有効にしない。
+  if (['freeform', 'secret'].includes(candidate.withheld) && !reasons.includes('decision')) reasons.push('decision')
   if (typeof record.decision === 'string' && mask(record.decision).secret) reasons.push('secret')
   if (!isScope(record.scope)) reasons.push('scope')
   if (candidate.sessionOnly !== false && expires === undefined) reasons.push('session-only')

@@ -138,8 +138,8 @@ test('メモ付き・自由記述・未回答・複数の質問。メモは確�
     ['q2', null, 'freeform', false],
     ['q3', null, 'freeform', false],
   ])
-  assert.doesNotMatch(storeText(box), /架空の(?:説明|メモのみ|本文)/)
-  assert.deepEqual(rows(box).map((r) => [r.hasNote, r.note]), [[true, '架空のメモ。今回だけ'], [true, '架空の自由記述'], [false, null]])
+  assert.doesNotMatch(storeText(box), /架空の(?:説明|メモのみ|自由記述|本文)/)
+  assert.deepEqual(rows(box).map((r) => [r.hasNote, r.note]), [[true, '架空のメモ。今回だけ'], [true, null], [false, null]])
 })
 
 test('cwd は turn_context で決め、親の session_meta が続いても自分の sessionId を使う', (t) => {
