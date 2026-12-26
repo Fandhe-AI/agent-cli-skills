@@ -473,6 +473,13 @@ test('回答の無い質問・拒否・壊れた形は候補にせず、理由�
   assert.deepEqual([out.unknown.answer, out.unknown.timestamp], [1, 1])
 })
 
+test('引用符の無い「 #」を含む memory は候補にせず、unknown に数える', (t) => {
+  const box = sandbox(t)
+  write(box, 'proj/memory/note.md', memory('架空の決定 #1 は今回だけ'))
+  const out = output(run(box))
+  assert.deepEqual([out.candidates.added, out.unknown.description], [0, 1])
+})
+
 test('memory は引用符の有無を読み、推測が要る値は飛ばす', () => {
   for (const raw of ['値 A', '"値 A"', "'値 A'"]) assert.equal(parseMemory(memory(raw)).description, '値 A')
   for (const raw of ['|\n  長い値', '>-\n  長い値', '前半\n  後半', '']) {
