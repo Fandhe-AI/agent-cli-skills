@@ -75,7 +75,11 @@ extract-decisions.mjs [--root <dir>]... [--limit-files <N>]
 
 - 類型はキーワードで判定する（正本は `scripts/lib/candidates.mjs`）。必ず聞く類型に当たればそれを採る。引ける類型はちょうど 1 つに当たったときだけ採る
 - `unprotected-merge` に当たったら `merge` は数えない。`reversible-technical` は自動では付けない
-- 「今回」「このセッション」「この PR」「1 回だけ」「今だけ」「今日だけ」「このタスク」「このラン」「一時的」「離席中」「this time only」などがあればセッション限りにする。過検出は安全側
+- 次の語があればセッション限りにする（正本は `scripts/lib/candidates.mjs`）。過検出は安全側
+  - 対象を指す形（「この」「今の」「本」「当」／ `this`・`current`）: PR（pull request）、セッション（session）、会話（conversation・chat）、タスク（task）、ラン（run）、作業（work・job・operation）
+  - 今回（this time）、今だけ・今のみ（for now・for the time being・only now・just now）、今日・本日・当日の「だけ・限り・のみ・中」（today only・only today・just today・for today）
+  - 一時的（temporary・temporarily）、離席中（while away・while I'm AFK・in my absence）、1 回だけ・一度限り（just once・only once・this once・once only・one-time・one time）
+- この検出は語の一致による補助で、網羅ではない。候補は人の確認まで有効にならないので、確認の時点で期限の有無を人が見る
 
 ## 由来のリポジトリ
 
@@ -98,4 +102,4 @@ extract-decisions.mjs [--root <dir>]... [--limit-files <N>]
 2026-12-26 に、キー名と型を確かめた。`measure-questions.md` の形式に加えて、次を使う。
 
 - 回答の結果の行: `toolUseResult.questions[]`（`question`・`header`・`options[].label`・`options[].description`・`multiSelect`）と `toolUseResult.answers`（質問文をキーにした文字列）。同じ行に `cwd`・`sessionId`・`timestamp`
-- memory の frontmatter: `description` は引用符の有無が混在する。`metadata.modified` は無いことがある。1 行で完結しない値と、引用符が無く「 #」を含むか `#` で始まる値（コメントか本文か決められない。引用符で囲めば読む）は読まずに `unknown.description` に数える
+- memory の frontmatter: `description` は引用符の有無が混在する。`metadata.modified` は無いことがある。1 行で完結しない値（空行やコメント行を挟んで続くもの、次の行がキーの形でないものを含む）と、引用符が無く「 #」を含むか `#` で始まる値（コメントか本文か決められない。引用符で囲めば読む）は読まずに `unknown.description` に数える

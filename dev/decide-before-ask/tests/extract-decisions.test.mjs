@@ -560,3 +560,53 @@ test('memory は引用符の有無を読み、推測が要る値は飛ばす', (
   assert.equal(parseMemory(nested).modified, '2000-01-01T00:00:00Z')
   assert.equal(cleanText(' a\u0007b\u200Bc\n\td\u202E '), 'abc d')
 })
+
+test('memory の継続行は空行やコメント行を挟んでも読まない', () => {
+  const unknown = [
+    'マージは自動で行う\n\n  ただし今回だけ', 'a\n\n\n  b', 'a\n  \n\n  b', '"a"\n\n  b', "'a'\n\n  b",
+    'a\n# c\n  b', 'a\n\n# c\n\n  b', 'a\nただし今回だけ', 'a\n\nただし今回だけ',
+  ]
+  for (const raw of unknown) assert.deepEqual(parseMemory(memory(raw)), { unknown: 'description' }, JSON.stringify(raw))
+  for (const extra of ['\nmetadata:\n  type: sample\n', '# c\n\nname: x\n', '\n']) {
+    assert.equal(parseMemory(memory('a', extra)).description, 'a', JSON.stringify(extra))
+  }
+  assert.equal(parseMemory('---\ndescription: a\n\n---\n  字下げの本文\n').description, 'a')
+  const nested = memory('x', 'metadata:\n  modified: 2000-01-01T00:00:00Z\n\n    続き\n')
+  assert.equal(parseMemory(nested).modified, null)
+})
+
+test('空行を挟んで続く description の memory は候補にせず、unknown に数える', (t) => {
+  const box = sandbox(t)
+  write(box, 'proj/memory/note.md', memory('マージは自動で行う\n\n  ただし今回だけ'))
+  const out = output(run(box))
+  assert.deepEqual([out.candidates.added, out.unknown.description], [0, 1])
+})
+
+test('セッション限りは概念ごとに日本語と英語の形を検出する', () => {
+  const cases = {
+    pr: ['この PR のみ', '本 PR のみ', '本PRのみ', '当 PR のみ', '以下本 PR のみ', 'Merge this PR only', 'for this PR only', 'just this PR', 'only this pull request'],
+    session: ['このセッション', '本セッションのみ', '当セッション限り', 'for this session only', 'current session'],
+    conversation: ['この会話', '本会話のみ', '当会話のみ', 'in this conversation', 'this chat only'],
+    time: ['今回', 'this time only', 'only this time', 'just this time'],
+    now: ['今だけ', '今のみ', 'for now', 'for the time being', 'just for now'],
+    today: ['今日だけ', '本日限り', '当日のみ', 'today only', 'only today', 'just for today'],
+    task: ['このタスク', '本タスクのみ', '当タスク限り', '今のタスク', 'for this task only', 'the current task'],
+    run: ['このラン', '本ランのみ', '当ラン限り', 'this run only', 'current run'],
+    work: ['この作業', '本作業のみ', '当作業限り', 'this work only', 'for this operation'],
+    temporary: ['一時的に許可', 'temporarily allow', 'a temporary exception'],
+    away: ['離席中', "while I'm away", 'while I am away', 'while away', 'in my absence', 'while I’m AFK'],
+    once: ['1 回だけ', '一度限り', 'just once', 'only once', 'this once', 'one time only', 'a one-time exception'],
+  }
+  for (const [concept, texts] of Object.entries(cases)) {
+    for (const text of texts) assert.ok(isSessionOnly(text), `${concept}: ${text}`)
+  }
+})
+
+test('セッション限りは語の部分一致では検出しない', () => {
+  for (const text of [
+    'このランナーは常に使う', '本ランナーを使う', '当ランタイムを使う', 'このランダムな値', '本番へマージする',
+    '本番作業は常に確認する', '担当タスクを決める', '担当 PR を見る', '基本作業とする', '日本 PR 協会',
+    'この prompt を使う', 'この project の方針', 'this project', 'this process', 'this runner', 'this workflow',
+    'use formats consistently', 'for nowhere', 'temporal ordering', '11回だけ再試行する',
+  ]) assert.ok(!isSessionOnly(text), text)
+})

@@ -23,8 +23,29 @@ const KEYWORDS = {
   'review-loop': /(?:レビュー|指摘)の?(?:指摘)?の?(?:ループ|連鎖)|review.?loop/i,
   'out-of-scope-finding': /スコープ外|out.of.scope/i,
 }
-const SESSION_ONLY =
-  /今回|このセッション|この会話|この ?PR|(?:(?<![0-9０-９])[1１]|一) ?[回度](?:だけ|限り|のみ)|今(?:だけ|のみ)|(?:今日|本日)(?:だけ|限り|のみ|中)|(?:この|今の) ?(?:タスク|ラン(?!ナー|タイム)|作業)|一時的|離席中|this session|this conversation|just (?:this )?once|only this time|this time only/i
+// セッション限りと読める語。概念ごとに日本語形と英語形を並べる（列挙は references と揃える）。
+// 過少検出は危険側なので、指示語だけで対象を指す形（「この PR」「this PR」）もそのまま拾う。
+// 「本」「当」は、担当・基本・日本などの熟語の一部を除く。
+const THIS_JA = '(?:この|今の|(?<![担基日相適見手正配])[本当]) ?'
+const THIS_EN = '\\b(?:this|(?:the )?current) '
+const these = (ja, en) => [new RegExp(`${THIS_JA}(?:${ja})`, 'i'), new RegExp(`${THIS_EN}(?:${en})\\b`, 'i')]
+const SESSION_ONLY = [
+  these('PR(?![A-Za-z])', 'PR|pull request'),
+  these('セッション', 'session'),
+  these('会話', 'conversation|chat'),
+  these('タスク', 'task'),
+  these('ラン(?![ァ-ヶー])', 'run'),
+  these('作業', 'work|job|operation'),
+  [/今回/, /\bthis time\b/i],
+  [/今(?:だけ|のみ)/, /\bfor now\b|\bfor the time being\b|\b(?:only|just) now\b/i],
+  [/(?:今日|本日|当日)(?:だけ|限り|のみ|中)/, /\btoday only\b|\b(?:only|just|for) today\b/i],
+  [/一時的/, /\btemporar(?:y|ily)\b/i],
+  [/離席中/, /\bwhile (?:I(?:['’]m| am) )?(?:away|AFK)\b|\bin my absence\b/i],
+  [
+    /(?:(?<![0-9０-９])[1１]|一) ?[回度](?:だけ|限り|のみ)/,
+    /\b(?:just|only|this) once\b|\bonce only\b|\bone[- ]time\b/i,
+  ],
+].flat()
 
 /** 文から類型を 1 つ選ぶ。決められなければ null。 */
 export function classify(text) {
@@ -35,7 +56,7 @@ export function classify(text) {
   return matched.length === 1 ? matched[0] : null
 }
 
-export const isSessionOnly = (text) => SESSION_ONLY.test(text)
+export const isSessionOnly = (text) => SESSION_ONLY.some((pattern) => pattern.test(text))
 
 /** 制御文字と書式文字を除き、空白を 1 つに畳む。 */
 export function cleanText(value) {
@@ -135,10 +156,11 @@ export function questionCandidates({ toolUseId, result, scope, project, line, ma
 }
 
 // 値が 1 行で完結する形だけを読む。ブロックスカラーや継続行は推測しない。
-function scalar(raw, next, indent) {
-  // 現在のキーより深い字下げの行だけが継続行。
-  const following = /^(\s*)\S/.exec(next ?? '')
-  if (following && following[1].length > indent.length) return null
+// rest は frontmatter の残りの行。空行とコメント行は飛ばして、次の行で継続の有無を見る。
+function scalar(raw, rest, indent) {
+  const next = rest.find((line) => !/^\s*(?:#|$)/.test(line))
+  // 深い字下げの行は継続行。キーの形でない行も、値の一部でないと決められないので読まない。
+  if (next !== undefined && (/^\s*/.exec(next)[0].length > indent.length || !/:(?:\s|$)/.test(next))) return null
   const value = raw.trim()
   if (value.startsWith('"')) {
     try {
@@ -170,10 +192,10 @@ export function parseMemory(source) {
     const match = /^(\s*)([A-Za-z_][\w-]*):(.*)$/.exec(lines[index])
     if (!match) continue
     const [, indent, key, raw] = match
-    const next = index + 1 < end ? lines[index + 1] : undefined
+    const rest = lines.slice(index + 1, end)
     if (indent === '') parent = key
-    if (indent === '' && key === 'description') description = scalar(raw, next, indent)
-    if (indent !== '' && parent === 'metadata' && key === 'modified') modified = scalar(raw, next, indent)
+    if (indent === '' && key === 'description') description = scalar(raw, rest, indent)
+    if (indent !== '' && parent === 'metadata' && key === 'modified') modified = scalar(raw, rest, indent)
   }
   if (!description) return { unknown: 'description' }
   return { description, modified: isTime(modified) ? modified : null }
