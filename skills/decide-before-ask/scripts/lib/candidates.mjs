@@ -26,7 +26,7 @@ const KEYWORDS = {
 // セッション限りと読める語。概念ごとに日本語形と英語形を並べる（列挙は references と揃える）。
 // 過少検出は危険側なので、指示語だけで対象を指す形（「この PR」「this PR」）もそのまま拾う。
 // 「本」「当」は、担当・基本・日本などの熟語の一部を除く。
-const THIS_JA = '(?:この|今の|(?<![担基日相適見手正配])[本当]) ?'
+const THIS_JA = '(?:この|今の|(?<![担基日相適見手正配該割妥不充台原根脚抜資標製弁本])[本当]) ?'
 const THIS_EN = '\\b(?:this|(?:the )?current) '
 const these = (ja, en) => [new RegExp(`${THIS_JA}(?:${ja})`, 'i'), new RegExp(`${THIS_EN}(?:${en})\\b`, 'i')]
 const SESSION_ONLY = [

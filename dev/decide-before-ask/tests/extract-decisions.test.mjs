@@ -608,5 +608,7 @@ test('セッション限りは語の部分一致では検出しない', () => {
     '本番作業は常に確認する', '担当タスクを決める', '担当 PR を見る', '基本作業とする', '日本 PR 協会',
     'この prompt を使う', 'この project の方針', 'this project', 'this process', 'this runner', 'this workflow',
     'use formats consistently', 'for nowhere', 'temporal ordering', '11回だけ再試行する',
+    '該当 PR をマージする', '該当タスク', '該当セッション', '割当タスク', '妥当作業', '不当タスク', '充当作業', '台本作業',
+    '原本作業', '根本作業', '脚本作業', '抜本作業', '資本タスク', '標本作業', '製本作業', '弁当作業', '本当タスク',
   ]) assert.ok(!isSessionOnly(text), text)
 })
