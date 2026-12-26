@@ -40,7 +40,7 @@ export function resolveHome(env) {
 }
 
 // 実在しない日時は Date が繰り上げるため、往復して同じ文字列になるものだけを通す。
-function isTime(value) {
+export function isTime(value) {
   const match = typeof value === 'string' && TIME.exec(value)
   if (!match) return false
   const date = new Date(value)
