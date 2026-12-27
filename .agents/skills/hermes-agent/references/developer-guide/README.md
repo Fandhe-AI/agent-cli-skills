@@ -29,3 +29,22 @@
 | Video Generation Provider Plugins | Video-gen provider plugins register a backend that services every `video_generate` tool call. | [video-gen-provider-plugin.md](./video-gen-provider-plugin.md) |
 | Web Search Provider Plugins | Web-search provider plugins register a backend that services `web_search`, `web_extract` and optional deep-crawl tool calls. | [web-search-provider-plugin.md](./web-search-provider-plugin.md) |
 | Desktop Rig: Before/After Screenshots and Live Tests | One command that starts headless Desktop legs at any git ref, fake remote machines at any version and a spend-free model, drives scenario scripts over CDP and publishes the shots | [desktop-rig.md](./desktop-rig.md) |
+| Write a Python plugin | Build a tool and a reply hook with `hermes_sdk`, prepare plugin.yaml, and migrate a register(ctx) plugin. | [python-sdk-guide.md](./python-sdk-guide.md) |
+| Python plugin SDK: Core plugin API | Core plugin API declarations in the Python plugin SDK (beta). | [python-sdk-plugin.md](./python-sdk-plugin.md) |
+| Python plugin SDK: Profile services and media | Profile services and media declarations in the Python plugin SDK (beta). | [python-sdk-services.md](./python-sdk-services.md) |
+| Python plugin SDK: Model providers and CLI logins | Model providers and CLI logins declarations in the Python plugin SDK (beta). | [python-sdk-models.md](./python-sdk-models.md) |
+| Python plugin SDK: Hook targets | Hook targets declarations in the Python plugin SDK (beta). | [python-sdk-hooks.md](./python-sdk-hooks.md) |
+| Python plugin SDK: Hook events and results (1/2) | Hook events and results (1/2) declarations in the Python plugin SDK (beta). | [python-sdk-hook-types-1.md](./python-sdk-hook-types-1.md) |
+| Python plugin SDK: Hook events and results (2/2) | Hook events and results (2/2) declarations in the Python plugin SDK (beta). | [python-sdk-hook-types-2.md](./python-sdk-hook-types-2.md) |
+| Python plugin SDK: Commands and RPC | Commands and RPC declarations in the Python plugin SDK (beta). | [python-sdk-commands.md](./python-sdk-commands.md) |
+| Python plugin SDK: Gemini helpers | Gemini helpers declarations in the Python plugin SDK (beta). | [python-sdk-gemini.md](./python-sdk-gemini.md) |
+| Python plugin SDK: Context engines | Context engines declarations in the Python plugin SDK (beta). | [python-sdk-context.md](./python-sdk-context.md) |
+| Python plugin SDK: Memory providers | Memory providers declarations in the Python plugin SDK (beta). | [python-sdk-memory.md](./python-sdk-memory.md) |
+| Python plugin SDK: Terminal environments | Terminal environments declarations in the Python plugin SDK (beta). | [python-sdk-terminal.md](./python-sdk-terminal.md) |
+| Python plugin SDK: Middleware | Middleware declarations in the Python plugin SDK (beta). | [python-sdk-middleware.md](./python-sdk-middleware.md) |
+| Python plugin SDK: Gateway platforms | Gateway platforms declarations in the Python plugin SDK (beta). | [python-sdk-platform.md](./python-sdk-platform.md) |
+| Python plugin SDK: Model provider profile | Model provider profile declarations in the Python plugin SDK (beta). | [python-sdk-provider-profile.md](./python-sdk-provider-profile.md) |
+| Python plugin SDK: Provider interfaces | Provider interfaces declarations in the Python plugin SDK (beta). | [python-sdk-providers.md](./python-sdk-providers.md) |
+| Python plugin SDK: Approvals, prompts and session settings | Approvals, prompts and session settings declarations in the Python plugin SDK (beta). | [python-sdk-surface.md](./python-sdk-surface.md) |
+| Python plugin SDK: Testing a plugin offline | Testing a plugin offline declarations in the Python plugin SDK (beta). | [python-sdk-testing.md](./python-sdk-testing.md) |
+| Plugin-served skill catalogs | Expose a plugin catalog in Skills with provider-owned consent and installation (experimental). | [skill-catalog-provider.md](./skill-catalog-provider.md) |
