@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { withoutReport } from './lib/report.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const SCRIPTS = join(ROOT, 'skills', 'decide-before-ask', 'scripts')
@@ -453,7 +454,7 @@ test('revoke は指定した active の記録を参照から外す', (t) => {
   assert.equal(cli(box, 'confirm-decisions', ['revoke', '--ids', 'r-1', '--scope', 'global']).status, 2)
   assert.equal(JSON.parse(lookup(box).stdout).result, 'found')
   const done = revoke('r-1')
-  assert.deepEqual(JSON.parse(done.stdout), { result: 'revoked', ids: ['r-1'] })
+  assert.deepEqual(withoutReport(done.stdout, 'confirm.revoke'), { result: 'revoked', ids: ['r-1'] })
   assert.equal(JSON.parse(lookup(box).stdout).result, 'none')
   const saved = read(box, 'records.jsonl').trimEnd().split('\n').map((line) => JSON.parse(line))
   assert.deepEqual(saved.map((r) => r.status), ['superseded', 'superseded', 'active'])

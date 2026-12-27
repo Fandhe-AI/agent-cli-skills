@@ -66,10 +66,11 @@ node "${SCRIPT}"
 
 ## 出力と終了コード
 
-標準出力は件数だけの JSON 1 行。文、パス、例外文は出さない。
+標準出力は件数と `operation`・`elapsedMs` だけの JSON 1 行。文、パス、例外文は出さない。失敗時は標準出力が空で、標準エラーに固定の文の行と、続けて `{"operation":"extract","ok":false,"elapsedMs":15}` の形の JSON 1 行を出す。
 
 | キー | 中身 |
 |------|------|
+| `operation` / `elapsedMs` | 操作名（`extract`）と所要時間（ミリ秒。0 以上の整数） |
 | `files` | `read` / `skipped`（前回から変化なし）/ `remaining`（上限で残った）/ `unreadable` |
 | `candidates` | `added` / `duplicate` と、追加分のうち `sessionOnly` / `withheld` / `unknownScope` / `uncategorized` |
 | `unknown` | 解釈できなかった数。`json` / `shape` / `question` / `answer` / `timestamp` / `frontmatter` / `description` / `noQuestion`（質問ツールの呼び出しが無かった Codex のログのファイル数）/ `asyncQuestion`（回答との対応が残らない Codex の非同期の質問の呼び出し数）/ `compressed`（この Node では展開できない `.zst` のファイル数）/ `sqlite`（この Node で `node:sqlite` が使えないか DB を URL で開けない（22.15.0 / 23.10.0 より前）か URL のクエリが SQLite へ渡らず飛ばした OpenCode の DB の数）/ `schema`（必要な表・列が無い OpenCode の DB の数）/ `oversize`（「入力の大きさの上限」を超えた行・ファイル・DB の値の数） |

@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { withoutReport } from './lib/report.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const SKILL = join(ROOT, 'skills', 'decide-before-ask')
@@ -55,7 +56,7 @@ const query = (box, category = 'merge', repo = REPO, opts) => run(box, ['--categ
 function output(r) {
   assert.equal(r.status, 0, `exit ${r.status} / stderr: ${r.stderr}`)
   assert.equal(r.stdout.split('\n').length, 2, `JSON 1 行でない: ${r.stdout}`)
-  return JSON.parse(r.stdout)
+  return withoutReport(r.stdout, 'lookup')
 }
 function failed(r, status) {
   assert.equal(r.status, status, `stdout: ${r.stdout} / stderr: ${r.stderr}`)

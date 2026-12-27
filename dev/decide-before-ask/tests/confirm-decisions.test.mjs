@@ -10,6 +10,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { withoutReport } from './lib/report.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const SCRIPTS = join(ROOT, 'skills', 'decide-before-ask', 'scripts')
@@ -56,17 +57,20 @@ function seed(box, candidates, records) {
   if (records) put(box, 'records.jsonl', jsonl(records))
 }
 
+const OPERATIONS = { 'confirm-decisions': 'confirm', 'extract-decisions': 'extract', 'lookup-decision': 'lookup' }
 function cli(box, name, args) {
-  return spawnSync(process.execPath, [join(SCRIPTS, `${name}.mjs`), ...args], {
+  const result = spawnSync(process.execPath, [join(SCRIPTS, `${name}.mjs`), ...args], {
     env: { PATH: process.env.PATH, HOME: box.home, DECIDE_BEFORE_ASK_HOME: box.store }, encoding: 'utf8', cwd: box.dir,
   })
+  const operation = name === 'confirm-decisions' ? `confirm.${args[0]}` : OPERATIONS[name]
+  return { ...result, operation }
 }
 const run = (box, ...args) => cli(box, 'confirm-decisions', args)
 
 function ok(result) {
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stdout.trimEnd().split('\n').length, 1)
-  return JSON.parse(result.stdout)
+  return withoutReport(result.stdout, result.operation)
 }
 function fails(box, status, ...args) {
   const before = snapshot(box)

@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as zlib from 'node:zlib'
+import { withoutReport } from './lib/report.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const SCRIPTS = join(ROOT, 'skills', 'decide-before-ask', 'scripts')
@@ -88,7 +89,7 @@ function run(box, args = [], env = {}) {
 function output(r) {
   assert.equal(r.status, 0, `exit ${r.status} / stderr: ${r.stderr}`)
   assert.equal(r.stderr, '')
-  return JSON.parse(r.stdout)
+  return withoutReport(r.stdout, 'extract')
 }
 
 const storeText = (box, name = 'candidates.jsonl') => readFileSync(join(box.store, name), 'utf8')

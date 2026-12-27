@@ -10,6 +10,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { withoutReport } from './lib/report.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const SCRIPTS = join(ROOT, 'skills', 'decide-before-ask', 'scripts')
@@ -95,7 +96,7 @@ function output(r) {
   assert.equal(r.status, 0, `exit ${r.status} / stderr: ${r.stderr}`)
   assert.equal(r.stderr, '')
   assert.equal(r.stdout.split('\n').length, 2, `JSON 1 行でない: ${r.stdout}`)
-  return JSON.parse(r.stdout)
+  return withoutReport(r.stdout, 'extract')
 }
 
 const storeText = (box, name = 'candidates.jsonl') => readFileSync(join(box.store, name), 'utf8')
