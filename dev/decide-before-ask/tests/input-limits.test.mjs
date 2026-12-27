@@ -55,6 +55,7 @@ test('上限の定数は、実在する数十 MB のログを読める大きさ�
   assert.ok(LIMITS.lineBytes >= 64 * MiB && LIMITS.zstdBytes >= 512 * MiB)
   assert.ok(LIMITS.storeBytes >= 64 * MiB && LIMITS.memoryBytes >= MiB)
   assert.ok(LIMITS.measureEntries >= 1_000_000)
+  assert.ok(LIMITS.pendingCalls >= 1000 && LIMITS.pendingBytes >= 4 * MiB && LIMITS.pendingBytes <= 32 * MiB)
 })
 
 test('長すぎる行は本文を持たずに長さだけを返し、続きの行は読める', async () => {
@@ -112,6 +113,57 @@ test('圧縮ログは展開後の総量が上限を超えたら失敗にする',
   writeFileSync(path, zlib.zstdCompressSync(Buffer.from(jsonl(codexRows('c1')))))
   await assert.rejects(collect(readCodexEvents(path, { maxTotalBytes: 100 })), OversizeError)
   assert.equal((await collect(readCodexEvents(path))).length, 2)
+})
+
+// 呼び出し id ごとの [session_meta を除く質問の行, 回答の行]。
+const codexCall = (id) => codexRows(id).slice(1)
+const unanswered = (ids) => [codexRows('s')[0], ...ids.map((id) => codexCall(id)[0])]
+const answeredInTurn = (ids) => [codexRows('s')[0], ...ids.flatMap(codexCall)]
+// 1 件の呼び出しが持つ量は、引数の長さより少し大きい。
+const ARGUMENT_BYTES = Buffer.byteLength(codexCall('c1')[0].payload.arguments)
+
+test('Codex の回答を待つ質問は、件数とバイト数の上限を超えたらファイル全体を失敗にする', async (t) => {
+  const box = sandbox(t)
+  const path = join(box.dir, 'rollout-a.jsonl')
+  const read = (options) => collect(readCodexEvents(path, options))
+  writeFileSync(path, jsonl(unanswered(['c1', 'c2', 'c3'])))
+  assert.equal((await read({ maxPendingCalls: 3 })).length, 3)
+  await assert.rejects(read({ maxPendingCalls: 2 }), OversizeError)
+  await assert.rejects(read({ maxPendingBytes: ARGUMENT_BYTES * 3 - 1 }), OversizeError)
+  assert.equal((await read({ maxPendingBytes: ARGUMENT_BYTES * 3 + 100 })).length, 3)
+  // 回答された分と、同じ呼び出し id の出し直しは、待ちに数え続けない。
+  const ids = Array.from({ length: 20 }, (_, i) => `c${i}`)
+  const limits = { maxPendingCalls: 1, maxPendingBytes: ARGUMENT_BYTES + 100 }
+  writeFileSync(path, jsonl(answeredInTurn(ids)))
+  assert.equal((await read(limits)).filter((e) => e.type === 'answer').length, 20)
+  writeFileSync(path, jsonl(unanswered(Array(20).fill('c1'))))
+  assert.equal((await read(limits)).length, 20)
+})
+
+test('Codex の回答を待つ質問が持つ作業場所も、バイト数に数える', async (t) => {
+  const box = sandbox(t)
+  const path = join(box.dir, 'rollout-a.jsonl')
+  const [meta, call] = unanswered(['c1'])
+  for (const cwd of [longTurn.payload.cwd, [longTurn.payload.cwd]]) {
+    writeFileSync(path, jsonl([meta, { type: 'turn_context', payload: { cwd } }, call]))
+    await assert.rejects(collect(readCodexEvents(path, { maxPendingBytes: 1000 })), OversizeError)
+  }
+})
+
+test('抽出は回答を待つ質問が多すぎる Codex のログを数え、他のファイルの結果を残す', async (t) => {
+  const box = sandbox(t)
+  const codexRoot = join(box.dir, 'codex')
+  mkdirSync(join(codexRoot, 'sessions'), { recursive: true })
+  // 上限を超える前に回答された質問も、このファイルからは採らない。
+  const over = [...answeredInTurn(['a1']), ...['c1', 'c2', 'c3'].map((id) => codexCall(id)[0])]
+  writeFileSync(join(codexRoot, 'sessions', 'rollout-a.jsonl'), jsonl(over))
+  writeFileSync(join(codexRoot, 'sessions', 'rollout-b.jsonl'), jsonl(answeredInTurn(['b1', 'b2', 'b3'])))
+  for (const limits of [{ pendingCalls: 2 }, { pendingBytes: ARGUMENT_BYTES * 2 + 100 }]) {
+    const home = join(box.dir, Object.keys(limits)[0])
+    const summary = await extract({ roots: [], codexRoots: [codexRoot], home, mask, limits })
+    assert.deepEqual([summary.files.read, summary.files.unreadable, summary.unknown.oversize], [1, 1, 1])
+    assert.equal(summary.candidates.added, 3)
+  }
 })
 
 const candidateRow = (id) => ({ id, status: 'candidate' })
