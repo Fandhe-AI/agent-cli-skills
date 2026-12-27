@@ -9,6 +9,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { withoutFailureReport, withoutReport } from './lib/report.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const SCRIPTS = join(ROOT, 'skills', 'decide-before-ask', 'scripts')
@@ -66,7 +67,7 @@ function output(r) {
   assert.equal(r.status, 0, `exit ${r.status} / stderr: ${r.stderr}`)
   assert.equal(r.stderr, '')
   assert.equal(r.stdout.split('\n').length, 2, `JSON 1 行でない: ${r.stdout}`)
-  return JSON.parse(r.stdout)
+  return withoutReport(r.stdout, 'measure')
 }
 
 function measure(t, lines, args) {
@@ -467,5 +468,5 @@ test('集計で持つ件数がファイルをまたいで上限を超えたら�
   assert.deepEqual([fits.questions.total, fits.questions.answered, fits.textQuestions.count], [2, 2, 1])
   const over = runLimited(box, 6)
   assert.deepEqual([over.status, over.stdout], [3, ''])
-  assert.equal(over.stderr, 'エラー: 集計で持つ件数が上限を超えた。--root で読むログを減らす\n')
+  assert.equal(withoutFailureReport(over.stderr, 'measure'), 'エラー: 集計で持つ件数が上限を超えた。--root で読むログを減らす\n')
 })
