@@ -55,7 +55,7 @@ test('上限の定数は、実在する数十 MB のログを読める大きさ�
   assert.ok(LIMITS.lineBytes >= 64 * MiB && LIMITS.zstdBytes >= 512 * MiB)
   assert.ok(LIMITS.storeBytes >= 64 * MiB && LIMITS.memoryBytes >= MiB)
   assert.ok(LIMITS.measureEntries >= 1_000_000)
-  assert.ok(LIMITS.pendingCalls >= 1000 && LIMITS.pendingBytes >= 4 * MiB && LIMITS.pendingBytes <= 32 * MiB)
+  assert.ok(LIMITS.pendingCalls >= 1000 && LIMITS.pendingBytes >= 2 * MiB && LIMITS.pendingBytes <= 4 * MiB)
 })
 
 test('長すぎる行は本文を持たずに長さだけを返し、続きの行は読める', async () => {
@@ -158,7 +158,7 @@ test('抽出は回答を待つ質問が多すぎる Codex のログを数え、�
   const over = [...answeredInTurn(['a1']), ...['c1', 'c2', 'c3'].map((id) => codexCall(id)[0])]
   writeFileSync(join(codexRoot, 'sessions', 'rollout-a.jsonl'), jsonl(over))
   writeFileSync(join(codexRoot, 'sessions', 'rollout-b.jsonl'), jsonl(answeredInTurn(['b1', 'b2', 'b3'])))
-  for (const limits of [{ pendingCalls: 2 }, { pendingBytes: ARGUMENT_BYTES * 2 + 100 }]) {
+  for (const limits of [{ pendingCalls: 2 }, { pendingBytes: ARGUMENT_BYTES * 2 + 20 }]) {
     const home = join(box.dir, Object.keys(limits)[0])
     const summary = await extract({ roots: [], codexRoots: [codexRoot], home, mask, limits })
     assert.deepEqual([summary.files.read, summary.files.unreadable, summary.unknown.oversize], [1, 1, 1])
