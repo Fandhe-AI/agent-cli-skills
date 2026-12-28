@@ -8,7 +8,7 @@
 #   pr          PR の state・HEAD sha・mergeable と、想定した PR かどうか（bound。--base --branch --issue が必須）。--wait は mergeable が UNKNOWN の間だけ有界に再取得する
 #   checks      HEAD sha のチェック総数 = rollup の check-run の件数（重複込み）+ commit status の件数（gh pr checks・merge-exec と同じ集計）。--wait は 1 件以上になるまで。
 #               --until settled は check-run と commit status を全件（rollup の全ページ）読み、合格・未完了・不合格に分類し（lib/observe-checks-lib.sh: check-run は success / neutral / skipped が合格・queued 系が未完了・それ以外は不合格、commit status は success が合格・pending が未完了・それ以外は不合格）、--wait は未完了が 0 件になるまで待つ。
-#               総数 0 件でも未完了は 0 なので met（total 0。0 件の扱いは呼び出し側）。待機の既定は 25 秒間隔・1 起動 4 回観測・--attempt 最大 30 回（約 40 分）
+#               総数 0 件でも未完了は 0 なので met（total 0。0 件の扱いは呼び出し側）。待機の既定は 25 秒間隔・1 起動は壁時計 540 秒（最大 22 回観測）・--attempt 最大 5 回（約 45 分）
 #               --covered（args.coveredChecks の宣言。lib/covered-checks-lib.sh）があれば、gate と同名の check-run の最新 attempt が全件 gate の App（slug で照合）の success のときだけ、
 #               covers に一致する同じ App・同じ suite の check-run を分類の前に除く（件数・総数にも入れない）。gate が未完了・失敗なら除かない。required・App ID は見ない助言的な除外で、マージ可否は merge-gate.sh が検証する
 #   required    --base の ruleset の required context のうち HEAD sha 上に無いものの件数（context 名は出さない）。--wait は不足 0 になるまで
@@ -45,13 +45,13 @@
 #   mode / inputSha256（mode・pr・repo・base・branch・issue・slug・until を改行で連ねたものの SHA-256。ホストが同じ値を再計算して照合する）/ err（取得失敗 = 1。「0 件」「不足 0」へ畳まない。件数は 0 を入れるので err を先に見る。gh の制限超過・非 0 終了・HTTP エラー・出力サイズ超過が取得失敗。pr の bound は取得失敗のとき -1 で、想定外の PR（0）と区別できる）/
 #   outcome（observed = 待機なしで取得 / met / pending = 条件未成立または壁時計でこの起動では結論が出なかった（--attempt を持つモードは --attempt を 1 増やして同じコマンドを再実行。pr の --wait は --attempt を持たず pending は mergeable が UNKNOWN のまま）/ exhausted = --attempt が上限でも未成立 / error。pending・exhausted の件数は結論ではない。壁時計で打ち切った封筒は headSha が空）/ attempt・maxAttempts（--wait の何回目か・上限。待機なしは 0）
 # 時間の上限（遅い・ハングする gh を含めて保証する）:
-#   gh 1 回ごとに OBSERVE_PR_GH_TIMEOUT_SEC 秒（既定 25）の制限を付ける。macOS に timeout(1) は無いので、gh をジョブ制御つきのバックグラウンド（自分のプロセスグループ）で走らせ、別のウォッチャーが時間切れでグループごと kill する。1 回の起動の壁時計上限は OBSERVE_PR_WALL_SEC 秒（既定 90・最大 100）で、個々の gh の制限は残り時間でさらに短くなり、残りが無ければ gh を呼ばない（Bash ツールの既定タイムアウト 120 秒に収まる）。
+#   gh 1 回ごとに OBSERVE_PR_GH_TIMEOUT_SEC 秒（既定 25）の制限を付ける。macOS に timeout(1) は無いので、gh をジョブ制御つきのバックグラウンド（自分のプロセスグループ）で走らせ、別のウォッチャーが時間切れでグループごと kill する。1 回の起動の壁時計上限は OBSERVE_PR_WALL_SEC 秒（既定 90・最大 100。checks --until settled の待機だけ既定・最大とも 540）で、個々の gh の制限は残り時間でさらに短くなり、残りが無ければ gh を呼ばない（90 秒は Bash ツールの既定タイムアウト 120 秒に収まる。540 秒は呼び出し側が Bash の timeout に 600000 を指定する前提）。
 #   次の観測は、残り時間が「それまでで最長の 1 観測 + 間隔 + 余裕 3 秒」に満たなければ始めずに pending を返す。壁時計の残りで縮めた制限に掛かって kill した（または残りが無く呼べなかった）場合は、待機つきなら取得失敗でなく pending（--attempt が上限なら exhausted。件数 0・headSha 空で met ではない）。ただし一度も取得に成功しないまま取得失敗があれば err:1・error。待機なしの単発観測は pending が無いので err:1
 #   gh 1 回の出力は OBSERVE_PR_MAX_OUT_BYTES（既定 16 MiB）まで（超えたら取得失敗）。限界: グループを作れず pid 単独の kill に倒れた場合（macOS の bash が稀に setpgid に失敗する）、gh の孫プロセスは残り得る。TERM・INT・HUP を受けたときは gh のグループを kill して一時ファイルを消すが、SIGKILL では後始末できず gh とウォッチャーが最大 25 秒残り一時ファイルが 1 個残る。
 #   1 回の gh が 23 秒を超えるほど遅いと、gh を 4 回呼ぶ required は 90 秒内に終えられず取得失敗か pending になり続ける。macOS の bash が稀に標準エラーへ出す "child setpgid ... Operation not permitted" は無視してよい（判定は標準出力の 1 行だけ。起動ブロックの標準エラーは捨てて抑止する）
-# 待機: 1 回の起動は上の壁時計で有界（OBSERVE_PR_POLLS 回まで観測し、観測の間に OBSERVE_PR_SLEEP_SEC 秒眠る）。長い foreground sleep はハーネスに拒否されるので 1 回を短くし、呼び出し側が「pending なら再実行」を最大 maxAttempts 回繰り返す。上限は --attempt で強制する（範囲外は exit 2）。--attempt を進めずに繰り返すこと自体は止められない
-# 環境変数（テストが待機を短縮するために使う。範囲外は既定値へ戻す）: OBSERVE_PR_POLLS（既定 6・最大 10。push は 3、checks --until settled は 4）/ OBSERVE_PR_SLEEP_SEC（既定 15・最大 30。push は 30、checks --until settled は 25）/ OBSERVE_PR_WALL_SEC（既定 90・最大 100）/ OBSERVE_PR_GH_TIMEOUT_SEC（既定 25・最大 60）/
-#   OBSERVE_PR_MAX_OUT_BYTES（既定 16777216・最小 1000）/ OBSERVE_PR_MAX_ATTEMPTS（既定 7・最大 20。push は既定 4、checks --until settled は既定 30・最大 40）/ OBSERVE_PR_SETTLE_SEC（pr の --wait の再取得間隔。既定 25・最大 30。最大 4 回観測）
+# 待機: 1 回の起動は上の壁時計で有界（OBSERVE_PR_POLLS 回まで観測し、観測の間に OBSERVE_PR_SLEEP_SEC 秒眠る）。長い foreground sleep はハーネスに拒否されるので眠りは間隔ごとに区切り 1 起動を壁時計で打ち切り、呼び出し側が「pending なら再実行」を最大 maxAttempts 回繰り返す。上限は --attempt で強制する（範囲外は exit 2）。--attempt を進めずに繰り返すこと自体は止められない
+# 環境変数（テストが待機を短縮するために使う。範囲外は既定値へ戻す）: OBSERVE_PR_POLLS（既定 6・最大 10。push は 3、checks --until settled は既定・最大とも 22）/ OBSERVE_PR_SLEEP_SEC（既定 15・最大 30。push は 30、checks --until settled は 25）/ OBSERVE_PR_WALL_SEC（既定 90・最大 100。checks --until settled の待機は既定・最大とも 540）/ OBSERVE_PR_GH_TIMEOUT_SEC（既定 25・最大 60）/
+#   OBSERVE_PR_MAX_OUT_BYTES（既定 16777216・最小 1000）/ OBSERVE_PR_MAX_ATTEMPTS（既定 7・最大 20。push は既定 4、checks --until settled は既定・最大とも 5）/ OBSERVE_PR_SETTLE_SEC（pr の --wait の再取得間隔。既定 25・最大 30。最大 4 回観測）
 # 終了コード: 0 封筒を出力した（成否は payload.err / outcome。threads-detail は取得できたとき 0）/ 2 使い方の誤り（引数不足・形式不正・未知の引数・--wait で --attempt が範囲外。封筒なし）/ 3 封筒を作れなかった（jq・sha256sum / shasum が無い等。threads-detail は取得失敗でも 3）/ 4 threads-detail の --thread-id のスレッドが無い（{"threadId":…,"found":false} の行を出す）/ 5 review-history の取得失敗
 # 互換: macOS（BSD userland・bash 3.2）と Linux（GNU・busybox）。paste・bc・GNU 専用フラグ・mapfile・連想配列は使わず、件数の合算は jq で行う。gh api の成否は終了コードで判定する（HTTP エラーの本文も標準出力に出るため）。取得した JSON は jq で型を検査してから数え、複数ページは gh api --paginate の出力を jq -s で合算する
 # 副作用: gh の出力を受ける一時ファイルを TMPDIR（無ければ /tmp）に 1 つ作り必ず消す。それ以外に書かない（gh pr comment・gh run rerun・mutation は実行しない）
@@ -301,8 +301,8 @@ if [ "${wait}" -eq 1 ] && [ "${mode}" != pr ]; then
   max_attempts=$(env_int "${OBSERVE_PR_MAX_ATTEMPTS:-}" 7 20 1)
   # push は『30 秒間隔・最大 5 分』の観測（1 回の起動 = 30 秒間隔で 3 回観測 + 後始末。それを最大 4 回）
   [ "${mode}" != push ] || max_attempts=$(env_int "${OBSERVE_PR_MAX_ATTEMPTS:-}" 4 20 1)
-  # checks --until settled は『およそ 40 分』（gh pr checks --watch の最長）。1 起動 4 観測 × 25 秒間隔でおよそ 83 秒 × 30 回
-  [ "${mode}" != checks ] || [ "${until_cond}" != settled ] || max_attempts=$(env_int "${OBSERVE_PR_MAX_ATTEMPTS:-}" 30 40 1)
+  # checks --until settled は合計およそ 45 分（壁時計 540 秒 × 5 回）。最大も 5 で、環境変数では引き上げられない
+  [ "${mode}" != checks ] || [ "${until_cond}" != settled ] || max_attempts=$(env_int "${OBSERVE_PR_MAX_ATTEMPTS:-}" 5 5 1)
   is_uint "${attempt}" && [ "${attempt}" -le "${max_attempts}" ] || usage "--wait には 1 以上 ${max_attempts} 以下の --attempt が必要"
   attempt=$((10#${attempt}))
 else
@@ -316,10 +316,13 @@ if [ "${mode}" = push ]; then
   sleep_sec=$(env_int "${OBSERVE_PR_SLEEP_SEC:-}" 30 30 0)
 fi
 if [ "${mode}" = checks ] && [ "${until_cond}" = settled ]; then
-  polls=$(env_int "${OBSERVE_PR_POLLS:-}" 4 10 1)
+  polls=$(env_int "${OBSERVE_PR_POLLS:-}" 22 22 1)
   sleep_sec=$(env_int "${OBSERVE_PR_SLEEP_SEC:-}" 25 30 0)
 fi
 wall=$(env_int "${OBSERVE_PR_WALL_SEC:-}" 90 100 1)
+if [ "${wait}" -eq 1 ] && [ "${mode}" = checks ] && [ "${until_cond}" = settled ]; then
+  wall=$(env_int "${OBSERVE_PR_WALL_SEC:-}" 540 540 1)
+fi
 gh_timeout=$(env_int "${OBSERVE_PR_GH_TIMEOUT_SEC:-}" 25 60 1)
 # required の rules/branches を gh のディスクキャッシュに置く秒数（0 で使わない）。助言的な観測だけが使い、merge-gate.sh は使わない
 rules_cache_sec=$(env_int "${OBSERVE_PR_RULES_CACHE_SEC:-}" 600 3600 0)

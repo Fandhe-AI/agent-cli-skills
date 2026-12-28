@@ -208,7 +208,8 @@ test('#603-8 手順 3 は gh pr checks --watch ではなく --until settled の�
   assert.ok(sec.includes('gh pr checks --watch は使わない'))
   assert.match(sec, /observe-pr\.sh --nonce nonce1w --mode checks --pr 1 --until settled --wait --attempt 1/)
   assert.ok(sec.includes('--attempt を 1 増やして同じコマンドを再実行する'))
-  assert.ok(sec.includes('最大 30 回 = およそ 40 分'))
+  assert.ok(sec.includes('最大 5 回 = およそ 45 分'))
+  assert.ok(sec.includes('600000') && sec.includes('前景'), '540 秒の待機は Bash の timeout 600000・前景で実行する')
   assert.ok(sec.includes('passed（合格）・pending（未完了）・failed（不合格'))
   assert.ok(sec.includes('以降の判断は最後の封筒の件数だけを根拠にする'))
   // 旧: gh pr checks の出力の列挙と終了コードの読み分け・--watch の再実行指示は残さない

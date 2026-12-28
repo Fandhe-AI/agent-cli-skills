@@ -5896,10 +5896,10 @@ function implementPrompt(item, plan) {
 
 // --- monitor の観測スクリプト（scripts/observe-pr.sh。Issue #603 第 2 弾）--- monitor が毎回プロンプトの文章から組み立てていた gh / jq の観測（PR の state・チェック総数・required context の不足・外部 App の起動・未解決スレッド数）と有界の待機を、スキル同梱のスクリプトへ移した。monitor は「コマンドを実行し、1 行 JSON 封筒の payload（整数と固定語彙）を読む」だけにする。封筒の値は助言的判定の材料にすぎず、マージ・
 // クローズ・push・削除の可否には使わない（マージ可否は merge-exec が自分で再取得して判定する）。ホストが封筒を照合して採用するのはチェック総数の 1 点だけ（applyChecksObservation）。例外: 後段の署名済み観測ゲートのうち optin-record（observeOptinRecord）の封筒は、opt-in テスト記録ゲートの合否の材料になる（classifyOptinRecordGate。封筒の sha256 に鍵は無く nonce もプロンプトにあるので、1 回の照合で検出できるのは転記の誤り・別の入力・別の呼び出しの流用までで、観測エージェント自身の捏造は検出できない。そのため合格は別のエージェント・別の nonce の 2 回目との一致を要求し〔pairOptinRecordObservations。Issue #804〕、単独のエージェントの捏造を不一致で検出する。両方が同じ値を捏造した場合は、post-push fix の実測との AND〔combineOptinRecordGate。fix をしていなければ働かない〕・merge-exec の再検証・サーバー側の強制が受け止める範囲を超えない）。信頼モデルは references/script-trust-model.md。待機の回数はスクリプトが --attempt で強制し（上限 OBSERVE_MAX_ATTEMPTS。scripts/observe-pr.sh の既定と同じ値）、
-// ホストが再起動しない: 1 回の起動は壁時計 90 秒 + 数秒以内（遅い・ハングする gh を含めてスクリプトが保証）に収まるため、エージェントが pending のたびに同じコマンドを再実行する。ホストが 1 回ごとにエージェントを呼び直すと agentCallLimit を最大 7 回/待機消費する。
+// ホストが再起動しない: 1 回の起動は壁時計 90 秒（checks --until settled の待機だけ 540 秒）+ 数秒以内（遅い・ハングする gh を含めてスクリプトが保証）に収まるため、エージェントが pending のたびに同じコマンドを再実行する。ホストが 1 回ごとにエージェントを呼び直すと agentCallLimit を最大 7 回/待機消費する。
 const OBSERVE_MAX_ATTEMPTS = 7
-// checks --until settled（手順 3 の CI 完了待ち。gh pr checks --watch の置き換え）の待機回数の上限。現行の --watch の最長（およそ 40 分）と同じにする: 1 起動は 25 秒間隔・4 観測でおよそ 83 秒 × 30 回。値は scripts/observe-pr.sh の既定と同じで、スクリプトが --attempt で強制する（プロンプトの文面で増やせない。tests/observe-pr-host.test.mjs が両者の一致を検査する）
-const OBSERVE_CHECKS_SETTLE_MAX_ATTEMPTS = 30
+// checks --until settled（手順 3 の CI 完了待ち。gh pr checks --watch の置き換え）の待機回数の上限。監視の往復を減らすため 1 起動を長くする: 壁時計 540 秒 × 5 回でおよそ 45 分。値は scripts/observe-pr.sh の既定と同じで、スクリプトが --attempt で強制する（プロンプトの文面で増やせない。tests/observe-pr-host.test.mjs が両者の一致を検査する）
+const OBSERVE_CHECKS_SETTLE_MAX_ATTEMPTS = 5
 // 監視呼び出しの連番（nonce の keyMaterial に入れ、同じ PR の別ラウンドでも nonce を別にする）
 let monitorObserveSeq = 0
 // merge-exec の呼び出し連番（merge-gate.sh の nonce の keyMaterial に入れ、同じ PR の別ラウンドでも nonce を別にする）
@@ -6640,7 +6640,7 @@ function fixPushInstruction(branch) {
   return prPushBlock(` --mode push --origin fix --branch ${branch} --base ${baseBranch}${repoArg ? ` --repo ${repoArg}` : ''}`)
 }
 
-// push 直後の CI 起動確認指示（Issue #479）。prCreatePrompt 手順 3b / fixPrompt(pushAfterFix: true) 手順 4 の共用。base とコンフリクトした PR は GitHub が test merge commit を作れず pull_request トリガのチェック（check-run + commit status。Issue #480）が構造的に 0 件のままになるため、監視ラウンド（最大 7・ 1 ラウンド最長約 40 分）を消費する前に push した本人が有界（30 秒間隔・最大 5 分）で観測して
+// push 直後の CI 起動確認指示（Issue #479）。prCreatePrompt 手順 3b / fixPrompt(pushAfterFix: true) 手順 4 の共用。base とコンフリクトした PR は GitHub が test merge commit を作れず pull_request トリガのチェック（check-run + commit status。Issue #480）が構造的に 0 件のままになるため、監視ラウンド（最大 7・ 1 ラウンド最長約 45 分）を消費する前に push した本人が有界（30 秒間隔・最大 5 分）で観測して
 // 返す。ホストはこの自己申告値をマージ判定には一切使わず、base 取り込み分岐へ直行するヒントとしてのみ使う。観測は scripts/observe-pr.sh --mode push が行い（Issue #603 第 3 弾）、エージェントは最終行の封筒の payload を読む。ホストは封筒を照合せず採用もしない（ヒント専用の現状のまま）。 nonce は PR・ブランチから決まる値で、呼び出しごとには変えない（プロンプトを決定的に保つ）。ホストはこの観測の封筒を
 // 照合も採用もしないため、呼び出しごとの一意性は要らない。採用へ切り替えるときは呼び出し連番を keyMaterial に足すこと（同じ nonce だと前回の封筒の流用を検出できない。references/script-trust-model.md）。
 function postPushChecksInstruction(prRef, branch) {
@@ -9078,7 +9078,7 @@ async function runMergeLoop(item, impl, initialFixCount, initialWorktreePath, in
     // enum 外応答（モデルが何か返した上での不整合）と同列に 'failed' 扱いすると、次回実行が Recover→再実装へ流れ既存 PR に対して重複 PR を作りかねない。
     lastState = m == null ? 'agent-output-missing' : MERGE_VALID_STATES.has(m?.state) ? m.state : 'invalid-monitor-result'
     // Issue #479: チェックが 1 件も無いまま返された timeout は受理しない。ここでの「チェック」は check-run + commit status の合計（gh pr checks / merge-exec と同じ集計定義。Issue #480）であり、monitor は取得失敗時に checksTotal を省略する契約のため、この分岐へ来るのは「実測で 0 件と確定した」場合だけである。総数 0 件は「コンフリクトで pull_request CI が構造的に起動しない」典型であり、timeout として次
-    // ラウンドへ回すと監視枠（7 ラウンド・最長およそ 40 分/ラウンド）を空費した末に failed 終端する。conflicting へ再判定し base 取り込みで解消を試みる（baseMergeCount で有界・ expectedRepo 未確定ガードあり。上限到達時は既存の conflicting 分岐が quality + blocked で終端するためループは延びない）。checksTotal 省略（旧エージェント出力）は従来どおり timeout のまま扱う。
+    // ラウンドへ回すと監視枠（7 ラウンド・最長およそ 45 分/ラウンド）を空費した末に failed 終端する。conflicting へ再判定し base 取り込みで解消を試みる（baseMergeCount で有界・ expectedRepo 未確定ガードあり。上限到達時は既存の conflicting 分岐が quality + blocked で終端するためループは延びない）。checksTotal 省略（旧エージェント出力）は従来どおり timeout のまま扱う。
     if (lastState === 'timeout' && m?.checksTotal === 0) {
       logItem(item, `監視エージェントが check-run 0 件のまま timeout を返した。conflicting（base 取り込み）へ再判定する`)
       lastState = 'conflicting'
