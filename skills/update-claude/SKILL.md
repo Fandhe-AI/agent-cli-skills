@@ -280,6 +280,10 @@ cd <target-repo>
 # 乗っ取り時の任意コード実行経路になる）。正の定義箇所・更新手順は下記
 # 「skills CLI のバージョン固定と更新手順」節を参照。
 SKILLS_CLI_VERSION="1.12.2"   # 正の定義箇所。更新手順は下記節を参照
+if node -e 'process.exit(JSON.parse(require("fs").readFileSync("skills-lock.json","utf8")).version===1?0:1)' 2>/dev/null; then
+  echo "エラー: skills-lock.json が version 1。add は lock 全体を書き換えるため停止する。先に同期 PR か skills@${SKILLS_CLI_VERSION} update で version 2 へ移行する（update は手元の改変を上書きし得るので差分を確認する）。" >&2
+  exit 1
+fi
 npx --yes "skills@${SKILLS_CLI_VERSION}" add Fandhe-AI/agent-cli-skills || {
   echo "エラー: skills@${SKILLS_CLI_VERSION} の実行が失敗しました（該当版の不存在・レジストリ障害等、原因は問わない）。未固定 npx skills add へのフォールバックは行わない。原因を確認してから再実行する。" >&2
   exit 1

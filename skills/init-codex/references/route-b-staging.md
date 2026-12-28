@@ -77,7 +77,12 @@ for s in create-commit create-pr create-issue implement-issue implement-issue-tr
          implement-review implement-review-pr update-docs comment-code manage-worktrees dev-principles decide-before-ask; do
   [ -e ".agents/skills/${s}" ] || skill_args+=(-s "${s}")
 done
-[ "${#skill_args[@]}" -eq 0 ] || npx --yes "skills@${SKILLS_CLI_VERSION}" add Fandhe-AI/agent-cli-skills "${skill_args[@]}" -a codex -a opencode -y
+if [ "${#skill_args[@]}" -eq 0 ]; then :
+elif node -e 'process.exit(JSON.parse(require("fs").readFileSync("skills-lock.json","utf8")).version===1?0:1)' 2>/dev/null; then
+  echo "エラー: skills-lock.json が version 1。add は lock 全体を書き換えるため停止する。先に同期 PR か skills@${SKILLS_CLI_VERSION} update で version 2 へ移行する（update は手元の改変を上書きし得るので差分を確認する）。" >&2
+else
+  npx --yes "skills@${SKILLS_CLI_VERSION}" add Fandhe-AI/agent-cli-skills "${skill_args[@]}" -a codex -a opencode -y
+fi
 ```
 
 ## 4. 後始末
