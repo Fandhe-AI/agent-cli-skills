@@ -33,15 +33,15 @@
 
 `dev/implement-issue-tree/tests/lib/gh-observe-stub.mjs` の偽 gh は、`gh event listen` を実 API と購読なしで再現する（テストは `dev/implement-issue-tree/tests/gh-event-stub.test.mjs`。shebang の `/bin/sh` と dash）。起動した PID は `eventPids()`（`{ live: true }` は生きているものだけ）で読む。起動回数は `eventPids().length`。
 
-受ける引数は `--resource`・`--event`・`--follow`・`--timeout`（`N` か `Ns`）で、4 つとも必須。ほかの引数、`GH_STUB_EVENT` が未設定か未知の値、`gh event` の別のサブコマンドは、従来どおり exit 99。`GH_STUB_DELAY`・`GH_STUB_DELAYS`・`GH_STUB_FLOOD`・`GH_STUB_HANG` は listen に効かない。
+受ける引数は `--resource`・`--event`・`--follow`・`--timeout`（`N` か `Ns`）で、4 つとも必須。`--event` は 1 回だけで、対応する実在の種別は `com.github.pull_request.check_suite.status.changed.v1` だけ。`--event` の繰り返し・カンマ区切り・ほかの実在の種別、下表の形式に合わない `GH_STUB_EVENTS`、ほかの引数、`GH_STUB_EVENT` が未設定か未知の値、`gh event` の別のサブコマンドは、従来どおり exit 99。`GH_STUB_DELAY`・`GH_STUB_DELAYS`・`GH_STUB_FLOOD`・`GH_STUB_HANG` は listen に効かない。
 
 | 環境変数 | 意味 |
 |---|---|
 | `GH_STUB_EVENT` | `on`（接続する）・`noconnect`（接続表示を出さず時間切れまで待つ）・`forbidden`（403）・`unauth`（未認証）・`badtoken`（401）・`notfound`（存在しない PR）・`old`（`event` を知らない gh） |
-| `GH_STUB_EVENTS` | 空白区切りの列。`<前からのミリ秒>:<check suite の番号>:<conclusion>` で 1 件、`<ミリ秒>:drop` で途中切断（exit 1）。同じ番号と conclusion を 2 回書くと同一の行が重複する |
+| `GH_STUB_EVENTS` | 空白区切りの列。`<前からのミリ秒>:<check suite の番号>:<conclusion>` で 1 件、`<ミリ秒>:drop` で途中切断（exit 1）。同じ番号と conclusion を 2 回書くと同一の行が重複する。ミリ秒と番号は数字（ミリ秒は先頭 0 なし）、conclusion は英小文字と `_`。ほかの形式は exit 99 |
 | `GH_STUB_EVENT_TIMEOUT_MS` | `--timeout` の値の代わりに使うミリ秒 |
 
-時間切れの判定は指定したミリ秒の合計で行う（実時間ではない）。合計が時間切れに達するイベントは届かない。GHES の URL（`https://github.com/` で始まらない）と未対応の種別は、`on` のとき引数から判定する。
+時間切れの判定は指定したミリ秒の合計で行う（実時間ではない）。合計が時間切れに達するイベントは届かない。GHES の URL（`https://github.com/` で始まらない）と実在しない種別（exit 1 の 422）は、`on` と `noconnect` のとき引数から判定する。
 
 文言と終了コードの根拠:
 
@@ -52,4 +52,4 @@
 | 公開ソース・文書で確認（cli/cli v2.106.0） | 時間切れの `Timed out waiting for events.`、存在しない PR の文言、接続表示が 2 行であること、403 が再試行されない最終エラーであること |
 | 仮定 | 403 と 401 の本文の文言、403 の終了コード 1 |
 
-モデル化していない範囲: 通信断からの自動再接続と再接続の表示（途中切断は「プロセスが早く終わる」ことだけを再現する）、INT・HUP の終了コード、`--count`・`--jq`・`--subscription`、`--follow` なしの動作。
+モデル化していない範囲: 通信断からの自動再接続と再接続の表示（途中切断は「プロセスが早く終わる」ことだけを再現する）、INT・HUP の終了コード、`--count`・`--jq`・`--subscription`、`--follow` なしの動作、check suite 以外の種別と複数の種別の購読（exit 99）。

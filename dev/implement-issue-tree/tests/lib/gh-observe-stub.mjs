@@ -46,12 +46,12 @@ echo "$*" >> "$dir/calls.log"
 if [ "$1" = event ] && [ "$2" = listen ]; then
   undef() { echo "gh stub: 未定義の呼び出し: $*" >&2; exit 99; }
   die() { echo "$2" >&2; exit "$1"; }
-  all="$*"; res=""; ev=""; follow=0; left=""
+  all="$*"; res=""; ev=""; seen_ev=0; follow=0; left=""
   shift 2
   while [ $# -gt 0 ]; do
     case "$1" in
       --resource) res=\${2:-}; shift ;;
-      --event) ev=\${2:-}; shift ;;
+      --event) [ "$seen_ev" = 0 ] || undef "$all"; seen_ev=1; ev=\${2:-}; shift ;;
       --timeout) left=\${2:-}; left=\${left%s}; shift ;;
       --follow) follow=1 ;;
       *) undef "$all" ;;
@@ -60,6 +60,23 @@ if [ "$1" = event ] && [ "$2" = listen ]; then
   done
   case "$left" in ''|*[!0-9]*) undef "$all" ;; esac
   if [ -z "$res" ] || [ -z "$ev" ] || [ "$follow" = 0 ]; then undef "$all"; fi
+  # モデル化した実在の種別は check_suite だけ。複数指定とほかの実在種別は、架空の結果を返さず未定義にする
+  case "$ev" in
+    *,*|com.github.pull_request.review.submitted.v1|com.github.pull_request.state.changed.v1|com.github.pull_request.head.changed.v1|com.github.pull_request.merge_conflict.v1) undef "$all" ;;
+  esac
+  # GH_STUB_EVENTS の書き間違いが正常系の結果に見えないよう、出力を始める前に全要素を検査する
+  set -f
+  for x in \${GH_STUB_EVENTS:-}; do
+    ms=\${x%%:*}; rest=\${x#*:}
+    # 先頭 0 は算術展開で 8 進数になるので通さない
+    case "$ms" in ''|*[!0-9]*|0?*) undef "$all" ;; esac
+    [ "$rest" != "$x" ] || undef "$all"
+    [ "$rest" = drop ] && continue
+    num=\${rest%%:*}; val=\${rest#*:}
+    [ "$val" != "$rest" ] || undef "$all"
+    case "$num" in ''|*[!0-9]*) undef "$all" ;; esac
+    case "$val" in ''|*[!a-z_]*) undef "$all" ;; esac
+  done
   case "\${GH_STUB_EVENT:-}" in
     on|noconnect|forbidden|unauth|badtoken|notfound|old) ;;
     *) undef "$all" ;;

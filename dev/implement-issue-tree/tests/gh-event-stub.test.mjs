@@ -175,6 +175,13 @@ for (const shell of SHELLS) {
     })
 
     test('未定義の呼び出しは exit 99', async () => {
+      // フラグと値をまとめて除く（値だけ残ると、未知の引数として 99 になってしまう）
+      const without = (flag) => {
+        const args = listenArgs()
+        args.splice(args.indexOf(flag), 2)
+        return args
+      }
+      const state = 'com.github.pull_request.state.changed.v1'
       const cases = [
         [{ GH_STUB_EVENT: '' }, listenArgs()],
         [{ GH_STUB_EVENT: 'bogus' }, listenArgs()],
@@ -182,11 +189,22 @@ for (const shell of SHELLS) {
         [{}, ['foo']],
         [{}, [...listenArgs(), '--jq', '.type']],
         [{}, listenArgs().filter((a) => a !== '--follow')],
+        ...['--resource', '--event', '--timeout'].map((flag) => [{}, without(flag)]),
+        [{}, listenArgs().map((a) => (a === '540s' ? '10m' : a))],
+        [{}, [...listenArgs({ event: 'bogus' }), '--event', TYPE]],
+        [{}, listenArgs({ event: `${TYPE},${state}` })],
+        ...['review.submitted', 'state.changed', 'head.changed', 'merge_conflict'].map((t) => [
+          {},
+          listenArgs({ event: `com.github.pull_request.${t}.v1` }),
+        ]),
+        ...['10', 'abc:1:success', '010:1:success', '0::success', '0:x:success', '0:1:', '0:1:a:b', '0:101:success 10'].map(
+          (events) => [{ GH_STUB_EVENTS: events }, listenArgs()],
+        ),
       ]
       await Promise.all(
         cases.map(async ([extra, args]) => {
           const r = await run(extra, args)
-          assert.equal(r.status, 99, `${args.join(' ')}: ${r.stderr}`)
+          assert.equal(r.status, 99, `${args.join(' ')} ${JSON.stringify(extra)}: ${r.stderr}`)
           assert.equal(r.stdout, '')
           assert.equal(r.stderr, `gh stub: 未定義の呼び出し: ${args.join(' ')}\n`)
           assert.deepEqual(r.stub.eventPids(), [])
