@@ -1,6 +1,6 @@
 # opt-in 記録・外部チェック・状態ファイルのハッシュ取得の観測のテスト
 
-本書は [testing.md](../testing.md)（索引）から分けた主題別ファイル。opt-in テスト記録ゲート・外部チェック観測と対象外ラベル・`state.sh verify` の観測のテストと、偽 gh の `gh event listen`・イベント待ちのライブラリのテストを置く。他のファイルの節を指すときはファイル名と節名で書く。
+本書は [testing.md](../testing.md)（索引）から分けた主題別ファイル。opt-in テスト記録ゲート・外部チェック観測と対象外ラベル・`state.sh verify` の観測のテストと、偽 gh の `gh event listen`・イベント待ちのライブラリと `observe-pr.sh` のイベント待ちのテストを置く。他のファイルの節を指すときはファイル名と節名で書く。
 
 ## opt-in テスト記録ゲートの観測（Issue #603）
 
@@ -62,3 +62,9 @@
 - `dev/implement-issue-tree/tests/observe-event-lib.test.mjs`: lib を source するドライバを上の偽 gh で走らせる（bash 3.2 と 5 の両方）。接続・待機・切断・時間切れ・`poll` から戻さないこと・不正な入力で gh を呼ばないこと・通常終了と TERM / INT / HUP の後にプロセスグループと一時ファイルが残らないことを固定する。
 - 既定の接続待ち 10 秒と `event_wait` の秒数は、ドライバの `sleep` と `date` を仮の時計に差し替えて確かめる（実時間で待たない）。
 - 変異テスト: `node dev/implement-issue-tree/tests/tools/mutate.mjs --run EL1-latch-removed …`（`EL1`〜`EL8`）。
+
+## `observe-pr.sh` のイベント待ち（Issue #1426）
+
+- `dev/implement-issue-tree/tests/observe-pr-event-wait.test.mjs`: `checks --until settled --wait` を偽 gh で走らせる。イベントでの起床・フォールバック（403・古い gh・github.com 以外・`--repo` なし・途中切断）・起床の上限・取得失敗の間隔・信号の後始末・listen を起動しないモードを固定する。全ケースで listen のプロセスグループと一時ファイルが残らないことを確かめる。
+- 待ちの間隔は偽の `date` / `sleep` の仮想時計で、観測どうしの差分を見る。偽 gh は接続表示を出した後に `event.connected` を作り、仮想時計は接続前に進まない。
+- 変異テスト: `mutations.mjs` の `EW1`〜`EW12`。
