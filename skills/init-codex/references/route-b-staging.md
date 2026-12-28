@@ -71,7 +71,7 @@ done
 [ "${rc}" -eq 0 ] || echo "差分のあるファイルは未反映。内容を確認し、上書きするなら手動で mv する"
 
 # ワークフロースキルの導入（未導入のものだけ -s を付ける）
-SKILLS_CLI_VERSION="1.5.23"   # Step 4-4 と同じ固定版
+SKILLS_CLI_VERSION="1.12.2"   # Step 4-4 と同じ固定版
 skill_args=()
 for s in create-commit create-pr create-issue implement-issue implement-issue-tree \
          implement-review implement-review-pr update-docs comment-code manage-worktrees dev-principles decide-before-ask; do

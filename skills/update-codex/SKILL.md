@@ -240,7 +240,7 @@ echo "exit=$?"
 cd "<target>"
 # skills CLI (vercel-labs/skills) は固定版でのみ実行する（未固定 npx はレジストリ
 # 乗っ取り時の任意コード実行経路になる）。
-SKILLS_CLI_VERSION="1.5.23"   # 正の定義箇所。更新手順は付録を参照
+SKILLS_CLI_VERSION="1.12.2"   # 正の定義箇所。更新手順は付録を参照
 
 # Step 3 で承認された未導入スキル名だけを入れる（承認結果からエージェントが埋める。
 # 例: create-commit だけ承認したなら (create-commit)。全件を並べない・承認なしなら空にする）

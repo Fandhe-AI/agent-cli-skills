@@ -183,7 +183,7 @@ echo "exit=$?"
 cd "<target>"
 # skills CLI (vercel-labs/skills) は固定版でのみ実行する（未固定 npx はレジストリ
 # 乗っ取り時の任意コード実行経路になる）。
-SKILLS_CLI_VERSION="1.5.23"   # 正の定義箇所。更新手順は付録を参照
+SKILLS_CLI_VERSION="1.12.2"   # 正の定義箇所。更新手順は付録を参照
 
 skill_args=()
 for s in create-commit create-pr create-issue implement-issue implement-issue-tree \

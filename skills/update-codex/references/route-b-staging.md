@@ -124,7 +124,7 @@ place "${S}/hooks.json" ".codex/hooks.json" overwrite || rc=1
 [ "${rc}" -eq 0 ] || echo "差分のあるファイルは未反映。内容を確認し、承認済みの更新なら APPLY_DIFF=1 で再実行する"
 
 # 承認された未導入のワークフロースキルの追加（承認済みかつ未導入のものだけ -s を付ける）
-SKILLS_CLI_VERSION="1.5.23"   # Step 4-4 と同じ固定版
+SKILLS_CLI_VERSION="1.12.2"   # Step 4-4 と同じ固定版
 # Step 3 で承認された未導入スキル名だけを入れる（承認結果からエージェントが埋める。
 # 例: create-commit だけ承認したなら (create-commit)。全件を並べない・承認なしなら空にする）
 approved_skills=(create-commit)
