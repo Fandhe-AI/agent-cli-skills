@@ -17,7 +17,7 @@ implement-issue-tree の本体は Claude Code の Workflow ランタイムで動
 | 対象 | 要件 |
 |------|------|
 | Codex | `codex` コマンドと認証済みのアカウント。確認した版は 0.169.0（最新の実測）と 0.164.0。最低版は未確認。`CODEX_HOME` は呼び出し元の環境のものを使い（無ければ `~/.codex`）、認証ファイルはランナーが読まない。別の実行ファイルは設定の `toolConfig.codex.codexBin` で指定する |
-| gh | `gh auth status` が通ること（通らなければ終了コード 3）。確認した版は 2.102.0 |
+| gh | `gh auth status` が通ること（通らなければ終了コード 3）。確認した版は 2.102.0。CI 待ちの購読は 2.105.0 以降で任意（無ければポーリング。[script-trust-observe.md](script-trust-observe.md)「イベント購読の副作用と前提（`gh event listen`）」） |
 | Node.js | 生成物と `runner/` を ES モジュールとして読み込める版。確認した版は v24.13.0。最低版は未確認 |
 | bash・jq | 機械的な段（`scripts/run-verified.sh`）と Codex の hook が使う。jq が無いと Codex は起動しない（hook が fail-closed になるため） |
 | 共通ガード | `agent-guard.sh`。ランナーは同梱しない。対象リポジトリに `init-codex` で導入するか、設定の `toolConfig.codex.guardScript` に絶対パスを指定する。見つからなければ終了コード 3 |

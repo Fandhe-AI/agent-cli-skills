@@ -81,7 +81,7 @@ SKILL.md との二重管理になり乖離します。
 | `contribute-skill` | 要 | fork・push・PR 作成 |
 | `sync-skills-lock` | 要 | 上流リポジトリの取得・反映 |
 | `setup-repo-guards` | 要 | ruleset の PUT・workflow の配布 |
-| `implement-issue-tree` | 要 | `git fetch` / `git push` / PR 作成・マージ |
+| `implement-issue-tree` | 要 | `git fetch` / `git push` / PR 作成・マージ、CI 完了待ちの `gh event listen`（認証アカウントに購読を作る。届かなければポーリング） |
 | `project-init` | 要（本スキルは主に API 経由） | Project v2 作成・フィールド設定 |
 | `project-add-items` | 要（本スキルは主に API 経由） | `gh project item-create` / `item-edit` |
 | `project-create-issues` | 要（本スキルは主に API 経由） | ドラフト → Issue 変換 |

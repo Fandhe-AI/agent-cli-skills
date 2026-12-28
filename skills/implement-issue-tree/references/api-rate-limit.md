@@ -77,6 +77,8 @@
 
 CI 完了待ちは 1 起動でポーリング時は最大 22 観測、イベント経路は起床分を含め最大 44 観測・最大 5 起動なので、1 PR の 1 回の完了待ちあたり最大 220 観測（ポーリングのみなら 110）で、REST を最大 440 回減らす（GraphQL は追いページを除き最大 220 point）。GraphQL 1 回のコストは `rateLimit { cost }` で 1 point（check-run 15 件・レビュー 2 件・スレッド 4 件の PR で測定）。接続が 100 件を超えるときだけ追いページ（`after` カーソル。続きのある接続だけを取り直す）で、合計 50 回を超えたら取得失敗にする。
 
+CI 完了待ちの起床には `gh event listen` の購読を使い、読み直しの間隔を延ばす。購読の件数にはアカウントごとの上限があり、並行ランは同じアカウントの枠を分け合う。購読による API 消費は未測定（副作用と前提は [script-trust-observe.md](script-trust-observe.md)「イベント購読の副作用と前提（`gh event listen`）」）。
+
 ### 新旧の比較（同じ実 PR に新旧のスクリプトを当てた payload）
 
 `checks --until settled`・`checks`・`reviews`（外部レビュー App の slug・`github-actions`・`chatgpt-codex-connector`）・`threads`・`required` の 7 通りを、次の 6 PR で比べた。**全 42 組が payload（`inputSha256` を含む）まで一致**した（`push` はローカルの HEAD に依存するため対象外で、偽 gh の単体・結合テストで確かめた）。

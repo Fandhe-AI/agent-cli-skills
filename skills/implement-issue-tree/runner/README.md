@@ -15,7 +15,7 @@ shell を OS の sandbox で囲う設計が済むまで戻さない。
 | 対象 | 要件 |
 |------|------|
 | Node.js | 生成物と `runner/` を ES モジュールとして読み込める版（テストは v24.13.0 で実行） |
-| gh | `gh auth status` が通ること（通らなければ終了コード 3）。テスト環境は 2.102.0 |
+| gh | `gh auth status` が通ること（通らなければ終了コード 3）。テスト環境は 2.102.0。CI 待ちの購読は任意（[script-trust-observe.md](../references/script-trust-observe.md)「イベント購読の副作用と前提」） |
 | bash・jq | 実行仕様の段（`scripts/run-verified.sh` 経由）と、Codex の hook がガードを呼ぶのに使う。jq が無いと Codex は起動しない（hook が fail-closed になるため）。テスト環境は bash 3.2.57（`/bin/bash`）・5.3.9、jq 1.7.1 |
 | Codex | `--tool codex` のとき。`codex` コマンド（Phase 0 の実測は 0.164.0）。設定の `toolConfig.codex.codexBin` で別のパスにできる。`CODEX_HOME` は呼び出し元のもの（無ければ `~/.codex`）を使い、認証ファイルは読まない。macOS では sandbox の書き込み可能範囲に `/private/var/tmp` を足す（`/bin/bash` 3.2 が here-doc の一時ファイルをそこへ作るため。詳細は `adapters/codex.mjs` 冒頭） |
 | 共通ガード | `agent-guard.sh`。ランナーは同梱しない。init-codex を導入する（対象リポジトリの `.codex/hooks/` に置かれる）か、設定の `toolConfig.<tool>.guardScript` に絶対パスを指定する。探索順は `lib/guard-script.mjs` 冒頭。見つからなければ終了コード 3 |
