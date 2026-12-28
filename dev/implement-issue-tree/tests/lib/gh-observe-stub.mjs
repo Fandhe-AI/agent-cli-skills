@@ -62,6 +62,17 @@ if [ "$1" = event ] && [ "$2" = listen ]; then
   case "$left" in ''|*[!0-9]*|0*) undef "$all" ;; esac
   case "\${GH_STUB_EVENT_TIMEOUT_MS:-}" in *[!0-9]*|0?*) undef "$all" ;; esac
   if [ -z "$res" ] || [ -z "$ev" ] || [ "$follow" = 0 ]; then undef "$all"; fi
+  # github.com の URL は PR の形だけを通す。owner と name は JSON に埋め込むので、GitHub の名前に使える文字に限る
+  case "$res" in
+    https://github.com/*)
+      path=\${res#https://github.com/}
+      owner=\${path%%/*}; name=\${path#*/}; name=\${name%%/*}; num=\${path##*/}
+      [ "$path" = "$owner/$name/pull/$num" ] || undef "$all"
+      case "$owner" in ''|*[!A-Za-z0-9_-]*) undef "$all" ;; esac
+      case "$name" in ''|.|..|*[!A-Za-z0-9._-]*) undef "$all" ;; esac
+      case "$num" in ''|*[!0-9]*|0*) undef "$all" ;; esac ;;
+    https://github.com|http://github.com|http://github.com/*) undef "$all" ;;
+  esac
   # モデル化した実在の種別は check_suite だけ。複数指定とほかの実在種別は、架空の結果を返さず未定義にする
   case "$ev" in
     *,*|com.github.pull_request.review.submitted.v1|com.github.pull_request.state.changed.v1|com.github.pull_request.head.changed.v1|com.github.pull_request.merge_conflict.v1) undef "$all" ;;
@@ -83,6 +94,9 @@ if [ "$1" = event ] && [ "$2" = listen ]; then
     on|noconnect|forbidden|unauth|badtoken|notfound|old) ;;
     *) undef "$all" ;;
   esac
+  # PID を見た側はすぐ TERM を送れるので、trap は PID の記録より前に置く（sleep の起動前は $! が空）。
+  # TERM では sleep が起動直後の信号を取りこぼして残ることがあるため KILL で止める
+  trap '[ -z "$!" ] || kill -KILL "$!" 2>/dev/null; exit 143' TERM
   echo "$$" >> "$dir/event.pids"
   case "$GH_STUB_EVENT" in
     old) die 1 'unknown command "event" for "gh"' ;;
@@ -98,8 +112,6 @@ Try authenticating with:  gh auth login -h github.com' ;;
     *) die 1 "invalid subscription request: HTTP 422: Unsupported event types: $ev (https://api.github.com/event-subscriptions)" ;;
   esac
   left=\${GH_STUB_EVENT_TIMEOUT_MS:-$((left * 1000))}
-  # TERM では sleep が起動直後の信号を取りこぼして残ることがあるため KILL で止める
-  trap 'kill -KILL "$!" 2>/dev/null; exit 143' TERM
   # ミリ秒だけ待つ。残り時間を超えるなら残りだけ待って時間切れで終わる
   nap() {
     ms=$1; [ "$ms" -lt "$left" ] || ms=$left
@@ -114,11 +126,10 @@ Try authenticating with:  gh auth login -h github.com' ;;
   [ "$GH_STUB_EVENT" = noconnect ] && nap "$left"
   echo 'Listening for events.' >&2
   echo 'Changes made before this point are not reported; read the current state now.' >&2
-  repo=\${res#https://github.com/}; repo=\${repo%/pull/*}
   for x in \${GH_STUB_EVENTS:-}; do
     nap "\${x%%:*}"; x=\${x#*:}
     [ "$x" = drop ] && die 1 'the subscription ended because access to the resource was revoked'
-    printf '{"type":"%s","time":"2026-01-01T00:00:00Z","data":{"api_url":"https://api.github.com/repos/%s/check-suites/%s","conclusion":"%s"}}\\n' "$ev" "$repo" "\${x%%:*}" "\${x#*:}"
+    printf '{"type":"%s","time":"2026-01-01T00:00:00Z","data":{"api_url":"https://api.github.com/repos/%s/check-suites/%s","conclusion":"%s"}}\\n' "$ev" "$owner/$name" "\${x%%:*}" "\${x#*:}"
   done
   nap "$left"
 fi

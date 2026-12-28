@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
+import { setImmediate, setTimeout as sleep } from 'node:timers/promises'
 import { createObserveStub } from './lib/gh-observe-stub.mjs'
 import { spawnAsync } from './lib/run-async.mjs'
 
@@ -74,6 +74,12 @@ for (const shell of SHELLS) {
       assert.equal(r.stub.eventPids().length, 1)
     })
 
+    test('PR の URL の owner と repo が api_url に入る', async () => {
+      const r = await run({ GH_STUB_EVENTS: '0:101:success' }, listenArgs({ resource: 'https://github.com/my-org_x/.a_b-c.js/pull/120' }))
+      assert.equal(r.status, 8, r.stderr)
+      assert.equal(JSON.parse(r.stdout).data.api_url, 'https://api.github.com/repos/my-org_x/.a_b-c.js/check-suites/101')
+    })
+
     test('イベントが無ければ stdout は空で exit 8', async () => {
       const r = await run()
       assert.equal(r.status, 8, r.stderr)
@@ -108,6 +114,19 @@ for (const shell of SHELLS) {
         assert.equal(groupAlive(), false, 'プロセスグループに sleep が残っている')
       } finally {
         if (groupAlive()) process.kill(-child.pid, 'SIGKILL')
+      }
+    })
+
+    // PID の出現だけを同期点にする。隙間は短いので、間を置かずに読み続けて繰り返す
+    test('PID の記録の直後の TERM も exit 143', async () => {
+      for (const mode of ['on', 'noconnect']) {
+        for (let i = 0; i < 20; i++) {
+          const { stub, child, closed } = start({ GH_STUB_EVENT: mode, GH_STUB_EVENT_TIMEOUT_MS: '5000' })
+          const until = Date.now() + 30000
+          while (stub.eventPids().length === 0 && Date.now() < until) await setImmediate()
+          child.kill('SIGTERM')
+          assert.deepEqual(await closed, { status: 143, signal: null }, `${mode} の ${i + 1} 回目`)
+        }
       }
     })
 
@@ -192,6 +211,12 @@ for (const shell of SHELLS) {
         ...['--resource', '--event', '--timeout'].map((flag) => [{}, without(flag)]),
         ...['10m', '0', '0s', '010', '0900'].map((v) => [{}, listenArgs().map((a) => (a === '540s' ? v : a))]),
         ...['abc', '010'].map((v) => [{ GH_STUB_EVENT_TIMEOUT_MS: v }, listenArgs()]),
+        ...[
+          '', '/', '/o/r', '/o/r/issues/7', '/o/r/pull', '/o/r/pull/', '/o/r/pull/x', '/o/r/pull/0', '/o/r/pull/7/', '/o/r/pull/7/files',
+          '/o/r/pull/7?a=1', '/o/r/x/pull/7', '/o/pull/7', '//r/pull/7', '/o//pull/7', '/o/../pull/7', '/o.x/r/pull/7', '/o/a"b/pull/7', '/o/a\\d/pull/7',
+        ].map((path) => [{}, listenArgs({ resource: `https://github.com${path}` })]),
+        [{}, listenArgs({ resource: 'http://github.com/o/r/pull/7' })],
+        [{ GH_STUB_EVENT: 'notfound' }, listenArgs({ resource: 'https://github.com/o/r' })],
         [{}, [...listenArgs({ event: 'bogus' }), '--event', TYPE]],
         [{}, listenArgs({ event: `${TYPE},${state}` })],
         ...['review.submitted', 'state.changed', 'head.changed', 'merge_conflict'].map((t) => [
