@@ -179,7 +179,7 @@ test('guard: レビューの読み取りを巻き込む `gh api *reviews*` は�
 })
 
 // 利用者が決める文字列（owner / repo・ブランチ・パス・タイトル・本文）に merge・review・approve・admin・auto・force・delete・token 等が
-// 入った読み取りと通常の書き込み。rules / permissions のどれにも掛からないこと（掛かると導入先の通常作業を止める）。
+// 入った読み取りと通常の書き込み（gh event listen のイベント種別名を含む）。rules / permissions のどれにも掛からないこと（掛かると導入先の通常作業を止める）。
 const USER_STRING_COMMANDS = [
   'gh api repos/acme/merge-tool/issues/7',
   'gh api repos/acme/MergeTool/issues/7',
@@ -208,6 +208,8 @@ const USER_STRING_COMMANDS = [
   'cat docs/config/ghost/readme.md',
   'git log --oneline -- skills/merge-tool',
   'git diff origin/main -- src/review/approve.ts',
+  'gh event listen --resource https://github.com/o/r/pull/9 --event com.github.pull_request.merge_conflict.v1 --timeout 30s',
+  'gh event listen --resource https://github.com/o/r/pull/9 --event com.github.pull_request.review.submitted.v1 --timeout 30s',
 ]
 
 test('guard: 利用者が決める名前にキーワード（merge・review・approve・admin・auto・force・token 等）を含む読み取り・通常操作は、Codex rules にも一覧の glob にも掛からない', () => {
