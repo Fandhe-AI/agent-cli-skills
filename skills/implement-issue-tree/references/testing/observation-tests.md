@@ -1,6 +1,6 @@
 # opt-in 記録・外部チェック・状態ファイルのハッシュ取得の観測のテスト
 
-本書は [testing.md](../testing.md)（索引）から分けた主題別ファイル。opt-in テスト記録ゲート・外部チェック観測と対象外ラベル・`state.sh verify` の観測のテストと、偽 gh の `gh event listen` を置く。他のファイルの節を指すときはファイル名と節名で書く。
+本書は [testing.md](../testing.md)（索引）から分けた主題別ファイル。opt-in テスト記録ゲート・外部チェック観測と対象外ラベル・`state.sh verify` の観測のテストと、偽 gh の `gh event listen`・イベント待ちのライブラリのテストを置く。他のファイルの節を指すときはファイル名と節名で書く。
 
 ## opt-in テスト記録ゲートの観測（Issue #603）
 
@@ -56,3 +56,9 @@
 | 仮定 | API が返す 401 と 404 の message（`Bad credentials`・`Not Found`）、401 の案内のコマンド（トークンを環境変数で渡した場合の形） |
 
 モデル化していない範囲: 通信断からの自動再接続と再接続の表示（途中切断は「プロセスが早く終わる」ことだけを再現する）、INT・HUP の終了コード、`--count`・`--jq`・`--subscription`、`--follow` なしの動作、check suite 以外の種別と複数の種別の購読（exit 99）。
+
+## イベント待ちのライブラリ `observe-event-lib.sh`（Issue #1425）
+
+- `dev/implement-issue-tree/tests/observe-event-lib.test.mjs`: lib を source するドライバを上の偽 gh で走らせる（bash 3.2 と 5 の両方）。接続・待機・切断・時間切れ・`poll` から戻さないこと・不正な入力で gh を呼ばないこと・通常終了と TERM / INT / HUP の後にプロセスグループと一時ファイルが残らないことを固定する。
+- 既定の接続待ち 10 秒と `event_wait` の秒数は、ドライバの `sleep` と `date` を仮の時計に差し替えて確かめる（実時間で待たない）。
+- 変異テスト: `node dev/implement-issue-tree/tests/tools/mutate.mjs --run EL1-latch-removed …`（`EL1`〜`EL8`）。
