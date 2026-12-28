@@ -484,6 +484,34 @@ test('models: 時間切れは phase ごとの表、無ければ default（ミリ
   assert.equal(resolveTimeoutMs(c, { phase: 'constructor' }), c.timeoutsSec.default * 1000)
 })
 
+test('models: 時間切れの既定値', () => {
+  const c = loadConfig()
+  assert.deepEqual(c.timeoutsSec.byPhase, { Plan: 1200, Implement: 1800, Review: 1200, Recover: 1800, Merge: 3600 })
+  assert.equal(c.timeoutsSec.default, 300)
+  assert.equal(resolveTimeoutMs(c, { phase: 'Merge' }), 3600 * 1000)
+})
+
+test('models: Merge の時間切れは設定で上書きできる', () => {
+  const c = structuredClone(loadConfig())
+  c.timeoutsSec.byPhase.Merge = 1234
+  validateConfig(c)
+  assert.equal(resolveTimeoutMs(c, { phase: 'Merge' }), 1234 * 1000)
+})
+
+test('models: Merge の時間切れは CI 完了待ち（checks --until settled）の合計より長い', async () => {
+  const { importDefinitions } = await import('./lib/stub-run.mjs')
+  const { OBSERVE_CHECKS_SETTLE_MAX_ATTEMPTS: attempts } = await importDefinitions(['OBSERVE_CHECKS_SETTLE_MAX_ATTEMPTS'], 'runner-units')
+  const sh = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'implement-issue-tree', 'scripts', 'observe-pr.sh'), 'utf8')
+  const walls = [...sh.matchAll(/env_int "\$\{OBSERVE_PR_WALL_SEC:-\}" (\d+) \d+ \d+/g)].map((x) => Number(x[1]))
+  assert.ok(walls.length >= 1, 'observe-pr.sh から壁時計の既定値を読めない')
+  const wall = Math.max(...walls)
+  for (const n of [attempts, wall]) assert.ok(Number.isInteger(n) && n > 0, `正の整数でない: ${n}`)
+  assert.ok(attempts * wall >= 2400, `待ちの合計 ${attempts * wall} 秒が 40 分未満`)
+  const merge = loadConfig().timeoutsSec.byPhase.Merge
+  assert.ok(merge > 540 * 5, `Merge ${merge} 秒が 540 秒 × 5 回以下`)
+  assert.ok(merge > attempts * wall, `Merge ${merge} 秒が待ちの合計 ${attempts * wall} 秒以下`)
+})
+
 // ---------------------------------------------------------------------------
 // extract-json
 // ---------------------------------------------------------------------------
