@@ -208,6 +208,7 @@ const USER_STRING_COMMANDS = [
   'cat docs/config/ghost/readme.md',
   'git log --oneline -- skills/merge-tool',
   'git diff origin/main -- src/review/approve.ts',
+  'gh event listen --resource https://github.com/o/r/pull/9 --event com.github.pull_request.check_suite.status.changed.v1 --timeout 30s',
   'gh event listen --resource https://github.com/o/r/pull/9 --event com.github.pull_request.merge_conflict.v1 --timeout 30s',
   'gh event listen --resource https://github.com/o/r/pull/9 --event com.github.pull_request.review.submitted.v1 --timeout 30s',
 ]
