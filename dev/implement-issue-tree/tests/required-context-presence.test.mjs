@@ -340,7 +340,7 @@ test('#586 references/automerge-design/ は観測状態表（3 状態）と同�
   const doc = readRefSplit(join(SHIPPED_SCRIPTS, '..'), 'automerge-design')
   const line = doc.split('\n').find((l) => l.startsWith('3. **monitor の 0 件直行と `timeout` の限定**'))
   assert.ok(line, 'monitor の 0 件直行の節がない')
-  for (const needle of ['整合', '確定 0 件', '不整合・取得不能', '30 秒間隔で最大 3 回', '`blocked` / `"quality"`', '3 状態は排他', '--until settled', '最大 30 回', '確定値 0 は含まない']) {
+  for (const needle of ['整合', '確定 0 件', '不整合・取得不能', '30 秒間隔で最大 3 回', '`blocked` / `"quality"`', '3 状態は排他', '--until settled', '壁時計 540 秒', '最大 5 回 = およそ 45 分', '確定値 0 は含まない']) {
     assert.ok(line.includes(needle), `references/automerge-design/ に「${needle}」がない`)
   }
   assert.ok(!line.includes('確定値で 3g を実行し、3e へは回さない'), '旧: total 0 でも確定値で 3g を走らせる記述が残っている')
