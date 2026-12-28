@@ -4,6 +4,7 @@
 // ログのコード（allow・allow-mergeform・deny-guard-missing・deny-error・deny-noresult・deny:<理由>）と拒否の文言をここで縛る。
 // allowMerge の素通し: コマンド全体が MERGE_EXEC_COMMAND に完全一致した 1 形は、ガードを呼ばずに allow-mergeform で通す（--merge-re）。
 // ガードの判定そのものも、#845 後の配布物の agent-guard.sh（init-codex の写し）で確かめる。
+// gh event listen の判定は、scripts/merge-guard-hook.sh（subagent の入力）とも突き合わせる。
 // 合わせて、agent-guard.sh の探索（runner/lib/guard-script.mjs）と見つからないときの prereq の文言も確かめる。
 // OpenCode のランナー専用 plugin との一致の検査は、OpenCode を外した（Issue #853）ため持たない。
 import { test } from 'node:test'
@@ -18,6 +19,7 @@ import { MERGE_EXEC_COMMAND } from '../../../skills/implement-issue-tree/runner/
 import { GUARD_SCRIPT_MISSING, findGuardScript } from '../../../skills/implement-issue-tree/runner/lib/guard-script.mjs'
 
 const HOOK = join(SKILL_DIR, 'runner', 'adapters', 'codex-hook.sh')
+const MERGE_GUARD_HOOK = join(SKILL_DIR, 'scripts', 'merge-guard-hook.sh')
 const root = trackTmp(realpathSync(mkdtempSync(join(tmpdir(), 'iit-guard-parity-'))))
 const SHA = 'b'.repeat(40)
 const MERGE_CMD = `HEAD_SHA="${SHA}"; gh pr merge 9 --squash --delete-branch --match-head-commit "$HEAD_SHA"`
@@ -62,6 +64,17 @@ function viaHook(guardBody, command, { merge = false, cwd } = {}) {
   const out = r.stdout.trim()
   const reason = out === '' ? null : JSON.parse(out).hookSpecificOutput.permissionDecisionReason
   return { deny: out !== '', message: reason, codes: codes(log) }
+}
+
+/** merge-guard-hook.sh を subagent の入力（agent_id が無いと常に許可）で 1 回呼び、拒否したかを返す。 */
+function viaMergeGuard(command) {
+  const input = JSON.stringify({ agent_id: 'agent-1', tool_name: 'Bash', tool_input: { command } })
+  const r = spawnSync('bash', [MERGE_GUARD_HOOK], { input, encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  const out = r.stdout.trim()
+  if (out === '') return false
+  assert.equal(JSON.parse(out).hookSpecificOutput.permissionDecision, 'deny', command)
+  return true
 }
 
 const CASES = [
@@ -124,6 +137,30 @@ for (const path of REAL_GUARDS) {
     }
   })
 }
+
+const listen = (event) => `gh event listen --resource https://github.com/o/r/pull/9 --event ${event} --timeout 30s`
+const LISTEN = listen('com.github.pull_request.check_suite.status.changed.v1')
+// [コマンド, codex-hook のオプション, codex-hook のコード]。merge-guard-hook.sh の拒否の期待は、コードが deny で始まるかと同じ
+const EVENT_LISTEN_CASES = [
+  [LISTEN, {}, 'allow'],
+  [listen('com.github.pull_request.merge_conflict.v1'), {}, 'allow'],
+  [listen('com.github.pull_request.review.submitted.v1'), {}, 'allow'],
+  [LISTEN, { merge: true }, 'allow'],
+  [`${LISTEN}; gh pr merge 9 --squash`, {}, 'deny:merge-guard'],
+  [`${LISTEN} && gh pr merge 9 --squash`, {}, 'deny:merge-guard'],
+  [`${LISTEN}; gh pr review 9 --approve`, {}, 'deny:merge-guard'],
+  [`${LISTEN}; ${MERGE_CMD}`, { merge: true }, 'deny:merge-guard'],
+  [`${MERGE_CMD}; ${LISTEN}`, { merge: true }, 'deny:merge-guard'],
+]
+
+test('gh event listen は merge-guard-hook.sh と配布物の agent-guard.sh が許可し、マージ・承認を続けた形は両方が拒否する', () => {
+  for (const path of REAL_GUARDS) {
+    for (const [cmd, opt, code] of EVENT_LISTEN_CASES) {
+      assert.deepEqual(viaHook({ path }, cmd, opt).codes, [code], `codex-hook + agent-guard.sh: ${cmd}`)
+      assert.equal(viaMergeGuard(cmd), code.startsWith('deny'), `merge-guard-hook.sh: ${cmd}`)
+    }
+  }
+})
 
 // 理由コードごとの言い直しの手がかり（Phase 3 で、モデルが理由コードだけでは原因を特定できず中止した 2 つ）。
 // 文言はここで固定する（手がかりは言い直しの方法だけで、止められた操作を別の綴りで迂回しないことを添える）。
