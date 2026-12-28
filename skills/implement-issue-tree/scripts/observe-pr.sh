@@ -9,6 +9,7 @@
 #   checks      HEAD sha のチェック総数 = rollup の check-run の件数（重複込み）+ commit status の件数（gh pr checks・merge-exec と同じ集計）。--wait は 1 件以上になるまで。
 #               --until settled は check-run と commit status を全件（rollup の全ページ）読み、合格・未完了・不合格に分類し（lib/observe-checks-lib.sh: check-run は success / neutral / skipped が合格・queued 系が未完了・それ以外は不合格、commit status は success が合格・pending が未完了・それ以外は不合格）、--wait は未完了が 0 件になるまで待つ。
 #               総数 0 件でも未完了は 0 なので met（total 0。0 件の扱いは呼び出し側）。待機の既定は 25 秒間隔・1 起動は壁時計 540 秒（最大 22 回観測）・--attempt 最大 5 回（約 45 分）
+#               取得失敗が 4 回続いたら、壁時計を使い切らずに error で返す（成功すると数え直す）
 #               --covered（args.coveredChecks の宣言。lib/covered-checks-lib.sh）があれば、gate と同名の check-run の最新 attempt が全件 gate の App（slug で照合）の success のときだけ、
 #               covers に一致する同じ App・同じ suite の check-run を分類の前に除く（件数・総数にも入れない）。gate が未完了・失敗なら除かない。required・App ID は見ない助言的な除外で、マージ可否は merge-gate.sh が検証する
 #   required    --base の ruleset の required context のうち HEAD sha 上に無いものの件数（context 名は出さない）。--wait は不足 0 になるまで
@@ -311,6 +312,8 @@ fi
 
 polls=$(env_int "${OBSERVE_PR_POLLS:-}" 6 10 1)
 sleep_sec=$(env_int "${OBSERVE_PR_SLEEP_SEC:-}" 15 30 0)
+# 連続する取得失敗の打ち切り回数（99 = 打ち切らない。観測回数の上限が先に効く）
+fail_max=99
 if [ "${mode}" = push ]; then
   polls=$(env_int "${OBSERVE_PR_POLLS:-}" 3 10 1)
   sleep_sec=$(env_int "${OBSERVE_PR_SLEEP_SEC:-}" 30 30 0)
@@ -318,6 +321,7 @@ fi
 if [ "${mode}" = checks ] && [ "${until_cond}" = settled ]; then
   polls=$(env_int "${OBSERVE_PR_POLLS:-}" 22 22 1)
   sleep_sec=$(env_int "${OBSERVE_PR_SLEEP_SEC:-}" 25 30 0)
+  fail_max=4
 fi
 wall=$(env_int "${OBSERVE_PR_WALL_SEC:-}" 90 100 1)
 if [ "${wait}" -eq 1 ] && [ "${mode}" = checks ] && [ "${until_cond}" = settled ]; then
@@ -1171,6 +1175,7 @@ obs_max=0
 inconclusive=0
 ever_ok=0
 ever_failed=0
+fail_streak=0
 while :; do
   i=$((i + 1))
   err=0
@@ -1178,6 +1183,7 @@ while :; do
   WALL_HIT=0
   run_observe || err=1
   if [ "${err}" -eq 0 ]; then ever_ok=1; elif [ "${WALL_HIT}" -eq 0 ]; then ever_failed=1; fi
+  if [ "${err}" -eq 0 ]; then fail_streak=0; else fail_streak=$((fail_streak + 1)); fi
   now=$(date +%s)
   # それまでで最長の 1 観測の所要秒数。次の観測を始められるかの見積りに使う
   [ $((now - t_obs)) -le "${obs_max}" ] || obs_max=$((now - t_obs))
@@ -1206,8 +1212,8 @@ while :; do
   # 観測時間は整数秒でしか測れず最大 1 秒ほど過小になる。残りが見積りちょうどだと、sleep のあとの観測が残り 1〜2 秒で始まり
   # gh の制限を縮められて正常な gh を kill してしまうので、余裕（3 秒）を足す
   need=$((obs_max + sleep_sec + 3))
-  # 観測回数の上限、または残り時間が 1 観測 + 間隔に満たない（始めても壁時計上限に掛かる）ときは始めずに返す
-  if [ "${i}" -ge "${polls}" ] || [ $((DEADLINE - now)) -lt "${need}" ]; then
+  # 観測回数・連続失敗の上限、または残り時間が 1 観測 + 間隔に満たない（始めても壁時計上限に掛かる）ときは始めずに返す
+  if [ "${i}" -ge "${polls}" ] || [ "${fail_streak}" -ge "${fail_max}" ] || [ $((DEADLINE - now)) -lt "${need}" ]; then
     if [ "${err}" -ne 0 ]; then
       outcome=error
     elif [ "${mode}" = pr ]; then

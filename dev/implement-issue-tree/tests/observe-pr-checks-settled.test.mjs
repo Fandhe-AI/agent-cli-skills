@@ -160,6 +160,27 @@ for (const bash of availableBashes()) {
     assert.equal(p.outcome, 'error')
   })
 
+  t('仮想時計: 取得失敗が続くと 4 回の観測で error を返し、壁時計 540 秒を使い切らない', () => {
+    const stub = createObserveStub({ prview: prView, 'check-runs': ERR_BODY, status: status() })
+    const clock = virtualClock(stub, 25)
+    const p = envelope(clock.exec(bash, WAIT(1)))
+    assert.deepEqual({ o: p.outcome, e: p.err }, { o: 'error', e: 1 })
+    assert.equal(stub.countOf('graphql-snapshot'), 4)
+    assert.equal(clock.elapsed(), 75)
+  })
+
+  t('取得失敗の連続回数は成功で数え直す: 3 回失敗 → 成功 → 3 回失敗のあとも待ち続けて met', () => {
+    const fails = [ERR_BODY, ERR_BODY, ERR_BODY]
+    const stub = createObserveStub({
+      prview: prView,
+      'check-runs': [...fails, runs([run('queued')]), ...fails, runs([run('completed', 'success')])],
+      status: status(),
+    })
+    const p = envelope(exec(bash, stub, WAIT(1), { OBSERVE_PR_POLLS: '' }))
+    assert.deepEqual({ o: p.outcome, e: p.err }, { o: 'met', e: 0 })
+    assert.equal(stub.countOf('graphql-snapshot'), 8)
+  })
+
   t('commit status だけの CI も数える: check-run が 0 件でも status の success で total 1・met、pending は未完了', () => {
     const only = createObserveStub({ prview: prView, 'check-runs': runs([]), status: status('success') })
     const p = envelope(exec(bash, only, WAIT(1)))
