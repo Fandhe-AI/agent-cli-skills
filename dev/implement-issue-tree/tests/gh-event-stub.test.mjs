@@ -15,10 +15,10 @@ const TYPE = 'com.github.pull_request.check_suite.status.changed.v1'
 const CONNECTED = 'Listening for events.\nChanges made before this point are not reported; read the current state now.\n'
 const TIMED_OUT = 'Timed out waiting for events.\n'
 
-const listenArgs = ({ resource = PR_URL, event = TYPE } = {}) => [
-  'event', 'listen', '--resource', resource, '--event', event, '--follow', '--timeout', '540s',
+const listenArgs = ({ resource = PR_URL, event = TYPE, timeout = '540s' } = {}) => [
+  'event', 'listen', '--resource', resource, '--event', event, '--follow', '--timeout', timeout,
 ]
-// --timeout 540s のまま、待ちは GH_STUB_EVENT_TIMEOUT_MS で縮める
+// 既定は --timeout 540s のまま、待ちは GH_STUB_EVENT_TIMEOUT_MS で縮める
 const envOf = (stub, extra = {}) =>
   stub.env({ GH_STUB_EVENT: 'on', GH_STUB_EVENTS: '', GH_STUB_EVENT_TIMEOUT_MS: '300', ...extra })
 
@@ -85,6 +85,13 @@ for (const shell of SHELLS) {
       assert.equal(r.status, 8, r.stderr)
       assert.equal(r.stdout, '')
       assert.equal(r.stderr, CONNECTED + TIMED_OUT)
+    })
+
+    test('GH_STUB_EVENT_TIMEOUT_MS が空なら --timeout の秒数だけ待つ', async () => {
+      const r = await run({ GH_STUB_EVENT_TIMEOUT_MS: '', GH_STUB_EVENTS: '999:101:success' }, listenArgs({ timeout: '1s' }))
+      assert.equal(r.status, 8, r.stderr)
+      assert.equal(r.stderr, CONNECTED + TIMED_OUT)
+      assert.equal(JSON.parse(r.stdout).data.conclusion, 'success')
     })
 
     test('未認証は exit 4', async () => {
