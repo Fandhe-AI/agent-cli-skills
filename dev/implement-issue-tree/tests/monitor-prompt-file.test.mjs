@@ -99,7 +99,7 @@ test('再試行の nonce の書き換え（生の文字列の split / join）: �
 test('ドリフト検査: ファイルに直書きした定数が JS 側と一致する', () => {
   assert.ok(monitorMd.includes(H.BLOCK_Q))
   assert.ok(monitorMd.includes(`最大 ${H.OBSERVE_MAX_ATTEMPTS} 回 = およそ 10 分`))
-  assert.ok(monitorMd.includes(`最大 ${H.OBSERVE_CHECKS_SETTLE_MAX_ATTEMPTS} 回 = およそ 40 分`))
+  assert.ok(monitorMd.includes(`最大 ${H.OBSERVE_CHECKS_SETTLE_MAX_ATTEMPTS} 回 = およそ 45 分`))
   const notOpen = 'state が OPEN でなければ待機せず手順 1 の該当分岐に従う（MERGED → 即 state: ready、CLOSED → state: blocked / blockedReason: "unrecoverable"。mergeable は MERGED / CLOSED では判定に使わない）。state が OPEN かつ mergeable が "CONFLICTING" '
   assert.equal(monitorMd.split(notOpen).length - 1, 2, '3e の冒頭と待機後の 2 か所')
 })

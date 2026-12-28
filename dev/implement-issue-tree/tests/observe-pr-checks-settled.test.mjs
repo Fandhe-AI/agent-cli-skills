@@ -1,9 +1,9 @@
 // observe-pr.sh の checks --until settled（gh pr checks --watch の置き換え。Issue #603 第 8 弾）を、偽 gh を PATH の先頭に置いて
-// 実際に実行する回帰テスト。待機は OBSERVE_PR_SLEEP_SEC=0 で縮め、実時間を待たない（観測の回数と outcome を検査する）。
+// 実際に実行する回帰テスト。実時間は待たない（OBSERVE_PR_SLEEP_SEC=0 で縮めるか、偽の date / sleep の仮想時計を使う）。
 //
 // 検証する契約:
 //   - 未完了（pending）が 0 件になったら met。pending → settled の遷移を、観測のたびに応答が変わる偽 gh で再現する
-//   - 待機の上限は --attempt で強制し（既定 30 回 = およそ 40 分）、上限での未成立は exhausted。範囲外は exit 2
+//   - 待機の上限は --attempt で強制し（1 起動 540 秒 × 既定 5 回 = およそ 45 分）、上限での未成立は exhausted。範囲外は exit 2
 //   - 取得失敗・形の違う応答を『未完了 0 = 完了』に畳み込まない（err=1・error。件数は 0 だが err を見る）
 //   - commit status だけを発行する CI も数える。check-run と commit status は合算する
 //   - 合格以外（failure など）は failed として数える。failed があっても未完了が 0 なら met（判断は呼び出し側）
@@ -13,10 +13,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { availableBashes, expectedSha256, inputSha256, toolExists } from './lib/signed-output.mjs'
 import { createObserveStubPages as createObserveStub, ctxRun, snapshotResponse } from './lib/gh-observe-stub.mjs'
+import { trackTmp } from './lib/tmp-track.mjs'
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'skills', 'implement-issue-tree', 'scripts', 'observe-pr.sh')
 const NONCE = 'k3x9a0b1c2d4e5f6g7h8i9j0k1l2'
@@ -46,6 +49,24 @@ function envelope(r) {
 }
 const counts = (p) => ({ passed: p.passed, pending: p.pending, failed: p.failed, total: p.total })
 
+// 偽の date / sleep を偽 gh より前に置く仮想時計。interval 秒の sleep だけが時計を進め、ほかの sleep（gh の見張り）は実物を呼ぶ。
+// GH_TIMEOUT 10 は間隔・残り時間のどちらとも一致しない値（見張りの sleep が時計を進めると正常な gh を kill する）
+function virtualClock(stub, interval) {
+  const dir = mkdtempSync(join(tmpdir(), 'observe-clock-'))
+  trackTmp(dir)
+  const now = join(dir, 'now')
+  writeFileSync(now, '1000000\n')
+  writeFileSync(join(dir, 'date'), `#!/bin/sh\nif [ "$*" = "+%s" ]; then cat "${now}"; else exec /bin/date "$@"; fi\n`, { mode: 0o755 })
+  writeFileSync(join(dir, 'sleep'), `#!/bin/sh\nif [ "$1" = "${interval}" ]; then echo $(($(cat "${now}") + $1)) > "${now}"; else exec /bin/sleep "$@"; fi\n`, { mode: 0o755 })
+  return {
+    exec: (bash, args, env = {}) => {
+      const base = stub.env({ OBSERVE_PR_GH_TIMEOUT_SEC: '10', ...env })
+      return spawnSync(bash, [SCRIPT, '--nonce', NONCE, ...args], { encoding: 'utf8', env: { ...base, PATH: `${dir}:${base.PATH}` } })
+    },
+    elapsed: () => Number(readFileSync(now, 'utf8')) - 1000000,
+  }
+}
+
 for (const bash of availableBashes()) {
   const t = (name, fn) => test(`[${bash}] ${name}`, { skip: !toolExists('jq') }, fn)
 
@@ -56,7 +77,7 @@ for (const bash of availableBashes()) {
       status: status('success'),
     })
     const p = envelope(exec(bash, stub, WAIT(3)))
-    assert.deepEqual({ o: p.outcome, e: p.err, a: p.attempt, m: p.maxAttempts, h: p.headSha, mode: p.mode }, { o: 'met', e: 0, a: 3, m: 30, h: SHA, mode: 'checks' })
+    assert.deepEqual({ o: p.outcome, e: p.err, a: p.attempt, m: p.maxAttempts, h: p.headSha, mode: p.mode }, { o: 'met', e: 0, a: 3, m: 5, h: SHA, mode: 'checks' })
     assert.deepEqual(counts(p), { passed: 3, pending: 0, failed: 0, total: 3 })
     assert.equal(stub.countOf('graphql-snapshot'), 3, '3 回目の観測で結論が出る')
     assert.equal(stub.countOf('check-runs') + stub.countOf('status'), 0, '観測 1 回は GraphQL 1 回だけ（REST を呼ばない）')
@@ -68,26 +89,34 @@ for (const bash of availableBashes()) {
     assert.deepEqual({ o: p.outcome, h: p.headSha, a: p.attempt }, { o: 'pending', h: SHA, a: 1 })
     assert.deepEqual(counts(p), { passed: 1, pending: 1, failed: 0, total: 2 })
     assert.equal(stub.countOf('graphql-snapshot'), 3, '観測は OBSERVE_PR_POLLS 回で止まる（有界）')
-    const q = envelope(exec(bash, stub, WAIT(30)))
-    assert.deepEqual({ o: q.outcome, h: q.headSha, a: q.attempt, m: q.maxAttempts, e: q.err }, { o: 'exhausted', h: SHA, a: 30, m: 30, e: 0 })
+    const q = envelope(exec(bash, stub, WAIT(5)))
+    assert.deepEqual({ o: q.outcome, h: q.headSha, a: q.attempt, m: q.maxAttempts, e: q.err }, { o: 'exhausted', h: SHA, a: 5, m: 5, e: 0 })
     assert.equal(q.pending, 1)
     // 環境変数で上限を下げると、その値が上限になる（テストの縮尺）
     const r = envelope(exec(bash, stub, WAIT(2), { OBSERVE_PR_MAX_ATTEMPTS: '2' }))
     assert.deepEqual({ o: r.outcome, m: r.maxAttempts }, { o: 'exhausted', m: 2 })
   })
 
-  t('上限: --attempt が 0・31 以上・数字以外なら exit 2（封筒を出さない）。--wait なしの --attempt は無視される', () => {
+  t('上限: --attempt が 0・6 以上・数字以外なら exit 2（封筒を出さない）。--wait なしの --attempt は無視される', () => {
     const stub = createObserveStub({ prview: prView, 'check-runs': runs([]), status: status() })
-    for (const a of ['0', '31', '-1', 'x', '']) {
+    for (const a of ['0', '6', '-1', 'x', '']) {
       const r = exec(bash, stub, [...ARGS, '--wait', '--attempt', a])
       assert.equal(r.status, 2, `--attempt ${a}`)
       assert.equal(r.stdout, '')
     }
     assert.equal(exec(bash, stub, [...ARGS, '--wait']).status, 2, '--wait には --attempt が必要')
     assert.equal(stub.countOf('prview'), 0, '範囲外では gh を呼ばない')
-    // OBSERVE_PR_MAX_ATTEMPTS は 40 まで（既定 30 を引き上げ可能）。範囲外は既定へ戻す
-    assert.equal(envelope(exec(bash, stub, WAIT(1), { OBSERVE_PR_MAX_ATTEMPTS: '40' })).maxAttempts, 40)
-    assert.equal(envelope(exec(bash, stub, WAIT(1), { OBSERVE_PR_MAX_ATTEMPTS: '41' })).maxAttempts, 30)
+    // OBSERVE_PR_MAX_ATTEMPTS は下げるだけ（最大 = 既定の 5）。範囲外は既定へ戻す
+    assert.equal(envelope(exec(bash, stub, WAIT(1), { OBSERVE_PR_MAX_ATTEMPTS: '6' })).maxAttempts, 5)
+    assert.equal(exec(bash, stub, WAIT(6), { OBSERVE_PR_MAX_ATTEMPTS: '6' }).status, 2)
+  })
+
+  t('未完了が続くと --attempt 1〜4 は pending、5 回目で exhausted（取得失敗ではない）', () => {
+    const stub = createObserveStub({ prview: prView, 'check-runs': runs([run('queued')]), status: status() })
+    for (const a of [1, 2, 3, 4, 5]) {
+      const p = envelope(exec(bash, stub, WAIT(a)))
+      assert.deepEqual({ o: p.outcome, e: p.err, h: p.headSha }, { o: a < 5 ? 'pending' : 'exhausted', e: 0, h: SHA }, `attempt ${a}`)
+    }
   })
 
   t('取得失敗は『未完了 0 = 完了』に畳まない: check-runs・status・HEAD の取得失敗、形の違う応答は err=1・error・met ではない', () => {
@@ -129,6 +158,27 @@ for (const bash of availableBashes()) {
     assert.notEqual(p.outcome, 'met')
     assert.equal(p.err, 1)
     assert.equal(p.outcome, 'error')
+  })
+
+  t('仮想時計: 取得失敗が続くと 4 回の観測で error を返し、壁時計 540 秒を使い切らない', () => {
+    const stub = createObserveStub({ prview: prView, 'check-runs': ERR_BODY, status: status() })
+    const clock = virtualClock(stub, 25)
+    const p = envelope(clock.exec(bash, WAIT(1)))
+    assert.deepEqual({ o: p.outcome, e: p.err }, { o: 'error', e: 1 })
+    assert.equal(stub.countOf('graphql-snapshot'), 4)
+    assert.equal(clock.elapsed(), 75)
+  })
+
+  t('取得失敗の連続回数は成功で数え直す: 3 回失敗 → 成功 → 3 回失敗のあとも待ち続けて met', () => {
+    const fails = [ERR_BODY, ERR_BODY, ERR_BODY]
+    const stub = createObserveStub({
+      prview: prView,
+      'check-runs': [...fails, runs([run('queued')]), ...fails, runs([run('completed', 'success')])],
+      status: status(),
+    })
+    const p = envelope(exec(bash, stub, WAIT(1), { OBSERVE_PR_POLLS: '' }))
+    assert.deepEqual({ o: p.outcome, e: p.err }, { o: 'met', e: 0 })
+    assert.equal(stub.countOf('graphql-snapshot'), 8)
   })
 
   t('commit status だけの CI も数える: check-run が 0 件でも status の success で total 1・met、pending は未完了', () => {
@@ -252,12 +302,39 @@ for (const bash of availableBashes()) {
     for (const [k, v] of Object.entries(p)) assert.ok(typeof v === 'number' || /^[A-Za-z0-9]*$/.test(v), `${k}: ${v}`)
   })
 
-  t('既定の観測回数は 4 回（OBSERVE_PR_POLLS 未指定）、上限は 30 回。1 起動の所要はテスト側で 25 秒間隔を 0 にして縮める', () => {
+  t('既定の観測回数は 22 回（OBSERVE_PR_POLLS 未指定）、上限は 5 回。間隔を 0 にして縮める', () => {
     const stub = createObserveStub({ prview: prView, 'check-runs': runs([run('queued')]), status: status() })
     const p = envelope(exec(bash, stub, WAIT(1), { OBSERVE_PR_POLLS: '', OBSERVE_PR_SLEEP_SEC: '0' }))
     assert.equal(p.outcome, 'pending')
-    assert.equal(p.maxAttempts, 30)
-    // 既定の polls は 4（間隔を 0 にして縮めても観測回数は既定どおり）
-    assert.equal(stub.countOf('graphql-snapshot'), 4)
+    assert.equal(p.maxAttempts, 5)
+    assert.equal(stub.countOf('graphql-snapshot'), 22)
+  })
+
+  t('仮想時計: 既定値のままの settled の 1 起動は 540 秒以内で壁時計をほぼ使い切る', () => {
+    const stub = createObserveStub({ prview: prView, 'check-runs': runs([run('queued')]), status: status() })
+    const clock = virtualClock(stub, 25)
+    const p = envelope(clock.exec(bash, WAIT(1)))
+    assert.deepEqual({ o: p.outcome, e: p.err }, { o: 'pending', e: 0 })
+    assert.ok(clock.elapsed() >= 500 && clock.elapsed() <= 540, `経過 ${clock.elapsed()} 秒`)
+  })
+
+  t('仮想時計: settled 以外の待機は 90 秒以内の 6 回観測のままで、OBSERVE_PR_WALL_SEC=540 は範囲外として 90 秒へ戻す', () => {
+    const modes = [
+      ['--mode', 'checks', '--pr', '12'],
+      ['--mode', 'reviews', '--pr', '12', '--slug', 'example-app', '--until', 'settled'],
+    ]
+    for (const args of modes) {
+      for (const wall of ['', '540']) {
+        // 条件を満たさないように、checks は 0 件・reviews は未完了の check-run を返す
+        const unmet = args[1] === 'checks'
+          ? createObserveStub({ prview: prView, 'check-runs': runs([]), status: status() })
+          : createObserveStub({ prview: prView, 'check-runs': runs([{ name: 'x', status: 'queued', conclusion: null, app: { slug: 'example-app' } }]), status: status(), reviews: { out: '[]' } })
+        const clock = virtualClock(unmet, 15)
+        const p = envelope(clock.exec(bash, [...args, '--wait', '--attempt', '1'], { OBSERVE_PR_POLLS: '10', OBSERVE_PR_WALL_SEC: wall }))
+        assert.deepEqual({ o: p.outcome, e: p.err }, { o: 'pending', e: 0 }, args.join(' '))
+        assert.ok(clock.elapsed() <= 90, `${args[1]}: 経過 ${clock.elapsed()} 秒`)
+        assert.equal(unmet.countOf('graphql-snapshot'), 6, args[1])
+      }
+    }
   })
 }

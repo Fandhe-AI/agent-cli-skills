@@ -16,6 +16,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { hangSeconds, spawnAsync } from './lib/run-async.mjs'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { availableBashes, toolExists } from './lib/signed-output.mjs'
@@ -77,6 +78,21 @@ BASHES.forEach((bash, bi) => {
     if (left !== null) assert.equal(left, 0, 'gh の子・孫の sleep が残っていない')
   })
 
+  t('--until settled --wait でハングする gh は壁時計で打ち切って pending、--attempt 5 なら exhausted', async () => {
+    const hang = hangSeconds(3, bi)
+    const stub = createObserveStub({ prview: { out: prJson() } })
+    const t0 = Date.now()
+    const [first, last] = await Promise.all(['1', '5'].map(async (a) => payloadOf(await runA(bash, stub, ['--mode', 'checks', '--pr', '12', '--until', 'settled', '--wait', '--attempt', a], {
+      GH_STUB_HANG: hang, OBSERVE_PR_GH_TIMEOUT_SEC: '30', OBSERVE_PR_WALL_SEC: '3',
+    }))))
+    const elapsed = (Date.now() - t0) / 1000
+    assert.deepEqual({ o: first.outcome, e: first.err }, { o: 'pending', e: 0 })
+    assert.deepEqual({ o: last.outcome, e: last.err }, { o: 'exhausted', e: 0 })
+    assert.ok(elapsed <= 3 + 3, `壁時計 3 秒 + 後始末に収まる: ${elapsed}s`)
+    const left = sleepersOf(hang)
+    if (left !== null) assert.equal(left, 0)
+  })
+
   t('次の観測を始める前に残り時間が 1 観測分に満たなければ、始めずに pending を返す（窓の判定）', async () => {
     const stub = createObserveStub({
       prview: { out: prJson() },
@@ -99,12 +115,12 @@ BASHES.forEach((bash, bi) => {
 for (const bash of BASHES) {
   const t = (name, fn) => test(`[${bash}] ${name}`, { skip: !jqAvailable }, fn)
 
-  t('既定の壁時計上限は Bash ツールの既定タイムアウト 120 秒に余裕を持たせた値で、環境変数でも 120 秒以上にできない', () => {
-    const sh = spawnSync('grep', ['-E', 'env_int "\\$\\{OBSERVE_PR_(WALL_SEC|GH_TIMEOUT_SEC):-\\}"', SCRIPT], { encoding: 'utf8' }).stdout
-    const wall = Number(/OBSERVE_PR_WALL_SEC:-\}" (\d+) (\d+)/.exec(sh)?.[1])
-    const wallMax = Number(/OBSERVE_PR_WALL_SEC:-\}" (\d+) (\d+)/.exec(sh)?.[2])
-    assert.ok(wall >= 60 && wall <= 100, `既定 ${wall}`)
-    assert.ok(wallMax <= 100, `最大 ${wallMax}`)
+  t('壁時計上限: 一般は Bash の既定タイムアウト 120 秒に、checks --until settled の待機は timeout 600000 に収まり、環境変数でも超えられない', () => {
+    const sh = readFileSync(SCRIPT, 'utf8')
+    const walls = [...sh.matchAll(/env_int "\$\{OBSERVE_PR_WALL_SEC:-\}" (\d+) (\d+)/g)].map((x) => [Number(x[1]), Number(x[2])])
+    // 1 つ目が一般、2 つ目が settled の待機。後始末の数秒を足しても 600 秒に満たない
+    assert.deepEqual(walls, [[90, 100], [540, 540]])
+    assert.ok(sh.includes('if [ "${wait}" -eq 1 ] && [ "${mode}" = checks ] && [ "${until_cond}" = settled ]; then\n  wall=$(env_int "${OBSERVE_PR_WALL_SEC:-}" 540 540 1)\nfi\n'), '540 秒は settled の待機だけ')
   })
 
   // --- bound と err ---
