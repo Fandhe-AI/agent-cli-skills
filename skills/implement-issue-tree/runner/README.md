@@ -88,7 +88,7 @@ _/iit-runner/<runId>/
 | 並列 | ランタイムの既定（16 か CPU 数 − 2） | `--max-parallel` か `limits.maxParallel`（既定 4）。1 ランのエージェント数は `limits.maxAgents`（既定 1,000）まで |
 | 構造化出力 | ランタイムが schema を強制 | Codex は `--output-schema`（strict 変換。strict では全キーが必須になるため、元が任意のキーは null を許し、説明に「省くときは null」を足して、戻すときに null の欄を落とす）。ランナーが検証し、不適合なら修復を 1 回求め、なお不適合なら `null` |
 | ガード | 起動したセッションの設定（hooks・permissions）に従う | Codex は PreToolUse hook（`adapters/codex-hook.sh`）が `agent-guard.sh` を subagent として呼ぶ。マージは merge-exec の段だけ、`MERGE_EXEC_COMMAND`（`lib/guard.mjs`）の完全一致の 1 形を通す。形はその段の PR 番号で具体化し（`mergeExecCommandFor`。番号はホストのプロンプトから取り、決まらなければその段ではマージを許さない）、子の `GH_REPO` を対象リポジトリに固定する（`autoMerge` のランだけ、起動前に `gh repo view` で決める。決められなければ終了コード 3）。同じ `autoMerge` のランでは、生成物が merge-gate・push・観測に使う `args.repo` をこの値と照合し、違えば終了コード 2（検証と実行の対象がずれる）。`args.repo` が無ければ、継いだ `GH_REPO` が違うとき終了コード 3（観測・PR 作成は `GH_REPO` のリポジトリで行われるため）。`autoMerge` でないランは照合しない（push は `pr-push.sh` の routing ガードが origin と `args.repo` を照合する）。Codex は merge 段の `codex exec` の env に固定する。ターンの後に hook のログと `command_execution` の件数を照合する。拒否の文言は理由コードを含み、`obfuscated` と `credential-read`、マージを許す段の `merge-guard` だけは言い直しの手がかりを 1 文足す（止められた操作を別の綴りで迂回しないことを添える）。マージを許す段は、リポジトリの外の空ディレクトリ（`os.tmpdir()` の下。段の後に消す）を cwd にして `--skip-git-repo-check` で起動する（`gh pr merge --delete-branch` がローカルのブランチを見つけず、sandbox で書けない `.git/refs` の削除を試みないように。ローカルの head のブランチは残る）。置き場がリポジトリの中になるときはその段ではマージを許さない |
-| 時間切れ | ランタイム任せ | 段ごと（`timeoutsSec.byPhase`。既定は Plan 20 分・Implement 30 分・Review 20 分 等）。超えたらプロセスを止めて `null`。隔離 worktree を作る git は `timeoutsSec.worktree`（秒。`fetch` は origin との通信を含む fetch で既定 300 = 5 分、`git` はそれ以外の 1 回ごとで既定 120 = 2 分。どちらも省略可・正の整数）を上限にし、超えたらプロセスグループへ SIGTERM を送り（git が作りかけの `*.lock` を片づけられるように）、git が終わるか 2 秒の猶予を過ぎたら（そのときは SIGKILL して）worktree の作成の失敗（例外）にする。標準出力が 1 MiB を超えた git は、切った出力を使わずに失敗として扱う |
+| 時間切れ | ランタイム任せ | 段ごと（`timeoutsSec.byPhase`。既定は Plan 20 分・Implement 30 分・Review 20 分・Recover 30 分・Merge 60 分・その他 5 分。`--config` で変えられる）。Merge が長いのは、監視が 1 起動の中で CI の完了を合計およそ 45 分（`observe-pr.sh` の既定）まで待つため。超えたらプロセスを止めて `null`。隔離 worktree を作る git は `timeoutsSec.worktree`（秒。`fetch` は origin との通信を含む fetch で既定 300 = 5 分、`git` はそれ以外の 1 回ごとで既定 120 = 2 分。どちらも省略可・正の整数）を上限にし、超えたらプロセスグループへ SIGTERM を送り（git が作りかけの `*.lock` を片づけられるように）、git が終わるか 2 秒の猶予を過ぎたら（そのときは SIGKILL して）worktree の作成の失敗（例外）にする。標準出力が 1 MiB を超えた git は、切った出力を使わずに失敗として扱う |
 
 ## 自動マージと後片づけ
 
@@ -124,6 +124,8 @@ _/iit-runner/<runId>/
   `wipCommitted:false` で保全される。
 - Codex の実モデルでの通しで、コマンド実行後に最終応答を返さず止まる事象が run の 2〜4 割で起きる。
   時間切れで `null` になり、ホストの再試行・fail-closed に倒れるため誤った値は通らないが、その分ランが長くなる。
+  Merge phase はどの段でも、止まったエージェントに気づくのが 1 起動あたり最長 60 分後で、再試行される段ではその分さらに延びる。
+  早く見切るには `timeoutsSec.byPhase.Merge` を下げる（CI の待ちより短くすると、待ち切る前に止まる）。
 - Codex はモデルのコマンドを利用者のログインシェル（macOS の既定は zsh）で実行し、呼び出しごとに bash へ固定する設定が無い
   （子の `SHELL=/bin/bash` も効かないことを実測済み）。代替策として、共通の前置き（`lib/preamble.mjs`）に「複数行は
   `bash <<'EOF'` で実行し、`status` 等の特殊変数名に代入しない」旨の注意を入れ（マージを許す merge-exec の段だけは here-doc の指示を外し、
@@ -170,4 +172,4 @@ _/iit-runner/<runId>/
   確かめていない）。
 - `agent-guard.sh` の既知の限界（変数経由・`$(…)` 経由のコマンドは止まらない）はランナーでも同じ。サーバー側の ruleset で補う
   （自動マージの前提となる構成は `references/automerge-design.md`）。
-- 段ごとの時間切れは暫定値（`config/default.json` の `notes`）。
+- 段ごとの時間切れは、Merge が CI 完了待ちの上限から決めた値で、ほかは暫定値（`config/default.json` の `notes`）。
