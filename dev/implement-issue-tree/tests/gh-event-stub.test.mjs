@@ -118,7 +118,7 @@ for (const shell of SHELLS) {
 
     test('存在しない PR は exit 1', async () => {
       const r = await run({ GH_STUB_EVENT: 'notfound' })
-      assertRefused(r, 1, `could not subscribe to ${PR_URL}; the pull request was not found, or you cannot access it: HTTP 404: Not Found`)
+      assertRefused(r, 1, `could not subscribe to ${PR_URL}; the pull request was not found, or you cannot access it: resource not found: HTTP 404: Not Found (https://api.github.com/event-subscriptions)`)
     })
 
     test('未対応の種別は exit 1', async () => {
@@ -127,11 +127,11 @@ for (const shell of SHELLS) {
     })
 
     test('不正なトークンは exit 1', async () => {
-      assertRefused(await run({ GH_STUB_EVENT: 'badtoken' }), 1, 'HTTP 401: Bad credentials (https://api.github.com/event-subscriptions)')
+      assertRefused(await run({ GH_STUB_EVENT: 'badtoken' }), 1, 'HTTP 401: Bad credentials (https://api.github.com/event-subscriptions)\nTry authenticating with:  gh auth login -h github.com')
     })
 
     test('購読が無効なアカウント（403）は exit 1', async () => {
-      assertRefused(await run({ GH_STUB_EVENT: 'forbidden' }), 1, 'HTTP 403: Forbidden (https://api.github.com/event-subscriptions)')
+      assertRefused(await run({ GH_STUB_EVENT: 'forbidden' }), 1, 'event subscriptions are in preview and not enabled for this account: HTTP 403: Event subscriptions are not enabled for this account (https://api.github.com/event-subscriptions)')
     })
 
     test('event を知らない古い gh は unknown command で exit 1', async () => {
@@ -190,7 +190,8 @@ for (const shell of SHELLS) {
         [{}, [...listenArgs(), '--jq', '.type']],
         [{}, listenArgs().filter((a) => a !== '--follow')],
         ...['--resource', '--event', '--timeout'].map((flag) => [{}, without(flag)]),
-        [{}, listenArgs().map((a) => (a === '540s' ? '10m' : a))],
+        ...['10m', '0', '0s', '010', '0900'].map((v) => [{}, listenArgs().map((a) => (a === '540s' ? v : a))]),
+        ...['abc', '010'].map((v) => [{ GH_STUB_EVENT_TIMEOUT_MS: v }, listenArgs()]),
         [{}, [...listenArgs({ event: 'bogus' }), '--event', TYPE]],
         [{}, listenArgs({ event: `${TYPE},${state}` })],
         ...['review.submitted', 'state.changed', 'head.changed', 'merge_conflict'].map((t) => [

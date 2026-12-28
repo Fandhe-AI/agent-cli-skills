@@ -58,7 +58,9 @@ if [ "$1" = event ] && [ "$2" = listen ]; then
     esac
     [ $# -gt 0 ] && shift
   done
-  case "$left" in ''|*[!0-9]*) undef "$all" ;; esac
+  # 先頭 0 は 8 進数になり、0 は実 gh が拒否する
+  case "$left" in ''|*[!0-9]*|0*) undef "$all" ;; esac
+  case "\${GH_STUB_EVENT_TIMEOUT_MS:-}" in *[!0-9]*|0?*) undef "$all" ;; esac
   if [ -z "$res" ] || [ -z "$ev" ] || [ "$follow" = 0 ]; then undef "$all"; fi
   # モデル化した実在の種別は check_suite だけ。複数指定とほかの実在種別は、架空の結果を返さず未定義にする
   case "$ev" in
@@ -85,9 +87,10 @@ if [ "$1" = event ] && [ "$2" = listen ]; then
   case "$GH_STUB_EVENT" in
     old) die 1 'unknown command "event" for "gh"' ;;
     unauth) die 4 'To get started with GitHub CLI, please run:  gh auth login' ;;
-    badtoken) die 1 'HTTP 401: Bad credentials (https://api.github.com/event-subscriptions)' ;;
-    forbidden) die 1 'HTTP 403: Forbidden (https://api.github.com/event-subscriptions)' ;;
-    notfound) die 1 "could not subscribe to $res; the pull request was not found, or you cannot access it: HTTP 404: Not Found" ;;
+    badtoken) die 1 'HTTP 401: Bad credentials (https://api.github.com/event-subscriptions)
+Try authenticating with:  gh auth login -h github.com' ;;
+    forbidden) die 1 'event subscriptions are in preview and not enabled for this account: HTTP 403: Event subscriptions are not enabled for this account (https://api.github.com/event-subscriptions)' ;;
+    notfound) die 1 "could not subscribe to $res; the pull request was not found, or you cannot access it: resource not found: HTTP 404: Not Found (https://api.github.com/event-subscriptions)" ;;
   esac
   case "$res" in https://github.com/*) ;; *) die 1 'event subscriptions are only available on github.com' ;; esac
   case "$ev" in

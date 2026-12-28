@@ -33,13 +33,13 @@
 
 `dev/implement-issue-tree/tests/lib/gh-observe-stub.mjs` の偽 gh は、`gh event listen` を実 API と購読なしで再現する（テストは `dev/implement-issue-tree/tests/gh-event-stub.test.mjs`。shebang の `/bin/sh` と dash）。起動した PID は `eventPids()`（`{ live: true }` は生きているものだけ）で読む。起動回数は `eventPids().length`。
 
-受ける引数は `--resource`・`--event`・`--follow`・`--timeout`（`N` か `Ns`）で、4 つとも必須。`--event` は 1 回だけで、対応する実在の種別は `com.github.pull_request.check_suite.status.changed.v1` だけ。`--event` の繰り返し・カンマ区切り・ほかの実在の種別、下表の形式に合わない `GH_STUB_EVENTS`、ほかの引数、`GH_STUB_EVENT` が未設定か未知の値、`gh event` の別のサブコマンドは、従来どおり exit 99。`GH_STUB_DELAY`・`GH_STUB_DELAYS`・`GH_STUB_FLOOD`・`GH_STUB_HANG` は listen に効かない。
+受ける引数は `--resource`・`--event`・`--follow`・`--timeout`（`N` か `Ns`。`N` は 0 と先頭 0 を除く数字）で、4 つとも必須。`--event` は 1 回だけで、対応する実在の種別は `com.github.pull_request.check_suite.status.changed.v1` だけ。`--event` の繰り返し・カンマ区切り・ほかの実在の種別、下表の形式に合わない `GH_STUB_EVENTS`・`GH_STUB_EVENT_TIMEOUT_MS`、ほかの引数、`GH_STUB_EVENT` が未設定か未知の値、`gh event` の別のサブコマンドは、従来どおり exit 99。`GH_STUB_DELAY`・`GH_STUB_DELAYS`・`GH_STUB_FLOOD`・`GH_STUB_HANG` は listen に効かない。
 
 | 環境変数 | 意味 |
 |---|---|
 | `GH_STUB_EVENT` | `on`（接続する）・`noconnect`（接続表示を出さず時間切れまで待つ）・`forbidden`（403）・`unauth`（未認証）・`badtoken`（401）・`notfound`（存在しない PR）・`old`（`event` を知らない gh） |
 | `GH_STUB_EVENTS` | 空白区切りの列。`<前からのミリ秒>:<check suite の番号>:<conclusion>` で 1 件、`<ミリ秒>:drop` で途中切断（exit 1）。同じ番号と conclusion を 2 回書くと同一の行が重複する。ミリ秒と番号は数字（ミリ秒は先頭 0 なし）、conclusion は英小文字と `_`。ほかの形式は exit 99 |
-| `GH_STUB_EVENT_TIMEOUT_MS` | `--timeout` の値の代わりに使うミリ秒 |
+| `GH_STUB_EVENT_TIMEOUT_MS` | `--timeout` の値の代わりに使うミリ秒。数字（先頭 0 なし）。ほかの形式は exit 99（空は未指定と同じ） |
 
 時間切れの判定は指定したミリ秒の合計で行う（実時間ではない）。合計が時間切れに達するイベントは届かない。GHES の URL（`https://github.com/` で始まらない）と実在しない種別（exit 1 の 422）は、`on` と `noconnect` のとき引数から判定する。
 
@@ -49,7 +49,7 @@
 |---|---|
 | 実測（Issue #1424・gh 2.106.0） | 接続表示の 2 行が stderr に出ること、イベントが stdout の 1 行の JSON で `type`・`time`・`data.api_url`・`data.conclusion` を持つこと、終了コード 8（時間切れ）・4（未認証）・143（TERM）、GHES・存在しない PR・未対応の種別・不正なトークンが exit 1 で終わること |
 | 実測（実装計画時・gh 2.106.0） | GHES の文言、未対応の種別の 422、未知コマンドの `unknown command "…" for "gh"`（いずれも exit 1） |
-| 公開ソース・文書で確認（cli/cli v2.106.0） | 時間切れの `Timed out waiting for events.`、存在しない PR の文言、接続表示が 2 行であること、403 が再試行されない最終エラーであること |
-| 仮定 | 403 と 401 の本文の文言、403 の終了コード 1 |
+| 公開ソース・文書で確認（cli/cli v2.106.0） | 時間切れの `Timed out waiting for events.`、存在しない PR の文言（`resource not found: HTTP 404: …` を含む）、接続表示が 2 行であること、途中切断の文言 `the subscription ended because access to the resource was revoked`、購読が無効なアカウントの 403 の文言と終了コード 1（再試行されない）、401 で `Try authenticating with:` の行が続くこと。HTTP エラーの `HTTP <code>: <message> (<url>)` の形は go-gh v2.17.0 |
+| 仮定 | API が返す 401 と 404 の message（`Bad credentials`・`Not Found`）、401 の案内のコマンド（トークンを環境変数で渡した場合の形） |
 
 モデル化していない範囲: 通信断からの自動再接続と再接続の表示（途中切断は「プロセスが早く終わる」ことだけを再現する）、INT・HUP の終了コード、`--count`・`--jq`・`--subscription`、`--follow` なしの動作、check suite 以外の種別と複数の種別の購読（exit 99）。
