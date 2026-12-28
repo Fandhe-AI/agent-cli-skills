@@ -4365,7 +4365,7 @@ const aG={
 'measure-residual-bytes.sh':'b1f292bb43889cae4eadb836eacd4f81a31c4ee5b845ee27101b38d2b27bb3fe',
 'measure-free-disk.sh':'1f2750ab022ee8146de51ee64f7439ba8a9f4a39dc802e1bdadc8e981e6322a1',
 'measure-rate-limit.sh':'9dfd52b0a1750dd7a87a03cb17dd21a1b2ae47618e33e3b27665cf987e89eb16',
-'observe-pr.sh':'b6314cc3dc14b2b84e75cea920905b9aca8299f0e12cbeb11ceaf6d0fca65552',
+'observe-pr.sh':'55ae0c57fc5b9aabea3d7f09b265098ba22459fb6c810d41d3a4bf1098d28a0c',
 'base-merge.sh':'c0c59c0b1730d8737e127c148d50e75327f4f9e4dc58625491df156455e57db8',
 'pr-push.sh':'5f8f7494fb8b8ae94964acc17622ac958d0b343f76a71f5573e86a57b043ba7f',
 'reply-resolve.sh':'9efcf2dde201a164be32750376eb086e32031c837514135228e766301cc8a485',

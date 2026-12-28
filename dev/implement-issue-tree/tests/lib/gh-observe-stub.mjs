@@ -126,6 +126,8 @@ Try authenticating with:  gh auth login -h github.com' ;;
   [ "$GH_STUB_EVENT" = noconnect ] && nap "$left"
   echo 'Listening for events.' >&2
   echo 'Changes made before this point are not reported; read the current state now.' >&2
+  # 接続表示を出した目印。テストの仮想時計はこれができるまで進めない
+  : > "$dir/event.connected"
   for x in \${GH_STUB_EVENTS:-}; do
     nap "\${x%%:*}"; x=\${x#*:}
     [ "$x" = drop ] && die 1 'the subscription ended because access to the resource was revoked'
