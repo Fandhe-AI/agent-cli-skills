@@ -234,8 +234,8 @@ set -euo pipefail
 printf '%s\\n' "\$@" > "${argvLogFile}"
 
 if [[ "\${TEST_NPX_SCENARIO:-}" == "invalid-agents" ]]; then
-  # CLI バージョン更新で universal が無効な agent id になった場合の実測挙動
-  # （skills@1.5.22 で確認済み: エラー表示のうえ exit 0 の no-op）。
+  # CLI バージョン更新で universal が無効な agent id になった場合のうち、終了コード 0 の版
+  # （skills@1.5.22 の実測。1.12.2 の非ゼロ終了は exit-codes.test.mjs）。
   echo "Invalid agents: universal"
   echo "Valid agents: claude-code, cursor, ..."
   exit 0

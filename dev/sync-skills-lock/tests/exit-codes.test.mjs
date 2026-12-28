@@ -43,6 +43,10 @@ if [[ "\${TEST_NPX_SCENARIO:-}" == "invalid-agents" ]]; then
   echo "Invalid agents: universal"
   exit 0
 fi
+if [[ "\${TEST_NPX_SCENARIO:-}" == "invalid-agents-nonzero" ]]; then
+  echo "Invalid agents: universal"
+  exit 1
+fi
 skill_dir=".agents/skills/${SKILL_NAME}"
 mkdir -p "\${skill_dir}"
 echo "updated upstream content" > "\${skill_dir}/SKILL.md"
@@ -288,6 +292,53 @@ test('「Invalid agents」の no-op は exit 1（skip しない）', () => {
     assert.equal(r.status, 1, r.stderr)
     assert.match(r.stderr, /--agent universal を認識せず/)
     assert.doesNotMatch(r.stderr, /skip します/)
+  } finally {
+    rmSync(ctx.root, { recursive: true, force: true })
+  }
+})
+
+test('「Invalid agents」が非ゼロ終了でも exit 1（skills@1.12.2。skip しない）', () => {
+  const ctx = setup()
+  try {
+    const r = run(ctx, { scenario: 'invalid-agents-nonzero' })
+    assert.equal(r.status, 1, r.stderr)
+    assert.match(r.stderr, /--agent universal を認識せず/)
+    assert.doesNotMatch(r.stderr, /skip します/)
+    assertInScopeClean(ctx.repoDir)
+  } finally {
+    rmSync(ctx.root, { recursive: true, force: true })
+  }
+})
+
+// lock の version を書き換えて commit する。
+function commitLockVersion(repoDir, version) {
+  const path = join(repoDir, 'skills-lock.json')
+  const lock = JSON.parse(readFileSync(path, 'utf8'))
+  writeFileSync(path, JSON.stringify({ version, ...lock }, null, 2) + '\n')
+  sh('git commit -q -m lock-version -- skills-lock.json', repoDir)
+}
+
+test('version 1 の lock は npx を呼ばず exit 1（lock 全体の書き換えを防ぐ）', () => {
+  const ctx = setup()
+  try {
+    commitLockVersion(ctx.repoDir, 1)
+    const r = run(ctx)
+    assert.equal(r.status, 1, r.stderr)
+    assert.match(r.stderr, /version 1 です/)
+    assert.equal(existsSync(ctx.npxMark), false, 'npx は未実行')
+    assertInScopeClean(ctx.repoDir)
+  } finally {
+    rmSync(ctx.root, { recursive: true, force: true })
+  }
+})
+
+test('version 2 の lock は更新へ進む', () => {
+  const ctx = setup()
+  try {
+    commitLockVersion(ctx.repoDir, 2)
+    const r = run(ctx)
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(existsSync(ctx.npxMark), true)
   } finally {
     rmSync(ctx.root, { recursive: true, force: true })
   }

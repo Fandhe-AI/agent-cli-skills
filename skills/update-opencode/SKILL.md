@@ -190,7 +190,7 @@ echo "exit=$?"
 cd "<target>"
 # skills CLI (vercel-labs/skills) は固定版でのみ実行する（未固定 npx はレジストリ
 # 乗っ取り時の任意コード実行経路になる）。
-SKILLS_CLI_VERSION="1.5.23"   # 正の定義箇所。更新手順は付録を参照
+SKILLS_CLI_VERSION="1.12.2"   # 正の定義箇所。更新手順は付録を参照
 
 # Step 4 で承認された未導入スキル名だけを入れる（承認結果からエージェントが埋める。
 # 例: create-commit だけ承認したなら (create-commit)。全件を並べない・承認なしなら空にする）
@@ -212,6 +212,9 @@ done
 
 if [ "${#skill_args[@]}" -eq 0 ]; then
   echo "承認されたスキルは追加不要（承認なし、またはすべて導入済み）"
+elif node -e 'process.exit(JSON.parse(require("fs").readFileSync("skills-lock.json","utf8")).version===1?0:1)' 2>/dev/null; then
+  echo "エラー: skills-lock.json が version 1。add は lock 全体を書き換えるため停止する。先に同期 PR か skills@${SKILLS_CLI_VERSION} update で version 2 へ移行する（update は手元の改変を上書きし得るので差分を確認する）。" >&2
+  exit 1
 else
   npx --yes "skills@${SKILLS_CLI_VERSION}" add Fandhe-AI/agent-cli-skills "${skill_args[@]}" -a codex -a opencode -y || {
     echo "エラー: skills@${SKILLS_CLI_VERSION} の実行が失敗した（該当版の不存在・レジストリ障害等、原因は問わない）。未固定 npx へのフォールバックは行わない。原因を確認してから再実行する。" >&2
