@@ -58,7 +58,7 @@
 # 終了コード: 0 封筒を出力した（成否は payload.err / outcome。threads-detail は取得できたとき 0）/ 2 使い方の誤り（引数不足・形式不正・未知の引数・--wait で --attempt が範囲外。封筒なし）/ 3 封筒を作れなかった（jq・sha256sum / shasum が無い等。threads-detail は取得失敗でも 3）/ 4 threads-detail の --thread-id のスレッドが無い（{"threadId":…,"found":false} の行を出す）/ 5 review-history の取得失敗
 # 互換: macOS（BSD userland・bash 3.2）と Linux（GNU・busybox）。paste・bc・GNU 専用フラグ・mapfile・連想配列は使わず、件数の合算は jq で行う。gh api の成否は終了コードで判定する（HTTP エラーの本文も標準出力に出るため）。取得した JSON は jq で型を検査してから数え、複数ページは gh api --paginate の出力を jq -s で合算する
 # 副作用: gh の出力を受ける一時ファイルを TMPDIR（無ければ /tmp）に 1 つ作り必ず消す（settled のイベント待ちの間は listen の出力用にさらに 2 つ。SIGKILL では listen が --timeout まで残る）。
-#   それ以外に書かない（gh pr comment・gh run rerun・mutation は実行しない。listen が作る購読は削除せず 24 時間で失効する）
+#   リポジトリ・PR には書かない（gh pr comment・gh run rerun・mutation は実行しない）。例外は checks --until settled --wait の購読（認証アカウントに PR ごと 1 件。再利用し、削除せず 24 時間で失効。references/script-trust-observe.md「イベント購読の副作用と前提」）
 
 set -u
 LC_ALL=C
