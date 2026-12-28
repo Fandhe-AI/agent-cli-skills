@@ -28,6 +28,7 @@
 //   非 0 で終わるので、{ out: '{"message":"Not Found"}', exit: 1 } でその挙動を再現できる。
 // 遅延・ハング: 環境変数 GH_STUB_DELAY（秒）で応答前に眠る。GH_STUB_HANG（秒。テストごとに一意の値にする）は孫プロセスの sleep と
 //   自身の sleep を残して返らない（タイムアウトと子プロセスの後始末の検証用）。
+// gh event listen: 環境変数 GH_STUB_EVENT・GH_STUB_EVENTS・GH_STUB_EVENT_TIMEOUT_MS（references/testing/observation-tests.md）。起動した PID は eventPids()。
 // 呼び出しの記録: callsPath の各行が 1 回分の argv（空白区切り）。countOf(key) で経路ごとの呼び出し回数を読む。
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { trackTmp } from './tmp-track.mjs'
@@ -41,6 +42,97 @@ const STUB_SH = `#!/bin/sh
 # 生成スタブ（テスト専用）
 dir=\${GH_STUB_DIR:?}
 echo "$*" >> "$dir/calls.log"
+# gh event listen（GH_STUB_EVENT で選ぶ。未設定なら未定義の呼び出し）。ほかの経路の遅延・回数に混ざらないよう、GH_STUB_DELAY 等より前で扱う
+if [ "$1" = event ] && [ "$2" = listen ]; then
+  undef() { echo "gh stub: 未定義の呼び出し: $*" >&2; exit 99; }
+  die() { echo "$2" >&2; exit "$1"; }
+  all="$*"; res=""; ev=""; seen_ev=0; follow=0; left=""
+  shift 2
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --resource) res=\${2:-}; shift ;;
+      --event) [ "$seen_ev" = 0 ] || undef "$all"; seen_ev=1; ev=\${2:-}; shift ;;
+      --timeout) left=\${2:-}; left=\${left%s}; shift ;;
+      --follow) follow=1 ;;
+      *) undef "$all" ;;
+    esac
+    [ $# -gt 0 ] && shift
+  done
+  # 先頭 0 は 8 進数になり、0 は実 gh が拒否する
+  case "$left" in ''|*[!0-9]*|0*) undef "$all" ;; esac
+  case "\${GH_STUB_EVENT_TIMEOUT_MS:-}" in *[!0-9]*|0?*) undef "$all" ;; esac
+  if [ -z "$res" ] || [ -z "$ev" ] || [ "$follow" = 0 ]; then undef "$all"; fi
+  # github.com の URL は PR の形だけを通す。owner と name は JSON に埋め込むので、GitHub の名前に使える文字に限る
+  case "$res" in
+    https://github.com/*)
+      path=\${res#https://github.com/}
+      owner=\${path%%/*}; name=\${path#*/}; name=\${name%%/*}; num=\${path##*/}
+      [ "$path" = "$owner/$name/pull/$num" ] || undef "$all"
+      case "$owner" in ''|*[!A-Za-z0-9_-]*) undef "$all" ;; esac
+      case "$name" in ''|.|..|*[!A-Za-z0-9._-]*) undef "$all" ;; esac
+      case "$num" in ''|*[!0-9]*|0*) undef "$all" ;; esac ;;
+    https://github.com|http://github.com|http://github.com/*) undef "$all" ;;
+  esac
+  # モデル化した実在の種別は check_suite だけ。複数指定とほかの実在種別は、架空の結果を返さず未定義にする
+  case "$ev" in
+    *,*|com.github.pull_request.review.submitted.v1|com.github.pull_request.state.changed.v1|com.github.pull_request.head.changed.v1|com.github.pull_request.merge_conflict.v1) undef "$all" ;;
+  esac
+  # GH_STUB_EVENTS の書き間違いが正常系の結果に見えないよう、出力を始める前に全要素を検査する
+  set -f
+  for x in \${GH_STUB_EVENTS:-}; do
+    ms=\${x%%:*}; rest=\${x#*:}
+    # 先頭 0 は算術展開で 8 進数になるので通さない
+    case "$ms" in ''|*[!0-9]*|0?*) undef "$all" ;; esac
+    [ "$rest" != "$x" ] || undef "$all"
+    [ "$rest" = drop ] && continue
+    num=\${rest%%:*}; val=\${rest#*:}
+    [ "$val" != "$rest" ] || undef "$all"
+    case "$num" in ''|*[!0-9]*) undef "$all" ;; esac
+    case "$val" in ''|*[!a-z_]*) undef "$all" ;; esac
+  done
+  case "\${GH_STUB_EVENT:-}" in
+    on|noconnect|forbidden|unauth|badtoken|notfound|old) ;;
+    *) undef "$all" ;;
+  esac
+  # PID を見た側はすぐ TERM を送れるので、trap は PID の記録より前に置く（sleep の起動前は $! が空）。
+  # TERM では sleep が起動直後の信号を取りこぼして残ることがあるため KILL で止める
+  trap '[ -z "$!" ] || kill -KILL "$!" 2>/dev/null; exit 143' TERM
+  echo "$$" >> "$dir/event.pids"
+  case "$GH_STUB_EVENT" in
+    old) die 1 'unknown command "event" for "gh"' ;;
+    unauth) die 4 'To get started with GitHub CLI, please run:  gh auth login' ;;
+    badtoken) die 1 'HTTP 401: Bad credentials (https://api.github.com/event-subscriptions)
+Try authenticating with:  gh auth login -h github.com' ;;
+    forbidden) die 1 'event subscriptions are in preview and not enabled for this account: HTTP 403: Event subscriptions are not enabled for this account (https://api.github.com/event-subscriptions)' ;;
+    notfound) die 1 "could not subscribe to $res; the pull request was not found, or you cannot access it: resource not found: HTTP 404: Not Found (https://api.github.com/event-subscriptions)" ;;
+  esac
+  case "$res" in https://github.com/*) ;; *) die 1 'event subscriptions are only available on github.com' ;; esac
+  case "$ev" in
+    com.github.pull_request.check_suite.status.changed.v1) ;;
+    *) die 1 "invalid subscription request: HTTP 422: Unsupported event types: $ev (https://api.github.com/event-subscriptions)" ;;
+  esac
+  left=\${GH_STUB_EVENT_TIMEOUT_MS:-$((left * 1000))}
+  # ミリ秒だけ待つ。残り時間を超えるなら残りだけ待って時間切れで終わる
+  nap() {
+    ms=$1; [ "$ms" -lt "$left" ] || ms=$left
+    # sec は起動行の外で作る（起動行で展開すると、途中の信号で値が欠ける）
+    sec=$((ms / 1000)).$(printf %03d $((ms % 1000)))
+    # 背景 + wait は trap を遅らせないため。出力を捨てるのは、残っても親の close を待たせないため
+    sleep "$sec" >/dev/null 2>&1 &
+    wait "$!"
+    left=$((left - ms))
+    [ "$left" -gt 0 ] || die 8 'Timed out waiting for events.'
+  }
+  [ "$GH_STUB_EVENT" = noconnect ] && nap "$left"
+  echo 'Listening for events.' >&2
+  echo 'Changes made before this point are not reported; read the current state now.' >&2
+  for x in \${GH_STUB_EVENTS:-}; do
+    nap "\${x%%:*}"; x=\${x#*:}
+    [ "$x" = drop ] && die 1 'the subscription ended because access to the resource was revoked'
+    printf '{"type":"%s","time":"2026-01-01T00:00:00Z","data":{"api_url":"https://api.github.com/repos/%s/check-suites/%s","conclusion":"%s"}}\\n' "$ev" "$owner/$name" "\${x%%:*}" "\${x#*:}"
+  done
+  nap "$left"
+fi
 # 遅い・ハングする gh を模す（GH_STUB_DELAY 秒眠る / GH_STUB_HANG 秒の sleep を子と孫に残す）
 [ -n "\${GH_STUB_DELAY:-}" ] && sleep "$GH_STUB_DELAY"
 # GH_STUB_DELAYS="0 0 0 60": 全経路を通した n 番目の呼び出しだけ n 番目の秒数だけ眠る（リスト外は 0）
@@ -185,6 +277,20 @@ export function createObserveStub(routes = {}) {
     countOf(key) {
       const f = join(dir, `${key}.count`)
       return existsSync(f) ? Number(readFileSync(f, 'utf8')) : 0
+    },
+    // 起動した偽の listen の PID（起動順）。live: true は生きているものだけ
+    eventPids({ live = false } = {}) {
+      const f = join(dir, 'event.pids')
+      const pids = existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).map(Number) : []
+      if (!live) return pids
+      return pids.filter((pid) => {
+        try {
+          process.kill(pid, 0)
+          return true
+        } catch {
+          return false
+        }
+      })
     },
     calls() {
       return readFileSync(join(dir, 'calls.log'), 'utf8').split('\n').filter(Boolean)
