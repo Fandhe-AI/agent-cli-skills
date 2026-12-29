@@ -33,14 +33,14 @@
 
 `dev/implement-issue-tree/tests/lib/gh-observe-stub.mjs` の偽 gh は、`gh event listen` を実 API と購読なしで再現する（テストは `dev/implement-issue-tree/tests/gh-event-stub.test.mjs`。shebang の `/bin/sh` と dash）。起動した PID は `eventPids()`（`{ live: true }` は生きているものだけ）で読む。起動回数は `eventPids().length`。
 
-受ける引数は `--resource`・`--event`・`--follow`・`--timeout`（`N` か `Ns`。`N` は 0 と先頭 0 を除く数字）で、4 つとも必須。`--event` は 1 回だけで、対応する実在の種別は `com.github.pull_request.check_suite.status.changed.v1` だけ。`--event` の繰り返し・カンマ区切り・ほかの実在の種別、下表の形式に合わない `GH_STUB_EVENTS`・`GH_STUB_EVENT_TIMEOUT_MS`、ほかの引数、`GH_STUB_EVENT` が未設定か未知の値、`gh event` の別のサブコマンドは、従来どおり exit 99。`GH_STUB_DELAY`・`GH_STUB_DELAYS`・`GH_STUB_FLOOD`・`GH_STUB_HANG` は listen に効かない。
+受ける引数は `--resource`・`--event`・`--follow`・`--timeout`（`N` か `Ns`。`N` は 0 と先頭 0 を除く数字）で、4 つとも必須。`--event` は 1 回だけで、対応する実在の種別は `com.github.pull_request.check_suite.status.changed.v1` と `com.github.pull_request.state.changed.v1` の 2 つ。`--event` の繰り返し・カンマ区切り・ほかの実在の種別、下表の形式に合わない `GH_STUB_EVENTS`・`GH_STUB_EVENT_TIMEOUT_MS`、ほかの引数、`GH_STUB_EVENT` が未設定か未知の値、`gh event` の別のサブコマンドは、従来どおり exit 99。`GH_STUB_DELAY`・`GH_STUB_DELAYS`・`GH_STUB_FLOOD`・`GH_STUB_HANG` は listen に効かない。
 
 `--resource` が github.com の URL のときは `https://github.com/<owner>/<repo>/pull/<番号>` の形だけを受け、ほかの形（リポジトリや issue の URL、`http://`、番号の後ろに続きがあるもの、GitHub の名前に使えない文字）は `GH_STUB_EVENT` の値によらず exit 99。
 
 | 環境変数 | 意味 |
 |---|---|
 | `GH_STUB_EVENT` | `on`（接続する）・`noconnect`（接続表示を出さず時間切れまで待つ）・`forbidden`（403）・`unauth`（未認証）・`badtoken`（401）・`notfound`（存在しない PR）・`old`（`event` を知らない gh） |
-| `GH_STUB_EVENTS` | 空白区切りの列。`<前からのミリ秒>:<check suite の番号>:<conclusion>` で 1 件、`<ミリ秒>:drop` で途中切断（exit 1）。同じ番号と conclusion を 2 回書くと同一の行が重複する。ミリ秒と番号は数字（ミリ秒は先頭 0 なし）、conclusion は英小文字と `_`。ほかの形式は exit 99 |
+| `GH_STUB_EVENTS` | 空白区切りの列。check suite の購読は `<前からのミリ秒>:<check suite の番号>:<conclusion>`、状態変化の購読は `<ミリ秒>:state` で 1 件。どちらも `<ミリ秒>:drop` で途中切断（exit 1）。購読の種別に合わない要素は exit 99。同じ要素を 2 回書くと同一の行が重複する。ミリ秒と番号は数字（ミリ秒は先頭 0 なし）、conclusion は英小文字と `_`。ほかの形式は exit 99 |
 | `GH_STUB_EVENT_TIMEOUT_MS` | `--timeout` の値の代わりに使うミリ秒。数字（先頭 0 なし）。ほかの形式は exit 99（空は未指定と同じ） |
 
 時間切れの判定は指定したミリ秒の合計で行う（実時間ではない）。合計が時間切れに達するイベントは届かない。GHES の URL（github.com 以外）と実在しない種別（exit 1 の 422）は、`on` と `noconnect` のとき引数から判定する。
@@ -52,16 +52,18 @@
 | 実測（Issue #1424・gh 2.106.0） | 接続表示の 2 行が stderr に出ること、イベントが stdout の 1 行の JSON で `type`・`time`・`data.api_url`・`data.conclusion` を持つこと、終了コード 8（時間切れ）・4（未認証）・143（TERM）、GHES・存在しない PR・未対応の種別・不正なトークンが exit 1 で終わること |
 | 実測（実装計画時・gh 2.106.0） | GHES の文言、未対応の種別の 422、未知コマンドの `unknown command "…" for "gh"`（いずれも exit 1） |
 | 公開ソース・文書で確認（cli/cli v2.106.0） | 時間切れの `Timed out waiting for events.`、存在しない PR の文言（`resource not found: HTTP 404: …` を含む）、接続表示が 2 行であること、途中切断の文言 `the subscription ended because access to the resource was revoked`、購読が無効なアカウントの 403 の文言と終了コード 1（再試行されない）、401 で `Try authenticating with:` の行が続くこと、未認証の先頭行（`authHelp()`）。HTTP エラーの `HTTP <code>: <message> (<url>)` の形は go-gh v2.17.0 |
+| 公開ソース・文書で確認（cli/cli v2.106.0・状態変化の行の形） | `data.api_url` が変わった対象（PR）を指し、`conclusion` は check suite のイベントだけが持つこと（`docs/event-listen-preview.md`）。URL の形 `…/pulls/<番号>`（`listen_test.go` の例）。実イベントでは確かめていない |
 | 先頭行だけを再現 | 未認証（`unauth`）と未知コマンド（`old`）の stderr。実物は、未認証では 2 行目以降に `GH_TOKEN` の案内が続き（CI では先頭行から別の文言）、未知コマンドでは空行と usage が続く（`gh nosuchcmd` の実測・gh 2.106.0）。利用側は終了コードと先頭行だけに頼り、未認証は終了コード 4 で見分ける |
 | 仮定 | API が返す 401 と 404 の message（`Bad credentials`・`Not Found`）、401 の案内のコマンド（トークンを環境変数で渡した場合の形） |
 
-モデル化していない範囲: 通信断からの自動再接続と再接続の表示（途中切断は「プロセスが早く終わる」ことだけを再現する）、INT・HUP の終了コード、`--count`・`--jq`・`--subscription`、`--follow` なしの動作、check suite 以外の種別と複数の種別の購読（exit 99）。
+モデル化していない範囲: 通信断からの自動再接続と再接続の表示（途中切断は「プロセスが早く終わる」ことだけを再現する）、INT・HUP の終了コード、`--count`・`--jq`・`--subscription`、`--follow` なしの動作、check suite と状態変化以外の種別と複数の種別の購読（exit 99）。
 
 ## イベント待ちのライブラリ `observe-event-lib.sh`（Issue #1425）
 
 - `dev/implement-issue-tree/tests/observe-event-lib.test.mjs`: lib を source するドライバを上の偽 gh で走らせる（bash 3.2 と 5 の両方）。接続・待機・切断・時間切れ・`poll` から戻さないこと・不正な入力で gh を呼ばないこと・通常終了と TERM / INT / HUP の後にプロセスグループと一時ファイルが残らないことを固定する。
+- 種別の選択（`event_start` の第 5 引数。省略と `checks` は check suite、`state` は状態変化、ほかは gh を呼ばずに `poll`）を listen の引数の完全一致で固定し、接続・起床・時間切れ・切断は両方の種別で回す。
 - 既定の接続待ち 10 秒と `event_wait` の秒数は、ドライバの `sleep` と `date` を仮の時計に差し替えて確かめる（実時間で待たない）。
-- 変異テスト: `node dev/implement-issue-tree/tests/tools/mutate.mjs --run EL1-latch-removed …`（`EL1`〜`EL8`）。
+- 変異テスト: `node dev/implement-issue-tree/tests/tools/mutate.mjs --run EL1-latch-removed …`（`EL1`〜`EL12`）。
 
 ## `observe-pr.sh` のイベント待ち（Issue #1426）
 

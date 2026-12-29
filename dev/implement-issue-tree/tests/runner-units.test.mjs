@@ -211,6 +211,7 @@ const USER_STRING_COMMANDS = [
   'gh event listen --resource https://github.com/o/r/pull/9 --event com.github.pull_request.check_suite.status.changed.v1 --timeout 30s',
   'gh event listen --resource https://github.com/o/r/pull/9 --event com.github.pull_request.merge_conflict.v1 --timeout 30s',
   'gh event listen --resource https://github.com/o/r/pull/9 --event com.github.pull_request.review.submitted.v1 --timeout 30s',
+  'gh event listen --resource https://github.com/o/r/pull/9 --event com.github.pull_request.state.changed.v1 --timeout 30s',
 ]
 
 test('guard: 利用者が決める名前にキーワード（merge・review・approve・admin・auto・force・token 等）を含む読み取り・通常操作は、Codex rules にも一覧の glob にも掛からない', () => {

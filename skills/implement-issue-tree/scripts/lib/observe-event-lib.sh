@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# observe-event-lib.sh — PR の check suite の完了イベントを gh event listen で待つ（source 専用。base-merge-lib.sh の後に読む）
+# observe-event-lib.sh — PR の check suite の完了か状態変化のイベントを gh event listen で待つ（source 専用。base-merge-lib.sh の後に読む）
 # - 関数: event_pr_url / event_start / event_wait / event_stop。状態は EVENT_STATE（event = 接続済み / poll）
 # - 契約: exit せず return 値。set -e / set -u / trap は置かない。listen は 1 起動 1 回で、poll から event へ戻さない
 # - 呼び出し側は EXIT と TERM / INT / HUP の trap から event_stop を呼ぶ（SIGKILL では後始末できず、listen は --timeout で終わる）
@@ -58,12 +58,17 @@ event_stop() {
   return 0
 }
 
-# $1 = OWNER/REPO, $2 = PR 番号, $3 = listen の残り秒, $4 = 接続待ちの秒（既定 10）
+# $1 = OWNER/REPO, $2 = PR 番号, $3 = listen の残り秒, $4 = 接続待ちの秒（既定 10）, $5 = checks（既定）/ state
 # 戻り値: 0 = event / 1 = poll（理由は区別しない）
 event_start() {
-  local url left=${3:-} limit=${4:-10} end
+  local url left=${3:-} limit=${4:-10} end type
   [ "${EVENT_USED}" -eq 0 ] || return 1
   EVENT_USED=1
+  case "${5-checks}" in
+    checks) type=com.github.pull_request.check_suite.status.changed.v1 ;;
+    state) type=com.github.pull_request.state.changed.v1 ;;
+    *) return 1 ;;
+  esac
   url=$(event_pr_url "$1" "$2") || return 1
   event_is_int "${left}" && [ "${left}" != 0 ] && event_is_int "${limit}" || return 1
   EVENT_OUT=$(mktemp "${TMPDIR:-/tmp}/observe-event.XXXXXX") || { event_stop; return 1; }
@@ -73,7 +78,7 @@ event_start() {
   # 自分のプロセスグループで走らせる（set -m）。起動ブロックの標準エラーは setpgid の警告を捨てる
   {
     set -m
-    gh event listen --resource "${url}" --event com.github.pull_request.check_suite.status.changed.v1 --follow --timeout "${left}s" </dev/null >"${EVENT_OUT}" 2>"${EVENT_ERR}" &
+    gh event listen --resource "${url}" --event "${type}" --follow --timeout "${left}s" </dev/null >"${EVENT_OUT}" 2>"${EVENT_ERR}" &
     EVENT_PID=$!
     set +m
   } 2>/dev/null
