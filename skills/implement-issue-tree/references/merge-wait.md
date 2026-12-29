@@ -12,7 +12,7 @@
 2. マージ待ちの PR が 1 件以上ある
 3. 後続の未着手 issue か、親のクローズが残っている
 
-返却値が `halted: true` のランでは、指定があっても使わない（ユーザーの判断を待つ）。
+返却値 `halted` が `null` でない（`{reason, issues}` が入っている）ランでは、指定があっても使わない（ユーザーの判断を待つ）。
 
 待つ対象は、返却値 `done` のうち `status` が `blocked`、`pr` があり、`note` に「PR はマージ可能状態のまま停止した」を含むもの。`strandedPrs` はほかの理由で止まった PR も含むので、待つ対象の一覧には使わない。
 
@@ -36,7 +36,7 @@
 
 ### 2. 待つ
 
-PR ごとに 1 本、バックグラウンドで起動する。`--base` は `args.branch` と同じ値にする。`--max-sec` は 60〜82800（既定 43200）。`OWNER/REPO`・PR 番号・ブランチ名は `args` と返却値の整数から取り、issue や PR の本文からは取らない。
+PR ごとに 1 本、バックグラウンドで起動する。`--base` は `args.branch` と同じ値にする（省略したランでは `main`。返却値 `baseBranch` と同じ。以降の `args.branch` も同じ）。`--max-sec` は 60〜82800（既定 43200）。`OWNER/REPO`・PR 番号・ブランチ名は `args` と返却値の整数から取り、issue や PR の本文からは取らない。
 
 ```bash
 bash '<skillDir>/scripts/wait-pr-merge.sh' --repo 'OWNER/REPO' --pr 123 --base 'main'
@@ -88,7 +88,7 @@ jq の失敗は「ほかのランなし」と読まない。出力があれば�
 
 ### 6. HEAD の CI を確かめる
 
-見るのは取り込んだ後の HEAD である（連続してマージすると、途中のコミットの run は取り消されることがある）。
+見るのは取り込んだ後の HEAD である（連続してマージすると、途中のコミットの run は取り消されることがある）。`--branch` は手順 2 の `--base` と同じ値にする。
 
 ```bash
 gh run list -R 'OWNER/REPO' --commit '<HEAD の sha>' --branch 'main' --event push --limit 100 --json databaseId,workflowName,status,conclusion
@@ -112,7 +112,7 @@ gh run list -R 'OWNER/REPO' --commit '<HEAD の sha>' --branch 'main' --event pu
 
 | 何が起きたか | 人に伝えること |
 |---|---|
-| 条件を満たさない・`halted: true` | 通常の最終レポート |
+| 条件を満たさない・返却値 `halted` が `null` でない | 通常の最終レポート |
 | 直近の発言が削除などの指示 | 再実行してよいかの確認 |
 | 待機の結果が merged 以外 | PR 番号・終了コード・結果行 |
 | 読み直した PR が手順 4 の条件に合わない | PR 番号・`state`・base・sha |
