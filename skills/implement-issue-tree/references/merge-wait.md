@@ -81,7 +81,7 @@ gh pr view 123 -R 'OWNER/REPO' --json state,mergeCommit,baseRefName
 | 現在のブランチがマージ先 | `git symbolic-ref --short HEAD` が `args.branch` と一致。違っても切り替えない |
 
 ```bash
-jq -rn 'inputs | .items | to_entries[] | select(.value.status | IN("planning", "implementing", "reviewing", "monitoring")) | "\(input_filename) #\(.key) \(.value.status)"' _/issue-trees/*.json
+jq -rn 'inputs | .items | to_entries[] | select(.value.status as $s | $s == "planning" or $s == "implementing" or $s == "reviewing" or $s == "monitoring") | "\(input_filename) #\(.key) \(.value.status)"' _/issue-trees/*.json
 ```
 
 jq の失敗は「ほかのランなし」と読まない。出力があれば、中断の残骸であっても止める。状態ファイルに出ない別の clone のランは、この確認では分からない。
