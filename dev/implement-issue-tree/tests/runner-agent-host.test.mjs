@@ -17,6 +17,7 @@ import { spawnSync } from 'node:child_process'
 import { trackTmp } from './lib/tmp-track.mjs'
 import { gitEnv, makeRepo } from './lib/worktree-sandbox.mjs'
 import { makeFakeAdapterModule } from './lib/fake-adapter.mjs'
+import { readPid } from './lib/read-pid.mjs'
 import { createAgentHost, EXEC_RULES, checkExecRule, interpretExecResult, killScriptsSync, parseExecSpec, spawnScript } from '../../../skills/implement-issue-tree/runner/lib/agent-host.mjs'
 import { createWorktree as realCreateWorktree } from '../../../skills/implement-issue-tree/runner/lib/worktree.mjs'
 import { AdapterError, KINDS } from '../../../skills/implement-issue-tree/runner/lib/adapter-error.mjs'
@@ -552,21 +553,21 @@ test('writablePaths（MEDIUM-4）: state:load とそのフォールバックだ�
 test('killScriptsSync（LOW-11）: 実行中の spawnScript のプロセスグループを同期で SIGKILL する', async () => {
   const pidFile = join(root, 'ks-gc.pid')
   const p = spawnScript('bash', ['-c', `sleep 300 & echo $! > '${pidFile}'; wait`], { cwd: root, input: '', timeoutMs: 60000 })
-  for (let i = 0; i < 50 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 50))
-  const gc = Number(readFileSync(pidFile, 'utf8'))
-  killScriptsSync()
-  const r = await p
-  assert.notEqual(r.code, 0)
-  const alive = (pid) => { try { process.kill(pid, 0); return true } catch { return false } }
-  for (let i = 0; i < 30 && alive(gc); i++) await new Promise((r2) => setTimeout(r2, 100))
-  assert.equal(alive(gc), false)
+  const gc = await readPid(pidFile, 125)
+  try {
+    assert.ok(gc, '孫が起動しない')
+    killScriptsSync()
+    const r = await p
+    assert.notEqual(r.code, 0)
+    for (let i = 0; i < 30 && isAlive(gc); i++) await new Promise((r2) => setTimeout(r2, 100))
+    assert.equal(isAlive(gc), false)
+  } finally {
+    // 前段の assert で抜けても sleep を残さない
+    killScriptsSync()
+    await p
+  }
 })
 
-// 孫の pid を書いたファイルを待って読む（孫か spawnScript の子が書く）。書かれなければ null
-async function readPid(file, maxTries = 100) {
-  for (let i = 0; i < maxTries && !(existsSync(file) && readFileSync(file, 'utf8').trim() !== ''); i++) await new Promise((r) => setTimeout(r, 20))
-  return existsSync(file) ? Number(readFileSync(file, 'utf8')) : null
-}
 const isAlive = (pid) => { try { process.kill(pid, 0); return true } catch { return false } }
 const killPid = (pid) => { if (pid) try { process.kill(pid, 'SIGKILL') } catch { /* 既に終了 */ } }
 
