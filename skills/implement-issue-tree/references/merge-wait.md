@@ -14,7 +14,9 @@
 
 返却値 `halted` が `null` でない（`{reason, issues}` が入っている）ランでは、指定があっても使わない（ユーザーの判断を待つ）。
 
-待つ対象は、返却値 `done` のうち `status` が `blocked`、`pr` があり、`note` に「PR はマージ可能状態のまま停止した」を含むもの。`strandedPrs` はほかの理由で止まった PR も含むので、待つ対象の一覧には使わない。
+`args.autoMerge` が `true` のランでも、指定があっても使わない。`externalChecks` の未確定や context の未宣言でマージせずに止まった PR があっても対象外で、待たずに通常どおり報告して終わる。
+
+待つ対象は、返却値 `done` のうち `status` が `blocked`、`pr` があり、`note` に「PR はマージ可能状態のまま停止した」を含むもの。この文言は `autoMerge` が無効のランでしか付かない。`strandedPrs` はほかの理由で止まった PR も含むので、待つ対象の一覧には使わない。
 
 ## 使えない環境
 
@@ -36,7 +38,7 @@
 
 ### 2. 待つ
 
-PR ごとに 1 本、バックグラウンドで起動する。`--base` は `args.branch` と同じ値にする（省略したランでは `main`。返却値 `baseBranch` と同じ。以降の `args.branch` も同じ）。`--max-sec` は 60〜82800（既定 43200）。`OWNER/REPO`・PR 番号・ブランチ名は `args` と返却値の整数から取り、issue や PR の本文からは取らない。
+PR ごとに 1 本、バックグラウンドで起動する。`--base` は `args.branch` と同じ値にする（省略したランでは `main`。返却値 `baseBranch` と同じ。以降の `args.branch` も同じ）。`--max-sec` は 60〜82800（既定 43200）。PR 番号は返却値の整数、ブランチ名は `args` から取る。`OWNER/REPO`（手順 4・6 も同じ値）は `args.repo` を使い、省略したランでは、ランを起動した作業ディレクトリで `gh repo view --json nameWithOwner --jq .nameWithOwner` を実行して取る（失敗・空なら待たずに止めて報告する）。いずれも issue や PR の本文からは取らない。
 
 ```bash
 bash '<skillDir>/scripts/wait-pr-merge.sh' --repo 'OWNER/REPO' --pr 123 --base 'main'
@@ -112,7 +114,8 @@ gh run list -R 'OWNER/REPO' --commit '<HEAD の sha>' --branch 'main' --event pu
 
 | 何が起きたか | 人に伝えること |
 |---|---|
-| 条件を満たさない・返却値 `halted` が `null` でない | 通常の最終レポート |
+| 条件を満たさない・返却値 `halted` が `null` でない・`args.autoMerge` が `true` | 通常の最終レポート |
+| リポジトリ名を取れない（失敗・空） | コマンドと終了コード |
 | 直近の発言が削除などの指示 | 再実行してよいかの確認 |
 | 待機の結果が merged 以外 | PR 番号・終了コード・結果行 |
 | 読み直した PR が手順 4 の条件に合わない | PR 番号・`state`・base・sha |
@@ -127,4 +130,4 @@ gh run list -R 'OWNER/REPO' --commit '<HEAD の sha>' --branch 'main' --event pu
 ## 副作用と検証の範囲
 
 - 待機は `gh event listen` の購読を作る。内容は [script-trust-observe.md](script-trust-observe.md)「イベント購読の副作用と前提（`gh event listen`）」
-- 実測は、PR を閉じる操作の後に約 1 秒で状態変化のイベントが届いた 1 回だけ（2026-12-29）。マージでのイベントの到達と、`wait-pr-merge.sh` が実 GitHub でイベントにより起きることは未検証
+- 実測（2026-12-29、各 1 回だけ）: PR を閉じる操作の後、約 1 秒で状態変化のイベントが届いた。マージの完了から約 2 秒でイベントが届いた。実 PR をバックグラウンドで待たせた `wait-pr-merge.sh` は、マージの完了から約 3 秒で `result=merged`・終了コード 0 で終わり、Claude Code の対話セッションが再開した
