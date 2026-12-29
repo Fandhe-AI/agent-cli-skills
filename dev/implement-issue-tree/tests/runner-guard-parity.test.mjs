@@ -145,6 +145,7 @@ const EVENT_LISTEN_CASES = [
   [LISTEN, {}, 'allow'],
   [listen('com.github.pull_request.merge_conflict.v1'), {}, 'allow'],
   [listen('com.github.pull_request.review.submitted.v1'), {}, 'allow'],
+  [listen('com.github.pull_request.state.changed.v1'), {}, 'allow'],
   [LISTEN, { merge: true }, 'allow'],
   [`${LISTEN}; gh pr merge 9 --squash`, {}, 'deny:merge-guard'],
   [`${LISTEN} && gh pr merge 9 --squash`, {}, 'deny:merge-guard'],

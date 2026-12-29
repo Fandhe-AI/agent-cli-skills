@@ -73,9 +73,9 @@ if [ "$1" = event ] && [ "$2" = listen ]; then
       case "$num" in ''|*[!0-9]*|0*) undef "$all" ;; esac ;;
     https://github.com|http://github.com|http://github.com/*) undef "$all" ;;
   esac
-  # モデル化した実在の種別は check_suite だけ。複数指定とほかの実在種別は、架空の結果を返さず未定義にする
+  # モデル化した実在の種別は check_suite の完了と PR の状態変化だけ。複数指定とほかの実在種別は、架空の結果を返さず未定義にする
   case "$ev" in
-    *,*|com.github.pull_request.review.submitted.v1|com.github.pull_request.state.changed.v1|com.github.pull_request.head.changed.v1|com.github.pull_request.merge_conflict.v1) undef "$all" ;;
+    *,*|com.github.pull_request.review.submitted.v1|com.github.pull_request.head.changed.v1|com.github.pull_request.merge_conflict.v1) undef "$all" ;;
   esac
   # GH_STUB_EVENTS の書き間違いが正常系の結果に見えないよう、出力を始める前に全要素を検査する
   set -f
@@ -85,6 +85,10 @@ if [ "$1" = event ] && [ "$2" = listen ]; then
     case "$ms" in ''|*[!0-9]*|0?*) undef "$all" ;; esac
     [ "$rest" != "$x" ] || undef "$all"
     [ "$rest" = drop ] && continue
+    if [ "$ev" = com.github.pull_request.state.changed.v1 ]; then
+      [ "$rest" = state ] || undef "$all"
+      continue
+    fi
     num=\${rest%%:*}; val=\${rest#*:}
     [ "$val" != "$rest" ] || undef "$all"
     case "$num" in ''|*[!0-9]*) undef "$all" ;; esac
@@ -108,7 +112,7 @@ Try authenticating with:  gh auth login -h github.com' ;;
   esac
   case "$res" in https://github.com/*) ;; *) die 1 'event subscriptions are only available on github.com' ;; esac
   case "$ev" in
-    com.github.pull_request.check_suite.status.changed.v1) ;;
+    com.github.pull_request.check_suite.status.changed.v1|com.github.pull_request.state.changed.v1) ;;
     *) die 1 "invalid subscription request: HTTP 422: Unsupported event types: $ev (https://api.github.com/event-subscriptions)" ;;
   esac
   left=\${GH_STUB_EVENT_TIMEOUT_MS:-$((left * 1000))}
@@ -131,6 +135,10 @@ Try authenticating with:  gh auth login -h github.com' ;;
   for x in \${GH_STUB_EVENTS:-}; do
     nap "\${x%%:*}"; x=\${x#*:}
     [ "$x" = drop ] && die 1 'the subscription ended because access to the resource was revoked'
+    if [ "$x" = state ]; then
+      printf '{"type":"%s","time":"2026-01-01T00:00:00Z","data":{"api_url":"https://api.github.com/repos/%s/pulls/%s"}}\\n' "$ev" "$owner/$name" "\${path##*/}"
+      continue
+    fi
     printf '{"type":"%s","time":"2026-01-01T00:00:00Z","data":{"api_url":"https://api.github.com/repos/%s/check-suites/%s","conclusion":"%s"}}\\n' "$ev" "$owner/$name" "\${x%%:*}" "\${x#*:}"
   done
   nap "$left"

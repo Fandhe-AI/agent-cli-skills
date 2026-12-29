@@ -12,6 +12,7 @@ import { spawnAsync } from './lib/run-async.mjs'
 
 const PR_URL = 'https://github.com/o/r/pull/7'
 const TYPE = 'com.github.pull_request.check_suite.status.changed.v1'
+const STATE = 'com.github.pull_request.state.changed.v1'
 const CONNECTED = 'Listening for events.\nChanges made before this point are not reported; read the current state now.\n'
 const TIMED_OUT = 'Timed out waiting for events.\n'
 
@@ -188,6 +189,34 @@ for (const shell of SHELLS) {
       assert.equal(lines[0], lines[1])
     })
 
+    test('状態変化の購読は PR の api_url だけを持つ同一の行を出す', async () => {
+      const r = await run({ GH_STUB_EVENTS: '0:state 10:state' }, listenArgs({ event: STATE }))
+      assert.equal(r.status, 8, r.stderr)
+      assert.equal(r.stderr, CONNECTED + TIMED_OUT)
+      const lines = r.stdout.trimEnd().split('\n')
+      assert.equal(lines.length, 2)
+      assert.equal(lines[0], lines[1])
+      assert.deepEqual(JSON.parse(lines[0]), {
+        type: STATE,
+        time: '2026-01-01T00:00:00Z',
+        data: { api_url: 'https://api.github.com/repos/o/r/pulls/7' },
+      })
+    })
+
+    test('状態変化の購読の途中切断は exit 1', async () => {
+      const r = await run({ GH_STUB_EVENTS: '0:state 10:drop', GH_STUB_EVENT_TIMEOUT_MS: '60000' }, listenArgs({ event: STATE }))
+      assert.equal(r.status, 1, r.stderr)
+      assert.match(r.stdout, /^[^\n]*pulls\/7[^\n]*\n$/)
+      assert.equal(r.stderr, `${CONNECTED}the subscription ended because access to the resource was revoked\n`)
+    })
+
+    test('状態変化の購読の時間切れは exit 8', async () => {
+      const r = await run({ GH_STUB_EVENTS: '5000:state' }, listenArgs({ event: STATE }))
+      assert.equal(r.status, 8, r.stderr)
+      assert.equal(r.stdout, '')
+      assert.equal(r.stderr, CONNECTED + TIMED_OUT)
+    })
+
     test('接続表示が出ないまま時間切れになる', async () => {
       const r = await run({ GH_STUB_EVENT: 'noconnect', GH_STUB_EVENTS: '0:101:success' })
       assertRefused(r, 8, TIMED_OUT.trimEnd())
@@ -207,7 +236,6 @@ for (const shell of SHELLS) {
         args.splice(args.indexOf(flag), 2)
         return args
       }
-      const state = 'com.github.pull_request.state.changed.v1'
       const cases = [
         [{ GH_STUB_EVENT: '' }, listenArgs()],
         [{ GH_STUB_EVENT: 'bogus' }, listenArgs()],
@@ -225,11 +253,13 @@ for (const shell of SHELLS) {
         [{}, listenArgs({ resource: 'http://github.com/o/r/pull/7' })],
         [{ GH_STUB_EVENT: 'notfound' }, listenArgs({ resource: 'https://github.com/o/r' })],
         [{}, [...listenArgs({ event: 'bogus' }), '--event', TYPE]],
-        [{}, listenArgs({ event: `${TYPE},${state}` })],
-        ...['review.submitted', 'state.changed', 'head.changed', 'merge_conflict'].map((t) => [
+        [{}, listenArgs({ event: `${TYPE},${STATE}` })],
+        ...['review.submitted', 'head.changed', 'merge_conflict'].map((t) => [
           {},
           listenArgs({ event: `com.github.pull_request.${t}.v1` }),
         ]),
+        [{ GH_STUB_EVENTS: '0:101:success' }, listenArgs({ event: STATE })],
+        [{ GH_STUB_EVENTS: '0:state' }, listenArgs()],
         ...['10', 'abc:1:success', '010:1:success', '0::success', '0:x:success', '0:1:', '0:1:a:b', '0:101:success 10'].map(
           (events) => [{ GH_STUB_EVENTS: events }, listenArgs()],
         ),

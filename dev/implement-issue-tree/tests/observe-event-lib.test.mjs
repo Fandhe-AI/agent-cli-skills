@@ -16,7 +16,13 @@ import { trackTmp } from './lib/tmp-track.mjs'
 
 const LIB = join(SHIPPED_SCRIPTS, 'lib')
 const TYPE = 'com.github.pull_request.check_suite.status.changed.v1'
+const STATE_TYPE = 'com.github.pull_request.state.changed.v1'
 const START = 'run event_start o/r 7 540'
+// event_start の第 5 引数ごとの、差し替える起動と偽 gh のイベント要素
+const KINDS = [
+  { kind: 'checks', start: `${START} 10 checks`, ev: '1:success' },
+  { kind: 'state', start: `${START} 10 state`, ev: 'state' },
+]
 
 const scratch = (prefix) => trackTmp(mkdtempSync(join(tmpdir(), prefix)))
 
@@ -80,21 +86,15 @@ for (const bash of availableBashes()) {
       assert.deepEqual(r.stub.eventPids({ live: true }), [])
     }
 
-    test('接続して、重複を含むイベントを 1 件ずつ拾い、秒数が過ぎたら event のまま返る', async () => {
-      const r = await run(`${START}\nrun event_wait 30\nrun event_wait 30\nrun event_wait 1`, {
-        env: { GH_STUB_EVENTS: '100:1:success 6000:1:success' },
-      })
-      assert.equal(r.status, 0, r.stderr)
-      assert.deepEqual(brief(r.stdout), ['event_start 0 event', 'event_wait 0 event', 'event_wait 0 event', 'event_wait 1 event'])
-      assert.equal(r.stderr, '')
-      await assertGroupGone(Number(rows(r.stdout)[0].pid))
-      await assertClean(r)
-    })
-
-    test('listen の引数は PR の URL・check suite の種別・--follow・残り秒の --timeout', async () => {
-      const r = await run(START)
-      assert.deepEqual(brief(r.stdout), ['event_start 0 event'], r.stderr)
-      assert.deepEqual(r.stub.calls(), [`event listen --resource https://github.com/o/r/pull/7 --event ${TYPE} --follow --timeout 540s`])
+    test('listen の引数は PR の URL・第 5 引数の種別 1 つ・--follow・残り秒の --timeout', async () => {
+      const cases = [[START, TYPE], [`${START} 10 checks`, TYPE], [`${START} 10 state`, STATE_TYPE]]
+      await Promise.all(
+        cases.map(async ([start, type]) => {
+          const r = await run(start)
+          assert.deepEqual(brief(r.stdout), ['event_start 0 event'], `${start}: ${r.stderr}`)
+          assert.deepEqual(r.stub.calls(), [`event listen --resource https://github.com/o/r/pull/7 --event ${type} --follow --timeout 540s`], start)
+        }),
+      )
     })
 
     test('GH_HOST が github.com なら接続する', async () => {
@@ -102,42 +102,55 @@ for (const bash of availableBashes()) {
       assert.deepEqual(brief(r.stdout), ['event_start 0 event'], r.stderr)
     })
 
-    test('接続表示が出なければ指定秒で止めて poll', async () => {
-      const r = await run(`${START} 2\nrun event_wait 1`, { env: { GH_STUB_EVENT: 'noconnect' } })
-      assert.deepEqual(brief(r.stdout), ['event_start 1 poll', 'event_wait 2 poll'], r.stderr)
-      await assertClean(r)
-    })
-
-    for (const mode of ['forbidden', 'old', 'unauth']) {
-      test(`listen が接続前に失敗（${mode}）しても poll になるだけでエラーにしない`, async () => {
-        const r = await run(`${START}\nrun event_wait 1\n${START}`, { env: { GH_STUB_EVENT: mode } })
+    for (const { kind, start, ev } of KINDS) {
+      test(`接続して、重複を含むイベントを 1 件ずつ拾い、秒数が過ぎたら event のまま返る（${kind}）`, async () => {
+        const r = await run(`${start}\nrun event_wait 30\nrun event_wait 30\nrun event_wait 1`, {
+          env: { GH_STUB_EVENTS: `100:${ev} 6000:${ev}` },
+        })
         assert.equal(r.status, 0, r.stderr)
+        assert.deepEqual(brief(r.stdout), ['event_start 0 event', 'event_wait 0 event', 'event_wait 0 event', 'event_wait 1 event'])
         assert.equal(r.stderr, '')
-        assert.deepEqual(brief(r.stdout), ['event_start 1 poll', 'event_wait 2 poll', 'event_start 1 poll'])
+        await assertGroupGone(Number(rows(r.stdout)[0].pid))
+        await assertClean(r)
+      })
+
+      test(`接続表示が出なければ指定秒で止めて poll（${kind}）`, async () => {
+        const r = await run(`${START} 2 ${kind}\nrun event_wait 1`, { env: { GH_STUB_EVENT: 'noconnect' } })
+        assert.deepEqual(brief(r.stdout), ['event_start 1 poll', 'event_wait 2 poll'], r.stderr)
+        await assertClean(r)
+      })
+
+      for (const mode of ['forbidden', 'old', 'unauth']) {
+        test(`listen が接続前に失敗（${mode}）しても poll になるだけでエラーにしない（${kind}）`, async () => {
+          const r = await run(`${start}\nrun event_wait 1\n${start}`, { env: { GH_STUB_EVENT: mode } })
+          assert.equal(r.status, 0, r.stderr)
+          assert.equal(r.stderr, '')
+          assert.deepEqual(brief(r.stdout), ['event_start 1 poll', 'event_wait 2 poll', 'event_start 1 poll'])
+          assert.equal(r.stub.eventPids().length, 1)
+          await assertClean(r)
+        })
+      }
+
+      test(`途中切断は poll になり、同じ起動では listen し直さない（${kind}）`, async () => {
+        const r = await run(`${start}\nrun event_wait 30\n${start}`, { env: { GH_STUB_EVENTS: '3000:drop' } })
+        assert.deepEqual(brief(r.stdout), ['event_start 0 event', 'event_wait 2 poll', 'event_start 1 poll'], r.stderr)
+        assert.equal(r.stub.eventPids().length, 1)
+        await assertClean(r)
+      })
+
+      test(`listen の時間切れは poll になり、戻さない（${kind}）`, async () => {
+        const r = await run(`${start}\nrun event_wait 30\n${start}`, { env: { GH_STUB_EVENT_TIMEOUT_MS: '3000' } })
+        assert.deepEqual(brief(r.stdout), ['event_start 0 event', 'event_wait 2 poll', 'event_start 1 poll'], r.stderr)
         assert.equal(r.stub.eventPids().length, 1)
         await assertClean(r)
       })
     }
-
-    test('途中切断は poll になり、同じ起動では listen し直さない', async () => {
-      const r = await run(`${START}\nrun event_wait 30\n${START}`, { env: { GH_STUB_EVENTS: '3000:drop' } })
-      assert.deepEqual(brief(r.stdout), ['event_start 0 event', 'event_wait 2 poll', 'event_start 1 poll'], r.stderr)
-      assert.equal(r.stub.eventPids().length, 1)
-      await assertClean(r)
-    })
 
     test('イベントの直後に切断していれば、イベントを返してから poll', async () => {
       const r = await run(`${START}\nsleep 5\nrun event_wait 30\nrun event_wait 30`, {
         env: { GH_STUB_EVENTS: '2000:1:success 10:drop' },
       })
       assert.deepEqual(brief(r.stdout), ['event_start 0 event', 'event_wait 0 poll', 'event_wait 2 poll'], r.stderr)
-      await assertClean(r)
-    })
-
-    test('listen の時間切れは poll になり、戻さない', async () => {
-      const r = await run(`${START}\nrun event_wait 30\n${START}`, { env: { GH_STUB_EVENT_TIMEOUT_MS: '3000' } })
-      assert.deepEqual(brief(r.stdout), ['event_start 0 event', 'event_wait 2 poll', 'event_start 1 poll'], r.stderr)
-      assert.equal(r.stub.eventPids().length, 1)
       await assertClean(r)
     })
 
@@ -160,6 +173,7 @@ for (const bash of availableBashes()) {
         ['o/r 7 0'], ["o/r 7 ''"], ['o/r 7 010'], ['o/r 7 9x'], ['o/r 7 1234567890'],
         ['o/r 7 540 1+1'], ["o/r 7 540 'a[$(echo x >&2)]'"], ['o/r 7 540 08'],
         ['o/r 7 540', { GH_HOST: 'ghe.example.com' }],
+        ["o/r 7 540 10 ''"], ['o/r 7 540 10 bogus'], [`o/r 7 540 10 ${STATE_TYPE}`], ['o/r 7 540 10 checks,state'],
       ]
       await Promise.all(
         cases.map(async ([args, env]) => {
