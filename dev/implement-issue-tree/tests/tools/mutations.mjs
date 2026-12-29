@@ -6,6 +6,8 @@ const BM = 'scripts/base-merge.sh'
 const BM_LIB = 'scripts/lib/base-merge-lib.sh'
 const PV = 'scripts/lib/push-verify.sh'
 const OBS = 'scripts/observe-pr.sh'
+const WPM = 'scripts/wait-pr-merge.sh'
+const WPM_TEST = ['wait-pr-merge.test.mjs']
 const SRC = 'scripts/implement-issue-tree.src.js'
 const BW = 'scripts/build-workflow.mjs'
 const PP = 'scripts/pr-push.sh'
@@ -1006,4 +1008,22 @@ export const MUTATIONS = [
   { id: "EW10-cleanup-no-event-stop", file: OBS, from: "cleanup() {\n  event_stop\n", to: "cleanup() {\n", tests: ['observe-pr-event-wait.test.mjs'], note: "Issue #1426: 後始末で listen を止めない" },
   { id: "EW11-listen-in-other-modes", file: OBS, from: "if [ \"${wait}\" -eq 1 ] && [ \"${mode}\" = checks ] && [ \"${until_cond}\" = settled ]; then\n  event_start", to: "if [ \"${wait}\" -eq 1 ] && [ \"${until_cond}\" = settled ]; then\n  event_start", tests: ['observe-pr-event-wait.test.mjs'], note: "Issue #1426: settled 以外のモードでも listen を起動する" },
   { id: "EW12-listen-without-wait", file: OBS, from: "if [ \"${wait}\" -eq 1 ] && [ \"${mode}\" = checks ] && [ \"${until_cond}\" = settled ]; then\n  event_start", to: "if [ \"${mode}\" = checks ] && [ \"${until_cond}\" = settled ]; then\n  event_start", tests: ['observe-pr-event-wait.test.mjs'], note: "Issue #1426: 待機なしでも listen を起動する" },
+  { id: "WM1-no-listen", file: WPM, from: "event_start \"${repo}\" \"${pr}\" \"${max_sec}\" 10 state\n", to: "", tests: WPM_TEST, note: "Issue #1440: 接続しない" },
+  { id: "WM2-subscribes-checks", file: WPM, from: "10 state\n", to: "10\n", tests: WPM_TEST, note: "Issue #1440: 状態変化でなく check suite を購読する" },
+  { id: "WM3-no-event-wake", file: WPM, from: "event_wait \"$(cap \"${sec}\")\" || rc=$?", to: "pause \"$(cap \"${sec}\")\"", tests: WPM_TEST, note: "Issue #1440: イベントで起きず秒数だけ眠る" },
+  { id: "WM4-no-short-reread", file: WPM, from: "0) woke=1; return 0 ;;", to: "0) return 0 ;;", tests: WPM_TEST, note: "Issue #1440: 起床後に短い間隔で読み直さない" },
+  { id: "WM5-short-interval-sticks", file: WPM, from: "  woke=0\n", to: "", tests: WPM_TEST, note: "Issue #1440: 起床後の短い間隔が戻らない" },
+  { id: "WM6-slow-reload", file: WPM, from: "\"${WAIT_PR_MERGE_RELOAD_SEC:-}\" 600 600", to: "\"${WAIT_PR_MERGE_RELOAD_SEC:-}\" 300 600", tests: WPM_TEST, note: "Issue #1440: 通知があるときの間隔の既定が違う" },
+  { id: "WM7-fast-poll", file: WPM, from: "\"${WAIT_PR_MERGE_POLL_SEC:-}\" 60 60", to: "\"${WAIT_PR_MERGE_POLL_SEC:-}\" 30 60", tests: WPM_TEST, note: "Issue #1440: 通知が無いときの間隔の既定が違う" },
+  { id: "WM8-fails-not-reset", file: WPM, from: "    fails=0\n", to: "", tests: WPM_TEST, note: "Issue #1440: 成功しても失敗の連続回数を戻さない" },
+  { id: "WM9-fail-max", file: WPM, from: "FAIL_MAX=10", to: "FAIL_MAX=11", tests: WPM_TEST, note: "Issue #1440: 失敗の上限が違う" },
+  { id: "WM10-wake-after-error", file: WPM, from: "  if [ \"${fails}\" -eq 0 ] && [ \"${EVENT_STATE}\" = event ]; then\n    event_wait", to: "  if [ \"${EVENT_STATE}\" = event ]; then\n    event_wait", tests: WPM_TEST, note: "Issue #1440: 取得失敗の後もイベントで起こす" },
+  { id: "WM11-sha-chars-unchecked", file: WPM, from: "  case \"${SHA}\" in *[!0-9a-f]*) return 1 ;; esac\n", to: "", tests: WPM_TEST, note: "Issue #1440: sha の文字種を見ない" },
+  { id: "WM12-sha-length-unchecked", file: WPM, from: "[ \"${#SHA}\" -eq 40 ]", to: "true", tests: WPM_TEST, note: "Issue #1440: sha の桁数を見ない" },
+  { id: "WM13-base-unchecked", file: WPM, from: "    [ \"${REF}\" = \"${base}\" ] || finish wrong-base 6\n", to: "", tests: WPM_TEST, note: "Issue #1440: base を照合しない" },
+  { id: "WM14-open-finishes", file: WPM, from: "CLOSED) finish closed 3 ;;", to: "*) finish closed 3 ;;", tests: WPM_TEST, note: "Issue #1440: OPEN でも終わる" },
+  { id: "WM15-wait-not-capped", file: WPM, from: "if [ \"$1\" -le \"${left}\" ]; then", to: "if true; then", tests: WPM_TEST, note: "Issue #1440: 期限の残りで待ちを切り詰めない" },
+  { id: "WM16-timeout-exit-zero", file: WPM, from: "finish timeout 4", to: "finish timeout 0", tests: WPM_TEST, note: "Issue #1440: timeout の終了コードが 0" },
+  { id: "WM17-no-event-stop", file: WPM, from: "cleanup() {\n  event_stop\n", to: "cleanup() {\n", tests: WPM_TEST, note: "Issue #1440: 後始末で listen を止めない" },
+  { id: "WM18-no-gh-timeout", file: WPM, from: "(sleep \"${gh_timeout}\";", to: "(sleep 600;", tests: WPM_TEST, note: "Issue #1440: gh の時間の上限が効かない" },
 ]
