@@ -34,7 +34,7 @@
 
 ### 1. 控える
 
-待つ前に、状態ファイル `_/issue-trees/<親>.json` の `items` から、issue ごとの `status` と `pr` を控える（手順 8 の比較に使う）。
+待つ前に、状態ファイル `_/issue-trees/<親>.json` の `items` から、issue ごとの `status` と `pr` を控え、PR を待つ issue の番号も控える（手順 8 の比較に使う）。
 
 ### 2. 待つ
 
@@ -93,14 +93,14 @@ jq の失敗は「ほかのランなし」と読まない。出力があれば�
 見るのは取り込んだ後の HEAD である（連続してマージすると、途中のコミットの run は取り消されることがある）。`--branch` は手順 2 の `--base` と同じ値にする。
 
 ```bash
-gh run list -R 'OWNER/REPO' --commit '<HEAD の sha>' --branch 'main' --event push --limit 100 --json databaseId,workflowName,status,conclusion
+gh run list -R 'OWNER/REPO' --commit '<HEAD の sha>' --branch 'main' --event push --limit 100 --json databaseId,workflowName,workflowDatabaseId,status,conclusion
 ```
 
 - 成功は、run が 1 件以上 100 件未満で、全件が完了し、`success` が 1 件以上あり、残りが `success` / `skipped` / `neutral` のときだけ
 - 実行中なら `gh run watch <id> -R 'OWNER/REPO' --exit-status` をバックグラウンドで待ち、終わったら一覧を読み直す
 - 登録の遅れを見込み、0 件なら最大 10 分だけ読み直す。それでも 0 件なら、CI なしを成功とみなさず止める
 - 失敗・取り消し・取得失敗は止める。この手順では rerun しない
-- 軽い workflow しか起動しないリポでは上の条件だけでは足りない。必須の workflow の決め方は [automerge-design/base-ci-probe-rationale.md](automerge-design/base-ci-probe-rationale.md) を参照し、必須の workflow の run が揃っていなければ止める
+- 軽い workflow しか起動しないリポでは上の条件だけでは足りない。必須の workflow の決め方は [automerge-design/base-ci-probe-rationale.md](automerge-design/base-ci-probe-rationale.md) を参照する。照合は名前でなく id で行う。必須の各 `name` を対象リポの active workflow の `id` に解決し（方法は [automerge-design/base-ci-probe-script.md](automerge-design/base-ci-probe-script.md)「プローブ手順」）、0 件・複数件・一覧の取得失敗は止める。その `id` と `workflowDatabaseId` が一致する run が、必須の workflow の全件に揃っていなければ止める
 
 ### 7. 再実行する
 
@@ -108,7 +108,7 @@ gh run list -R 'OWNER/REPO' --commit '<HEAD の sha>' --branch 'main' --event pu
 
 ### 8. 進展を確かめる
 
-ランの後、手順 1 の控えと比べる。進展は、新しく `merged` / `closed` になった issue か、新しく `pr` が付いた issue が 1 件以上あることである。進展が無ければ繰り返さず、止めて報告する。進展があり、使う条件をまだ満たすなら手順 1 へ戻る。
+ランの後、手順 1 の控えと比べる。進展は、新しく `merged` / `closed` になった issue か、新しく `pr` が付いた issue が 1 件以上あることである。この手順で PR を待った issue（以前の回の分を含む）は数えない（人のマージだけで `merged` になるため）。進展が無ければ繰り返さず、止めて報告する。進展があり、使う条件をまだ満たすなら手順 1 へ戻る。
 
 ## 止まる条件
 
@@ -122,8 +122,8 @@ gh run list -R 'OWNER/REPO' --commit '<HEAD の sha>' --branch 'main' --event pu
 | ほかのランの項目がある・jq の失敗 | 該当の状態ファイルと issue 番号、またはエラー |
 | 作業ツリーが clean でない・ブランチが違う | 差分の件数・現在のブランチ名 |
 | `git pull --ff-only` の失敗・`sha` が祖先でない | コマンドと終了コード |
-| CI が 0 件・失敗・取り消し・取得失敗・必須の run の不足 | HEAD の sha と該当の run |
-| ランの後に進展が無い | 控えと現在の差 |
+| CI が 0 件・失敗・取り消し・取得失敗・必須の run の不足・必須 workflow の `id` が 1 件に決まらない | HEAD の sha と該当の run |
+| ランの後に、待った issue 以外の進展が無い | 控えと現在の差 |
 
 止まった後は、原因を解消してから同じ引数で手動で再実行すれば続きから進む（[recovery.md](recovery.md)）。
 
