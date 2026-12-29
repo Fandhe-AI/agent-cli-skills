@@ -14,9 +14,9 @@
 
 返却値 `halted` が `null` でない（`{reason, issues}` が入っている）ランでは、指定があっても使わない（ユーザーの判断を待つ）。
 
-`args.autoMerge` が `true` のランでも、指定があっても使わない。`externalChecks` の未確定や context の未宣言でマージせずに止まった PR があっても対象外で、待たずに通常どおり報告して終わる。
+`args.autoMerge` が `true` のランでも、指定があっても使わない。このランで `externalChecks` の未確定や context の未宣言によりマージせずに止まった PR があっても、待たずに通常どおり報告して終わる。
 
-待つ対象は、返却値 `done` のうち `status` が `blocked`、`pr` があり、`note` に「PR はマージ可能状態のまま停止した」を含むもの。この文言は `autoMerge` が無効のランでしか付かない。`strandedPrs` はほかの理由で止まった PR も含むので、待つ対象の一覧には使わない。
+待つ対象は、返却値 `done` のうち `status` が `blocked`、`pr` があり、`note` に「PR はマージ可能状態のまま停止した」を含むもの。この文言は `autoMerge` が無効のランでしか付かない。無効のランではこの条件だけで判定し、`externalChecks` を省略していても（同じ `note` に外部チェック未明示の停止理由が併記されていても）対象にする。`strandedPrs` はほかの理由で止まった PR も含むので、待つ対象の一覧には使わない。
 
 ## 使えない環境
 
@@ -100,7 +100,7 @@ gh run list -R 'OWNER/REPO' --commit '<HEAD の sha>' --branch 'main' --event pu
 - 実行中なら `gh run watch <id> -R 'OWNER/REPO' --exit-status` をバックグラウンドで待ち、終わったら一覧を読み直す
 - 登録の遅れを見込み、0 件なら最大 10 分だけ読み直す。それでも 0 件なら、CI なしを成功とみなさず止める
 - 失敗・取り消し・取得失敗は止める。この手順では rerun しない
-- 軽い workflow しか起動しないリポでは上の条件だけでは足りない。必須の workflow の決め方は [automerge-design/base-ci-probe-rationale.md](automerge-design/base-ci-probe-rationale.md) を参照する。照合は名前でなく id で行う。必須の各 `name` を対象リポの active workflow の `id` に解決し（方法は [automerge-design/base-ci-probe-script.md](automerge-design/base-ci-probe-script.md)「プローブ手順」）、0 件・複数件・一覧の取得失敗は止める。その `id` と `workflowDatabaseId` が一致する run が、必須の workflow の全件に揃っていなければ止める
+- どのリポでも上の条件だけでは足りない（`paths` フィルタなどで必須の workflow が起動しないことがある）。必須の workflow を決め、その被覆を確かめる。決め方は [automerge-design/base-ci-probe-rationale.md](automerge-design/base-ci-probe-rationale.md) を参照し、決められない・空のときは止める。照合は名前でなく id で行う。必須の各 `name` を対象リポの active workflow の `id` に解決し（方法は [automerge-design/base-ci-probe-script.md](automerge-design/base-ci-probe-script.md)「プローブ手順」）、0 件・複数件・一覧の取得失敗は止める。その `id` と `workflowDatabaseId` が一致する run が、必須の workflow の全件に揃っていなければ止める
 
 ### 7. 再実行する
 
@@ -122,7 +122,7 @@ gh run list -R 'OWNER/REPO' --commit '<HEAD の sha>' --branch 'main' --event pu
 | ほかのランの項目がある・jq の失敗 | 該当の状態ファイルと issue 番号、またはエラー |
 | 作業ツリーが clean でない・ブランチが違う | 差分の件数・現在のブランチ名 |
 | `git pull --ff-only` の失敗・`sha` が祖先でない | コマンドと終了コード |
-| CI が 0 件・失敗・取り消し・取得失敗・必須の run の不足・必須 workflow の `id` が 1 件に決まらない | HEAD の sha と該当の run |
+| CI が 0 件・失敗・取り消し・取得失敗・必須 workflow を決められない・空・必須の run の不足・必須 workflow の `id` が 1 件に決まらない | HEAD の sha と該当の run |
 | ランの後に、待った issue 以外の進展が無い | 控えと現在の差 |
 
 止まった後は、原因を解消してから同じ引数で手動で再実行すれば続きから進む（[recovery.md](recovery.md)）。
