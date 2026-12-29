@@ -27,7 +27,7 @@ skills/                               -- スキル本体（各ディレクトリ
     prompts/                          -- 静的なプロンプト文（<name>.md）。run-verified.sh --prompt が sha256 を照合して出し、末尾に読了トークン。ビルダーが sha256 とトークンを生成物へ埋め込む（Issue #1186。references/script-trust-model.md）
     runner/                           -- Codex 版ランナー（run.mjs が生成物 implement-issue-tree.js を変えずに評価し、agent() だけを adapters/codex.mjs で実装。lib/ にホスト側の直接実行〔agent-host.mjs・cleanup-host.mjs〕・ガード・pin・設定検証、config/default.json。OpenCode は未対応〔#853〕。使い方は references/runners.md）
     sample/                           -- 引数例・ツリー例
-    scripts/                          -- 観測（observe-pr.sh〔CI 完了待ちは gh の購読を作る〕・fetch-tree.sh・repo-scan.sh・human-result.sh・declared-deps.sh・measure-*.sh）、封筒つき出力と launcher（lib/signed-output.sh・run-verified.sh）、push・PR（pr-push.sh・base-merge.sh・reply-resolve.sh）、マージ前検証（merge-gate.sh・merge-guard-hook.sh）、worktree 掃除と回復（worktree-remove.sh・recover-prep.sh）、状態書き込み（state.sh）、生成物 implement-issue-tree.js（直接編集禁止・開発ファイルは dev/ 側）。純関数は lib/*-lib.sh（source 専用）。各スクリプトの契約は冒頭コメントと references/script-trust-model.md
+    scripts/                          -- 観測（observe-pr.sh〔CI 完了待ちは gh の購読を作る〕・wait-pr-merge.sh〔ランの後のマージ待ち。gh の購読を作る〕・fetch-tree.sh・repo-scan.sh・human-result.sh・declared-deps.sh・measure-*.sh）、封筒つき出力と launcher（lib/signed-output.sh・run-verified.sh）、push・PR（pr-push.sh・base-merge.sh・reply-resolve.sh）、マージ前検証（merge-gate.sh・merge-guard-hook.sh）、worktree 掃除と回復（worktree-remove.sh・recover-prep.sh）、状態書き込み（state.sh）、生成物 implement-issue-tree.js（直接編集禁止・開発ファイルは dev/ 側）。純関数は lib/*-lib.sh（source 専用）。各スクリプトの契約は冒頭コメントと references/script-trust-model.md
   implement-review/
     references/                       -- review-principles.md（原則の観点と止める指摘の証拠の基準。本文は dev-principles を参照）
   implement-review-pr/
