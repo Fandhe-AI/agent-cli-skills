@@ -45,10 +45,7 @@
 
 ## イベント購読の副作用と前提（`gh event listen`）
 
-次の 2 つの待機は、起床の合図に `gh event listen` を使う。
-
-- CI の完了待ち（ラン中。`observe-pr.sh --mode checks --until settled --wait`）: check suite の完了を購読する。待ち方（120 秒・25 秒・起床の上限）は `script-trust-monitor-checks.md`「待ち時間の総上限」
-- マージ待ち（ランの後。`wait-pr-merge.sh`）: PR の状態変化を購読する。手順は [merge-wait.md](merge-wait.md)
+起床の合図に `gh event listen` を使う待機は 2 つある。CI の完了待ち（ラン中。`observe-pr.sh --mode checks --until settled --wait`）は check suite の完了を購読する。待ち方（120 秒・25 秒・起床の上限）は `script-trust-monitor-checks.md`「待ち時間の総上限」。マージ待ち（ランの後。`wait-pr-merge.sh`）は PR の状態変化を購読する。手順は [merge-wait.md](merge-wait.md)。
 
 - **いつ作るか**: CI の完了待ちは、この待機で `--repo` があるときだけ（`observe-pr.sh` のほかのモードと待機なしの観測では作らない。`dryRun` は監視へ進まないので作らない）。マージ待ちは、`merge-wait.md` の手順で `wait-pr-merge.sh` を起動したときだけ
 - **副作用**: gh の認証アカウントに、PR と種別（check suite の完了・状態変化）ごとに 1 件の購読ができる（同じ PR に最大 2 件）。同じ PR と種別なら再利用される（`--attempt` の再実行や fix 後の待機でも同じ）。24 時間で失効し、スクリプトは削除しない。リポジトリ・PR・設定は変えない
