@@ -7,6 +7,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { trackTmp } from './lib/tmp-track.mjs'
+import { readPid } from './lib/read-pid.mjs'
 import { worktreeGit } from '../../../skills/implement-issue-tree/runner/adapters/codex.mjs'
 import { maskUrlCredentials, createSequencer, createWorktree, newRunId, resolveDefaultBranch, resolveMainRoot, removeOwnWorktreeMeta, verifyWorktreeGitdir, worktreeNames, worktreeParentDirs, WORKTREE_PARENTS, RUNNER_META_TOOL } from '../../../skills/implement-issue-tree/runner/lib/worktree.mjs'
 import * as worktreeMod from '../../../skills/implement-issue-tree/runner/lib/worktree.mjs'
@@ -292,8 +293,8 @@ test('createWorktree: origin が応答しない fetch の間もイベントル�
   assert.ok(elapsed < 5000, `時間切れで戻る（${elapsed} ms）`)
   assert.ok(ticks >= 5, `fetch の間も並行するタイマが発火する（${ticks} 回）`)
   // ssh の代わりの処理（プロセスグループの一員）も止まっている。回収されるまで短く待つ
-  assert.ok(existsSync(pidFile), 'sshCommand が起動している')
-  const pid = Number(readFileSync(pidFile, 'utf8').trim())
+  const pid = await readPid(pidFile)
+  assert.ok(pid, 'sshCommand が起動している')
   let alive = true
   for (let i = 0; i < 40 && alive; i++) {
     try { process.kill(pid, 0); await new Promise((r) => setTimeout(r, 25)) } catch { alive = false }
@@ -361,7 +362,8 @@ test('createWorktree: SIGTERM を無視する git は猶予（注入）の後に
     assert.rejects(Promise.resolve().then(() => createWorktree({ mainRoot: sb.main, runId: newRunId(), n: 1, fetchTimeoutMs: 200, gitKillGraceMs: 200 })), /git fetch が 200 ms で時間切れ/))
   const elapsed = Date.now() - t0
   assert.ok(elapsed < 3000, `時間切れ + 猶予で戻り、fetch の 30 秒を待たない（${elapsed} ms）`)
-  const pid = Number(readFileSync(fake.pidFile, 'utf8').trim())
+  const pid = await readPid(fake.pidFile)
+  assert.ok(pid, '偽 git が pid を書いている')
   let alive = true
   for (let i = 0; i < 40 && alive; i++) {
     try { process.kill(pid, 0); await new Promise((r) => setTimeout(r, 25)) } catch { alive = false }

@@ -12,6 +12,7 @@ import { createAdapter, buildProfileArgs, classifyFailure, summarizeEvents, DARW
 import { decodeStrictText, strictifySchema } from '../../../skills/implement-issue-tree/runner/adapters/codex-strict.mjs'
 import { AdapterError } from '../../../skills/implement-issue-tree/runner/lib/adapter-error.mjs'
 import { importDefinitions } from './lib/stub-run.mjs'
+import { readPid } from './lib/read-pid.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const FAKE = join(HERE, 'lib', 'fake-codex.mjs')
@@ -564,7 +565,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true } catch { retur
 
 test('時間切れ: SIGTERM を無視する子と孫のプロセスまで止まり、timeout になる', async () => {
   // 偽 codex が孫を起動して pid ファイルを書くのは node の起動・stdin の読了・記録の書き込みの後。負荷で起動が timeoutMs（短いまま保つ）を超えると
-  // 孫の起動前に止められ、孫を止める検査が空振りする。pid ファイルが無いまま timeout した試行だけ捨て、作り直して最大 5 回まで試す
+  // 孫の起動前に止められ、孫を止める検査が空振りする。有効な pid が無いまま timeout した試行だけ捨て、作り直して最大 5 回まで試す
   let gc = null
   for (let attempt = 0; attempt < 5 && gc === null; attempt++) {
     const pidFile = join(tmpdir(), `iit-gc-${process.pid}-${attempt}`)
@@ -572,10 +573,12 @@ test('時間切れ: SIGTERM を無視する子と孫のプロセスまで止ま�
     const t = setup({ turns: [okTurn({ hang: true, grandchild: pidFile })], toolConfig: { killGraceMs: 200 } })
     const err = await t.adapter.run(t.req({ timeoutMs: 800 })).then(() => null, (e) => e)
     assert.ok(err instanceof AdapterError && err.kind === 'timeout', `timeout で失敗する（${err?.kind ?? '成功'}）`)
-    if (!existsSync(pidFile)) continue
-    // pid ファイルがあれば、偽 codex は thread.started を出し終え SIGTERM の無視も登録済み（同じ tick）。sessionRef の一致はここで確かめる
+    // 偽 codex は止められた後なので中身は増えない。長く待たない
+    const pid = await readPid(pidFile, 3)
+    if (pid === null) continue
+    // pid が読めれば、偽 codex は thread.started を出し終え SIGTERM の無視も登録済み（同じ tick）。sessionRef の一致はここで確かめる
     assert.equal(err.sessionRef, U1)
-    gc = Number(readFileSync(pidFile, 'utf8'))
+    gc = pid
   }
   assert.notEqual(gc, null, '偽 codex が 5 回とも孫の起動前に止められた（起動が極端に遅い）')
   for (let i = 0; i < 30 && alive(gc); i++) await new Promise((r) => setTimeout(r, 100))
@@ -589,11 +592,13 @@ test('後片づけ（PR #851 の codex P1）: codex exec が正常に終わっ�
   try {
     const out = await t.adapter.run(t.req())
     assert.equal(out.sessionRef, U1)
-    const gc = Number(readFileSync(pidFile, 'utf8'))
+    const gc = await readPid(pidFile)
+    assert.ok(gc, '孫が起動しない')
     for (let i = 0; i < 30 && alive(gc); i++) await new Promise((r) => setTimeout(r, 100))
     assert.equal(alive(gc), false, '孫の sleep が残っていない')
   } finally {
-    try { process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL') } catch { /* 既に無い */ }
+    const left = await readPid(pidFile, 3)
+    if (left) try { process.kill(left, 'SIGKILL') } catch { /* 既に無い */ }
   }
 })
 
@@ -744,12 +749,19 @@ test('killSync（LOW-11）: 実行中の codex のプロセスグループ（孫
   const t = setup({ turns: [okTurn({ hang: true, grandchild: pidFile })] })
   assert.equal(typeof t.adapter.killSync, 'function')
   const p = t.adapter.run(t.req({ timeoutMs: 12000 }))
-  for (let i = 0; i < 50 && !existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 100))
-  const gc = Number(readFileSync(pidFile, 'utf8'))
-  t.adapter.killSync()
-  await assert.rejects(p)
-  for (let i = 0; i < 30 && alive(gc); i++) await new Promise((r) => setTimeout(r, 100))
-  assert.equal(alive(gc), false, '孫の sleep が残っていない')
+  const settled = p.catch(() => {})
+  const gc = await readPid(pidFile, 250)
+  try {
+    assert.ok(gc, '孫が起動しない')
+    t.adapter.killSync()
+    await assert.rejects(p)
+    for (let i = 0; i < 30 && alive(gc); i++) await new Promise((r) => setTimeout(r, 100))
+    assert.equal(alive(gc), false, '孫の sleep が残っていない')
+  } finally {
+    // 前段の assert で抜けても codex のプロセスグループを残さない
+    t.adapter.killSync()
+    await settled
+  }
 })
 
 // ---------------------------------------------------------------------------
@@ -982,7 +994,8 @@ test('出力の上限: 新しいセッションへ抜けた孫がパイプを握
     const elapsed = Date.now() - t0
     assert.ok(elapsed < timeoutMs / 2, `時間上限（${timeoutMs} ms）を待たずに戻る（${elapsed} ms）`)
   } finally {
-    try { process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL') } catch { /* 既に無い */ }
+    const left = await readPid(pidFile, 3)
+    if (left) try { process.kill(left, 'SIGKILL') } catch { /* 既に無い */ }
   }
 })
 
